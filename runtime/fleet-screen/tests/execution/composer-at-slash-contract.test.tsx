@@ -15,7 +15,9 @@ import { publishBrowserEngine, readBrowserEngineBody } from "../../features/brow
 import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
 import { CommodoreComposer } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
-import { GroupComposer } from "../../features/execution/client/agent/chat/group/group-composer.js";
+import { getComposerDraft } from "../../features/execution/client/objective-view-state.js";
+import { messageDelivery } from "../../features/execution/client/composer-primitives/message-delivery.js";
+import { fillGroupComposerDraft, getGroupComposerDraft, GroupComposer } from "../../features/execution/client/agent/chat/group/group-composer.js";
 import {
   createEditorHistory,
   detectDeckTrigger,
@@ -319,6 +321,72 @@ describe("unified @ and / composer contracts", () => {
       language: "ko",
     }));
     expect(bubble.querySelector(".fc-inline-ref-label")?.textContent).toBe("플릿 크롬");
+  });
+
+  it("keeps rejected images and quotes with their message, even when another draft is started", async () => {
+    const { closeSettingsModal, getSettingsSurfaceIntent } = await import("../../features/settings/client/settings-door.js");
+    const id = "declined-group";
+    const { slots, managed } = createFakeScreenSlots({ withPages: true, withManaged: true });
+    managed!.targets.set([id]);
+    const unbindSlots = bindScreenSlotsForTest(slots);
+    const storage = createScreenStorage({ backend: slots.shell.storage });
+    const unbindStorage = bindScreenStorageForTest(storage);
+    const messages: { text: string; attachmentIds?: string[] }[] = [];
+    let refuse!: () => void;
+    const connection = createFakeServerConnection({ id, onRequest: async (path, init) => {
+      if (path.endsWith("/message-receipt")) return Response.json({ status: "missing" });
+      if (!path.endsWith("/commander/message")) return new Response(null, { status: 404 });
+      messages.push(JSON.parse(String(init?.body)));
+      await new Promise<void>(resolve => { refuse = resolve; });
+      return Response.json({ error: "chrome_disconnected" }, { status: 409 });
+    } });
+    const server = createServerStore({ connection, screenStorage: storage });
+    const unbind = bindActiveServerForTest(server);
+    const draft = getGroupComposerDraft(id, server);
+    const quotes = getComposerDraft(id, server).quotes;
+    const delivery = messageDelivery(server, "group:" + id)!;
+    const host = mount(createElement(GroupComposer, {
+      rootObjectiveId: id, language: "en", onStopOne: async () => undefined,
+      snapshot: {
+        rootObjectiveId: id, entries: [], working: [], decision: null, holds: [], preview: null,
+        loading: false, truncated: false, unavailableObjectiveIds: [],
+        participants: [{ speaker: { kind: "commander", name: "Commander", objectiveId: id }, activity: "idle" }],
+      },
+      actions: {
+        send: (_target, text, attachmentIds, sendId) => delivery.post("/objectives/commander/message", { text, attachmentIds }, sendId),
+        stopAll: async () => ({ targets: [] }),
+      },
+    }));
+    cleanups.push(() => { unbind(); server.dispose(); unbindSlots(); unbindStorage(); storage.dispose(); });
+    const field = host.querySelector<HTMLElement>(".group-composer-input")!;
+    const send = () => act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    act(() => {
+      fillGroupComposerDraft(id, "Original", server);
+      quotes.add({ kind: "comment", excerpt: "Meeting", source: { label: "Schedule" } });
+      draft.attachments.restore([{ id: "image", name: "meeting.png", previewUrl: "blob:meeting" }]);
+    });
+    await send();
+    await act(async () => { refuse(); });
+    expect(draft.read().text).toBe("Original");
+    expect(draft.attachments.ids()).toEqual(["image"]);
+    expect(quotes.read()[0]?.excerpt).toBe("Meeting");
+    const settings = [...host.querySelectorAll("button")].find(button => button.textContent === "Settings → Browser");
+    act(() => { settings!.click(); });
+    expect(getSettingsSurfaceIntent().reveal?.itemId).toBe("browser-fleet-chrome");
+    act(() => { closeSettingsModal(); });
+
+    await send();
+    act(() => { fillGroupComposerDraft(id, "Next", server); });
+    await act(async () => { refuse(); });
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toMatchObject({ text: expect.stringContaining("Meeting"), attachmentIds: ["image"] });
+    expect(draft.read().text).toBe("Next");
+    expect(draft.attachments.ids()).toEqual([]);
+    expect(quotes.read()).toEqual([]);
+    const restore = [...host.querySelectorAll("button")].find(button => button.textContent === "Bring back");
+    await act(async () => { restore!.click(); });
+    expect(draft.read().text).toBe("Original");
+    expect(quotes.read()[0]?.excerpt).toBe("Meeting");
   });
 
   it("isolates Taskforce composer from Commodore /clear confirmation and omits file items from @ deck", async () => {

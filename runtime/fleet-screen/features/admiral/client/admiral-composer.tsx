@@ -1,5 +1,5 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
-import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -133,7 +133,8 @@ function admiralEditor(draft: ReturnType<typeof readAdmiralDraft>) {
   return {
     read: () => captureConversationDraft({ ...draft.read(), composing: draft.composing }),
     ready: draft.compositionSettled,
-    get blocked() { return draft.attachments.read().items.length > 0; },
+    attachments: draft.attachments,
+    hasReport: () => !!draft.read().report,
     write(value: DeliveryDraft) {
       const next = restoreConversationDraft(value);
       draft.set(next);
@@ -382,12 +383,17 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
       } : {}),
       attachmentIds: sent.items.flatMap((item) => item.id === null ? [] : [item.id]),
       ...(plan ? { plan: true, ...(planTo ? { planTo } : {}) } : {}),
-    }).catch(error => {
+    }).catch(async error => {
+      if (error instanceof DeliveryRejected) {
+        await delivery?.recoverChips(editor, sent.items.map(item => item.key));
+        return "rejected" as const;
+      }
       if (error instanceof DeliveryReturned) return false;
       if (error instanceof DeliveryDismissed) return null;
       throw error;
     });
     flight?.finish(acceptedId);
+    if (ok === "rejected") return;
     if (ok !== false) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       if (ok === null) return;

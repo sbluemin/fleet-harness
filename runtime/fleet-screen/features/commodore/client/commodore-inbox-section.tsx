@@ -1,5 +1,5 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
-import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
+import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { captureConversationDraft, restoreConversationDraft, readConversationDraft, saveConversationDraft } from "./conversation-draft.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
@@ -771,6 +771,12 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const { text, references } = restoreConversationDraft(value);
     draft.update({ text, references, textRevision: draft.read().textRevision + 1 });
   };
+  const deliveryEditor = {
+    read: () => captureConversationDraft(draft.read()),
+    write: restoreDraft,
+    attachments: draft.attachments,
+    quotes: draft.quotes,
+  };
   const setSending = (value: boolean) => draft.update({ sending: value });
   const setBudgetNotice = (value: CommodoreComposerDraft["budgetNotice"]) => draft.update({ budgetNotice: value });
   const openChromeSettings = useOpenFleetChromeSettings();
@@ -925,7 +931,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     setSending(true);
     const ids = draft.attachments.ids();
     const outgoingReferences = sent.references.map(outgoingReference);
-    const original = captureConversationDraft(sent);
+    const original = { ...captureConversationDraft(sent), quotes: composerQuoteValues(sentQuotes) };
     const parked = delivery?.begin(original);
     if (parked) restoreDraft(parked);
     else if (delivery) draft.update({ text: "", references: [] });
@@ -935,6 +941,9 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       finish(mounted.current && receipt ? receipt.entryId : undefined);
     }).catch((error) => {
       finish();
+      if (error instanceof DeliveryRejected) {
+        return delivery?.recoverChips(deliveryEditor, sentKeys, sentQuotes.map(quote => quote.key));
+      }
       if (error instanceof DeliveryReturned) {
         if (!draft.read().text) draft.update({ text: sent.text, references: sent.references });
         else delivery?.keepRejected(original);
@@ -1029,11 +1038,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   );
   return (
     <>
-    <DeliveryNotice delivery={delivery} hasDraft={!!text} language={commodoreLanguage()} editor={{
-      read: () => captureConversationDraft(draft.read()),
-      write: restoreDraft,
-      blocked: !!attachments.length || !!quotes.length,
-    }} />
+    <DeliveryNotice delivery={delivery} hasDraft={!!text} language={commodoreLanguage()} editor={deliveryEditor} />
     {typeof budgetNotice === "object" && budgetNotice !== null ? <ComposerNotice
       tone="warn"
       text={ct("composer.deck.chromeReferenceDisconnected")}

@@ -1,4 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { composerQuoteValues, normalizeComposerQuotes, type ComposerQuote, type ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import { isChromeSendFailure } from "../../../browser/client/fleet-chrome-recovery.js";
+import type { ComposerAttachments } from "./attachment-store.js";
 import { CLIENT_SEND_HEADER, SEND_RECEIPT_PATH, type SendReceipt, type SendReceiptQuery } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
@@ -6,12 +9,15 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 
 const destinations = ["/admiral/message", "/admiral/plan-say", "/commodore/message", "/objectives/commander/message", "/objectives/conversation/broadcast"];
 // Editor state is local to this tab. Never add it to the wire body.
-export type DeliveryDraft = { text: string; data?: string };
+export type DeliveryDraft = { text: string; data?: string; quotes?: readonly ComposerQuote[] };
 export type DeliveryEditor = {
   read(): DeliveryDraft;
   write(value: DeliveryDraft): void;
   ready?(): Promise<void>;
   blocked?: boolean;
+  attachments?: ComposerAttachments;
+  quotes?: ComposerQuotes;
+  hasReport?(): boolean;
 };
 type Rejection = { draft: DeliveryDraft; code: string; images: boolean };
 type Editing = { item: Rejection; parked: DeliveryDraft };
@@ -27,9 +33,11 @@ type Phase = "sending" | "checking" | "offline" | "unknown" | "missing" | "accep
 type View = { phase: Phase; text: string; checking?: boolean; rejection?: Rejection; autoEdit?: boolean };
 export class DeliveryDismissed extends Error {}
 export class DeliveryReturned extends DeliveryDismissed {}
+export class DeliveryRejected extends DeliveryDismissed {}
 
 function restore(raw: string | null): { current: Attempt | null; saved: Attempt[]; rejected: Rejection[]; editing: Editing | null } {
-  const draft = (value: DeliveryDraft) => typeof value?.text === "string" && (value.data === undefined || typeof value.data === "string");
+  const draft = (value: DeliveryDraft) => typeof value?.text === "string" && (value.data === undefined || typeof value.data === "string")
+    && normalizeComposerQuotes(value.quotes) !== null;
   const rejection = (item: Rejection) => draft(item?.draft) && typeof item.code === "string" && typeof item.images === "boolean";
   const valid = (item: Attempt) => destinations.includes(item?.path) && typeof item.body?.text === "string"
     && typeof item.id === "string" && typeof item.key === "string" && typeof item.prepared === "boolean" && (!item.draft || draft(item.draft));
@@ -141,9 +149,14 @@ function createDelivery(server: ServerStore, room: string) {
         // A definite refusal ends this receipt, including manual retries after reload.
         // Only the editable draft survives. A correction must use fresh send and receipt IDs.
         const draft = item.draft ?? { text: String(item.body.text).replaceAll("\ufffc", "").trim() };
-        rejected.unshift({ draft, code: response.status === 403 ? "forbidden" : code,
+        const refs = item.body.references ?? item.body.contextReferences;
+        const chrome = await isChromeSendFailure(code, Array.isArray(refs) ? refs : [], server);
+        if (item !== current) return;
+        const reason = chrome ? "chrome_disconnected" : response.status === 403 ? "forbidden" : code;
+        rejected.unshift({ draft, code: reason,
           images: Array.isArray(item.body.attachmentIds) && item.body.attachmentIds.length > 0 });
-        return finish(null, new DeliveryDismissed(), true);
+        const hasChips = rejected[0]!.images || !!draft.quotes?.length;
+        return finish(null, new DeliveryRejected(reason), !deferred || !hasChips);
       }
       throw new Error("receipt_unconfirmed");
     } catch {
@@ -183,12 +196,47 @@ function createDelivery(server: ServerStore, room: string) {
       persist();
       show(null);
     },
+    // The live composer still owns the submitted chips. Keep them in place
+    // only if they belong to the text being restored, never to the next draft.
+    async recoverChips(editor: DeliveryEditor, imageKeys: readonly string[], quoteKeys: readonly string[] = []) {
+      const item = rejected[0];
+      if (!item || (!imageKeys.length && !quoteKeys.length)) return;
+      if (editor.ready) await editor.ready();
+      if (item !== rejected[0] || current || editing) return;
+      const next = editor.read();
+      const newImages = editor.attachments?.read().items.some(image => !imageKeys.includes(image.key));
+      const newQuotes = editor.quotes?.read().some(quote => !quoteKeys.includes(quote.key));
+      const occupied = next.text || editor.hasReport?.() || newImages || newQuotes || editor.blocked;
+      if (occupied || item.code === "attachment_not_found") editor.attachments?.releaseSent(imageKeys, true);
+      if (occupied) {
+        editor.quotes?.releaseSent(quoteKeys);
+        return;
+      }
+      editing = { item, parked: next };
+      rejected.shift();
+      editor.write(item.draft);
+      persist();
+      show(null);
+    },
+    bindQuotes(quotes: ComposerQuotes) {
+      const edit = editing;
+      if (!edit) return;
+      if (!quotes.read().length) {
+        for (const quote of normalizeComposerQuotes(edit.item.draft.quotes) ?? []) quotes.add(quote);
+      }
+      return quotes.subscribe(() => {
+        if (editing !== edit) return;
+        edit.item.draft.quotes = composerQuoteValues(quotes.read());
+        persist();
+      });
+    },
     async edit(editor: DeliveryEditor, automatic = false) {
       const item = rejected[0];
       if (editor.ready) await editor.ready();
-      if (!item || item !== rejected[0] || current || editing || editor.blocked) return;
+      if (!item || item !== rejected[0] || current || editing || editor.blocked ||
+        editor.attachments?.read().items.length || editor.quotes?.read().length) return;
       const parked = editor.read();
-      if (automatic && (parked.text || !view?.autoEdit)) return;
+      if (automatic && (parked.text || editor.hasReport?.() || !view?.autoEdit)) return;
       editing = { item, parked };
       rejected.shift();
       editor.write(item.draft);
@@ -199,8 +247,12 @@ function createDelivery(server: ServerStore, room: string) {
       if (!editing || current || editor.blocked) return;
       const { item, parked } = editing;
       const draft = editor.read();
-      rejected.push(draft.text.trim() ? { ...item, draft } : item);
+      if (editor.quotes) draft.quotes = composerQuoteValues(editor.quotes.read());
+      const images = item.images || !!editor.attachments?.read().items.length;
+      rejected.push({ ...item, images, draft: draft.text.trim() || draft.quotes?.length ? draft : item.draft });
       editing = null;
+      editor.quotes?.clear();
+      editor.attachments?.discardAll();
       editor.write(parked);
       persist();
       show(null);
