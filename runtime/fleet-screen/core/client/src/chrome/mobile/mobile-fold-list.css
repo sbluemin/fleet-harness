@@ -1,0 +1,403 @@
+/* Unified 2-pane split layout for tablets and unfolded foldables across all 3 tabs.
+   Left navigation rail (~32%, 240..380px) with fixed bottom 3-tab nav + right content-only column (~68%). */
+.mobile-shell[data-fold-split] {
+  grid-template-columns: var(--m-fold-list-width, 0px) minmax(0, 1fr);
+}
+.mobile-frame[data-fold-split] > .mobile-frame-head {
+  left: var(--m-fold-list-width, 0px);
+}
+.mobile-shell[data-fold-split] > .mobile-primary-nav {
+  left: 0;
+  right: auto;
+  width: var(--m-fold-list-width, 0px);
+  padding: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);
+  background: var(--m-bg-deep);
+  border-top: 1px solid var(--m-hairline);
+  border-right: 1px solid var(--m-hairline);
+}
+.mobile-shell[data-fold-split][data-has-nav] > .mobile-primary-nav::before {
+  display: none;
+}
+.mobile-shell[data-fold-split] > .mobile-primary-nav .mobile-primary-nav-rail {
+  inset: 0 0 var(--m-system-bottom, 0px) var(--m-safe-left, 0px);
+}
+.mobile-shell[data-fold-split][data-has-nav] > .mobile-shell-content {
+  --m-nav-space: 0px;
+  --m-safe-bottom: var(--m-system-bottom, 0px);
+}
+.mobile-frame[data-fold-split] > .mobile-frame-head > .mobile-top-bar {
+  padding-left: 14px;
+}
+.mobile-frame[data-fold-split] > .mobile-request-banner {
+  left: calc(var(--m-fold-list-width, 0px) + 12px);
+}
+
+.mobile-split-rail-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mobile-fold-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--m-safe-top, 0px);
+  padding-left: var(--m-safe-left, 0px);
+  overflow: hidden;
+  color: var(--m-text);
+  background: linear-gradient(to bottom, var(--m-bg), var(--m-bg-deep));
+  border-right: 1px solid var(--m-hairline);
+}
+.mobile-fold-list[hidden] {
+  display: none;
+}
+
+.mobile-fold-list-head,
+.mobile-fold-list-actions,
+.mobile-fold-list-category,
+.mobile-fold-list-find-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-fold-list-head {
+  justify-content: space-between;
+  min-height: 60px;
+  padding: 8px 12px 6px;
+  gap: 8px;
+}
+
+.mobile-fold-console-btn {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px 0 8px;
+  color: var(--m-text);
+  font: inherit;
+  font-size: var(--m-fs-secondary);
+  font-weight: var(--weight-bold);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: var(--radius-pill);
+  --pr-r: var(--radius-pill);
+}
+.mobile-fold-console-btn:active {
+  background: var(--m-selected);
+}
+.mobile-fold-console-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-fold-console-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  color: var(--m-idle);
+  background: currentColor;
+  border-radius: 50%;
+}
+.mobile-fold-console-dot[data-state="reconnecting"] {
+  color: var(--m-running);
+}
+.mobile-fold-console-dot[data-state="failed"] {
+  color: var(--m-danger);
+}
+.mobile-fold-console-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  color: var(--m-text-muted);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  background: var(--m-chip);
+  border-radius: var(--radius-pill);
+}
+.mobile-fold-console-badge.is-urgent {
+  color: var(--m-awaiting);
+  background: var(--m-awaiting-glow);
+}
+.mobile-fold-console-caret {
+  flex: none;
+  color: var(--m-text-muted);
+}
+
+.mobile-fold-list-icon-btn {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--m-text);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 50%;
+  --pr-r: 50%;
+}
+.mobile-fold-list-icon-btn:active {
+  background: var(--m-selected);
+}
+
+.mobile-fold-list-find-field {
+  margin: 0 12px 8px;
+  padding: 0 12px;
+  color: var(--m-text-muted);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: var(--radius-pill);
+}
+.mobile-fold-list-find-field:focus-within {
+  border-color: var(--m-text-muted);
+}
+.mobile-fold-list-find-field input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.mobile-fold-list-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px calc(16px + 54px + var(--m-system-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mobile-frame[data-soft-keyboard] .mobile-fold-list-body {
+  padding-bottom: calc(16px + var(--m-system-bottom, 0px));
+}
+
+.mobile-fold-list-category,
+.mobile-fold-list-empty,
+.mobile-fold-list-section-toggle {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+}
+.mobile-fold-list-category {
+  padding: 10px 10px 7px;
+  font-weight: var(--weight-bold);
+}
+.mobile-fold-list-empty {
+  margin: 0;
+  padding: 10px;
+}
+
+.mobile-fold-list .mobile-conv-row {
+  min-height: 64px;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--radius-xl);
+}
+.mobile-fold-list .mobile-conv-row-av {
+  width: 44px;
+  height: 44px;
+}
+.mobile-fold-list .mobile-conv-row-top {
+  align-items: center;
+  gap: 5px;
+}
+.mobile-fold-list .mobile-conv-row-title {
+  flex: 0 1 auto;
+}
+.mobile-fold-list .mobile-conv-row-aside {
+  flex: none;
+  margin-left: auto;
+}
+.mobile-fold-list .mobile-conv-row-sub {
+  font-size: var(--m-fs-caption);
+}
+.mobile-fold-list .mobile-fold-list-person {
+  border: 1px solid transparent;
+}
+.mobile-fold-list .mobile-fold-list-person[aria-current="true"] {
+  background: var(--m-selected);
+  border-color: var(--m-hairline-strong);
+}
+.mobile-fold-list-active-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.mobile-fold-list-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+}
+.mobile-fold-list-section-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-fold-list button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* ── More tab split menu list inside left rail ───────────────────────────── */
+.mobile-more-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 8px;
+}
+.mobile-more-rail-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  color: var(--m-text);
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  --pr-r: var(--radius-xl);
+}
+.mobile-more-rail-row:active {
+  background: var(--m-selected);
+}
+.mobile-more-rail-row[aria-current="true"] {
+  background: var(--m-selected);
+  border-color: var(--m-hairline-strong);
+}
+.mobile-more-rail-row:disabled,
+.mobile-more-rail-row.is-dim {
+  opacity: 0.48;
+}
+.mobile-more-rail-row-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  color: var(--m-text-nav);
+  background: var(--m-chip);
+}
+.mobile-more-rail-row-icon svg {
+  width: 19px;
+  height: 19px;
+}
+.mobile-more-rail-row-icon[data-tone="amber"] {
+  color: var(--m-running);
+  background: var(--m-running-glow);
+}
+.mobile-more-rail-row-icon[data-tone="awaiting"] {
+  color: var(--m-awaiting);
+  background: var(--m-awaiting-glow);
+}
+.mobile-more-rail-row-icon[data-tone="cerulean"] {
+  color: var(--m-id-cerulean);
+  background: color-mix(in srgb, var(--m-id-cerulean) 16%, transparent);
+}
+.mobile-more-rail-row-icon[data-tone="teal"] {
+  color: var(--m-idle);
+  background: var(--m-idle-glow);
+}
+.mobile-more-rail-row-icon[data-tone="plum"] {
+  color: var(--apex);
+  background: var(--apex-glow);
+}
+.mobile-more-rail-row-icon[data-tone="indigo"] {
+  color: var(--m-id-indigo);
+  background: color-mix(in srgb, var(--m-id-indigo) 16%, transparent);
+}
+.mobile-more-rail-row-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mobile-more-rail-row-title {
+  overflow: hidden;
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-more-rail-row[aria-current="true"] .mobile-more-rail-row-title {
+  font-weight: var(--weight-bold);
+}
+.mobile-more-rail-row-sub {
+  overflow: hidden;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-small);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-more-rail-row-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  color: var(--m-text-muted);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  background: var(--m-chip);
+  border-radius: var(--radius-pill);
+}
+.mobile-more-rail-row-badge.is-awaiting {
+  color: var(--m-awaiting);
+  background: var(--m-awaiting-glow);
+}
+.mobile-more-rail-row-badge.is-danger {
+  color: var(--m-danger);
+  background: var(--m-danger-glow);
+}
+
+/* The first rotation onto a cover may have no full-height sample for this width yet.
+   Keep the focused field and send control visible; the notice and its actions remain scrollable. */
+@media (max-height: 240px) {
+  .mobile-frame[data-fold-input][data-fold-cm-focus] {
+    .mobile-frame-head > .mobile-top-bar, .mobile-shell > .mobile-primary-nav { display: none; }
+    .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
+    .objectives-cm-dock .objectives-commodore-cli-gate {
+      max-height: max(28px, calc(100dvh - var(--m-safe-top, 0px) - 90px));
+      overflow-y: auto;
+    }
+  }
+}

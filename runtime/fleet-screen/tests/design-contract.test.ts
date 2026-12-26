@@ -151,6 +151,16 @@ function source(path: string): string {
   return fs.readFileSync(new URL(path, CLIENT_ROOT), "utf8").replace(/\r\n/g, "\n");
 }
 
+/* theme.css의 모바일 팔레트 구역은 Console 테마가 아니라 모바일 배치의 루트 오버레이다. 테마 사이의
+   토큰 분화 수를 세는 단언은 그 앞(데스크톱 테마 구역)만 본다 — 모바일 구역은 자기 계약이 고정한다. */
+const MOBILE_PALETTE_MARKER = "/* ── 모바일 팔레트";
+
+function desktopThemeSource(): string {
+  const theme = source("styles/theme.css");
+  const start = theme.indexOf(MOBILE_PALETTE_MARKER);
+  return start < 0 ? theme : theme.slice(0, start);
+}
+
 /* 선언 스캔용 — 콜론을 담은 주석 한 줄이 팔레트 선언으로 오독되는 것을 막는다. */
 function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -505,7 +515,7 @@ describe("Console core design contract", () => {
     const css = [read("../features/execution/client/agent/chat/group/group-chat.css"), read("../features/commodore/client/commodore.css")].join("\n");
     const dockRules = [...css.matchAll(/(^[^{}\n][^{}]*)\{([^}]*)\}/gm)]
       .map(([, selector = "", body = ""]) => [selector, body] as const)
-      .filter(([selector]) => /\.group-chat-dock(?:\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working|commodore-decision-line)\b|\s*$)/.test(selector));
+      .filter(([selector]) => /\.group-chat-dock(?:\s*>?\s*\.(?:conversation-composer-top|group-composer-top|group-chat-working|commodore-decision-line)\b|\s*$)/.test(selector) && !/data-view-mode="mobile"\]\s/.test(selector.replace(/:root:not\(\[data-view-mode="mobile"\]\)/g, "")));
 
     expect(dockRules.some(([selector]) => /\.group-chat-dock\s*$/.test(selector))).toBe(true);
     for (const [selector, body] of dockRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
@@ -787,6 +797,9 @@ describe("Console core design contract", () => {
   // 사다리 최대가 22px이므로 24px 이상은 디스플레이 영역으로 사다리 밖에 둔다.
   it("keeps product font size on the type-scale token ladder", () => {
     const violations: string[] = [];
+    const mobileSteps = [...source("styles/theme.css").matchAll(/^\s*--m-fs-([a-z]+)\s*:/gm)].map((match) => match[1]!);
+    expect(mobileSteps.length).toBeGreaterThan(0);
+    const MOBILE_TYPE_STEP = new RegExp(`var\\(\\s*--m-fs-(?:${[...new Set(mobileSteps)].join("|")})\\s*\\)`);
     for (const file of listProductCssFiles()) {
       const css = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
       const masked = maskFontFaceBlocks(css);
@@ -803,6 +816,7 @@ describe("Console core design contract", () => {
         if (/var\(\s*--t-(?:2xs|xs|sm|md|base|lg|xl)\s*\)/.test(value)) return false;
         // 메뉴 크기는 md 사다리의 별칭이다.
         if (/var\(\s*--popover-font-size\s*\)/.test(value)) return false;
+        if (MOBILE_TYPE_STEP.test(value)) return false;
         if (/var\(\s*--font-(?:body|ui|content|code)-size\s*\)/.test(value)) return false;
         // Codex 서브앱이 자기 --font-size-* 스케일을 갖고 있고, 공유 마크다운과 코어 일부가
         // 그 토큰을 함께 소비한다(총 113곳). 두 어휘를 합칠지는 이 사다리와 별개의 결정이라
@@ -1339,7 +1353,7 @@ describe("Console core design contract", () => {
     // 팝업은 공통 팝업 면(--popover-face) 한 장을 칠한다. 이 채널은 다크 유리 게이트와 투명도 축소
     // 폴백 어느 쪽도 덮어쓰지 않으므로 모든 테마에서 불투명이다 — 상주 크롬·패널만 --glass-underlay로 비친다.
     // 옛 바탕층 이름(--float-underlay)은 아직 옮기지 않은 소비처를 위한 별칭으로만 남는다.
-    const theme = source("styles/theme.css");
+    const theme = desktopThemeSource();
     expect(theme).toContain("--popover-face: oklch(23.9% 0 0);");
     expect(theme).toContain("--float-underlay: var(--popover-face);");
     const gates = theme.slice(theme.indexOf(':root:not([data-theme="light"]) {'));
@@ -1528,7 +1542,7 @@ describe("Console core design contract", () => {
 
   it("hands Desktop's browser chrome the theme tokens exactly as theme.css resolves them", () => {
     // Desktop 이 그리는 플릿 브라우저 크롬은 Console 의 CSS 를 가져오지 않는다. 그 대신 Console 이 보내는 토큰 값이 theme.css 의 대화 중심 화면 값과 같아야 한다.
-    const theme = stripComments(source("styles/theme.css"));
+    const theme = stripComments(desktopThemeSource());
     const blockAt = (selector: string): Record<string, string> => {
       const start = theme.indexOf(selector);
       expect(start, selector).toBeGreaterThanOrEqual(0);
@@ -1539,7 +1553,7 @@ describe("Console core design contract", () => {
       for (const match of theme.slice(open + 1, end).matchAll(/^\s+--([a-z0-9-]+):\s*([^;]+);/gm)) out[match[1]!] = match[2]!.trim();
       return out;
     };
-    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
+    const dark = { ...blockAt(":root {"), ...blockAt(':root[data-theme="dark"]'), ...blockAt(':root:not([data-view-mode="mobile"]):not([data-theme="light"])'), ...blockAt(":root:not([data-theme=\"light\"]) {") };
     const light = { ...blockAt(":root {"), ...blockAt(':root[data-theme="light"]') };
     const resolve = (env: Record<string, string>, name: string): string => {
       let value = env[name] ?? "";
@@ -1563,7 +1577,7 @@ describe("Console core design contract", () => {
   });
 
   it("keeps the dark base tokens and selector while blocking palette escapes", () => {
-    const theme = source("styles/theme.css");
+    const theme = desktopThemeSource();
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));
     expect(theme).toContain(':root[data-theme="dark"]');
     expect(base).toContain("--ink-abyss: oklch(13% 0.014 245);");
@@ -2208,7 +2222,7 @@ describe("Effort track interaction grammar", () => {
   it("pins the gauge weight channel so light never inherits the dark lightness order", () => {
     const components = source("styles/components.css");
     const quota = externalSource(QUOTA_CSS_PATH).replace(/\r\n/g, "\n");
-    const theme = source("styles/theme.css");
+    const theme = desktopThemeSource();
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));
     const whites = theme.slice(theme.indexOf(':root[data-theme="light"]'));
 

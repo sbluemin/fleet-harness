@@ -196,9 +196,15 @@ export function isSearchOnlyEntry({ entry, panes }: RailEntryBinding): boolean {
   return entry.search !== undefined && panes.length === 0 && !entry.activate && !entry.surfaceId;
 }
 
+/** 데스크톱 커맨드 팔레트 대상 레일 패널 — 모바일 전용(`mobile.desktop === false`) 패널은 검색 전용이 아닌 한 뺀다. */
+export function isDesktopPaletteRailBinding(binding: RailEntryBinding): boolean {
+  return (binding.entry.mobile?.desktop !== false || isSearchOnlyEntry(binding))
+    && (binding.panes.length > 0 || binding.entry.search !== undefined || binding.entry.surfaceId !== undefined);
+}
+
 export function useDesktopRailEntries(side: "right" = "right"): readonly RailEntryBinding[] {
   const bindings = useRailEntries(side);
-  return useMemo(() => bindings.filter((binding) => !isSearchOnlyEntry(binding)), [bindings]);
+  return useMemo(() => bindings.filter((binding) => binding.entry.mobile?.desktop !== false && !isSearchOnlyEntry(binding)), [bindings]);
 }
 
 /**

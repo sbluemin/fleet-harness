@@ -1,5 +1,7 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { ScreenSlots, ServerConnection, SlotValue } from "../../../../slots/index.js";
+import type { LayoutPolicyStore, ViewModeSnapshot } from "./layout-policy.js";
+import { getViewModeSnapshot, subscribeViewMode } from "../integration/view-mode-store.js";
 import {
   getOptionalScreenStorage,
   getScreenSlots,
@@ -14,6 +16,7 @@ export interface ScreenRuntimeValue {
   readonly storage: ScreenStorage;
   readonly servers: ServerStoreRegistry;
   readonly serverAccess?: ActiveServerAccess;
+  readonly layout?: LayoutPolicyStore;
 }
 
 /** A hidden Companion keeps its chat mounted but releases its presence panel. */
@@ -99,6 +102,15 @@ export function useOptionalSlotValue<T>(slotValue: SlotValue<T> | null, fallback
     slotValue ? slotValue.subscribe : NOOP_SUBSCRIBE,
     () => (slotValue ? slotValue.get() : fallback),
     () => fallback,
+  );
+}
+
+export function useScreenViewMode(): ViewModeSnapshot {
+  const { layout } = useScreenRuntime();
+  return useSyncExternalStore(
+    layout ? layout.subscribe : subscribeViewMode,
+    layout ? layout.get : getViewModeSnapshot,
+    layout ? layout.get : getViewModeSnapshot,
   );
 }
 

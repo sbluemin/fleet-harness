@@ -6,6 +6,7 @@ import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/
 import type { ClientComposerCapability } from "./composer-ports.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientMobileObjectiveCapability } from "../../workspace/shared/mobile.js";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -216,4 +217,6 @@ export interface ObjectiveRenderContext extends ObjectiveContext {
    * that offers only some lists them, and the plugin does not raise an entry (such as a caption button) for the rest.
    */
   readonly companionPanelIds?: readonly string[];
+  /** 모바일 Objective 화면에서만 호스트가 건네는 창구 — ⋮ 메뉴와 확인 시트를 호스트 문법으로 연다. */
+  readonly mobileObjective?: ClientMobileObjectiveCapability;
 }

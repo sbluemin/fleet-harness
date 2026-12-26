@@ -797,3 +797,107 @@ button.dispatch-flow-step:hover {
     outline: 2px solid Highlight;
   }
 }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+:root[data-view-mode="mobile"] .dispatch-flow {
+  max-width: 100%;
+}
+
+
+:root[data-view-mode="mobile"] .dispatch-alert {
+  max-width: 100%;
+}
+
+
+:root[data-view-mode="mobile"] .dispatch-exchange {
+  max-width: 100%;
+}
+
+
+:root[data-view-mode="mobile"] .dispatch-flow-graph {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-hub {
+  flex-direction: row;
+  justify-content: flex-start;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-wires {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  border-radius: var(--radius-lg);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-single {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-trail {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  overflow: visible;
+  width: 100%;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-nodes > .dispatch-flow-ribbon-arrow {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-node {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-title {
+  flex: 1 1 auto;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-state {
+  white-space: nowrap;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-meta {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+:root[data-view-mode="mobile"] .dispatch-flow-ribbon-chev {
+  margin-left: auto;
+}
+

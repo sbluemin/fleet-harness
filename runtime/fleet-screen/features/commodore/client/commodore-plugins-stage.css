@@ -136,6 +136,20 @@
   min-width: 0;
 }
 
+.commodore-palette-tabs-wrap {
+  padding: 0 16px 8px;
+}
+
+.commodore-plugins-tabs.is-phone {
+  width: 100%;
+}
+
+.commodore-plugins-tabs.is-phone .commodore-plugins-tab {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+
 .commodore-stage-toolbar, .commodore-stage-nav, .commodore-stage-filters, .commodore-stage-row-actions {
   display: flex;
   align-items: center;

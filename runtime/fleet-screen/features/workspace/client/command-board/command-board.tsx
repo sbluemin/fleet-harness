@@ -88,6 +88,8 @@ import {
   type ConversationOpenRequest,
 } from "./command-board-store.js";
 import { CommandBoardGlyph } from "../components/command-board-glyph.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
+import "../../../../core/client/src/chrome/mobile/mobile-overlay-motion.css";
 import "./command-board.css";
 
 export { CommandBoardGlyph };
@@ -2687,6 +2689,512 @@ export function CommandBoardStage() {
         </div>
       </div>
     ) : null}
+    </div>
+  );
+}
+
+/** 모바일 지휘판(아바타 사령관 필터 + 움직이는 밑줄 상태 탭 + 좌우 슬라이드 심리스 목록 + 모바일 상세 시트). */
+export function MobileCommandBoard({
+  initialCommodoreId = null,
+  onOpenObjective,
+}: {
+  readonly initialCommodoreId?: string | null;
+  readonly onOpenObjective?: (item: CommandBoardCardItem) => void;
+}) {
+  const t = useT();
+  const language = useConsoleLocale() === "ko" ? "ko" : "en";
+  const activeServer = useOptionalActiveServerStore();
+  const store = useCommandBoardState();
+  const board = useCommandBoardData(true);
+  const toneOf = useAvatarToneOf();
+  const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
+  const activeTabIndex = Math.max(0, COMMAND_BOARD_COLUMNS.findIndex((col) => col.id === activeTab));
+  const prevTabRef = useRef({ id: activeTab, index: activeTabIndex });
+  const tabDirectionRef = useRef<"idle" | "forward" | "backward">("idle");
+  if (prevTabRef.current.id !== activeTab) {
+    tabDirectionRef.current = activeTabIndex >= prevTabRef.current.index ? "forward" : "backward";
+    prevTabRef.current = { id: activeTab, index: activeTabIndex };
+  }
+  const tabDirection = tabDirectionRef.current;
+  const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
+  const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef(new Map<CommandBoardColumnId, HTMLButtonElement>());
+  const tabInnerRefs = useRef(new Map<CommandBoardColumnId, HTMLSpanElement>());
+  const indicatorRef = useRef<HTMLSpanElement | null>(null);
+  const indicatorReadyRef = useRef(false);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const trackMountedRef = useRef(false);
+  const panelRefs = useRef(new Map<CommandBoardColumnId, HTMLDivElement>());
+  const rosterItemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFilterTopsRef = useRef(new Map<string, number>());
+  const pendingFilterChangeRef = useRef(false);
+  const filterAnimsRef = useRef(new Set<Animation>());
+  const tabFadeAnimRef = useRef<Animation | null>(null);
+  const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
+  const [toast, setToast] = useState<string | null>(null);
+  const [renderedToast, setRenderedToast] = useState<string | null>(null);
+  const mobileToastMotion = usePresenceMotion(toast !== null);
+  const activeMobileToast = toast ?? renderedToast;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), DISPATCH_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
+  const visible = useMemo(
+    () => (selectedCommodore ? board.items.filter((item) => item.commodoreId === selectedCommodore) : board.items),
+    [board.items, selectedCommodore],
+  );
+  const itemsByColumn = useMemo(() => {
+    const grouped = new Map<CommandBoardColumnId, CommandBoardCardItem[]>(
+      COMMAND_BOARD_COLUMNS.map((col) => [col.id, []]),
+    );
+    for (const item of visible) {
+      grouped.get(item.column)?.push(item);
+    }
+    return grouped;
+  }, [visible]);
+  const tabCountsKey = COMMAND_BOARD_COLUMNS.map((col) => itemsByColumn.get(col.id)?.length ?? 0).join(",");
+  const activeCard = selectedCardId ? board.items.find((item) => item.id === selectedCardId) ?? null : null;
+  const activeCardCommodore = activeCard ? commodoreMap.get(activeCard.commodoreId) ?? null : null;
+  const mobileSheet = useCardSheetPresentation(activeCard, activeCardCommodore);
+
+  const syncIndicator = useCallback((animate: boolean) => {
+    const tabsEl = tabsRef.current;
+    const indicatorEl = indicatorRef.current;
+    if (!tabsEl || !indicatorEl) return;
+    const innerEl = tabInnerRefs.current.get(activeTab) ?? tabButtonRefs.current.get(activeTab);
+    if (!innerEl) return;
+    const tabsRect = tabsEl.getBoundingClientRect();
+    const innerRect = innerEl.getBoundingClientRect();
+    const instant = !animate || isMobileReducedMotion();
+    if (instant) {
+      indicatorEl.style.transition = "none";
+    } else {
+      indicatorEl.style.transition = "";
+    }
+    if (tabsRect.width <= 0 || innerRect.width <= 0) {
+      indicatorEl.style.width = `${100 / COMMAND_BOARD_COLUMNS.length}%`;
+      indicatorEl.style.transform = `translate3d(${activeTabIndex * 100}%, 0, 0)`;
+    } else {
+      const left = innerRect.left - tabsRect.left + tabsEl.scrollLeft;
+      indicatorEl.style.width = `${Math.round(innerRect.width * 100) / 100}px`;
+      indicatorEl.style.transform = `translate3d(${Math.round(left * 100) / 100}px, 0, 0)`;
+    }
+    indicatorEl.dataset.ready = "true";
+    if (instant) {
+      void indicatorEl.offsetWidth;
+      indicatorEl.style.transition = "";
+    }
+  }, [activeTab, activeTabIndex]);
+
+  useLayoutEffect(() => {
+    const animate = indicatorReadyRef.current;
+    syncIndicator(animate);
+    indicatorReadyRef.current = true;
+    const activeTabBtn = tabButtonRefs.current.get(activeTab);
+    if (activeTabBtn && typeof activeTabBtn.scrollIntoView === "function") {
+      activeTabBtn.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: !animate || isMobileReducedMotion() ? "auto" : "smooth",
+      });
+    }
+  }, [activeTab, tabCountsKey, language, syncIndicator]);
+
+  const syncIndicatorRef = useRef(syncIndicator);
+  syncIndicatorRef.current = syncIndicator;
+
+  useEffect(() => {
+    const tabsEl = tabsRef.current;
+    if (!tabsEl || typeof ResizeObserver !== "function") return;
+    let lastWidth = tabsEl.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? tabsEl.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - lastWidth) < 0.5) return;
+      lastWidth = nextWidth;
+      syncIndicatorRef.current(false);
+    });
+    observer.observe(tabsEl);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const trackEl = trackRef.current;
+    if (!trackEl) return;
+    const reduced = isMobileReducedMotion();
+    const firstPaint = !trackMountedRef.current;
+    trackMountedRef.current = true;
+    const targetTransform = `translate3d(-${activeTabIndex * (100 / COMMAND_BOARD_COLUMNS.length)}%, 0, 0)`;
+    if (firstPaint || reduced) {
+      trackEl.style.transition = "none";
+      trackEl.style.transform = targetTransform;
+      void trackEl.offsetWidth;
+      trackEl.style.transition = "";
+      if (!firstPaint && reduced) {
+        tabFadeAnimRef.current?.cancel();
+        const activePanel = panelRefs.current.get(activeTab);
+        if (activePanel && typeof activePanel.animate === "function") {
+          const anim = activePanel.animate(
+            [{ opacity: 0.45 }, { opacity: 1 }],
+            { duration: MOBILE_MOTION_MS.reducedFade, easing: "linear" },
+          );
+          tabFadeAnimRef.current = anim;
+          anim.onfinish = () => { if (tabFadeAnimRef.current === anim) tabFadeAnimRef.current = null; };
+          anim.oncancel = () => { if (tabFadeAnimRef.current === anim) tabFadeAnimRef.current = null; };
+        }
+      }
+      return;
+    }
+    trackEl.style.transition = "";
+    trackEl.style.transform = targetTransform;
+  }, [activeTab, activeTabIndex]);
+
+  const cancelFilterAnimations = useCallback(() => {
+    for (const anim of filterAnimsRef.current) anim.cancel();
+    filterAnimsRef.current.clear();
+  }, []);
+
+  const selectCommodoreFilter = useCallback((nextId: string | null) => {
+    if (nextId === selectedCommodore) return;
+    const tops = new Map<string, number>();
+    const activePanel = panelRefs.current.get(activeTab);
+    if (activePanel) {
+      for (const node of activePanel.querySelectorAll<HTMLElement>("[data-command-board-card]")) {
+        const id = node.dataset.commandBoardCard;
+        if (id) tops.set(id, node.getBoundingClientRect().top);
+      }
+    }
+    pendingFilterTopsRef.current = tops;
+    pendingFilterChangeRef.current = true;
+    setSelectedCommodore(nextId);
+  }, [activeTab, selectedCommodore]);
+
+  useLayoutEffect(() => {
+    const rosterKey = selectedCommodore ?? "__all__";
+    const rosterBtn = rosterItemRefs.current.get(rosterKey);
+    if (rosterBtn && typeof rosterBtn.scrollIntoView === "function") {
+      rosterBtn.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: isMobileReducedMotion() ? "auto" : "smooth",
+      });
+    }
+    if (!pendingFilterChangeRef.current) return;
+    pendingFilterChangeRef.current = false;
+    cancelFilterAnimations();
+    const activePanel = panelRefs.current.get(activeTab);
+    if (!activePanel) return;
+    const reduced = isMobileReducedMotion();
+    const prevTops = pendingFilterTopsRef.current;
+    pendingFilterTopsRef.current = new Map();
+
+    const trackAnim = (anim: Animation) => {
+      filterAnimsRef.current.add(anim);
+      const cleanup = () => { filterAnimsRef.current.delete(anim); };
+      anim.onfinish = cleanup;
+      anim.oncancel = cleanup;
+    };
+
+    if (reduced) {
+      if (typeof activePanel.animate === "function") {
+        trackAnim(
+          activePanel.animate(
+            [{ opacity: 0.5 }, { opacity: 1 }],
+            { duration: MOBILE_MOTION_MS.reducedFade, easing: "linear" },
+          ),
+        );
+      }
+      return;
+    }
+
+    const cards = Array.from(activePanel.querySelectorAll<HTMLElement>("[data-command-board-card]"));
+    if (cards.length === 0) {
+      const emptyEl = activePanel.querySelector<HTMLElement>(".command-board-col-empty");
+      if (emptyEl && typeof emptyEl.animate === "function") {
+        trackAnim(
+          emptyEl.animate(
+            [
+              { opacity: 0, transform: "translate3d(0, 6px, 0)" },
+              { opacity: 1, transform: "translate3d(0, 0, 0)" },
+            ],
+            { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          ),
+        );
+      }
+      return;
+    }
+
+    let enteredCount = 0;
+    for (const cardEl of cards) {
+      if (typeof cardEl.animate !== "function") continue;
+      const id = cardEl.dataset.commandBoardCard;
+      const prevTop = id ? prevTops.get(id) : undefined;
+      if (prevTop !== undefined) {
+        const deltaY = prevTop - cardEl.getBoundingClientRect().top;
+        if (Math.abs(deltaY) > 1) {
+          trackAnim(
+            cardEl.animate(
+              [
+                { transform: `translate3d(0, ${deltaY}px, 0)` },
+                { transform: "translate3d(0, 0, 0)" },
+              ],
+              { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+            ),
+          );
+        }
+      } else {
+        const delay = Math.min(enteredCount, 4) * 16;
+        enteredCount += 1;
+        trackAnim(
+          cardEl.animate(
+            [
+              { opacity: 0, transform: "translate3d(0, 8px, 0)" },
+              { opacity: 1, transform: "translate3d(0, 0, 0)" },
+            ],
+            { duration: 210, delay, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" },
+          ),
+        );
+      }
+    }
+  }, [activeTab, selectedCommodore, cancelFilterAnimations]);
+
+  useEffect(() => () => {
+    cancelFilterAnimations();
+    tabFadeAnimRef.current?.cancel();
+  }, [cancelFilterAnimations]);
+
+  usePopupDismiss({
+    open: selectedCardId !== null,
+    surfaceRef: mobileInspectorRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      if (reason !== "escape") mobileSheet.dismissImmediately();
+      setSelectedCardId(null);
+    },
+  });
+
+  const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex = (index + delta + COMMAND_BOARD_COLUMNS.length) % COMMAND_BOARD_COLUMNS.length;
+    const nextCol = COMMAND_BOARD_COLUMNS[nextIndex];
+    if (!nextCol) return;
+    setActiveTab(nextCol.id);
+    tabButtonRefs.current.get(nextCol.id)?.focus();
+  }, []);
+
+  return (
+    <div
+      className="command-board-mobile"
+      data-active-tab={activeTab}
+      data-tab-index={activeTabIndex}
+      data-tab-direction={tabDirection}
+      data-filtered={selectedCommodore !== null ? "true" : "false"}
+    >
+      <div className="command-board-roster" role="group" aria-label={t("commandBoard.filterAll")}>
+        <button
+          ref={(el) => {
+            if (el) rosterItemRefs.current.set("__all__", el);
+            else rosterItemRefs.current.delete("__all__");
+          }}
+          type="button"
+          aria-pressed={selectedCommodore === null}
+          className={`command-board-pill is-all${selectedCommodore === null ? " is-active" : ""}`}
+          onClick={() => selectCommodoreFilter(null)}
+        >
+          <span className="command-board-mobile-avatar-ring is-all" aria-hidden="true">
+            <span className="command-board-pill-count">{board.items.length}</span>
+          </span>
+          <span className="command-board-mobile-pill-label">{t("commandBoard.filterAll")}</span>
+        </button>
+        {board.commodores.map((comm) => {
+          const isActive = selectedCommodore === comm.id;
+          return (
+            <button
+              key={comm.id}
+              ref={(el) => {
+                if (el) rosterItemRefs.current.set(comm.id, el);
+                else rosterItemRefs.current.delete(comm.id);
+              }}
+              type="button"
+              aria-pressed={isActive}
+              className={`command-board-pill${isActive ? " is-active" : ""}`}
+              onClick={() => selectCommodoreFilter(isActive ? null : comm.id)}
+            >
+              <span className="command-board-mobile-avatar-ring">
+                <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={34} label="" decorative />
+              </span>
+              <span className="command-board-mobile-pill-label">{comm.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div ref={tabsRef} className="command-board-mobile-tabs" role="tablist">
+        {COMMAND_BOARD_COLUMNS.map((col, idx) => {
+          const count = itemsByColumn.get(col.id)?.length ?? 0;
+          const active = activeTab === col.id;
+          return (
+            <button
+              key={col.id}
+              ref={(el) => {
+                if (el) tabButtonRefs.current.set(col.id, el);
+                else tabButtonRefs.current.delete(col.id);
+              }}
+              type="button"
+              role="tab"
+              id={`command-board-mobile-tab-${col.id}`}
+              aria-selected={active}
+              aria-controls={`command-board-mobile-panel-${col.id}`}
+              tabIndex={active ? 0 : -1}
+              className={`command-board-mobile-tab${active ? " is-active" : ""}`}
+              onClick={() => setActiveTab(col.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, idx)}
+            >
+              <span
+                ref={(el) => {
+                  if (el) tabInnerRefs.current.set(col.id, el);
+                  else tabInnerRefs.current.delete(col.id);
+                }}
+                className="command-board-mobile-tab-inner"
+              >
+                <span className="command-board-mobile-tab-label">{t(col.labelKey)}</span>
+                <span className="command-board-mobile-tab-count">{count}</span>
+              </span>
+            </button>
+          );
+        })}
+        <span ref={indicatorRef} className="command-board-mobile-tab-indicator" aria-hidden="true" />
+      </div>
+
+      <div className="command-board-mobile-viewport">
+        <div
+          ref={trackRef}
+          className="command-board-mobile-track"
+          style={{ transform: `translate3d(-${activeTabIndex * (100 / COMMAND_BOARD_COLUMNS.length)}%, 0, 0)` }}
+        >
+          {COMMAND_BOARD_COLUMNS.map((col) => {
+            const colItems = itemsByColumn.get(col.id) ?? [];
+            const isCurrent = col.id === activeTab;
+            return (
+              <div
+                key={col.id}
+                ref={(el) => {
+                  if (el) panelRefs.current.set(col.id, el);
+                  else panelRefs.current.delete(col.id);
+                }}
+                id={`command-board-mobile-panel-${col.id}`}
+                role="tabpanel"
+                aria-labelledby={`command-board-mobile-tab-${col.id}`}
+                aria-hidden={!isCurrent}
+                inert={!isCurrent}
+                data-column={col.id}
+                className={`command-board-mobile-cards${isCurrent ? " is-active" : ""}`}
+              >
+                {colItems.length > 0 ? colItems.map((item) => {
+                  const comm = commodoreMap.get(item.commodoreId);
+                  if (!comm) return null;
+                  const pendingDispatch = dispatchFor(item);
+                  return (
+                    <CommandBoardCard
+                      key={item.id}
+                      query=""
+                      asks={[]}
+                      item={item}
+                      commodore={comm}
+                      tone={toneOf(commodoreAvatarKey(comm.id))}
+                      language={language}
+                      selected={selectedCardId === item.id}
+                      dragging={false}
+                      movePending={pendingDispatch !== null}
+                      pendingDispatch={pendingDispatch}
+                      hideCommodore={selectedCommodore !== null}
+                      draggable={false}
+                      onAnswer={() => undefined}
+                      onSelect={(_, target) => {
+                        setDecisionTarget(target === "criteria" || target === "review" || target === "followup" ? target : undefined);
+                        setSelectedCardId(item.id);
+                      }}
+                    />
+                  );
+                }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {mobileSheet.presented ? (
+        <div
+          ref={mobileInspectorRef}
+          className={`command-board-mobile-sheet${mobileSheet.closing ? " is-closing" : ""}`}
+          data-sheet-state={mobileSheet.closing ? "closing" : "open"}
+          role="dialog"
+          aria-modal="true"
+          aria-label={mobileSheet.presented.card.title}
+          onClick={(event) => { if (event.target === event.currentTarget) setSelectedCardId(null); }}
+        >
+          <div
+            ref={mobileSheet.panelRef}
+            className="command-board-sheet-panel"
+            onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
+          >
+            <CommandBoardCardSheet
+              key={mobileSheet.presented.card.id}
+              item={mobileSheet.presented.card}
+              decisionTarget={decisionTarget}
+              objectiveId={mobileSheet.presented.card.id}
+              language={language}
+              phone
+              onClose={() => setSelectedCardId(null)}
+              onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(mobileSheet.presented!.card); } : undefined}
+              onSelectObjective={(nextId) => {
+                if (!board.items.some((entry) => entry.id === nextId)) return false;
+                setDecisionTarget(undefined);
+                setSelectedCardId(nextId);
+                return true;
+              }}
+              onDispatch={async (value) => {
+                const targetCard = mobileSheet.presented!.card;
+                const targetCommodore = mobileSheet.presented!.commodore;
+                const finish = beginDispatch(targetCard, null);
+                if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: targetCommodore.name }));
+                setToast(null);
+                try {
+                  const receipt = await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, value);
+                  finish(true, receipt);
+                  const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
+                  setRenderedToast(sentText);
+                  setToast(sentText);
+                } catch (caught) {
+                  finish(false);
+                  throw caught;
+                }
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {mobileToastMotion.mounted && activeMobileToast ? (
+        <div
+          className={`command-board-toast${mobileToastMotion.closing ? " is-closing" : ""}`}
+          data-motion-state={mobileToastMotion.motionState}
+          role="status"
+          onAnimationEnd={(event) => {
+            if (mobileToastMotion.closing && event.target === event.currentTarget) mobileToastMotion.finishClosing();
+          }}
+        >
+          {activeMobileToast}
+        </div>
+      ) : null}
     </div>
   );
 }

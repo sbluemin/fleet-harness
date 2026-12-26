@@ -94,6 +94,27 @@ export function ProviderMark({ provider }: { readonly provider: LaunchProviderGl
   );
 }
 
+export function RoutingPoolGlyphStack({ providers, animatePop = false }: {
+  readonly providers: readonly { readonly id: ModelProviderId; readonly waiting?: boolean }[];
+  readonly animatePop?: boolean;
+}) {
+  const shown = providers.slice(0, providers.length > 3 ? 2 : 3);
+  return (
+    <span className="commodore-pool-stack" aria-hidden="true">
+      {shown.map((item) => (
+        <span
+          key={item.id}
+          className={`commodore-pool-st is-${item.id}${item.waiting ? " is-waiting" : ""}${animatePop ? " is-pop" : ""}`}
+        >
+          {launchProviderGlyph(item.id)}
+        </span>
+      ))}
+      {providers.length > 3 ? <span className="commodore-pool-st is-more">+{providers.length - 2}</span> : null}
+      {providers.length === 0 ? <span className="commodore-pool-plus">＋</span> : null}
+    </span>
+  );
+}
+
 function bindingWindows(provider: ProviderDto | undefined, quotaScopes: readonly string[] | undefined): readonly QuotaWindow[] {
   if (!provider || (provider.status !== "ok" && provider.status !== "stale")) return [];
   return (provider.windows ?? []).filter((window) => window.isAggregate !== true

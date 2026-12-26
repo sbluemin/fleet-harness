@@ -376,6 +376,7 @@
      대화 독 메뉴·설정 모달이 이미 쓰던 값을 이름으로 올렸다. */
   --radius-lg: 16px;
   --radius-xl: 20px;
+  --radius-sheet: 28px;
   /* 대화 말풍선 반경 — 그룹 대화(group-chat.css)와 1:1 대화(conversation.css)가 같은 값을 함께 쓴다. 기본 22는
      한 줄 말풍선이 높이의 절반이라 알약으로 서는 사람 승인 시안 값이고, 라이트 규칙만 18을 쓴다. */
   --bubble-radius: 22px;
@@ -1030,7 +1031,7 @@
    본문 글자 #f5f5f5(97%) = --ink-pearl, 시각·보조 글자 #a7a7a7(72.8%) = --ink-muted.
    강조(brass 금색)·신호·정체성 색은 퇴역한 Carbon 팔레트의 값을 이어받았다 — 면과 글자만 레퍼런스처럼 중립이고, 금색 강조는 Fleet 의 것을 지킨다.
    측정 근거: 목표 증거 ref/(measure-colors.mjs·colors.json, measure-geometry.mjs) 와 tobe/token-changes.md. */
-:root:not([data-theme="light"]) {
+:root:not([data-view-mode="mobile"]):not([data-theme="light"]) {
   --ink-abyss: oklch(15% 0 0);
   --ink-deep: oklch(17.8% 0 0);
   --ink-mid: oklch(26.9% 0 0);
@@ -1171,7 +1172,7 @@
     --dialog-scrim: oklch(0% 0 0 / 69.7%);
     --dialog-scrim-backdrop: none;
   }
-  :root[data-theme="light"] {
+  :root[data-theme="light"]:not([data-view-mode="mobile"]) {
     --dialog-scrim: oklch(0% 0 0 / 50%);
     --dialog-scrim-backdrop: none;
   }
@@ -1189,6 +1190,440 @@
     --glass-pane-light: transparent;
     --glass-rim: transparent;
   }
+}
+
+/* 모바일 읽기 세리프의 라틴 전용 가족 — 기기에 이미 있는 세리프를 이름으로 부르고(번들하지 않음),
+   라틴 범위만 맡아 한글·한자·가나는 --m-reading의 다음 가족(고딕)으로 넘긴다. Android는 시스템
+   Noto Serif를, Apple은 Georgia를 잡는다. 둘 다 없으면 이 가족이 비어 고딕으로 떨어진다. */
+@font-face {
+  font-family: "Fleet Reading Latin";
+  font-style: normal;
+  font-weight: 400;
+  src: local("Noto Serif"), local("NotoSerif-Regular"), local("NotoSerif"), local("Georgia");
+  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
+}
+
+@font-face {
+  font-family: "Fleet Reading Latin";
+  font-style: normal;
+  font-weight: 600 700;
+  src: local("Noto Serif Bold"), local("NotoSerif-Bold"), local("Georgia Bold"), local("Georgia-Bold");
+  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
+}
+
+@font-face {
+  font-family: "Fleet Reading Latin";
+  font-style: italic;
+  font-weight: 400;
+  src: local("Noto Serif Italic"), local("NotoSerif-Italic"), local("Georgia Italic"), local("Georgia-Italic");
+  unicode-range: U+0000-024F, U+0259, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF;
+}
+
+/* ── 모바일 팔레트 (data-view-mode="mobile" × data-mobile-scheme) ───────────────── */
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"],
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] {
+  --m-sans: "Noto Sans KR", system-ui, -apple-system, "Roboto", "Apple SD Gothic Neo", sans-serif;
+  --m-reading: "Fleet Reading Latin", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, -apple-system, "Roboto", sans-serif;
+  --m-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Roboto Mono", "Nanum Gothic Coding", monospace;
+
+  --m-font-scale: 1;
+  --m-fs-micro: calc(11px * var(--m-font-scale));
+  --m-fs-small: calc(12px * var(--m-font-scale));
+  --m-fs-caption: calc(13px * var(--m-font-scale));
+  --m-fs-mono: calc(13px * var(--m-font-scale));
+  --m-fs-meta: calc(14px * var(--m-font-scale));
+  --m-fs-secondary: calc(15px * var(--m-font-scale));
+  --m-fs-list: calc(16px * var(--m-font-scale));
+  --m-fs-body: calc(17px * var(--m-font-scale));
+  --m-fs-title: calc(18px * var(--m-font-scale));
+  --m-fs-heading: calc(22px * var(--m-font-scale));
+  --t-2xs: var(--m-fs-micro);
+  --t-xs: var(--m-fs-small);
+  --t-sm: var(--m-fs-caption);
+  --t-md: var(--m-fs-secondary);
+  --t-base: var(--m-fs-list);
+  --t-lg: var(--m-fs-body);
+  --t-xl: var(--m-fs-heading);
+  --radius-xs: 8px;
+  --radius-md: 14px;
+  /* [doctrine] 모바일 배치 안에서만 매치되는 아래 일곱 줄이 사람 설정을 덮는 유일한 자리다. */
+  --font-ui: var(--m-sans) !important;
+  --font-content: var(--m-reading) !important;
+  --font-code: var(--m-mono) !important;
+  --font-ui-size: var(--m-fs-list) !important;
+  --font-content-size: var(--m-fs-body) !important;
+  --font-code-size: var(--m-fs-mono) !important;
+  --font-ui-scale: var(--m-font-scale) !important;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
+  --gauge-texture: 0%;
+  --gauge-drift: paused;
+  --gauge-weight-quiet: 100%;
+  --gauge-weight-warn: 100%;
+  --gauge-weight-critical: 100%;
+  --quiet-halo-gain: 0;
+
+  --text-primary: var(--m-text);
+  --text-secondary: var(--m-text-nav);
+  --text-tertiary: var(--m-text-muted);
+  --text-on-brass: var(--m-on-inverse);
+  --identity-bubble-crimson: color-mix(in oklab, var(--mongle-crimson) 70%, var(--mongle-face));
+  --identity-bubble-amber: color-mix(in oklab, var(--mongle-amber) 70%, var(--mongle-face));
+  --identity-bubble-moss: color-mix(in oklab, var(--mongle-moss) 70%, var(--mongle-face));
+  --identity-bubble-teal: color-mix(in oklab, var(--mongle-teal) 70%, var(--mongle-face));
+  --identity-bubble-cerulean: color-mix(in oklab, var(--mongle-cerulean) 70%, var(--mongle-face));
+  --identity-bubble-indigo: color-mix(in oklab, var(--mongle-indigo) 70%, var(--mongle-face));
+  --identity-bubble-plum: color-mix(in oklab, var(--mongle-plum) 70%, var(--mongle-face));
+  --identity-bubble-rose: color-mix(in oklab, var(--mongle-rose) 70%, var(--mongle-face));
+  --live-sweep-trough: var(--m-text-faint);
+  --live-sweep-crest: var(--m-text);
+
+  --hairline: var(--m-hairline);
+  --hairline-strong: var(--m-hairline-strong);
+
+  --ink-abyss: var(--m-bg-deep);
+  --ink-deep: var(--m-bg);
+  --ink-mid: var(--m-surface);
+  --ink-veil: var(--m-chip);
+  --ink-rim: var(--m-hairline-strong);
+  --ink-fog: var(--m-text-faint);
+  --ink-muted: var(--m-text-muted);
+  --ink-spectral: var(--m-text-nav);
+  --ink-pearl: var(--m-text);
+
+  --brass: var(--m-inverse);
+  --brass-bright: var(--m-inverse);
+  --brass-deep: var(--m-selected);
+  --brass-quiet: var(--m-selected);
+  --brass-ink: var(--m-text);
+  --brass-quiet-ink: var(--m-text);
+  --brass-glow: color-mix(in srgb, var(--m-inverse) 12%, transparent);
+  --role-commodore: oklch(77% 0.085 64);
+  --role-commodore-ink: var(--role-commodore);
+  --brass-halo: 0 0 transparent;
+  --apex-halo: 0 0 transparent;
+  --crest-halo: 0 0 transparent;
+
+  --aurora: var(--m-awaiting);
+  --aurora-deep: var(--m-awaiting);
+  --aurora-ink: var(--m-awaiting);
+  --aurora-glow: var(--m-awaiting-glow);
+  --warn: var(--m-running);
+  --warn-ink: var(--m-running);
+  --warn-glow: var(--m-running-glow);
+  --positive: var(--m-idle);
+  --positive-ink: var(--m-idle);
+  --positive-glow: var(--m-idle-glow);
+  --coral: var(--m-danger);
+  --coral-ink: var(--m-danger);
+  --coral-glow: var(--m-danger-glow);
+  --apex-ink: var(--apex);
+  --crest-ink: var(--crest);
+  --glance-person: var(--m-running);
+  --map-core: var(--m-map-core);
+  --map-description: var(--m-map-description);
+  --map-branch-person: var(--m-map-branch-person);
+  --map-branch-theater: var(--m-map-branch-theater);
+  --map-branch-lessons: var(--m-map-branch-lessons);
+  --map-branch-crew: var(--m-map-branch-crew);
+  --map-objective: var(--m-map-objective);
+  --map-link: var(--m-map-link);
+  --map-stage-core: var(--m-map-stage-core);
+  --map-stage-edge: var(--m-map-stage-edge);
+  --map-stage-grid: var(--m-map-stage-grid);
+
+  --gauge-face: var(--m-surface);
+  --gauge-face-rim: transparent;
+  --gauge-slider-lift: var(--gauge-face-lift);
+  --gauge-slider-lift-strong: var(--gauge-face-lift-strong);
+  --gauge-fill: var(--m-text-nav);
+  --gauge-apex: var(--apex);
+  --gauge-crest: var(--crest);
+  --gauge-rim: var(--m-hairline-strong);
+  --gauge-fill-neutral: var(--m-text-muted);
+  --gauge-fill-warn: var(--m-running);
+
+  --canvas-abyss: var(--m-bg-deep);
+  --canvas-sea-core: var(--m-bg);
+  --canvas-sea-far: var(--m-bg);
+
+  --id-crimson: var(--m-id-crimson);
+  --id-amber: var(--m-id-amber);
+  --id-moss: var(--m-id-moss);
+  --id-teal: var(--m-id-teal);
+  --id-cerulean: var(--m-id-cerulean);
+  --id-indigo: var(--m-id-indigo);
+  --id-plum: var(--m-id-plum);
+  --id-rose: var(--m-id-rose);
+  --identity-file-code: var(--m-id-cerulean);
+  --identity-file-markup: var(--m-id-amber);
+  --identity-file-data: var(--m-id-moss);
+  --identity-file-config: var(--m-id-teal);
+  --identity-file-error: var(--m-id-crimson);
+  --identity-small-tag: var(--m-text-faint);
+
+  --surface-glass: var(--m-surface);
+  --surface-chrome: var(--m-bg);
+  --surface-panel: var(--m-bg);
+  --surface-panel-raised: var(--m-surface);
+  --surface-round-control: var(--m-surface);
+  --surface-capsule: var(--m-surface);
+  --surface-capsule-rim: var(--m-hairline-strong);
+  --surface-glass-strong: var(--m-surface);
+  --surface-pillar: var(--m-surface);
+  --surface-rim: var(--m-hairline);
+  --surface-rim-strong: var(--m-hairline-strong);
+
+  --popover-face: var(--m-surface);
+  --popover-rim: var(--m-hairline);
+  --popover-icon-ink: var(--text-secondary);
+  --popover-font-size: var(--t-base);
+  --popover-line-height: 1.5;
+  --popover-row: 44px;
+  --popover-row-radius: 8px;
+  --popover-shadow: var(--m-shadow);
+  --popover-surface-shadow: var(--popover-ring), var(--m-shadow);
+  --wash-hover: var(--m-chip);
+  --wash-selected: var(--m-selected);
+  --dialog-shadow: var(--m-shadow);
+  --dialog-surface-shadow: var(--popover-ring), var(--m-shadow);
+  --popover-divider: var(--m-hairline);
+  --surface-rule-soft: var(--m-hairline);
+  --dialog-scrim: var(--m-scrim);
+  --dialog-scrim-backdrop: none;
+
+  --glass-underlay: var(--m-surface);
+  --float-underlay: var(--m-surface);
+  --glass-tint-strong: var(--m-surface);
+  --glass-tint-rail: var(--m-surface);
+  --glass-tint-expanded: var(--m-surface);
+  --glass-panel-face: var(--m-bg);
+  --glass-tint-deep: var(--m-bg);
+  --glass-tint-chrome: var(--m-bg);
+  --glass-tint-panel: var(--m-bg);
+  --glass-tint-panel-face: var(--m-bg);
+  --glass-tint-caption: var(--m-bg);
+  --glass-pane-light: transparent;
+  --glass-rim: transparent;
+  --glass-bevel: transparent;
+  --glass-lift: var(--m-shadow);
+
+  --control-rest: var(--m-chip);
+  --control-rest-hover: var(--m-selected);
+  --control-wash: var(--m-selected);
+  --control-wash-hover: var(--m-chip);
+  --control-hover-rim: var(--m-hairline-strong);
+  --control-tint-ink: var(--m-text);
+  --control-switch-off-track: var(--m-chip);
+  --control-switch-off-rim: var(--m-hairline-strong);
+  --control-switch-off-knob: var(--m-text-muted);
+
+  --quiet-switch-track: var(--m-inverse);
+  --quiet-switch-rim: var(--m-inverse);
+  --quiet-switch-knob: var(--m-on-inverse);
+  --quiet-choice-rim: var(--m-hairline-strong);
+  --quiet-choice-fill: var(--m-selected);
+  --quiet-decor-ink: var(--m-text-muted);
+  --quiet-chip-fill: var(--m-chip);
+  --quiet-anchor-ink: var(--m-text-nav);
+  --quiet-anchor-active-fill: var(--m-inverse);
+  --quiet-anchor-active-ink: var(--m-on-inverse);
+  --quiet-anchor-ring: transparent;
+  --quiet-resume-rim: var(--m-hairline-strong);
+  --quiet-resume-fill: var(--m-chip);
+  --quiet-resume-ink: var(--m-text);
+  --quiet-count-fill: var(--m-chip);
+  --quiet-count-ink: var(--m-text-muted);
+
+  --shadow-floating: var(--m-shadow);
+  --shadow-soft: 0 0 transparent;
+  --shadow-anchor: 0 0 transparent;
+  --scrollbar-thumb: color-mix(in srgb, var(--m-text-muted) 30%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--m-text-muted) 50%, transparent);
+  --scrollbar-thumb-classic: color-mix(in srgb, var(--m-text-muted) 45%, transparent);
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"] {
+  color-scheme: dark;
+
+  --m-bg-deep: #000000;
+  --m-bg: #050505;
+  --m-surface: #2c2c2c;
+  --dialog-cancel-face: oklch(27% 0 0);
+  --m-chip: rgb(245 245 245 / 6%);
+  --m-selected: rgb(245 245 245 / 8%);
+  --m-hairline: rgb(245 245 245 / 10%);
+  --m-hairline-strong: #3d3d3d;
+  --m-handle: #4a4a4a;
+  --m-text: #f5f5f5;
+  --m-text-nav: rgb(245 245 245 / 66%);
+  --m-text-muted: rgb(245 245 245 / 54%);
+  --m-text-faint: rgb(245 245 245 / 54%);
+  --m-inverse: #f5f5f5;
+  --m-on-inverse: #282828;
+  --m-scrim: rgb(0 0 0 / 69.7%);
+  /* Doctrine: 합성 그림자 목록에서도 링을 지키는 무채색 무그림자 값. */
+  --m-shadow: 0 0 transparent;
+  --link-ink: oklch(74% 0.13 258);
+  --m-awaiting: #6fc6d6;
+  --m-running: #d9b46a;
+  --m-idle: #74c99a;
+  --m-danger: #e66767;
+  --m-awaiting-glow: rgb(111 198 214 / 0.16);
+  --m-running-glow: rgb(217 180 106 / 0.16);
+  --m-idle-glow: rgb(116 201 154 / 0.16);
+  --m-danger-glow: rgb(230 103 103 / 0.16);
+  --m-id-crimson: #d49a95;
+  --m-id-amber: #c8a47a;
+  --m-id-moss: #94b68c;
+  --m-id-teal: #75b9b4;
+  --m-id-cerulean: #7fb2d1;
+  --m-id-indigo: #a0a7d7;
+  --m-id-plum: #be9dc8;
+  --m-id-rose: #ce99b1;
+
+  --apex: oklch(74% 0.11 296);
+  --apex-glow: oklch(74% 0.11 296 / 16%);
+  --crest: oklch(74% 0.11 48);
+  --crest-glow: oklch(74% 0.11 48 / 16%);
+  --gauge-face-lift: 0 1px 3px rgb(0 0 0 / 0.55);
+  --gauge-face-lift-strong: 0 2px 8px rgb(0 0 0 / 0.62);
+  --control-field: var(--m-bg);
+
+  --agent-control-badge: oklch(57% 0.16 285);
+  --agent-control-badge-title-dim: oklch(67% 0.125 290);
+  --agent-control-badge-title-vivid: oklch(77% 0.12 290);
+  --agent-control-badge-title-crest-dim: oklch(87% 0.068 290);
+  --agent-control-badge-title-crest-vivid: oklch(96% 0.02 290);
+  --id-space-ink: oklch(80% 0.01 245);
+  --provider-claude: oklch(76% 0.09 62);
+  --provider-codex: oklch(78% 0.035 248);
+  --provider-gemini: oklch(72% 0.09 255);
+  --provider-antigravity: oklch(73% 0.085 288);
+  --provider-anthropic: oklch(71% 0.085 310);
+  --popover-icon-ink: rgb(245 245 245 / 64%);
+  --m-map-core: var(--mongle-teal);
+  --m-map-description: var(--mongle-teal);
+  --m-map-branch-person: oklch(81% 0.125 74);
+  --m-map-branch-theater: oklch(75% 0.125 248);
+  --m-map-branch-lessons: oklch(76% 0.135 316);
+  --m-map-branch-crew: oklch(82% 0.115 118);
+  --m-map-objective: oklch(68% 0.018 245);
+  --m-map-link: oklch(78% 0.02 240);
+  --m-map-stage-core: oklch(19.5% 0.012 245);
+  --m-map-stage-edge: oklch(12.5% 0.008 245);
+  --m-map-stage-grid: oklch(78% 0.016 245 / 6.5%);
+  --identity-section-chip-ink-mix: 25%;
+  --identity-section-chip-tint: 16%;
+  --context-rail-accent: oklch(82% 0.07 190);
+  --composer-ref-blue: oklch(71.5% 0.155 252);
+  --composer-ref-red: oklch(67.8% 0.185 26);
+  --composer-ref-emerald: oklch(74.2% 0.135 158);
+  --composer-ref-violet: oklch(71.2% 0.165 292);
+  --composer-ref-amber: oklch(76.8% 0.135 76);
+  --composer-ref-teal: oklch(73.2% 0.095 202);
+  --composer-ref-rose: oklch(71.2% 0.145 356);
+  --composer-ref-indigo: oklch(67.2% 0.165 274);
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] {
+  color-scheme: light;
+
+  --m-bg-deep: #f5f5f5;
+  --m-bg: #fcfcfc;
+  --m-surface: #ffffff;
+  --dialog-cancel-face: oklch(96% 0 0);
+  --m-chip: rgb(28 28 28 / 6%);
+  --m-selected: rgb(28 28 28 / 8%);
+  --m-hairline: rgb(28 28 28 / 12%);
+  --m-hairline-strong: #d3d3d3;
+  --m-handle: #ebebeb;
+  --m-text: #1c1c1c;
+  --m-text-nav: rgb(28 28 28 / 68%);
+  --m-text-muted: rgb(28 28 28 / 56%);
+  --m-text-faint: rgb(28 28 28 / 56%);
+  --m-inverse: #1c1c1c;
+  --m-on-inverse: #ffffff;
+  --m-scrim: rgb(0 0 0 / 50%);
+  /* Doctrine: 무채색 팝오버 그림자(깊이 예외). */
+  --m-shadow: 0 10px 20px -3px #1c1c1c1a, 0 4px 6px -4px #1c1c1c1a, 0 0 0 1px #1c1c1c01;
+  --link-ink: oklch(47% 0.165 260);
+  --m-awaiting: #0f7487;
+  --m-running: #8f6512;
+  --m-idle: #1a7a4b;
+  --m-danger: #b8352f;
+  --m-awaiting-glow: rgb(15 116 135 / 0.14);
+  --m-running-glow: rgb(143 101 18 / 0.14);
+  --m-idle-glow: rgb(26 122 75 / 0.14);
+  --m-danger-glow: rgb(184 53 47 / 0.14);
+  --m-id-crimson: #924c47;
+  --m-id-amber: #85581b;
+  --m-id-moss: #44703b;
+  --m-id-teal: #00746f;
+  --m-id-cerulean: #1c6b91;
+  --m-id-indigo: #575d99;
+  --m-id-plum: #7a5186;
+  --m-id-rose: #8b4b6b;
+
+  --apex: oklch(50% 0.14 296);
+  --apex-glow: oklch(50% 0.14 296 / 14%);
+  --crest: oklch(50% 0.14 48);
+  --crest-glow: oklch(50% 0.14 48 / 14%);
+  --gauge-face-lift: 0 1px 3px rgb(28 28 28 / 0.26);
+  --gauge-face-lift-strong: 0 2px 8px rgb(28 28 28 / 0.34);
+  --control-field: var(--m-surface);
+
+  --agent-control-badge: oklch(57% 0.24 285);
+  --agent-control-badge-title-dim: oklch(50% 0.14 290);
+  --agent-control-badge-title-vivid: oklch(42% 0.185 290);
+  --agent-control-badge-title-crest-dim: oklch(34% 0.145 290);
+  --agent-control-badge-title-crest-vivid: oklch(25% 0.12 290);
+  --id-space-ink: oklch(45% 0.012 245);
+  --provider-claude: oklch(54% 0.135 62);
+  --provider-codex: oklch(43% 0.035 255);
+  --provider-gemini: oklch(48% 0.1 255);
+  --provider-antigravity: oklch(51% 0.1 288);
+  --provider-anthropic: oklch(47% 0.095 310);
+  --popover-icon-ink: rgb(28 28 28 / 66%);
+  --m-map-core: oklch(52% 0.115 190);
+  --m-map-description: oklch(52% 0.115 190);
+  --m-map-branch-person: oklch(58% 0.14 68);
+  --m-map-branch-theater: oklch(50% 0.145 250);
+  --m-map-branch-lessons: oklch(50% 0.155 316);
+  --m-map-branch-crew: oklch(54% 0.13 128);
+  --m-map-objective: oklch(52% 0.018 245);
+  --m-map-link: oklch(48% 0.02 240);
+  --m-map-stage-core: oklch(99.2% 0.003 90);
+  --m-map-stage-edge: oklch(94.2% 0.007 240);
+  --m-map-stage-grid: oklch(32% 0.02 245 / 7%);
+  --identity-section-chip-ink-mix: 100%;
+  --identity-section-chip-tint: 12%;
+  --context-rail-accent: oklch(44% 0.095 195);
+  --composer-ref-blue: oklch(54.5% 0.185 256);
+  --composer-ref-red: oklch(55.2% 0.195 27);
+  --composer-ref-emerald: oklch(54.2% 0.135 158);
+  --composer-ref-violet: oklch(53.5% 0.235 284);
+  --composer-ref-amber: oklch(57.5% 0.145 68);
+  --composer-ref-teal: oklch(53.5% 0.105 204);
+  --composer-ref-rose: oklch(52.8% 0.175 356);
+  --composer-ref-indigo: oklch(50.2% 0.195 272);
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme][data-mobile-font-scale="small"] {
+  --m-font-scale: 0.9;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme][data-mobile-font-scale="large"] {
+  --m-font-scale: 1.15;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"],
+:root[data-view-mode="mobile"][data-mobile-scheme="light"],
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"] body,
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] body {
+  background: var(--m-bg);
 }
 
 *,

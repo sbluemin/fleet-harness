@@ -964,6 +964,26 @@ export const commodoreEn = {
   "commodore.intel.addLead": "Commander pick · from {effort}",
   "commodore.intel.addBest": "Best {n}",
   "commodore.intel.source": "Intelligence scores: {name}, read {date}. Automatic Commander assignment uses recommended efforts up to XHIGH when available.",
+  "commodore.mobile.delete": "Delete Commodore",
+  "commodore.pool.mobileScope": "Shared across all Commodores",
+  "commodore.pool.mobileEmpty": "Empty",
+  "commodore.pool.mobileCount": "{n}",
+  "commodore.mobile.sending": "Sending…",
+  "commodore.mobile.loading": "Loading the log…",
+  "commodore.mobile.thinking": "Thinking…",
+  "commodore.mobile.openExperiments": "Open experiments",
+  "commodore.mobile.usage": "Usage",
+  "commodore.mobile.openPanel": "Open the Commodore's details",
+  "commodore.mobile.more": "More for this Commodore",
+  "commodore.mobile.theaters": "Theaters",
+  "commodore.mobile.edit": "Edit",
+  "commodore.mobile.editAria": "Change {name}'s name and look",
+  "commodore.mobile.sections": "Commodore sections",
+  "commodore.mobile.attention": "Needs you {n}",
+  "commodore.mobile.running": "In progress {n}",
+  "commodore.mobile.count": "{n}",
+  "commodore.plugins.auth.openBrowser": "Open in browser",
+  "commodore.intel.mobileNote": "Recommended · {effort}+",
 };
 
 export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
@@ -1928,9 +1948,29 @@ export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
   "commodore.intel.addLead": "지휘관 추천 · {effort}부터",
   "commodore.intel.addBest": "최고 {n}",
   "commodore.intel.source": "지능 점수: {name} ({date} 기준). 지휘관 자동 배정에는 사용 가능한 XHIGH 이하 추천 조합을 우선해요.",
+  "commodore.mobile.delete": "사령관 삭제",
+  "commodore.pool.mobileScope": "모든 사령관 공통",
+  "commodore.pool.mobileEmpty": "비어 있음",
+  "commodore.pool.mobileCount": "{n}개",
+  "commodore.mobile.sending": "보내는 중…",
+  "commodore.mobile.loading": "기록을 불러오는 중…",
+  "commodore.mobile.thinking": "판단 중…",
+  "commodore.mobile.openExperiments": "실험 기능 열기",
+  "commodore.mobile.usage": "사용",
+  "commodore.mobile.openPanel": "사령관 세부 열기",
+  "commodore.mobile.more": "사령관 더보기",
+  "commodore.mobile.theaters": "작전 구역",
+  "commodore.mobile.edit": "편집",
+  "commodore.mobile.editAria": "{name}의 이름·모양 바꾸기",
+  "commodore.mobile.sections": "사령관 구역",
+  "commodore.mobile.attention": "확인 필요 {n}",
+  "commodore.mobile.running": "진행 중 {n}",
+  "commodore.mobile.count": "{n}개",
+  "commodore.plugins.auth.openBrowser": "브라우저에서 열기",
+  "commodore.intel.mobileNote": "추천 모델 · {effort}부터",
 };
 
 export type CommodoreMessageKey = keyof typeof commodoreEn;
 const messages = { en: commodoreEn, ko: commodoreKo } as const;
 const translators: Record<ConsoleLocale, Translate<CommodoreMessageKey>> = { en: createTranslator(messages, "en"), ko: createTranslator(messages, "ko") };
-export function getT(locale: ConsoleLocale | undefined): Translate<CommodoreMessageKey> { return translators[locale ?? "en"]; }
+export function getT(locale: ConsoleLocale | undefined, _mobile = false): Translate<CommodoreMessageKey> { return translators[locale ?? "en"]; }

@@ -1,4 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
+import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot } from "../../objectives/shared/commodore-board-client.js";
 
@@ -45,6 +48,7 @@ export const subscribeFinishedObjectivesStore = (listener: () => void) => { fini
 export const findFinishedObjective = (id: string) => board?.findFinished(id) ?? null;
 export const goToObjective = (id: string, theaterId: string, done?: boolean) => board?.openObjective(id, theaterId, done);
 export const openObjectiveFromCluster = (theaterId?: string, objectiveId?: string) => board?.openObjectiveFromCluster(theaterId, objectiveId);
+export const openObjectiveOnPhone = (objectiveId: string, theaterId?: string) => board?.openObjectiveOnPhone(objectiveId, theaterId);
 export const renderObjectiveAvatar = (commodoreId: string, objectiveId: string, size: number) => board?.renderObjectiveAvatar(commodoreId, objectiveId, size) ?? null;
 export const renderHandedFollowup = (objectiveId: string, options: Parameters<CommodoreBoardClient["renderHandedFollowup"]>[1]) => board?.renderHandedFollowup(objectiveId, options) ?? null;
 export const renderInboxDetail = (objectiveId: string, kind: Parameters<CommodoreBoardClient["renderInboxDetail"]>[1], options: Parameters<CommodoreBoardClient["renderInboxDetail"]>[2]) => board?.renderInboxDetail(objectiveId, kind, options) ?? null;
@@ -53,7 +57,23 @@ export const extendObjective = (objectiveId: string, language: "en" | "ko", cont
 export const isRunningObjective = (objective: CommodoreBoardObjective) => objective.running;
 export const isCommodoreWaiting = (objective: CommodoreBoardObjective) => objective.waiting;
 
-/** 출처 링크는 목표 대화로 간다. */
+/** 목표 자체의 장소를 표시 문맥으로 쓰되, 소유 UUID를 Theater 자리로 넘기지 않는다. */
+export function openOwnedObjectiveOnPhone(commodoreId: string, objectiveId: string): void {
+  const objective = board?.read(commodoreId).objectives.find((row) => row.id === objectiveId) ?? board?.findFinished(objectiveId);
+  board?.openObjectiveOnPhone(objectiveId, objective?.theaterId);
+}
+
+export function openCommanderOnPhone(commodoreId: string, objectiveId: string): void {
+  if (!getState().objectiveRecords.some((record) => record.id === objectiveId && record.commodoreId === commodoreId)) {
+    openOwnedObjectiveOnPhone(commodoreId, objectiveId);
+    return;
+  }
+  setMobileDestination({ kind: "home" });
+  focusObjective(objectiveId);
+}
+
+/** 폰의 기존 착지 예약은 유지하고, 데스크톱 출처 링크는 목표 대화로 간다. */
 export const revealObjective = (input: { readonly objectiveId: string }) => {
-  board?.openObjectiveFromCluster(undefined, input.objectiveId);
+  if (getViewModeSnapshot().effective === "mobile") board?.revealObjective(input);
+  else board?.openObjectiveFromCluster(undefined, input.objectiveId);
 };

@@ -52,7 +52,7 @@ function usePillTakeoverPhase(takeover: ConversationPillTakeover | null) {
 }
 
 /** 자동 폭의 이전 값에서 새 값으로 옮긴다. 중간에 방향이 바뀌어도 현재 실측 폭에서 이어 간다. */
-function usePillMorphWidth(ref: RefObject<HTMLDivElement | null>, key: string | null, phase: PillTakeoverPhase): void {
+function usePillMorphWidth(ref: RefObject<HTMLDivElement | null>, key: string | null, phase: PillTakeoverPhase, mobile: boolean): void {
   const width = useRef(0);
   const previous = useRef(key);
   const flipping = useRef(false);
@@ -60,11 +60,11 @@ function usePillMorphWidth(ref: RefObject<HTMLDivElement | null>, key: string | 
   phaseRef.current = phase;
   const sync = (element: HTMLElement) => element.classList.toggle(PILL_MORPHING_CLASS, flipping.current || phaseRef.current === "out");
   useLayoutEffect(() => {
-    if (ref.current) sync(ref.current);
-  }, [phase, ref]); // eslint-disable-line react-hooks/exhaustive-deps -- sync 는 ref 만 읽는다.
+    if (ref.current && !mobile) sync(ref.current);
+  }, [phase, ref, mobile]); // eslint-disable-line react-hooks/exhaustive-deps -- sync 는 ref 만 읽는다.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element || mobile) return;
     width.current = element.getBoundingClientRect().width;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -72,10 +72,10 @@ function usePillMorphWidth(ref: RefObject<HTMLDivElement | null>, key: string | 
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, mobile]);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || previous.current === key) return;
+    if (!element || mobile || previous.current === key) return;
     previous.current = key;
     const from = element.style.width ? element.getBoundingClientRect().width : width.current;
     element.style.transition = "none";
@@ -102,11 +102,11 @@ function usePillMorphWidth(ref: RefObject<HTMLDivElement | null>, key: string | 
       width.current = element.getBoundingClientRect().width;
     }, phase === "in" ? OPEN_MS : CLOSE_MS);
     return () => window.clearTimeout(timer);
-  }, [key, ref]); // eslint-disable-line react-hooks/exhaustive-deps -- phase 는 같은 전환의 out → idle 때 폭 전환을 재시작하지 않는다.
+  }, [key, ref, mobile]); // eslint-disable-line react-hooks/exhaustive-deps -- phase 는 같은 전환의 out → idle 때 폭 전환을 재시작하지 않는다.
 }
 
 /** 주인의 아바타·이름 DOM 은 바꾸지 않는다. 상대와 부가 제어만 같은 pill 안에서 접고 편다. */
-export function ConversationPill({ takeover, label, onPress, expanded, buttonRef, children, controls, lead, className }: {
+export function ConversationPill({ takeover, label, onPress, expanded, buttonRef, children, controls, lead, mobile = false, className }: {
   readonly takeover: ConversationPillTakeover | null;
   /** 주인 단추 앞에 서는 머리(「사령관 ⇄」) — 대화가 pill 을 넓히는 동안(전언 상대가 붙는 동안)에는 접힌다. */
   readonly lead?: ReactNode;
@@ -116,20 +116,21 @@ export function ConversationPill({ takeover, label, onPress, expanded, buttonRef
   readonly buttonRef?: RefObject<HTMLButtonElement | null> | undefined;
   readonly children: ReactNode;
   readonly controls?: ReactNode;
+  readonly mobile?: boolean;
   readonly className?: string;
 }) {
   const { shown, phase } = usePillTakeoverPhase(takeover);
   const taken = phase === "in";
   const detailsButton = !taken && Boolean(onPress);
   const ref = useRef<HTMLDivElement | null>(null);
-  usePillMorphWidth(ref, taken ? shown?.key ?? null : null, phase);
+  usePillMorphWidth(ref, taken ? shown?.key ?? null : null, phase, mobile);
   useLayoutEffect(() => {
     const element = ref.current;
     const peer = element?.querySelector<HTMLElement>(".conversation-pill-takeover");
     if (taken && element && peer) element.style.setProperty("--pill-peer-left", `${peer.offsetLeft}px`);
   }, [taken, shown?.key]);
   return (
-    <div ref={ref} className={`conversation-pill conversation-pill-host${className ? ` ${className}` : ""}`} data-takeover={taken || undefined} data-phase={phase} id={shown?.id} role={shown ? "group" : undefined} aria-label={shown?.label} onKeyDown={taken ? shown?.onKeyDown : undefined}>
+    <div ref={ref} className={`${mobile ? "mobile-conv-pill" : "conversation-pill"} conversation-pill-host${className ? ` ${className}` : ""}`} data-takeover={taken || undefined} data-phase={phase} id={shown?.id} role={shown ? "group" : undefined} aria-label={shown?.label} onKeyDown={taken ? shown?.onKeyDown : undefined}>
       {lead ? <span className="conversation-pill-lead" hidden={taken || undefined}>{lead}</span> : null}
       {detailsButton ? (
         <button ref={buttonRef} type="button" className="conversation-pill-details" aria-label={label} aria-expanded={expanded} onClick={onPress}>

@@ -195,6 +195,78 @@ export interface RailEntryDescriptor {
    * 가리면 도구모음 칸이 나타났다 사라져 근육 기억을 깨므로 쓰지 않는다.
    */
   readonly visible?: () => boolean;
+  /** 모바일 배치 전용 설정. 데스크톱은 읽지 않는다. */
+  readonly mobile?: RailEntryMobile;
+}
+
+/** 모바일 배치에서 레일 엔트리의 자리를 정하는 선언. */
+export interface RailEntryMobile {
+  readonly description?: LocalizedText;
+  readonly icon?: ReactNode | (() => ReactNode);
+  readonly available?: boolean;
+  readonly desktop?: false;
+  readonly conversationPane?: RailEntryConversationPane;
+  readonly finished?: RailEntryMobileFinished;
+  readonly destination?: {
+    readonly order: number;
+    readonly shown?: RailEntryDestinationShown;
+    readonly trailing?: RailEntryDestinationTrailing;
+    readonly label?: LocalizedText;
+    readonly chip?: false;
+  };
+}
+
+export interface RailEntryMobileFinished {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly items: (commodoreId: string | null, locale: ConsoleLocale) => readonly RailEntryFinishedItem[];
+}
+
+export interface RailEntryFinishedItem {
+  readonly id: string;
+  readonly title: string;
+  readonly detail?: string;
+  readonly avatarObjectiveId?: string;
+  readonly open: () => void;
+}
+
+export interface RailEntryConversationPane {
+  readonly paneId: string;
+  readonly tabs?: {
+    readonly subscribe: (listener: () => void) => () => void;
+    readonly read: (objectiveId: string) => RailEntryConversationTabsState;
+    readonly select: (tabId: string, objectiveId: string) => void;
+  };
+  readonly shown?: {
+    readonly subscribe: (listener: () => void) => () => void;
+    readonly get: (objectiveId: string) => boolean;
+  };
+}
+
+export interface RailEntryDestinationTrailingValue {
+  readonly text: string;
+  readonly tone?: "muted" | "faint" | "danger";
+}
+
+export interface RailEntryDestinationTrailing {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: (commodoreId: string | null) => RailEntryDestinationTrailingValue | null;
+}
+
+export interface RailEntryDestinationShown {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: (commodoreId: string | null) => boolean;
+}
+
+export interface RailEntryConversationTab {
+  readonly id: string;
+  readonly title: LocalizedText;
+  readonly external?: boolean;
+  readonly dot?: { readonly tone: "attention" | "unseen"; readonly label: LocalizedText };
+}
+
+export interface RailEntryConversationTabsState {
+  readonly tabs: readonly RailEntryConversationTab[];
+  readonly selected: string;
 }
 
 /**
@@ -217,4 +289,13 @@ export interface RailEntryAttention {
   readonly count: (commodoreId: string | null) => number;
   /** 배지의 이름 — 아이콘 이름 뒤에 붙어 말풍선과 스크린 리더가 읽는다(예: "결정 요청 2"). */
   readonly label: (count: number, locale: ConsoleLocale) => string;
+  readonly items?: (commodoreId: string | null, locale: ConsoleLocale) => readonly RailEntryAttentionItem[];
+}
+
+export interface RailEntryAttentionItem {
+  readonly id: string;
+  readonly clusterId?: string;
+  readonly title: string;
+  readonly reason: string;
+  readonly open: () => void;
 }

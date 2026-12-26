@@ -1027,3 +1027,12 @@ html[data-window-drag="true"] .context-rail-fly {
 /* 레일이 없는 화면(Inbox 시트)의 칩 — 입력창 위 오른쪽 끝에 서고, 카드는 위로 뜬다. */
 .context-rail-inline { position: relative; display: flex; justify-content: flex-end; padding-bottom: var(--space-2); }
 .context-rail-fly.is-inline { top: auto; bottom: calc(100% - var(--space-2)); right: 0; width: 260px; max-height: 60vh; }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+/* 모바일: 대화 머리의 칩은 본문 위로 떠 있으므로 불투명 표면(--m-surface)과 터치 과녁 크기를 지킨다. */
+.context-rail-hchip.is-mobile { min-height: 36px; padding: 4px 10px; border-color: var(--m-hairline-strong); background: var(--m-surface); color: var(--m-text); }
+.context-rail-hchip.is-mobile[aria-expanded="true"] { border-color: var(--m-hairline-strong); background: var(--m-selected); }
+.context-rail-sheet { display: grid; gap: var(--space-3); padding-bottom: var(--space-3); }
+.context-rail-sheet .context-rail-card { font-size: var(--t-sm); }
+

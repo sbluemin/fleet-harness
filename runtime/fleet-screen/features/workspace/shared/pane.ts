@@ -10,6 +10,7 @@ import type { OpenLinkHandler } from "@fleet-console/link/core";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
+import type { ConversationPillTakeover } from "./mobile.js";
 
 /**
  * 페인(Pane) — 표면 안의 한 '열'이다.
@@ -259,6 +260,65 @@ export interface PaneContext {
   readonly sideBarVisible?: boolean;
   /** 이 페인이 놓인 대화와 그 작업 위치 — 데스크톱 대화의 도구 칸에서만 실린다(`ConversationToolScope`). */
   readonly conversation?: ConversationToolScope;
+  /** 모바일 목적지 화면에서만 실리는 상단 막대 창구. */
+  readonly mobileBar?: ClientMobileBarCapability;
+}
+
+export interface ClientMobileBarCapability {
+  set(bar: MobileBarSpec): void;
+  leave(fold: () => void, run: () => void): void;
+}
+
+export interface MobileBarSpec {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly depth: number;
+  readonly onBack?: () => void;
+  readonly pill?: MobileBarPill;
+  readonly portrait?: MobileBarPortrait;
+  readonly round?: boolean;
+  readonly surface?: "glass";
+  readonly actions?: readonly MobileBarAction[];
+  readonly menu?: {
+    readonly caption?: string;
+    readonly label?: string;
+    readonly items: readonly MobileBarMenuItem[];
+  };
+}
+
+export interface MobileBarPill {
+  readonly takeover?: ConversationPillTakeover | null;
+  readonly label: string;
+  readonly avatar: ReactNode;
+  readonly avatarKey?: string;
+  readonly onPress: () => void;
+}
+
+export interface MobileBarPortrait {
+  readonly label: string;
+  readonly avatar: ReactNode;
+  readonly avatarKey?: string;
+  readonly section?: string | null;
+  readonly toneKey?: string | null;
+  readonly onPress: () => void;
+}
+
+export interface MobileBarAction {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly pressed?: boolean;
+  readonly run: () => void;
+}
+
+export interface MobileBarMenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: ReactNode;
+  readonly destructive?: boolean;
+  readonly disabled?: boolean;
+  readonly checked?: boolean;
+  readonly run: () => void;
 }
 
 /**

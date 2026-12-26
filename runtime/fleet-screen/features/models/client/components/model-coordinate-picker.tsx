@@ -1,6 +1,7 @@
 import * as React from "react";
 
-import type { ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { findRosterRow, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/models/shared/models";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
@@ -11,6 +12,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import type { RoleGuide } from "../../../commodore/client/commodore-intelligence.js";
+import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
 import {
   ModelCoordinateList,
@@ -121,7 +123,11 @@ export interface ModelCoordinatePickerProps {
   /** 팝오버 최대 폭(px). 기본 520px. */
   readonly menuWidth?: number;
   readonly menuClassName?: string;
+  /** 폰 좌표 시트의 모델 행 아래 설명 한 줄(예: 「사령관 추천 · MED부터」). */
+  readonly rowNote?: (row: ModelRosterRow) => string | null;
 }
+
+export type { MobileCoordinateChoiceProps as ModelCoordinateMobileProps } from "../../../settings/client/mobile-host.js";
 
 const POPOVER_MAX_WIDTH = 520;
 const POPOVER_GAP = 6;
@@ -179,7 +185,83 @@ function ProviderMark({ provider, className }: { readonly provider: LaunchProvid
 }
 
 export function ModelCoordinatePicker(props: ModelCoordinatePickerProps): React.ReactElement | null {
+  const mobileHost = useMobileSettingsHost();
+  if (mobileHost?.CoordinateChoice && !props.trigger?.node) {
+    return <MobileCoordinateTriggerWithSpeed {...props} Sheet={mobileHost.CoordinateChoice} />;
+  }
   return <DesktopCoordinatePicker {...props} />;
+}
+
+const FAST_ROW_SUFFIX = "#fast";
+const ULTRAFAST_ROW_SUFFIX = "#ultrafast";
+
+function withSpeedRows(roster: ModelRoster | null, speed: ModelCoordinateSpeed): ModelRoster | null {
+  if (!roster) return roster;
+  return roster.map((group) => ({
+    ...group,
+    rows: group.rows.flatMap((row) => {
+      if (row.fastSupported !== true && (row.ultrafastSupported !== true || speed.ultrafastLabel === undefined)) return [row];
+      const { fastSupported: _fast, ultrafastSupported: _ultrafast, ...rest } = row;
+      const model = row.launch.model ?? row.id;
+      const rows: ObjectiveLaunchVariantRow[] = [row];
+      if (row.fastSupported === true) {
+        rows.push({
+          ...rest,
+          id: `${row.id}${FAST_ROW_SUFFIX}`,
+          label: `${row.label} · ${speed.fastLabel}`,
+          launch: { ...row.launch, model: `${model}${FAST_ROW_SUFFIX}` },
+          ...(row.chips ? { chips: row.chips.map((chip) => ({ ...chip, launch: { ...chip.launch, ...(chip.launch.model ? { model: `${chip.launch.model}${FAST_ROW_SUFFIX}` } : {}) } })) } : {}),
+        });
+      }
+      if (row.ultrafastSupported === true && speed.ultrafastLabel !== undefined) {
+        rows.push({
+          ...rest,
+          id: `${row.id}${ULTRAFAST_ROW_SUFFIX}`,
+          label: `${row.label} · ${speed.ultrafastLabel}`,
+          launch: { ...row.launch, model: `${model}${ULTRAFAST_ROW_SUFFIX}` },
+          ...(row.chips ? { chips: row.chips.map((chip) => ({ ...chip, launch: { ...chip.launch, ...(chip.launch.model ? { model: `${chip.launch.model}${ULTRAFAST_ROW_SUFFIX}` } : {}) } })) } : {}),
+        });
+      }
+      return rows;
+    }),
+  }));
+}
+
+function useSpeedRows(props: ModelCoordinatePickerProps): ModelCoordinatePickerProps {
+  const { roster, speed, value, onChange } = props;
+  const fastLabel = speed?.fastLabel;
+  const ultraLabel = speed?.ultrafastLabel;
+  const rows = React.useMemo(
+    () => (fastLabel === undefined ? roster : withSpeedRows(roster, { fastLabel, ...(ultraLabel !== undefined ? { ultrafastLabel: ultraLabel } : {}) })),
+    [roster, fastLabel, ultraLabel],
+  );
+  if (fastLabel === undefined) return props;
+  const fastCapable = (model: string | undefined) => !!model && findRosterRow(roster, model)?.fastSupported === true;
+  const ultraCapable = (model: string | undefined) => ultraLabel !== undefined && !!model && findRosterRow(roster, model)?.ultrafastSupported === true;
+  const { speed: stored, ...plain } = value;
+  const rowModel = plain.model === undefined
+    ? undefined
+    : stored === "ultrafast" && ultraCapable(plain.model)
+      ? `${plain.model}${ULTRAFAST_ROW_SUFFIX}`
+      : stored === "fast" && fastCapable(plain.model)
+        ? `${plain.model}${FAST_ROW_SUFFIX}`
+        : plain.model;
+  return {
+    ...props,
+    roster: rows,
+    value: rowModel === undefined ? plain : { ...plain, model: rowModel },
+    onChange: (next) => {
+      if (next.model?.endsWith(ULTRAFAST_ROW_SUFFIX)) {
+        onChange({ ...next, model: next.model.slice(0, -ULTRAFAST_ROW_SUFFIX.length), speed: "ultrafast" });
+        return;
+      }
+      if (next.model?.endsWith(FAST_ROW_SUFFIX)) {
+        onChange({ ...next, model: next.model.slice(0, -FAST_ROW_SUFFIX.length), speed: "fast" });
+        return;
+      }
+      onChange(fastCapable(next.model) || ultraCapable(next.model) ? { ...next, speed: "standard" } : next);
+    },
+  };
 }
 
 function useDisplay(props: ModelCoordinatePickerProps): ModelCoordinateDisplay {
@@ -415,6 +497,60 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
           </div>
         ) : null}
       </PopupPortal>
+    </>
+  );
+}
+
+function MobileCoordinateTriggerWithSpeed(props: ModelCoordinatePickerProps & { readonly Sheet: React.ComponentType<MobileCoordinateChoiceProps> }): React.ReactElement | null {
+  const inner = useSpeedRows(props);
+  return <MobileCoordinateTrigger {...inner} Sheet={props.Sheet} />;
+}
+
+/** 폰: 값 줄(「{모델} · {강도}」 + 표식)만 서고, 누르면 호스트의 좌표 시트가 선다. */
+function MobileCoordinateTrigger(props: ModelCoordinatePickerProps & { readonly Sheet: React.ComponentType<MobileCoordinateChoiceProps> }): React.ReactElement | null {
+  const { roster, value, onChange, labels, extras, reset, locked = false, disabled = false, Sheet } = props;
+  const display = useDisplay(props);
+  const rowLabel = React.useContext(MobileSettingsRowLabelContext);
+  const [open, setOpen] = React.useState(false);
+  const draftRef = React.useRef<{ readonly model: string; readonly effort?: string } | null>(null);
+  const [draft, setDraft] = React.useState<{ readonly model: string; readonly effort?: string } | null>(null);
+  const keepDraft = (next: { readonly model: string; readonly effort?: string } | null) => { draftRef.current = next; setDraft(next); };
+  const notify = (next: { readonly model: string; readonly effort?: string } | null) => {
+    if (next && (props.reconfirm || next.model !== value.model || (next.effort ?? "") !== (value.effort ?? ""))) onChange(next);
+  };
+  const closeSheet = () => {
+    setOpen(false);
+    const last = draftRef.current;
+    keepDraft(null);
+    notify(last);
+  };
+  const text = props.trigger?.text ?? [display.struck && display.removedProvider ? display.removedProvider : display.words.model, display.words.effort, display.badge].filter(Boolean).join(" · ");
+  if (locked) return <span className="fc-select__trigger fc-select--mobile fc-coord-trigger is-locked"><span className="fc-select__value">{text}</span></span>;
+  return (
+    <>
+      <button type="button" className={["fc-select__trigger", "fc-select--mobile", "fc-coord-trigger", "is-mobile", props.trigger?.className ?? ""].filter(Boolean).join(" ")} disabled={disabled} aria-haspopup="dialog" aria-label={labels.menu} onClick={() => setOpen(true)}>
+        <span className="fc-select__value">{text}</span>
+      </button>
+      {open ? (
+        <Sheet
+          title={rowLabel ?? labels.menu}
+          roster={roster}
+          value={draft ?? (value.model ? value : display.shown)}
+          onSelect={(next, meta) => {
+            if (meta?.final) { keepDraft(null); notify(next); return; }
+            keepDraft(next);
+          }}
+          effort={props.effort ?? "track"}
+          effortLabel={labels.effort}
+          {...(labels.off ? { offLabel: labels.off } : {})}
+          {...(labels.providerRemoved ? { providerRemovedLabel: labels.providerRemoved } : {})}
+          {...(labels.chooseAnotherModel ? { chooseAnotherModelLabel: labels.chooseAnotherModel } : {})}
+          {...(extras ? { extras: extras.map((extra) => ({ ...extra, active: draft ? false : extra.active, onPick: () => { keepDraft(null); extra.onPick(); } })) } : {})}
+          {...(reset ? { reset: { ...reset, onSelect: () => { keepDraft(null); reset.onSelect(); } } } : {})}
+          {...(props.rowNote ? { rowNote: props.rowNote } : {})}
+          onClose={closeSheet}
+        />
+      ) : null}
     </>
   );
 }

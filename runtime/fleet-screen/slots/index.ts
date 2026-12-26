@@ -189,11 +189,13 @@ export interface ServerManagement {
 export interface ShellSlot {
   /** The host chooses touch navigation once. Folding changes only the layout inside it. */
   readonly mobile?: boolean;
+  /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
+  readonly layout?: "auto" | "compact" | "wide";
   /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
   readonly appVersion: string | null;
   readonly screenSource?: "served" | "bundled";
   /**
-   * Path prefix under which this runtime serves the screen document: "/console" on the web, "" on Desktop, where
+   * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
    * the document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
    * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
    */
@@ -206,11 +208,13 @@ export interface ShellSlot {
    * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
    */
   setLocale(locale: string): void;
+  /** Safe window on a flat, unfolded inner display, in dp before the keyboard. Absent or null on other displays. */
+  readonly foldWindow?: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /**
-   * Tell the shell which colours the screen is showing, so native surfaces can match. Every colour
-   * (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
+   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
    * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
    * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
    */
@@ -220,6 +224,10 @@ export interface ShellSlot {
     readonly foreground: string;
     readonly surfaces?: { readonly bg: string; readonly bgDeep: string; readonly surface: string; readonly scrim: string };
   }): void;
+  /** System bars the screen draws behind. Null or absent where there are none. */
+  readonly systemBars?: SystemBars | null;
+  /** Preferences the runtime keeps for the device. Null or absent where the screen keeps them itself in browser storage. */
+  readonly preferences?: DevicePreferences | null;
   /** Device-level key-value storage that outlives a change of document origin. Null where browser storage already does. */
   readonly storage: DeviceStorage | null;
   /** Open a link outside the screen. */
@@ -228,6 +236,8 @@ export interface ShellSlot {
   readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
+  /** Hardware or gesture "back". Null or absent where the platform has none. */
+  readonly back?: BackNavigation | null;
   /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
   readonly managed: ManagedConsoleControls | null;
   /** Optional Desktop Companion controls (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
@@ -327,6 +337,22 @@ export interface TitleBar {
   readonly setBackdropTransparent: ((transparent: boolean) => void) | null;
 }
 
+export interface SystemBars {
+  /** Which screen surface sits behind each bar now. The runtime paints the bar with that token's colour from the last `setAppearance`. */
+  setSurfaces(surfaces: { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" }): void;
+  /** Draw the screen under the system bars. `insets` then reports the bar sizes. */
+  setEdgeToEdge(enabled: boolean): void;
+}
+
+export interface DevicePreferences {
+  readonly colorMode: SlotValue<"system" | "dark" | "light">;
+  setColorMode(mode: "system" | "dark" | "light"): void;
+  readonly textSize: SlotValue<"small" | "default" | "large">;
+  setTextSize(size: "small" | "default" | "large"): void;
+  /** The operating system's colour scheme as the runtime resolved it: what "system" means now. */
+  readonly systemScheme: SlotValue<"dark" | "light">;
+}
+
 export interface DeviceStorage {
   /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
   get(key: string): string | null;
@@ -335,6 +361,11 @@ export interface DeviceStorage {
    * a `set` over the cap throws, as `localStorage` does on quota, and is never dropped silently.
    */
   set(key: string, value: string | null): void;
+}
+
+export interface BackNavigation {
+  /** The handler returns true when it consumed the event. Later registrations run first. */
+  register(handler: () => boolean): () => void;
 }
 
 export interface ManagedServerState {

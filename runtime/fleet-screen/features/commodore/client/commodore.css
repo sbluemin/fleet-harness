@@ -634,7 +634,8 @@
 .objectives-commodore-conversation-log { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
 .objectives-commodore-conversation .objectives-commodore-foot { flex: none; border-top: 0; display: flex; flex-direction: column; align-items: stretch; padding: 0 var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) var(--space-4); }
-.objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding-inline: 0; }
+:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding-inline: 0; }
+:root[data-view-mode="mobile"] .objectives-commodore-conversation .group-chat-dock .objectives-commodore-foot { padding: 0 16px 10px; }
 .objectives-commodore-conversation .objectives-commodore-failure { margin: 0 0 var(--space-2); }
 .objectives-commodore-conversation .objectives-commodore-composer,
 .objectives-commodore-conversation .objectives-commodore-composer-idle { width: 100%; max-width: none; box-sizing: border-box; }
@@ -690,20 +691,20 @@
 :root {
   --commodore-chat-width-narrow: 740px;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] .group-chat {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] .group-chat {
   --group-chat-column-max: var(--commodore-chat-width-narrow);
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: inline-size 380ms var(--ease-spring);
 }
 /* 창 크기 조절·분할선 드래그·목표/브라우저 패널 전환·정착 커밋·모션 축소 중에는 대화 열 폭 전환을 꺼서 지터·이중 감속·끝점 지연을 막는다. */
-html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
-.conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
-.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]):not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
+:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
+:root:not([data-view-mode="mobile"]) .console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
     transition: none;
   }
 }
@@ -711,26 +712,26 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
    OpenUI는 inline-size containment 때문에 flex-start 아래에서 접힐 수 있어 최소 폭을 보장하되, 넓은 화면에서 짧은 카드가
    무작정 88%까지 늘어나 빈 여백이 생기지 않도록 기본(560px)·넓은 데이터(표·비교·폼·스니펫 760px)로 단계를 나누고
    긴 본문과 함께 오면 88%까지 자연스럽게 따른다. 우측 패널 열림 등 좁은 대화 열(<=600px)에서는 96%까지 넓혀 잘림을 막는다.
-   사람 말풍선·더 월드 서랍·컴패니언은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent {
+   사람 말풍선·더 월드 서랍·컴패니언·모바일은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent {
   max-width: 100%;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent-box {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent-box {
   align-items: flex-start;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent {
   max-width: 88%;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
   min-width: min(560px, 88%);
   max-width: 88%;
   box-sizing: border-box;
 }
-:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui :where(.openui-table, .openui-compare, .openui-form, .openui-snippet)) {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui :where(.openui-table, .openui-compare, .openui-form, .openui-snippet)) {
   min-width: min(760px, 88%);
 }
 @container group-chat (max-width: 600px) {
-  :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
     min-width: 96%;
     max-width: 96%;
   }
@@ -2047,3 +2048,90 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 .commodore-pool-intel-val { text-align: right; color: var(--text-secondary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 .commodore-pool-intel-val.is-met { color: var(--text-primary); font-weight: var(--weight-bold); }
 .commodore-pool-ex-source { margin: 8px 2px 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
+
+
+/* ── Restored 0.31.0 mobile rules ── */
+@media (prefers-reduced-motion: reduce) { .is-sheet .commodore-create { animation: none; } }
+
+/* 폰 시트는 모바일 토큰으로 같은 정보 위계를 유지한다. */
+.commodore-delete-sheet .mobile-sheet-body { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
+.commodore-delete-sheet .commodore-delete-question { font-size: var(--m-fs-heading); font-weight: var(--weight-medium); }
+.commodore-delete-sheet .commodore-delete-lead, .commodore-delete-sheet .commodore-delete-prompt, .commodore-delete-sheet .commodore-delete-keep { color: var(--m-text-muted); font-size: var(--t-md); }
+.commodore-delete-sheet .commodore-delete-irreversible { color: var(--m-danger); }
+.commodore-delete-sheet .commodore-delete-prompt strong { color: var(--m-text); }
+.commodore-delete-sheet .commodore-delete-group h3 { color: var(--m-text-muted); }
+.commodore-delete-sheet .commodore-delete-list { border-color: var(--m-hairline-strong, var(--m-hairline)); background: var(--m-surface); border-radius: var(--radius-lg); }
+.commodore-delete-sheet .commodore-delete-list li { padding: 11px 14px; color: var(--m-text); }
+.commodore-delete-sheet .commodore-delete-list li + li { border-top-color: var(--m-hairline); }
+.commodore-delete-sheet .commodore-delete-list li > span:last-child { color: var(--m-text-muted); }
+.commodore-delete-sheet .commodore-delete-failed { color: var(--m-danger); background: color-mix(in srgb, var(--m-danger) 12%, transparent); }
+.commodore-delete-sheet .commodore-delete-failed button { color: var(--m-text); border-color: var(--m-hairline-strong, var(--m-hairline)); }
+.commodore-delete-sheet .mobile-pill-secondary.is-danger:disabled { opacity: 0.4; }
+
+.commodore-plugins-inline.is-phone { padding: 10px 16px 12px; border-radius: var(--commodore-radius-tag); background: var(--m-surface); }
+
+:root[data-view-mode="mobile"] .commodore-palette-body { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.commodore-palette-scrim.is-phone { place-items: end stretch; padding: 0; }
+.commodore-palette.is-phone { display: flex; flex-direction: column; width: 100%; height: min(760px, calc(100dvh - 56px)); max-height: calc(100dvh - 56px); border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; padding-bottom: var(--m-safe-bottom, 0px); }
+.commodore-palette.is-phone .commodore-palette-body { flex-direction: column; }
+:root[data-view-mode="mobile"] .commodore-palette-rail { flex: 0 0 196px; overflow: auto; padding: 8px; border-right: 1px solid var(--hairline); }
+:root[data-view-mode="mobile"] .commodore-palette-main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+:root[data-view-mode="mobile"] .commodore-palette .settings-modal-tab-label { flex: 1 1 auto; min-width: 0; }
+:root[data-view-mode="mobile"] .commodore-palette .settings-modal-tab-count { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+:root[data-view-mode="mobile"] .commodore-palette-tools { position: absolute; z-index: 2; top: 16px; right: 16px; display: flex; align-items: center; gap: 4px; }
+:root[data-view-mode="mobile"] .commodore-palette-tools .settings-modal-close { position: static; }
+.commodore-palette-tools.is-phone { position: static; justify-content: flex-end; padding: 0 12px 8px; }
+.commodore-palette-phone-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 52px; padding: 4px 8px 0 16px; }
+.commodore-palette-phone-title { min-width: 0; margin: 0; overflow: hidden; color: var(--text-primary); font-size: var(--t-lg); font-weight: var(--weight-medium); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.commodore-palette-phone-bar .commodore-palette-tools.is-phone { padding: 0; }
+.commodore-palette.is-phone .commodore-plugins { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.commodore-palette.is-phone .commodore-palette-list { display: flex; flex-direction: column; gap: 8px; }
+/* 사령관 범위 행은 타일·이름이 한 덩어리로 남고, 칩과 지휘관·구성원 알약은 그 오른쪽이다. */
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row.is-scope,
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row.is-reach { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+/* 휴대폰 카드 본문이 자식마다 패딩을 입힌다. 카탈로그 행은 자기 여백이 있으니 겹치지 않게 걷고, 범위 설치 행(is-scope)만 그 패딩을 쓴다. */
+.commodore-palette.is-phone .fc-settings-card.is-mobile .fc-settings-card__body > .commodore-palette-row:not(.is-scope) { padding: 0; }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope { cursor: default; }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope:focus-visible { box-shadow: var(--focus-face); }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope.is-target { background: var(--brass-glow); }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-palette-action,
+:root[data-view-mode="mobile"] .commodore-palette-row.is-reach > .commodore-palette-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 100%; }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-palette-action:empty { display: none; }
+:root[data-view-mode="mobile"] .commodore-palette-row.is-scope > .commodore-plugins-inline,
+:root[data-view-mode="mobile"] .commodore-palette-row.is-reach > .commodore-plugins-inline { flex: 1 1 100%; }
+.commodore-palette.is-phone .commodore-palette-row.is-scope { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; width: 100%; min-width: 0; max-width: 100%; height: auto; min-height: 0; }
+.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
+.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-action { position: static; height: auto; pointer-events: auto; margin-left: auto; }
+.commodore-palette.is-phone .commodore-palette-row.is-reach { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; width: 100%; min-width: 0; max-width: 100%; height: auto; min-height: 0; }
+.commodore-palette.is-phone .commodore-palette-row.is-reach > .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
+.commodore-palette.is-phone .commodore-palette-row.is-reach > .commodore-palette-action { position: static; height: auto; pointer-events: auto; margin-left: auto; }
+.commodore-palette.is-phone .commodore-palette-row.is-scope > .commodore-palette-reach { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0; }
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-open { flex: 1 1 12rem; width: auto; min-width: 0; padding: 0; }
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-action { position: static; height: auto; pointer-events: auto; }
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-reach { flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 0; }
+:root[data-view-mode="mobile"] .settings-modal .commodore-palette-row { flex-wrap: wrap; align-items: center; }
+.commodore-palette.is-phone .mobile-group { width: 100%; min-width: 0; }
+.commodore-palette.is-phone .mobile-group-row.commodore-plugins-phone-row { display: grid; background: var(--m-surface); }
+
+:root[data-view-mode="mobile"] .commodore-palette-reach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 14px 10px; }
+:root[data-view-mode="mobile"] .commodore-palette-scrim { place-items: end stretch; padding: 0; background: var(--m-scrim); }
+:root[data-view-mode="mobile"] .commodore-palette { width: auto; height: calc(100% - 56px); padding-bottom: calc(12px + var(--m-safe-bottom, 0px)); border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--m-surface); box-shadow: none; }
+:root[data-view-mode="mobile"] .commodore-palette-row .commodore-tile.is-card { width: 40px; height: 40px; border-radius: var(--radius-md); font-size: var(--t-base); }
+:root[data-view-mode="mobile"] .commodore-palette-action { height: 60px; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 20px 24px; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-hero { display: flex; align-items: center; gap: 14px; min-width: 0; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-hero .commodore-tile.is-detail { width: 56px; height: 56px; border-radius: var(--commodore-radius-tile-hero); font-size: var(--t-lg); }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-heading { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-name { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-meta { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; overflow-wrap: anywhere; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-action { display: inline-flex; flex-wrap: wrap; flex: none; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll > .commodore-palette-trust { margin-top: 16px; }
+
+:root[data-view-mode="mobile"] .commodore-plugin-detail-hero { flex-wrap: wrap; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-action { flex-basis: 100%; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-action > .fc-btn { flex: 1 1 auto; }
+:root[data-view-mode="mobile"] .commodore-plugin-detail-scroll { padding-left: 16px; padding-right: 16px; }
+@media (prefers-reduced-motion: reduce) { .commodore-palette-bar, .commodore-palette-bar.is-detail .commodore-palette-title { transition: none; } }
+.fc-coord-trigger.is-mobile .objectives-commodore-judgment { vertical-align: -2px; margin-right: 6px; }
+.mobile-choice-icon .objectives-commodore-judgment, .mobile-choice-icon .objectives-commodore-judgment svg { width: 22px; height: 22px; }

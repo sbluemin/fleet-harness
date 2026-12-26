@@ -143,6 +143,11 @@ export const quotaEn = {
   "quota.privacy": "Reads usage with the isolated CLI accounts in this Console. Requests go only to each provider; nothing else leaves this machine.",
   "quota.loading.title": "Reading provider usage",
   "quota.loading.body": "Querying each provider with the isolated CLI accounts in this Console. Nothing else leaves this machine.",
+  "mobile.usage.title": "Usage",
+  "mobile.usage.reset": "resets in {t}",
+  "mobile.usage.session": "5-hour limit",
+  "mobile.usage.weekly": "Weekly limit",
+  "mobile.usage.subtitle": "Subscription limits summary",
 } as const;
 
 export const quotaKo: Record<keyof typeof quotaEn, string> = {
@@ -290,6 +295,11 @@ export const quotaKo: Record<keyof typeof quotaEn, string> = {
   "quota.privacy": "이 Console의 격리된 CLI 계정으로 사용량을 조회해요. 요청은 각 공급자에게만 가고, 그 외에는 이 기기 밖으로 나가지 않아요.",
   "quota.loading.title": "사용량을 읽는 중",
   "quota.loading.body": "이 Console의 격리된 CLI 계정으로 각 공급자에서 사용량을 조회해요. 그 외에는 이 기기 밖으로 나가지 않아요.",
+  "mobile.usage.title": "사용량",
+  "mobile.usage.reset": "{t} 뒤 초기화",
+  "mobile.usage.session": "5시간 한도",
+  "mobile.usage.weekly": "주간 한도",
+  "mobile.usage.subtitle": "구독 한도 요약",
 };
 
 export const QUOTA_MESSAGES = { en: quotaEn, ko: quotaKo } as const;

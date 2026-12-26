@@ -3,6 +3,8 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { getT } from "../../i18n/index.js";
+import { pushBackLayer } from "../mobile/mobile-back.js";
+import { pushOverlayHistory, releaseOverlayHistory } from "../mobile/mobile-overlay-history.js";
 import {
   closeUnifiedViewer, getUnifiedViewerState, selectUnifiedViewerIndex, subscribeUnifiedViewer,
   type UnifiedViewerEditorHandle, type UnifiedViewerImageEditorContext, type UnifiedViewerItem, type UnifiedViewerState,
@@ -158,7 +160,7 @@ function ViewerNavigation({ items, activeIndex, t }: Pick<UnifiedViewerState, "i
   </>;
 }
 
-function Viewer({ state, layerId, language, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; t: T }) {
+function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerState; layerId: string; language: ConsoleLocale; mobile: boolean; t: T }) {
   const root = useRef<HTMLDivElement>(null);
   const keepRef = useRef<HTMLButtonElement>(null);
   const opener = useRef(state.opener);
@@ -227,6 +229,48 @@ function Viewer({ state, layerId, language, t }: { state: UnifiedViewerState; la
     const finish = () => { if (root.current === node && node.dataset.leaving) closeUnifiedViewer(); };
     void animation.finished.then(finish, finish);
   }, []);
+
+  const handleMobileBackRef = useRef<() => boolean>(() => {
+    closeUnifiedViewer();
+    return true;
+  });
+  handleMobileBackRef.current = () => {
+    if (editing) {
+      const win = root.current?.ownerDocument.defaultView;
+      const escEvent = win?.KeyboardEvent ? new win.KeyboardEvent("keydown", { key: "Escape" }) : null;
+      if (escEvent && editorHandleRef.current?.handleKeyDown?.(escEvent)) {
+        return false;
+      }
+      if (confirmLeave) {
+        setConfirmLeave(false);
+        return false;
+      }
+      requestLeaveEdit();
+      return false;
+    }
+    closeUnifiedViewer();
+    return true;
+  };
+
+  useEffect(() => {
+    if (!mobile) return;
+    let historyId: number | null = null;
+    const registerHistory = () => {
+      historyId = pushOverlayHistory(() => {
+        historyId = null;
+        const closed = handleMobileBackRef.current();
+        if (!closed) registerHistory();
+      });
+    };
+    registerHistory();
+    const release = pushBackLayer(() => {
+      handleMobileBackRef.current();
+    });
+    return () => {
+      release();
+      if (historyId !== null) releaseOverlayHistory(historyId);
+    };
+  }, [mobile]);
 
   usePopupDismiss({
     open: true, layerId, surfaceRef: root, outsidePolicy: "topmost",
@@ -358,14 +402,14 @@ function Viewer({ state, layerId, language, t }: { state: UnifiedViewerState; la
   );
 }
 
-export function UnifiedMediaViewerHost({ language = "en" }: { language?: ConsoleLocale }) {
+export function UnifiedMediaViewerHost({ language = "en", mobile = false }: { language?: ConsoleLocale; mobile?: boolean }) {
   const state = useSyncExternalStore(subscribeUnifiedViewer, getUnifiedViewerState, () => null);
   const layerId = usePopupLayerId();
   if (!state) return null;
   return <>
     {state.renderSource?.(language)}
     <PopupPortal mode="modal" blocking layerId={layerId}>
-      <Viewer state={state} layerId={layerId} language={language} t={getT(language)} />
+      <Viewer state={state} layerId={layerId} language={language} mobile={mobile} t={getT(language)} />
     </PopupPortal>
   </>;
 }

@@ -2,13 +2,20 @@ import { isExecutionMode } from "@fleet-console/protocol/features/objectives/sha
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { readCommodoreList, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { setMobileListTheater } from "../chrome/mobile/mobile-store.js";
+import { commodoreSectionLabel, readCommodoreList, selectMobileCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { isKnownTheater, resolveTheaterOwner } from "../../../../features/commodore/client/theater-owner.js";
 import { getViewedCommodoreId, getViewedTheaterId, subscribeViewedTheater } from "./viewed-theater.js";
 import type { PaneTarget } from "../../../../features/workspace/shared/pane.js";
 import type { ExpandedSurfaceOpenRequest } from "../../../../features/workspace/shared/expanded-surface.js";
+import { conversationTabId, getMobileDestination, requestMobileConversationTab, setMobileDestination, setMobileTool } from "../chrome/mobile/mobile-store.js";
+import { closeMobileObjective, readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
+import { openMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
+import { getT } from "../i18n/index.js";
+import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { landPaneTarget, type PaneTargetBinding, type PaneTargetPorts } from "../chrome/pane/pane-target.js";
 import { openPane } from "../chrome/pane/pane-store.js";
+import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-entry.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
@@ -17,7 +24,7 @@ import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getBoundActiveServerAccess, type ActiveServerAccess } from "../runtime/server-bucket.js";
 
 import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/models/client/model-roster-store.js";
-import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
+import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } from "./console-location.js";
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { resolveObjectiveRuntimeActivity } from "../../../../features/execution/client/objective-activity.js";
@@ -51,9 +58,30 @@ function landingOwner(theaterId: string, commodoreId: string | null): string | n
  * 그 사령관을 세우지 않으면 보이는 Theater 가 비어, 그 Theater 로 옮겨 달라는 쪽(위키 링크)이 같은 요청을 끝없이 되풀이한다.
  * 주인을 정하지 못하면 그대로 둔다(사이드바에서 고르면 이어진다). 처리했으면 true.
  */
+function chooseLandingCommodore(theaterId: string, land: (commodoreId: string) => void): boolean {
+  const owners = theaterOwners(theaterId);
+  if (getViewModeSnapshot().effective !== "mobile" || owners.length < 2) return false;
+  const t = getT(resolveConsoleLanguage(getDisplaySettingsStoreState().state?.language ?? "auto"), true);
+  openMobileChoice({
+    title: t("chrome.landing.chooseCommodore"),
+    value: "",
+    options: owners.map((row) => ({ value: row.commodoreId, label: commodoreSectionLabel(row, t("sidebar.commodore.fallback")) })),
+    onSelect: land,
+  });
+  return true;
+}
+
 function viewTheaterInbox(theaterId: string, commodoreId: string | null = null): boolean {
   const owner = landingOwner(theaterId, commodoreId);
   if (!owner) return false;
+  if (getViewModeSnapshot().effective === "mobile") {
+    selectMobileCommodore(owner);
+    setMobileListTheater({ commodoreId: owner, theaterId });
+    closeMobileObjective();
+    setMobileDestination({ kind: "home" });
+    navigateConsoleRoute("/objectives");
+    return true;
+  }
   setZoneCommodore(owner);
   closeConversationSurface();
   openTheaterInbox({ theaterId, sectionId: "console:settings", pageId: "theaters" });
@@ -76,16 +104,46 @@ function revealRailPanel(entryId: string): void {
   openRailPanel(entryId);
 }
 
+function revealMobileConversationTab(binding: PaneTargetBinding | undefined, objectiveId: string | null): boolean {
+  const pane = binding?.entry.mobile?.conversationPane;
+  if (!binding || !pane || binding.entry.conversationTab !== true || getViewModeSnapshot().effective !== "mobile") return false;
+  const destination = getMobileDestination().kind;
+  const requested = objectiveId ?? (destination === "home" || destination === "info" ? readMobileObjectiveId() : null);
+  if (requested === null) return false;
+  const state = getState();
+  const owner = state.nestedObjectiveRecords.find((node) => node.id === requested)?.parentObjectiveId ?? requested;
+  if (!state.objectiveRecords.some((objectiveRecord) => objectiveRecord.id === owner)) return false;
+  if (pane.shown?.get(owner) === false) return false;
+  const tab = conversationTabId(binding.entry.id);
+  navigateConsoleRoute("/objectives");
+  if (readMobileObjectiveId() === owner) {
+    setMobileDestination({ kind: "info", tab });
+    return true;
+  }
+  requestMobileConversationTab(owner, tab);
+  focusObjective(owner);
+  return true;
+}
+
 function revealExpandedSurface(request: ExpandedSurfaceOpenRequest): string {
-  return openExpandedSurface(request);
+  const instanceId = openExpandedSurface(request);
+  if (getViewModeSnapshot().effective === "mobile") {
+    setMobileTool({ kind: "surface", instanceId });
+    navigateConsoleRoute("/objectives");
+  }
+  return instanceId;
 }
 
 export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]): PaneTargetPorts {
   return {
     bindings,
-    activateTheater: (theaterId, commodoreId) => {
+    activateTheater: (theaterId, commodoreId, retry) => {
       if (!isKnownTheater(theaterId)) return false;
-      if (getViewedTheaterId() !== theaterId) {
+      if (getViewModeSnapshot().effective === "mobile") {
+        const owner = landingOwner(theaterId, commodoreId);
+        if (!owner) return retry && chooseLandingCommodore(theaterId, retry) ? "choosing" : false;
+        viewTheaterInbox(theaterId, owner);
+      } else if (getViewedTheaterId() !== theaterId) {
         const owner = landingOwner(theaterId, commodoreId);
         if (owner) setZoneCommodore(owner);
         // 페인 착지는 Theater 설정을 여는 요청이 아니다. 같은 Theater면 대화를 그대로 두고,
@@ -102,9 +160,22 @@ export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]
     showTarget: (target) => {
       // 설정은 레일 페인이 아니라 설정의 문이다 — 팔레트 검색 결과·플러그인의 설정 목표도 같은 문으로 든다.
       if (target.paneId === SETTINGS_PANE_ID) {
-        navigateConsoleRoute("/objectives");
+        if (getViewModeSnapshot().effective !== "mobile") navigateConsoleRoute("/objectives");
         openSettingsSurface(target.params?.section);
         return true;
+      }
+      if (getViewModeSnapshot().effective === "mobile") {
+        const owner = bindings.find((binding) => binding.panes.some((pane) => pane.id === target.paneId));
+        if (owner?.panes.find((pane) => pane.id === target.paneId)?.mounts.includes("rail")) {
+          if (owner.entry.mobile?.destination) {
+            setMobileTool(null);
+            openRailPanel(owner.entry.id);
+            setMobileDestination({ kind: "plugin", entryId: owner.entry.id, ...(target.params ? { params: target.params } : {}) });
+            navigateConsoleRoute("/objectives");
+          } else revealRailPanel(owner.entry.id);
+          openPane({ paneId: target.paneId, params: target.params, mount: "rail" });
+          return true;
+        }
       }
       navigateConsoleRoute("/objectives");
       return false;
@@ -243,7 +314,7 @@ export function createHostCapabilities(
       subscribe: (listener) => subscribeConsoleLocation(listener),
     },
     surfaces: {
-      open: (request) => revealExpandedSurface(request),
+      open: (request) => (revealMobileConversationTab(readBindings().find((binding) => binding.entry.surfaceId === request.surfaceId), null) ? "" : revealExpandedSurface(request)),
       close: (instanceId) => closeExpandedSurface(instanceId),
       closeSurface: (surfaceId) => closeExpandedSurfacesOf(surfaceId),
       isOpen: (surfaceId) => isExpandedSurfaceShown(surfaceId),
@@ -251,11 +322,14 @@ export function createHostCapabilities(
     rail: {
       open: (panelId, params) => {
         const binding = readBindings().find((item) => item.entry.id === panelId);
+        if (params?.objectiveId && revealMobileConversationTab(binding, params.objectiveId)) return;
         const primary = binding?.panes.find((pane) => pane.role === "primary");
         if (params && primary) land({ paneId: primary.id, params });
         else revealRailPanel(panelId);
       },
       close: (panelId) => {
+        const destination = getMobileDestination();
+        if (getViewModeSnapshot().effective === "mobile" && destination.kind === "plugin" && destination.entryId === panelId) setMobileDestination({ kind: "home" });
         closeRailPanel(panelId);
       },
       isOpen: (panelId) => isRailPanelOpen(panelId),
@@ -268,11 +342,12 @@ export function createHostCapabilities(
     theaterInbox: theaterInboxCapability,
     // 대화 중심 화면 — 가운데 칸의 플러그인 대화.
     conversation: {
-      isActive: () => true,
+      isActive: () => getViewModeSnapshot().effective === "desktop",
       subscribe: (listener) => {
+        const disposeLayout = subscribeViewMode(listener);
         const disposeSurface = subscribeConversationSurface(listener);
         const disposeSubject = subscribeConversationSubject(listener);
-        return () => { disposeSurface(); disposeSubject(); };
+        return () => { disposeLayout(); disposeSurface(); disposeSubject(); };
       },
       open: (surfaceId, params) => {
         const opened = openConversationSurface(surfaceId, params);

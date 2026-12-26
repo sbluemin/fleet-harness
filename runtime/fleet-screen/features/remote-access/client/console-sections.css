@@ -85,6 +85,6 @@
 .unified-machine-notice-actions .side-console-cert,
 .unified-machine-notice-actions .side-console-start { align-self: auto; margin-right: 0; }
 
-/* 콘솔 목록에서 공유하는 작업 중 표식 점. */
+/* 모바일 콘솔 목록·시트에서 공유하는 작업 중 표식 점. */
 .side-server-working-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--aurora-ink); }
 .objective-records-side-bar.is-compact :is(.side-console-tag, .side-console-more, .side-console-note, .screen-attention-pill, .side-server-working-dot, .side-console-start) { display: none; }

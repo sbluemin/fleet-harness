@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
-import type { DefaultMemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { MEMORY_BRANCHES, MEMORY_STALE_MS, type DefaultMemoryBranch, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { useCommodoreMemory } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
 /**
@@ -26,6 +27,13 @@ export const MEMORY_BRANCH_HINT: Record<DefaultMemoryBranch, CommodoreMessageKey
 const pad = (value: number) => String(value).padStart(2, "0");
 /** 정보 목록과 같은 날짜 표기(MM-DD). */
 export const memoryDay = (at: number) => { const date = new Date(at); return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`; };
+export const memoryDayTime = (at: number) => { const date = new Date(at); return `${memoryDay(at)} ${pad(date.getHours())}:${pad(date.getMinutes())}`; };
+
+function matchesMemory(entry: MemoryEntry, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  return [entry.title, entry.description, entry.topic, entry.why, entry.how, entry.ref].some((text) => text.toLocaleLowerCase().includes(needle));
+}
 
 /** 찾는 낱말이 든 곳을 `<mark>`로 감싼다 — 대소문자를 가리지 않고, 글자를 바꾸지 않는다. 낱말이 없으면 글 그대로다. */
 export function MemoryHighlight({ text, query, markClassName }: { readonly text: string; readonly query: string; readonly markClassName?: string }): ReactNode {
@@ -105,4 +113,29 @@ export function memoryLinks(entry: MemoryEntry, entries: readonly MemoryEntry[])
     }
   }
   return out;
+}
+
+export function useCommodoreMemoryTree(theaterId: string, query: string) {
+  const memory = useCommodoreMemory(theaterId);
+  const now = Date.now();
+  const stale = (entry: MemoryEntry) => now - entry.verified > MEMORY_STALE_MS;
+  const visible = useMemo(() => memory.entries.filter((entry) => matchesMemory(entry, query)), [memory.entries, query]);
+  const branches = useMemo(() => MEMORY_BRANCHES.map((branch) => {
+    const inBranch = visible.filter((entry) => entry.branch === branch);
+    const topics = [...new Set(inBranch.map((entry) => entry.topic))].map((topic) => ({ topic, entries: inBranch.filter((entry) => entry.topic === topic) }));
+    return { branch, count: inBranch.length, topics };
+  }).filter((group) => group.count > 0), [visible]);
+  const latest = memory.entries.reduce((max, candidate) => Math.max(max, candidate.updated), 0);
+  return { memory, branches, latest, searching: query.trim().length > 0, stale };
+}
+
+/** 갈래 펼침 — 처음에는 모두 접혀 있다. 찾는 동안에는 맞는 갈래가 모두 펼쳐지고, 지우면 사람이 펼쳐 둔 갈래만 남는다. */
+export function useMemoryBranchToggle() {
+  const [opened, setOpened] = useState<ReadonlySet<MemoryBranch>>(() => new Set());
+  const toggle = (branch: MemoryBranch) => setOpened((current) => {
+    const next = new Set(current);
+    if (next.has(branch)) next.delete(branch); else next.add(branch);
+    return next;
+  });
+  return { isOpen: (branch: MemoryBranch, searching: boolean) => searching || opened.has(branch), toggle };
 }

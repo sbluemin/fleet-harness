@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ChevronGlyph, ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
+import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
 import type { ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
@@ -16,16 +16,16 @@ import { GroupContextMenu } from "../../../workspace/client/sidebar/group-contex
 import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
 import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
 import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
-import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
-import { commodoreFileTarget, commodoreConversationRenderer, type CommodoreOutgoingReference } from "../commodore-state.js";
+import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile, type CommodoreOutgoingReference } from "../commodore-state.js";
 import { getConversationSurface, setTaskforceOrigin } from "../../../workspace/client/conversation/conversation-surface-store.js";
 import { getSideBarState } from "../../../workspace/client/sidebar/objective-records-side-bar-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
@@ -36,6 +36,15 @@ import { CONVERSATION_REFERENCE_MARK, MAX_COMPOSER_CONTEXT_REFERENCES } from "@f
 import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../execution/client/composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
+import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
+import { openMobileDrawer } from "../../../../core/client/src/chrome/mobile/mobile-shortcut-sheet.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileSplitWidth } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
+import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
+import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
+import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
+import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
 import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getServerScrollMemory } from "../../../../core/client/src/runtime/scroll-memory.js";
@@ -395,13 +404,126 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
 export function TaskforceHost() {
   const request = useSyncExternalStore(subscribe, () => createRequest);
   const deleting = useSyncExternalStore(subscribe, () => deleteRequest);
+  const destination = useMobileDestination();
+  const mobile = destination.kind === "taskforce" ? destination.id : null;
+  const viewMode = useViewMode().effective;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const rows = useTaskforces();
   const selection = useConversationSurface();
+  const releaseMobileTaskforce = useCallback(() => {
+    if (getMobileDestination().kind === "taskforce") setMobileDestination({ kind: "home" });
+  }, []);
+  useEffect(() => {
+    if (!mobile || viewMode !== "desktop") return;
+    openTaskforce(mobile);
+    releaseMobileTaskforce();
+  }, [mobile, viewMode, releaseMobileTaskforce]);
   useEffect(() => {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
-  }, [rows, selection]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}</>;
+    if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
+  }, [rows, selection, mobile, releaseMobileTaskforce]);
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
+}
+
+function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
+  const t = taskforceT(language);
+  const coreT = useT();
+  const splitWidth = useMobileSplitWidth();
+  const isSplit = splitWidth !== null;
+  const [details, setDetails] = useState(false);
+  const [card, setCard] = useState<TaskforceCard>("settings");
+  const [leaving, setLeaving] = useState(false);
+  const leaveTimerRef = useRef<number | null>(null);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const { state, judging } = useTaskforce(id);
+  const summary = useTaskforces().find((row) => row.id === id);
+  const members = state?.members ?? summary?.members ?? [];
+  const roomName = state?.name ?? summary?.name ?? t("taskforce.title");
+  const memberCount = members.length;
+  const countText = memberCount > 0
+    ? coreT(memberCount === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: memberCount })
+    : null;
+  const portraitAria = countText
+    ? `${roomName} · ${countText}, ${t("taskforce.members")}`
+    : `${roomName}, ${t("taskforce.members")}`;
+  useChromeHeightProperty(headRef, screenRef, "--m-chrome-top");
+  useEffect(() => () => {
+    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+  }, []);
+  const requestClose = useCallback(() => {
+    if (leaveTimerRef.current !== null) return;
+    setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      onCloseRef.current();
+    }, delay);
+  }, []);
+  useEffect(() => {
+    if (!details) return;
+    let historyId: number | null = pushOverlayHistory(() => { historyId = null; setDetails(false); });
+    const releaseLayer = pushBackLayer(() => setDetails(false));
+    return () => {
+      releaseLayer();
+      if (historyId !== null) releaseOverlayHistory(historyId);
+    };
+  }, [details]);
+  return <div
+    ref={screenRef}
+    className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}
+    data-fold-split={isSplit ? "" : undefined}
+    style={isSplit ? { "--m-fold-list-width": `${splitWidth}px` } as CSSProperties : undefined}
+  >
+    <header ref={headRef}>
+      {isSplit ? (
+        <button type="button" className="mobile-bar-button" aria-label={coreT("mobile.list.shortcutsAria")} onClick={openMobileDrawer}><MobileIcon name="menu" /></button>
+      ) : (
+        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
+      )}
+      <div className="mobile-portrait-slot">
+        <button
+          type="button"
+          className="mobile-portrait-trigger"
+          aria-haspopup="dialog"
+          aria-label={portraitAria}
+          onClick={() => { setCard("members"); setDetails(true); }}
+        >
+          <span className="mobile-portrait-av">
+            <TaskforceStack members={members} judging={judging} size={72} />
+          </span>
+          <span className="mobile-portrait-name">
+            <span className="mobile-portrait-name-text">{roomName}</span>
+            {countText ? <span className="taskforce-portrait-count" aria-hidden="true">· {countText}</span> : null}
+          </span>
+        </button>
+      </div>
+      <div className="taskforce-mobile-head-actions">
+        <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
+        <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
+      </div>
+    </header>
+    <TaskforceBody key={id} id={id} language={language}
+      onOpenReportDetail={(owner, objectiveId) => {
+        setMobileReturnDestination({ kind: "taskforce", id });
+        openOwnedObjectiveOnPhone(owner, objectiveId);
+      }}
+      onOpenBoardAction={(owner, objectiveId) => {
+        setMobileReturnDestination({ kind: "taskforce", id });
+        openCommanderOnPhone(owner, objectiveId);
+      }}
+    />
+    {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
+      <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
+        {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" className="context-rail-chip is-extra" aria-pressed={card === key} onClick={() => setCard(key)}>
+          <span className="context-rail-extra-icon" aria-hidden="true">{icon}</span><span className="context-rail-extra-val">{t(label)}</span>
+        </button>)}
+      </div>
+      <TaskforceDetails key={`${id}:${card}`} id={id} tab={card} language={language} onOpenCommodore={(member) => openCommodoreMobile("log", member)} />
+    </MobileSheet> : null}
+  </div>;
 }
 
 /**

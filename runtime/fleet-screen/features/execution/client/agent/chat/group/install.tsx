@@ -62,16 +62,21 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   return <RootBody root={context.objectiveRecord} language={context.language} links={links} />;
 }
 
+/** 모바일 Objective 화면의 그룹 대화 — 살아 있는 그룹 채팅 루트에서 0.31.0 수직 thread 문법으로 세운다. */
+export function MobileGroupConversation({ root, language }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko" }) {
+  return <RootBody root={root} language={language} phone />;
+}
+
 /** 가운데 칸이 기본 본문 대신 그룹 대화를 세울 때 넘겨받는 링크 창구 — 기본 본문(루트 Objective 본문)이 받는 것과 같은 자리다. */
 interface GroupLinkPorts {
   readonly navigate: ConversationBodyContext["navigate"];
   readonly openObjectiveBrowser?: () => void;
 }
 
-function RootBody({ root, language, links }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly links?: GroupLinkPorts }) {
+function RootBody({ root, language, phone = false, links }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; readonly links?: GroupLinkPorts }) {
   return links
-    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} /></GroupLinkBoundary>
-    : <RootConversation root={root} language={language} />;
+    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} phone={phone} /></GroupLinkBoundary>
+    : <RootConversation root={root} language={language} phone={phone} />;
 }
 
 /**
@@ -112,7 +117,7 @@ function useGroupUseRequests(rootObjectiveId: string | null): readonly Objective
   }, [rootObjectiveId, state.nestedObjectiveRecords, requests]);
 }
 
-function RootConversation({ root, language }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko" }) {
+function RootConversation({ root, language, phone = false }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean }) {
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
   const actions = useGroupConversationActions(root.id);
   const useRequests = useGroupUseRequests(root.id);
@@ -175,7 +180,7 @@ function RootConversation({ root, language }: { readonly root: ObjectiveRecord; 
       <CommanderFlowConversation
         snapshot={snapshot}
         language={language}
-        variant="canvas"
+        variant={phone ? "thread" : "canvas"}
         awaitingCheckpoint={Boolean(decision) || useRequests.length > 0}
         cards={cards}
         composer={composer}

@@ -77,6 +77,7 @@ export interface CommodoreBoardClient {
   subscribeFinished(listener: () => void): () => void;
   openObjective(objectiveId: string, theaterId: string, done?: boolean): void;
   openObjectiveFromCluster(theaterId?: string, objectiveId?: string): void;
+  openObjectiveOnPhone(objectiveId: string, theaterId?: string): void;
   revealObjective(input: { readonly objectiveId: string }): void;
   renderObjectiveAvatar(commodoreId: string, objectiveId: string, size: number): ReactNode;
   /** 넘긴 후속 후보 카드 — 채택·폐기·돌려주기는 보드의 사람용 경로 그대로다. `open` 은 그 목표로 가는 길. */

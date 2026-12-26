@@ -1,11 +1,18 @@
-import { closeSettingsModal } from "../../settings/client/settings-door.js";
+import { closeMobileSheets } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
+import { closeSettingsModal, openSettingsSurface } from "../../settings/client/settings-door.js";
 import { openStageView } from "../../workspace/client/conversation/stage-view-store.js";
 
 /** 모델 페이지의 세 구역. */
 export type ModelsPageSection = "pool" | "providers" | "runtimes";
 
-/** 대화 스테이지의 모델 화면 id. 사이드바 「모델」 진입과 같은 값이다. */
+/** 데스크톱 대화 스테이지의 모델 화면 id. 사이드바 「모델」 진입과 같은 값이다. */
 export const MODELS_STAGE_ID = "models";
+/** 모델 페이지를 등록한 기능(사령관)의 id와 폰 설정 상세 id. 폰은 설정 › 모델 상세가 모델 화면이다. */
+export const MODELS_PLUGIN_ID = "commodore";
+export const MODELS_SECTION_ID = "models";
+export const MODELS_SETTINGS_SECTION_ID = pluginSettingsSectionId(MODELS_PLUGIN_ID, MODELS_SECTION_ID);
 
 /**
  * 다른 브랜치·기능이 이 모듈을 가져오지 않고 모델 페이지를 여는 창 이벤트(`detail.section`).
@@ -38,6 +45,12 @@ function request(section: ModelsPageSection): void {
  */
 export function openModelsPage(section?: ModelsPageSection): void {
   request(section ?? "pool");
+  if (getViewModeSnapshot().effective === "mobile") {
+    // 시트(설정 시트·사령관 시트 등) 위에서 불러도 모델 화면이 맨 위에 서도록 떠 있는 시트를 걷고 옮긴다.
+    closeMobileSheets();
+    openSettingsSurface(MODELS_SETTINGS_SECTION_ID);
+    return;
+  }
   closeSettingsModal();
   openStageView(MODELS_STAGE_ID);
 }

@@ -1,5 +1,7 @@
 import type { ClientConversationCapability } from "../../../workspace/shared/conversation-surfaces.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
+import { setMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { loadTaskforce, readTaskforce, wasTaskforceRemoved } from "./state.js";
 
 /** 좌측 목록이 TF 행을 사령관 행과 같은 자리에 세울 때 쓰는 표면 id. */
@@ -17,7 +19,9 @@ export function closeTaskforceSurface(): void {
 }
 
 export function openTaskforce(id: string, options: { readonly focusComposer?: boolean } = {}): void {
-  conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, ...options });
+  if (getViewModeSnapshot().effective === "mobile" || !conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, ...options })) {
+    setMobileDestination({ kind: "taskforce", id });
+  }
   void loadTaskforce(id);
 }
 
