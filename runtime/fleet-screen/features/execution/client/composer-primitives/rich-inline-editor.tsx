@@ -617,6 +617,8 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       if (!root) return;
       if (emittedRef.current && sameEditorNodes(emittedRef.current, value)) return;
       if (deferredChangeRef.current && lastEmittedValueRef.current && sameEditorNodes(lastEmittedValueRef.current, value)) return;
+      // 조합 중 DOM 을 다시 쓰면 입력기 조합 범위가 끊겨 조합하던 글자가 사라진다.
+      if (composingRef.current) return;
       const normalized = normalizeEditorNodes(value);
       const endOffset = totalEditorUnits(normalized);
       const focused = document.activeElement === root;
@@ -1050,8 +1052,9 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
             latest.current.onFocus?.();
           }}
           onBlur={() => {
-            if (deferredChangeRef.current) {
+            if (composingRef.current || deferredChangeRef.current) {
               composingRef.current = false;
+              compositionDirtyNotifiedRef.current = false;
               emitFromDom();
             }
             rememberSelection();
