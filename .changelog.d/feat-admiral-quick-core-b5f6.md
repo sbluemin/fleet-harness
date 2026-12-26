@@ -1,5 +1,5 @@
 ---
-branch: feat/admiral-quick-b5f6
+branch: feat/admiral-quick-core-b5f6
 ---
 
 ### fleet-console
