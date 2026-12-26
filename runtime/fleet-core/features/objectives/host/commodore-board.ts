@@ -4,7 +4,7 @@ import type { ObjectiveStore } from "./store.js";
 import { prepareWakeChanges } from "./wake-changes.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { groupIdle, groupState, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, STALL_MS, stallDiagnosis, stallEpisode, stallGate, type BoardObserver, type InboxReason, type ObjectiveStatus, type StallDiagnosis } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { criterionSealed, missionTitle, objectiveProgress, runsWithoutMissions, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionSealed, missionTitle, objectiveProgress, runsWithoutMissions, type Objective, type ObjectiveEvent, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export const STALL_CHECK_MS = 5 * 60_000;
 /** 그룹 대화의 대기 중을 보는 주기. */
@@ -29,6 +29,8 @@ interface TrackedStatus {
 const PERSON_KEY = "person";
 /** 넘김이 끝난 사건(사람이 답함·돌려줌) — 대기가 아니라 한 번 깨우는 항목이다. 상세는 목표 제목과 대상. */
 const SETTLED_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["answered", "returned"]);
+
+const settlementKey = (outcome: "returned" | "answered", id: string, target: PersonHoldTarget, at: number) => `${outcome}:${id}:${target}:${at}`;
 
 /** 보드 요약이 대기 이유를 부르는 말. */
 const REASON_WORDS: Record<InboxReason, string> = {
@@ -250,11 +252,11 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const fresh = [...current].filter((key) => !runner.seen.has(key));
     runner.seen = current;
     const digests = new Map<string | undefined, Map<WakeCode, number>>();
-    const settled: { code: WakeCode; id: string; detail: string }[] = [];
+    const settled: { code: WakeCode; id: string; detail: string; key: string }[] = [];
     for (const key of fresh) {
       const [head, ...rest] = key.split(":");
       if (head === PERSON_KEY) continue;
-      else if (SETTLED_CODES.has(head as WakeCode)) settled.push({ code: head as WakeCode, id: rest[0]!, detail: `"${objectives.find((objective) => objective.id === rest[0])?.title ?? rest[0]}" ${rest[1]}` });
+      else if (SETTLED_CODES.has(head as WakeCode)) settled.push({ key, code: head as WakeCode, id: rest[0]!, detail: `"${objectives.find((objective) => objective.id === rest[0])?.title ?? rest[0]}" ${rest[1]}` });
       else if (head === "consultation") {
         const id = rest[0]!;
         wake(runner, "consultation", { objectiveId: id, detail: rest[1] ?? id });
@@ -271,7 +273,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       }
     }
     // 사람이 넘겨받은 항목을 끝냈다 — 그 목표와 대상을 깨움 문장과 범위 줄에 남긴다.
-    for (const entry of settled) { wake(runner, entry.code, { bump: true, detail: entry.detail, objectiveId: entry.id }); heard(runner, objectives, entry.id); }
+    for (const entry of settled) { wake(runner, entry.code, { bump: true, detail: entry.detail, detailId: entry.key, objectiveId: entry.id }); heard(runner, objectives, entry.id); }
   };
   /** 그룹 대화가 대기 중이 되기를 기다리지 않고 바로 깨울 대기 항목인가. */
   const immediate = (code: WakeCode, objective: Objective | undefined): boolean => {
@@ -430,7 +432,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   });
 
   /** 이번 턴의 보드 요약 — 깨운 목표의 지금 자리와 지난 턴 뒤 이동, 그리고 깨우지 않은 목표의 이동. 이동 기록은 여기서 비운다. */
-  const briefOf: CommodoreBoardWatch["brief"] = (ids, scope, delegationId, consultationIds) => {
+  const briefOf: CommodoreBoardWatch["brief"] = (ids, scope, delegationId, consultationIds, returnIds) => {
     const objectives = deps.objectives(runner.commodoreId);
     const byId = new Map(objectives.map((objective) => [objective.id, objective]));
     const at = now();
@@ -469,6 +471,14 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       runner.moves.delete(id);
       if (objective.removed) continue;
 
+      // 같은 목표의 다른 대상이나 이전 넘김에 달린 글을 이번 답으로 싣지 않는다.
+      const returns = returnIds?.get(id);
+      if (returns) {
+        for (const { target, settled } of objective.personHolds) {
+          if (!settled?.annotation || !returns.includes(settlementKey("returned", id, target, settled.at))) continue;
+          if (!quotes.quote(`Person's ${target} annotation`, settled.annotation, 160)) lines.push("  Read section objective for the full annotation.");
+        }
+      }
       const asks = consultationIds?.get(id);
       if (asks) {
         let readQuestions = false;
@@ -735,7 +745,7 @@ function waitingKeys(objectives: readonly Objective[], observe?: BoardObserver):
       keys.add(head + `${reason}:${objective.id}`);
     }
     // 넘김이 끝난 사건 — 끝난 시각까지 키에 실어 같은 대상의 다음 넘김이 끝나도 새 항목이 된다.
-    for (const hold of objective.personHolds ?? []) if (hold.settled) keys.add(`${hold.settled.outcome}:${objective.id}:${hold.target}:${hold.settled.at}`);
+    for (const hold of objective.personHolds ?? []) if (hold.settled) keys.add(settlementKey(hold.settled.outcome, objective.id, hold.target, hold.settled.at));
     for (const consult of objective.consultations ?? []) if (!consult.reply) keys.add(`consultation:${objective.id}:${consult.id}`);
   }
   return keys;

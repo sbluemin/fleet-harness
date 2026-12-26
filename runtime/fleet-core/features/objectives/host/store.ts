@@ -117,6 +117,7 @@ import {
   MAX_CONSULTATION_TEXT,
   type StoredConsultation,
   MAX_PERSON_HOLD_REASON,
+  MAX_RETURN_ANNOTATION,
   type ObjectivePersonHold,
   type PersonHoldTarget,
   type StoredPersonHold,
@@ -384,7 +385,7 @@ export interface ObjectiveStore {
    */
   personHold(objectiveId: string, input: { readonly target: PersonHoldTarget; readonly reason: string; readonly by: Extract<ObjectiveActor, { kind: "commodore" }> }): Objective;
   /** 사람이 넘겨받은 항목을 사령관에게 돌려준다 — 넘김은 「돌려줌」으로 끝난다. 서 있는 넘김이 없으면 `not_held`. */
-  personHoldReturn(objectiveId: string, target: PersonHoldTarget, by: ObjectiveReviewer): Objective;
+  personHoldReturn(objectiveId: string, target: PersonHoldTarget, by: ObjectiveReviewer, annotation?: string): Objective;
   /**
    * 사람 쪽 행위 뒤 — 행위 전에 서 있던 넘김(`before`) 가운데 그 항목이 사라진 것을 「사람이 답함」으로 끝낸다.
    * 그새 같은 대상에 새 넘김이 섰으면 건드리지 않는다. `ended` 대상은 항목이 남아 있어도 이 행위로 사람의 선택이 끝났다(완료 뒤 남은 후속).
@@ -2242,10 +2243,11 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         return withHold(stored, hold);
       });
     },
-    personHoldReturn: (objectiveId, target, by) => update(objectiveId, (stored) => {
+    personHoldReturn: (objectiveId, target, by, annotation = "") => update(objectiveId, (stored) => {
       const hold = holdOf(stored, target);
       if (!hold) throw new ObjectiveStoreError("not_held");
-      return withHold(stored, { ...hold, settled: { at: now(), by, outcome: "returned" } });
+      if (annotation.length > MAX_RETURN_ANNOTATION) throw new ObjectiveStoreError("annotation_too_long");
+      return withHold(stored, { ...hold, settled: { at: now(), by, outcome: "returned", ...(annotation.trim() ? { annotation } : {}) } });
     }),
     personHoldsAnswered: (objectiveId, before, by, ended = []) => update(objectiveId, (stored) => {
       const subject = holdSubject(stored);

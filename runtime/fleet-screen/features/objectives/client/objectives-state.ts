@@ -894,10 +894,10 @@ export function objectivesApi(): ClientApiCapability | null {
  * 사령관에게 돌려주기 — 사령관이 사람에게 넘긴 항목을 사람이 되돌린다. 사령관이 깨어나 그 항목을 다시 맡는다. 결과 목표로 화면을
  * 바로 고치고, 실패(넘김이 이미 끝났으면 `not_held`)는 코드를 던진다.
  */
-export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget): Promise<void> {
+export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string): Promise<void> {
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target });
+  const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) });
   if (result?.objective) applyObjectiveResponse(result.objective);
 }
 

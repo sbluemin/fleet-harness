@@ -3417,7 +3417,9 @@ describe("Objectives contract", () => {
     expect(await adopt("Review pick", "3f1c8f3e-1111-4a8b-9c0d-0000000000a1")).toMatchObject({ status: 200, value: { objective: { id, awaitingReview: true, followupBatches: [{ items: [{ snapshot: { title: "Review pick" } }] }] } } });
     expect(store.find(id)).toMatchObject({ awaitingReview: true, followupBatches: [{ items: [{ snapshot: { title: "Review pick" } }] }] });
     expect(await refusal(commodore, { action: "complete", objectiveId: id })).toBe("held_for_person");
-    expect((await route("person-hold/return", { objectiveId: id, target: "followup" })).status).toBe(200);
+    const annotation = "다시 확인해 주세요. ".repeat(20);
+    expect((await route("person-hold/return", { objectiveId: id, target: "followup", annotation })).status).toBe(200);
+    expect((await board({ action: "read", objectiveId: id })).objective).toMatchObject({ returnAnnotations: [{ target: "followup", annotation }] });
     // 사령관은 배치 UUID 없이 고른다. 같은 요청이 겹쳐도 후보 목표와 배치는 한 번만 생긴다.
     const completeSelection = { action: "complete", objectiveId: id, followups: [{ id: candidate.id, rev: candidate.rev }] };
     await Promise.all([board(completeSelection), board(completeSelection)]);

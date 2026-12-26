@@ -28,6 +28,7 @@ import {
   MAX_NOTE,
   MAX_OBJECTIVE_ACTIONS,
   MAX_PERSON_HOLD_REASON,
+  MAX_RETURN_ANNOTATION,
   MAX_PREREQUISITES,
   MAX_RECORD_LINE,
   MAX_RECORD_LINES,
@@ -69,7 +70,7 @@ export const objectiveActorSchema = z.union([objectiveReviewerSchema, z.literal(
 export const storedPersonHoldSchema = z.object({
   target: z.enum(PERSON_HOLD_TARGETS), requestId: ids.optional(), reason: z.string().min(1).max(MAX_PERSON_HOLD_REASON), at: z.number().finite(),
   by: z.object({ kind: z.literal("commodore"), commodoreId: ids, why: z.string().max(MAX_COMMODORE_WHY).optional() }).strict(),
-  settled: z.object({ at: z.number().finite(), by: objectiveReviewerSchema, outcome: z.enum(["answered", "returned"]) }).strict().optional(),
+  settled: z.object({ at: z.number().finite(), by: objectiveReviewerSchema, outcome: z.enum(["answered", "returned"]), annotation: z.string().max(MAX_RETURN_ANNOTATION).optional() }).strict().optional(),
 }).strict();
 export const objectiveMemberHistorySchema = z.array(z.object({
   id: ids, at: z.number().finite(), kind: z.enum(["joined", "left"]), memberId: ids,

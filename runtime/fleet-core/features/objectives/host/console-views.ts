@@ -73,7 +73,9 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
     // 사람에게 넘긴 항목 — 서 있는 것만. 사령관은 이 항목에 답하지 못한다.
     const personHolds = objective.personHolds.filter((hold) => livePersonHold(objective, hold.target) === hold);
     const stall = objectiveStallView(objective, observe, stallNotice?.(objective.id), now());
-    const full = { ...views.objectiveView(objective), ...(personHolds.length ? { personHolds } : {}), ...(stall ? { stall } : {}) };
+    const returnAnnotations = objective.personHolds.flatMap(({ target, settled }) =>
+      settled?.outcome === "returned" && settled.annotation ? [{ target, annotation: settled.annotation }] : []);
+    const full = { ...views.objectiveView(objective), ...(returnAnnotations.length ? { returnAnnotations } : {}), ...(personHolds.length ? { personHolds } : {}), ...(stall ? { stall } : {}) };
     if (!section) {
       if (givenOffset) throw new ObjectiveStoreError("section_required");
       const complete = { objective: { ...full, ...counts(objective) }, sections: OBJECTIVE_READ_SECTIONS };
@@ -85,6 +87,10 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
         graph: { commander: full.graph.commander },
         ...(stall ? { stall } : {}),
         criteriaProposalsCount: objective.criteriaProposals.length, followupCount: objective.followups.length, detailTruncated: true }, sections: OBJECTIVE_READ_SECTIONS };
+      if (returnAnnotations.length) {
+        const annotated = { ...summary, objective: { ...summary.objective, returnAnnotations } };
+        if (fits(annotated)) return annotated;
+      }
       if (!fits(summary)) throw new ObjectiveStoreError("response_budget_exceeded");
       return summary;
     }

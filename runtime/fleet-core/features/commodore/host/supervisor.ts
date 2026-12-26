@@ -717,7 +717,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   });
 
   /** 이유를 모은다 — 턴이 돌고 있으면 끝난 뒤, 아니면 잠깐 뒤 한 턴. 수는 절대값이 덮고 `bump` 는 누적한다. */
-  const wake = (runner: Runner, code: WakeCode, input: { readonly objectiveId?: string; readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly tf?: { readonly kind: "person" | "commodore"; readonly taskforceId: string; readonly blockers: ReadonlySet<string> } } = {}) => {
+  const wake = (runner: Runner, code: WakeCode, input: { readonly objectiveId?: string; readonly count?: number; readonly bump?: boolean; readonly detail?: string; readonly detailId?: string; readonly tf?: { readonly kind: "person" | "commodore"; readonly taskforceId: string; readonly blockers: ReadonlySet<string> } } = {}) => {
     if (runner.stopping) return;
     if (!canRun(runner.commodoreId)) return;
     // 사람·보드·루틴·TF가 최우선이다 — 유휴 메모리 정리와 유휴 회수 타이머를 즉시 걷는다.
@@ -742,7 +742,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (input.detail && !reason.details.includes(input.detail)) reason.details.push(input.detail);
     if (input.objectiveId && input.detail) {
       const ids = reason.ids ??= new Map();
-      ids.set(input.objectiveId, [...(ids.get(input.objectiveId) ?? []), input.detail]);
+      ids.set(input.objectiveId, [...(ids.get(input.objectiveId) ?? []), input.detailId ?? input.detail]);
     }
     if (!existing) queue.set(code, reason);
     if (runner.resident.inflight) { runner.queryWakePending = true; return; }
@@ -1610,7 +1610,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const scope = boardWatch?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])), boardOwner);
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
       const brief = boardWatch?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))],
-        scope, boardOwner, batch.get("consultation")?.ids);
+        scope, boardOwner, batch.get("consultation")?.ids, batch.get("returned")?.ids);
       const board = brief?.text;
       const turnId = `t_${randomUUID()}`;
       const hasHumanMessages = messages.length > 0;
