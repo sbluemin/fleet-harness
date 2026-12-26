@@ -1,6 +1,7 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { objectiveRecordsIncludingNested } from "../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
@@ -465,7 +466,7 @@ export function useCommandBoardData(hydrate = true): {
 
   const items = useMemo<readonly CommandBoardCardItem[]>(() => {
     const commodoreIds = new Set(commodores.map((c) => c.id));
-    const recordsById = new Map(consoleState.objectiveRecords.map((record) => [record.id, record]));
+    const recordsById = new Map(objectiveRecordsIncludingNested(consoleState).map((record) => [record.id, record]));
     const clusterByObjectiveId = new Map<string, ObjectiveCluster>();
     for (const cluster of clusterIndex.clusters) {
       const key = cluster.root ?? cluster.avatarObjectiveId;
@@ -546,7 +547,7 @@ export function useCommandBoardData(hydrate = true): {
     }
 
     return out.sort(compareCards);
-  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t, today]);
+  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, consoleState.nestedObjectiveRecords, language, objectives, t, today]);
 
   useEffect(() => {
     if (!hydrate) reconcileCommandBoardMoves(items, contextServer ?? undefined);
