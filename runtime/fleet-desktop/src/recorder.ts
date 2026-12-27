@@ -3,7 +3,7 @@ import {
   DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES,
   DESKTOP_RECORD_MAX_CAPTURE_GAPS, DESKTOP_RECORD_MAX_EDGE, DESKTOP_RECORD_MAX_MS, DESKTOP_RECORD_MAX_RETAINED,
   DESKTOP_RECORD_MAX_SEGMENTS, DESKTOP_RECORD_RETAIN_MS,
-  type DesktopRecordCommand, type DesktopRecordReply,
+  type DesktopRecordCommand, type DesktopRecordReply, type DesktopRecordTruncatedReason,
 } from "@fleet-console/protocol/desktop";
 import { createWebpEncoder } from "./record-webp.js";
 
@@ -109,6 +109,7 @@ export function createRecorder({
         // watchdog across segments, and rotate only inside the serial encoder queue.
         let segmentStart = 0;
         let truncated = false;
+        let truncatedReason: DesktopRecordTruncatedReason | undefined;
         let hasFrame = true;
         const finishSegment = (end: number): Clip => {
           const { bytes, leadTrimMs = 0, ...metadata } = encoder.finish(Math.max(1, end - segmentStart));
@@ -129,13 +130,14 @@ export function createRecorder({
           queued++;
           pendingBytes += image.length;
           encoding = encoding.then(async () => {
-            if (failure || signal.aborted || truncated) return;
+            if (failure || signal.aborted || (truncated && truncatedReason !== "capture_timeout")) return;
             try {
               await encoder.addFrame(image, at - segmentStart);
             } catch (error) {
               if (!splitOnResize || !(error instanceof Error) || error.message !== "record_target_resized") throw error;
               if (previousSegments.length + 1 >= DESKTOP_RECORD_MAX_SEGMENTS) {
                 truncated = true;
+                truncatedReason = "limit";
                 return;
               }
               const segment = finishSegment(at);
@@ -145,6 +147,7 @@ export function createRecorder({
               hasFrame = false;
               if (remaining <= 0) {
                 truncated = true;
+                truncatedReason = "limit";
                 return;
               }
               encoder.dispose();
@@ -155,8 +158,10 @@ export function createRecorder({
             }
           }).catch((error: unknown) => {
             // addFrame checks its budget before writing a patch. The prefix is still valid.
-            if (splitOnResize && error instanceof Error && error.message === "record_too_large") truncated = true;
-            else failure = error;
+            if (splitOnResize && error instanceof Error && error.message === "record_too_large") {
+              truncated = true;
+              truncatedReason = "limit";
+            } else failure = error;
           }).finally(() => {
             queued--;
             pendingBytes -= image.length;
@@ -174,8 +179,14 @@ export function createRecorder({
             try {
               image = await capture();
             } catch (error) {
+              if (error instanceof Error && error.message === "record_capture_timeout") {
+                truncated = true;
+                truncatedReason = "capture_timeout";
+                break;
+              }
               if (!splitOnResize || !(error instanceof Error) || error.message !== "record_too_large") throw error;
               truncated = true;
+              truncatedReason = "limit";
               break;
             }
             signal.throwIfAborted();
@@ -193,12 +204,21 @@ export function createRecorder({
           if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {});
         }
         const duration = Math.min(Math.round(performance.now() - start), DESKTOP_RECORD_MAX_MS);
-        noteGap(lastCaptureAt, duration);
+        const endAt = truncatedReason === "capture_timeout"
+          ? Math.max(1, Math.min(duration, lastCaptureAt + DESKTOP_RECORD_FRAME_MS))
+          : duration;
+        if (truncatedReason !== "capture_timeout") noteGap(lastCaptureAt, duration);
         await encoding;
         if (failure) throw failure;
         signal.throwIfAborted();
-        const clip = hasFrame ? finishSegment(duration) : previousSegments.pop()!;
-        return previousSegments.length || truncated ? { ...clip, previousSegments, ...(truncated ? { truncated: true as const } : {}) } : clip;
+        const clip = hasFrame ? finishSegment(endAt) : previousSegments.pop()!;
+        return previousSegments.length || truncated
+          ? {
+              ...clip,
+              ...(previousSegments.length ? { previousSegments } : {}),
+              ...(truncated ? { truncated: true as const, ...(truncatedReason ? { truncatedReason } : {}) } : {}),
+            }
+          : clip;
       } finally {
         // A capture can fail while a replacement encoder is still opening.
         if (splitOnResize) await encoding;
