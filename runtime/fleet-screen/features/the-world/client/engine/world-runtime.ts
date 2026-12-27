@@ -100,6 +100,7 @@ import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import {
   createActivityStorageReader,
+  isRestingWorldMonggle,
   resolveWorldSeason,
   type ActivityLocalizedText,
   type WorldActivityEngineFrame,
@@ -114,7 +115,7 @@ import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
-import { createChoreographyDirector } from "./choreography-director.js";
+import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
@@ -537,6 +538,7 @@ export interface WorldRuntimeHandle {
   spawnCourierBetweenActors(fromActorId: string, targetName: string): void;
   spawnCourierBetweenVillages(fromVillage: WorldVillageSpec, toVillage: WorldVillageSpec): void;
   runChoreography(cmd: WorldChoreographyCommand): boolean;
+  isActorSettled(actorId: string): boolean;
   playEmote(actorId: string, emote: WorldActorEmote): void;
   triggerCommandReaction(
     actorId: string,
@@ -1097,6 +1099,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene, config.dutyFlightLayout);
+  const offDutyOnGround = (actor: LiveActorMotion) =>
+    actor.flightAlt === 0 && actor.dutyPhase == null;
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
   const liveActorPosScratch = { x: 0, z: 0 };
   const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
@@ -3434,12 +3438,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     companionFlightCtxScratch.playerHeroLandTimer = playerCtrl.player.heroLandTimer;
     companionFlightCtxScratch.playerSittingAtCampfire = playerCtrl.isSittingAtCampfire();
 
+    // 소품을 입혀 보는 동안 한가한 사령관의 산책만 잠시 멈춘다. 근무·복귀 비행은 계속한다.
+    const fitting = customizerFocusMotion?.spec.role === "commodore"
+      && offDutyOnGround(customizerFocusMotion)
+      && isRestingWorldMonggle(customizerFocusMotion.spec, { busyActorIds: getBusyActorIds() });
     const nearIdRaw = director.update(
       dt,
       elapsed,
       skyLighting.nightFactor,
       playerPosVec,
-      focusedActorId,
+      focusedActorId ?? (fitting ? customizerFocusActorId : null),
       meadow.isWalkable,
       meadow.resolveMovement,
       companionFlightCtxScratch,
@@ -6806,6 +6814,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     runChoreography(cmd) {
       return director.handleCommand(cmd);
+    },
+    isActorSettled(actorId) {
+      const actor = director.motions.get(actorId);
+      return !!actor && !actor.moving && offDutyOnGround(actor);
     },
     playEmote(actorId, emote) {
       playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);

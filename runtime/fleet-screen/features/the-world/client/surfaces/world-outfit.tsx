@@ -2,11 +2,12 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useEffect, useState } from "react";
 
 import type { WorldActorSpec } from "../../shared/world-types.js";
-import { pickActivityText } from "../activities/activity-contract.js";
+import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
 import { playDistrictSelect, playStampUnlock } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import type { PropTarget, WorldProp } from "../props/contract.js";
 import { getWorldProp, WORLD_PROPS, WORLD_PROP_SETS } from "../props/index.js";
+import { matchOutfitTaste, outfitTaste } from "../props/outfit-tastes.js";
 import { equipWorldProp, subscribeWorldPropUnlocks, useWorldStore } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldPanelSelect } from "./world-panel-controls.js";
@@ -25,7 +26,7 @@ type Localized = { locale: ConsoleLocale | undefined };
 
 export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPreview }: OutfitActions & Localized) {
   const t = getWorldT(locale);
-  const { wardrobe } = useWorldStore();
+  const { wardrobe, collection } = useWorldStore();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const options: { value: PropTarget; label: string; actor?: WorldActorSpec }[] = [
@@ -40,6 +41,20 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
     }
   }
   const recipient = options.find(o => o.value === target);
+  const actor = recipient?.actor;
+  const commodoreId = actor?.commodoreId;
+  const taste = collection && actor && commodoreId ? outfitTaste(actor.baseId, commodoreId) : null;
+  const known = new Set<string>();
+  if (collection && actor && commodoreId && taste) {
+    for (const id of collection.tastes[commodoreId]?.[actor.baseId] ?? []) {
+      const prop = getWorldProp(id);
+      if (!prop) continue;
+      const match = matchOutfitTaste(taste, prop, WORLD_PROP_SETS);
+      if (match.set) known.add(pickActivityText(match.set.name, locale));
+      if (match.slot) known.add(t(`theWorld.collection.favorite.${taste.slot}`));
+    }
+  }
+  const waiting = actor && commodoreId && collection?.reactions[commodoreId] && !isRestingWorldMonggle(actor);
   const available = !!recipient;
   useEffect(() => {
     if (!available) onTarget("admiral");
@@ -79,6 +94,15 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
             if (choice) onTarget(choice.value);
           }} />
       </div>
+      {taste && (
+        <div className="the-world-outfit-taste">
+          <strong><WorldIcon name="sparkle" size={15} tone="amber" />{t("theWorld.collection.likes")}</strong>
+          <div>
+            {known.size ? [...known].map(label => <div key={label}>{label}</div>) : t("theWorld.collection.tryGifts")}
+          </div>
+          {waiting && <span className="the-world-outfit-wait"><WorldIcon name="clock" size={14} />{t("theWorld.collection.afterWork")}</span>}
+        </div>
+      )}
       {failed && <span role="alert">{t("theWorld.collection.failed")}</span>}
       {items.length === 0 && <p>{t("theWorld.collection.empty")}</p>}
       {[...slots].map(slot => (
