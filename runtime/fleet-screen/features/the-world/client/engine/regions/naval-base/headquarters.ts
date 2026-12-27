@@ -34,14 +34,13 @@ class Admiralty extends LOD {
 function finish(part: Mesh, surfaces: NavalMaterials, night: { value: number }, close: boolean) {
   const source = part.material as MeshStandardMaterial;
   const name = source.name;
-  // 최원경은 벽과 지붕의 색을 정점에 굽고, 불빛만 따로 그린다.
+  // 원경에서도 유리와 녹청은 근경과 같은 재질이다. 신호와 장식등만 정점색으로 묶는다.
   if (name === "lamps") {
-    const windows = new MeshBasicMaterial({ vertexColors: true });
+    const lights = new MeshBasicMaterial({ vertexColors: true });
     part.onBeforeRender = () => {
-      const t = night.value;
-      windows.color.setRGB(0.13 + 2.2 * t, 0.62 + 1.71 * t, 1.95 + 0.38 * t);
+      lights.color.setScalar(0.9 + night.value * 1.9);
     };
-    part.material = windows;
+    part.material = lights;
     source.dispose();
     return;
   }
