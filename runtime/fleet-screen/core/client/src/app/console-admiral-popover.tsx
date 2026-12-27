@@ -290,6 +290,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onReady={undefined}
           onSelectServer={undefined}
           host="console"
+          admiralSide={quickBounds && anchor ? (anchor.x >= quickBounds.x + quickBounds.width / 2 ? "right" : "left") : "left"}
         />
       </ContextRailZone.Provider>
       {quick || closing ? null : <CompanionChatControls language={language} label={returnsToWorld ? tc("commandBoard.returnToWorld") : undefined} onClose={onClose} onResize={onResize} />}

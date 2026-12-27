@@ -1,4 +1,5 @@
 @import "../fonts/display-font.css";
+@import "../admiral-speech-bubbles.css";
 
 /* 작전 입안의 갑판. 콘솔, 바탕화면, 더 월드 위에 같은 모양으로 선다.
    어떤 화면 위에도 뜨므로 면을 스스로 가진다. 색은 모두 theme.css의 토큰만 쓰고, 선택자는 .admiral-deck 아래에 둔다. */
@@ -315,39 +316,12 @@
 .admiral-deck-line:first-child { margin-top: auto; }
 
 .admiral-deck-line {
-  --bubble: color-mix(in oklab, var(--admiral-deck-face) 97%, transparent);
-  position: relative;
   left: calc(var(--at, 0.5) * 100%);
-  flex: none;
-  box-sizing: border-box;
-  width: fit-content;
   max-width: min(330px, 92%);
-  padding: 8px 13px;
-  border-radius: 15px;
-  background: var(--bubble);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
-  pointer-events: auto;
   translate: calc(var(--at, 0.5) * -100%) 0;
-  transform-origin: calc(var(--at, 0.5) * 100%) 100%;
-  animation: admiral-deck-utter 300ms var(--ease-spring);
 }
 
-@keyframes admiral-deck-utter { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
-.admiral-deck-line p { display: inline; margin: 0; white-space: pre-line; }
-.admiral-deck-line b { margin-right: 7px; color: color-mix(in oklab, var(--tone, currentColor) 72%, var(--admiral-deck-strong)); font-size: var(--t-sm); font-weight: var(--weight-bold); }
 .admiral-deck-line[data-failed] p { color: var(--admiral-deck-mid); }
-
-.admiral-deck-line[data-last]::after {
-  content: "";
-  position: absolute;
-  top: 100%;
-  left: clamp(16px, calc(var(--at, 0.5) * 100%), calc(100% - 16px));
-  width: 11px;
-  height: 7px;
-  margin-left: -5.5px;
-  background: var(--bubble);
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-}
 
 .admiral-deck-line[data-by="person"] { --bubble: var(--identity-admiral-star); color: var(--admiral-deck-mine-ink); }
 .admiral-deck-line[data-by="person"]::after { display: none; }

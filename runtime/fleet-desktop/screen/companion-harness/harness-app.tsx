@@ -5,6 +5,7 @@ import type {
   Companion3dRuntimeHandle,
   CompanionRenderPerfStats,
   CompanionWorkArea,
+  QuickAdmiralBubbleMessage,
 } from "@fleet-console/screen/companion";
 
 import {
@@ -13,6 +14,7 @@ import {
 } from "../companion-overlay";
 import { createHarnessBridge, type HarnessBridgeController, type HarnessBridgeSnapshot } from "./bridge";
 import "./companion-harness.css";
+import { QUICK_BUBBLE_PRESETS, QuickBubblesPreview, type QuickBubblePreset } from "./quick-bubbles-preview";
 import { replayExternalPointerExit, replayPointerExit, type ReplayEventStep } from "./replay";
 import { createHarnessTransport, HARNESS_HOME_CONNECTION_ID, type HarnessNotices, type HarnessTransportController } from "./transport";
 
@@ -108,6 +110,20 @@ export function HarnessApp() {
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
   const [replayOutcome, setReplayOutcome] = useState<ReplayOutcome | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickClosing, setQuickClosing] = useState(false);
+  const [quickPreset, setQuickPreset] = useState<QuickBubblePreset>("default3");
+  const [quickMessages, setQuickMessages] = useState<readonly QuickAdmiralBubbleMessage[]>(() => QUICK_BUBBLE_PRESETS.default3);
+  const [quickWithNotice, setQuickWithNotice] = useState(false);
+  const [quickReducedMotion, setQuickReducedMotion] = useState(false);
+  const [quickSpotRatio, setQuickSpotRatio] = useState<{ readonly id: string; readonly xRatio: number; readonly yRatio: number } | null>(null);
+  const [bgClickCount, setBgClickCount] = useState(0);
+  const [chatOpenClicks, setChatOpenClicks] = useState(0);
+  const quickOpenRef = useRef(false);
+  quickOpenRef.current = quickOpen;
+  const streamTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const liveSeqRef = useRef(0);
 
   const fitAreaRef = useRef<HTMLDivElement>(null);
   // Scale the preview, not the simulated work area or its framebuffer.
@@ -216,6 +232,7 @@ export function HarnessApp() {
       workArea: initial.workArea,
       theme: initial.theme,
       locale: initial.locale,
+      ...(quickSpotRatio ? { position: { xRatio: quickSpotRatio.xRatio, yRatio: quickSpotRatio.yRatio } } : {}),
       connections: multiConnectionEnabled
         ? [
             { id: HARNESS_HOME_CONNECTION_ID, kind: "home", label: "Home" },
@@ -249,9 +266,11 @@ export function HarnessApp() {
       initialRoamDelayMs: autonomousRoamEnabled ? 600 : HARNESS_LONG_DELAY_MS,
       roamConfig: autonomousRoamEnabled
         ? {
+            ...(quickSpotRatio ? { initialPosition: { xRatio: quickSpotRatio.xRatio, yRatio: quickSpotRatio.yRatio } } : {}),
             random: seededRandom,
           }
         : {
+            ...(quickSpotRatio ? { initialPosition: { xRatio: quickSpotRatio.xRatio, yRatio: quickSpotRatio.yRatio } } : {}),
             walkSpeedPxPerSec: HARNESS_WALK_SPEED_PX_PER_SEC,
             restMinMs: HARNESS_LONG_DELAY_MS,
             restMaxMs: HARNESS_LONG_DELAY_MS,
@@ -259,6 +278,7 @@ export function HarnessApp() {
           },
       onRuntimeReady(rt) {
         runtimeRef.current = rt;
+        if (quickOpenRef.current) rt?.setSelected(true);
       },
     });
     overlayHandleRef.current = docHandle;
@@ -288,7 +308,7 @@ export function HarnessApp() {
 
       const { admiral } = stats;
       if (
-        !autonomousRoamEnabled && admiral
+        !autonomousRoamEnabled && !quickOpenRef.current && admiral
         && !admiral.moving && !admiral.dragging && !admiral.hovered && !admiral.selected
       ) {
         runtimeRef.current?.triggerBehavior("walk");
@@ -324,7 +344,7 @@ export function HarnessApp() {
         docHandle.dispose();
       });
     };
-  }, [mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, executePointerExitReplay]);
+  }, [mountGeneration, multiConnectionEnabled, autonomousRoamEnabled, quickSpotRatio, executePointerExitReplay]);
 
   // Propagate display, theme, and locale updates via real bridge events without remounting.
   useEffect(() => {
@@ -333,7 +353,90 @@ export function HarnessApp() {
 
   useEffect(() => {
     bridgeRef.current?.emitThemeChanged(theme);
+    document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    if (quickReducedMotion) document.documentElement.dataset.reduceMotion = "on";
+    else delete document.documentElement.dataset.reduceMotion;
+    return () => { delete document.documentElement.dataset.reduceMotion; };
+  }, [quickReducedMotion]);
+
+  useEffect(() => {
+    runtimeRef.current?.setSelected(quickOpen);
+  }, [quickOpen]);
+
+  useEffect(() => () => {
+    if (streamTimerRef.current !== null) window.clearInterval(streamTimerRef.current);
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+  }, []);
+
+  const openQuickPreview = (): void => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setQuickClosing(false);
+    setQuickOpen(true);
+  };
+
+  const closeQuickPreview = (): void => {
+    if (!quickOpen || quickClosing) return;
+    if (quickReducedMotion) {
+      setQuickOpen(false);
+      setQuickClosing(false);
+      return;
+    }
+    setQuickClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setQuickOpen(false);
+      setQuickClosing(false);
+    }, 240);
+  };
+
+  const toggleQuickPreview = (): void => {
+    if (quickOpen && !quickClosing) closeQuickPreview();
+    else openQuickPreview();
+  };
+
+  const applyQuickPreset = (preset: QuickBubblePreset): void => {
+    if (streamTimerRef.current !== null) {
+      window.clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+    setQuickPreset(preset);
+    setQuickMessages(QUICK_BUBBLE_PRESETS[preset]);
+  };
+
+  const triggerStreamingMessage = (): void => {
+    if (streamTimerRef.current !== null) {
+      window.clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+    if (!quickOpen) openQuickPreview();
+    const seq = ++liveSeqRef.current;
+    const id = `turn:stream-${seq}:0`;
+    const samples = [
+      "방금 Mac·Windows 앱 검사가 모두 끝났어요. 영상도 바로 정리해 둘게요.",
+      "보리가 방금 새 커밋을 올렸습니다. 경계 잘림 없이 통과했어요.",
+      "확인했어요. 남은 항목만 정리하고 바로 보고드릴게요.",
+    ];
+    const full = samples[(seq - 1) % samples.length]!;
+    let cursor = 6;
+    setQuickMessages((prev) => [...prev, { id, text: full.slice(0, cursor), hasCard: false, streaming: true }]);
+    streamTimerRef.current = window.setInterval(() => {
+      cursor += 8;
+      const done = cursor >= full.length;
+      setQuickMessages((prev) =>
+        prev.map((item) => item.id === id ? { ...item, text: full.slice(0, cursor), streaming: !done } : item),
+      );
+      if (done && streamTimerRef.current !== null) {
+        window.clearInterval(streamTimerRef.current);
+        streamTimerRef.current = null;
+      }
+    }, 65);
+  };
 
   useEffect(() => {
     bridgeRef.current?.emitLocaleChanged(locale);
@@ -440,6 +543,19 @@ export function HarnessApp() {
               ref={overlayHostRef}
               className="companion-harness-overlay-host"
               data-testid="harness-overlay-host"
+              onClick={quickOpen ? () => setBgClickCount((c) => c + 1) : undefined}
+            />
+            <QuickBubblesPreview
+              open={quickOpen}
+              closing={quickClosing}
+              workArea={workArea}
+              anchor={perfStats?.admiral ? { x: Math.round(perfStats.admiral.hitX), y: Math.round(perfStats.admiral.restY), actorSize: Math.round(perfStats.admiral.actorSizePx) } : null}
+              theme={theme}
+              locale={locale}
+              reducedMotion={quickReducedMotion}
+              messages={quickMessages}
+              withNoticeStrip={quickWithNotice}
+              onOpenChat={() => setChatOpenClicks((c) => c + 1)}
             />
             {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest && (
               <div
@@ -849,6 +965,93 @@ export function HarnessApp() {
               <li>{isKo ? "바탕화면에 제독이 없어요." : "No Admiral on the desktop."}</li>
             )}
           </ul>
+        </section>
+
+        <section className="companion-harness-section">
+          <h2 className="companion-harness-section-title">
+            {isKo ? "퀵 입력 말풍선 미리보기" : "Quick Input Bubbles Preview"}
+          </h2>
+          <div className="companion-harness-btn-row">
+            <button
+              type="button"
+              className="companion-harness-btn companion-harness-btn-primary"
+              data-testid="harness-quick-toggle"
+              onClick={toggleQuickPreview}
+            >
+              {quickOpen && !quickClosing ? (isKo ? "퀵 입력 닫기" : "Close Quick") : (isKo ? "퀵 입력 열기" : "Open Quick")}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-quick-stream"
+              onClick={triggerStreamingMessage}
+            >
+              {isKo ? "새 말 도착" : "Stream New"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-quick-notice-toggle"
+              data-active={quickWithNotice ? "true" : "false"}
+              onClick={() => setQuickWithNotice((v) => !v)}
+            >
+              {isKo ? "질문·승인" : "Notice Strip"}
+            </button>
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-quick-calm-toggle"
+              data-active={quickReducedMotion ? "true" : "false"}
+              onClick={() => setQuickReducedMotion((v) => !v)}
+            >
+              {isKo ? "동작 줄이기" : "Reduce Motion"}
+            </button>
+          </div>
+          <label className="companion-harness-field">
+            <span>{isKo ? "말풍선 프리셋" : "Bubble Preset"}</span>
+            <select
+              data-testid="harness-quick-preset"
+              value={quickPreset}
+              onChange={(event) => applyQuickPreset(event.target.value as QuickBubblePreset)}
+            >
+              <option value="default3">{isKo ? "최근 3개 (기본)" : "3 messages (default)"}</option>
+              <option value="long5">{isKo ? "긴 대화 5개 (3개 표시)" : "5 messages (shows 3)"}</option>
+              <option value="longText">{isKo ? "긴 말 + OpenUI 카드" : "Long text + OpenUI"}</option>
+              <option value="single">{isKo ? "1개" : "1 message"}</option>
+              <option value="empty">{isKo ? "말 없음 (0개)" : "Empty (0)"}</option>
+            </select>
+          </label>
+          <div className="companion-harness-btn-row">
+            {([
+              ["auto", isKo ? "기본" : "Default", null],
+              ["tl", isKo ? "좌상" : "Top-Left", { id: "tl", xRatio: 0.06, yRatio: 0.09 }],
+              ["tr", isKo ? "우상" : "Top-Right", { id: "tr", xRatio: 0.94, yRatio: 0.09 }],
+              ["tc", isKo ? "상단" : "Top-Mid", { id: "tc", xRatio: 0.5, yRatio: 0.08 }],
+              ["bl", isKo ? "좌하" : "Bot-Left", { id: "bl", xRatio: 0.06, yRatio: 0.9 }],
+              ["br", isKo ? "우하" : "Bot-Right", { id: "br", xRatio: 0.94, yRatio: 0.9 }],
+            ] as const).map(([key, label, spot]) => (
+              <button
+                key={key}
+                type="button"
+                className="companion-harness-btn"
+                data-testid={`harness-quick-spot-${key}`}
+                data-active={(spot === null ? quickSpotRatio === null : quickSpotRatio?.id === spot.id) ? "true" : "false"}
+                onClick={() => setQuickSpotRatio(spot)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="companion-harness-stat-grid">
+            <div className="companion-harness-stat">
+              <span className="companion-harness-stat-label">{isKo ? "배경 클릭 통과" : "Bg Click-Through"}</span>
+              <span className="companion-harness-stat-value" data-testid="harness-bg-clicks">{bgClickCount}</span>
+            </div>
+            <div className="companion-harness-stat">
+              <span className="companion-harness-stat-label">{isKo ? "채팅 열기 클릭" : "See in Chat Clicks"}</span>
+              <span className="companion-harness-stat-value" data-testid="harness-chat-clicks">{chatOpenClicks}</span>
+            </div>
+          </div>
         </section>
       </aside>
     </div>

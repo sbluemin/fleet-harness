@@ -1,0 +1,72 @@
+/* 작전 입안과 퀵 입력이 함께 쓰는 제독 말풍선 모양.
+   색 토큰(--admiral-deck-*)은 [data-admiral-tone="dark"|"light"] 아래에서 정해진다. */
+.admiral-speech-bubble {
+  --bubble: color-mix(in oklab, var(--admiral-deck-face) 97%, transparent);
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: fit-content;
+  padding: 8px 13px;
+  border-radius: 15px;
+  background: var(--bubble);
+  color: var(--admiral-deck-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-base);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  transform-origin: calc(var(--at, 0.5) * 100%) 100%;
+  animation: admiral-speech-utter 300ms var(--ease-spring) var(--bubble-delay, 0ms) backwards;
+}
+
+@keyframes admiral-speech-utter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+}
+
+.admiral-speech-bubble p {
+  display: inline;
+  margin: 0;
+  white-space: pre-line;
+}
+
+.admiral-speech-bubble b {
+  margin-right: 7px;
+  color: color-mix(in oklab, var(--tone, var(--identity-admiral-star-ink)) 72%, var(--admiral-deck-strong));
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+}
+
+.admiral-speech-bubble[data-last]::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: clamp(16px, calc(var(--at, 0.5) * 100%), calc(100% - 16px));
+  width: 11px;
+  height: 7px;
+  margin-left: -5.5px;
+  background: var(--bubble);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+:root[data-reduce-motion="on"] .admiral-speech-bubble {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admiral-speech-bubble {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .admiral-speech-bubble {
+    border: 1px solid CanvasText;
+  }
+}

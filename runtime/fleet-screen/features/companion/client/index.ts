@@ -30,3 +30,16 @@ export {
   mountCompanionOverlay,
   type CompanionOverlayMountHandle,
 } from "./companion-overlay-stage.js";
+
+export {
+  QuickAdmiralBubbleStack,
+  type QuickAdmiralBubbleStackProps,
+} from "./quick-admiral-bubbles.js";
+
+export {
+  QUICK_ADMIRAL_BUBBLE_MAX,
+  resolveQuickBubbleLayout,
+  selectQuickAdmiralMessages,
+  type QuickAdmiralBubbleMessage,
+  type QuickBubbleLayout,
+} from "./quick-admiral-bubbles-model.js";

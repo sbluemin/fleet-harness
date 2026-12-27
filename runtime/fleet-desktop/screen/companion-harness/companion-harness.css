@@ -361,3 +361,94 @@ body,
   border: 1px solid var(--ch-border);
   background: var(--ch-surface);
 }
+
+/* 퀵 입력 말풍선 미리보기 카드 */
+.harness-quick-card {
+  position: absolute;
+  z-index: 6;
+  border-radius: 22px;
+  background: var(--popover-face);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 0 0 1px var(--hairline);
+  color: var(--text-primary);
+  overflow: visible;
+  pointer-events: auto;
+  transition: opacity 220ms ease-out, transform 240ms var(--ease-soft);
+  animation: harness-quick-card-in 260ms var(--ease-spring);
+}
+
+@keyframes harness-quick-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+.harness-quick-card[data-closing="true"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.95);
+  pointer-events: none;
+}
+
+.harness-quick-card[data-calm="true"],
+.harness-quick-card[data-calm="true"] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.harness-quick-card .companion-admiral-stage[data-form="quick"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+
+.harness-quick-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px 6px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+}
+
+.harness-quick-modes {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 4px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.harness-quick-modes > span {
+  flex: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  text-align: center;
+}
+
+.harness-quick-modes > span[data-active="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.harness-quick-input-row {
+  padding: 6px 12px 12px;
+}
+
+.harness-quick-input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-base);
+  outline: none;
+}
+
+.harness-quick-input::placeholder {
+  color: var(--text-tertiary);
+}

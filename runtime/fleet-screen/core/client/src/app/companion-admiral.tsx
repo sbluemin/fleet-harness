@@ -61,7 +61,7 @@ import { CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
 import { companionChatSignals } from "./companion-chat-target.js";
-import { CompanionQuickWords } from "./companion-quick-words.js";
+import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
 import "../../../../features/admiral/client/admiral.css";
 import "./companion-chat.css";
 
@@ -108,6 +108,10 @@ export interface CompanionAdmiralChatProps {
   readonly onOpenConsole?: (() => void) | undefined;
   /** 바탕화면의 별도 창인가, 콘솔 안의 팝오버인가. 목표를 여는 곳의 안내만 달라진다. */
   readonly host: "desktop" | "console";
+  /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
+  readonly admiralSide?: "left" | "right" | "center" | undefined;
+  /** 퀵 입력이 닫히는 중인가. 말풍선이 함께 부드럽게 물러난다. */
+  readonly quickClosing?: boolean | undefined;
 }
 
 /** 몇 장 안에 입력칸이 서지 않으면 초점을 옮기지 않는다. */
@@ -156,6 +160,8 @@ function CompanionAdmiralStageContent({
   onSelectServer,
   onOpenConsole,
   host,
+  admiralSide,
+  quickClosing,
 }: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null; readonly flowScene: FlowSceneState; readonly onWayBack: (back: WayBack) => void }) {
   const { askNonce, planNonce, composerNonce, notice } = companionChatSignals(talk);
   const quick = talk.form === "quick";
@@ -520,6 +526,15 @@ function CompanionAdmiralStageContent({
             <div className="conversation-body is-surface">
               {enabled && snap.installed ? (
                 <>
+                  {quick ? (
+                    <CompanionQuickBubbles
+                      reportId={reportId}
+                      language={language}
+                      side={admiralSide}
+                      closing={quickClosing}
+                      onChat={onChat}
+                    />
+                  ) : null}
                   {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
                   <CompanionNoticeCards
                     key={`notices:${partnerId ?? "admiral"}`}

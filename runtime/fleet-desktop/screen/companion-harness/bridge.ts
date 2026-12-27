@@ -59,6 +59,7 @@ export function createHarnessBridge(options: {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly connections?: readonly CompanionConnectionDescriptor[] | undefined;
+  readonly position?: CompanionSavedPosition | undefined;
 }): HarnessBridgeController {
   const displayChanged = createTopic<CompanionDisplayChangedPayload>();
   const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
@@ -110,6 +111,7 @@ export function createHarnessBridge(options: {
         workArea,
         chatOpen: false,
         overlayVisible: true,
+        ...(options.position ? { position: options.position } : {}),
         preferences: snapshot.preferences,
       },
       companion: {

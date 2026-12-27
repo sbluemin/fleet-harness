@@ -491,6 +491,93 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
 
+  it("shows up to three recent Admiral bubbles above quick input without duplicating replies or stealing focus", async () => {
+    let entries: Array<Record<string, unknown>> = [
+      { seq: 1, at: 1, kind: "text", text: "첫 번째 제독 말" },
+      { seq: 2, at: 2, kind: "message", text: "사람의 질문" },
+      { seq: 3, at: 3, kind: "text", text: "두 번째 제독 말" },
+      { seq: 4, at: 4, kind: "text", planId: "plan-1", text: "입안 전용 말은 제외" },
+      { seq: 5, at: 5, kind: "text", text: "   " },
+      { seq: 6, at: 6, kind: "text", text: "세 번째 제독 말" },
+      { seq: 7, at: 7, kind: "text", text: "네 번째 최신 답\n```openui\nroot = Card(\"x\", [])\n```" },
+    ];
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries, clearedThrough: 0, hasMore: false });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const emptyServer = createFakeServerConnection({
+      id: "empty", kind: "remote", label: "Empty", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home, emptyServer], home, preferred: "home" });
+    act(() => {
+      // Simulate opening quick input by clicking the floating reply pill (`words.phase === "reply"`).
+      target = {
+        talk: { ...stepAdmiralTalk(ADMIRAL_TALK_AWAY, { type: "press" }), words: { phase: "reply", seen: true } },
+        connectionId: "home",
+        card: { x: 28, y: 22, width: 352, height: 100 },
+        measured: true,
+      };
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: target,
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: tell,
+        onOpenMainWindow: vi.fn(),
+      });
+    });
+
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelectorAll('[data-testid="companion-quick-bubble"]').length).toBe(3);
+    }, { timeout: 5000 });
+
+    const bubbles = [...root.querySelectorAll('[data-testid="companion-quick-bubble"]')];
+    expect(bubbles.map((el) => el.textContent)).toEqual([
+      "제독두 번째 제독 말",
+      "세 번째 제독 말",
+      "네 번째 최신 답나머지는 채팅에서 보기",
+    ]);
+    // Reply text is shown in the floating bubble, never duplicated inside the card.
+    expect(root.querySelector('[data-testid="companion-quick-words"]')).toBeNull();
+    // Wrapper carries data-admiral-tone so deck color tokens resolve cleanly.
+    expect(root.querySelector('[data-testid="companion-quick-bubbles"]')?.getAttribute("data-admiral-tone")).toBe("dark");
+    // Composer focus remains intact.
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
+
+    // Switching to a server with an empty transcript renders zero bubbles and no empty stack container.
+    act(() => {
+      target = { ...target, connectionId: "empty" };
+      handle!.setTarget(target);
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="companion-quick-bubbles"]')).toBeNull();
+    }, { timeout: 5000 });
+  });
+
   it("never emits sent when the planning deck folds before the first planning message request settles", async () => {
     let releasePost = () => {};
     const pendingPost = new Promise<void>((resolve) => { releasePost = resolve; });
