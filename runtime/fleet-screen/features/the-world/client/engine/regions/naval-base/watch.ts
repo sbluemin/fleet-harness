@@ -4,10 +4,14 @@ import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
 const { operations, pier, carrier } = base;
 export const flagship = base.carriers[1];
 export const deckY = carrier.deckHeight + carrier.waterY;
-const signal = { x: pier.deck.x0 + 16, z: pier.deck.z1 - 0.72, y: pier.y, role: "signal" } as const;
+const signal = { x: pier.deck.x0 + 16, z: pier.deck.z1 - 1, y: pier.y, role: "signal" } as const;
 const guide = { x: flagship.x + 4, z: flagship.z - 5.55, y: deckY, role: "guide" } as const;
 const briefing = { x: operations.x, z: operations.z + 2.1, y: base.plazaY, role: "briefing" } as const;
 type Station = { x: number; y: number; z: number; role: "signal" | "cargo" | "briefing" | "guide" };
+
+// 부두 시작점 기준. 북측 6m 운반 구간은 24m 간격 계류 말뚝과 전망대를 피한다.
+const cargoOffsets = [5, 17, 25, 53, 66, 75, 89, 98];
+const signalOffsets = [10, 20, 30, 60, 70, 80, 90, 100];
 
 function station(index: number): Station {
   if (index === 0) return signal;
@@ -15,11 +19,14 @@ function station(index: number): Station {
   if (index === 2) return briefing;
   // 하역 동선은 북쪽 가장자리, 신호는 남쪽. 전망대와 가운데 보행로를 비운다.
   const row = Math.floor((index - 3) / 3);
-  const x = pier.deck.x0 + 5 + row * 10 + (row >= 3 ? 20 : 0);
-  if (x + 7 < pier.end.x && index % 3 === 0) return { x, z: pier.deck.z0 + 0.72, y: pier.y, role: "cargo" };
-  if (x + 7 < pier.end.x && index % 3 === 2) return { ...signal, x: x + 5 };
+  if (row < cargoOffsets.length) {
+    if (index % 3 === 0) {
+      return { x: pier.deck.x0 + cargoOffsets[row]!, z: pier.deck.z0 + 1, y: pier.y, role: "cargo" };
+    }
+    if (index % 3 === 2) return { ...signal, x: pier.deck.x0 + signalOffsets[row]! };
+  }
   // 유도원은 활주로·함교·주기 위치를 피해 갑판 북쪽에 선다.
-  const slot = row < 8 ? row : index - 19;
+  const slot = row < cargoOffsets.length ? row : index - 3 - 2 * cargoOffsets.length;
   return { ...guide, x: guide.x + 4 + (slot % 21) * 4, z: flagship.z - 6 - Math.floor(slot / 21) * 2 };
 }
 

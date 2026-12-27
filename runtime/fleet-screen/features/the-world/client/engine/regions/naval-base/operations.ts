@@ -117,7 +117,7 @@ function createSignals(parent: Group) {
         const x = pier.deck.x0 + 3 + i * 4;
         const pulse = Math.max(0, Math.cos(phase - i * 0.62)) ** 6;
         for (const side of [-1, 1]) {
-          light(x, pier.y + 0.06, pier.z + side * 2.84, 1.36, 0.14, 0.7 + 4 * pulse, i % 6 ? blue : amber);
+          light(x, pier.y + 0.07, pier.z + side * 2.41, 1.36, 0.14, 0.7 + 4 * pulse, i % 6 ? blue : amber);
         }
       }
       // 항모의 선미부터 선수까지 이어지는 청백색 유도등.
