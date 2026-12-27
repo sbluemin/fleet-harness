@@ -1,8 +1,10 @@
-import { BoxGeometry, Group, Mesh } from "three";
+import { Group } from "three";
 import type { RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createFarSeaGeometry, createNearSeaGeometry, createSeaSurface } from "../harbor/harbor-sea.js";
 import { navalGround } from "./ground.js";
 import { NAVAL_BASE_LAYOUT as layout, toHarborLocal } from "./layout.js";
+import { acquireNavalMaterials } from "./materials.js";
+import { buildRevetment } from "./revetment.js";
 
 const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 
@@ -19,17 +21,9 @@ export const navalRegion: WorldRegionDefinition = {
     const sea = createSeaSurface(ctx.uniforms);
     const { geometry, outerCount } = createFarSeaGeometry();
     root.add(sea.createMesh(geometry));
-    // 부두 가장자리는 지형 격자와 별도로 그려 수면 위 상판과 걷는 면을 일치시킨다.
-    const { deck, lookout, y } = layout.pier;
-    for (const r of [deck, { ...lookout, z0: deck.z1 }]) {
-      const platform = new Mesh(new BoxGeometry(r.x1 - r.x0, 2, r.z1 - r.z0), ctx.materials.stone);
-      platform.position.set(
-        (r.x0 + r.x1) / 2 - ctx.placement.x, y - 1, (r.z0 + r.z1) / 2 - ctx.placement.z,
-      );
-      platform.receiveShadow = true;
-      root.add(platform);
-    }
-    return { root, update(frame) {
+    const shared = acquireNavalMaterials();
+    root.add(buildRevetment(shared.materials));
+    return { root, dispose: shared.release, update(frame) {
       sea.update(frame);
       geometry.setDrawRange(0, nearDrawnAt.get(ctx) === frame.elapsed ? outerCount : Infinity);
     } };

@@ -1,0 +1,169 @@
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, type MeshStandardMaterial } from "three";
+import { navalGroundHeight } from "./ground.js";
+import { NAVAL_BASE_LAYOUT as base, NAVAL_COAST } from "./layout.js";
+import type { NavalMaterials } from "./materials.js";
+
+const { center, pier, slipway } = base;
+type Vertex = readonly [x: number, y: number, z: number];
+type Face = (a: Vertex, b: Vertex, c: Vertex, d: Vertex) => void;
+
+/** 구역이 늘어도 석재·포장·테두리당 한 묶음. 각 면의 UV를 월드 좌표에 맞춘다. */
+function faces(parent: Group, material: MeshStandardMaterial, build: (face: Face) => void): void {
+  const positions: number[] = [];
+  const uv: number[] = [];
+  const indices: number[] = [];
+  build((a, b, c, d) => {
+    const offset = positions.length / 3;
+    const alongX = a[2] === b[2] && b[2] === c[2];
+    const alongZ = a[0] === b[0] && b[0] === c[0];
+    for (const [x, y, z] of [a, b, c, d]) {
+      positions.push(x - center.x, y, z - center.z);
+      uv.push((alongZ ? z : x) / 4, (alongX || alongZ ? y : -z) / 4);
+    }
+    indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uv), 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new Mesh(geometry, material);
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+}
+
+function weatheredStone(material: MeshStandardMaterial): MeshStandardMaterial {
+  const stone = material.clone();
+  stone.side = DoubleSide;
+  stone.onBeforeCompile = shader => {
+    shader.vertexShader = "varying vec3 vQuay;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nvQuay = position;",
+    );
+    shader.fragmentShader = "varying vec3 vQuay;\n" + shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      float along = vQuay.x + vQuay.z;
+      float wet = vQuay.y + 0.09 * sin(along * 2.1) + 0.04 * sin(along * 7.0);
+      float moss = (1.0 - smoothstep(0.12, 0.54, wet)) * (0.76 + 0.22 * sin(along * 0.58));
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.27, 0.46, 0.32), moss);
+      diffuseColor.rgb *= 0.68 + 0.32 * smoothstep(-0.25, 0.26, wet);`,
+    );
+  };
+  return stone;
+}
+
+function cuts(start: number, end: number, values: number[]): number[] {
+  const list = [start, ...values.filter(v => v > start && v < end), end];
+  return [...new Set(list)].sort((a, b) => a - b);
+}
+
+// 접합부와 경사로 양끝을 격자 꼭짓점으로 고정한다.
+const slopeEnds = [-336, -288, -121, -103, -78, 34, slipway.lowZ0, slipway.lowZ1, 86, 90, 102, 288, 336];
+
+function pad(face: Face, x0: number, x1: number, z0: number, z1: number, level?: number): void {
+  const xs = cuts(x0, x1, [374, 387, 390, 394, 397]);
+  const zs = cuts(z0, z1, slopeEnds);
+  const vertex = (x: number, z: number): Vertex => [x, (level ?? navalGroundHeight(x, z)) + 0.018, z];
+  for (let i = 1; i < xs.length; i++) {
+    for (let j = 1; j < zs.length; j++) {
+      const a = xs[i - 1]!, b = xs[i]!, c = zs[j - 1]!, d = zs[j]!;
+      // 두 경사의 곱은 평면이 아니다. 대각선 중점의 최대 오차가 6mm 이내가 되도록 나눈다.
+      const twist = vertex(a, c)[1] + vertex(b, d)[1] - vertex(a, d)[1] - vertex(b, c)[1];
+      const n = Math.max(1, Math.ceil(Math.sqrt(Math.abs(twist) / (4 * 0.006))));
+      for (let u = 0; u < n; u++) {
+        const left = a + (b - a) * u / n, right = a + (b - a) * (u + 1) / n;
+        for (let v = 0; v < n; v++) {
+          const near = c + (d - c) * v / n, far = c + (d - c) * (v + 1) / n;
+          face(vertex(left, near), vertex(left, far), vertex(right, far), vertex(right, near));
+        }
+      }
+    }
+  }
+}
+
+/** 수면과 맞닿은 세로면과 돌출된 상부 몰딩. 해안은 모든 거리에서 같은 윤곽이다. */
+function seawall(face: Face, x0: number, z0: number, x1: number, z1: number, level?: number): void {
+  const length = Math.hypot(x1 - x0, z1 - z0);
+  if (!length) return;
+  // 포장이 꺾이는 곳에서 수직면도 함께 꺾어 틈을 막는다.
+  if (z0 !== z1 && level === undefined) {
+    const split = slopeEnds.find(z => z > Math.min(z0, z1) && z < Math.max(z0, z1));
+    if (split !== undefined) {
+      seawall(face, x0, z0, x0, split);
+      seawall(face, x0, split, x1, z1);
+      return;
+    }
+  }
+  const nx = (z1 - z0) / length, nz = (x0 - x1) / length;
+  const count = Math.ceil(length / 2);
+  function vertex(i: number, drop: number, ledge: number): Vertex {
+    const x = x0 + (x1 - x0) * i / count, z = z0 + (z1 - z0) * i / count;
+    return [x + nx * ledge, (level ?? navalGroundHeight(x, z)) + 0.018 - drop, z + nz * ledge];
+  }
+  for (let i = 0; i < count; i++) {
+    const j = i + 1;
+    face(vertex(i, 0.28, 0), vertex(j, 0.28, 0), vertex(j, 14, 0), vertex(i, 14, 0));
+    face(vertex(i, 0.28, 0), vertex(i, 0.19, 0.11), vertex(j, 0.19, 0.11), vertex(j, 0.28, 0));
+    face(vertex(i, 0.19, 0.11), vertex(i, 0.05, 0.11), vertex(j, 0.05, 0.11), vertex(j, 0.19, 0.11));
+    face(vertex(i, 0.05, 0.11), vertex(i, 0, 0), vertex(j, 0, 0), vertex(j, 0.05, 0.11));
+  }
+}
+
+/** 신호 요새 서쪽의 10m 경사를 밟음판으로 덮는다. 이동은 동일한 경사에서 연속으로 처리한다. */
+function stairs(face: Face): void {
+  const count = 36;
+  for (let i = 0; i < count; i++) {
+    const x = 387 + 10 * i / count, end = 387 + 10 * (i + 1) / count;
+    const y = navalGroundHeight(end, -86) + 0.022;
+    const bottom = navalGroundHeight(x, -86) + 0.016;
+    face([x, y, -94], [x, y, -82], [end, y, -82], [end, y, -94]);
+    face([x, bottom, -94], [x, bottom, -82], [x, y, -82], [x, y, -94]);
+    for (const z of [-94, -82]) {
+      face([x, bottom, z], [x, y, z], [end, y, z], [end, y - 0.006, z]);
+    }
+  }
+}
+
+export function buildRevetment(materials: NavalMaterials): Group {
+  const root = new Group();
+  root.name = "naval-quays";
+  const { deck, lookout } = pier;
+  faces(root, materials.paving.clone(), face => {
+    for (const q of NAVAL_COAST) pad(face, Math.max(center.x, q.x0), q.x1, q.z0, q.z1);
+    pad(face, deck.x0, deck.x1, deck.z0, deck.z1, pier.y);
+    pad(face, lookout.x0, lookout.x1, deck.z1, lookout.z1, pier.y);
+  });
+  faces(root, weatheredStone(materials.limestone), face => {
+    stairs(face);
+    for (const [index, q] of NAVAL_COAST.entries()) {
+      const prev = NAVAL_COAST[index - 1];
+      const west = Math.max(q.x0, center.x);
+      if (prev) {
+        seawall(face, prev.x1, q.z0, q.x1, q.z0);
+        seawall(face, west, q.z0, Math.max(prev.x0, center.x), q.z0);
+      }
+      if (west > center.x) seawall(face, west, q.z1, west, q.z0);
+      if (q === base.quays.central) {
+        seawall(face, q.x1, q.z0, q.x1, deck.z0);
+        seawall(face, q.x1, deck.z1, q.x1, q.z1);
+      } else {
+        seawall(face, q.x1, q.z0, q.x1, q.z1);
+      }
+    }
+    for (const end of [NAVAL_COAST[0], NAVAL_COAST.at(-1)!]) {
+      const z = end.z0 < 0 ? end.z0 : end.z1;
+      seawall(face, end.x0, z, end.x1, z);
+    }
+    const rim = [
+      [deck.x0, deck.z0], [deck.x1, deck.z0], [deck.x1, deck.z1],
+      [lookout.x1, deck.z1], [lookout.x1, lookout.z1], [lookout.x0, lookout.z1],
+      [lookout.x0, deck.z1], [deck.x0, deck.z1],
+    ] as const;
+    for (let i = 1; i < rim.length; i++) {
+      const [x, z] = rim[i - 1]!;
+      const [nx, nz] = rim[i]!;
+      seawall(face, x, z, nx, nz, pier.y);
+    }
+  });
+  return root;
+}
