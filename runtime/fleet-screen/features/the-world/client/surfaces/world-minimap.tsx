@@ -1,3 +1,4 @@
+import { PLAZA } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { forwardRef, memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -356,7 +357,7 @@ export const WorldMinimap = memo(
       [metrics],
     );
 
-    const plazaPt = useMemo(() => projectToMap(0, -1.5, metrics), [metrics]);
+    const plazaPt = useMemo(() => projectToMap(PLAZA.warp.x, PLAZA.warp.z, metrics), [metrics]);
     const plazaHitR = PLAZA_HIT_RADIUS[expanded ? "expanded" : "compact"];
     const roundtableHitR = ROUNDTABLE_HIT_RADIUS[expanded ? "expanded" : "compact"];
     // 원탁은 광장 안에 있어 제자리에 찍으면 광장 표식을 덮는다. 누르는 영역이 겹치지 않게 바로 서쪽에 둔다.

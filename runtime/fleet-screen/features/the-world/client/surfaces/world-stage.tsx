@@ -1,3 +1,4 @@
+import { PLAZA, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -14,9 +15,6 @@ import {
   computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   WORLD_ADMIRAL_ACTOR_ID,
-  WORLD_CAMPFIRE_BENCH_POS,
-  WORLD_GUILD_HALL_POS,
-  WORLD_ROUNDTABLE_POS,
   WORLD_TROPHY_STATUE_INTERACT_RADIUS,
   WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
@@ -520,7 +518,7 @@ function resolveWorldPlaceLabel(
     }
   }
   if (bestVillage) return bestVillage.label;
-  if (Math.hypot(x, z) <= 22.0) return t("theWorld.flight.placePlaza");
+  if (Math.hypot(x - PLAZA.flightCenter.x, z - PLAZA.flightCenter.z) <= 22.0) return t("theWorld.flight.placePlaza");
   const region = WORLD_REGION_SITES.find((site) => Math.hypot(x - site.x, z - site.z) < site.radius);
   if (region) return t(`theWorld.region.${region.id}`);
   return t("theWorld.flight.placeMeadow");
@@ -3400,9 +3398,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 포물선 착지·정렬.
     // 대규모 다열 점호(9명+)는 부감 각도(camPitch)를 높여 뒷줄 몽글이 몸과 앞줄 모자 사이 깊이 간격을 충분히 확보한다.
     const isLargeStandup = entries.length > 8;
-    const startedDive = runtimeRef.current?.teleport(-0.15, 4.1, {
-      lookAtX: -0.15,
-      lookAtZ: isLargeStandup ? -2.3 : -2.6,
+    const startedDive = runtimeRef.current?.teleport(STANDUP_VIEWER.x, STANDUP_VIEWER.z, {
+      lookAtX: STANDUP_VIEWER.x,
+      lookAtZ: PLAZA.standup.z - (isLargeStandup ? 2.3 : 2.6),
       exactLanding: true,
       camYawOffset: 0,
       camPitch: isLargeStandup ? 0.64 : 0.34,
@@ -5628,7 +5626,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [handleWarpTo]);
 
   const handleWarpToPlaza = useCallback(() => {
-    handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
+    handleWarpTo(PLAZA.warp.x, PLAZA.warp.z, t("theWorld.projection.plazaLabel"));
   }, [handleWarpTo, t]);
 
   const handleWarpToRegion = useCallback((region: WorldRegionSite) => {
@@ -5752,7 +5750,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    runtimeRef.current?.triggerLevelUpCelebration(0, -1.2, "amber");
+    runtimeRef.current?.triggerLevelUpCelebration(PLAZA.levelUp.x, PLAZA.levelUp.z, "amber");
     playLevelUpFanfare();
     pushCelebrationToast(
       tNow("theWorld.levelUp.toast", {
@@ -5914,7 +5912,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     switch (command) {
       case "warp": {
         if (!q || q === "plaza" || q === "hq" || q === "광장" || q === "중앙광장" || q === "중앙 광장") {
-          handleWarpTo(0, -1.5, tNow("theWorld.projection.plazaLabel"));
+          handleWarpTo(PLAZA.warp.x, PLAZA.warp.z, tNow("theWorld.projection.plazaLabel"));
           return true;
         }
         const villages = villagesRef.current;

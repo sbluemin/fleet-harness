@@ -1,3 +1,4 @@
+import { PLAZA, PLAZA_LAYOUT, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
@@ -56,10 +57,6 @@ import {
 import {
   WORLD_ADMIRAL_ACTOR_ID,
   WORLD_ADMIRAL_IDLE_TRICKS,
-  WORLD_CAMPFIRE_BENCH_POS,
-  WORLD_GUILD_HALL_POS,
-  WORLD_NOTICE_BOARD_POS,
-  WORLD_ROUNDTABLE_POS,
   computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   type WorldActorEmote,
@@ -116,7 +113,6 @@ import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -2591,8 +2587,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const stops: ResolvedCinemaStop[] = [...activeStops];
     const en = isEnglishDoc();
     // 중앙 모닥불 · 길드 광장 (남동쪽 개방 시야 크레인 앵글 — 원탁 파빌리온/길드 회관 차폐 회피)
-    const plazaX = 1.4;
-    const plazaZ = -0.6;
+    const { x: plazaX, z: plazaZ } = PLAZA.flightPin;
     const cfGy = meadow.getGroundHeight(plazaX, plazaZ);
     stops.push({
       key: "landmark:plaza",
@@ -6428,7 +6423,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playEmoteSparkle();
       playFireworkBurst();
       if (options?.grand) {
-        director.celebrateObjectiveDone(0, -1.5, 0xfde047);
+        director.celebrateObjectiveDone(PLAZA.warp.x, PLAZA.warp.z, 0xfde047);
         playLevelUpFanfare();
       }
     },
@@ -6702,7 +6697,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       director.launchSkyLanternFestival(playerCtrl.player.x, playerCtrl.player.z, 28);
       for (let i = 0; i < Math.min(3, currentVillages.length); i += 1) {
         const v = currentVillages[i]!;
-        director.spawnCourierArc(0, -1.5, v.x, v.z, 0xfbbf24);
+        director.spawnCourierArc(PLAZA.warp.x, PLAZA.warp.z, v.x, v.z, 0xfbbf24);
       }
       playMongleChirp(5);
     },

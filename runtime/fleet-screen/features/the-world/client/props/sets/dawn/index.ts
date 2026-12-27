@@ -1,3 +1,4 @@
+import { WORLD_CAMPFIRE_BENCH_POS } from "../../../engine/plaza-layout.js";
 import type { WorldPropSet } from "../../contract.js";
 
 export default {
@@ -9,7 +10,7 @@ export default {
       name: { ko: "불씨 등불", en: "Ember lantern" },
       description: { ko: "광장의 온기를 담아 길을 밝혀요.", en: "Carry a little warmth from the plaza." },
       hint: { ko: "광장 모닥불 옆 벤치에 다가가세요.", en: "Visit the bench by the plaza campfire." },
-      unlock: { kind: "discover", x: 5.4, z: 3.25, radius: 2.3 },
+      unlock: { kind: "discover", x: WORLD_CAMPFIRE_BENCH_POS.x, z: WORLD_CAMPFIRE_BENCH_POS.z, radius: WORLD_CAMPFIRE_BENCH_POS.radius },
     },
     {
       id: "dawn-halo", slot: "halo", rarity: "rare", model: "halo.glb",

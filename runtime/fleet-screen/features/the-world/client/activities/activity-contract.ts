@@ -1,3 +1,4 @@
+import { WORLD_CAMPFIRE_BENCH_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type {
   WorldActivityMutation,
@@ -11,7 +12,6 @@ import type { Group } from "three";
 
 import {
   WORLD_ADMIRAL_ACTOR_ID,
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldActorSpec,
   type WorldGraphicsQuality,
   type WorldTimeMode,

@@ -1,3 +1,4 @@
+import { PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -16,8 +17,6 @@ import {
 } from "three";
 
 import {
-  WORLD_NOTICE_BOARD_POS,
-  WORLD_ROUNDTABLE_POS,
   type WorldDistrictSpec,
   type WorldVillageSpec,
   type WorldWeatherMode,
@@ -31,7 +30,6 @@ import {
   markSharedMaterial,
 } from "./instanced-buckets.js";
 import { createTreeMaterial, mountTreeBatch } from "./meadow-tree-models.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StreetlampPoleAnchor } from "./meadow-scene.js";
 
 /**
@@ -200,8 +198,8 @@ const PLAZA_OBSTACLES: readonly { readonly x: number; readonly z: number; readon
   { x: PLAZA_LAYOUT.signpost.x, z: PLAZA_LAYOUT.signpost.z, r: 1.0 },
   { x: WORLD_ROUNDTABLE_POS.x, z: WORLD_ROUNDTABLE_POS.z, r: 2.5 },
   { x: WORLD_NOTICE_BOARD_POS.x, z: WORLD_NOTICE_BOARD_POS.z, r: 1.4 },
-  { x: -8.4, z: 3.2, r: 1.3 }, // parade bell
-  { x: -3.4, z: -5.4, r: 1.2 }, // mailbox
+  { ...PLAZA.paradeBell, r: 1.3 }, // parade bell
+  { ...PLAZA.mailbox, r: 1.2 }, // mailbox
   { x: 12.2, z: 3.2, r: 2.3 }, // starlight pond
   { x: 0.0, z: 0.4, r: 2.4 }, // player spawn center
   // plaza flowerbeds & foreground bushes
@@ -905,7 +903,7 @@ export function createChristmasDecorations(
     // ─── 1. 중앙 길드 광장 (Central Plaza) ───────────────────────────────────────────
 
     // 1a. 광장 메인 큰 트리 (길드 회관 우측 앞마당, 1280 구도에서 별 탑퍼까지 온전히 노출 · 스폰/회관 정면 비가림)
-    addChristmasTree(4.7, -4.6, 0.94, {
+    addChristmasTree(PLAZA.tree.x, PLAZA.tree.z, 0.94, {
       isHero: true,
       accentHex: 0xd93848,
       giftRingCount: 14,
@@ -983,8 +981,7 @@ export function createChristmasDecorations(
       addGiftCluster(rtx + 2.45, rtz + 1.45, 3, 0.45, 115, 0.86);
 
       // 소집 종루 미니 리스 + 처마 전구
-      const pbx = -8.4;
-      const pbz = 3.2;
+      const { x: pbx, z: pbz } = PLAZA.paradeBell;
       const pby = getGroundHeight(pbx, pbz);
       b.withFrame(pbx, pby, pbz, 0, 1, () => {
         addWreath(0, 2.04, 0.56, 0.68, 0xd9303e);
@@ -1010,7 +1007,7 @@ export function createChristmasDecorations(
       });
 
       // 우체통 아래 선물 묶음
-      addGiftCluster(-3.4 - 0.55, -5.4 + 0.52, 2, 0.34, 123, 0.82);
+      addGiftCluster(PLAZA.mailbox.x - 0.55, PLAZA.mailbox.z + 0.52, 2, 0.34, 123, 0.82);
     }
 
     // 1e. 중앙 광장 눈사람 6기 + 주변 선물 상자 (모닥불·화단·시냇물 비간섭)

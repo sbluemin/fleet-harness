@@ -344,41 +344,6 @@ export interface WorldMissionItem {
   readonly active: boolean;
 }
 
-/** 중앙 길드 광장 북동쪽(길드 회관·풍차와 개방 통로 확보) 3D 퀘스트 게시판 좌표 및 피킹 반경. */
-export const WORLD_NOTICE_BOARD_POS = {
-  x: 8.6,
-  z: -4.4,
-  radius: 1.95,
-} as const;
-
-/** 중앙 길드 회관(함대 통합 상황실 진입점) 좌표 및 피킹 반경. */
-export const WORLD_GUILD_HALL_POS = {
-  x: 0,
-  z: -8.8,
-  radius: 3.4,
-} as const;
-
-/** 중앙 광장 모닥불 벤치(불멍 착석 시점) 좌표 및 시선 목표. */
-export const WORLD_CAMPFIRE_BENCH_POS = {
-  x: 5.4,
-  z: 3.25,
-  faceX: 5.4,
-  faceZ: 1.6,
-  radius: 2.3,
-} as const;
-
-/** 중앙 광장 서북쪽 「합동 작전 원탁 파빌리온 (Taskforce Roundtable)」 좌표 및 피킹 반경. */
-export const WORLD_ROUNDTABLE_POS = {
-  x: -11.8,
-  z: -7.2,
-  radius: 2.6,
-  frameYaw: 0.35,
-  stoolCount: 6,
-  stoolRadius: 1.34,
-  outerRing1Radius: 2.68,
-  outerRing2Radius: 3.72,
-} as const;
-
 export interface WorldTaskforceSummary {
   readonly id: string;
   readonly name: string;

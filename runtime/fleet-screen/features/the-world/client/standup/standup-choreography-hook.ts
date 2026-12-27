@@ -1,3 +1,4 @@
+import { STANDUP_VIEWER } from "../engine/plaza-layout.js";
 import type { StandupCommodoreStatus } from "./standup-status-adapter.js";
 
 /**
@@ -80,7 +81,7 @@ export function createDefaultStandupChoreographyHook(
       // 종 흔들림·효과음·버스트만 실행하고 일반 종소집(종 방향 회전)은 건너뛰어 점호 아치 대형과 충돌 방지
       bridge.ringParadeBell(rallySpeech, { skipRally: true });
       // 광장 북쪽 열린 석판 아치형 점호 대형으로 전 사령관 신속 합류(우물·모닥불 회피, 남쪽 관람 지점 정면 응시)
-      bridge.rallyForStandup(-0.15, 4.1);
+      bridge.rallyForStandup(STANDUP_VIEWER.x, STANDUP_VIEWER.z);
     },
     onSyncParticipants(participants) {
       const bridge = getBridge();

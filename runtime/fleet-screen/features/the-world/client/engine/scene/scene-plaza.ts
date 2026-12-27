@@ -12,10 +12,9 @@ import {
   SphereGeometry,
 } from "three";
 
-import { WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../../../shared/world-types.js";
 import { foldedPaper, mailboxSignal, turnedProfile } from "../facility-geometry.js";
 import { type InstancedBucketBuilder, markSharedGeometry } from "../instanced-buckets.js";
-import { PLAZA_LAYOUT } from "../plaza-layout.js";
+import { PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../plaza-layout.js";
 import { registerFlame } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
 import { bindWellWater, ownMat } from "./scene-materials.js";

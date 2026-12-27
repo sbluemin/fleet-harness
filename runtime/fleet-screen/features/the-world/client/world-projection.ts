@@ -1,3 +1,4 @@
+import { PLAZA } from "./engine/plaza-layout.js";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useAvatarBook } from "../../workspace/client/avatar-events.js";
@@ -146,8 +147,7 @@ function buildSessionWorkTicker(
 
 const NOOP_SUBSCRIBE = () => () => {};
 
-const PLAZA_X = 0;
-const PLAZA_Z = -1.5;
+const { x: PLAZA_X, z: PLAZA_Z } = PLAZA.warp;
 export const PLAZA_ZONE_RADIUS = 20.0;
 const VILLAGE_ZONE_MARGIN = 2.6;
 const MAX_DISTRICTS_PER_VILLAGE = 12;

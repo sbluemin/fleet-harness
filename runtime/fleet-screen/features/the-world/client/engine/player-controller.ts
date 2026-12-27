@@ -1,3 +1,4 @@
+import { PLAZA, WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
   Box3,
   InstancedMesh,
@@ -12,7 +13,6 @@ import {
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 
 import {
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldCameraMode,
   type WorldLifecycleState,
 } from "../../shared/world-types.js";
@@ -629,9 +629,7 @@ function computeTerrainArmRatio(
 export function createPlayerAndCameraController(): PlayerAndCameraController {
   const keys = new Set<string>();
   const player: PlayerState = {
-    x: 0.4,
-    y: 0.36,
-    z: 2.2,
+    ...PLAZA.spawn,
     vx: 0,
     vz: 0,
     vy: 0,
@@ -831,7 +829,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const CAMPFIRE_FIRE_Z = WORLD_CAMPFIRE_BENCH_POS.faceZ;
 
   const orbitAnchor = new Vector3(0, 1.0, 1.5);
-  const cameraTarget = new Vector3(0.4, 1.45, 2.2);
+  const cameraTarget = new Vector3(player.x, player.y + 1.09, player.z);
 
   // 심시티 구역 선택 시 일시적인 쿼터뷰 포커스 상태 & RTS 하늘 비행 모드 상태
   const ORBIT_CLAMP = WORLD_ORBIT_CLAMP;

@@ -36,3 +36,47 @@ export const PLAZA_LAYOUT: PlazaLayoutSpec = {
   signpost: { x: -3.8, z: 5.2, rotationY: 0.28 },
 };
 // PLAZA_LAYOUT_DATA_END
+
+/** 공용 시설과 제독 시점. 사령관별 마을의 배치·경로와 독립된 월드 좌표다. */
+export const PLAZA = {
+  spawn: { x: 0.4, y: 0.36, z: 2.2 },
+  warp: { x: 0, z: -1.5 },
+  flightPin: { x: 1.4, z: -0.6 },
+  flightCenter: { x: 0, z: 0 },
+  emergency: { x: 0, z: -0.8 },
+  salute: { x: 0, z: -3.2 },
+  burst: { x: 0, z: -1.6 },
+  levelUp: { x: 0, z: -1.2 },
+  bellRally: { x: 0, z: -0.6 },
+  paradeBell: { x: -8.4, z: 3.2 },
+  mailbox: { x: -3.4, z: -5.4 },
+  noticeBoard: { x: 8.6, z: -4.4 },
+  entrance: { x: 0, z: -8.8 },
+  roundtable: { x: -11.8, z: -7.2 },
+  campfireSeat: { x: 5.4, z: 3.25 },
+  snowman: { x: 2.4, z: -1.6 },
+  tree: { x: 4.7, z: -4.6 },
+  standup: { x: 0, z: 0 },
+};
+
+export const WORLD_NOTICE_BOARD_POS = { ...PLAZA.noticeBoard, radius: 1.95 };
+export const WORLD_GUILD_HALL_POS = { ...PLAZA.entrance, radius: 3.4 };
+export const WORLD_CAMPFIRE_BENCH_POS = {
+  ...PLAZA.campfireSeat,
+  faceX: PLAZA_LAYOUT.campfire.x,
+  faceZ: PLAZA_LAYOUT.campfire.z,
+  radius: 2.3,
+};
+export const WORLD_ROUNDTABLE_POS = {
+  ...PLAZA.roundtable,
+  radius: 2.6,
+  frameYaw: 0.35,
+  stoolCount: 6,
+  stoolRadius: 1.34,
+  outerRing1Radius: 2.68,
+  outerRing2Radius: 3.72,
+} as const;
+
+/** 점호 대열과 제독 카메라가 같은 기준점에서 움직인다. */
+export const STANDUP_VIEWER = { x: PLAZA.standup.x - 0.15, z: PLAZA.standup.z + 4.1 };
+export const STANDUP_FRONT = { x: STANDUP_VIEWER.x, z: PLAZA.standup.z - 2.4 };

@@ -1,3 +1,4 @@
+import { WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
   AdditiveBlending,
   BackSide,
@@ -34,7 +35,6 @@ import {
 } from "three";
 
 import {
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldTimeMode,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
