@@ -114,6 +114,7 @@ import {
 import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
+import { createAdmiralMeteor } from "./duty-meteor.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
@@ -1259,6 +1260,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const aoScale = new Vector3();
 
   // 🌠 3D 쌍발 윙팁 별빛 리본 (Twin Wingtip Starlight Ribbons, 28세그먼트×2 0-GC 링버퍼, 지상 visible=false로 +0)
+  const admiralMeteor = createAdmiralMeteor(scene);
   const ribbonVertCount = METEOR_RIBBON_SEGMENTS * 2;
   const ribbonPositionsL = new Float32Array(ribbonVertCount * 3);
   const ribbonPositionsR = new Float32Array(ribbonVertCount * 3);
@@ -3767,6 +3769,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 🌠 3D 쌍발 윙팁 별빛 리본 갱신 (좌/우 28세그먼트 0-GC 링버퍼, 에이스 추격 시점 눈부심 방지 · 정지 호버 감쇠)
     const ribbonActive = currentLifecycle === "open" && (p.diving || (p.flying && p.takeoffPhase !== "charge"));
+    const meteorEnabled = !reduceMotionNow && currentAdmiralTrail !== "none";
+    admiralMeteor.update(elapsed, ribbonActive, meteorEnabled, skyLighting.nightFactor,
+      p.x, pGround + pTotalLift, p.z);
     ribbonFade = ribbonActive
       ? Math.min(1, ribbonFade + dt * 6.5)
       : Math.max(0, ribbonFade - dt * 3.8);
@@ -3871,7 +3876,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         camZ,
       );
       ribbonMat.uniforms["uTime"]!.value = elapsed;
-      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
+      // 주 궤적과 겹치는 윙팁은 옅게 남겨 기존 꾸미기 색만 비치게 한다.
+      const wingIntensity = meteorEnabled ? 0.14 : 1;
+      ribbonMat.uniforms["uAlpha"]!.value = wingIntensity * ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
       ribbonMat.uniforms["uBoost"]!.value = boostAmt;
       ribbonMat.uniforms["uNight"]!.value = skyLighting.nightFactor;
       ribbonMat.uniforms["uSnow"]!.value = snowWeatherLevel;
@@ -7532,6 +7539,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       farActorProxyGeo.dispose();
       farActorProxyMat.dispose();
       scene.remove(farActorProxyInst);
+      admiralMeteor.dispose();
       ribbonGeoL.dispose();
       ribbonGeoR.dispose();
       ribbonMat.dispose();
