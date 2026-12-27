@@ -12,6 +12,7 @@ const TRAY_CLOSE_FALLBACK_MS = TRAY_CLOSE_MS + 80;
 
 export interface TaskforceTrayContent {
   readonly recipients: string;
+  readonly recipientAction?: ReactNode;
   /** 새 답변 이동 — 미열람이 있고 첫 미열람 항목을 알 때만. */
   readonly unread: { readonly label: string; readonly ariaLabel: string } | null;
   /** 활성 앞선 요청 대체 — 켜져 있을 때만. 누르면 즉시 해제된다. */
@@ -96,6 +97,7 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
       <div className="taskforce-composer-tray-clip">
         <div className="taskforce-composer-tray-body">
           {shown.recipients ? <div className="taskforce-draft-recipients" role="status">{shown.recipients}</div> : null}
+          {shown.recipientAction}
           {shown.unread || shown.supersede ? (
             // 새 답변 이동을 오른쪽 끝에 둔다 — 대체를 켜고 꺼도 그 단추는 제자리를 지킨다.
             <div className="taskforce-composer-actions">

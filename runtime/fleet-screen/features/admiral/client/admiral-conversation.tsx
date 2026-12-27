@@ -41,7 +41,7 @@ import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralComposer, AdmiralComposerNotices, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
-import { useAdmiralDraft } from "./admiral-draft.js";
+import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
@@ -1083,13 +1083,39 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     fillAdmiralComposerDraft(text);
   }, []);
 
-  const handleSelectWelcomePrompt = useCallback((prompt: string) => {
-    if (sending) return;
-    const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
-    draft.set({ text: safeText, references: [] });
+  const promptDialog = useRef<HTMLDialogElement>(null);
+  const [choice, setChoice] = useState<{ draft: typeof draft; prompt: string } | null>(null);
+  const pendingPrompt = choice?.draft === draft ? choice.prompt : null;
+  useEffect(() => {
+    if (pendingPrompt && !sending) promptDialog.current?.showModal();
+    else setChoice(null);
+  }, [pendingPrompt, sending]);
+
+  const applyPrompt = useCallback((prompt: string, prepend: boolean) => {
+    const current = draft.read();
+    if (current.sending || draft !== readAdmiralDraft()) return;
+    promptDialog.current?.close();
+    draft.set(prepend
+      ? { text: prompt.trimEnd() + "\n" + current.text, references: current.references }
+      : { text: prompt, references: [] });
     draft.attachments.clearNotice();
     inputRef.current?.focus({ preventScroll: true });
-  }, [draft, inputRef, sending]);
+  }, [draft, inputRef]);
+
+  const handleSelectWelcomePrompt = useCallback(async (prompt: string) => {
+    if (sending) return;
+    // 조합 중에는 화면의 마지막 글자가 아직 초안에 없을 수 있다.
+    await draft.compositionSettled();
+    if (!inputRef.current || draft !== readAdmiralDraft() || draft.read().sending) return;
+    inputRef.current.flush();
+    const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
+    if (draft.read().text.length > 0) setChoice({ draft, prompt: safeText });
+    else applyPrompt(safeText, false);
+  }, [applyPrompt, draft, inputRef, sending]);
+
+  let referenceIndex = 0;
+  const preview = pendingPrompt ? draftValue.text.replaceAll(CONVERSATION_REFERENCE_MARK,
+    () => draftValue.references[referenceIndex++]?.title ?? "") : "";
 
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
@@ -1175,6 +1201,20 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       data-compact={compact || undefined}
       data-testid="admiral-shell"
     >
+      {pendingPrompt && !sending ? (
+        <dialog className="admiral-prompt-dialog" ref={promptDialog} aria-label={t("admiral.welcome.choose")} onClose={() => setChoice(null)}>
+          <header>
+            <strong>{t("admiral.welcome.choose")}</strong>
+            <button type="button" onClick={() => promptDialog.current?.close()}>{t("admiral.welcome.cancel")}</button>
+          </header>
+          <div>{t("admiral.welcome.draft")}</div>
+          <p>{preview}</p>
+          <div>{t("admiral.welcome.example")}</div>
+          <p>{pendingPrompt}</p>
+          <button type="button" className="admiral-prompt-insert" onClick={() => applyPrompt(pendingPrompt, true)}>{t("admiral.welcome.prepend")}</button>
+          <button type="button" onClick={() => applyPrompt(pendingPrompt, false)}>{t("admiral.welcome.replace")}</button>
+        </dialog>
+      ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>

@@ -1,4 +1,4 @@
-import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { runsWithoutMissions, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 /**
  * 사람 대기함 — 넘긴 기준·검토·후속과 사령관 질문을 입력창 위 독 안에 세운다.
@@ -380,14 +380,14 @@ function QuickAnswer({ item, theaterId, language, onAnswered, onFailed }: {
  * 좁은 폭에서는 제목이 읽히도록 아이콘만 남는다(이름은 `aria-label`·`title`). 아이콘은 12px에서 획이 뭉치지 않도록 가운데 `+`만 쓴다.
  */
 export function ExtendAction({ item, theaterId, language, onFailed }: {
-  readonly item: Pick<InboxItem, "kind" | "objectiveId">;
+  readonly item: Pick<InboxItem, "kind" | "objectiveId" | "executionMode">;
   readonly theaterId: string;
   readonly language: "en" | "ko";
   readonly onFailed: (error: unknown) => void;
 }) {
   const t = getT(language);
   const [busy, setBusy] = useState(false);
-  if (item.kind !== "review" || !item.objectiveId) return null;
+  if (item.kind !== "review" || !item.objectiveId || runsWithoutMissions(item.executionMode)) return null;
   const objectiveId = item.objectiveId;
   const run = () => {
     if (busy) return;

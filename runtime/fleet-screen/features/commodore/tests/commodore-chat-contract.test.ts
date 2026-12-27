@@ -803,9 +803,8 @@ describe("commodore objective panel visibility split (main chat vs objective pan
         sectionCollapsed: { "not-started": false, completed: true },
         filter: "all",
         filterOpen: false,
-        searchQuery: "",
-        searchSectionOverrides: {},
       });
+      expect(readObjectivePanelState("c1")).toMatchObject({ searchQuery: "", searchSectionOverrides: {} });
 
       // 2. 최초 미설정 상태에서 1회 래치된 도킹 상태가 사령관 전환 시 흔들리지 않고,
       //    { persist: false } 자동 열림은 storage.device를 오염시키지 않으며 사용자 명시 설정을 덮어쓰지 않는다.
@@ -850,14 +849,15 @@ describe("commodore objective panel visibility split (main chat vs objective pan
         filterOpen: true,
       });
 
-      // 3. 검색어·검색 중 임시 섹션 오버라이드는 비영속으로 공유되며 기본 접힘을 덮어쓰지 않는다.
-      setObjectivePanelSearchQuery("모션");
-      toggleObjectivePanelSearchSectionOverride("completed");
-      expect(readObjectivePanelUiState().searchQuery).toBe("모션");
-      expect(readObjectivePanelUiState().searchSectionOverrides).toEqual({ completed: true });
+      // 3. 검색어·검색 중 임시 섹션 오버라이드는 사령관별로 분리되며 기본 접힘을 덮어쓰지 않는다.
+      setObjectivePanelSearchQuery("c1", "모션");
+      toggleObjectivePanelSearchSectionOverride("c1", "completed");
+      expect(readObjectivePanelState("c2")).toMatchObject({ searchQuery: "", searchSectionOverrides: {} });
+      expect(readObjectivePanelState("c1").searchQuery).toBe("모션");
+      expect(readObjectivePanelState("c1").searchSectionOverrides).toEqual({ completed: true });
       expect(readObjectivePanelUiState().sectionCollapsed).toEqual({ "not-started": true, completed: false });
-      setObjectivePanelSearchQuery("");
-      expect(readObjectivePanelUiState().searchSectionOverrides).toEqual({});
+      setObjectivePanelSearchQuery("c1", "");
+      expect(readObjectivePanelState("c1").searchSectionOverrides).toEqual({});
 
       // 4. 좁은 폭 드로어 열림은 사령관 전환 시 유지되지만 도킹 dockedOpen과 완전히 독립된다.
       expect(isObjectivePanelVisible("c1", false, true)).toBe(false);
@@ -898,7 +898,7 @@ describe("commodore objective panel visibility split (main chat vs objective pan
       setObjectivePanelOpen("c1", true, false);
 
       // 7. 재수화(새로고침 시뮬레이션): 영속 UI 상태는 복원되고 검색어·드로어·개별 펼침·지휘관 포커스는 초기화된다.
-      setObjectivePanelSearchQuery("남은검색어");
+      setObjectivePanelSearchQuery("c1", "남은검색어");
       setObjectivePanelOpen("c1", true, true);
       setCommanderObjectivePanelOpen(true, true);
       resetObjectivePanelStore();
@@ -908,9 +908,8 @@ describe("commodore objective panel visibility split (main chat vs objective pan
         sectionCollapsed: { "not-started": true, completed: false },
         filter: "waiting",
         filterOpen: true,
-        searchQuery: "",
-        searchSectionOverrides: {},
       });
+      expect(readObjectivePanelState("c1")).toMatchObject({ searchQuery: "", searchSectionOverrides: {} });
       expect(readObjectivePanelState("c1").expandedObjectiveId).toBeNull();
       expect(readCommanderObjectivePanelState()).toEqual({
         dockedOpen: true,

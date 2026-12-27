@@ -26,6 +26,7 @@ import {
   isEditorEmpty,
   nodesFromPlainText,
   nodesToPlainText,
+  nodesToReferenceValue,
   normalizeEditorNodes,
   parseClipboardComposerNodes,
   sameEditorNodes,
@@ -99,6 +100,8 @@ export interface RichInlineEditorProps {
   readonly onBlur?: () => void;
   readonly onCompositionStart?: () => void;
   readonly onCompositionEnd?: () => void;
+  /** 일반 텍스트만 표면의 인라인 참조로 해석한다. 파일·내부 복사 형식은 그대로 둔다. */
+  readonly mapPlainPaste?: ((text: string, before: string, after: string) => readonly ComposerEditorNode[] | null) | undefined;
   /** 붙여넣기·끌어놓기 이미지 파일 처리. */
   readonly onFiles?: (files: readonly File[]) => void;
   readonly isFile?: (file: File) => boolean;
@@ -1014,16 +1017,21 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         return;
       }
       const custom = event.clipboardData.getData(FLEET_COMPOSER_CLIPBOARD_MIME);
-      let insertNodes = custom ? parseClipboardComposerNodes(custom) : null;
-      if (!insertNodes || insertNodes.length === 0) {
-        const plain = event.clipboardData.getData("text/plain");
-        insertNodes = plain ? nodesFromPlainText(plain) : [];
-      }
-      if (insertNodes.length === 0) return;
       const sel = getSelectionOffsets(root);
       const start = sel?.start ?? getCaretOffset(root);
       const end = sel?.end ?? start;
-      const next = spliceEditorNodes(serializeDomToNodes(root), start, end, insertNodes);
+      const nodes = serializeDomToNodes(root);
+      let insertNodes = custom ? parseClipboardComposerNodes(custom) : null;
+      if (!insertNodes || insertNodes.length === 0) {
+        const plain = event.clipboardData.getData("text/plain");
+        insertNodes = nodesFromPlainText(plain);
+        if (latest.current.mapPlainPaste && insertNodes.length) {
+          const source = nodesToReferenceValue(nodes).text;
+          insertNodes = latest.current.mapPlainPaste(nodesToPlainText(insertNodes), source.slice(0, start), source.slice(end)) ?? insertNodes;
+        }
+      }
+      if (insertNodes.length === 0) return;
+      const next = spliceEditorNodes(nodes, start, end, insertNodes);
       applyAndEmitNodes(next, start + totalEditorUnits(insertNodes));
     };
 

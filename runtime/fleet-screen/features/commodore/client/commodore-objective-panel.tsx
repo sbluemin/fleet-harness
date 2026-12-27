@@ -1019,7 +1019,8 @@ export function CommodoreObjectivePanel({
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
   const panelState = useObjectivePanelState(commodoreId);
   const panelUi = useObjectivePanelUiState();
-  const { searchQuery: query, filter, sectionCollapsed, searchSectionOverrides } = panelUi;
+  const { filter, sectionCollapsed } = panelUi;
+  const { searchQuery: query, searchSectionOverrides } = panelState;
   const { sorted } = useCommanderRows(commodoreId, null);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const sectionIdBase = useId();
@@ -1133,11 +1134,11 @@ export function CommodoreObjectivePanel({
 
   const handleToggleSection = useCallback((section: PanelSectionKey) => {
     if (searchActive) {
-      toggleObjectivePanelSearchSectionOverride(section);
+      toggleObjectivePanelSearchSectionOverride(commodoreId, section);
       return;
     }
     toggleObjectivePanelSectionCollapsed(section);
-  }, [searchActive]);
+  }, [commodoreId, searchActive]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
     clearObjectiveDetailReturn();
@@ -1254,7 +1255,7 @@ export function CommodoreObjectivePanel({
       renderBody={() => (
         <>
           <ObjectivePanelSearch
-            state={panelUi}
+            state={{ ...panelUi, searchQuery: query }}
             options={["all", "active", "waiting"]}
             filterLabel={filterLabel}
             summary={(label) => t("commodore.panel.activeFilterSummary", { filter: label, shown: visibleCount, total: totalCount })}
@@ -1263,7 +1264,7 @@ export function CommodoreObjectivePanel({
             clearLabel={t("commodore.panel.clearFilter")}
             closeLabel={t("commodore.panel.closeToggle")}
             closeButtonRef={closeButtonRef}
-            onSearch={setObjectivePanelSearchQuery}
+            onSearch={(value) => setObjectivePanelSearchQuery(commodoreId, value)}
             onFilter={setObjectivePanelFilter}
             onToggle={toggleObjectivePanelFilterOpen}
             onClose={handleClosePanel}

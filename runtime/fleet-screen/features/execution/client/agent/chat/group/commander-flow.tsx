@@ -851,7 +851,25 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     [loop.id, onRegisterElement],
   );
   const handleToggle = React.useCallback(() => onToggle(loop.id, isOpen), [loop.id, isOpen, onToggle]);
-  const handleNode = React.useCallback((node: FlowNode) => onNodeClick(loop.id, node), [loop.id, onNodeClick]);
+  const revealOutcome = React.useRef(false);
+  const handleNode = React.useCallback((node: FlowNode) => {
+    const outcome = loop.outcome;
+    if (node.role !== "commander" || !outcome || outcome.streaming || !node.detailBody?.trim() || node.detailBody !== outcome.text) {
+      onNodeClick(loop.id, node);
+      return;
+    }
+    onCloseInspector();
+    revealOutcome.current = true;
+    setFoldedOverrides((prev) => ({ ...prev, outcome: false }));
+  }, [loop.id, loop.outcome, onCloseInspector, onNodeClick]);
+
+  React.useLayoutEffect(() => {
+    if (!revealOutcome.current) return;
+    revealOutcome.current = false;
+    const body = articleRef.current?.querySelector<HTMLElement>('[data-flow-record-body="outcome"]');
+    body?.focus({ preventScroll: true });
+    body?.scrollIntoView({ block: "nearest" });
+  }, [foldedOverrides]);
   const handleEdge = React.useCallback((edge: FlowEdge) => onEdgeClick(loop.id, edge), [loop.id, onEdgeClick]);
 
   const toggleReports = React.useCallback((key: string) => {
@@ -1921,6 +1939,7 @@ function FlowStageMessage({
 
         <div
           className={`commander-flow-stage-body${folded ? " is-folded" : ""}`}
+          tabIndex={stageKind === "outcome" ? -1 : undefined}
           data-flow-record-body={recordKey}
           data-flow-record-folded={folded ? "true" : "false"}
         >

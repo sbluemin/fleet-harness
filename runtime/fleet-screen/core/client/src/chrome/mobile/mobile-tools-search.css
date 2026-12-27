@@ -677,3 +677,18 @@
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
 }
+
+/* 긴 미리보기에서도 일치 구절을 먼저 확보하고 앞뒤 문맥만 줄인다. */
+.mobile-search-message { display: flex; white-space: pre; }
+.mobile-search-message > span { overflow: hidden; text-overflow: ellipsis; }
+.mobile-search-message > span:last-child { flex: 1 1 0; }
+.mobile-search-message > mark {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--link-ink);
+  background: color-mix(in srgb, var(--link-ink) 12%, transparent);
+  border-radius: 3px;
+  font-weight: var(--weight-bold);
+}

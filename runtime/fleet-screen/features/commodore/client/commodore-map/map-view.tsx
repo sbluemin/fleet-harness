@@ -155,7 +155,7 @@ function branchChipLabel(t: T, branch: MapBranchKey): string {
  * MapRenderer 계약에만 기대고, WebGL 렌더러로 그린다.
  * 렌더러 로드·mount 실패는 안내를 둔다. 닫히면 dispose로 반납한다.
  */
-export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNodeActivate, onQuickEdit, showPanel, floatingPanel, editors, onPanelClear, failureLine, onRequestReview, onOpenObjective }: {
+export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNodeActivate, onQuickEdit, mobilePanel, floatingPanel, editors, onPanelClear, failureLine, onRequestReview, onOpenObjective }: {
   readonly t: T;
   readonly commodoreId: string;
   readonly state: CommodoreState;
@@ -165,8 +165,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   readonly onNodeActivate?: () => void;
   /** 빈 상태 안내의 「+ 설명 추가」에서 한 번에 편집까지 연다. */
   readonly onQuickEdit?: (target: "desc") => void;
-  /** 레일이 없으면 상세 패널을 무대 아래에 둔다. 기본은 두지 않는다. */
-  readonly showPanel?: boolean;
+  /** 모바일에서는 지도 아래에서 통계와 상세를 펼친다. */
+  readonly mobilePanel?: boolean;
   /** 데스크톱 대화 화면 — 상세·편집 패널을 무대 우측 안쪽에 접기 가능한 글래스 시트로 띄운다. */
   readonly floatingPanel?: boolean;
   /** 데스크톱 부유 인스펙터에 넘기는 설명 편집기. */
@@ -206,7 +206,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const searchRef = useRef<HTMLInputElement>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(() => (
-    typeof window === "undefined" ? true : window.innerWidth > NARROW_WINDOW_PX
+    !mobilePanel && (typeof window === "undefined" || window.innerWidth > NARROW_WINDOW_PX)
   ));
   useEffect(() => {
     const stageW = containerRef.current?.clientWidth ?? 0;
@@ -214,12 +214,12 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       ? stageW < NARROW_STAGE_PX
       : (typeof window !== "undefined" && window.innerWidth <= NARROW_WINDOW_PX);
     wasNarrowRef.current = narrow;
-    setInspectorOpen(!narrow);
+    setInspectorOpen(!mobilePanel && !narrow);
     setStatusFilter(null);
     setQuery("");
     setActiveSearchId(null);
     setSearchDetailOpen(false);
-  }, [commodoreId]);
+  }, [commodoreId, mobilePanel]);
   // 선택은 사령관별 저장소와 동기화한다.
   const selectedId = useCommodoreMapSelection(commodoreId);
   const setSelectedId = useCallback((next: string | null) => {
@@ -231,18 +231,18 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     setCommodoreMapSelection(commodoreId, next);
     if (next !== null) {
       if (searchingRef.current) setSearchDetailOpen(true);
-      if (floatingPanel) setInspectorOpen(true);
+      setInspectorOpen(true);
       onNodeActivate?.();
     } else {
       setSearchDetailOpen(false);
     }
-  }, [commodoreId, floatingPanel, onNodeActivate, onPanelClear]);
+  }, [commodoreId, onNodeActivate, onPanelClear]);
   const triggerQuickEdit = useCallback((target: "desc") => {
     onPanelClear?.();
-    if (floatingPanel) setInspectorOpen(true);
+    setInspectorOpen(true);
     if (onQuickEdit) onQuickEdit(target);
     else selectNode(target);
-  }, [floatingPanel, onPanelClear, onQuickEdit, selectNode]);
+  }, [onPanelClear, onQuickEdit, selectNode]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
@@ -1069,10 +1069,10 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     setCommodoreMapSelection(commodoreId, id);
     setRoving(id);
     if (searchingRef.current) setSearchDetailOpen(true);
-    if (floatingPanel) setInspectorOpen(true);
+    setInspectorOpen(true);
     onNodeActivate?.();
     focusStageNode(id, true);
-  }, [commodoreId, floatingPanel, focusStageNode, onNodeActivate, onPanelClear]);
+  }, [commodoreId, focusStageNode, onNodeActivate, onPanelClear]);
 
   const focusVisibleNode = useCallback((preferredId: string | null): void => {
     const shown = (element: HTMLButtonElement | undefined): element is HTMLButtonElement =>
@@ -1336,7 +1336,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       : (idx + delta + searchMatches.length) % searchMatches.length;
     setActiveSearchId(searchMatches[next] ?? null);
     if (searchDetailOpen) setSearchDetailOpen(false);
-    if (floatingPanel && !inspectorOpen) setInspectorOpen(true);
+    if (!inspectorOpen) setInspectorOpen(true);
   };
 
   const handleMouseMove = (event: React.MouseEvent): void => {
@@ -1405,7 +1405,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   };
 
   return (
-    <div className="commodore-map-screen" role="group" aria-label={t("commodore.map.title")}>
+    <div className="commodore-map-screen" data-mobile-panel={mobilePanel || undefined} role="group" aria-label={t("commodore.map.title")}>
         <div className="commodore-map-body">
           <div
             ref={containerRef}
@@ -1550,7 +1550,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                       const next = event.target.value;
                       setQuery(next);
                       setSearchDetailOpen(false);
-                      if (next.trim().length > 0 && floatingPanel) setInspectorOpen(true);
+                      if (next.trim().length > 0) setInspectorOpen(true);
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "ArrowDown") {
@@ -1683,7 +1683,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               ) : isEmpty ? (
                 <div className="commodore-map-notice" role="status">
                   <span>{t("commodore.map.empty")}</span>
-                  {!showPanel ? (
+                  {!mobilePanel ? (
                     <span className="commodore-map-notice-actions">
                       <button type="button" className="commodore-map-notice-btn" onClick={() => triggerQuickEdit("desc")}>
                         <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
@@ -1758,7 +1758,20 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               </div>
             ) : null}
           </div>
-          {showPanel && !floatingPanel ? <MapPanel {...panelProps} node={panelNode} /> : null}
+          {mobilePanel ? (
+            <div className="commodore-map-sheet">
+              <button type="button" className="commodore-map-sheet-toggle" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(!inspectorOpen)}>
+                <span>{t("commodore.map.mobileCounts", { n: memory.entries.length, m: objectiveCount })}</span>
+                <span>{panelNode || searching
+                  ? t(inspectorOpen ? "commodore.map.hideDetails" : "commodore.map.showDetails")
+                  : t(inspectorOpen ? "commodore.map.hideStats" : "commodore.map.showStats")}</span>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={inspectorOpen ? "M3 6l5 5 5-5" : "M3 10l5-5 5 5"} />
+                </svg>
+              </button>
+              {inspectorOpen ? <MapPanel {...panelProps} node={panelNode} compactSummary /> : null}
+            </div>
+          ) : null}
         </div>
     </div>
   );

@@ -28,7 +28,7 @@ import { useAvatarAccent } from "../avatar-accent.js";
 import { usePanelFadeLeaving } from "../../../commodore/client/panel-fade.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
-import { useCommodore } from "../../../commodore/client/commodore-state.js";
+import { useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-reference-input.js";
@@ -752,7 +752,8 @@ function ObjectiveDetailBody({
   const followupHold = !objective.removed ? livePersonHold(objective, "followup") : null;
   const activeHolds = livePersonHolds(objective);
   const mobile = !!useContext(CommodoreLinkNavigation);
-  const returned = mobile && !objective.removed && !objective.archived
+  const commodoreName = useCommodoreName(commodoreId, ct);
+  const returned = !objective.removed && !objective.archived
     ? objective.personHolds?.filter(hold => hold.settled?.outcome === "returned" &&
       heldItemStands(objective, { target: hold.target, ...(hold.requestId ? { requestId: hold.requestId } : {}) }))
     : undefined;
@@ -1861,12 +1862,21 @@ function ObjectiveDetailBody({
         </aside>
         <div className="command-board-sheet-main">
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 (접힘 밖) */}
-          {returned?.map(hold => (
-            <div key={hold.target} className="command-board-sheet-return" role="status">
-              <strong>{ot("objectives.review.returned")} · {t(decisionLabelKey(hold.target))}</strong>
-              <span>{hold.settled?.annotation || ot("objectives.review.noReason")}</span>
-            </div>
-          ))}
+          {returned?.map(hold => {
+            const reason = hold.settled?.annotation?.trim();
+            const shownOnCriterion = voyage && reason && criteria.some(criterion => criterion.returned?.reason.trim() === reason);
+            return (
+              <div key={hold.target} className="command-board-sheet-return" role="status">
+                <strong>
+                  {commodoreName === ct("commodore.name")
+                    ? ot("objectives.review.returned")
+                    : ot("objectives.review.returnedNamed", { name: commodoreName })}
+                  {returned.length > 1 ? ` · ${t(decisionLabelKey(hold.target))}` : null}
+                </strong>
+                {!shownOnCriterion ? <span>{reason || ot("objectives.review.noReason")}</span> : null}
+              </div>
+            );
+          })}
           {activeHolds.length > 0 ? (
             <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
               {activeHolds.map((hold) => (
