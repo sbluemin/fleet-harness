@@ -678,7 +678,7 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;
-  /** 시작 전·완료를 제외한 목표가 하나라도 있으면 해군기지에서 근무한다. */
+  /** 사령관은 소속 목표의 작업 여부, 지휘관은 자신의 작업 여부로 근무한다. */
   readonly onDuty?: boolean;
   /** 사령관 본인이 재시도 대기(`run.phase === "retrying"`) 중인지 여부. */
   readonly isRetrying?: boolean | undefined;
@@ -937,7 +937,7 @@ export type WorldDisplayScale = "default" | "large";
 export type WorldDisplayContrast = "default" | "high";
 
 export interface WorldSnapshot {
-  /** 시작 전·완료 제외. 지휘관 세션이 아직 없어도 목표 자체는 진행 중일 수 있다. */
+  /** 지휘관 또는 구성원이 작업 중인 목표 수. */
   readonly navalObjectiveCount?: number;
   readonly zones: readonly WorldZoneSpec[];
   readonly villages: readonly WorldVillageSpec[];
