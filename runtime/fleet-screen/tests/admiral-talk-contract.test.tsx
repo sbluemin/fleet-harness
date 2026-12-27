@@ -97,7 +97,7 @@ async function consoleHost() {
       await render();
     },
     talk: () => given.stage!.talk,
-    isShown: () => element.querySelector('[data-testid="console-admiral-popover"], [data-testid="admiral-deck"]') !== null,
+    isShown: () => element.querySelector('[data-testid="console-admiral-popover"]:not([data-quick-closing]), [data-testid="admiral-deck"]') !== null,
   };
 }
 

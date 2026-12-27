@@ -97,6 +97,8 @@ const WORLD_HOP_FOOT_Y_PX = Math.round(WORLD_HOP_CANVAS_SIZE_PX * 0.74);
 
 /** `console-admiral.css`의 `[data-fading]`과 같다. */
 const HIDDEN_FADE_MS = 180;
+/** `companion-chat.css`의 `[data-quick-closing]`과 같다. */
+const QUICK_CLOSE_MS = 240;
 
 const subscribeNothing = (): (() => void) => () => undefined;
 
@@ -221,6 +223,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
   const [closingChat, setClosingChat] = useState(false);
   /** 숨긴 제독의 창은 날아갈 제독이 없어 제자리에서 흐려지기만 한다. */
   const [fadingChat, setFadingChat] = useState(false);
+  /** 퀵 입력이 닫힐 때 말풍선과 카드가 함께 물러난다. */
+  const [closingQuick, setClosingQuick] = useState(false);
   const [prevFormState, setPrevFormState] = useState(ui.form);
   if (prevFormState !== ui.form) {
     setPrevFormState(ui.form);
@@ -233,9 +237,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
       setClosingChat(false);
     }
     setFadingChat(!worldOnly && ui.hidden && !wantsWorld && prevFormState === "chat" && ui.form === "away");
+    if (!worldOnly && !wantsWorld && !filming && prevFormState === "quick" && ui.form === "away" && ui.words === null && !reducedMotion) {
+      setClosingQuick(true);
+    } else if (ui.form !== "away" && closingQuick) {
+      setClosingQuick(false);
+    }
   }
   const lastChatTalkRef = useRef<ConsoleAdmiralUi>(ui);
   if (ui.form === "chat") lastChatTalkRef.current = ui;
+  const lastQuickTalkRef = useRef<ConsoleAdmiralUi>(ui);
+  if (ui.form === "quick") lastQuickTalkRef.current = ui;
   const prevChatFormRef = useRef(ui.form);
   const prevChatHandoffRef = useRef(handoffPhase);
   /** 더 월드 구역 정보 패널이 열려 있을 때 그 왼쪽 변(레이어 좌표). */
@@ -314,6 +325,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
   }, []);
   /** 퀵 입력이 선 자리. 완료 두 줄이 비켜 선다. */
   const [quickBounds, setQuickBounds] = useState<CompanionBounds | null>(null);
+  /** 퀵 입력 카드와 위 말풍선까지 합친 자리. 완료 두 줄이 말풍선 위를 덮지 않게 한다. */
+  const [quickOccupied, setQuickOccupied] = useState<CompanionBounds | null>(null);
   /** 대화창을 열기 전에 쓰던 자리. 닫으면 초점을 돌려준다. */
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -765,6 +778,16 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
     return () => clearTimeout(timer);
   }, [fadingChat, reducedMotion]);
 
+  useEffect(() => {
+    if (!closingQuick) return undefined;
+    if (wantsWorld || filming) {
+      setClosingQuick(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setClosingQuick(false), reducedMotion ? 0 : QUICK_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [closingQuick, filming, reducedMotion, wantsWorld]);
+
   const chatHopRequest = useMemo<ChatAvatarHopRequest>(() => ({
     phase: chatHop.phase,
     seq: chatHop.seq,
@@ -1012,8 +1035,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
     !ui.hidden
     && !filming
     && (handoffPhase === "console" || (handoffPhase === "to-world" && worldHopHoldingFloating));
-  const showPopover = !planning && ((shown && !wantsWorld) || closingChat || fadingChat);
-  const popoverTalk = closingChat || fadingChat ? lastChatTalkRef.current : ui;
+  const showPopover = !planning && (((shown || closingQuick) && !wantsWorld) || closingChat || fadingChat);
+  const popoverTalk = closingChat || fadingChat ? lastChatTalkRef.current : closingQuick ? lastQuickTalkRef.current : ui;
   const still = !floatingVisible || decked || chatAvatarHeld ? null : (
     <StillAdmiral
       area={workArea}
@@ -1091,6 +1114,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
           talk={popoverTalk}
           onTalk={send}
           onQuickBounds={noteQuickBounds}
+          onQuickOccupied={setQuickOccupied}
           language={language}
           theWorld={inWorld ? theWorld : null}
           area={popoverArea}
@@ -1101,6 +1125,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
           onClose={close}
           outerRef={popoverRef}
           closing={closingChat || fadingChat}
+          quickClosing={closingQuick}
           fading={fadingChat}
           hideClosingAvatars={closingChat && !chatAvatarHeld}
         />
@@ -1130,6 +1155,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
             locale={language}
             talk={ui}
             quickBounds={quickBounds}
+            quickOccupied={quickOccupied}
             placed={placed}
             initialPosition={memory.position}
             behaviorPreferences={preferences}

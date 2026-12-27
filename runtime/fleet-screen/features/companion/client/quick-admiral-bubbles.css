@@ -1,0 +1,211 @@
+@import "../../admiral/client/admiral-speech-bubbles.css";
+
+/* 퀵 입력 카드 바깥 위에 뜨는 제독의 최근 말풍선.
+   카드의 높이·위치 계산에 넣지 않고 바깥으로 띄워 입력창이 밀리지 않게 한다.
+   좌우·상하로 그림자 여유(28px/26px)를 두어 잘린 상자나 경계가 드러나지 않게 한다. */
+.companion-quick-bubbles {
+  position: absolute;
+  left: -28px;
+  right: -28px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  box-sizing: border-box;
+  pointer-events: none;
+  transition: opacity 220ms ease-out, transform 240ms var(--ease-soft);
+}
+
+.companion-quick-bubbles[data-side="right"] {
+  align-items: flex-end;
+}
+
+.companion-quick-bubbles[data-side="center"] {
+  align-items: center;
+}
+
+/* 기본: 카드 위. bottom padding 26px 중 14px을 카드 위로 겹쳐 실제 간격 12px을 유지하면서
+   꼬리(7px)와 아래 그림자(26px)가 컨테이너 경계에서 잘리지 않게 한다. */
+.companion-quick-bubbles[data-placement="above"] {
+  bottom: calc(100% - 14px);
+  padding: 24px 28px 26px;
+}
+
+/* 화면 맨 위 예외: 위쪽 여백이 극도로 좁을 때 카드 아래로 넘긴다. */
+.companion-quick-bubbles[data-placement="below"] {
+  top: calc(100% - 14px);
+  padding: 26px 28px 24px;
+}
+
+/* 공간이 빡빡해 상단(또는 하단)이 가까울 때만 부드러운 풀블리드 페이드를 건다. */
+.companion-quick-bubbles[data-placement="above"][data-fade="true"] {
+  -webkit-mask-image: linear-gradient(transparent, #000 22px);
+  mask-image: linear-gradient(transparent, #000 22px);
+}
+
+.companion-quick-bubbles[data-placement="below"][data-fade="true"] {
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 22px);
+  mask-image: linear-gradient(to top, transparent, #000 22px);
+}
+
+.companion-quick-bubbles[data-closing="true"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.95);
+}
+
+.companion-quick-bubbles[data-placement="below"][data-closing="true"] {
+  transform: translateY(-10px) scale(0.95);
+}
+
+/* 카드 자체가 함께 투명해지는 닫힘에서는 불투명도를 이중으로 곱하지 않고 살짝만 안으로 모아 준다. */
+.companion-chat-card[data-quick-closing="true"] .companion-quick-bubbles[data-closing="true"],
+.harness-quick-card[data-closing="true"] .companion-quick-bubbles[data-closing="true"] {
+  opacity: 1;
+  transform: translateY(4px) scale(0.98);
+}
+
+.companion-chat-card[data-quick-closing="true"] .companion-quick-bubbles[data-placement="below"][data-closing="true"],
+.harness-quick-card[data-closing="true"] .companion-quick-bubbles[data-placement="below"][data-closing="true"] {
+  opacity: 1;
+  transform: translateY(-4px) scale(0.98);
+}
+
+.companion-quick-bubbles[data-closing="true"] * {
+  pointer-events: none;
+}
+
+.companion-quick-bubble {
+  --tone: var(--identity-admiral-star-ink);
+  max-width: min(332px, 100%);
+}
+
+.companion-quick-bubbles[data-side="left"] .companion-quick-bubble {
+  --at: 0.14;
+}
+
+.companion-quick-bubbles[data-side="right"] .companion-quick-bubble {
+  --at: 0.86;
+}
+
+.companion-quick-bubbles[data-side="center"] .companion-quick-bubble {
+  --at: 0.5;
+}
+
+/* 아래로 넘겨진 상태에서는 가장 오래된 말에 꼬리를 달지 않고 깔끔하게 뺀다. */
+.companion-quick-bubbles[data-placement="below"] .companion-quick-bubble {
+  transform-origin: calc(var(--at, 0.5) * 100%) 0%;
+  animation-name: companion-quick-utter-below;
+}
+
+@keyframes companion-quick-utter-below {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.94);
+  }
+}
+
+.companion-quick-bubbles[data-placement="below"] .companion-quick-bubble[data-last]::after {
+  display: none;
+}
+
+/* 새 말에 밀려나거나 개수가 줄며 사라지는 오래된 말풍선.
+   흐름 밖(absolute)으로 빼서 남은 말풍선 자리를 흔들지 않고 위로 부드럽게 흩어진다. */
+.companion-quick-bubble[data-exiting="true"] {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  animation: companion-quick-bubble-exit 220ms var(--ease-soft) forwards;
+}
+
+@keyframes companion-quick-bubble-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.95);
+  }
+}
+
+.companion-quick-bubbles[data-placement="below"] .companion-quick-bubble[data-exiting="true"] {
+  animation-name: companion-quick-bubble-exit-below;
+}
+
+@keyframes companion-quick-bubble-exit-below {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+}
+
+.companion-quick-bubble > p.companion-quick-bubble-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--quick-bubble-lines, 4);
+  overflow: hidden;
+  margin: 0;
+  white-space: pre-line;
+}
+
+.companion-quick-bubble-more {
+  display: inline-flex;
+  align-items: center;
+  margin: 5px 0 -2px -6px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--admiral-deck-mid);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.companion-quick-bubble-more:hover {
+  background: var(--admiral-deck-wash);
+  color: var(--admiral-deck-strong);
+}
+
+.companion-quick-bubble-more:focus-visible {
+  outline: none;
+  box-shadow: var(--admiral-deck-focus);
+}
+
+/* 퀵 입력 안에서 펼치는 + 메뉴나 @ 목록이 말풍선에 가리지 않도록 위에 둔다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] :is(.fc-composer-menu, .fc-unified-deck) {
+  z-index: 7;
+}
+
+.companion-quick-bubbles[data-calm="true"],
+.companion-quick-bubbles[data-calm="true"] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+:root[data-reduce-motion="on"] .companion-quick-bubbles,
+:root[data-reduce-motion="on"] .companion-quick-bubbles * {
+  transition: none;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-quick-bubbles,
+  .companion-quick-bubbles * {
+    transition: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .companion-quick-bubble-more:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

@@ -684,9 +684,24 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     const room = chat.getBounds();
     const quickCard = cardOnScreen(chat, controller);
     const presented = [chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length];
-    controller.setQuickSize({ height: quickCard.height + 60, top: 0, right: 0, bottom: 0, left: 0, drawn: false });
+    controller.setQuickSize({
+      height: quickCard.height + 60,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      drawn: false,
+      bubbles: [
+        { x: quickCard.x - room.x, y: quickCard.y - room.y - 120, width: 220, height: 42 },
+        { x: quickCard.x - room.x, y: quickCard.y - room.y - 72, width: 260, height: 48 },
+      ],
+    });
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: quickCard.width, height: quickCard.height + 60 });
     expect(chat.getBounds()).toEqual(room);
+    // Windows setShape includes each quick bubble with shadow margin alongside the card rect.
+    const latestWinShape = (chat.win.setShape as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as CompanionBounds[];
+    expect(latestWinShape.length).toBe(3);
+    expect(controller.getChatBootstrapData().quickOccupied?.y).toBeLessThan(quickCard.y);
     controller.talk({ event: { type: "chat" } });
     expect(controller.getChatBootstrapData().talk.form).toBe("chat");
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: 530, height: 485 });
@@ -1580,6 +1595,14 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const room = chat.getBounds();
       expect(await chatTakesClicksAt({ x: room.x + 2, y: room.y + 2 })).toBe(false);
       expect(await chatTakesClicksAt({ x: quickCard.x + 20, y: quickCard.y + 20 })).toBe(true);
+      // Individual quick bubbles receive clicks while the 6px gap between them and empty space beside them pass through.
+      const bubble1 = { x: quickCard.x - room.x + 10, y: quickCard.y - room.y - 104, width: 180, height: 42 };
+      const bubble2 = { x: quickCard.x - room.x + 10, y: quickCard.y - room.y - 56, width: 220, height: 44 };
+      controller.setQuickSize({ height: quickCard.height, top: 0, right: 0, bottom: 0, left: 0, drawn: true, bubbles: [bubble1, bubble2] });
+      expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + 20 })).toBe(true);
+      expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + bubble1.height + 3 })).toBe(false);
+      expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
+      expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
       const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
       const onlyInChat = { x: widened.x + 20, y: widened.y + widened.height - 20 };
       expect(await chatTakesClicksAt(onlyInChat)).toBe(false);

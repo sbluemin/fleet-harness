@@ -74,6 +74,8 @@ export interface CompanionChatBootstrapData {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly quickSide?: "left" | "right" | "center";
+  readonly quickClosing?: true;
   readonly flowRequest?: CompanionFlowRequest;
 }
 
@@ -81,6 +83,8 @@ export interface CompanionChatTargetChangedEvent {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly quickSide?: "left" | "right" | "center";
+  readonly quickClosing?: true;
   readonly ways?: AdmiralWaysPlacement;
   readonly folding?: true;
   readonly measured?: true;
@@ -285,10 +289,13 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const deck = normalizeDeck(rec.deck);
   const hop = normalizeHop(rec.hop);
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
+  const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
     card: normalizeCard(rec.card),
+    ...(quickSide ? { quickSide } : {}),
+    ...(rec.quickClosing === true ? { quickClosing: true as const } : {}),
     ...(rec.measured === true ? { measured: true as const } : {}),
     ...(rec.folding === true ? { folding: true as const } : {}),
     ...(ways ? { ways } : {}),
@@ -1050,12 +1057,15 @@ export function mountDesktopCompanionChat(
   const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop, enlarge, flowRequest }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, quickSide, quickClosing, folding, ways, measured, deck, hop, enlarge, flowRequest }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
       connectionId: allowed ? connectionId : currentHomeConnectionId,
       card,
+      ...(quickSide ? { quickSide } : {}),
+      ...(quickClosing ? { quickClosing } : {}),
+      ...(folding ? { folding } : {}),
       ...(ways ? { ways } : {}),
       ...(measured ? { measured } : {}),
       ...(deck ? { deck } : {}),
@@ -1103,8 +1113,6 @@ export function mountDesktopCompanionChat(
 
   const unsubTarget = bridge.on.companionChatTargetChanged((rawPayload) => {
     const next = normalizeTargetPayload(rawPayload);
-    // 제독 곁의 말이 이 자리에 그려질 때까지 카드를 그대로 둔다.
-    if (next.folding) return;
     if (next.talk.form !== "away" && next.connectionId !== null && !slotsHandle.isAllowedConnectionId(next.connectionId)) return;
     handle.setTarget(toTarget(next));
   });

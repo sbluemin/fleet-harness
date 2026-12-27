@@ -1,0 +1,156 @@
+import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+
+import type { AdmiralLiveStream } from "../../admiral/client/admiral-state.js";
+import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
+
+/** 퀵 입력 위에 기본으로 보여 줄 제독의 최근 말 개수. */
+export const QUICK_ADMIRAL_BUBBLE_MAX = 3;
+
+/** 위쪽 여백이 이보다 좁고 아래가 더 넓으면 말풍선을 카드 아래로 넘긴다. */
+export const QUICK_BUBBLE_MIN_ABOVE_PX = 76;
+const QUICK_BUBBLE_FLIP_ADVANTAGE_PX = 64;
+const QUICK_BUBBLE_EDGE_MARGIN_PX = 14;
+const QUICK_BUBBLE_GAP_PX = 6;
+/** 마지막 말풍선과 카드 사이 시각 간격(꼬리 7px 포함). */
+const QUICK_BUBBLE_CARD_GAP_PX = 12;
+
+export interface QuickAdmiralBubbleMessage {
+  readonly id: string;
+  readonly text: string;
+  readonly hasCard: boolean;
+  readonly streaming?: boolean;
+}
+
+export interface QuickAdmiralBubbleSelection {
+  readonly items: readonly QuickAdmiralBubbleMessage[];
+  readonly hasOlder: boolean;
+}
+
+export interface QuickBubbleLayoutInput {
+  readonly cardTop: number;
+  readonly cardBottom: number;
+  readonly areaHeight: number;
+  readonly heights: readonly number[];
+}
+
+export interface QuickBubbleLayout {
+  readonly placement: "above" | "below";
+  /** 보여 줄 말풍선 개수(최신 쪽부터 남기고 오래된 것부터 뺀다). */
+  readonly visibleCount: number;
+  /** 말풍선 묶음이 차지할 수 있는 최대 높이(px). */
+  readonly maxStackHeight: number;
+  /** 남은 공간이 좁아 마지막 말풍선도 줄 수를 줄여야 하는지. */
+  readonly compact: boolean;
+}
+
+/**
+ * 제독의 최근 말만 추려 퀵 입력 위 말풍선 목록을 만든다.
+ * - 작전 입안 대화(`planId`)와 빈 글은 제외한다.
+ * - 카드 안에 이미 펼쳐 둔 보고(`reportId`)와 같은 자동 보고는 중복을 막기 위해 제외한다.
+ * - 스트리밍 중인 말(`live.text`)이 같은 `turnId`로 확정될 때 키를 유지해 재등장 깜빡임을 막는다.
+ */
+export function selectQuickAdmiralMessages(
+  transcript: readonly AdmiralTranscriptEntry[],
+  live: AdmiralLiveStream,
+  options: {
+    readonly maxCount?: number;
+    readonly excludeReportId?: string | null;
+  } = {},
+): QuickAdmiralBubbleSelection {
+  const maxCount = Math.max(1, options.maxCount ?? QUICK_ADMIRAL_BUBBLE_MAX);
+  const excludeReportId = options.excludeReportId ?? null;
+  const turnCounts = new Map<string, number>();
+  const all: QuickAdmiralBubbleMessage[] = [];
+
+  for (const entry of transcript) {
+    if (entry.kind !== "text" || entry.planId) continue;
+    const turnCount = entry.turnId ? (turnCounts.get(entry.turnId) ?? 0) : 0;
+    if (entry.turnId) turnCounts.set(entry.turnId, turnCount + 1);
+    if (excludeReportId && entry.reportDelegationIds?.includes(excludeReportId)) continue;
+    const parsed = admiralReplyText(entry.text);
+    if (!parsed.text.trim() && !parsed.hasCard) continue;
+    all.push({
+      id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`,
+      text: parsed.text,
+      hasCard: parsed.hasCard,
+    });
+  }
+
+  const recordedReport = Boolean(
+    live.reportDelegationIds?.length
+    && live.turnId
+    && transcript.some((row) => row.kind === "text" && row.reportDelegationIds?.length && row.turnId === live.turnId),
+  );
+  const excludedLiveReport = Boolean(excludeReportId && live.reportDelegationIds?.includes(excludeReportId));
+  if (live.text && !live.planId && !recordedReport && !excludedLiveReport) {
+    const parsed = admiralReplyText(live.text);
+    if (parsed.text.trim() || parsed.hasCard) {
+      const liveIndex = live.turnId ? (turnCounts.get(live.turnId) ?? 0) : 0;
+      all.push({
+        id: live.turnId ? `turn:${live.turnId}:${liveIndex}` : "admiral:live",
+        text: parsed.text,
+        hasCard: parsed.hasCard,
+        streaming: true,
+      });
+    }
+  }
+
+  if (all.length <= maxCount) {
+    return { items: all, hasOlder: false };
+  }
+  return {
+    items: all.slice(all.length - maxCount),
+    hasOlder: true,
+  };
+}
+
+/**
+ * 카드 위아래 남은 높이에 맞춰 말풍선 방향과 개수를 정한다.
+ * 기본은 카드 위(`above`)이며, 공간이 모자라면 오래된 말부터 빼고
+ * 화면 맨 위라 위쪽이 극도로 좁을 때만 아래(`below`)로 넘긴다.
+ */
+export function resolveQuickBubbleLayout({
+  cardTop,
+  cardBottom,
+  areaHeight,
+  heights,
+}: QuickBubbleLayoutInput): QuickBubbleLayout {
+  const count = heights.length;
+  if (count === 0) {
+    return { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false };
+  }
+  const availableAbove = Math.max(0, Math.floor(cardTop - QUICK_BUBBLE_EDGE_MARGIN_PX - QUICK_BUBBLE_CARD_GAP_PX));
+  const availableBelow = Math.max(0, Math.floor(areaHeight - cardBottom - QUICK_BUBBLE_EDGE_MARGIN_PX - QUICK_BUBBLE_CARD_GAP_PX));
+  const flipBelow = availableAbove < QUICK_BUBBLE_MIN_ABOVE_PX
+    && availableBelow > availableAbove + QUICK_BUBBLE_FLIP_ADVANTAGE_PX;
+  const placement: "above" | "below" = flipBelow ? "below" : "above";
+  const budget = placement === "above" ? availableAbove : availableBelow;
+
+  if (budget < 40) {
+    return { placement, visibleCount: 0, maxStackHeight: budget, compact: true };
+  }
+
+  // 최신 말(배열 끝)부터 채우며 들어가는 개수를 센다.
+  let used = 0;
+  let fit = 0;
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const h = Math.max(36, Math.ceil(heights[i] ?? 44));
+    const next = fit === 0 ? h : used + QUICK_BUBBLE_GAP_PX + h;
+    if (next <= budget) {
+      used = next;
+      fit += 1;
+    } else {
+      break;
+    }
+  }
+
+  // 마지막 말 하나가 예산보다 조금 크더라도 최소 높이가 있으면 줄 수를 줄여 한 개는 보여 준다.
+  const visibleCount = fit > 0 ? fit : budget >= 52 ? 1 : 0;
+  const compact = fit === 0 && visibleCount === 1 || budget < 130;
+  return {
+    placement,
+    visibleCount,
+    maxStackHeight: budget,
+    compact,
+  };
+}

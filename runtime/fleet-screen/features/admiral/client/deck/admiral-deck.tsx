@@ -659,7 +659,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
         {sailing ? null : lines.map((line, index) => (
           <div
             key={line.id}
-            className="admiral-deck-line"
+            className="admiral-speech-bubble admiral-deck-line"
             data-admiral-deck-hit=""
             data-by={line.by}
             data-failed={line.failed || undefined}

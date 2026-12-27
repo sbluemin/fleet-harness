@@ -322,6 +322,8 @@ export interface CompanionOverlayMountState {
   readonly bubbleArea?: CompanionWorkArea | undefined;
   /** 퀵 입력이 차지한 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds | null | undefined;
+  /** 퀵 입력 카드와 위 말풍선까지 합친 자리. 완료 두 줄이 말풍선을 덮지 않게 비켜 선다. */
+  readonly quickOccupied?: CompanionBounds | null | undefined;
   /** 접힌 퀵 입력의 카드가 다른 창에 아직 남아 있다. 말은 그 자리에서 기다린다. */
   readonly folding?: boolean | undefined;
   /** 입안의 갑판을 끌어 옮긴 자리. 갑판이 걷히면 제독이 여기에 선다. */
@@ -365,6 +367,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     locale,
     talk,
     quickBounds = null,
+    quickOccupied = null,
     folding = false,
     behaviorPreferences,
     batteryStillActive = false,
@@ -470,7 +473,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     if (talk.form === "quick") cameFrom.current = quickBounds;
     else if (talk.form === "chat") cameFrom.current = null;
   }, [quickBounds, talk.form]);
-  const taken = showsWords ? wordsBounds : talk.form === "quick" ? quickBounds : null;
+  const taken = showsWords ? wordsBounds : talk.form === "quick" ? (quickOccupied ?? quickBounds) : null;
   const lift = taken && anchor ? computeFinishedLift(workArea, anchor, taken) : 0;
 
   const finished = useFinishedWork({
