@@ -2,7 +2,6 @@ import {
   DoubleSide, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Vector3,
   type BufferGeometry,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { registerFlame } from "../../scene/scene-ambient.js";
@@ -10,6 +9,7 @@ import type { SceneContext } from "../../scene/scene-context.js";
 import { addContactShadow } from "../../scene/scene-props.js";
 import { addGrassClearBox } from "../../scene/scene-spatial.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
+import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { avenue, barracks, curtain, furniture, westBounds } from "./west-layout.js";
@@ -127,15 +127,9 @@ export const west: NavalBaseStructure = {
       ctx.architecture.lampGroundAnchors.push(new Vector3(gate.x - 5, plazaY, gate.z + sign * 5));
     }
     let disposed = false;
-    const controller = new AbortController();
     async function mount() {
       const url = new URL("../../../assets/models/naval-base/west.glb.gz", import.meta.url);
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok || !response.body) throw new Error(`West gate request failed (${response.status})`);
-      const bytes = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-      if (disposed) return;
-      const { scene } = await new GLTFLoader().parseAsync(bytes, "");
-
+      const { scene } = await loadNavalModel(url);
       try {
         if (disposed) return;
         const root = assemble(ctx, scene, materials);
@@ -150,7 +144,6 @@ export const west: NavalBaseStructure = {
     });
     return () => {
       disposed = true;
-      controller.abort();
       release();
     };
   },
