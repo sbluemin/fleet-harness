@@ -11,7 +11,7 @@ import { destinationFor, type Destination } from "../props/collection-destinatio
 import type { PropText, WorldCollectionCost, WorldCollectionSnapshot, WorldProp } from "../props/contract.js";
 import { getWorldPropLevel, WORLD_BOX_MATERIALS, WORLD_PROPS } from "../props/index.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../props/season-materials.js";
-import { WorldIcon, type WorldIconName } from "./world-icons.js";
+import { WorldIcon } from "./world-icons.js";
 import { WorldMaterialArt } from "./world-material-art.js";
 import { PropArt } from "./world-prop-art.js";
 
@@ -30,7 +30,6 @@ interface Material {
   source: PropText;
   use: PropText;
   condition?: SeasonMaterial["condition"];
-  icon?: WorldIconName;
 }
 
 const campfire = (id: string) => {
@@ -73,8 +72,6 @@ const contents: Record<keyof typeof groups, Material[]> = {
   ],
   season: WORLD_SEASON_MATERIALS.map(m => ({
     id: m.id, name: m.name, region: m.regionId, condition: m.condition,
-    icon: m.condition.kind === "night" ? "moon" : m.condition.kind === "weather" ? m.condition.weather
-      : ({ spring: "sakura", summer: "sun", autumn: "leaf", winter: "snow" } as const)[m.condition.season],
     source: { ko: "지역 입구 산책로", en: "On the path into the region" },
     use: { ko: "계절 소품 만들기", en: "Craft seasonal accessories" },
   })),
@@ -145,7 +142,7 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
       <header><strong>{label(groups[group])}</strong><span>{en ? "Where to find" : "얻는 곳"}</span><span>{en ? "Held" : "보유"}</span></header>
       {rows.map(m => (
         <button type="button" key={m.id} aria-pressed={m === item} onClick={() => select(m.id)}>
-          <strong>{m.icon ? <WorldIcon name={m.icon} size={24} tone="teal" /> : <WorldMaterialArt id={m.id} />}{label(m.name)}</strong>
+          <strong><WorldMaterialArt id={m.id} />{label(m.name)}</strong>
           <span>{place(m)}{condition(m) && ` · ${condition(m)}`}</span>
           <b>{count(m)}</b>
         </button>

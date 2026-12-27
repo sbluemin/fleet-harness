@@ -24,6 +24,7 @@ import { WorldCollectionClue } from "./world-collection-clue.js";
 import { WorldMaterialBag, materialName } from "./world-material-bag.js";
 import { craftWorldBlueprint, craftWorldPropResult, useWorldStore } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { WorldPropGrowth } from "./world-prop-growth.js";
 import { PropArt } from "./world-prop-art.js";
 import "./world-collection.css";
 
@@ -221,7 +222,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
               <button type="button" key={item.id} ref={prop === item ? revealSelection : undefined} aria-pressed={prop === item} disabled={pending}
                 data-rarity={item.rarity} aria-label={`${title} · ${t(`theWorld.collection.${item.rarity}`)} · ${t(found ? "theWorld.collection.earned" : "theWorld.collection.missing")}`}
                 onClick={() => choose(item)}>
-                <PropArt prop={item} hidden={!found} />
+                <PropArt prop={item} hidden={!found && !workshop} />
                 <span>{found || workshop ? title : `№ ${String(index + 1).padStart(2, "0")}`}</span>
                 {workshop ? (
                   <small>{found && collection
@@ -245,12 +246,12 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
         ))}
       </div>
       <section className="the-world-collection-detail" key={prop.id} data-rarity={prop.rarity} aria-label={name}>
-        <PropArt prop={prop} hidden={!collected} />
+        <PropArt prop={prop} hidden={!collected && !workshop} />
         <span className="the-world-prop-meta">
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>
         <h3>{name}</h3>
-        {(!workshop || collected) && <p>{pickActivityText(collected ? prop.description : prop.hint, locale)}</p>}
+        {!workshop && <p>{pickActivityText(collected ? prop.description : prop.hint, locale)}</p>}
         {!collected && <WorldCollectionClue prop={prop} locale={locale} />}
         {!workshop && conditions.length > 0 && !collected && <div className="the-world-prop-conditions">
           {conditions.map((rule, index) => {
@@ -315,6 +316,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
             <WorldIcon name="tool" size={15} />{t("theWorld.collection.view")}
           </button>
         )}
+        {collected && <WorldPropGrowth key={prop.id} prop={prop} locale={locale} />}
       </section>
       </>}
     </div>

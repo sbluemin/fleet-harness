@@ -2,9 +2,12 @@ import { BATH_SALTS } from "../activities/bath-salts/catalog.js";
 import { BUBBLE_ITEM_ID } from "../activities/bubble-play/bubble-play-copy.js";
 import { MUSHROOM_SPECIES } from "../activities/mushroom-codex/catalog.js";
 import { BEACH_FIND_BY_ID } from "../activities/shell-snack-share/catalog.js";
+import { getSeasonMaterial } from "../props/season-materials.js";
 import { WorldIcon } from "./world-icons.js";
 
 export function WorldMaterialArt({ id, size = 28 }: { id: string; size?: number }) {
+  const seasonal = getSeasonMaterial(id);
+  if (seasonal) return <img width={size} height={size} src={seasonal.image} alt="" draggable={false} />;
   const mushroom = MUSHROOM_SPECIES.find(m => m.itemId === id);
   const salt = BATH_SALTS.find(s => s.itemId === id);
   const find = BEACH_FIND_BY_ID.get(id);
