@@ -3269,8 +3269,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         props = undefined;
         return;
       }
-      // mapScene과 shapeCrownY의 모자 원점을 캐릭터별로 맞춘다.
-      const crown = isStarlight || isQuaker ? .49
+      // 떡의 넓은 윗면은 둥근 챙이 묻히지 않도록 중앙 높이(.64) 위에 둔다.
+      const crown = isStarlight || isQuaker ? .49 : params.shape === "tteok" ? .65
         : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
       props ??= new PropAttachments(group, params.scale, crown, isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape);
       props.set(outfit);

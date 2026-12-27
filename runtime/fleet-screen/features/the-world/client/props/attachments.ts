@@ -10,24 +10,27 @@ const anchors: Record<PropSlot, [number, number, number]> = {
   hand: [.56, -.14, .18], buddy: [-.90, -.18, .10], halo: [0, .94, 0], trail: [0, 0, 0],
 };
 
-// Neutral SDF surface at x=0, y=0 / -.30 / -.08, then grip position and buddy clearance.
+// Neutral SDF surface at x=0, y=eye line / -.30 / -.08, then grip position and buddy clearance.
 // Depth is measured in the same local space as sdMongleBody, sdQuakerBody and sdMarioStar.
 type Fit = readonly [face: number, neck: number, back: number, gripX: number, gripY: number, gripZ: number, buddyX: number];
 type Body = MongleShape | "admiral" | "quaker";
 const fit: Record<Body, Fit> = {
   bang:    [.540, .485, -.537, .65, -.14, .24, -.95],
-  gureum:  [.459, .434, -.522, .74, -.14, .26, -1.03],
+  gureum:  [.458, .434, -.522, .74, -.14, .26, -1.03],
   tteok:   [.525, .516, -.524, .69, -.14, .28, -.96],
   kong:    [.364, .265, -.358, .64, -.14, .22, -.96],
-  mul:     [.522, .519, -.539, .62, -.14, .23, -.93],
+  mul:     [.541, .519, -.539, .62, -.14, .23, -.93],
   kkot:    [.370, .335, -.366, .61, -.14, .22, -.96],
   dol:     [.470, .396, -.465, .68, -.14, .25, -1.00],
   sat:     [.380, .320, -.375, .59, -.14, .21, -.94],
-  egg:     [.475, .475, -.487, .56, -.14, .18, -.90],
-  mandu:   [.539, .518, -.542, .71, -.14, .27, -.97],
-  quaker:  [.501, .408, -.488, .61, -.14, .29, -.96],
-  admiral: [.402, .304, -.396, .59,  .11, .18, -.99],
+  egg:     [.473, .475, -.487, .56, -.14, .18, -.90],
+  mandu:   [.543, .518, -.542, .71, -.14, .27, -.97],
+  quaker:  [.499, .408, -.488, .61, -.14, .29, -.96],
+  admiral: [.401, .304, -.396, .59,  .11, .18, -.99],
 };
+
+// The Quaker eye line is -.015 in the shader's head space, .08 above the body origin.
+const eyeLine: Partial<Record<Body, number>> = { admiral: .04, quaker: .065, mul: -.10, mandu: -.04 };
 
 const loader = new GLTFLoader();
 const models = new Map<string, { users: number; scene: Promise<Group> }>();
@@ -111,7 +114,7 @@ export class PropAttachments {
       node.position.fromArray(anchors[slot]);
       if (slot === "head" || slot === "halo") node.position.y += this.crown - .45;
       const [face, neck, back, hx, hy, hz, bx] = fit[this.body];
-      if (slot === "face") node.position.z = face + .018;
+      if (slot === "face") node.position.set(0, eyeLine[this.body] ?? .01, face + .018);
       if (slot === "neck") node.position.z = neck + .018;
       if (slot === "back") node.position.z = back - .018;
       if (slot === "hand") node.position.set(hx, hy, hz);
