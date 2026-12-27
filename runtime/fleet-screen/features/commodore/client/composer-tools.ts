@@ -95,7 +95,7 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
       openSettings: () => openFleetChromeSettings(conversationId),
     },
     computer: { disabledReason: computerReason },
-    tabs,
+    tabs: tabs ?? [],
   }), [browserReason, chromeAvailability, chromeReason, conversationId, computerReason, tabs]);
 }
 

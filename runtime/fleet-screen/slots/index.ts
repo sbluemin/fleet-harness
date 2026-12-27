@@ -288,18 +288,52 @@ export interface DesktopCompanionBehavior {
   readonly batteryStillActive: boolean;
 }
 
+export interface DesktopCompanionOpenChatInput {
+  readonly connectionId?: string;
+  readonly openMode?: "chat" | "ask" | "plan" | "deck";
+  readonly notice?: { readonly kind: "approval" | "ask" | "review"; readonly id: string };
+}
+
+export interface DesktopCompanionOpenFlowInput {
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly searchQuery?: string;
+  readonly clearCommodoreFilter?: boolean;
+  readonly whole?: boolean;
+  readonly direct?: boolean;
+}
+
 export interface DesktopCompanionControls {
-  /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
+  /** Whether Desktop Companion entry is allowed (always true on always-on Desktop shells). */
   readonly enabled: SlotValue<boolean>;
   setEnabled(enabled: boolean): void;
+  /**
+   * True when the Desktop shell runs the desktop companion Admiral continuously while the Console window is open.
+   * Absent or false on older Desktop shells (which still rely on the in-Console Admiral while the main window is shown).
+   */
+  readonly alwaysOn?: boolean;
   /** The connection Desktop Companion follows: the Console chosen at startup. Null or absent means the home Console. */
   readonly serverId?: SlotValue<string | null> | null;
-  /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
+  /** Enter Desktop Companion (legacy shells only). */
   enter(): void;
   /** Global summon/toggle shortcut state and update action (Desktop-only). */
   readonly shortcut?: SlotValue<DesktopCompanionShortcutState> | null;
   setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;
   summonChat?(): void;
+  /** Open the companion Admiral chat or deck for the specified server without unhiding a hidden Admiral. */
+  openChat?(input: DesktopCompanionOpenChatInput): Promise<{ readonly ok: boolean }>;
+  /** Open Flow inside the companion chat window for the specified server without unhiding a hidden Admiral. */
+  openFlow?(input: DesktopCompanionOpenFlowInput): Promise<{ readonly ok: boolean }>;
+  /** Leave or close Flow in the companion chat window. */
+  closeFlow?(): void;
+  /** Whether Flow is currently open inside the companion chat window. */
+  readonly flowOpen?: SlotValue<boolean> | null;
+  /** The connection whose Flow is currently open inside the companion chat window, or null when Flow is closed. */
+  readonly flowConnectionId?: SlotValue<string | null> | null;
+  /** Tell the Desktop shell whether The World (and its 3D Admiral) is visible on screen in the main window. */
+  setWorldVisible?(visible: boolean, active?: boolean): void;
+  /** Subscribe to companion chat/Flow closure notifications so the main window can restore The World when Flow was opened from it. */
+  readonly onFlowClosed?: ((listener: (connectionId?: string | null) => void) => () => void) | null;
   /** 저장된 크기와 움직임. 아직 읽지 못했으면 null이다. */
   readonly behavior?: SlotValue<DesktopCompanionBehavior | null> | null;
   setPreferences?(patch: Partial<DesktopCompanionPreferences>): void;

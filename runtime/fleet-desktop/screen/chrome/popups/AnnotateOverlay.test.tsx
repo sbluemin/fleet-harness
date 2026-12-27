@@ -84,6 +84,12 @@ function createMockActions(deliverResult: { readonly delivered: boolean } = { de
   } as unknown as ChromeBridgeClient;
 }
 
+// jsdom does not decode the screenshot in the popup.
+async function loadCapture(popupRoot: HTMLElement): Promise<void> {
+  await act(async () => { await Promise.resolve(); });
+  act(() => { popupRoot.querySelector(".fc-annotate-stage img")!.dispatchEvent(new Event("load")); });
+}
+
 describe("Chrome AnnotateOverlay and detached window parity", () => {
   const cleanups: Array<() => void> = [];
 
@@ -133,6 +139,8 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
       );
     });
 
+    await loadCapture(popupRoot);
+    expect(actions.captureScreenshot).toHaveBeenCalledTimes(1);
     expect(fake.popups.getHoldCount()).toBe(1);
     expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
     expect(formatRgbHex("rgb(47, 111, 221)")).toBe("#2F6FDD");
@@ -204,6 +212,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
       await Promise.resolve();
     });
     expect(onDelivered).toHaveBeenCalledTimes(1);
+    expect(actions.captureScreenshot).toHaveBeenCalledTimes(1);
   });
 
   it("renders detached window chrome with leading/trailing cutouts and full popup parity", () => {
@@ -246,7 +255,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     expect(popupRoot.querySelector('[role="menu"]')).not.toBeNull();
   });
 
-  it("aligns stage, inspect, highlight, and composed marks to emulated mobile frame and restores on responsive", async () => {
+  it("aligns stage, inspect, highlight, and composed marks to emulated mobile frame and keeps the original shot on responsive", async () => {
     const host = document.createElement("div");
     const popupRoot = document.createElement("div");
     document.body.append(host, popupRoot);
@@ -310,6 +319,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
       );
     });
 
+    await loadCapture(popupRoot);
     // Centered 375x812 frame inside 895x1206 pageRect: offset (+260, +197).
     const stage = popupRoot.querySelector<HTMLDivElement>(".fc-annotate-stage")!;
     expect(stage.style.left).toBe("260px");
@@ -537,7 +547,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     expect(pannedHighlight.style.left).toBe("40px");
     expect(pannedHighlight.style.top).toBe("140px");
 
-    // Restoring responsive mode restores full pageRect stage.
+    // Changing the live page to responsive must not stretch the captured mobile page.
     const responsiveSnapshot: ChromeSnapshot = {
       ...base,
       zoom: 1,
@@ -569,10 +579,11 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
         </PopupLayerProvider>,
       );
     });
-    expect(stage.style.left).toBe("0px");
-    expect(stage.style.top).toBe("0px");
-    expect(stage.style.width).toBe("895px");
-    expect(stage.style.height).toBe("1206px");
+    expect(stage.style.left).toBe("260px");
+    expect(stage.style.top).toBe("197px");
+    expect(stage.style.width).toBe("375px");
+    expect(stage.style.height).toBe("812px");
+    expect(actions.captureScreenshot).toHaveBeenCalledTimes(1);
   });
 
   it("numbers pins starting from 1 regardless of preceding strokes and wraps long CJK text within canvas bounds", async () => {
@@ -614,6 +625,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
       );
     });
 
+    await loadCapture(popupRoot);
     // Existing pin after 2 strokes must be numbered 1, not 3.
     const pinBtn = popupRoot.querySelector<HTMLButtonElement>(".fc-pins .fc-pin")!;
     expect(pinBtn.textContent).toBe("1");
@@ -726,6 +738,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     // 2. Annotate with a pin on tab-1 pauses on tab switch, shows toast, and restores when reopened on tab-1.
     renderSnap(tab1Snap);
     openAnnotateFromMenu();
+    await loadCapture(popupRoot);
     const stage = popupRoot.querySelector<HTMLDivElement>(".fc-annotate-stage")!;
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 500, height: 400, right: 500, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
@@ -743,6 +756,21 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     act(() => popupRoot.querySelector<HTMLButtonElement>(".fc-comment-ok")!.click());
     expect(popupRoot.querySelectorAll(".fc-pinwrap")).toHaveLength(1);
 
+    // A second, unconfirmed instruction must survive an attempt to attach and a tab switch.
+    await act(async () => {
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 170, clientY: 240 }));
+    });
+    const draft = popupRoot.querySelector<HTMLInputElement>(".fc-comment-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(draft, "두 번째");
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => popupRoot.querySelector<HTMLButtonElement>(".fc-sketchbar .fc-button.is-primary")!.click());
+    expect(actions.deliverAttachment).not.toHaveBeenCalled();
+    expect(popupRoot.querySelector('[role="alert"]')).not.toBeNull();
+    expect(draft.value).toBe("두 번째");
+    vi.mocked(actions.captureScreenshot).mockClear();
+
     // Switch to tab-2 -> closes overlay and shows pause toast.
     renderSnap(tab2Snap);
     expect(popupRoot.querySelector(".fc-annotate")).toBeNull();
@@ -753,6 +781,15 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     openAnnotateFromMenu();
     expect(popupRoot.querySelectorAll(".fc-pinwrap")).toHaveLength(1);
     expect(popupRoot.querySelector(".fc-pin-label")?.textContent).toBe("탭1 주석");
+
+    await loadCapture(popupRoot);
+    expect(actions.captureScreenshot).not.toHaveBeenCalled();
+    expect(popupRoot.querySelector<HTMLInputElement>(".fc-comment-input")?.value).toBe("두 번째");
+    act(() => popupRoot.querySelector<HTMLButtonElement>(".fc-comment-ok")!.click());
+    act(() => popupRoot.querySelector<HTMLButtonElement>(".fc-pin")!.click());
+    expect(popupRoot.querySelector(".fc-pin-label")?.textContent).toBe("두 번째");
+    act(() => popupRoot.querySelector<HTMLButtonElement>('.fc-sketchbar button[aria-label="실행 취소"]')!.click());
+    expect(Array.from(popupRoot.querySelectorAll(".fc-pin-label"), (el) => el.textContent)).toEqual(["탭1 주석", "두 번째"]);
 
     // Explicit close clears the draft so reopening starts empty.
     act(() => popupRoot.querySelector<HTMLButtonElement>('.fc-sketchbar button[aria-label="닫기"]')!.click());
@@ -772,7 +809,13 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
             actions={standaloneActions}
             pageRect={{ x: 0, y: 0, width: 500, height: 400 }}
             originTabId="tab-1"
-            initialMarks={[{ kind: "pin", pin: { x: 50, y: 50, text: "원래 탭 핀" } }]}
+            initialDraft={{
+              shot: { data: "iVBORw0KGgo=", mime: "image/png", width: 500, height: 400 },
+              marks: [{ kind: "pin", pin: { x: 50, y: 50, text: "원래 탭 핀" } }],
+              undo: [{ kind: "add" }],
+              draftPin: null,
+              commentText: "",
+            }}
             onTabSwitch={() => undefined}
             onTabMismatch={onTabMismatch}
             onClose={() => undefined}
@@ -782,6 +825,7 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
         </PopupLayerProvider>,
       );
     });
+    await loadCapture(popupRoot);
     await act(async () => {
       popupRoot.querySelector<HTMLButtonElement>(".fc-sketchbar .fc-button.is-primary")!.click();
       await Promise.resolve();

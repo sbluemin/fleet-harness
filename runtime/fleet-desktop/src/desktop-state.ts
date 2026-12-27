@@ -68,7 +68,7 @@ export interface LocaleStore {
   save(locale: string): void;
 }
 
-/** 데스크톱 컴패니언(실험 기능) 설정 — 기본 꺼짐이다. */
+/** 데스크톱 컴패니언 설정 — 상시 동작하며 숨김 여부와 자리·단축키를 기억한다. */
 export interface CompanionShortcutPrefs {
   readonly enabled: boolean;
   readonly accelerator: string;
@@ -81,6 +81,8 @@ export interface CompanionPrefs {
   readonly position?: CompanionSavedPosition;
   readonly shortcut?: CompanionShortcutPrefs;
   readonly preferences?: CompanionBehaviorPreferences;
+  /** 사람이 제독을 숨겨 두었다. 앱을 다시 켜거나 업데이트로 재시작해도 유지한다. */
+  readonly snoozed?: boolean;
   readonly enabled: boolean;
 }
 
@@ -184,7 +186,7 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       },
     },
     companion: {
-      load: () => read().companion ?? { enabled: false },
+      load: () => read().companion ?? { enabled: true },
       save: (prefs) => write({ companion: prefs }),
     },
   };
@@ -208,8 +210,9 @@ function serializeCompanionPrefs({ position, ...prefs }: CompanionPrefs): Record
 function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
-  const { enabled } = record;
-  if (typeof enabled !== "boolean") return null;
+  // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
+  const enabled = true;
+  const snoozed = record.snoozed === true ? true : undefined;
   let chatSize: { readonly width: number; readonly height: number } | undefined;
   const size = record.chatSize;
   if (typeof size === "object" && size !== null) {
@@ -241,6 +244,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   }
   return {
     enabled,
+    ...(snoozed ? { snoozed } : {}),
     ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),

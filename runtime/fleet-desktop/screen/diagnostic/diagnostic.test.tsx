@@ -301,6 +301,22 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "companion.summonChat", args: {} });
           return { ok: true };
         },
+        async openChat(args) {
+          realCalls.push({ method: "companion.openChat", args: args ?? {} });
+          return { ok: true };
+        },
+        async openFlow(args) {
+          realCalls.push({ method: "companion.openFlow", args: args ?? {} });
+          return { ok: true };
+        },
+        async closeFlow() {
+          realCalls.push({ method: "companion.closeFlow", args: {} });
+          return { ok: true };
+        },
+        async setWorldVisible(args) {
+          realCalls.push({ method: "companion.setWorldVisible", args });
+          return { ok: true };
+        },
         async openMainWindow(args) {
           realCalls.push({ method: "companion.openMainWindow", args: args ?? {} });
           return { ok: true };
@@ -455,6 +471,7 @@ describe("Diagnostic screen", () => {
         updatesStateChanged: () => () => {},
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
+        companionFlowClosed: () => () => {},
         streamSenderCommand: () => () => {},
         streamSenderFrame: () => () => {},
       },

@@ -943,7 +943,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       }
     }));
   }
-  if (slots.shell.companion?.onEnter) {
+  if (slots.shell.companion?.onEnter && slots.shell.companion.alwaysOn !== true) {
     cleanups.push(slots.shell.companion.onEnter(() => {
       markCompanionEntryGuideSeen();
       unloadAllTheWorlds();

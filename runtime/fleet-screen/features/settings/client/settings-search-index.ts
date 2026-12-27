@@ -222,6 +222,16 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const companionGroup = t("settings.shortcuts.groupCompanion");
     const shortcutKeywords = t("settings.core.shortcuts.keywords");
     const shortcutItem = sectionItem("shortcuts", shortcutsLabel);
+    if (hasCompanion) {
+      items.push(
+        shortcutItem("shortcut-desktop-companion", t("settings.shortcuts.groupDesktopAdmiral"), {
+          label: t("settings.desktopCompanion.shortcutTitle"),
+          fallbackId: "shortcuts-root",
+          directAliases: ["제독 채팅 단축키", "데스크톱 컴패니언", "컴패니언", "Desktop Companion", "companion"],
+          keywords: [shortcutKeywords, "제독 채팅 열기 닫기 단축키 shortcut global hotkey overlay"],
+        }),
+      );
+    }
     for (const command of CORE_SHORTCUT_COMMANDS) {
       const label = t(command.descriptionKey);
       items.push(
@@ -401,15 +411,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         keywords: ["3d village meadow 초원 마을"],
       }),
     );
-    if (hasCompanion) {
-      items.push(
-        experimentItem("experiments-desktop-companion", aiCardLabel, {
-          label: t("settings.desktopCompanion.title"),
-          directAliases: ["데스크톱 컴패니언", "컴패니언", "Desktop Companion", "companion"],
-          keywords: ["overlay shortcut 오버레이 단축키"],
-        }),
-      );
-    }
     for (const plugin of pluginSections) {
       if (plugin.group !== "experiments") continue;
       items.push(

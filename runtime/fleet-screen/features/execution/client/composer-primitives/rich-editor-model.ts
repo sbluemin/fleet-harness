@@ -30,6 +30,8 @@ export interface ComposerInlineRef {
   readonly id: string;
   readonly label: string;
   readonly kind: ConversationReferenceKind;
+  /** @로 붙인 시점의 비교 기준. 전송할 문서 조건과는 별개다. */
+  readonly draftDocumentId?: string;
   readonly commodoreId?: string;
   /** 제독 작전의 표식. */
   readonly emoji?: string;
@@ -172,6 +174,7 @@ export function sameEditorNodes(a: readonly ComposerEditorNode[], b: readonly Co
       if (
         left.ref.id !== right.ref.id
         || left.ref.kind !== right.ref.kind
+        || left.ref.draftDocumentId !== right.ref.draftDocumentId
         || left.ref.commodoreId !== right.ref.commodoreId
         || left.ref.emoji !== right.ref.emoji
         || left.ref.label !== right.ref.label
@@ -417,6 +420,8 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
             id: ref.id,
             label: ref.label,
             kind,
+            ...(kind === "tab" && typeof ref.draftDocumentId === "string" && ref.draftDocumentId.length <= 128
+              ? { draftDocumentId: ref.draftDocumentId } : {}),
             ...(commodoreId ? { commodoreId } : {}),
             ...(emoji ? { emoji } : {}),
             ...(tone ? { tone } : {}),

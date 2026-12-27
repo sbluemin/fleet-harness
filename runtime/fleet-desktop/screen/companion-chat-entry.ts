@@ -49,7 +49,7 @@ import {
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
-import type { CompanionChatHopInput, CompanionChatHopTarget, CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionEnlargeChatInput, CompanionMoveChatInput, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
+import type { CompanionChatHopInput, CompanionChatHopTarget, CompanionConnectionDescriptor, CompanionConnectionKind, CompanionDeckInput, CompanionDeckTarget, CompanionEnlargeChatInput, CompanionFlowRequest, CompanionMoveChatInput, CompanionPickedImages, CompanionQuickSizeInput, CompanionResizeChatInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -74,6 +74,7 @@ export interface CompanionChatBootstrapData {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly flowRequest?: CompanionFlowRequest;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -86,6 +87,7 @@ export interface CompanionChatTargetChangedEvent {
   readonly deck?: CompanionDeckTarget;
   readonly hop?: CompanionChatHopTarget;
   readonly enlarge?: "can" | "on";
+  readonly flowRequest?: CompanionFlowRequest;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -105,6 +107,7 @@ export interface CompanionChatBridgeClient {
     readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: () => Promise<unknown>;
+    readonly reportFlowOpen?: (args: { readonly open: boolean }) => Promise<unknown>;
     readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
   };
@@ -259,11 +262,29 @@ function normalizeCard(raw: unknown): CompanionBounds {
   return { x: read(rec.x), y: read(rec.y), width: read(rec.width), height: read(rec.height) };
 }
 
+function normalizeFlowRequest(raw: unknown): CompanionFlowRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.nonce !== "number" || !Number.isSafeInteger(rec.nonce) || rec.nonce < 0) return null;
+  const action = rec.action === "leave" ? "leave" : "open";
+  return {
+    nonce: rec.nonce,
+    action,
+    ...(isValidConnectionId(rec.connectionId) ? { connectionId: rec.connectionId } : {}),
+    ...(typeof rec.commodoreId === "string" && rec.commodoreId.length > 0 ? { commodoreId: rec.commodoreId } : {}),
+    ...(typeof rec.searchQuery === "string" ? { searchQuery: rec.searchQuery } : {}),
+    ...(typeof rec.clearCommodoreFilter === "boolean" ? { clearCommodoreFilter: rec.clearCommodoreFilter } : {}),
+    ...(typeof rec.whole === "boolean" ? { whole: rec.whole } : {}),
+    ...(typeof rec.direct === "boolean" ? { direct: rec.direct } : {}),
+  };
+}
+
 function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const ways = normalizeWays(rec.ways);
   const deck = normalizeDeck(rec.deck);
   const hop = normalizeHop(rec.hop);
+  const flowRequest = normalizeFlowRequest(rec.flowRequest);
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
@@ -274,6 +295,7 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     ...(deck ? { deck } : {}),
     ...(hop ? { hop } : {}),
     ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
+    ...(flowRequest ? { flowRequest } : {}),
   };
 }
 
@@ -1028,7 +1050,7 @@ export function mountDesktopCompanionChat(
   const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop } = bridge.companion;
 
   /** 호스트가 알려 준 연결이 아니면 대상으로 삼지 않는다. */
-  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop, enlarge }: CompanionChatTargetChangedEvent) => {
+  const toTarget = ({ talk, connectionId, card, ways, measured, deck, hop, enlarge, flowRequest }: CompanionChatTargetChangedEvent) => {
     const allowed = slotsHandle.isAllowedConnectionId(connectionId);
     return {
       talk: allowed ? talk : { ...talk, notice: null },
@@ -1039,6 +1061,7 @@ export function mountDesktopCompanionChat(
       ...(deck ? { deck } : {}),
       ...(hop ? { hop } : {}),
       ...(enlarge ? { enlarge } : {}),
+      ...(allowed && flowRequest ? { flowRequest } : {}),
     };
   };
 
@@ -1064,6 +1087,11 @@ export function mountDesktopCompanionChat(
     onReady: () => {
       void bridge.companion.chatReady?.().catch(() => undefined);
     },
+    ...(bridge.companion.reportFlowOpen ? {
+      onFlowOpenChange: (open: boolean) => {
+        void bridge.companion.reportFlowOpen?.({ open }).catch(() => undefined);
+      },
+    } : {}),
     onSelectServer: (connectionId: string) => {
       if (slotsHandle.isAllowedConnectionId(connectionId)) void bridge.companion.talk({ event: { type: "chat" }, connectionId }).catch(() => undefined);
     },

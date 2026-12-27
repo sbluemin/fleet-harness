@@ -62,6 +62,7 @@ import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjec
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js";
+import { ComposerTabStatus } from "./composer-tab-status.js";
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useMentionableCommodores, useReferenceGroups, type ReferenceOwner } from "./commodore-reference-groups.js";
 import { useOperationMentions, type OperationMentionSource } from "./operation-mentions.js";
@@ -80,7 +81,8 @@ export type CommodoreReference = {
   | { readonly id: string; readonly kind?: "commodore" | "taskforce" | "plugin"; readonly iconUrl?: string }
   | { readonly id: string; readonly kind: "peerObjective"; readonly commodoreId: string }
   | { readonly id: string; readonly kind: "operation"; readonly emoji: string }
-  | Extract<CommodoreMessageReferenceInput, { kind: "tool" | "tab" }>
+  | Extract<CommodoreMessageReferenceInput, { kind: "tool" }>
+  | (Extract<CommodoreMessageReferenceInput, { kind: "tab" }> & { readonly draftDocumentId?: string })
 );
 
 export function outgoingReference(reference: CommodoreReference): CommodoreOutgoingReference {
@@ -184,6 +186,7 @@ export interface CommodoreReferenceInputProps {
 /* ── 순수 판정 ─────────────────────────────────────────────────────── */
 
 function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
+  if (ref.kind === "tab" && ref.draftDocumentId) return { ...inlineToolRef(ref, ref.title), draftDocumentId: ref.draftDocumentId };
   if (ref.kind === "tool" || ref.kind === "tab") return inlineToolRef(ref, ref.title);
   if (ref.kind === "peerObjective") {
     return { id: ref.id, label: ref.title, kind: ref.kind, commodoreId: ref.commodoreId, tone: "amber", iconKey: "target" };
@@ -213,7 +216,10 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
 export function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
   if (ref.kind === "peerObjective" && ref.commodoreId) return { id: ref.id, title: ref.label, kind: ref.kind, commodoreId: ref.commodoreId };
   if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "chrome" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
-  if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
+  if (ref.kind === "tab") return {
+    id: ref.id, title: ref.label, kind: ref.kind,
+    ...(ref.draftDocumentId ? { draftDocumentId: ref.draftDocumentId } : {}),
+  };
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
   if (ref.kind === "taskforce") return { id: ref.id, title: ref.label, kind: "taskforce" };
   if (ref.kind === "operation" && ref.emoji) return { id: ref.id, title: ref.label, kind: "operation", emoji: ref.emoji };
@@ -467,6 +473,13 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         onFiles={onFiles}
         isFile={isFile}
         renderRefIcon={renderRefIcon}
+        renderTabStatus={(tab, element, replace) => {
+          // 캡처한 문서에 묶인 참조는 원본 문서의 제목과 전송 조건을 지킨다.
+          if (isTaskforce || value.references.some((item) => item.kind === "tab" && item.id === tab.id && item.sourceDocumentId)) return null;
+          return <ComposerTabStatus owner={isAdmiral ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : theaterId}
+            tab={tab} element={element} replace={replace} disabled={disabled}
+            taken={value.references.filter((item) => item.kind === "tab").map((item) => item.id)} />;
+        }}
       />
       {visibleTrigger ? (
         <div ref={deckSurface} className="objectives-commodore-ref-layer" inert={!deckOpen} data-keep-objective-active="">

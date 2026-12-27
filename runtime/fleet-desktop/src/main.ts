@@ -2108,8 +2108,11 @@ async function boot(): Promise<void> {
           if (!match) return null;
           const pid = Number(match[1]);
           if (!Number.isInteger(pid) || pid <= 0) return null;
-          // 제독을 다시 누를 때는 이미 이 앱이 앞에 있다. 그전에 쓰던 앱으로 돌려준다.
-          if (pid === process.pid) return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
+          // 우리 콘솔 본창이 초점을 갖고 있으면 외부 앱 복원 대상을 잡지 않는다.
+          if (pid === process.pid) {
+            if (window && !window.isDestroyed() && window.base.isFocused()) return null;
+            return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
+          }
           const bundleIdMatch = /bundleID\s*=\s*"([^"]+)"/u.exec(info);
           const bundleId = bundleIdMatch?.[1]?.trim();
           if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
@@ -2258,6 +2261,10 @@ async function boot(): Promise<void> {
               return () => systemPreferences.unsubscribeWorkspaceNotification(id);
             },
             detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
+            isOwnMainWindowFullScreenOnDisplay: (area: Electron.Rectangle) => {
+              if (!window || window.isDestroyed() || !window.isVisible() || !window.isFullScreen()) return false;
+              return screen.getDisplayMatching(window.getBounds()).id === screen.getDisplayMatching(area).id;
+            },
           }
         : {}),
       ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
@@ -2530,6 +2537,7 @@ async function boot(): Promise<void> {
       extraTopicPolicies: ownScreenExtraTopicPolicies,
       log: (message) => logger.info(message),
     });
+    companionController.start();
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
@@ -2694,6 +2702,28 @@ async function boot(): Promise<void> {
           companionController.setMainWindowVisible(visible);
           browserHost.places();
           if (visible) hiddenBrowserParkingHost.hide();
+        });
+        createdWindow.base.on("minimize", () => {
+          companionController.setMainWindowMinimized(true);
+        });
+        createdWindow.base.on("restore", () => {
+          companionController.setMainWindowMinimized(false);
+        });
+        createdWindow.base.on("show", () => {
+          companionController.setMainWindowMinimized(false);
+        });
+        createdWindow.base.on("enter-full-screen", () => {
+          companionController.notifyMainWindowFullScreenChanged();
+        });
+        createdWindow.base.on("leave-full-screen", () => {
+          companionController.notifyMainWindowFullScreenChanged();
+        });
+        createdWindow.base.on("focus", () => {
+          lastDarwinFrontmostPid = null;
+          cachedDarwinFrontmostPid = null;
+          cachedDarwinFrontmostAtMs = 0;
+          companionController.clearCapturedFrontmostApp();
+          companionController.notifyMainWindowFocused();
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
@@ -3019,15 +3049,7 @@ async function boot(): Promise<void> {
     }
     ownScreenDisposeHook = null;
   }, {
-    shouldKeepAliveOnWindowAllClosed: () => {
-      const state = companionControllerRef?.getState();
-      return state?.overlayVisible === true || state?.snoozed === true;
-    },
-    onMainWindowHiddenByClose: () => {
-      if (companionControllerRef?.isEnabled()) {
-        companionControllerRef.enter();
-      }
-    },
+    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isAlive() === true,
     onBeforeQuit: () => {
       quitting = true;
       consolePreparation.abort();
@@ -3091,31 +3113,10 @@ async function boot(): Promise<void> {
     getLocale: () => desktopState.locale.load() ?? entryLanguage,
     updates,
     companion: {
-      isEnabled: () => companionControllerRef?.isEnabled() ?? desktopState.companion.load().enabled,
-      isOverlayVisible: () => companionControllerRef?.getState().overlayVisible ?? false,
       isSnoozed: () => companionControllerRef?.getState().snoozed === true,
       getLocale: () => desktopState.locale.load() ?? entryLanguage,
-      toggleEnabled: () => {
-        if (companionControllerRef) {
-          companionControllerRef.toggleEnabled();
-        } else {
-          const prev = desktopState.companion.load();
-          desktopState.companion.save({ ...prev, enabled: !prev.enabled });
-        }
-        refreshNativeUpdateActions?.();
-      },
-      toggleSession: () => {
-        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
-        const state = companionControllerRef.getState();
-        if (state.overlayVisible || state.snoozed) {
-          void lifecycle.show();
-        } else {
-          companionControllerRef.enter();
-        }
-        refreshNativeUpdateActions?.();
-      },
       toggleSnoozed: () => {
-        if (!companionControllerRef || !companionControllerRef.isEnabled()) return;
+        if (!companionControllerRef) return;
         companionControllerRef.toggleSnoozed();
         refreshNativeUpdateActions?.();
       },

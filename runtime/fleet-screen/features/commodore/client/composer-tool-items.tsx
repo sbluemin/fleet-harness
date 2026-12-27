@@ -3,7 +3,7 @@ import { ComposerPluginIcon, ComposerRefIcon } from "../../execution/client/comp
 import type { composerT } from "../../execution/client/composer-primitives/messages.js";
 import type { ComposerInlineRef, ComposerRefIconKey } from "../../execution/client/composer-primitives/rich-editor-model.js";
 import type { UnifiedDeckItem, UnifiedDeckSection } from "../../execution/client/composer-primitives/unified-deck.js";
-import type { ComposerTools } from "./composer-tools.js";
+import type { ComposerBrowserTab, ComposerTools } from "./composer-tools.js";
 
 export function inlineToolRef(ref: ComposerToolReference, label: string): ComposerInlineRef & { readonly iconKey: ComposerRefIconKey } {
   const computer = ref.kind === "tool" && ref.id === "computer";
@@ -15,6 +15,12 @@ export function inlineToolRef(ref: ComposerToolReference, label: string): Compos
     tone: computer ? "violet" : "blue",
     iconKey: computer ? "desktop" : chrome ? "chrome" : "browser",
   };
+}
+
+export function tabLabels(tab: ComposerBrowserTab, t: ReturnType<typeof composerT>) {
+  const number = tab.disambiguator === undefined ? null : t("composer.deck.tabNumber", { n: String(tab.disambiguator) });
+  const label = tab.alias ? `${tab.alias} · ${tab.title}` : tab.title;
+  return { label, number, inline: number ? `${label} · ${number}` : label };
 }
 
 /** 파비콘은 목록에만 쓰고, 선택은 편집기의 토큰 삽입 경로만 거친다. */
@@ -35,6 +41,7 @@ export function composerToolItems(
       readonly favicon?: string;
       readonly value?: string;
       readonly inlineLabel?: string;
+      readonly draftDocumentId?: string;
       readonly extraSearch?: string;
     },
   ): UnifiedDeckItem => {
@@ -60,7 +67,7 @@ export function composerToolItems(
       icon: ref.kind === "tab" ? <ComposerPluginIcon iconUrl={options?.favicon} fallback="browser" /> : <ComposerRefIcon name={inline.iconKey} />,
       disabled: !!reason || full || checked,
       checked,
-      onSelect: () => pick(inline),
+      onSelect: () => pick(options?.draftDocumentId ? { ...inline, draftDocumentId: options.draftDocumentId } : inline),
     };
   };
   const plugins = [
@@ -71,24 +78,22 @@ export function composerToolItems(
     item({ kind: "tool", id: "computer" }, t("composer.deck.computer"), t("composer.deck.computerDesc"), tools.computer.disabledReason),
   ];
   const tabs = tools.tabs.map((tab) => {
-    const tabNumber = tab.disambiguator !== undefined
-      ? t("composer.deck.tabNumber", { n: String(tab.disambiguator) })
-      : null;
+    const { label, number: tabNumber, inline: inlineLabel } = tabLabels(tab, t);
     const currentTab = tab.active ? t("composer.deck.currentTab") : null;
-    const value = [currentTab, tabNumber].filter(Boolean).join(" · ") || undefined;
-    const label = tab.alias ? `${tab.alias} · ${tab.title}` : tab.title;
-    const inlineLabel = tabNumber ? `${label} · ${tabNumber}` : label;
+    const working = tab.actor ? t("composer.deck.tabWorking") : null;
+    const value = [currentTab, tabNumber, working, tab.actor].filter(Boolean).join(" · ") || undefined;
     const extraSearch = [
       tabNumber,
       tab.disambiguator !== undefined ? String(tab.disambiguator) : null,
       currentTab ? "current 현재" : null,
+      working, tab.actor,
     ].filter(Boolean).join(" ");
     return item(
       { kind: "tab", id: tab.id },
       label,
       tab.domain ? `${tab.domain} · ${browser}` : browser,
       tools.browser.disabledReason,
-      { favicon: tab.faviconUrl, value, inlineLabel, extraSearch },
+      { favicon: tab.faviconUrl, value, inlineLabel, draftDocumentId: tab.documentId, extraSearch },
     );
   });
   return { plugins, tabs: tabs.length ? [{ id: "tabs", title: t("composer.deck.section.tabs"), items: tabs }] : [] };

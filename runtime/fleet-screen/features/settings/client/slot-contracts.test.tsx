@@ -44,7 +44,6 @@ import {
   readNativeBrowserSettingsCapability,
   TypographyCard,
 } from "./sections.js";
-import { requestDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight } from "./taskforce-highlight.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -637,10 +636,7 @@ describe("settings slot contracts (B2)", () => {
     expect(serverB.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
   });
 
-  it("gates Desktop Companion feature card autoShow, link fallback, and highlights DesktopCompanionRow on request", async () => {
-    takeDesktopCompanionRowHighlight();
-    cleanups.push(() => { takeDesktopCompanionRowHighlight(); });
-
+  it("gates Desktop Companion feature card autoShow, web fallback, and keeps Desktop Companion out of Experiments", async () => {
     const companionCard = FEATURE_CARDS.find((card) => card.seenKey === DESKTOP_COMPANION_INTRO_SEEN_KEY);
     expect(companionCard).toBeDefined();
 
@@ -650,16 +646,17 @@ describe("settings slot contracts (B2)", () => {
     } as unknown as GlobalSettingsState;
     const makeCompanion = (enabledInitial: boolean): DesktopCompanionControls => ({
       enabled: createFakeSlotValue(enabledInitial),
+      alwaysOn: true,
       setEnabled: vi.fn(),
       enter: vi.fn(),
     });
 
-    // Only auto-shows on Fleet Desktop when companion is disabled.
+    // Always auto-shows once on Fleet Desktop (always-on companion), never on web.
     expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(false) })).toBe(true);
-    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(true) })).toBe(false);
+    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(true) })).toBe(true);
     expect(companionCard!.autoShow(baseSettings, { companion: null })).toBe(false);
 
-    // Web replay (no companion slot) renders safe desktop-only notice without requesting highlight.
+    // Web replay (no companion slot) renders safe desktop-only notice without a settings link.
     const webFake = createFakeScreenSlots();
     cleanups.push(bindScreenSlotsForTest(webFake.slots));
     container = document.createElement("div");
@@ -668,44 +665,21 @@ describe("settings slot contracts (B2)", () => {
     act(() => { root!.render(<DesktopCompanionIntroLink onLeave={vi.fn()} />); });
     expect(container.querySelector("button.tfi-link")).toBeNull();
     expect(container.querySelector(".dci-desktop-only-note")).not.toBeNull();
-    expect(takeDesktopCompanionRowHighlight()).toBe(0);
 
-    // Desktop link closes card and requests DesktopCompanionRow highlight; row flashes and scrolls into view.
-    const desktopCompanion = makeCompanion(false);
+    // Experiments no longer contains a Desktop Companion toggle row.
+    const desktopCompanion = makeCompanion(true);
     const desktopFake = createFakeScreenSlots();
     const desktopSlots = {
       ...desktopFake.slots,
       shell: { ...desktopFake.slots.shell, companion: desktopCompanion },
     };
     cleanups.push(bindScreenSlotsForTest(desktopSlots));
-    const scrollIntoView = vi.fn();
-    const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
-    HTMLElement.prototype.scrollIntoView = scrollIntoView;
-    cleanups.push(() => { HTMLElement.prototype.scrollIntoView = prevScrollIntoView; });
-
-    const rafCallbacks: FrameRequestCallback[] = [];
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafCallbacks.push(cb);
-      return rafCallbacks.length;
-    });
-    cleanups.push(() => rafSpy.mockRestore());
 
     act(() => {
       root!.render(<ExperimentsSection state={baseSettings} saving={false} />);
     });
-    const companionRow = container.querySelector<HTMLElement>("[data-companion-sub-row]");
-    expect(companionRow).not.toBeNull();
-    expect(companionRow!.classList.contains("is-experiment-target")).toBe(false);
-
-    act(() => {
-      requestDesktopCompanionRowHighlight();
-    });
-    act(() => {
-      while (rafCallbacks.length > 0) rafCallbacks.shift()?.(16);
-    });
-    expect(companionRow!.classList.contains("is-experiment-target")).toBe(true);
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(takeDesktopCompanionRowHighlight()).toBe(0);
+    expect(container.querySelector("[data-companion-sub-row]")).toBeNull();
+    expect(container.querySelector("[data-the-world-row]")).not.toBeNull();
   });
 
   it("syncs global settings language changes to device storage and slots.shell.setLocale even when a device locale was already persisted", async () => {

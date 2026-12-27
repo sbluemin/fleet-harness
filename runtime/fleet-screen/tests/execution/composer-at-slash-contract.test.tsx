@@ -13,6 +13,7 @@ import { createServerStore } from "../../core/client/src/runtime/server-store.js
 import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
 import { publishBrowserEngine, readBrowserEngineBody } from "../../features/browser/client/browser-engine.js";
 import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
+import { connectObjectiveRecordsSse } from "../../core/client/src/integration/objective-records-sse.js";
 import { bindViewModeLayoutPolicy } from "../../core/client/src/integration/view-mode-store.js";
 import { CommodoreComposer, readFlushedCommodoreComposerText } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
@@ -51,7 +52,7 @@ describe("unified @ and / composer contracts", () => {
     document.body.append(host);
     const root = createRoot(host);
     act(() => { root.render(node); });
-    cleanups.push(() => {
+    cleanups.unshift(() => {
       act(() => { root.unmount(); });
       host.remove();
     });
@@ -467,7 +468,7 @@ describe("unified @ and / composer contracts", () => {
       surfaceMode: "native",
       activeTabId: "tab-doc-5",
       tabs: [
-        { id: "tab-doc-2", spaceId, title: "Docs", url: "https://docs.example.com/a?token=secret-a", displayNumber: 2, favicon: null },
+        { id: "tab-doc-2", spaceId, title: "Docs", loading: false, documentId: "first", url: "https://docs.example.com/a?token=secret-a", displayNumber: 2, favicon: null },
         { id: "tab-doc-5", spaceId, title: "Docs", alias: "Seoul", url: "https://docs.example.com/b?token=secret-b", displayNumber: 5, favicon: null },
         { id: "tab-home", spaceId, title: "Home", url: "https://docs.example.com/home", displayNumber: 3, favicon: null },
         { id: "tab-url-7", spaceId, title: "https://docs.example.com/private/one?k=v1", url: "https://docs.example.com/private/one?k=v1", displayNumber: 7, favicon: null },
@@ -632,6 +633,31 @@ describe("unified @ and / composer contracts", () => {
     expect(groupSend).toHaveBeenCalledTimes(1);
     expect(groupSend.mock.calls[0]?.[1]).toBe("Fleet Browser");
     expect(groupSend.mock.calls[0]?.[4]).toEqual([{ kind: "tab", id: "tab-doc-2", label: "Fleet Browser" }]);
+
+    // A page at the same address must never silently become the recipient of the original reference.
+    openAt(commField);
+    await flush();
+    act(() => { commHost.querySelector<HTMLButtonElement>('[data-deck-item-id="tab:tab-doc-2"]')!.click(); });
+    const original = browserState.tabs[0]!;
+    act(() => { connectObjectiveRecordsSse({ snapshotsAlreadyRefreshed: true }); });
+    const publish = (state: object) => act(() => connection.emitEvent("browser:state", JSON.stringify({ ...browserState, ...state })));
+    publish({ tabs: [{ ...original, title: "Invoice", documentId: "second" }] });
+    expect(commField.textContent).toContain("Invoice");
+    publish({ available: false, tabs: [] });
+    expect(commField.querySelector("button")).toBeNull();
+    publish({ tabs: [{ ...original, id: "reopened" }, { ...original, id: "foreign", spaceId: "default" }] });
+    expect(commField.querySelector<HTMLElement>(".fc-inline-ref")?.dataset.refId).toBe(original.id);
+    expect(commField.textContent).toContain("Invoice");
+    act(() => { commField.querySelector("button")!.click(); });
+    const options = document.querySelectorAll<HTMLElement>('li[role="option"]');
+    expect(options).toHaveLength(1);
+    act(() => { options[0]!.click(); });
+    await act(async () => {
+      commField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(commSend).toHaveBeenLastCalledWith(expect.objectContaining({
+      references: [{ kind: "tab", id: "reopened" }],
+    }));
   });
 
   function mountCompositionEditor(initialText: string) {
