@@ -4,6 +4,8 @@ import { type Color, Group, type Object3D } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree, type InstancedBucketBuilder } from "../instanced-buckets.js";
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
+import { NAVAL_BASE_STRUCTURES } from "../regions/naval-base/structures.js";
 import { WORLD_MAIN_ROADS, WORLD_ROAD_LINKS } from "../world-layout.js";
 import type { NavRoad } from "../world-road-graph.js";
 import { WORLD_PLAY_RADIUS } from "../world-scale.js";
@@ -29,7 +31,7 @@ import { placeMeadowDressing } from "./scene-meadow-dressing.js";
 import type { PlacedField } from "./scene-placed-field.js";
 import { buildGrandGuildHall, buildPlazaCommons } from "./scene-plaza.js";
 import { placeHeroBoulders, placeInnerHayBales, placeOuterHayBales, placePergolas } from "./scene-props.js";
-import { addRegionStatics } from "./scene-regions.js";
+import { addRegionStatics, releaseNavalStructures } from "./scene-regions.js";
 import {
   buildRoadNetwork,
   dressRoadsides,
@@ -41,6 +43,8 @@ import {
 import { clearSightEntries, markSightDirty } from "./scene-sight-culling.js";
 import { disposeDynamicSignResources } from "./scene-signage.js";
 import {
+  addCameraOccluder,
+  addGrassClearBox,
   rebuildColliderSpatialIndex,
   rebuildGrassClearSpatialIndices,
   rebuildOccluderSpatialIndex,
@@ -48,7 +52,7 @@ import {
 import {
   getTerrainBaseHeight,
   isOnDeck,
-  isWaterBlocked,
+  isGroundBlocked,
   paintTerrain,
   syncTerrainTerraceCaches,
 } from "./scene-terrain.js";
@@ -111,6 +115,7 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
       disposeObjectTree(child);
     }
   }
+  if (NAVAL_BASE_ENABLED) releaseNavalStructures(ctx);
   // 리빌드마다 새 에포크 컨테이너를 부여해 이전 티어/스냅샷의 비동기 GLB(예: village-gate-wood)가 겹쳐 마운트되지 않게 차단
   const worldEpochGroup = (pass.worldEpochGroup = new Group());
   worldEpochGroup.name = "meadow-world-epoch";
@@ -167,6 +172,22 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
   resetInstanceRanges(ctx);
 }
 
+function buildNavalStructures(ctx: SceneContext, buckets: InstancedBucketBuilder, parent: Group): void {
+  for (const structure of NAVAL_BASE_STRUCTURES) {
+    for (const box of structure.footprints ?? []) {
+      (ctx.regions.navalFootprints ??= []).push(box);
+      const { x0, x1, z0, z1 } = box;
+      addGrassClearBox(ctx, (x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2);
+    }
+    for (const collider of structure.colliders ?? []) ctx.spatial.colliders.push(collider);
+    for (const o of structure.occluders ?? []) {
+      addCameraOccluder(ctx, o.x, o.z, o.radius, o.height, o.minY, o.kind);
+    }
+    const release = structure.build(ctx, buckets, parent);
+    if (release) (ctx.regions.navalReleases ??= []).push(release);
+  }
+}
+
 /** 광장·랜드마크·다리·마을·구역 구조물을 배칭 빌더에 쌓는다. */
 function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { villages, worldEpochGroup, zones } = pass;
@@ -176,6 +197,7 @@ function buildWorldStructures(ctx: SceneContext, pass: WorldRebuildPass): void {
 
   buildGrandGuildHall(ctx, bucketBuilder, worldEpochGroup);
   buildPlazaCommons(ctx, bucketBuilder, worldEpochGroup);
+  if (NAVAL_BASE_ENABLED) buildNavalStructures(ctx, bucketBuilder, worldEpochGroup);
   buildOuterHilltopLandmarks(ctx, bucketBuilder, worldEpochGroup);
   buildFishingSpotMarkers(ctx, bucketBuilder, worldEpochGroup);
   buildBrookBridgesAndFlora(ctx, bucketBuilder);
@@ -323,7 +345,7 @@ export function syncZones(ctx: SceneContext, zones: readonly WorldZoneSpec[], vi
 
     ctx.core.currentSignature = sig;
     rebuilt = rebuildWorld(ctx, staticZones, villages);
-    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isWaterBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS, navRoads(ctx));
+    navGrid.bake(ctx.spatial.staticColliders, (x, z) => isGroundBlocked(ctx, x, z), (x, z) => isOnDeck(ctx, x, z), WORLD_PLAY_RADIUS, navRoads(ctx));
 
     for (let ci = 0; ci < celebrationTargets.length; ci += 1) {
       const ct = celebrationTargets[ci]!;

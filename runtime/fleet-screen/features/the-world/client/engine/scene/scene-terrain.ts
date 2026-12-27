@@ -4,6 +4,7 @@ import { Color, MeshStandardMaterial } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { BROOK_REACH_MAX_Z, BROOK_REACH_MIN_Z, BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL } from "../meadow-shaders.js";
 import {
   WORLD_PLAY_RADIUS,
@@ -356,11 +357,23 @@ export function isWaterBlocked(ctx: SceneContext, x: number, z: number): boolean
   return getTerrainBaseHeight(ctx, x, z) < -0.02;
 }
 
+/** 길찾기·직접 조작·미끄러짐이 같은 건물 외곽을 사용한다. */
+export function isGroundBlocked(ctx: SceneContext, x: number, z: number, radius = 0.45): boolean {
+  if (NAVAL_BASE_ENABLED && ctx.regions.navalFootprints) {
+    for (const box of ctx.regions.navalFootprints) {
+      const dx = Math.max(box.x0 - x, 0, x - box.x1);
+      const dz = Math.max(box.z0 - z, 0, z - box.z1);
+      if (dx * dx + dz * dz <= radius * radius) return true;
+    }
+  }
+  return isWaterBlocked(ctx, x, z);
+}
+
 export function isWalkable(ctx: SceneContext, x: number, z: number, actorRadius = 0.46): boolean {
   const { colliderGrid, gridQueryScratch } = ctx.spatial;
   const lim = WORLD_PLAY_RADIUS - 0.5;
   if (x * x + z * z > lim * lim) return false;
-  if (isWaterBlocked(ctx, x, z)) return false;
+  if (isGroundBlocked(ctx, x, z, actorRadius)) return false;
   const queryPad = actorRadius + ctx.spatial.maxColliderRadius;
   const hitCount = colliderGrid.queryBox(
     x - queryPad,
@@ -425,7 +438,7 @@ export function resolveMovement(ctx: SceneContext, curX: number, curZ: number, n
   }
 
   // 3. 시냇물 침수 방지 (양쪽 목교 난간 슬라이딩 + 강변 슬라이딩)
-  if (isWaterBlocked(ctx, rx, rz)) {
+  if (isGroundBlocked(ctx, rx, rz, actorRadius)) {
     let resolvedOnBridge = false;
     for (let bi = 0; bi < BRIDGE_CACHE.length; bi += 1) {
       const bc = BRIDGE_CACHE[bi]!;
@@ -443,7 +456,7 @@ export function resolveMovement(ctx: SceneContext, curX: number, curZ: number, n
         const clampedLocalZ = Math.max(-bridge.halfSpan, Math.min(bridge.halfSpan, nextLocalZ));
         const slidX = bridge.x + clampedLocalX * bc.cosYaw + clampedLocalZ * bc.sinYaw;
         const slidZ = bridge.z - clampedLocalX * bc.sinYaw + clampedLocalZ * bc.cosYaw;
-        if (!isWaterBlocked(ctx, slidX, slidZ)) {
+        if (!isGroundBlocked(ctx, slidX, slidZ, actorRadius)) {
           rx = slidX;
           rz = slidZ;
           resolvedOnBridge = true;
@@ -452,9 +465,9 @@ export function resolveMovement(ctx: SceneContext, curX: number, curZ: number, n
       }
     }
     if (!resolvedOnBridge) {
-      if (!isWaterBlocked(ctx, rx, curZ)) {
+      if (!isGroundBlocked(ctx, rx, curZ, actorRadius)) {
         rz = curZ;
-      } else if (!isWaterBlocked(ctx, curX, rz)) {
+      } else if (!isGroundBlocked(ctx, curX, rz, actorRadius)) {
         rx = curX;
       } else {
         rx = curX;
