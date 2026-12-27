@@ -9,10 +9,10 @@ import { CANYON_ECHO_SPOTS } from "../activities/canyon-echo/data.js";
 import { SEASONAL_SKIES } from "../activities/constellation/constellation-data.js";
 import { SOUND_BOTTLES } from "../activities/sound-bottles/catalog.js";
 import { STELE_CHAPTERS } from "../activities/stele-story/data.js";
-import { WORLD_REGION_SITES } from "../engine/world-layout.js";
 import { resolveRoastIngredient } from "../activities/shell-snack-share/catalog.js";
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import { playDistrictHover } from "../engine/world-audio.js";
+import { WORLD_REGION_SITES } from "../engine/world-layout.js";
 import { getWorldT } from "../i18n/index.js";
 import { destinations } from "../props/collection-destinations.js";
 import type { PropRecord, WorldProp, WorldCollection as CollectionState } from "../props/contract.js";
@@ -20,9 +20,9 @@ import {
   getPropRecordProgress, getWorldCollectionCost, getWorldPropLevel, getWorldPropStatus,
   getWorldSetProgress, getWorldWorkshopRank, WORLD_PROPS, WORLD_PROP_SETS, WORLD_WORKSHOP,
 } from "../props/index.js";
+import { craftWorldBlueprint, craftWorldPropResult, useWorldStore } from "../world-store.js";
 import { WorldCollectionClue } from "./world-collection-clue.js";
 import { WorldMaterialBag, materialName } from "./world-material-bag.js";
-import { craftWorldBlueprint, craftWorldPropResult, useWorldStore } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldPropGrowth } from "./world-prop-growth.js";
 import { PropArt } from "./world-prop-art.js";
@@ -140,7 +140,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
   const dust = en ? "Stardust" : "별가루";
   const fragmentLabel = en ? "Blueprint pieces" : "설계도 조각";
   const name = pickActivityText(prop.name, locale);
-  const places = destinations(prop);
+  const places = !collected && (!workshop || !cost) ? destinations(prop) : [];
   const guide = conditions.some(rule => rule.source === "fish") ? "fish"
     : conditions.some(rule => rule.source === "stamp") ? "stamps" : null;
   const choose = (item: WorldProp) => {
@@ -156,12 +156,17 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
     changePage("workshop");
   }
 
+  function costLabel(need: number, have: number) {
+    if (!workshop) return `${have} / ${need}`;
+    return en ? `Need ${need} · Have ${have}` : `필요 ${need} · 보유 ${have}`;
+  }
+
   function ingredient({ id, count }: { id: string; count: number }) {
     const have = state.activityItems[id] ?? 0;
     const covered = seasonal && cost.available;
     return <div key={id} data-met={have >= count || covered}>
       <button type="button" disabled={pending} onClick={() => openBag(id)}>{materialName(id, locale)}</button>
-      <b>{have} / {count}</b>
+      <b>{costLabel(count, have)}</b>
     </div>;
   }
 
@@ -170,8 +175,9 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
     setPending(true);
     setError(undefined);
     select(prop.id);
-    const result = await (method === "ordinary" ? craftWorldPropResult(prop.id)
-      : craftWorldBlueprint(prop.id).then(r => r.applied ? "crafted" : r.reason)).catch(() => "request_failed");
+    const result = method === "ordinary"
+      ? await craftWorldPropResult(prop.id).catch(() => "request_failed")
+      : await craftWorldBlueprint(prop.id).then(r => r.applied ? "crafted" : r.reason, () => "request_failed");
     setPending(false);
     if (result !== "crafted") {
       setError(t(result === "insufficient_items" ? "theWorld.collection.need"
@@ -265,7 +271,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
         </div>}
         {!collected && ordinary && (
           <div className="the-world-recipe">
-            <strong>{t("theWorld.collection.recipe")}</strong>
+            <strong>{workshop ? (en ? "Materials" : "재료로 만들기") : t("theWorld.collection.recipe")}</strong>
             {unlock.costs.map(ingredient)}
             {workshop && <button type="button" className="the-world-prop-primary" disabled={pending || !craftable}
               onClick={() => craft("ordinary")}>
@@ -275,13 +281,13 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
         )}
         {workshop && cost && collection && (
           <div className="the-world-recipe">
-            <strong>{seasonal ? t("theWorld.collection.recipe") : en ? "Craft from blueprint" : "설계도로 만들기"}</strong>
+            <strong>{seasonal ? (en ? "Seasonal materials" : "계절 재료") : en ? "Craft from blueprint" : "설계도로 만들기"}</strong>
             {cost.items.map(ingredient)}
             {!seasonal && <div>
-              <span>{fragmentLabel}</span><b>{fragments} / {cost.fragments}</b>
+              <span>{fragmentLabel}</span><b>{costLabel(cost.fragments, fragments)}</b>
             </div>}
             {cost.dust > 0 && <>
-              <div data-met={collection.dust >= cost.dust}><span>{dust}</span><b>{collection.dust} / {cost.dust}</b></div>
+              <div data-met={collection.dust >= cost.dust}><span>{dust}</span><b>{costLabel(cost.dust, collection.dust)}</b></div>
               <p>{seasonal
                 ? (en ? "Stardust covers missing seasonal materials." : "모자란 계절 재료는 별가루로 채워요.")
                 : (en ? "Stardust covers missing pieces." : "모자란 조각은 별가루로 채워요.")}</p>
@@ -300,7 +306,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
             {t(guide === "fish" ? "theWorld.collection.toFish" : "theWorld.collection.toStamps")}
           </button>
         )}
-        {!collected && (!workshop || !cost) && places.map(place => (
+        {places.map(place => (
           <button type="button" className="the-world-prop-link" key={place} onClick={() => onVisit(place)}>
             <WorldIcon name="pin" size={14} />
             {t("theWorld.collection.visit", { place: t(place === "plaza" ? "theWorld.projection.plazaLabel" : `theWorld.region.${place}`) })}

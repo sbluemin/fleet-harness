@@ -117,14 +117,14 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
   const recipes = WORLD_PROPS.flatMap(prop => {
     const owned = state.wardrobe.owned.includes(prop.id);
     const cost = costs.get(prop.id);
-    const original = prop.unlock.kind === "craft" && prop.unlock.costs.find(c => c.id === item.id);
+    const original = prop.unlock.kind === "craft" ? prop.unlock.costs.find(c => c.id === item.id) : undefined;
     const current = cost?.items.find(c => c.id === item.id);
-    const ingredient = current ?? original;
-    if (!ingredient) return [];
-    const upgrade = owned && !!current;
-    const available = current ? !!cost?.available : !owned && prop.unlock.kind === "craft"
+    const originalReady = original && !owned && prop.unlock.kind === "craft"
       && prop.unlock.costs.every(c => (state.activityItems[c.id] ?? 0) >= c.count);
-    const level = upgrade ? getWorldPropLevel(prop.id, state.collection) + 1 : null;
+    const ingredient = originalReady ? original : current ?? original;
+    if (!ingredient) return [];
+    const available = !!originalReady || !!(current && cost?.available);
+    const level = owned && current ? getWorldPropLevel(prop.id, state.collection) + 1 : null;
     return [{ prop, count: ingredient.count, level, available, owned }];
   }).sort((a, b) => Number(b.available) - Number(a.available) || Number(a.owned) - Number(b.owned));
 
