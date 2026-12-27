@@ -265,6 +265,17 @@
   inset: 0 var(--conversation-rail-bleed, 0px) 0 0;
   z-index: 1;
 }
+
+/* 시작 전 지휘관도 본문을 입력창 뒤까지 흘린다. 맨 아래에서는 마지막 줄이 입력창 위에 남는다.
+   임무 그래프가 따로 놓인 분할 화면은 그래프와 손잡이 자리를 지킨다. */
+.companion-commander-layer .objectives-fresh-start:has(+ .group-standin-dock) {
+  margin-bottom: calc(-1 * var(--conversation-dock-height, 0px));
+  padding-bottom: calc(24px + var(--conversation-dock-height, 0px));
+  scroll-padding-bottom: var(--conversation-dock-height, 0px);
+}
+.companion-commander-layer .objectives-fresh-start + .group-standin-dock { pointer-events: none; }
+.companion-commander-layer .objectives-fresh-start + .group-standin-dock .group-composer-wrap > * { pointer-events: auto; }
+
 .conversation-body[data-behind-commander] { visibility: hidden; }
 .companion-side-panel { display: contents; }
 .companion-side-panel[data-behind-commander] { display: none; }

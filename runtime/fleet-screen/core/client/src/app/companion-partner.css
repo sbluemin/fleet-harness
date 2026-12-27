@@ -13,13 +13,6 @@
 
 .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 108px; }
 
-/* 아바타 뒤로 지나가는 글은 거의 지워 겹쳐 읽히지 않게 한다. 띠로 보이지 않도록 아래로 갈수록 풀린다. */
-.companion-admiral.conversation-column.has-partner::before {
-  right: 80px;
-  height: 108px;
-  background: linear-gradient(to bottom, var(--conversation-surface, var(--canvas-abyss)), color-mix(in oklch, var(--conversation-surface, var(--canvas-abyss)) 82%, transparent) 50%, transparent);
-}
-
 .companion-partner { flex: none; }
 
 .companion-partner-host .companion-partner > button { pointer-events: auto; }
@@ -283,10 +276,6 @@
 /* ── 낮은 창 ── 이름표가 아바타 옆에 서고, 기다리는 사령관은 그 아래로 내려온다. 오른쪽 80px은 레일의 몫이다. */
 @container companion-chat (max-height: 560px) {
   .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 84px; }
-  .companion-admiral.conversation-column.has-partner::before {
-    height: 84px;
-    background: linear-gradient(to bottom, var(--conversation-surface, var(--canvas-abyss)) 40%, color-mix(in oklch, var(--conversation-surface, var(--canvas-abyss)) 88%, transparent) 78%, transparent);
-  }
   .companion-partner-host { padding: 0 78px 0 40px; }
   .companion-partner.conversation-avatar-header { flex: 0 1 auto; flex-direction: row; align-items: flex-start; }
   .companion-partner > .conversation-pill.avatar-context-trigger { --context-pill-cap: 180px; flex: 0 1 auto; margin: 9px 0 0 -6px; padding-left: 11px; }

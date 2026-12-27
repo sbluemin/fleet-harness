@@ -663,7 +663,7 @@ function CompanionAdmiralStageContent({
     <AdmiralNavigationContext.Provider value={planNavigation}>
       <CommodorePanelHostContext.Provider value={panelHost}>
         <div
-          className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
+          className={`companion-chat-body conversation-column companion-admiral${headed ? " has-partner has-avatar-header" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
           onKeyDownCapture={holdEnter}
         >
           <div
