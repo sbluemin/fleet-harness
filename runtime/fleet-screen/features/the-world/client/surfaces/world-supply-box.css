@@ -82,6 +82,13 @@
   padding: 9px 0;
 }
 .the-world-supply li { min-height: 28px; font-size: var(--t-sm); }
+.the-world-supply li .the-world-supply-craft {
+  padding: 4px;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--world-ink-teal);
+}
 .the-world-supply li b { white-space: nowrap; margin-left: auto; color: var(--world-ink-teal); }
 .the-world-supply li .the-world-prop-art { width: 34px; flex-shrink: 0; }
 .the-world-supply ul + :is(h3, p) {

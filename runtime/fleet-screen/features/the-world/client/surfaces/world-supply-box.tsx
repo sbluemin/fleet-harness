@@ -18,7 +18,7 @@ import "./world-supply-box.css";
 interface Props {
   locale: ConsoleLocale | undefined;
   collection: WorldCollection;
-  onWorkshop: () => void;
+  onWorkshop: (propId: string) => void;
   owned: readonly string[];
   reducedMotion: boolean;
   onClose: () => void;
@@ -97,7 +97,11 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
           return (
             <li key={id}>
               {prop ? <PropArt prop={prop} /> : <WorldMaterialArt id={id} size={32} />}
-              <span>{name(id)}</span>
+              {prop && quantity > 0 && (fragments[id] ?? 0) >= WORLD_WORKSHOP.fragments ? (
+                <button type="button" className="the-world-supply-craft" onClick={() => onWorkshop(id)}>
+                  {name(id)} · {t("theWorld.collection.workshop")}
+                </button>
+              ) : <span>{name(id)}</span>}
               {quantity > 0 && <b>×{quantity}{prop && ` · ${fragments[id] ?? 0}/${WORLD_WORKSHOP.fragments}`}</b>}
             </li>
           );
@@ -107,7 +111,6 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   }
 
   const result = summarize(drops);
-  const ready = Array.from(result.fragments.keys()).some(id => (fragments[id] ?? 0) >= WORLD_WORKSHOP.fragments);
   const dustLine = (entries: ReadonlyMap<string, number>) =>
     Array.from(entries, ([id, quantity]) => `${name(id)} ×${quantity}`).join(" · ");
 
@@ -162,9 +165,6 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
         </div>
         {error && <p role="alert">{error}</p>}
         <footer>
-          {ready && <button type="button" onClick={onWorkshop}>
-            <WorldIcon name="tool" tone="teal" size={16} />{t("theWorld.collection.workshop")}
-          </button>}
           {received && count > 0 && <button type="button" disabled={pending} onClick={() => setDrops([])}>{t("theWorld.supply.odds")}</button>}
           {count > 0 && !received && !pending && <>
             {batch > 1 && <button type="button" onClick={() => void open(1)}>{t("theWorld.supply.open", { count: 1 })}</button>}

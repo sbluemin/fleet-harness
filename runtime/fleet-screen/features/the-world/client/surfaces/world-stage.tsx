@@ -853,6 +853,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const prevFloatingApprovalItemsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const [outfitTarget, setOutfitTarget] = useState<PropTarget>("admiral");
+  const [initialPropId, setInitialPropId] = useState<string>();
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -1435,6 +1436,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeSkyQuickMenu();
     closeQuestBoard();
     closeWarRoom();
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     closeMailbox();
     closeGazette();
@@ -4293,6 +4295,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeSkyQuickMenu();
     closeQuestBoard();
     closeWarRoom();
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     closeMailbox();
     closeGazette();
@@ -5318,8 +5321,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [triggerStamp]);
 
   const handleCloseStampBook = useCallback(() => {
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     setStampBookInitialTab("stamps");
+  }, []);
+
+  const openWorkshop = useCallback((propId: string) => {
+    setSupplyOpen(false);
+    setInitialPropId(propId);
+    setStampBookInitialTab("workshop");
+    setStampBookOpen(true);
   }, []);
 
   const handleOpenFishBook = useCallback(() => {
@@ -6661,6 +6672,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !store.standupOpen
     && !pondViewOpen;
 
+  const collectionActions = {
+    villages: snapshot.villages,
+    initialPropId,
+    onWear: wearNewProp,
+    onVisit: (id: WorldRegionSite["id"] | "plaza") => {
+      const region = WORLD_REGION_SITES.find(site => site.id === id);
+      handleCloseStampBook();
+      if (region) handleWarpToRegion(region);
+      else handleWarpToPlaza();
+    },
+  };
+
   const entryLoadingHidden =
     store.lifecycle === "diving"
     && (store.entryCanceling || (!store.resumeDive && store.entryStage !== "revealing" && store.entryStage !== "ready"));
@@ -7927,26 +7950,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               owned={store.wardrobe.owned}
               reducedMotion={reducedMotion}
               onClose={() => setSupplyOpen(false)}
-              onWorkshop={() => {
-                setSupplyOpen(false);
-                setStampBookInitialTab("workshop");
-                setStampBookOpen(true);
-              }}
+              onWorkshop={openWorkshop}
             />
           ) : null}
           <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
             <WorldStampBook
-              collection={{
-                villages: snapshot.villages,
-                onWear: wearNewProp,
-                onVisit: id => {
-                  const region = WORLD_REGION_SITES.find(site => site.id === id);
-                  handleCloseStampBook();
-                  if (region) handleWarpToRegion(region);
-                  else handleWarpToPlaza();
-                },
-              }}
+              collection={collectionActions}
               open
               unlockedStamps={store.unlockedStamps}
               caughtFishCounts={store.caughtFishCounts}
