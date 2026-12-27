@@ -470,10 +470,15 @@ function serializeSnapshot(snapshot: unknown): string {
 export async function waitForEntryClose(contents: WebContents, lang: string): Promise<boolean> {
   try {
     return await contents.executeJavaScript(`new Promise(resolve => {
-      const close = document.getElementById("entry-close");
-      if (!close) return resolve(false);
+      let close = document.getElementById("entry-close");
+      if (!close) {
+        close = document.createElement("button");
+        close.id = "entry-close";
+        close.type = "button";
+        close.append(document.getElementById("entry-close-icon").content.cloneNode(true));
+        document.body.prepend(close);
+      }
       close.setAttribute("aria-label", ${lang === "ko" ? '"닫기"' : '"Close"'});
-      close.hidden = false;
       close.addEventListener("click", () => resolve(true), { once: true });
     })`) === true;
   } catch {
