@@ -8,6 +8,13 @@ const urls = import.meta.glob<string>("../../assets/models/landmarks/*.glb", {
 const loader = new GLTFLoader();
 const models = new WeakMap<RegionStageContext, Group | Promise<Group>>();
 
+// Near-stage compilation must include the instanced and illuminated variants.
+const mounts = new WeakMap<RegionStageContext, Promise<void>[]>();
+
+export function pendingLandmarkMounts(ctx: RegionStageContext): Promise<void>[] {
+  return mounts.get(ctx) ?? [];
+}
+
 // One file per region. The far stage also warms up its matching close views.
 function load(ctx: RegionStageContext): Group | Promise<Group> {
   const cached = models.get(ctx);
@@ -70,11 +77,16 @@ export function landmark(
   if (model instanceof Group) {
     mount(model);
   } else {
-    void model.then((loaded) => {
+    const task = model.then((loaded) => {
       let parent: Object3D | null = root;
       while (parent && !(parent instanceof Scene)) parent = parent.parent;
       if (parent) mount(loaded);
     }).catch((error: unknown) => console.warn(`[the-world] Failed to load ${name}`, error));
+    if (!far) {
+      const pending = pendingLandmarkMounts(ctx);
+      pending.push(task);
+      mounts.set(ctx, pending);
+    }
   }
   return root;
 }
