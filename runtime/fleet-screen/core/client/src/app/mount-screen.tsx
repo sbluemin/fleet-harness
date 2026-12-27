@@ -540,14 +540,17 @@ function ActiveServerAppHost({
 
   useEffect(() => {
     if (!isServerBootAuthorized(store)) return undefined;
-    let cancelled = false;
-    const controller = new AbortController();
-
     startBootSnapshots(store);
     ensureServerObjectiveArchiveInstalled(store);
     ensureServerSseConnected(store);
     runServerBootHooks(store);
+  }, [store, activeOnline]);
 
+  useEffect(() => {
+    // 재연결 중에도 화면은 띄우되, 첫 설정은 서버가 열린 뒤에 읽는다.
+    if (status !== "open") return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
     const needsSettingsFetch = !bootState.settingsBooted || lastHydratedSettingsServerIdRef.current !== store.id;
     if (needsSettingsFetch) {
       void fetchGlobalSettingsState(controller.signal, store)
@@ -573,7 +576,7 @@ function ActiveServerAppHost({
       cancelled = true;
       controller.abort();
     };
-  }, [store, activeOnline, bootState.settingsBooted, homeStore, lastHydratedSettingsServerIdRef, serverRegistry]);
+  }, [store, status, bootState.settingsBooted, homeStore, lastHydratedSettingsServerIdRef, serverRegistry]);
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {

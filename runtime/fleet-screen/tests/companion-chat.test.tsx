@@ -126,6 +126,7 @@ function createCompanionFixture({ admiral = false }: { readonly admiral?: boolea
       requestedPaths.push({ method: (init?.method ?? "GET").toUpperCase(), path });
       if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
       if (admiral && path === "/api/v1/settings/global") {
+        if (connection.status.get() === "reconnecting") throw new Error("desktop_transport_unreachable:unreachable");
         return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
       }
       if (admiral && path === "/api/v1/admiral/state") {
@@ -241,6 +242,28 @@ describe("mountScreen in a floating window", () => {
     document.documentElement.removeAttribute("data-theme");
     document.documentElement.removeAttribute("data-view-mode");
     document.documentElement.removeAttribute("lang");
+  });
+
+  it("shows quick input before the first connection and restores the composer when the server opens", async () => {
+    const { connection: home } = createCompanionFixture({ admiral: true });
+    home.status.set("reconnecting");
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const onReady = vi.fn();
+    act(() => {
+      target = { ...openTarget("home", { type: "press" }), measured: true };
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell, onReady });
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-companion-admiral-state="reconnecting"]')).toBeTruthy();
+      expect(onReady).toHaveBeenCalled();
+    });
+    act(() => home.status.set("open"));
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+      expect(root.querySelector("[data-companion-admiral-state]")).toBeNull();
+    }, { timeout: 5000 });
   });
 
   it("answers a remote Admiral question and opens its commodore in the same window", async () => {
