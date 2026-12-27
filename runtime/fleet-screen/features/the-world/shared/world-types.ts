@@ -713,6 +713,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;
+  /** 시작 전·완료를 제외한 목표가 하나라도 있으면 해군기지에서 근무한다. */
+  readonly onDuty?: boolean;
   /** 사령관 본인이 재시도 대기(`run.phase === "retrying"`) 중인지 여부. */
   readonly isRetrying?: boolean | undefined;
   /** 작업 중(`running`)일 때만 채워지는 1줄 현장 작업 티커 메타. */

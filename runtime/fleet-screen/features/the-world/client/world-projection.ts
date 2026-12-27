@@ -856,6 +856,8 @@ export function buildWorldSnapshot(
 
     actors.push({
       ...sharedCommodore,
+      // 세션이 잠시 쉬거나 검토를 기다리는 동안에도 기지 근무는 이어진다.
+      onDuty: commodoreClusters.some(c => !!c.row && c.row.glyph !== "fresh"),
       isRetrying,
       workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
