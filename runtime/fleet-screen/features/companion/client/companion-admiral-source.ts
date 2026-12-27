@@ -1,5 +1,6 @@
+import { renderOutfit } from "../../the-world/shared/prop-outfit.js";
 import {
-  THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type WorldOutfit,
+  THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   ADMIRAL_API_PATHS,
@@ -275,7 +276,8 @@ export function createCompanionAdmiralSource(
     if (!data || typeof data !== "object" || !("state" in data)) return;
     const state = data.state;
     if (!state || typeof state !== "object" || !("wardrobe" in state)) return;
-    const outfit = sanitizeWorldWardrobe(state.wardrobe).outfits.admiral;
+    const outfit = renderOutfit(sanitizeWorldWardrobe(state.wardrobe).outfits.admiral,
+      (state as Partial<TheWorldPersistedState>).collection);
     if (JSON.stringify(bucket.outfit) === JSON.stringify(outfit)) return;
     bucket.outfit = outfit;
     if (bucket === mainBucket()) emitAdmiral();

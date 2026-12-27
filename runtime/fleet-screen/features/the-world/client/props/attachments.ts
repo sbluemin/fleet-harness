@@ -1,7 +1,9 @@
 import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { PropFinish, RenderOutfit } from "../../shared/prop-outfit.js";
+import { applyPropFinish, propPhase } from "./prop-finish.js";
 import type { PropSlot } from "./contract.js";
 import { getWorldProp, getWorldPropModelUrl } from "./index.js";
 
@@ -36,7 +38,7 @@ const loader = new GLTFLoader();
 const models = new Map<string, { users: number; expiry?: ReturnType<typeof setTimeout>; scene: Promise<Group> }>();
 
 // Instances share geometry and materials until the last wearer leaves, even across async loads.
-function retainModel(url: string) {
+export function retainModel(url: string) {
   let entry = models.get(url);
   if (!entry) {
     entry = { users: 0, scene: loader.loadAsync(url).then(gltf => gltf.scene) };
@@ -47,7 +49,7 @@ function retainModel(url: string) {
   return entry.scene;
 }
 
-function releaseModel(url: string) {
+export function releaseModel(url: string) {
   const entry = models.get(url);
   if (!entry || --entry.users > 0) return;
   // A window handoff or a rig resize may remount the same model on the next frame.
@@ -69,6 +71,8 @@ interface Attachment {
   top: number;
   bottom: number;
   width: number;
+  style: PropFinish | undefined;
+  finish?: ReturnType<typeof applyPropFinish>;
   ready: boolean;
   bounds: Box3;
 }
@@ -98,10 +102,13 @@ export class PropAttachments {
     return halo ? halo.top + halo.node.position.y - halo.y : 0;
   }
 
-  set(outfit: WorldOutfit) {
+  set(outfit: RenderOutfit) {
+    const styles = outfit.finishes ?? {};
     const pending: Promise<void>[] = [];
     for (const [slot, prev] of this.slots) {
-      if (prev.id === outfit[slot]) continue;
+      const style = styles[prev.id];
+      if (prev.id === outfit[slot] && prev.style?.level === style?.level && prev.style?.color === style?.color) continue;
+      prev.finish?.dispose();
       this.slots.delete(slot);
       if (slot === "trail") {
         for (const step of this.steps) step.node.removeFromParent();
@@ -112,7 +119,7 @@ export class PropAttachments {
       prev.node.removeFromParent();
       releaseModel(prev.url);
     }
-    for (const slot of Object.keys(outfit) as PropSlot[]) {
+    for (const slot of WORLD_PROP_SLOTS) {
       const id = outfit[slot];
       if (!id || this.slots.has(slot)) continue;
       const prop = getWorldProp(id);
@@ -127,13 +134,16 @@ export class PropAttachments {
       if (slot === "back") node.position.z = back - .018;
       if (slot === "hand") node.position.set(hx, hy, hz);
       if (slot === "buddy") node.position.x = bx;
-      const item = { id, url, node, bounds: new Box3(), y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
+      const item: Attachment = { id, url, node, style: styles[id], bounds: new Box3(), y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
       this.slots.set(slot, item);
       pending.push(retainModel(url).then(template => {
         if (this.slots.get(slot) !== item) return;
         const model = template.clone();
         model.scale.multiplyScalar(prop.scale ?? 1);
         if (prop.offset) model.position.fromArray(prop.offset);
+        if (item.style && item.style.level > 1) {
+          item.finish = applyPropFinish(model, id, item.style.level, item.style.color);
+        }
         node.add(model);
         const bounds = item.bounds.setFromObject(model);
         if (slot === "head" || slot === "halo") {
@@ -141,6 +151,7 @@ export class PropAttachments {
           item.bottom = node.position.y + bounds.min.y;
           item.width = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
         }
+        if (item.style?.level === 3) bounds.expandByScalar(slot === "buddy" ? .14 : .09);
         if (slot === "trail") {
           for (let i = 0; i < this.stepCount; i++) {
             const stamp = node.clone();
@@ -158,7 +169,7 @@ export class PropAttachments {
   }
 
   update(center: Vector3, yaw: number, offset: Vector4, stretch: Vector4, pitch: number, bounce: number,
-    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number) {
+    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number, loop = 0, reduced = false) {
     this.root.position.copy(center);
     this.root.rotation.y = yaw;
     // Invert the shader's toLocal transform (yaw, roll, pitch, then stretch).
@@ -173,7 +184,8 @@ export class PropAttachments {
       halo.node.position.y = halo.y + Math.max(0, this.headTop + bounce + .07 - halo.bottom);
     }
     const buddy = this.slots.get("buddy");
-    if (buddy) buddy.node.position.y = buddy.y + .06 * Math.sin(time * 3);
+    if (buddy) buddy.node.position.y = buddy.y + (reduced ? 0 : .06 * Math.sin(propPhase(time, loop, 2 * Math.PI / 3)));
+    for (const item of this.slots.values()) item.finish?.update(time, reduced, loop);
     if (!this.steps.length) return;
     const size = this.root.scale.x;
     // In the overlay the canvas follows the feet. Keep old steps fixed on the desktop.
@@ -197,9 +209,11 @@ export class PropAttachments {
       step.node.position.set(center.x, ground + .025 * size, center.z);
       step.node.rotation.y = yaw;
     }
+    const stampScale = this.slots.get("trail")?.node.children[0]?.scale;
     for (const { node, time: start } of this.steps) {
       const age = time - start;
       node.visible = age >= 0 && age < 1.25;
+      if (stampScale) node.children[0]?.scale.copy(stampScale);
       if (node.visible) node.scale.setScalar(size * Math.min(1, (1.25 - age) * 2));
     }
   }

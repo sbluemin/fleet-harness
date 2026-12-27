@@ -276,6 +276,7 @@ import {
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
+import { renderOutfits } from "../../shared/prop-outfit.js";
 import type { PropTarget, WorldProp } from "../props/contract.js";
 import { WorldPropUnlock } from "./world-outfit.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
@@ -2253,7 +2254,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     const initial = getWorldStoreSnapshot();
     runtime.setWeather(initial.weatherMode);
-    runtime.setOutfits(initial.wardrobe.outfits);
+    runtime.setOutfits(renderOutfits(initial.wardrobe, initial.collection));
     runtime.setAdmiralStyle(initial.admiralStyle);
     runtime.setCommodoreGifts(initial.commodoreGifts);
     runtime.setCinemaMode(initial.cinemaMode);
@@ -2555,8 +2556,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.weatherMode]);
 
   useEffect(() => {
-    runtimeRef.current?.setOutfits(store.wardrobe.outfits);
-  }, [store.wardrobe]);
+    runtimeRef.current?.setOutfits(renderOutfits(store.wardrobe, store.collection));
+  }, [store.wardrobe, store.collection]);
 
   useEffect(() => {
     runtimeRef.current?.setAdmiralStyle(store.admiralStyle);

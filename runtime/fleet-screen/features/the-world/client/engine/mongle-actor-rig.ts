@@ -3601,7 +3601,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       const umbrella = (opts.rainUmbrella ?? mat.uniforms["uRainUmbrella"]!.value) > .02
         && nextWorldAnimCode !== 16 && nextWorldAnimCode !== 17 && nextWorldAnimCode !== 21;
-      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella, opts.footX, opts.footY);
+      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella, opts.footX, opts.footY, 0, reduced);
       const top = props?.headTop ?? 0;
       const radius = props?.headRadius ?? 0;
       const clearance = top > 0 && umbrella ? top - .10 + Math.max(0, rig3.z) : 0;
