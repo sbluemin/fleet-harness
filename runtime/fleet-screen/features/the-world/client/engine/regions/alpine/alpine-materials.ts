@@ -18,7 +18,7 @@ export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshSta
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = uniforms.uNight;
     shader.uniforms["uIce"] = { value: grain };
-    shader.vertexShader = `varying vec3 vIce;\n${shader.vertexShader}`.replace(
+    shader.vertexShader = `varying vec3 vIce; varying vec3 vSlope;\n${shader.vertexShader}`.replace(
       "#include <project_vertex>",
       /* glsl */ `
       #include <project_vertex>
@@ -27,9 +27,14 @@ export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshSta
         icePoint = instanceMatrix * icePoint;
       #endif
       vIce = (modelMatrix * icePoint).xyz;
+      // 북동 사면만 빙하의 흐름에 맞춘 좌표를 쓴다. 경사면의 거리에 높이 차도 반영한다.
+      vec2 across = vec2(0.555, 0.832);
+      float downhill = dot(icePoint.xz, vec2(across.y, -across.x));
+      vSlope = vec3(dot(icePoint.xz, across), downhill * 0.82 - icePoint.y * 0.57,
+                    step(0.0, icePoint.x) * step(icePoint.z, 0.0));
       `,
     );
-    shader.fragmentShader = `varying vec3 vIce; uniform float uNight; uniform sampler2D uIce;\n${shader.fragmentShader}`.replace(
+    shader.fragmentShader = `varying vec3 vIce; varying vec3 vSlope; uniform float uNight; uniform sampler2D uIce;\n${shader.fragmentShader}`.replace(
       "#include <emissivemap_fragment>",
       /* glsl */ `
       #include <emissivemap_fragment>
@@ -37,22 +42,30 @@ export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshSta
       vec3 N = inverseTransformDirection(normal, viewMatrix);
       float rim = pow(1.0 - clamp(dot(N, eye), 0.0, 1.0), 2.6);
       vec2 uv = vec2(vIce.x - 0.72 * vIce.z, vIce.y + 0.19 * vIce.z) * 0.195;
-      vec3 face = texture2D(uIce, uv).rgb;
       vec2 inside = vec2(vIce.z + 0.47 * vIce.x, vIce.y + 0.38 * vIce.x) * 0.15;
+      float glacier = vSlope.z;
+      vec2 flow = vSlope.xy * vec2(0.10, 0.077);
+      vec3 face = texture2D(uIce, mix(uv, flow, glacier)).rgb;
+      inside = mix(inside, flow * 0.72 + vec2(0.43, 0.0), glacier);
       vec3 veil = texture2D(uIce, inside + (eye.xz - N.xz * 0.46) * 0.055).rgb;
       float cloud = smoothstep(0.29, 0.76, face.r * 0.32 + veil.r * 0.68);
       float stria = smoothstep(0.38, 0.78, face.g * 0.72 + veil.g * 0.28);
       float snow = smoothstep(0.62, 0.96, N.y + (face.r - 0.5) * 0.38);
-      float fissure = face.b * 0.71 + veil.b * 0.25;
+      float fissure = (face.b * 0.71 + veil.b * 0.25) * (1.0 - glacier * 0.6);
+      // 빙하에는 넓은 얼음판 사이의 어두운 골을 남기고 흰 결을 줄인다.
+      float groove = glacier * (1.0 - smoothstep(0.22, 0.41, face.r * 0.56 + veil.g * 0.44));
+      snow *= mix(1.0, smoothstep(0.44, 0.82, face.r), glacier);
+      stria = mix(stria, 0.42, glacier * 0.65);
       vec3 body = diffuseColor.rgb * (0.51 + cloud * 0.54 + stria * 0.36);
       body += vec3(0.05, 0.36, 0.41) * cloud * stria;
+      body = mix(body, vec3(0.008, 0.065, 0.20), groove);
       body = mix(body, vec3(0.79, 0.97, 1.0), min(1.0, fissure + rim * 0.42));
       diffuseColor.rgb = mix(body, vec3(0.87, 0.95, 1.0), snow);
       float glint = smoothstep(0.84, 0.98, reflect(-eye, N).y + (face.g - 0.5) * 0.29);
       totalEmissiveRadiance += (1.0 - snow) * (
         vec3(0.52, 0.93, 1.0) * (glint * 0.38 + rim * 0.44 + fissure * 0.32)
-        + body * (0.11 + stria * 0.15)
-      ) * mix(1.0, 0.58, uNight);
+        + body * (0.11 + stria * 0.15 + uNight * 0.14)
+      ) * mix(1.0, 0.73, uNight);
       `,
     );
   };
@@ -149,7 +162,7 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         vec3 N = normalize(vec3((fine - 0.5) * 0.22, 1.0, (streak - 0.5) * 0.22));
         float spec = pow(max(0.0, dot(N, normalize(normalize(uSunDir) + V))), 90.0) * (1.0 - fall) * (1.0 - ice);
         float line = abs(fract(vFlow.x * 1.35 - t * 0.58 + fine * 1.55) - 0.5);
-        float crest = (1.0 - smoothstep(0.01, 0.08, line)) * smoothstep(0.53, 0.85, streak);
+        float crest = (1.0 - smoothstep(0.01, 0.08, line)) * smoothstep(0.67, 0.92, streak);
         col = mix(col, foam, crest * (1.0 - fall) * 0.6);
         float sky = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
         col = mix(col, foam, sky * 0.32 * (1.0 - fall));

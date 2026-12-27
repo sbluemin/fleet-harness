@@ -2,7 +2,7 @@
 
 import { BufferAttribute, BufferGeometry, Color, type MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader } from "three";
 import type { RegionStageContext } from "../region-contract.js";
-import { ALPINE_ICE_ARCH_FEET } from "./alpine-layout.js";
+import { ALPINE_GALLERY, ALPINE_ICE_ARCH_FEET } from "./alpine-layout.js";
 import { bank } from "./blue-ice.json";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { ALPINE_BRIDGE_HALF_LENGTH, ALPINE_BRIDGE_S, ALPINE_TRAIL_LENGTH, alpineNoise, alpineTread, sampleAlpineTrail } from "./alpine-terrain.js";
@@ -180,8 +180,8 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
       }
     }
   }
-  // 기둥 밑에 쌓인 눈은 발자국이 없는 UV 가장자리를 쓴다. 반경 1.23m로 발 충돌체(1.25m) 안에 둔다.
-  for (const foot of ALPINE_ICE_ARCH_FEET) {
+  // 문과 회랑 끝에 쌓인 눈은 발자국이 없는 UV 가장자리를 쓴다. 반경 1.23m로 발 충돌체(1.25m) 안에 둔다.
+  for (const foot of [...ALPINE_ICE_ARCH_FEET, ALPINE_GALLERY[0]!, ALPINE_GALLERY[ALPINE_GALLERY.length - 1]!]) {
     const start = positions.length / 3;
     for (let i = 0; i < bank.position.length; i += 3) {
       const x = foot.x + bank.position[i]! * 0.001;

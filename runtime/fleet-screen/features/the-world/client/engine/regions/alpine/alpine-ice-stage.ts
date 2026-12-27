@@ -11,10 +11,10 @@ import {
 } from "three";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { type Paint, PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
-import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, alpineHash, glacierPoint, type AlpinePlacement } from "./alpine-layout.js";
+import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, alpineHash, glacierAmount, type AlpinePlacement } from "./alpine-layout.js";
 import { buildTrailSurfaceGeometry, createTrailMaterial } from "./alpine-trail-surface.js";
 import { createAlpineIceMaterial, createAlpineWaterMaterial } from "./alpine-materials.js";
-import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, bridgeToRegion } from "./alpine-terrain.js";
+import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, alpineNoise, bridgeToRegion } from "./alpine-terrain.js";
 
 import forms from "./blue-ice.json";
 import { freeze, solidMesh } from "./alpine-mesh.js";
@@ -241,6 +241,7 @@ function addFrozenFall(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
 function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   const vertices: number[] = [];
   const indices: number[] = [];
+  let previousLip: Vector3 | undefined;
   for (const g of ALPINE_GALLERY) {
     const wave = Math.sin((g.k / (ALPINE_GALLERY.length - 1)) * Math.PI);
     const base = Math.min(g.y, ctx.groundHeight(g.x, g.z));
@@ -251,7 +252,7 @@ function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
     const lip = 1.04 + alpineHash(g.k, 4, 5) * 0.24;
     const flank = 0.55 + alpineHash(g.k, 3, 7) * 0.27;
     const profile = [
-      [0.74, -1], [flank, h * 0.46], [0.54, h - 1.1], [lip, h - 0.48],
+      [0.56, -1.6], [flank, h * 0.46], [0.54, h - 1.1], [lip, h - 0.72],
       [lip + 0.03, h - 0.21], [0.74, h], [-0.65, h + 0.17], [-1.2, -0.32],
     ] as const;
     const n = profile.length;
@@ -273,12 +274,16 @@ function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
         else indices.push(start + 2, b, a);
       }
     }
-    for (let i = 0; i < 4; i += 1) {
-      const along = (i - 1.5) * (g.k === 0 || g.k === ALPINE_GALLERY.length - 1 ? 0 : 0.28);
-      if (along === 0 && i > 0) break;
-      const drop = 0.68 + alpineHash(g.k, i, 4) ** 2 * 1.48;
-      addDrop(b, g.x + ox * (lip - 0.24) - along * oz, base + h - 0.31, g.z + oz * (lip - 0.24) + along * ox, drop, drop * 0.115);
+    // 지붕이 내려가는 구간에서도 뿌리가 눈 밖으로 나오지 않게 두 처마 사이에서 보간한다.
+    const anchor = new Vector3(g.x + ox * (lip - 0.17), base + h - 0.63, g.z + oz * (lip - 0.17));
+    if (previousLip) {
+      for (let i = 0; i < 4; i += 1) {
+        const root = previousLip.clone().lerp(anchor, (i + 0.5) / 4);
+        const drop = 0.58 + alpineHash(g.k, i, 4) ** 2 * 1.48;
+        addDrop(b, root.x, root.y, root.z, drop, drop * 0.108);
+      }
     }
+    previousLip = anchor;
   }
   const wall = new BufferGeometry();
   wall.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
@@ -286,29 +291,38 @@ function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   b.add(wall, null, icePaint(ALPINE_GALLERY[0]!.y, 8));
 }
 
-/** 빙하 아래층은 사면에 밀착시키고 가장자리는 눈 속으로 묻는다. */
+/** 지형과 같은 1m 격자와 대각선을 써서 나무 밑동이나 발을 덮지 않는다. 두께는 색으로만 낸다. */
 function addGlacier(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   const vertices: number[] = [];
   const indices: number[] = [];
-  const rows = 44;
-  const cols = 14;
-  for (let r = 0; r <= rows; r += 1) {
-    for (let c = 0; c <= cols; c += 1) {
-      const v = c * 2 / cols - 1;
-      const { x, z } = glacierPoint(r / rows, v);
-      const bevel = Math.min(1, r, rows - r, c, cols - c);
-      const height = 0.38 + 0.44 * Math.cos(c * 2.85 + r * 0.37) + 0.48 * alpineHash(r, c, 19);
-      vertices.push(x, ctx.groundHeight(x, z) + (bevel ? height : -0.68), z);
-      if (r && c) {
-        const i = r * (cols + 1) + c;
-        indices.push(i, i - 1, i - cols - 1, i - 1, i - cols - 2, i - cols - 1);
-      }
+  const grid = new Map<number, number>();
+  const vertex = (x: number, z: number): number => {
+    const key = x * 256 + z;
+    const existing = grid.get(key);
+    if (existing !== undefined) return existing;
+    const index = vertices.length / 3;
+    const cover = glacierAmount(x, z);
+    vertices.push(x, ctx.groundHeight(x, z) + (cover > 0.12 ? 0.012 : -1.2), z);
+    grid.set(key, index);
+    return index;
+  };
+  for (let x = 0; x < 90; x += 1) {
+    for (let z = -80; z < 0; z += 1) {
+      if (!glacierAmount(x, z) && !glacierAmount(x + 1, z) && !glacierAmount(x, z + 1) && !glacierAmount(x + 1, z + 1)) continue;
+      const top = vertex(x, z);
+      const right = vertex(x + 1, z);
+      const down = vertex(x, z + 1);
+      indices.push(top, down, right, right, down, vertex(x + 1, z + 1));
     }
   }
   const bed = new BufferGeometry();
   bed.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
   bed.setIndex(indices);
-  b.add(bed, null, icePaint(16, 48));
+  bed.computeVertexNormals();
+  b.add(bed, null, (x, _y, z, _nx, _ny, _nz, out) => {
+    const vein = alpineNoise(x * 0.25, z * 0.25);
+    out.copy(core).lerp(clear, vein).lerp(frost, 1 - Math.min(1, glacierAmount(x, z)));
+  }, true);
 }
 
 export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
