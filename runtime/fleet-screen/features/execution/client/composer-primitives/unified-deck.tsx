@@ -22,7 +22,6 @@ export interface UnifiedDeckItem {
   readonly id: string;
   readonly label: string;
   readonly title?: string;
-  readonly indented?: boolean;
   readonly matchedIndices?: readonly number[];
   /** 검색 필터링에 추가로 매칭할 키워드(플러그인 id·작전 구역 등). */
   readonly searchText?: string;
@@ -65,6 +64,7 @@ export interface UnifiedDeckController {
   readonly flatRows: readonly UnifiedDeckItem[];
   readonly activeIndex: number;
   readonly navTick: number;
+  readonly triggerKey: string;
   readonly setActiveFromPointer: (index: number) => void;
   readonly activateItem: (item: UnifiedDeckItem | undefined) => void;
   readonly exitSubmenu: () => void;
@@ -105,13 +105,11 @@ export function useUnifiedDeckController(options: {
     setSubmenuParentId(null);
     setSubmenuQuery("");
     setActiveIndexState(0);
-    setNavTick((n) => n + 1);
   }, [triggerKey, mode]);
 
   // 질의가 바뀌면 활성 행을 맨 위로 돌린다.
   useEffect(() => {
     setActiveIndexState(0);
-    setNavTick((n) => n + 1);
   }, [query, submenuParentId]);
 
   useEffect(() => {
@@ -238,6 +236,7 @@ export function useUnifiedDeckController(options: {
     flatRows,
     activeIndex,
     navTick,
+    triggerKey,
     setActiveFromPointer,
     activateItem,
     exitSubmenu,
@@ -334,28 +333,41 @@ export function UnifiedComposerDeck({
   className,
 }: UnifiedComposerDeckProps) {
   const deckRef = useRef<HTMLDivElement | null>(null);
-  const [below, setBelow] = useState(false);
-  const [room, setRoom] = useState<number | null>(null);
+  const scrolled = useRef(false);
+  const below = useRef(false);
 
   useLayoutEffect(() => {
     const deck = deckRef.current;
-    if (!deck || typeof window === "undefined") return;
-    const found = readDeckRoom(deck);
-    if (!found) return;
-    // 위에 다 들어가지 않고 아래가 더 넓을 때만 뒤집는다. 뒤집은 목록은 걸러서 짧아져도 그 자리에 둔다.
-    const flips = below || (found.above < deck.offsetHeight && found.below > found.above);
-    setBelow(flips);
-    setRoom(Math.floor(flips ? found.below : found.above));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!deck) return;
+    // 입력 처리 중 레이아웃을 강제하지 않고, 브라우저가 배치한 뒤 첫 페인트 전에 한 번만 잰다.
+    const place = () => {
+      const found = readDeckRoom(deck);
+      if (!found) return;
+      // 한 번 뒤집은 목록은 검색으로 짧아져도 아래에 둔다.
+      below.current ||= found.above < deck.offsetHeight && found.below > found.above;
+      const room = Math.floor(below.current ? found.below : found.above);
+      deck.classList.toggle("is-below", below.current);
+      deck.style.maxHeight = room > 0 && room < 384 ? `min(46vh, ${room}px)` : "";
+    };
+    if (typeof ResizeObserver === "undefined") return place();
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      place();
+    });
+    observer.observe(deck);
+    return () => observer.disconnect();
   }, [controller.sections.length, controller.submenuParent?.id]);
 
-  // 키보드 ↑↓·순환(wrap)·서브메뉴 전환 시에만 deckEl.scrollTop 을 직접 보정한다.
+  // 질의가 바뀔 때 별도 렌더 없이 스크롤을 되돌린다. 이미 맨 위라면 배치를 읽을 필요가 없다.
   useLayoutEffect(() => {
     const deck = deckRef.current;
-    if (!deck || controller.activeIndex < 0) return;
+    if (!deck || controller.activeIndex < 0 || (controller.activeIndex === 0 && !scrolled.current)) return;
     const row = deck.querySelector<HTMLElement>(`.fc-unified-deck-row[data-deck-idx="${controller.activeIndex}"]`);
-    if (row) scrollUnifiedDeckRowIntoView(deck, row, controller.activeIndex);
-  }, [controller.activeIndex, controller.navTick, controller.submenuParent?.id]);
+    if (row) {
+      scrollUnifiedDeckRowIntoView(deck, row, controller.activeIndex);
+      scrolled.current = deck.scrollTop > 0;
+    }
+  }, [controller.activeIndex, controller.navTick, controller.submenuParent?.id, controller.triggerKey, query]);
 
   let flatCursor = 0;
   const hasSubmenu = controller.submenuParent !== null;
@@ -370,10 +382,9 @@ export function UnifiedComposerDeck({
       className={[
         "fc-unified-deck",
         hasSubmenu ? "has-submenu" : null,
-        below ? "is-below" : null,
         className,
       ].filter(Boolean).join(" ")}
-      style={room !== null && room > 0 ? { maxHeight: `min(384px, 46vh, ${room}px)` } : undefined}
+      onScroll={(event) => { scrolled.current = event.currentTarget.scrollTop > 0; }}
       {...(hasRows ? { role: "listbox", "aria-label": t("composer.deck.aria") } : {})}
       onMouseDown={(event) => event.preventDefault()}
     >
@@ -422,7 +433,6 @@ export function UnifiedComposerDeck({
                   title={item.title}
                   className={[
                     "fc-unified-deck-row",
-                    item.indented ? "is-indented" : null,
                     isActive ? "is-active" : null,
                     item.disabled ? "is-dim" : null,
                   ].filter(Boolean).join(" ")}

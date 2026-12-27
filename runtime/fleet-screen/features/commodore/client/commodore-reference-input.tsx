@@ -578,7 +578,9 @@ function CommodoreReferenceDeck({
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
-  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const { commodores, commanders } = useReferenceGroups(
+    theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds,
+  );
   const mentionableCommodores = useMentionableCommodores(t("commodore.name"), atOpen && isAdmiral);
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
@@ -696,20 +698,19 @@ function CommodoreReferenceDeck({
     };
     addOperations("operations", ct("composer.deck.section.operations"), operationMentions.recent, query ? undefined : ct("composer.deck.searchAll"));
 
-    const commodoreItem = (owner: ReferenceOwner, options: { readonly matchedIndices?: readonly number[]; readonly currentLabel?: string; readonly unmatched?: boolean } = {}): UnifiedDeckItem => {
+    const commodoreItem = (owner: ReferenceOwner, matchedIndices?: readonly number[]): UnifiedDeckItem => {
       const key = `commodore:${owner.id}`;
       const isTaken = takenKeys.has(key);
       const description = owner.description || t("commodore.name");
       return {
         id: key,
         label: owner.label,
-        matchedIndices: options.matchedIndices,
+        matchedIndices,
         desc: description,
         tone: "teal",
         icon: <CommodoreAvatar commodoreId={owner.id} state={owner.running ? "running" : "idle"} size={16} label="" decorative />,
-        disabled: !!options.currentLabel || !!options.unmatched || isTaken || totalFull || entityFull,
-        ariaLabel: [owner.label, t("commodore.name"), options.currentLabel, description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
-        value: options.currentLabel,
+        disabled: isTaken || totalFull || entityFull,
+        ariaLabel: [owner.label, t("commodore.name"), description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
         meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
         onSelect: () => pickInlineRef(toInlineRef({ id: owner.id, title: owner.label, kind: "commodore" })),
       };
@@ -765,20 +766,19 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
-    const items: UnifiedDeckItem[] = [];
-    for (const { owner, match, children } of groups) {
-      const current = owner.id === theaterId;
-      items.push(commodoreItem(owner, {
-        matchedIndices: match?.matchedIndices,
-        currentLabel: current ? coreT("chrome.objectiveRecordSearch.current") : "",
-        unmatched: !!query && !match,
-      }));
-
-      for (const { objective, match: childMatch } of children) {
-        const ref: CommodoreReference = current
-          ? { id: objective.id, title: objective.title }
-          : { id: objective.id, title: objective.title, kind: "peerObjective", commodoreId: owner.id };
+    // 4. 사령관 채팅은 동료 사령관 아래에 자기 지휘관을 따로 표시한다.
+    if (commodores.hits.length) {
+      sections.push({
+        id: "commodores",
+        title: ct("composer.deck.section.commodores"),
+        hint: commodores.abbreviated ? ct("composer.deck.searchAll") : undefined,
+        prefiltered: true,
+        items: commodores.hits.map(({ row, match }) => commodoreItem(row, match?.matchedIndices)),
+      });
+    }
+    if (commanders.hits.length) {
+      const items = commanders.hits.map(({ row: objective, match }): UnifiedDeckItem => {
+        const ref: CommodoreReference = { id: objective.id, title: objective.title };
         const key = referenceKey(ref);
         const isTaken = takenKeys.has(key);
         const { done: doneMissions, total: missions } = objectiveProgress({ ...objective, missions: objective.missions ?? [] });
@@ -810,17 +810,16 @@ function CommodoreReferenceDeck({
           ? clusterRow.progress
           : missions > 0 ? { done: doneMissions, total: missions } : null;
 
-        items.push({
+        return {
           id: key,
           labelPrefix: <SwarmGlyph mode={objective.executionMode} />,
           label: objective.title,
-          matchedIndices: childMatch?.matchedIndices,
-          indented: true,
+          matchedIndices: match?.matchedIndices,
           desc: isTaken || progress ? chipLabel : undefined,
           tone: "amber",
-          icon: <ReferenceMark theaterId={owner.id} objectiveId={objective.id} size={16} />,
+          icon: <ReferenceMark theaterId={theaterId} objectiveId={objective.id} size={16} />,
           disabled: isTaken || totalFull || entityFull,
-          ariaLabel: [objective.title, t("commodore.reference.kindObjective"), owner.label, chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          ariaLabel: [objective.title, t("commodore.reference.kindObjective"), chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
           meta: isTaken ? (
             <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
           ) : progress ? (
@@ -831,15 +830,12 @@ function CommodoreReferenceDeck({
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
           ),
           onSelect: () => pickInlineRef(toInlineRef(ref)),
-        });
-      }
-    }
-
-    if (items.length > 0) {
+        };
+      });
       sections.push({
-        id: "commodores",
-        title: ct("composer.deck.section.commodores"),
-        hint: abbreviated ? ct("composer.deck.searchAll") : undefined,
+        id: "commanders",
+        title: ct("composer.deck.section.commanders"),
+        hint: commanders.abbreviated ? ct("composer.deck.searchAll") : undefined,
         prefiltered: true,
         items,
       });
@@ -856,10 +852,10 @@ function CommodoreReferenceDeck({
     isTaskforce,
     installedPlugins,
     operationMentions,
-    groups,
+    commodores,
+    commanders,
     taskforces,
     mentionableCommodores,
-    abbreviated,
     query,
     theaterId,
     isAdmiral,

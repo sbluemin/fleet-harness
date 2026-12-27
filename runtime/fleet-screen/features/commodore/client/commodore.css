@@ -343,7 +343,7 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .objectives-commodore-ref-list {
     transition: opacity 140ms var(--ease-glide), transform 140ms var(--ease-glide);
-    @starting-style { opacity: 0; transform: translateY(4px); }
+    @starting-style { opacity: 0.2; transform: translateY(4px); }
   }
 }
 .fc-composer-deck.objectives-commodore-ref-list { left: 0; right: auto; width: var(--fc-mention-deck-width, 100%); z-index: 5; }
