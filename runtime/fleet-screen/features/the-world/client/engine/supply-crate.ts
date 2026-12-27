@@ -2,7 +2,13 @@ import { Group } from "three";
 import type { MeadowSceneHandle } from "./scene/scene-types.js";
 
 // 보급 지점이 이동해도 모델과 화면 표식, 클릭 영역은 같은 좌표를 따른다.
-export interface SupplyCratePlacement { x: number; z: number; lift: number; yaw: number }
+export interface SupplyCratePlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly lift: number;
+  readonly yaw: number;
+}
+
 const height = 1.24;
 
 export function createSupplyCrate(meadow: MeadowSceneHandle, delivery: SupplyCratePlacement) {
@@ -20,6 +26,9 @@ export function createSupplyCrate(meadow: MeadowSceneHandle, delivery: SupplyCra
   return {
     root,
     labelHeight: height + 0.2,
+    inRange(player: { x: number; z: number }) {
+      return root.visible && Math.hypot(player.x - x, player.z - z) < 15;
+    },
     setCount(count: number) {
       if (count > 0 && !requested) {
         requested = true;

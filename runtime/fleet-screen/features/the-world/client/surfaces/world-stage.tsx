@@ -1111,7 +1111,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const supplyLabel = supplyLabelRef.current;
     if (supplyLabel) {
       const { x, y, visible } = positions.supplyCrate;
-      supplyLabel.hidden = !visible;
+      if (supplyLabel.hidden === visible) supplyLabel.hidden = !visible;
       if (visible) supplyLabel.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -100%)`;
     }
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
@@ -4728,7 +4728,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    if (snap.collection?.boxes && runtimeRef.current?.pickSupplyCrateAt(e.clientX, e.clientY)) {
+    if (supplyLabelRef.current && runtimeRef.current?.pickSupplyCrateAt(e.clientX, e.clientY)) {
       setSupplyOpen(true);
       return;
     }
@@ -6778,7 +6778,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       })()}
 
       {supplyCount > 0 && store.lifecycle === "open" && !overlayInputLocked && !store.photoMode
-        && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen ? (
+        && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen
+        && store.fishingPhase === "idle" && !store.overviewMode ? (
         <button
           ref={supplyLabelRef}
           type="button"

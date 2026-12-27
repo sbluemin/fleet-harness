@@ -4900,11 +4900,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     const crateLabel = framePositions.supplyCrate;
     crateLabel.visible = false;
-    if (supplyCrate.root.visible && isOpen && currentInteractionMode === "closed") {
+    if (isOpen && currentInteractionMode === "closed" && supplyCrate.inRange(p)) {
       tempPos.copy(supplyCrate.root.position);
       tempPos.y += supplyCrate.labelHeight;
-      if (Math.hypot(p.x - tempPos.x, p.z - tempPos.z) < 15
-        && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+      if (projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
         && projTop.y >= TOP_SIGN_SAFE_Y && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)) {
         crateLabel.x = projTop.x;
         crateLabel.y = projTop.y;
@@ -6283,7 +6282,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     setSupplyBoxCount: supplyCrate.setCount,
     pickSupplyCrateAt(clientX, clientY) {
-      if (!supplyCrate.root.visible || !framePositions.supplyCrate.visible) return false;
+      if (!supplyCrate.inRange(playerCtrl.player)) return false;
       const rect = config.canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return false;
       pickNdc.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
