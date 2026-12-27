@@ -2518,7 +2518,9 @@ async function boot(): Promise<void> {
               pending = false;
               const { base } = createdWindow;
               if (base.isDestroyed() || base.isMinimized()) return;
-              companionController.notifyMainWindowFullScreenChanged(base.isFullScreen() || base.isMaximized() || base.isSnapped());
+              // 앱이 방금 맞춘 투명 창도 최대화로 보고될 수 있다. 전체 화면과 Snap은 크기에 관계없이 따른다.
+              const maximized = base.isMaximized() && !companionController.matchesChatPlacement(base.getBounds());
+              companionController.notifyMainWindowFullScreenChanged(base.isFullScreen() || base.isSnapped() || maximized);
             });
           };
           createdWindow.base.on("resize", syncPlacement);
