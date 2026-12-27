@@ -491,6 +491,22 @@ function domBuildSnapshot(opts) {
   const exactRows = [];
   // Reuse a ref only while the exact element is still alive in this document.
   const byElement = window.__fleetChromeElements ??= new WeakMap();
+  // Virtual lists recycle connected nodes. Keep identity in the isolated world,
+  // never in page attributes or in errors (row text may include private data).
+  const identities = window.__fleetChromeIdentities ??= new WeakMap();
+  function identity(el, role, name) {
+    const row = el.closest("tr, [role=row], li, [role=listitem], article");
+    return JSON.stringify([role, name, row?.getAttribute("aria-rowindex"), row?.innerText]);
+  }
+  window.__fleetCheckRef = (target) => {
+    for (let t = target; t; t = t.within) {
+      if (!t.ref) continue;
+      const el = window.__fleetChromeRefs.get(t.ref);
+      if (!el?.isConnected || identities.get(el) !== identity(el, inferRole(el), accessibleName(el))) {
+        return "chrome_ref_row_changed: Target or row changed. Observe again and confirm the intended item.";
+      }
+    }
+  };
   const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
   for (const [ref, el] of window.__fleetChromeRefs) {
     if (!el.isConnected) window.__fleetChromeRefs.delete(ref);
@@ -515,10 +531,15 @@ function domBuildSnapshot(opts) {
     if (include) {
       let refStr = "";
       if (interactive) {
+        const current = identity(el, role, name);
+        if (identities.get(el) !== current) {
+          window.__fleetChromeRefs.delete(byElement.get(el));
+          byElement.delete(el);
+          identities.set(el, current);
+        }
         const refId = byElement.get(el) ?? `ref_${prefix}_${++nextRefNum}`;
         byElement.set(el, refId);
         window.__fleetChromeRefs.set(refId, el);
-        if (el.tagName === "INPUT" && el.type === "file") el.setAttribute("data-fleet-ref", refId);
         refStr = ` [ref=${refId}]`;
       }
       const extras = [];
@@ -529,7 +550,8 @@ function domBuildSnapshot(opts) {
       if (el.tagName === "INPUT" && (el.type === "checkbox" || el.type === "radio")) {
         extras.push(`checked=${el.checked}`);
       }
-      if (el.disabled) extras.push("disabled");
+      if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) extras.push("disabled");
+      if (el.readOnly || el.matches('[aria-readonly="true"]')) extras.push("readonly");
       const indent = "  ".repeat(Math.min(depth, 8));
       const labelPart = name ? ` "${name}"` : "";
       const extraPart = extras.length ? ` ${extras.join(" ")}` : "";
@@ -574,7 +596,7 @@ function domBuildSnapshot(opts) {
 }
 
 // Runs inside the page via chrome.scripting.executeScript.
-function domResolveAndReadElement(target, attributes, textCheck, observed = false) {
+function domResolveAndReadElement(target, attributes, textCheck, observed = false, upload = null) {
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     const style = window.getComputedStyle(el);
@@ -652,10 +674,26 @@ function domResolveAndReadElement(target, attributes, textCheck, observed = fals
     return [];
   }
 
+  const changed = window.__fleetCheckRef?.(target);
+  if (changed) return { error: changed };
   const matches = resolveAll(target, document);
   if (matches.length === 0) return { error: "chrome_target_not_found" };
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
   const el = matches[0];
+  if (upload) {
+    if (el.tagName !== "INPUT" || el.type !== "file" || (!el.multiple && upload.count > 1)) {
+      return { error: "chrome_target_invalid: Choose a file input that accepts the requested file count." };
+    }
+    if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) {
+      return { error: "chrome_ref_disabled: File input disabled. No files attached." };
+    }
+    const blocked = window.__fleetHandoff?.check(el);
+    if (blocked) return { error: blocked };
+    // Bridge the unique, scoped match to CDP without re-running an unscoped selector.
+    (window.__fleetUploadTargets ??= new Map()).set(upload.token, el);
+    el.setAttribute("data-fleet-upload", upload.token);
+    return { ok: true };
+  }
   const rect = el.getBoundingClientRect();
   if (observed) window.__fleetHandoff?.remember(el);
   const attrs = {};
@@ -673,7 +711,8 @@ function domResolveAndReadElement(target, attributes, textCheck, observed = fals
     name: accessibleName(el),
     visible: isVisible(el),
     focused: document.activeElement === el,
-    enabled: !el.disabled,
+    enabled: !el.matches(":disabled") && !el.closest('[inert],[aria-disabled="true"]'),
+    readOnly: !!el.readOnly || el.matches('[aria-readonly="true"]'),
     checked: typeof el.checked === "boolean" ? el.checked : null,
     value: el.value !== undefined && el.type !== "password" ? String(el.value) : null,
     text: (el.innerText || el.textContent || "").trim().slice(0, 500),
@@ -767,7 +806,19 @@ function domPerformAction(opts) {
 
   const el = matches[0];
   const guard = window.__fleetHandoff;
-  const blocked = guard?.check(el);
+  function checkTarget() {
+    const blocked = guard?.check(el) || window.__fleetCheckRef?.(target);
+    if (blocked) return blocked;
+    if (!el.isConnected) return "chrome_target_not_found";
+    if (action === "hover" || action === "scroll_to") return;
+    if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) {
+      return "chrome_ref_disabled: No action taken. Observe again and choose an enabled control.";
+    }
+    if (action !== "click" && (el.readOnly || el.matches('[aria-readonly="true"]'))) {
+      return "chrome_ref_disabled: Read-only field. Value unchanged.";
+    }
+  }
+  const blocked = checkTarget();
   if (blocked) return { error: blocked };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
@@ -789,24 +840,38 @@ function domPerformAction(opts) {
   }
   const activityLabel = previewLabel();
 
-  function dispatchKey(keyName) {
+  function dispatchKey(keyName, submit = false) {
     const init = { key: keyName, bubbles: true, cancelable: true };
-    el.dispatchEvent(new KeyboardEvent("keydown", init));
-    el.dispatchEvent(new KeyboardEvent("keypress", init));
-    el.dispatchEvent(new KeyboardEvent("keyup", init));
-    if (keyName === "Enter" && el.form && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
-      if (typeof el.form.requestSubmit === "function") el.form.requestSubmit();
-      else el.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const allowed = el.dispatchEvent(new KeyboardEvent("keydown", init)) &&
+      el.dispatchEvent(new KeyboardEvent("keypress", init));
+    if (allowed && keyName === "Enter") {
+      if (el.tagName === "TEXTAREA" && !submit) {
+        const edit = { bubbles: true, inputType: "insertLineBreak" };
+        if (el.dispatchEvent(new InputEvent("beforeinput", { ...edit, cancelable: true }))) {
+          el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+          el.dispatchEvent(new InputEvent("input", edit));
+          guard?.remember(el);
+        }
+      } else if (el.form && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        el.form.requestSubmit();
+      }
     }
+    el.dispatchEvent(new KeyboardEvent("keyup", init));
   }
 
+  if (action === "click" || action === "fill" || action === "press") {
+    el.focus?.();
+    const changed = checkTarget();
+    if (changed) return { error: changed };
+  }
   switch (action) {
     case "click":
-      el.focus?.();
       el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      const stale = checkTarget();
+      if (stale) return { error: stale };
       el.click();
       guard?.trackFocus();
       return { ok: true, action: "click", activityLabel, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
@@ -817,7 +882,6 @@ function domPerformAction(opts) {
       return { ok: true, action: "hover", x: center.x, y: center.y };
     case "fill": {
       const next = value === undefined || value === null ? "" : String(value);
-      el.focus?.();
       const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
       if (el.isContentEditable) el.textContent = next;
@@ -826,7 +890,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       guard?.remember(el);
-      if (submitKey) dispatchKey(String(submitKey));
+      if (submitKey) dispatchKey(String(submitKey), true);
       return { ok: true, action: "fill", activityLabel, x: center.x, y: center.y, submitted: Boolean(submitKey) };
     }
     case "select": {
@@ -834,6 +898,12 @@ function domPerformAction(opts) {
       if (el.tagName !== "SELECT") return { error: "chrome_target_invalid", message: "Element is not a <select>" };
       const option = Array.from(el.options).find((o) => o.value === want || o.text.trim() === want);
       if (!option) return { error: "chrome_target_not_found", message: `Option not found: ${want}` };
+      if (option.matches(":disabled") || option.closest('[inert],[aria-disabled="true"]')) {
+        const available = Array.from(el.options)
+          .filter(o => !o.matches(":disabled") && !o.closest('[inert],[aria-disabled="true"]'))
+          .slice(0, 10).map(o => o.label.slice(0, 60));
+        return { error: "chrome_ref_disabled: Option disabled. Selection unchanged. Available: " + JSON.stringify(available) };
+      }
       el.value = option.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -855,7 +925,6 @@ function domPerformAction(opts) {
       return { error: "chrome_target_invalid", message: "Element is not a checkbox/radio" };
     }
     case "press":
-      el.focus?.();
       dispatchKey(String(value ?? "Enter"));
       return { ok: true, action: "press", key: String(value ?? "Enter"), x: center.x, y: center.y };
     case "scroll_to":
@@ -1212,17 +1281,34 @@ async function handleAct(tabId, input, hooks) {
     const files = Array.isArray(input.files) ? input.files.map(String) : [];
     if (files.length === 0) throw new Error("chrome_arguments_invalid");
     await ensureDebugger(tabId);
-    const elem = await runScript(tabId, domResolveAndReadElement, [target, []]);
-    if (elem?.error) throw new Error(elem.error);
-    const selector = target.selector || (/^ref_[a-z0-9]+_\d+$/u.test(target.ref) ? `[data-fleet-ref="${target.ref}"]` : null);
-    if (!selector) throw new Error("chrome_upload_failed");
-    const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
-    const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
-    if (!node?.nodeId) throw new Error("chrome_target_not_found");
-    await assertControl(tabId);
-    await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: node.nodeId, files });
-    const out = { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
-    return out;
+    const token = crypto.randomUUID();
+    const selector = `[data-fleet-upload="${token}"]`;
+    const elem = await runScript(tabId, domResolveAndReadElement, [target, [], null, false, { token, count: files.length }]);
+    if (elem?.error === "chrome_target_ambiguous") throw new Error("chrome_target_ambiguous: Confirm the file input using a unique ref.");
+    if (!elem?.ok) throw new Error(elem?.error || "chrome_upload_failed");
+    let attached = false;
+    try {
+      const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
+      const { nodeIds } = await cdpSend(tabId, "DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector });
+      if (nodeIds?.length !== 1) throw new Error("chrome_target_not_found");
+      const valid = await runScript(tabId, (token, selector) => {
+        const el = window.__fleetUploadTargets?.get(token);
+        return !!el && el === document.querySelector(selector) && el.type === "file" &&
+          !el.matches(":disabled") && !el.closest('[inert],[aria-disabled="true"]') && !window.__fleetHandoff?.check(el);
+      }, [token, selector]);
+      if (!valid) throw new Error("chrome_upload_failed: File input changed. Observe again.");
+      await assertControl(tabId);
+      await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: nodeIds[0], files });
+      attached = true;
+      return { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
+    } finally {
+      await runScript(tabId, (token, count) => {
+        const el = window.__fleetUploadTargets?.get(token);
+        window.__fleetUploadTargets?.delete(token);
+        if (el?.getAttribute("data-fleet-upload") === token) el.removeAttribute("data-fleet-upload");
+        if (count && el?.files?.length === count) window.__fleetHandoff?.remember(el);
+      }, [token, attached ? files.length : 0]).catch(() => {});
+    }
   }
 
   const perform = () => runScript(tabId, domPerformAction, [{
