@@ -7,7 +7,6 @@ export default {
     {
       id: "uniforms-beret",
       model: "beret.glb",
-      offset: [0, 0.037, 0],
       slot: "head",
       rarity: "common",
       name: { ko: "지휘관 베레모", en: "Commander’s Beret" },
@@ -18,6 +17,8 @@ export default {
     {
       id: "uniforms-cravat",
       model: "cravat.glb",
+      offset: [0.279, 0.084, -0.015],
+      scale: 0.83,
       slot: "neck",
       rarity: "common",
       name: { ko: "출항 리본", en: "Castoff Bow" },
@@ -28,7 +29,7 @@ export default {
     {
       id: "uniforms-dispatch",
       model: "dispatch.glb",
-      offset: [0.135, 0, 0.13],
+      offset: [0.042, -0.01, 0.025],
       slot: "hand",
       rarity: "common",
       name: { ko: "작전 서류 가방", en: "Dispatch Case" },
@@ -39,7 +40,7 @@ export default {
     {
       id: "uniforms-hourglass",
       model: "hourglass.glb",
-      offset: [0.135, 0, 0.135],
+      offset: [0.034, 0, 0.021],
       slot: "hand",
       rarity: "common",
       name: { ko: "당직 모래시계", en: "Watchkeeper’s Hourglass" },
@@ -50,7 +51,7 @@ export default {
     {
       id: "uniforms-bullhorn",
       model: "bullhorn.glb",
-      offset: [0.135, -0.046, 0.13],
+      offset: [0.05, -0.054, 0.046],
       slot: "hand",
       rarity: "rare",
       name: { ko: "집합 확성기", en: "Rally Horn" },
@@ -61,7 +62,6 @@ export default {
     {
       id: "uniforms-radio",
       model: "radio.glb",
-      offset: [0, -0.022, 0.048],
       slot: "head",
       rarity: "rare",
       name: { ko: "함대 통신기", en: "Fleet Headset" },
@@ -72,7 +72,6 @@ export default {
     {
       id: "uniforms-aviator",
       model: "aviator.glb",
-      offset: [0, 0.032, 0],
       slot: "head",
       rarity: "rare",
       name: { ko: "편대 비행 헬멧", en: "Squadron Helmet" },
@@ -83,6 +82,7 @@ export default {
     {
       id: "uniforms-colors",
       model: "colors.glb",
+      offset: [0, 0, -0.049],
       slot: "back",
       rarity: "rare",
       name: { ko: "기함 깃발", en: "Flagship Pennant" },
@@ -93,6 +93,8 @@ export default {
     {
       id: "uniforms-merit",
       model: "merit.glb",
+      offset: [0.267, 0.045, -0.009],
+      scale: 0.91,
       slot: "neck",
       rarity: "epic",
       name: { ko: "일등성 훈장", en: "Star of Merit" },
@@ -109,6 +111,7 @@ export default {
     {
       id: "uniforms-boosters",
       model: "boosters.glb",
+      offset: [0, 0, -0.035],
       slot: "back",
       rarity: "epic",
       name: { ko: "쌍둥이 추진기", en: "Twin Boosters" },
@@ -129,7 +132,7 @@ export default {
     {
       id: "uniforms-baton",
       model: "baton.glb",
-      offset: [0.127, 0, 0.126],
+      offset: [0.035, 0, 0.031],
       slot: "hand",
       rarity: "epic",
       name: { ko: "별빛 지휘봉", en: "Star Baton" },
@@ -156,6 +159,7 @@ export default {
     {
       id: "uniforms-wings",
       model: "wings.glb",
+      offset: [0, 0, -0.04],
       slot: "back",
       rarity: "legendary",
       name: { ko: "금빛 공훈 날개", en: "Wings of Valor" },
