@@ -1,7 +1,7 @@
 .the-world-minimap .the-world-clue {
   display: flex;
   align-items: center;
-  color: var(--world-hud-ink-strong);
+  color: var(--world-hud-ink-strong, var(--text-primary));
   font-family: var(--font-ui);
   padding: 5px;
   gap: 3px;
@@ -13,11 +13,11 @@
   right: 0;
   width: max-content;
   max-width: min(258px, 60vw);
-  background: var(--world-read-glass);
-  border: 1px solid var(--world-hud-border);
+  background: var(--world-read-glass, var(--surface-glass));
+  border: 1px solid var(--world-hud-border, var(--surface-rim));
   border-radius: var(--radius-lg);
-  backdrop-filter: var(--world-glass-blur-chrome);
-  box-shadow: var(--world-hud-shadow);
+  backdrop-filter: var(--world-glass-blur-chrome, none);
+  box-shadow: var(--world-hud-shadow, var(--shadow-soft));
 }
 
 .the-world-clue button {
@@ -31,7 +31,7 @@
 }
 
 .the-world-clue button:is(:hover, :focus-visible) {
-  background: var(--world-read-chip-hover);
+  background: var(--world-read-chip-hover, var(--wash-hover));
 }
 
 .the-world-clue .the-world-clue-follow {
@@ -39,7 +39,7 @@
   text-align: left;
   flex: 1;
   gap: 3px;
-  font-size: var(--font-size-xs, 12px);
+  font-size: var(--t-sm);
   line-height: 1.4;
   word-break: keep-all;
 }
@@ -54,12 +54,12 @@
   margin-left: auto;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  color: var(--world-hud-ink-muted);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
 }
 
 .the-world-clue-pin {
-  fill: var(--world-ink-amber);
-  stroke: var(--world-minimap-dot-stroke);
+  fill: var(--world-ink-amber, var(--warn));
+  stroke: var(--world-minimap-dot-stroke, var(--surface-glass));
   stroke-linejoin: round;
   stroke-width: 1.6;
 }
