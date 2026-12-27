@@ -494,9 +494,27 @@ function domBuildSnapshot(opts) {
   // Virtual lists recycle connected nodes. Keep identity in the isolated world,
   // never in page attributes. Report control names without copying whole rows.
   const identities = window.__fleetChromeIdentities ??= new WeakMap();
+  function rowContext(row) {
+    if (!row) return null;
+    // Compare item text, never a draft or a ticking clock. Keep bare numbers:
+    // the only difference between two orders can be a single numeric cell.
+    const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (nodes.nextNode()) {
+      const parent = nodes.currentNode.parentElement;
+      const text = nodes.currentNode.data.trim().replace(/\s+/g, " ");
+      if (!text || parent.isContentEditable || parent.closest("textarea,script,style,[hidden],[role=timer],[role=progressbar]")) continue;
+      if (/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(text)) continue;
+      if (/^\d+\s*(?:자|characters?|\/\s*\d+)$/i.test(text) && row.querySelector("textarea,[contenteditable],[role=textbox]")) continue;
+      parts.push(text);
+    }
+    return parts;
+  }
   function identity(el, role, name) {
     const row = el.closest("tr, [role=row], li, [role=listitem], article");
-    return JSON.stringify([role, name, row?.getAttribute("aria-rowindex"), row?.innerText]);
+    // An unlabelled contenteditable's accessible name falls back to its current draft.
+    const label = el.isContentEditable ? el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby") : name;
+    return JSON.stringify([role, label, row?.getAttribute("aria-rowindex"), rowContext(row)]);
   }
   window.__fleetCheckRef = (target) => {
     for (let t = target; t; t = t.within) {
@@ -510,7 +528,8 @@ function domBuildSnapshot(opts) {
         const [role, previous] = JSON.parse(expected);
         const context = role === "button" && inferRole(el) === "button" && previous !== name
           ? " Expected " + JSON.stringify(previous) + ", found " + JSON.stringify(name) + "." : "";
-        return "chrome_ref_row_changed: Target or row changed. Action blocked." + context + " Observe again before retrying.";
+        return "chrome_ref_row_changed: Target or row changed. No input sent." + context +
+          " Observe again. For live rows, target the role and name within a row identified by stable cells.";
       }
     }
   };
@@ -878,7 +897,10 @@ function domPerformAction(opts) {
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       const stale = checkTarget();
-      if (stale) return { error: stale };
+      if (stale) {
+        return { error: "chrome_click_interrupted: Pointer and mouse events were sent before the target changed. " +
+          "The final click was withheld. Check the result without repeating the input." };
+      }
       el.click();
       guard?.trackFocus();
       return { ok: true, action: "click", activityLabel, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
