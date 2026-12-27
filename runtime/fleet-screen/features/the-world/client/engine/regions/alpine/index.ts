@@ -15,9 +15,9 @@ import {
 } from "./alpine-terrain.js";
 
 const snowLight = new Color(0xf4faff);
-const snowBlue = new Color(0xc2dbf8);
-const rockLight = new Color(0xa6bade);
-const rockDark = new Color(0x6c82b2);
+const snowBlue = new Color(0xc7e2ff);
+const rockLight = new Color(0xa0b3ca);
+const rockDark = new Color(0x566d92);
 const glacier = new Color(0x6fc8f2);
 /** 발길에 다져져 흙빛이 비치는 눈길. */
 const packed = new Color(0xdac7ae);
@@ -55,7 +55,7 @@ export const alpineRegion: WorldRegionDefinition = {
       const dz = alpineGroundHeight(lx, lz + e, 0.56) - alpineGroundHeight(lx, lz - e, 0.56);
       const slope = Math.hypot(dx, dz) / (e * 2);
       const drift = alpineNoise(lx * 0.09 + 50, lz * 0.09 + 12);
-      const steep = smoothstep(0.72, 1.35, slope + (drift - 0.5) * 0.5);
+      const steep = smoothstep(0.83, 1.52, slope + (drift - 0.5) * 0.78);
       out.copy(snowBlue).lerp(snowLight, smoothstep(0.25, 0.7, drift));
       const strata = Math.sin(y * 0.34 + drift * 4) * 0.5 + 0.5;
       const rockR = rockDark.r + (rockLight.r - rockDark.r) * strata;
