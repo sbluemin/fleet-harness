@@ -1135,6 +1135,112 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }
   });
 
+  it("offers a goal's Console menu: opens it in the main window, renames it, archives it and takes that back", async () => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const goalId = "44444444-4444-4444-8444-444444444444";
+    let title = "Alpha goal";
+    let archived = false;
+    const posted: [string, unknown][] = [];
+    const goal = () => ({
+      ...reviewObjective([]), id: goalId, commodoreId: COMMODORE_A, title, awaitingReview: false, removed: null, archived: archived ? { at: 5 } : null,
+      members: [{ id: "a-member", role: "Builder", sessionName: null, launch: { mode: "model", model: "claude-fable-1m" } }],
+    });
+    const ts = { createdAt: 1, updatedAt: 1 };
+    const records = () => archived ? [] : [{ id: goalId, commodoreId: COMMODORE_A, theaterId: THEATER_B, title, ts }];
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
+      onRequest: async (path, init) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [{ kind: "text", seq: 1, at: 1, text: "Hello" }], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_A, alias: "Alpha", label: "Alpha", theaters: [] }] });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_A, "Alpha", THEATER_B));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: archived ? [] : [goal()], launch: { available: true } });
+        if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
+        if (path === "/api/v1/objectives/records") return jsonResponse({ objectiveRecords: records() });
+        if (path.startsWith("/api/v1/models/roster")) {
+          return jsonResponse({ roster: [{ id: "claude", label: "Claude", rows: [{ id: "claude-fable-1m", label: "Listed Fable", launch: { model: "claude-fable-1m" } }] }] });
+        }
+        if (init?.method === "POST" && typeof init.body === "string") posted.push([path, JSON.parse(init.body)]);
+        if (path === "/api/v1/objectives/objective/patch") {
+          title = "Renamed goal";
+          return jsonResponse({ objective: goal() });
+        }
+        if (path === `/api/v1/objectives/records/${goalId}/archive`) {
+          archived = true;
+          return jsonResponse({ archiveId: "archive-1", targetId: goalId, rootObjectiveId: goalId, objectiveIds: [goalId], archivedAt: 5, revision: 1 });
+        }
+        if (path === "/api/v1/objectives/records/archive/undo") {
+          archived = false;
+          return jsonResponse({ targetId: goalId, rootObjectiveId: goalId, restoredIds: [goalId], objectiveRecords: [] });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const onOpenMainWindow = vi.fn();
+    act(() => {
+      target = openTarget("home");
+      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow });
+    });
+    const click = (element: Element | null | undefined) => act(() => { (element as HTMLElement).click(); });
+    const until = (check: () => void) => vi.waitFor(async () => { await flushUi(20); check(); });
+    const row = () => root.querySelector(`[data-objective-panel-item="${goalId}"] li`);
+    const menu = () => root.querySelector('.group-context-menu-card[role="menu"]');
+    const rightClick = async () => {
+      act(() => { row()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
+      await flushUi();
+      return [...menu()!.querySelectorAll('[role^="menuitem"]')];
+    };
+    await until(() => expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy());
+    click(root.querySelector('[data-testid="companion-partner-avatar"]'));
+    await flushUi();
+    click(root.querySelector(`[data-partner-id="${COMMODORE_A}"]`));
+    await flushUi();
+    if (!root.querySelector(".commodore-objective-panel-list")) click(root.querySelector('[data-edge-chip="goals"]'));
+    await until(() => expect(row()).toBeTruthy());
+
+    // Escape puts away the menu alone. The chat stays.
+    await rightClick();
+    act(() => { menu()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await flushUi();
+    expect(menu()).toBeNull();
+    expect(target.talk.form).toBe("chat");
+
+    click((await rightClick())[0]);
+    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", commodoreId: COMMODORE_A, objectiveId: goalId }]]);
+
+    click((await rightClick())[1]);
+    await flushUi();
+    const input = row()!.querySelector("input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed goal");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await until(() => expect(posted).toContainEqual(["/api/v1/objectives/objective/patch", { objectiveId: goalId, patch: { title: "Renamed goal" } }]));
+
+    // A member not launched yet carries the name the Console's model list gives it.
+    click(row()!.querySelector("button"));
+    await until(() => expect(root.querySelector(`[data-command-board-sheet="${goalId}"]`)?.textContent).toContain("Listed Fable"));
+    act(() => { root.querySelector(`[data-command-board-sheet="${goalId}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await until(() => expect(row()?.closest("[inert]")).toBeNull());
+
+    click((await rightClick()).at(-1));
+    await until(() => expect(root.querySelector(".app-toast--undo")).toBeTruthy());
+    expect(getState().objectiveRecords).toEqual([]);
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: false, bubbles: true, cancelable: true })); });
+    await until(() => expect(posted.at(-1)).toEqual(["/api/v1/objectives/records/archive/undo", { targetId: goalId, archiveId: "archive-1" }]));
+    await until(() => expect(getState().objectiveRecords.map(({ id }) => id)).toEqual([goalId]));
+    expect(root.querySelector(".app-toast--undo")).toBeNull();
+  });
+
   it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
     const fixture = createCompanionFixture();
     const { slots } = createFakeScreenSlots({
