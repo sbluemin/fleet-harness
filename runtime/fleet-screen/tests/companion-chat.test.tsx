@@ -765,7 +765,8 @@ describe("mountScreen in a floating window", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
       target = openTarget("lab");
-      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
+      // Keep the English button label stable even if home's Korean settings arrive before the lab review.
+      handle = mountScreen(root, slots, { initialTarget: target, initialLocale: "en", onTalk: tell });
     });
     const card = () => root.querySelector("[data-notice-id]");
     // The card can paint before its actions. Confirmation replaces the first button.
