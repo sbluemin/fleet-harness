@@ -1,5 +1,4 @@
 import { useLayoutEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { useSelect } from "@fleet-console/ui/react";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -7,6 +6,7 @@ import { useCommodoreBrowserTabs, type CommodoreBrowserTab } from "../../browser
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
 import { ComposerRefIcon } from "../../execution/client/composer-primitives/inline-ref-icons.js";
 import { composerT } from "../../execution/client/composer-primitives/messages.js";
+import { InlineRefPresentation } from "../../execution/client/composer-primitives/rich-inline-editor.js";
 import type { ComposerInlineRef } from "../../execution/client/composer-primitives/rich-editor-model.js";
 import { inlineToolRef, tabLabels } from "./composer-tool-items.js";
 
@@ -36,20 +36,13 @@ export function ComposerTabStatus({ owner, tab, element, replace, taken, disable
   const changed = initial && shown && initial !== shown.documentId;
   const status = closed ? t("composer.tab.closed") : changed ? t("composer.tab.changed") : null;
 
-  // 토큰 바깥 DOM을 다시 쓰면 커서·선택·IME 조합이 끊긴다. 직렬화용 data-ref-label은 그대로 둔다.
-  useLayoutEffect(() => {
-    const name = element.querySelector(".fc-inline-ref-label");
-    if (name && name.textContent !== label) name.textContent = label;
-    element.title = status ? `${label} · ${status}` : label;
-    element.setAttribute("aria-label", element.title);
-  }, [element, label, status]);
-
-  if (!status) return null;
   const choices = closed && !disabled ? tabs.filter((item) => !taken.includes(item.id)) : [];
-  return createPortal(<span className="fc-tab-ref-status">
-    {status}
-    {choices.length > 0 && <ReplaceTab key={choices.map((item) => item.id).join(",")} label={label} tabs={choices} replace={replace} t={t} />}
-  </span>, element);
+  return <InlineRefPresentation element={element} label={label} status={status}>
+    {status && <span className="fc-tab-ref-status">
+      {status}
+      {choices.length > 0 && <ReplaceTab key={choices.map((item) => item.id).join(",")} label={label} tabs={choices} replace={replace} t={t} />}
+    </span>}
+  </InlineRefPresentation>;
 }
 
 function ReplaceTab({ label, tabs, replace, t }: {

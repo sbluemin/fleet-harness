@@ -159,6 +159,22 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   return span;
 }
 
+/** 토큰 바깥 DOM을 다시 쓰면 커서·선택·IME 조합이 끊긴다. 직렬화용 data-ref-label은 그대로 둔다. */
+export function InlineRefPresentation({ element, label, status, children }: {
+  readonly element: HTMLElement;
+  readonly label: string;
+  readonly status: string | null;
+  readonly children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    const name = element.querySelector(".fc-inline-ref-label");
+    if (name && name.textContent !== label) name.textContent = label;
+    element.title = status ? `${label} · ${status}` : label;
+    element.setAttribute("aria-label", element.title);
+  }, [element, label, status]);
+  return children ? createPortal(children, element) : null;
+}
+
 function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
   return {
     id: el.dataset.refId ?? "",
