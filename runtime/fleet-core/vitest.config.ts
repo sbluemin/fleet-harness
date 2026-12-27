@@ -21,6 +21,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: [path.join(workspaceRoot, "tests/vitest-wait-for.mjs")],
     globalSetup: ["./tests/vitest-global-setup.ts"],
     include: ["tests/**/*.test.ts", "features/*/tests/**/*.test.ts", "features/*/host/**/*.test.ts"],
     // built smoke self-skips unless FLEET_BUILT_SMOKE=1; keep it discoverable for explicit runs.
