@@ -1841,7 +1841,57 @@ async function trackFocus(tabId, afterKey = false) {
   await runScript(tabId, (key) => window.__fleetHandoff?.trackFocus(key), [afterKey]).catch(() => {});
 }
 
-async function handleComputer(tabId, input, hooks) {
+// Keep the original scroll chain in the isolated world. A different row
+// can be under the pointer by the time Chrome commits the wheel event.
+function beginWheel(coordinate, token) {
+  const x = coordinate?.[0] ?? Math.floor(innerWidth / 2);
+  const y = coordinate?.[1] ?? Math.floor(innerHeight / 2);
+  const chain = [];
+  let node = document.elementFromPoint(x, y);
+  while (node?.shadowRoot) {
+    const child = node.shadowRoot.elementFromPoint(x, y);
+    if (!child || child === node) break;
+    node = child;
+  }
+  const frame = node instanceof HTMLIFrameElement;
+  while (node) {
+    chain.push({ ref: new WeakRef(node), left: node.scrollLeft, top: node.scrollTop });
+    node = node.parentElement ?? node.getRootNode().host;
+  }
+  window.__fleetWheel = { token, chain, frame };
+  return { x, y, token, hidden: document.hidden };
+}
+
+async function readWheel(token, painted) {
+  const sample = window.__fleetWheel;
+  if (!sample || sample.token !== token) return null;
+  delete window.__fleetWheel;
+  if (!sample.chain.length) return null;
+  if (!document.hidden) {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+  let deltaX = 0;
+  let deltaY = 0;
+  for (const { ref, left, top } of sample.chain) {
+    const node = ref.deref();
+    if (!node?.isConnected) return null;
+    deltaX += node.scrollLeft - left;
+    deltaY += node.scrollTop - top;
+  }
+  // Hidden documents may still be waiting for a frame. Do not claim a
+  // stationary page when we cannot see the result or the child frame.
+  if (!deltaX && !deltaY && ((document.hidden && !painted) || sample.frame)) return null;
+  return { deltaX, deltaY };
+}
+
+async function measureWheel(tabId, sample) {
+  // A hidden tab can acknowledge input before applying it. Request a
+  // compositor frame without activating the tab or retaining the pixels.
+  if (sample.hidden) await cdpSend(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 1 });
+  return runScript(tabId, readWheel, [sample.token, sample.hidden]);
+}
+
+async function handleComputer(tabId, input, hooks, tab) {
   const action = String(input.action ?? "");
   if (action === "screenshot") return handleCapture(tabId, {});
   if (action === "zoom") return handleCapture(tabId, { region: input.region });
@@ -1964,14 +2014,24 @@ async function handleComputer(tabId, input, hooks) {
   }
 
   if (action === "scroll") {
-    const [x, y] = Array.isArray(input.coordinate) ? input.coordinate.map(Math.round) : [640, 360];
+    const coordinate = Array.isArray(input.coordinate) ? input.coordinate.map(Math.round) : null;
+    const sample = await runScript(tabId, beginWheel, [coordinate, crypto.randomUUID()]);
+    const x = sample?.x ?? coordinate?.[0] ?? Math.floor(tab.width / 2);
+    const y = sample?.y ?? coordinate?.[1] ?? Math.floor(tab.height / 2);
     const amount = (typeof input.scroll_amount === "number" ? input.scroll_amount : 3) * 100;
     const dir = input.scroll_direction ?? "down";
     const deltaX = dir === "left" ? -amount : dir === "right" ? amount : 0;
     const deltaY = dir === "up" ? -amount : dir === "down" ? amount : 0;
     await notifyCursor(hooks, { tabId, x, y, action, phase: "scroll" });
+    await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
-    return { ok: true, action, deltaX, deltaY, __cursor: { x, y, kind: "move", label: "scroll" } };
+    // Preserve requested deltas. Measurement is best effort and must never
+    // cause a second wheel event, even if the document stops painting.
+    const actual = sample?.token ? await Promise.race([
+      measureWheel(tabId, sample).catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 120)),
+    ]) : null;
+    return { ok: true, action, x, y, deltaX, deltaY, actual, __cursor: { x, y, kind: "move", label: "scroll" } };
   }
 
   throw new Error("chrome_action_invalid");
@@ -2183,7 +2243,7 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
     case "get_page_text": return handleGetPageText(tabId);
     case "act": return handleAct(tabId, input, hooks);
     case "form_input": return handleFormInput(tabId, input, hooks);
-    case "computer": return handleComputer(tabId, input, hooks);
+    case "computer": return handleComputer(tabId, input, hooks, current);
     case "wait_for": return handleWaitFor(tabId, input);
     case "capture": return handleCapture(tabId, input);
     case "read_console_messages": return handleConsoleMessages(tabId, input);
