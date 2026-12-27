@@ -28,7 +28,10 @@ export const barracks = [
   quarters("House", 331, 35.5, -right),
 ];
 
-export const avenue: Prop[] = [];
+export const avenue: Prop[] = [
+  { model: "Border", x: 373, z: -21.2 },
+  { model: "Border", x: 373, z: -11.8 },
+];
 for (const side of [-1, 1]) {
   for (const dx of side < 0 ? [9, 18, 29, 40, 48] : [10, 21, 33, 44, 51]) {
     avenue.push({ model: "Lantern", x: gate.x + dx, z: gate.z + side * 5.96 });

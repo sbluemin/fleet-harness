@@ -131,11 +131,19 @@ const grass = new Color(0x91bc5b);
 
 function lawn(x: number, z: number): number {
   if (x >= center.x || (x < 299 && z >= -35 && z <= -25)) return 0;
-  if (z >= 26 || z <= -110) return 1;
-  if (x >= 299 && z >= -60 && z <= -6) return 0;
+  if (z >= -6) {
+    const edge = base.courtEdge;
+    for (let i = 1; i < edge.length; i++) {
+      const [x0, z0] = edge[i - 1]!, [x1, z1] = edge[i]!;
+      if (z < z1) return x < x0 + (x1 - x0) * ramp(z0, z1, z) ? 1 : 0;
+    }
+    return 1;
+  }
+  if (z <= -110) return 1;
+  if (x >= 299 && z >= -60) return 0;
   if (z >= -97 && z < -60 && x > 278) return 0;
   const edge = Math.max(0, Math.max(-60 - z, z + 6, 299 - x));
-  return ramp(0, 4, edge) * Math.max(ramp(362, 332, x), ramp(8, 26, z), ramp(-97, -110, z));
+  return ramp(0, 4, edge) * Math.max(ramp(362, 332, x), ramp(-97, -110, z));
 }
 
 export const navalGround: RegionGround = {
@@ -176,7 +184,10 @@ export const navalGround: RegionGround = {
     return lawn(lx + center.x, lz);
   },
   tint(lx, lz, _y, out) {
-    out.setHex(0xc9c4af).lerp(grass, lawn(lx + center.x, lz));
+    const x = lx + center.x;
+    // 연석 아래까지 잔디색을 채워 경계 격자에 모래색이 비치지 않게 한다.
+    const yard = x >= 298 && x <= center.x && lz >= -7 && lz <= 26;
+    out.setHex(0xc9c4af).lerp(grass, yard ? 1 : lawn(x, lz));
     return 1;
   },
 };
