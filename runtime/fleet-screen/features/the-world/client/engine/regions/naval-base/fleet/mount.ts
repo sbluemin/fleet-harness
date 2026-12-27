@@ -86,6 +86,24 @@ function deckInstances(source: Mesh, poses: readonly Pose[], height: number) {
   return mesh;
 }
 
+/**
+ * Origin at the wheel contact plane, nose along +X. Pass the mounted naval-fleet
+ * group. Operations moves and removes this jet, the fleet owns and disposes
+ * the shared geometry and materials. Parked instances stay in place.
+ */
+export function makeDeckJet(fleet: Group): Group {
+  const jet = new Group();
+  jet.name = "deck-jet";
+  fleet.getObjectByName("Center")?.traverse(source => {
+    if (!(source instanceof InstancedMesh) || !source.name.startsWith("Jet0_")) return;
+    const piece = new Mesh(source.geometry, source.material);
+    piece.castShadow = true;
+    piece.receiveShadow = true;
+    jet.add(piece);
+  });
+  return jet;
+}
+
 function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, yaw = 0) {
   const lod = new LOD();
   lod.name = kind;
