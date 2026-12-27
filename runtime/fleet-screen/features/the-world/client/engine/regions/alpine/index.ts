@@ -16,7 +16,7 @@ import {
 
 const snowLight = new Color(0xf4faff);
 const snowBlue = new Color(0xc7e2ff);
-const rockLight = new Color(0xa0b3ca);
+const rockLight = new Color(0x9eb8d7);
 const rockDark = new Color(0x566d92);
 const glacier = new Color(0x6fc8f2);
 /** 발길에 다져져 흙빛이 비치는 눈길. */
@@ -55,9 +55,14 @@ export const alpineRegion: WorldRegionDefinition = {
       const dz = alpineGroundHeight(lx, lz + e, 0.56) - alpineGroundHeight(lx, lz - e, 0.56);
       const slope = Math.hypot(dx, dz) / (e * 2);
       const drift = alpineNoise(lx * 0.09 + 50, lz * 0.09 + 12);
-      const steep = smoothstep(0.83, 1.52, slope + (drift - 0.5) * 0.78);
+      // 걸을 수 있는 비탈에는 두께를 더하지 않고 땅 자체에 골과 눈선을 이어 그린다.
+      const fold = alpineNoise(lx * 0.18 + 41, lz * 0.16 + 21);
+      const bed = Math.sin(y * 0.79 + drift * 7 + lx * 0.21 + fold * 3);
+      const seam = smoothstep(0.32, 0.88, bed + (fold - 0.5) * 1.4);
+      const shelf = smoothstep(0.64, 1.42, slope) * (1 - smoothstep(2, 3.7, slope));
+      const steep = smoothstep(0.84, 1.62, slope + (drift - 0.5) * 0.92 + (fold - 0.5) * 0.8 - bed * 0.42) * (1 - seam * shelf * 0.94);
       out.copy(snowBlue).lerp(snowLight, smoothstep(0.25, 0.7, drift));
-      const strata = Math.sin(y * 0.34 + drift * 4) * 0.5 + 0.5;
+      const strata = 0.48 + bed * 0.29 + (fold - 0.5) * 0.42;
       const rockR = rockDark.r + (rockLight.r - rockDark.r) * strata;
       const rockG = rockDark.g + (rockLight.g - rockDark.g) * strata;
       const rockB = rockDark.b + (rockLight.b - rockDark.b) * strata;
