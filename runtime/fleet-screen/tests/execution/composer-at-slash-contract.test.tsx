@@ -15,7 +15,7 @@ import { publishBrowserEngine, readBrowserEngineBody } from "../../features/brow
 import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
 import { connectObjectiveRecordsSse } from "../../core/client/src/integration/objective-records-sse.js";
 import { bindViewModeLayoutPolicy } from "../../core/client/src/integration/view-mode-store.js";
-import { CommodoreComposer, readFlushedCommodoreComposerText } from "../../features/commodore/client/commodore-inbox-section.js";
+import { CommodoreComposer } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
 import { getComposerDraft } from "../../features/execution/client/objective-view-state.js";
 import { messageDelivery } from "../../features/execution/client/composer-primitives/message-delivery.js";
@@ -785,7 +785,7 @@ describe("unified @ and / composer contracts", () => {
     expect(blurReplay.emitted.length).toBe(blurCount);
   });
 
-  it("flushes deferred composition text on send and draft read without resurrecting cleared text on late compositionend", async () => {
+  it("flushes deferred composition text on send without resurrecting cleared text on late compositionend", async () => {
     const sent: string[] = [];
     const conn = createFakeServerConnection({
       id: "home",
@@ -826,9 +826,6 @@ describe("unified @ and / composer contracts", () => {
     act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
     field.textContent = "필요없을듯";
     act(() => { field.dispatchEvent(new Event("input", { bubbles: true })); });
-
-    // Draft readers like MobileRegister flush the deferred composing word before reading
-    expect(readFlushedCommodoreComposerText("ime-send-theater", store)).toBe("필요없을듯");
 
     // Continue composing further without Space, then press Send while preventing blur (ComposerSendButton behavior)
     field.textContent = "필요없을듯함";

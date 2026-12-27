@@ -21,12 +21,6 @@ export function registerComposerDraft(theaterId: string, handle: ComposerDraftHa
   return () => { if (handles.get(theaterId) === handle) handles.delete(theaterId); };
 }
 
-/** 사령관 입력창에 조합 중 미뤄 둔 글이 있으면 내보내고 현재 평문 초안을 돌려준다. */
-export function readRegisteredComposerText(theaterId: string): string | null {
-  const handle = handles.get(theaterId);
-  return handle ? handle.read().text : null;
-}
-
 /**
  * 입력창에 쓴 글로 `send`를 한 번 부른다. 글이 비어 있으면 아무것도 보내지 않고 입력창으로 초점만 옮긴다(`"empty"`).
  * 앞선 글이 보내지는 중이면 겹쳐 보내지 않는다(`"busy"`). 보내는 동안 입력창을 예약해 같은 글이 일반 메시지로 겹쳐 나가지 않게 하고,

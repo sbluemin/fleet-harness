@@ -14,7 +14,6 @@ import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } 
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
-import { MobileRegister } from "../../../core/client/src/chrome/mobile/mobile-register.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -518,7 +517,6 @@ function CommodoreMobileChat({ t, language, commodoreId, requestedAskId, failure
   readonly failure: string | null;
   readonly onFailureChange: (message: string | null) => void;
 }) {
-  const owner = useCommodoreList().find((item) => item.commodoreId === commodoreId) ?? null;
   const openReference = useCallback((objectiveId: string) => {
     setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
     openOwnedObjectiveOnPhone(commodoreId, objectiveId);
@@ -542,7 +540,6 @@ function CommodoreMobileChat({ t, language, commodoreId, requestedAskId, failure
         onOpenReportObjective={openReference}
         openBoardAction={openBoardAction}
         openUIOpen={openUIOpen}
-        beforeComposer={owner ? <MobileRegister owner={owner} openObjective={openReference} /> : undefined}
         inlineWorking
         failure={failure}
         onFailureChange={onFailureChange}

@@ -836,7 +836,8 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
 .group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
 :root[data-view-mode="mobile"] .group-chat-working.is-inline.is-capsule { flex-basis: 90px; }
-:root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: 40px; }
+:root[data-view-mode="mobile"] .group-chat-dock { --group-working-capsule-height: 40px; }
+:root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: var(--group-working-capsule-height); }
 /* 요약은 진행 줄 오른쪽 끝에 붙는다. 진행 줄은 왼쪽에서 시작한다. */
 .conversation-composer-top.is-unified > .conversation-composer-top-content { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
 /* 마지막 수단인 요약 스크롤도 같은 36px 안에서만 움직인다. OS 스크롤바가 줄 높이를 늘리지 않는다. */

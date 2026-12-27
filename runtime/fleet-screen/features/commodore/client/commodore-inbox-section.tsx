@@ -27,7 +27,7 @@ import { screenshotSource, type CapturedTab } from "../../browser/client/browser
 import { confirmScreenshotTab, useScreenshotTab } from "../../browser/client/browser-surface.js";
 import { CHROME_DISCONNECTED_CODE, isChromeSendFailure, useOpenFleetChromeSettings } from "../../browser/client/fleet-chrome-recovery.js";
 import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { readRegisteredComposerText, registerComposerDraft } from "./commodore-composer-bridge.js";
+import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
@@ -629,23 +629,6 @@ export function fillCommodoreComposerDraft(
   } else {
     bucket.pendingFocus.add(theaterId);
   }
-}
-
-/** 첨부·인용을 제외한 대화 초안의 평문만 읽는다. */
-export function useCommodoreComposerText(commodoreId: string): string {
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
-  const draft = commodoreDraft(commodoreId, undefined, undefined, server);
-  const { text, references } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
-  return referencePlainText(text, references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title })));
-}
-
-/** 조합 중 미뤄 둔 글까지 먼저 내보낸 뒤 사령관 입력창의 평문 초안을 읽는다. */
-export function readFlushedCommodoreComposerText(commodoreId: string, server?: ServerStore | null): string {
-  const registered = readRegisteredComposerText(commodoreId);
-  if (registered !== null) return registered;
-  const draft = commodoreDraft(commodoreId, undefined, undefined, server ?? getActiveServer());
-  const { text, references } = draft.read();
-  return referencePlainText(text, references.map(({ id, title, kind }) => ({ id, label: kind === "tab" ? "Fleet Browser" : title })));
 }
 
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
