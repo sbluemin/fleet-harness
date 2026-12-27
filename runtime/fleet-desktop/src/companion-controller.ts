@@ -903,9 +903,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const { x, y, width, height } = workAreaAround(card);
     const area = { x, y, width, height };
     const compact = talk.form === "chat" && chatHopPhase === "idle";
-    const room = compact && chatShrinkTimer !== null && placedRoom && containsBounds(placedRoom, card)
-      ? placedRoom
-      : compact ? clipBounds(roomAround(card), area) : area;
+    let room = area;
+    if (compact) {
+      room = clipBounds(roomAround(card), area);
+      if (placedRoom && chatShrinkTimer !== null && containsBounds(placedRoom, card)) room = placedRoom;
+      // Windows가 지난 그림을 새 창 원점에 한 장 더 표시할 수 있다. 끄는 동안은
+      // 모자라는 쪽만 넓히고 놓을 때 카드에 맞춘다. 입력 영역은 매번 갱신한다.
+      if (platform === "win32" && resizeStart && placedRoom) room = clipBounds(unionBounds(placedRoom, room), area);
+    }
     const current = chatWindow.getBounds();
     if (fresh || current.x !== room.x || current.y !== room.y || current.width !== room.width || current.height !== room.height) {
       applyWindowBounds(chatWindow, room);
@@ -2970,7 +2975,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       if (resizeStart === null) return { ok: true };
       const next = resizeCompanionBounds(resizeStart, edge, dx, dy, workAreaAround(resizeStart));
-      placeCard(next);
       if (phase === "end") {
         const changed = next.width !== resizeStart.width || next.height !== resizeStart.height;
         resizeStart = null;
@@ -2979,8 +2983,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           preferredSize = { width: next.width, height: next.height };
           saveScreen(next);
         }
-        applyChatHits();
       }
+      placeCard(next);
       emitChatTargetChanged();
       return { ok: true };
     },
