@@ -454,7 +454,10 @@
   -webkit-app-region: no-drag;
 }
 
+/* 대화가 단추 뒤로 지나가므로 이름표처럼 자기 면으로 글자를 읽히게 한다. */
 .companion-server-chip {
+  --server-chip-face: var(--surface-capsule);
+  --server-chip-rim: var(--surface-capsule-rim);
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -462,17 +465,22 @@
   max-width: 132px;
   height: 22px;
   padding: 0 9px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--server-chip-rim);
   border-radius: var(--radius-pill);
-  background: transparent;
+  background: var(--server-chip-face);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--t-xs);
   cursor: pointer;
 }
 
-.companion-server-chip[aria-pressed="true"] { background: var(--wash-selected); color: var(--text-primary); cursor: default; }
-.companion-server-chip[aria-pressed="false"]:hover { background: var(--wash-hover); color: var(--text-primary); }
+:root[data-theme="light"] .companion-server-chip {
+  --server-chip-face: var(--surface-round-control);
+  --server-chip-rim: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
+}
+
+.companion-server-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-primary) 14%, var(--server-chip-face)); color: var(--text-primary); cursor: default; }
+.companion-server-chip[aria-pressed="false"]:hover { background: color-mix(in srgb, var(--text-primary) 6%, var(--server-chip-face)); color: var(--text-primary); }
 .companion-server-chip:focus-visible { outline: none; box-shadow: var(--focus-face); }
 .companion-server-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .companion-server-chip-count { flex: none; font-variant-numeric: tabular-nums; }
