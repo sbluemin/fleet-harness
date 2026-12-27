@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/index.js";
@@ -19,7 +20,10 @@ const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "
 export function MobileTopBar() {
   const t = useT();
   const claimed = useMobileBar();
-  const returnTo = taskforceMemberReturn(useMobileDestination());
+  const destination = useMobileDestination();
+  const returnTo = taskforceMemberReturn(destination);
+  // 독립 목표 화면은 하위 탭 부제와 메뉴에 목표 제목을 싣는다.
+  const detailId = destination.kind === "plugin" && destination.entryId === "objectives" ? destination.params?.objectiveId : undefined;
   const bar = claimed ?? DEFAULT_BAR;
   const showMenu = bar.leading === "menu" && !returnTo;
   const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
@@ -56,7 +60,7 @@ export function MobileTopBar() {
               {bar.portrait.section}
             </span>
           ) : null}
-          <span className="mobile-portrait-name-text">{bar.title}</span>
+          <span className="mobile-portrait-name-text"><SwarmGlyph mode={bar.objectiveMode} />{bar.title}</span>
           {bar.portrait.unread ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
         </span>
       </button>
@@ -65,8 +69,8 @@ export function MobileTopBar() {
     <ConversationPill key={titleKey} mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
   ) : (
     <h1 key={titleKey} className="mobile-top-bar-title mobile-top-bar-swap">
-      <span className="mobile-top-bar-name">{bar.title}</span>
-      {bar.subtitle ? <small>{bar.subtitle}</small> : null}
+      <span className="mobile-top-bar-name"><SwarmGlyph mode={bar.objectiveMode} />{bar.title}</span>
+      {bar.subtitle ? <small><SwarmGlyph referenceId={detailId} />{bar.subtitle}</small> : null}
     </h1>
   );
 
@@ -90,7 +94,7 @@ export function MobileTopBar() {
       {bar.menu && menuOpen ? (
         <MobileMenu
           label={bar.menu.label}
-          caption={bar.menu.caption}
+          caption={bar.menu.caption ? <><SwarmGlyph mode={bar.objectiveMode} referenceId={detailId} />{bar.menu.caption}</> : undefined}
           // 항목 동작도 가장 최근 렌더의 클로저를 쓴다.
           items={bar.menu.items.map((item) => ({ ...item, run: () => getLiveMobileBar()?.menu?.items.find((live) => live.id === item.id)?.run() }))}
           onClose={() => setMenuOpen(false)}

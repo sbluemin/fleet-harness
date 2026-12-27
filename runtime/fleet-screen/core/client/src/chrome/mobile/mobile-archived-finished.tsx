@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -35,7 +36,7 @@ export function MobileArchivedFinished({ commodoreId, leave }: {
                 ? <KeyedAvatar avatarKey={objectiveRecordAvatarKey(item.avatarObjectiveId)} role="commander" state="done" size={40} label="" decorative />
                 : <span className="mobile-conv-round is-static">{entryIconOf(bindings, entryId)}</span>}</span>
               <span className="mobile-conv-row-copy">
-                <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{item.title}</span></span>
+                <span className="mobile-conv-row-top"><span className="mobile-conv-row-title"><SwarmGlyph referenceId={item.avatarObjectiveId} />{item.title}</span></span>
                 <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-done">{t("mobile.search.state.done")}</span>{item.detail ? ` · ${item.detail}` : null}</span>
               </span>
             </button>

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
@@ -153,6 +154,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   useClaimMobileBar({
     variant: "centered",
     title: objectiveRecord.title,
+    objectiveMode: conversation.executionMode,
     ...(statusWord ? { subtitle: statusWord } : {}),
     leading: "back",
     round: true,
@@ -356,7 +358,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
         <div className="mobile-info-hero">
           <ConversationAvatar conversation={conversation} size={110} />
           <button type="button" data-press="r1" className="mobile-info-title" onClick={() => pushMobileSheet({ kind: "rename", objectiveId: objectiveRecord.id })}>
-            <strong>{objectiveRecord.title}</strong>
+            <strong><SwarmGlyph mode={conversation.executionMode} />{objectiveRecord.title}</strong>
             <small>{[theaterLabel, harnessLabel].filter(Boolean).join(" · ")}</small>
           </button>
         </div>

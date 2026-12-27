@@ -305,21 +305,30 @@
   border-radius: var(--radius-md);
   --pr-r: var(--radius-md);
 }
-:root[data-view-mode="mobile"] .mobile-home-objective-dot {
+:root[data-view-mode="mobile"] .mobile-home-objective-mark {
+  display: grid;
+  place-items: center;
   flex: none;
+  /* 7px 점이 쓰던 자리를 유지하고 양쪽 여백으로 글리프를 넓힌다. */
+  width: 7px;
+  grid-template-columns: 100%;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-mark.is-awaiting {
+  color: var(--m-awaiting);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-mark.is-running {
+  color: var(--m-running);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-mark.is-idle {
+  color: var(--m-idle);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-dot {
   width: 7px;
   height: 7px;
-  background: var(--m-text-muted);
+  background: currentColor;
   border-radius: 50%;
-}
-:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-awaiting {
-  background: var(--m-awaiting);
-}
-:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-running {
-  background: var(--m-running);
-}
-:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-idle {
-  background: var(--m-idle);
 }
 :root[data-view-mode="mobile"] .mobile-home-objective-title {
   flex: 1;

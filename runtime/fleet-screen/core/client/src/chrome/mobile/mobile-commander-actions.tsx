@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { createContext, useContext } from "react";
 
 import type { SideBarRowItem } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
@@ -27,7 +28,7 @@ export function useMobileCommanderActions(): (item: SideBarRowItem) => void {
     } : item.row.archive;
     const items = mobileObjectiveActions({ t, onRename: rename, onArchive: archive });
     pushMobileSheet({ kind: "custom", render: (close) => (
-      <MobileSheet title={item.layout.cluster.title} ariaLabel={t("mobile.bar.objectiveRecordMenu")} className="mobile-commander-actions-sheet" onClose={close} focusInputOnTouch={false}>
+      <MobileSheet title={<><SwarmGlyph mode={item.layout.cluster.executionMode} />{item.layout.cluster.title}</>} ariaLabel={t("mobile.bar.objectiveRecordMenu")} className="mobile-commander-actions-sheet" onClose={close} focusInputOnTouch={false}>
         <div className="mobile-commander-action-group">
           {items.map((action) => <button type="button" data-press="r2" key={action.id} className="mobile-sheet-row" disabled={action.disabled} onClick={() => runAfterSheetRelease(action.run)}>
             <span className="mobile-sheet-row-glyph">{action.icon}</span><span>{action.label}</span>

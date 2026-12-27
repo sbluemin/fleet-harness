@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { mobileObjectiveMode } from "./mobile-objective-label.js";
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -214,7 +216,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
 
   const filteredList = useMemo(() => {
     if (filter === "turn") return [];
-    const options: { readonly id: string; readonly label: string; readonly title: string; readonly onOpen: () => void }[] = [];
+    const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly onOpen: () => void }[] = [];
     if (filter === "all") {
       for (const [id, name] of ownerNames) {
         if (matches(name)) {
@@ -253,7 +255,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       options.push({
         id: `goal:${goal.id}`,
         label: `${ownerName} · ${badge}${date}`,
-        title: stripOwnerPrefix(goal.title, ownerName),
+        title: <><SwarmGlyph mode={goal.executionMode} />{stripOwnerPrefix(goal.title, ownerName)}</>,
         onOpen: () => openGoal(goal.id, goal.theaterId),
       });
     }
@@ -327,11 +329,11 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         : openGoal(item.objective.id, item.objective.theaterId)
                     )}
                   >
-                    <span className="mobile-group-row-icon" aria-hidden="true">
-                      <MobileIcon name={item.kind === "ask" ? "chat" : "target"} size={18} />
-                    </span>
+                    {item.kind === "ask" ? (
+                      <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="chat" size={18} /></span>
+                    ) : null}
                     <span className="mobile-group-row-copy">
-                      {title}
+                      {item.kind !== "ask" ? <SwarmGlyph mode={item.objective.executionMode} /> : null}{title}
                       <small className="is-awaiting">{`${ownerName} · ${copy[item.kind]}`}</small>
                     </span>
                     <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
@@ -365,7 +367,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                           decorative
                         />
                         <span className="mobile-group-row-copy">
-                          {row.objectiveRecord.title}
+                          <SwarmGlyph mode={mobileObjectiveMode(clusterIndex, row.objectiveRecord.id)} />{row.objectiveRecord.title}
                           <small className="is-awaiting"><AttentionReason row={row} /></small>
                         </span>
                       </button>
@@ -401,7 +403,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                       >
                         <span className="mobile-group-row-icon" aria-hidden="true">{entryIconOf(bindings, row.entryId)}</span>
                         <span className="mobile-group-row-copy">
-                          {row.item.title}
+                          <SwarmGlyph mode={row.clusterId ? clusterIndex.layouts.get(row.clusterId)?.cluster.executionMode : undefined} />{row.item.title}
                           <small className="is-awaiting"><AttentionReason row={row} /></small>
                         </span>
                         {sourceName(row.entryId) ? <span className="mobile-group-row-value">{sourceName(row.entryId)}</span> : null}

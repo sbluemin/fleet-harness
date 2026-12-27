@@ -30,7 +30,7 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
  * 동작을 끝내는 버튼은 `closeMobileSheets`로 모두 닫는다.
  */
 export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = false, direction = "bottom", footer, children, className, focusInputOnTouch = true, dismissible = true, scrimDismissible = true, describedBy }: {
-  readonly title?: string;
+  readonly title?: ReactNode;
   readonly ariaLabel?: string;
   /** 제목 없이 여는 시트가 질문을 가리키는 자리 — 확인 시트가 질문 한 문장을 가리킨다. */
   readonly labelledBy?: string;

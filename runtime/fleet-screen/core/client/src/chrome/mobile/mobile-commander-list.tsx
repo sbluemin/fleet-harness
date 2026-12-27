@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
 import { activityOf, groupObjectiveCardRows } from "../../../../../features/workspace/client/commander-tab/commander-sort.js";
@@ -111,7 +112,7 @@ function CommanderRow({ item, leave }: { readonly item: SideBarRowItem; readonly
         onContextMenu={(event) => { event.preventDefault(); if (!longPress.claimContextMenu(event)) openActions(item); }}>
         <span className="mobile-conv-row-av"><ClusterRowAvatar item={item} rowState={state} label={label} size={40} decorative /></span>
         <span className="mobile-conv-row-copy">
-          <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{layout.cluster.title}</span>{activity !== undefined ? <time className="mobile-conv-row-aside" dateTime={new Date(activity).toISOString()}>{time(activity)}</time> : null}</span>
+          <span className="mobile-conv-row-top"><span className="mobile-conv-row-title"><SwarmGlyph mode={layout.cluster.executionMode} />{layout.cluster.title}</span>{activity !== undefined ? <time className="mobile-conv-row-aside" dateTime={new Date(activity).toISOString()}>{time(activity)}</time> : null}</span>
           <span className="mobile-commander-line">
             <ClusterRowProgress progress={row.progress} />
             <span className={`mobile-conv-state is-${row.personTurnAt !== undefined ? "awaiting" : state}`}>{conversationLine}</span>
