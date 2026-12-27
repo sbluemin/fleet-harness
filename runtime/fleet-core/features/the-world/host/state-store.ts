@@ -394,6 +394,11 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
       }
 
       if (patch.clearActivityState === true) {
+        if (patch.clearWardrobe && snapshot.state.wardrobe.owned.length) {
+          nextState.wardrobe = { owned: [], outfits: {} };
+          nextPersistedFields.add("wardrobe");
+          changed = true;
+        }
         const hadItems = Object.keys(snapshot.state.activityItems).length > 0;
         const hadRecords = Object.keys(snapshot.state.activityRecords).length > 0;
         const hadNotes = Object.keys(snapshot.state.activityNotes).length > 0;

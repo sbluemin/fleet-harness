@@ -1321,6 +1321,7 @@ interface WorldBucket {
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
   activityStateUpdatedAt: number;
   activityClearGen: number;
+  supportsWardrobe: boolean;
   propCheckPending: boolean;
   checkedInitialProps: boolean;
   activityWriteChain: Promise<void>;
@@ -1775,6 +1776,7 @@ function applyTheWorldFieldsToBucket(
         break;
       }
       case "wardrobe": {
+        bucket.supportsWardrobe = serverState.wardrobe !== undefined;
         const val = sanitizeWorldWardrobe(serverState.wardrobe);
         if (JSON.stringify(cur.wardrobe) !== JSON.stringify(val)) {
           next.wardrobe = val;
@@ -2561,6 +2563,7 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     worldFieldInflight: createZeroWorldFieldRecord(),
     activityStateUpdatedAt: -1,
     activityClearGen: 0,
+    supportsWardrobe: false,
     propCheckPending: false,
     checkedInitialProps: false,
     activityWriteChain: Promise.resolve(),
@@ -2812,6 +2815,8 @@ export async function checkWorldProps(villages: readonly WorldVillageSpec[], x: 
   const { bucket, server } = resolveBucket();
   if (!server || !bucket.worldStateLoaded || bucket.propCheckPending || bucket.state.lifecycle !== "open"
     || !server.isOpen() || server.isReadOnly()) return;
+  if (bucket.worldFieldInflight.wardrobe || bucket.worldFieldInflight.unlockedStamps || bucket.worldFieldInflight.caughtFishCounts) return;
+  const generation = bucket.activityClearGen;
   bucket.propCheckPending = true;
   try {
     const initial = !bucket.checkedInitialProps;
@@ -2820,7 +2825,7 @@ export async function checkWorldProps(villages: readonly WorldVillageSpec[], x: 
       for (let i = 0; i < ids.length; i += MAX_ACTIVITY_MUTATION_OPS) {
         const batch = ids.slice(i, i + MAX_ACTIVITY_MUTATION_OPS);
         const result = await mutateWorldActivityState({ wardrobe: { acquire: batch } }, server);
-        if (!result.applied) return false;
+        if (!result.applied || bucket.activityClearGen !== generation) return false;
         notifyPropUnlocks(server, batch, fromHistory);
       }
       return true;
@@ -5759,6 +5764,7 @@ async function clearWorldActivityStateOnServer(
 ): Promise<void> {
   if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
   const activityFields: readonly TheWorldPersistedField[] = [
+    "wardrobe",
     "activityItems",
     "activityRecords",
     "activityNotes",
@@ -5777,7 +5783,7 @@ async function clearWorldActivityStateOnServer(
     const res = await server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ clearActivityState: true }),
+      body: JSON.stringify({ clearActivityState: true, clearWardrobe: bucket.supportsWardrobe || undefined }),
     });
     if (!res.ok || bucket.disposed) {
       if (!bucket.disposed && bucket.activityClearGen === clearGen) {
@@ -5889,6 +5895,7 @@ export function resetWorldProgressData(explicitServer?: ServerStore | null): voi
     bucket.worldFieldSeq[field] += 1;
   }
   bucket.activityClearGen += 1;
+  bucket.checkedInitialProps = false;
   const activityClearGen = bucket.activityClearGen;
   for (const commodoreId of affectedCommodoreIds) {
     for (const field of COMMODORE_WORLD_FIELDS) {
@@ -5907,6 +5914,7 @@ export function resetWorldProgressData(explicitServer?: ServerStore | null): voi
     mailboxReadKeys: [],
     pinnedDestinations: [],
     focusTodaySessions: 0,
+    wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},
     activityNotes: {},
