@@ -75,7 +75,7 @@ export interface CompanionShortcutPrefs {
 }
 
 export interface CompanionPrefs {
-  readonly chatSize?: { readonly width: number; readonly height: number };
+  readonly screenSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
@@ -213,12 +213,12 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
   const enabled = true;
   const snoozed = record.snoozed === true ? true : undefined;
-  let chatSize: { readonly width: number; readonly height: number } | undefined;
-  const size = record.chatSize;
+  let screenSize: { readonly width: number; readonly height: number } | undefined;
+  const size = record.screenSize;
   if (typeof size === "object" && size !== null) {
     const { width, height } = size as Record<string, unknown>;
     if (isFiniteNumber(width) && width > 0 && isFiniteNumber(height) && height > 0) {
-      chatSize = { width, height };
+      screenSize = { width, height };
     }
   }
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
@@ -245,7 +245,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   return {
     enabled,
     ...(snoozed ? { snoozed } : {}),
-    ...(chatSize ? { chatSize } : {}),
+    ...(screenSize ? { screenSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),

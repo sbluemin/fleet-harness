@@ -618,7 +618,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = cardOnScreen(chat, controller);
     expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-    expect(chatBounds).toMatchObject({ width: 460, height: 620 });
+    expect(chatBounds).toMatchObject({ width: 1080, height: 760 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
@@ -909,7 +909,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.talk({ event: { type: "chat" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
       const overlay = overlays[0]!;
       const chat = chats[0]!;
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 1268, width: 460, height: 620 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 648, width: 1080, height: 760 });
 
       // 100% -> 125% -> 150%: anchor scales with workArea and card stays strictly inside bounds.
       displays.setWorkArea(shrunk125);
@@ -938,13 +938,13 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(vi.mocked(chat.win.setShape!).mock.calls.length).toBeGreaterThan(shapesBeforeSettle);
 
       // User-moved card stays put when it fits inside the new workArea, clamps only on overflow, and restores on grow-back.
-      controller.moveChat({ x: 120, y: 140, phase: "start" });
-      controller.moveChat({ x: 120, y: 140, phase: "move" });
-      controller.moveChat({ x: 120, y: 140, phase: "end" });
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+      controller.moveChat({ x: 120, y: 60, phase: "start" });
+      controller.moveChat({ x: 120, y: 60, phase: "move" });
+      controller.moveChat({ x: 120, y: 60, phase: "end" });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
 
       displays.setWorkArea(shrunk125);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
 
       displays.setWorkArea(shrunk150);
       const clampedMoved = cardOnScreen(chat, controller);
@@ -952,7 +952,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(clampedMoved.y + clampedMoved.height).toBeLessThanOrEqual(shrunk150.height);
 
       displays.setWorkArea(area100);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 140, width: 460, height: 620 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
 
       // Quick input and planning deck also stay inside the scaled workArea.
       controller.talk({ event: { type: "close" } });
@@ -1378,16 +1378,16 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
-      expect(saved.chatSize).toBeUndefined();
+      expect(saved.screenSize).toBeUndefined();
       // The enlarged card moves too, and shrinks back as far from its first place as it was moved.
       controller.enlargeChat({ on: true });
       const wide = targets.at(-1)!.card;
       controller.moveChat({ x: wide.x, y: wide.y, phase: "start" });
       controller.moveChat({ x: wide.x - 9_999, y: wide.y, phase: "move" });
-      controller.moveChat({ x: wide.x - 60, y: wide.y - 40, phase: "end" });
-      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { ...wide, x: wide.x - 60, y: wide.y - 40 } });
+      controller.moveChat({ x: wide.x + 60, y: wide.y - 40, phase: "end" });
+      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { ...wide, x: wide.x + 60, y: wide.y - 40 } });
       controller.enlargeChat({ on: false });
-      expect(targets.at(-1)!.card).toEqual({ ...flow.card, x: flow.card.x - 60, y: flow.card.y - 40 });
+      expect(targets.at(-1)!.card).toEqual({ ...flow.card, x: flow.card.x + 60, y: flow.card.y - 40 });
       vi.advanceTimersByTime(1_000);
       // Windows clips what is drawn outside the window shape, so the shape waits for the card to finish shrinking on screen.
       controller.chatHop({ phase: "drawn", seq: flow.hop!.seq });
@@ -1439,7 +1439,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(chosen.width).toBeGreaterThan(1024);
       expect(chosen.height).toBeGreaterThan(700);
       expect(carry({ x: 1600, y: 200 }, { x: 900, y: 200 }, -300)).toEqual(expect.toSatisfy(inside));
-      expect(saved.chatSize).toEqual(chosen);
+      expect(saved.screenSize).toEqual(chosen);
       expect(carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40)).toMatchObject(chosen);
       controller.dispose();
     } finally {
@@ -1607,7 +1607,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + bubble1.height + 3 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
-      const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
+      const widened = { x: workArea.x + (workArea.width - 1080) / 2, y: workArea.y + Math.round((workArea.height - 760) / 2), width: 1080, height: 760 };
       const onlyInChat = { x: widened.x + 20, y: widened.y + widened.height - 20 };
       expect(await chatTakesClicksAt(onlyInChat)).toBe(false);
       controller.talk({ event: { type: "chat" } });

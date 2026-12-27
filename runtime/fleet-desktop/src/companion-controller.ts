@@ -10,8 +10,6 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   ADMIRAL_QUICK_WIDTH,
-  COMPANION_CHAT_DEFAULT_HEIGHT,
-  COMPANION_CHAT_DEFAULT_WIDTH,
   ADMIRAL_WAYS_SIZE,
   carryCompanionHome,
   computeAdmiralQuickBounds,
@@ -121,6 +119,8 @@ const ENTER_PREPARE_MS = 600;
 const QUICK_DRAWN_TIMEOUT_MS = 150;
 /** 퀵 입력이 닫히며 물러나는 움직임(240ms)이 끝날 때까지 창을 붙드는 시간. */
 const QUICK_CLOSE_MS = 260;
+/** 왼쪽 사이드바와 대화를 함께 놓는 데스크톱 화면 크기. 퀵 입력의 너비는 별개다. */
+const DEFAULT_SCREEN_SIZE = { width: 1080, height: 760 };
 /** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
 const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
@@ -432,7 +432,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sessionActive = false;
   // 숨김은 저장해 앱을 다시 켜거나 업데이트 재시작 뒤에도 유지한다.
   let snoozed = prefs.snoozed === true;
-  let preferredSize = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
+  let preferredSize = prefs.screenSize ?? DEFAULT_SCREEN_SIZE;
   let pinnedDisplayId: number | undefined = prefs.displayId;
   let activeDisplayId: number | undefined = prefs.displayId;
   let position: CompanionSavedPosition | undefined = prefs.position;
@@ -451,7 +451,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deps.store.save({
       enabled,
       ...(snoozed ? { snoozed: true } : {}),
-      chatSize: preferredSize,
+      screenSize: preferredSize,
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
@@ -1108,9 +1108,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const card = quickBounds();
     return { side, x: workArea.x + x - card.x + cardInRoom.x, y: workArea.y + y - card.y + cardInRoom.y };
   };
-  const chatBounds = (): CompanionBounds => talk.form === "quick"
-    ? quickBounds()
-    : computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
+  const chatBounds = (): CompanionBounds => {
+    if (talk.form === "quick") return quickBounds();
+    const near = computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
+    // 제독이 카드로 들어가므로 그 옆 자리가 좁아도 사이드바나 사람이 고른 폭을 줄이지 않는다.
+    if (chatAnchor && near.width >= preferredSize.width) return near;
+    return fitCompanionBounds(workArea, {
+      x: workArea.x + (workArea.width - preferredSize.width) / 2,
+      y: workArea.y + (workArea.height - preferredSize.height) / 2,
+      ...preferredSize,
+    });
+  };
 
   const setTalk = (next: AdmiralTalk): void => {
     const changesLayer = (talk.form === "quick") !== (next.form === "quick");
