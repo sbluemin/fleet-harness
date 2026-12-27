@@ -270,8 +270,6 @@
   .the-world-collection-page { margin-bottom: 12px; }
   .the-world-collection-detail > .the-world-prop-art { width: 80px; }
 }
-.the-world-customizer-tabs:has(> :nth-child(3)) { grid-template-columns: auto auto auto; }
-.the-world-customizer-tabs:has(> :nth-child(3)) button { padding-inline: 3px; height: auto; min-height: 30px; }
 .the-world-prop-pop {
   position: absolute;
   z-index: 16;
