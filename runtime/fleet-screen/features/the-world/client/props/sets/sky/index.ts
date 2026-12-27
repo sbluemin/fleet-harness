@@ -9,7 +9,6 @@ export default {
       name: { ko: "소나기 구름 배낭", en: "Raincloud Pack" },
       description: { ko: "번개 모양 잠금쇠 아래로 빗방울 두 알이 달랑여요.", en: "Two raindrops hang beneath a lightning-bolt clasp." },
       hint: { ko: "비 오는 날 연잎 우산을 펼쳐 보세요.", en: "Open your leaf umbrella in the rain." },
-      offset: [0, 0, 0.055],
       unlock: { kind: "record", source: "stamp", id: "rain_umbrella_walk" },
     },
     {
@@ -17,7 +16,6 @@ export default {
       name: { ko: "무지개 목도리", en: "Rainbow Scarf" },
       description: { ko: "무지개 끝에서 한 줄씩 떠 온 다섯 빛깔 목도리예요.", en: "Five bands of color knitted from the end of a rainbow." },
       hint: { ko: "비가 그치면 무지개 끝을 찾아가세요.", en: "Find the rainbow’s end after the rain." },
-      offset: [0, 0, -0.04],
       unlock: { kind: "record", id: "rainbow_end:found" },
     },
     {
@@ -25,7 +23,6 @@ export default {
       name: { ko: "첫눈 목걸이", en: "First Snow Pendant" },
       description: { ko: "체온에도 녹지 않는 첫눈 한 송이를 꿰었어요.", en: "A single snowflake that stays frozen against your heart." },
       hint: { ko: "눈 오는 날 광장에서 눈사람을 완성하세요.", en: "Build a snowman in the snowy plaza." },
-      offset: [0, 0, -0.05],
       unlock: { kind: "record", id: "snowman:built" },
     },
     {
@@ -33,7 +30,6 @@ export default {
       name: { ko: "초승달 머리핀", en: "Crescent Pin" },
       description: { ko: "초승달이 금빛 별과 분홍 별을 나란히 품었어요.", en: "A crescent cradles a golden star and a pink one." },
       hint: { ko: "단풍 천문대의 망원경 곁을 살펴보세요.", en: "Look beside the telescope at Maple Observatory." },
-      offset: [0, -0.095, 0],
       unlock: { kind: "discover", x: 282.8, z: -299.8, radius: 4 },
     },
     {
@@ -49,7 +45,7 @@ export default {
       name: { ko: "벚꽃 부채", en: "Cherry Blossom Fan" },
       description: { ko: "활짝 펼치면 부챗살마다 벚꽃 한 잎이 피어요.", en: "A cherry blossom petal opens along each rib." },
       hint: { ko: "온천의 벚꽃 입욕제로 가리비를 물들여 보세요.", en: "Dye a fan scallop with sakura bath salt from the springs." },
-      offset: [0.085, 0.195, -0.045], scale: 0.9,
+      scale: 0.9,
       unlock: { kind: "craft", costs: [{ id: "bath_salt:sakura", count: 1 }, { id: "shell:scallop", count: 1 }] },
     },
     {
@@ -57,7 +53,7 @@ export default {
       name: { ko: "별빛 랜턴", en: "Starlight Lantern" },
       description: { ko: "밤길에 앞장서는 작은 별 하나를 담았어요.", en: "A single star lights the path home at night." },
       hint: { ko: "항구의 바다 유리조각에 달빛을 담으세요.", en: "Catch moonlight in sea glass from the harbor." },
-      offset: [0, 0.235, -0.085], scale: 0.85,
+      scale: 0.85,
       unlock: { kind: "craft", costs: [{ id: "drift:sea_glass", count: 1 }, { id: "bath_salt:moon_mineral", count: 1 }] },
     },
     {
@@ -65,7 +61,6 @@ export default {
       name: { ko: "길잡이 망원경", en: "Navigator’s Telescope" },
       description: { ko: "푸른 렌즈에 낮에도 보이는 별 하나가 맺혀요.", en: "A daytime star glints in the blue lens." },
       hint: { ko: "항해 수첩에 도장 네 개를 모으세요.", en: "Earn four stamps in the voyage log." },
-      offset: [0, 0.235, -0.08],
       unlock: { kind: "record", source: "stamp", id: "total", min: 4 },
     },
     {
@@ -80,7 +75,6 @@ export default {
       name: { ko: "오로라 날개", en: "Aurora Wings" },
       description: { ko: "오로라 두 줄기를 나비 날개처럼 접었어요.", en: "Twin ribbons of northern light folded into butterfly wings." },
       hint: { ko: "황금 하늘 고리를 세 번 연속 통과하세요.", en: "Fly through three golden sky rings in a row." },
-      offset: [0, 0, 0.045],
       unlock: { kind: "record", source: "stamp", id: "sky_ring_combo" },
     },
     {
@@ -88,7 +82,6 @@ export default {
       name: { ko: "사계절 별자리 관", en: "Four Skies Diadem" },
       description: { ko: "네 계절에 그린 별자리를 금실로 이었어요.", en: "Gold thread joins the constellations of four seasons." },
       hint: { ko: "네 계절의 하늘마다 첫 별자리를 하나씩 남기세요.", en: "Chart the first constellation in each of the four seasons." },
-      offset: [0, -0.07, 0],
       unlock: { kind: "all", conditions: [
         { kind: "record", id: "constellation:spring-1" },
         { kind: "record", id: "constellation:summer-1" },
@@ -108,7 +101,6 @@ export default {
       name: { ko: "은하수 후광", en: "Milky Way Halo" },
       description: { ko: "두 별길이 만나고 작은 행성이 그 곁을 돌아요.", en: "Two star paths cross beside a tiny ringed planet." },
       hint: { ko: "밤하늘과 날씨 소품 열두 개를 모두 모으세요.", en: "Collect all twelve Night Sky & Weather pieces." },
-      offset: [0, 0.24, 0],
       unlock: { kind: "complete" },
     },
   ],
