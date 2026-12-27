@@ -92,7 +92,7 @@ function QuickBubbleItem({
   readonly delayMs: number;
   readonly seeInChatLabel: string;
   readonly onChat: () => void;
-  readonly onHeight: (id: string, height: number) => void;
+  readonly onHeight: (id: string, height: number, maxLines: number) => void;
 }) {
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLParagraphElement | null>(null);
@@ -107,7 +107,7 @@ function QuickBubbleItem({
     }
     const bubble = bubbleRef.current;
     if (bubble && bubble.offsetHeight > 0) {
-      onHeight(item.id, bubble.offsetHeight);
+      onHeight(item.id, bubble.offsetHeight, maxLines);
     }
   }, [item.id, item.text, maxLines, onHeight]);
 
@@ -176,7 +176,9 @@ export function QuickAdmiralBubbleStack({
   const calm = reducedMotion ?? systemReduced;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(false);
+  /** 말풍선별 기본(축소 전) 높이. 최신 말의 4줄 높이와 이전 말의 2줄 높이를 따로 보존해 축소 모드 왕복을 막는다. */
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const expandedHeightsRef = useRef<Map<string, number>>(new Map());
   /** 직전 렌더에서 각 말풍선의 변환 전(layout) 좌표. */
   const prevSnapshotsRef = useRef<Map<string, BubbleSnapshot>>(new Map());
   const prevStackHeightRef = useRef<number | null>(null);
@@ -203,9 +205,10 @@ export function QuickAdmiralBubbleStack({
   }, []);
 
   const onBubbleHeight = useMemo(
-    () => (id: string, height: number) => {
-      if (measuredHeightsRef.current.get(id) === height) return;
-      measuredHeightsRef.current.set(id, height);
+    () => (id: string, height: number, maxLines: number) => {
+      const bucket = maxLines >= 4 ? expandedHeightsRef.current : measuredHeightsRef.current;
+      if (bucket.get(id) === height) return;
+      bucket.set(id, height);
       setMeasureVersion((v) => v + 1);
     },
     [],
@@ -234,7 +237,10 @@ export function QuickAdmiralBubbleStack({
       }
       const heights = messages.map((msg, idx) => {
         const isNewest = idx === messages.length - 1;
-        return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, isNewest ? 4 : 2);
+        if (isNewest) {
+          return expandedHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 4);
+        }
+        return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 2);
       });
       const next = resolveQuickBubbleLayout({
         cardTop: card.offsetTop,
