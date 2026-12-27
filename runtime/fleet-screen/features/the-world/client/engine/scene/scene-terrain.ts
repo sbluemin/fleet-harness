@@ -175,7 +175,7 @@ export function syncTerrainTerraceCaches(
   for (let i = 0; i < zones.length; i += 1) {
     const zone = zones[i]!;
     // 캠프는 길과 지형을 만든 뒤에도 생기고 사라진다. 땅 높이를 바꾸면 이미 깔린 길이 묻힌다.
-    if (zone.kind === "village" || zone.kind === "outpost") continue;
+    if (zone.kind === "village" || zone.kind === "outpost" || (NAVAL_BASE_ENABLED && zone.kind === "plaza")) continue;
     const flatR = zone.kind === "plaza" ? 17.0 : 6.4;
     const outerR = flatR + 5.5;
     nextZones.push({
@@ -555,7 +555,7 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
         // 리본의 닳은 가장자리 아래로 풀빛이 비치게 하고, 길 바깥에 균일한 황토 띠가 남지 않게 한다.
         const edge = roadInfo.dist / roadRibbonHalfWidth(roadInfo.halfWidth);
         const undercoat = 1 - smoothstep(0.38, 0.90 + patch * 0.12, edge);
-        const isPlazaCore = Math.hypot(vx, vz + 1.6) < 5.0;
+        const isPlazaCore = !NAVAL_BASE_ENABLED && Math.hypot(vx, vz + 1.6) < 5.0;
         tmpCol.lerp(isPlazaCore ? cCobble : cPath, undercoat * roadMask * 0.88);
       }
     }
@@ -675,7 +675,7 @@ export function getSurfaceType(ctx: SceneContext, x: number, z: number): MeadowS
       return "water";
     }
   }
-  if (Math.hypot(x, z + 1.6) < 4.8) return "stone";
+  if (!NAVAL_BASE_ENABLED && Math.hypot(x, z + 1.6) < 4.8) return "stone";
   const rd = minRoadDistance(ctx, x, z);
   if (rd.dist < rd.halfWidth + 0.35) return "stone";
   for (const v of ctx.core.currentVillages) {
@@ -695,7 +695,7 @@ export function getSurfaceMaterial(ctx: SceneContext, x: number, z: number): Mea
   if (getBridgeDeckHeight(x, z) !== null) return "wood";
   const regionSurface = regionField.surface(x, z);
   if (regionSurface) return regionSurface;
-  if (Math.hypot(x, z + 1.6) <= 6.2) return "stone";
+  if (!NAVAL_BASE_ENABLED && Math.hypot(x, z + 1.6) <= 6.2) return "stone";
   const rd = minRoadDistance(ctx, x, z);
   if (rd.dist < rd.halfWidth + 0.35) return "stone";
   for (let i = 0; i < ctx.core.currentVillages.length; i += 1) {

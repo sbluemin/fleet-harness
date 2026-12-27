@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
+import { PLAZA, PLAZA_LAYOUT, STANDUP_FRONT, STANDUP_VIEWER, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import {
   BoxGeometry,
   Color,
@@ -20,9 +22,6 @@ import {
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
-  WORLD_GUILD_HALL_POS,
-  WORLD_NOTICE_BOARD_POS,
-  WORLD_ROUNDTABLE_POS,
   type WorldActorEmote,
   type WorldActorSpec,
   type WorldChoreographyCommand,
@@ -55,7 +54,6 @@ import {
 } from "./actor-presentation-policy.js";
 import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 import { createDutyFlights, type DutyFlightLayout } from "./duty-flights.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
@@ -301,8 +299,7 @@ const CAMPFIRE_NIGHT_SPOTS: readonly PatrolWaypoint[] = [
   { x: PLAZA_LAYOUT.campfire.x - 1.55, z: PLAZA_LAYOUT.campfire.z - 1.95, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
 ];
 
-const PLAZA_CROWD_CENTER_X = 0.0;
-const PLAZA_CROWD_CENTER_Z = -1.5;
+const { x: PLAZA_CROWD_CENTER_X, z: PLAZA_CROWD_CENTER_Z } = PLAZA.warp;
 const PLAZA_CROWD_RADIUS_M = 12.5;
 const PLAZA_EXCURSION_MAX_GUESTS_DAY = 3;
 const PLAZA_EXCURSION_MAX_GUESTS_NIGHT = 4;
@@ -460,8 +457,8 @@ export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayo
   const crewNavStates = new Map<string, CrewNavState>();
   const navSteerStates = new Map<string, { detourSign: 1 | -1; detourTimer: number; stuckTimer: number }>();
   let navGrid: WorldNavGrid | null = null;
-  let lastPlayerX = 0;
-  let lastPlayerZ = 1.6;
+  let lastPlayerX = NAVAL_BASE_ENABLED ? PLAZA.spawn.x : 0;
+  let lastPlayerZ = NAVAL_BASE_ENABLED ? PLAZA.spawn.z : 1.6;
   const steerOutScratch = { x: 0, z: 0, moved: 0, yaw: 0 };
   const STEER_PROBE_ANGLES: readonly number[] = [0.92, -0.92, 1.54, -1.54, 2.16, -2.16, 2.70, -2.70, Math.PI];
 
@@ -616,8 +613,8 @@ export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayo
   }
 
   let standupActive = false;
-  let standupViewerX = -0.15;
-  let standupViewerZ = 4.1;
+  let standupViewerX = STANDUP_VIEWER.x;
+  let standupViewerZ = STANDUP_VIEWER.z;
   let standupFocusedActorId: string | null = null;
   let standupHasAllocatedSlots = false;
   const standupParticipants = new Map<string, StandupParticipantRuntime>();
@@ -1725,18 +1722,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return allocated;
   }
 
+  function bringDistantCommodores(members: readonly LiveActorMotion[], centerX: number, centerZ: number): void {
+    // 외곽 38m 초과 사령관은 먼저 광장 외곽 열린 셀로 합류시킨 뒤 방위각 기반 배타 슬롯을 매칭한다.
+    for (const m of members) {
+      const distToPlaza = Math.hypot(m.x - centerX, m.z - centerZ);
+      if (distToPlaza > 38.0) {
+        const dirX = (m.x - centerX) / distToPlaza;
+        const dirZ = (m.z - centerZ) / distToPlaza;
+        const warpDest = navGrid
+          ? navGrid.snapToOpen(centerX + dirX * 15.0, centerZ + dirZ * 15.0, true)
+          : { x: centerX + dirX * 15.0, z: centerZ + dirZ * 15.0 };
+        m.x = warpDest.x;
+        m.z = warpDest.z;
+        spawnBurst(m.x, 1.4, m.z, 0xfde047, 8);
+      }
+    }
+  }
+
   function rallyAllToPlaza(): void {
     standupDismissals.clear();
     const commodores = motionList.filter((m) => m.spec.role === "commodore" && !m.dutyPhase);
     if (commodores.length === 0) return;
 
     const count = commodores.length;
-    const centerX = 0;
-    const centerZ = -0.8;
+    const { x: centerX, z: centerZ } = PLAZA.emergency;
+    if (NAVAL_BASE_ENABLED) bringDistantCommodores(commodores, centerX, centerZ);
     const arcRadius = Math.min(5.0, 3.3 + count * 0.22);
     const slotMap = allocateExclusiveRallySlots(commodores, centerX, centerZ, arcRadius, 0.84, 0.24);
 
-    spawnBurst(0, 2.2, -1.6, 0xfbbf24, 24);
+    spawnBurst(PLAZA.burst.x, 2.2, PLAZA.burst.z, 0xfbbf24, 24);
 
     for (let i = 0; i < count; i += 1) {
       const m = commodores[i]!;
@@ -1744,8 +1758,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const slotWp: PatrolWaypoint = {
         x: slot.x,
         z: slot.z,
-        faceX: 0,
-        faceZ: -3.2,
+        faceX: PLAZA.salute.x,
+        faceZ: PLAZA.salute.z,
       };
 
       const plan = m.spec.commodoreId ? villagePatrolPlans.get(m.spec.commodoreId) : undefined;
@@ -1778,14 +1792,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       } else {
         m.tx = slot.x;
         m.tz = slot.z;
-        ps.faceX = 0;
-        ps.faceZ = -3.2;
+        ps.faceX = PLAZA.salute.x;
+        ps.faceZ = PLAZA.salute.z;
         ps.route = [];
       }
 
       m.hopBoost = Math.max(m.hopBoost, 1.3);
       if (m.speechTimer < 900) {
-        m.speech = "[rally] 긴급 소집! 중앙 광장으로 집결합니다!";
+        m.speech = NAVAL_BASE_ENABLED ? "[rally] 긴급 소집! 해군기지로 집결합니다!" : "[rally] 긴급 소집! 중앙 광장으로 집결합니다!";
         m.speechTimer = 3.2;
       }
     }
@@ -1804,27 +1818,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (idleCommodores.length === 0) return 0;
 
     const count = idleCommodores.length;
-    const centerX = 0.0;
-    const centerZ = -0.6;
+    const { x: centerX, z: centerZ } = PLAZA.bellRally;
     const arcRadius = Math.min(5.2, 3.3 + count * 0.24);
 
     spawnBurst(bellX, 2.35, bellZ, 0xfde047, 26);
 
-    // 외곽 38m 초과 사령관은 먼저 광장 외곽 열린 셀로 합류시킨 뒤 방위각 기반 배타 슬롯을 매칭한다.
-    for (let i = 0; i < count; i += 1) {
-      const m = idleCommodores[i]!;
-      const distToPlaza = Math.hypot(m.x - centerX, m.z - centerZ);
-      if (distToPlaza > 38.0) {
-        const dirX = (m.x - centerX) / distToPlaza;
-        const dirZ = (m.z - centerZ) / distToPlaza;
-        const warpDest = navGrid
-          ? navGrid.snapToOpen(centerX + dirX * 15.0, centerZ + dirZ * 15.0, true)
-          : { x: centerX + dirX * 15.0, z: centerZ + dirZ * 15.0 };
-        m.x = warpDest.x;
-        m.z = warpDest.z;
-        spawnBurst(m.x, 1.4, m.z, 0xfde047, 8);
-      }
-    }
+    bringDistantCommodores(idleCommodores, centerX, centerZ);
 
     // 가까운 상위 3명만 다채로운 환호 대사 담당(중복 말풍선 방지), 슬롯은 방위각 순 비교차 배정
     idleCommodores.sort(
@@ -2209,7 +2208,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     viewerZ: number,
   ): boolean {
     // 좌측 사이드바·우물/가로등 뒤(x < -4.6) 및 우측 외곽(x > 8.5) 화면 이탈·가림 방지
-    if (x < -4.6 || x > 8.5) return false;
+    if (x < PLAZA.standup.x - 4.6 || x > PLAZA.standup.x + 8.5) return false;
     const camZ = viewerZ + 10.0;
     if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.40) return false;
     // 석조 우물 기단·지붕 충돌 반경 및 점호 카메라 시선 뒤쪽 음영 구역 회피
@@ -2228,13 +2227,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
     if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
     // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
-    if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
+    if ((!NAVAL_BASE_ENABLED || x > PARADE_BELL_POS.x - 1.0) && x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
     if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 2.05) return false;
     // 계절 광장 메인 트리(christmas-decorations.ts: (4.7, -4.6)) 기단 및 점호 카메라 시선 뒤쪽(z ≈ -7) 가림 구역 회피
-    const heroTreeX = 4.7;
-    const heroTreeZ = -4.6;
+    const { x: heroTreeX, z: heroTreeZ } = PLAZA.tree;
     if (Math.hypot(x - heroTreeX, z - heroTreeZ) < 1.85) return false;
-    if (z < heroTreeZ + 0.35 && z > -7.6) {
+    if (z < heroTreeZ + 0.35 && z > heroTreeZ - 3) {
       const t = (z - camZ) / (heroTreeZ - camZ);
       const treeRayX = viewerX + t * (heroTreeX - viewerX);
       if (Math.abs(x - treeRayX) < 2.05) return false;
@@ -2607,8 +2605,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const allocated = new Map<string, { readonly x: number; readonly z: number }>();
     if (count === 0) return allocated;
 
-    const arcCenterX = count >= 5 ? 0.25 : -0.15;
-    const arcCenterZ = 0.65;
+    const arcCenterX = count >= 5 ? PLAZA.standup.x + 0.25 : STANDUP_VIEWER.x;
+    const arcCenterZ = PLAZA.standup.z + 0.65;
     const picked: Array<{ x: number; z: number; row: number }> = [];
 
     const isClearOfPlazaProps = (x: number, z: number): boolean =>
@@ -2735,7 +2733,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         for (let oi = 0; oi < offsets.length && picked.length < count; oi += 1) {
           const dx = offsets[oi]!;
           const cx = arcCenterX + dx;
-          const cz = spec.zBase - spec.curve * dx * dx;
+          const cz = PLAZA.standup.z + spec.zBase - spec.curve * dx * dx;
           if (!tryAcceptSlot(cx, cz, ri, minClearance, minSlotDist, false, true, minAdjDx)) {
             // 소품 가장자리에서 미세 보정(±0.45m)으로 자연스러운 열 정렬 유지
             const nudges: readonly [number, number][] = [
@@ -2766,7 +2764,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const ang = -Math.PI + ((fallbackIdx % 16) / 15) * Math.PI + ring * 0.19;
       const radius = 5.4 + ring * 1.55;
       const rawX = arcCenterX + Math.cos(ang) * radius;
-      const rawZ = -0.4 + Math.sin(ang) * (radius * 0.72);
+      const rawZ = PLAZA.standup.z - 0.4 + Math.sin(ang) * (radius * 0.72);
       const minDist = ring < 4 ? 1.52 : 1.38;
       tryAcceptSlot(rawX, rawZ, rowSpecs.length + ring, 1, minDist, true, false);
       fallbackIdx += 1;
@@ -2777,7 +2775,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const radius = 8.4 + Math.floor(idx / 12) * 1.65;
       picked.push({
         x: arcCenterX + Math.cos(ang) * radius,
-        z: -0.6 + Math.sin(ang) * (radius * 0.72),
+        z: PLAZA.standup.z - 0.6 + Math.sin(ang) * (radius * 0.72),
         row: rowSpecs.length + 6,
       });
     }
@@ -2830,7 +2828,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return allocated;
   }
 
-  function rallyForStandup(viewerX = -0.15, viewerZ = 4.1): void {
+  function rallyForStandup(viewerX = STANDUP_VIEWER.x, viewerZ = STANDUP_VIEWER.z): void {
     const commodores = motionList.filter((m) => m.spec.role === "commodore");
     if (commodores.length === 0) return;
 
@@ -2845,7 +2843,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 1단계: 전원 기본 슬롯(baseX, baseZ)을 먼저 확정해 전진 좌표 이웃 이격 계산의 기준으로 삼는다.
     for (let i = 0; i < commodores.length; i += 1) {
       const m = commodores[i]!;
-      const slot = slotMap.get(m.spec.id) ?? { x: -0.15, z: -2.4 };
+      const slot = slotMap.get(m.spec.id) ?? STANDUP_FRONT;
       let entry = standupParticipants.get(m.spec.id);
       if (!entry) {
         entry = createStandupParticipantRuntime(
@@ -2960,8 +2958,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     } else {
       const m = motions.get(actor.actorId);
       const viewer = resolveStandupViewerPoint();
-      const baseX = m?.x ?? -0.15;
-      const baseZ = m?.z ?? -2.4;
+      const baseX = m?.x ?? STANDUP_FRONT.x;
+      const baseZ = m?.z ?? STANDUP_FRONT.z;
       const stepPos = computeStandupStepForwardTarget(actor.actorId, baseX, baseZ, viewer.x, viewer.z);
       standupParticipants.set(
         actor.actorId,
@@ -3622,7 +3620,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           m.speech = m.spec.role === "commodore" ? "[party] 초원 전 함대 목표 완수!" : "[party] 만세!! 성공이다!";
           m.speechTimer = 3.8;
         }
-        spawnBurst(0, 2.4, -1.5, 0x74cc6e, 28);
+        spawnBurst(PLAZA.warp.x, 2.4, PLAZA.warp.z, 0x74cc6e, 28);
         if (commander) spawnBurst(commander.x, 2.3, commander.z, 0xf59e0b, 26);
         return true;
       }
@@ -5973,7 +5971,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const fz = PLAZA_LAYOUT.campfire.z + (Math.random() - 0.5) * 0.32;
         pushParticle({
           x: fx,
-          y: 0.72,
+          y: PLAZA.spawn.y + 0.36,
           z: fz,
           vx: (Math.random() - 0.5) * 0.4,
           vy: 1.35 + Math.random() * 0.7,

@@ -1,3 +1,4 @@
+import { WORLD_CAMPFIRE_BENCH_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type {
   WorldActivityMutation,
@@ -11,7 +12,6 @@ import type { Group } from "three";
 
 import {
   WORLD_ADMIRAL_ACTOR_ID,
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldActorSpec,
   type WorldGraphicsQuality,
   type WorldTimeMode,
@@ -120,6 +120,7 @@ export const CAMPFIRE_SEAT_SPEC: WorldSeatSpec = {
   kind: "campfire",
   x: WORLD_CAMPFIRE_BENCH_POS.x,
   z: WORLD_CAMPFIRE_BENCH_POS.z,
+  yOffset: WORLD_CAMPFIRE_BENCH_POS.seatHeight,
   faceX: WORLD_CAMPFIRE_BENCH_POS.faceX,
   faceZ: WORLD_CAMPFIRE_BENCH_POS.faceZ,
   pose: "sit",

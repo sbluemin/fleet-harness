@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED } from "../../engine/regions/naval-base/layout.js";
+import { PLAZA } from "../../engine/plaza-layout.js";
 import type { WorldWeatherMode } from "../../../shared/world-types.js";
 import { BEACH_FINDS, type BeachFindMeshKind, type BeachFindSpec } from "../shell-snack-share/catalog.js";
 
@@ -14,10 +16,9 @@ export const SNOWMAN_BUILT_RECORD_ID = "snowman:built" as const;
  * 중앙 길드 광장 개방 공간(스폰 (0, 0.4) 북동쪽 3.1m, 모닥불·크리스마스 트리·화단·장식 눈사람 모두 3m+ 이격).
  */
 export const SNOWMAN_PLAZA_SPOT = {
-  x: 2.4,
-  z: -1.6,
+  ...PLAZA.snowman,
   radius: 2.6,
-  yaw: Math.atan2(0 - 2.4, 0.4 - -1.6),
+  yaw: NAVAL_BASE_ENABLED ? Math.PI / 2 : Math.atan2(-PLAZA.snowman.x, 0.4 - PLAZA.snowman.z),
 } as const;
 
 export const SNOWMAN_BUILD_DURATION_SEC = 0.85;

@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
+import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
@@ -56,10 +58,6 @@ import {
 import {
   WORLD_ADMIRAL_ACTOR_ID,
   WORLD_ADMIRAL_IDLE_TRICKS,
-  WORLD_CAMPFIRE_BENCH_POS,
-  WORLD_GUILD_HALL_POS,
-  WORLD_NOTICE_BOARD_POS,
-  WORLD_ROUNDTABLE_POS,
   computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   type WorldActorEmote,
@@ -117,7 +115,6 @@ import type { WorldRegionId } from "./regions/region-contract.js";
 import { createAdmiralMeteor } from "./duty-meteor.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -901,8 +898,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const scene = new Scene();
   const camera = new PerspectiveCamera(46, 16 / 9, 0.4, WORLD_CAMERA_FAR);
   // 초기 카메라가 지면 내부 원점(0,0,0)에 머물러 프리웜 렌더에 노출되지 않도록 개방된 광장 부감으로 초기화한다.
-  camera.position.set(0, 5.2, 16.5);
-  camera.lookAt(0, 1.1, 4.0);
+  if (NAVAL_BASE_ENABLED) {
+    const { x, y, z } = PLAZA.spawn;
+    camera.position.set(x, y + 4.84, z + 14.3);
+    camera.lookAt(x, y + 0.74, z + 1.8);
+  } else {
+    camera.position.set(0, 5.2, 16.5);
+    camera.lookAt(0, 1.1, 4.0);
+  }
 
   // PMREM 기반 IBL 환경맵은 React 커밋 useEffect에서 동기 GetProgramiv 스톨을 일으키지 않도록
   // 첫 양보 프레임(ensureEnvironmentMap)에서 1회 생성한 뒤 셰이더 예열을 시작한다.
@@ -2196,8 +2199,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let pondViewOpen = false;
   let districtFocusActive = false;
   // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(원탁 구도에서 정자 오른쪽 화면 가장자리 밖)으로 제독 배치
-  const ROUNDTABLE_VIEWER_X = WORLD_ROUNDTABLE_POS.x - 4.2;
-  const ROUNDTABLE_VIEWER_Z = WORLD_ROUNDTABLE_POS.z - 2.6;
+  const { x: ROUNDTABLE_VIEWER_X, z: ROUNDTABLE_VIEWER_Z } = ROUNDTABLE_VIEWER;
   let roundtableFocusActive = false;
   let roundtableFocusBlend = 0;
   const roundtableCamPosScratch = new Vector3();
@@ -2593,8 +2595,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const stops: ResolvedCinemaStop[] = [...activeStops];
     const en = isEnglishDoc();
     // 중앙 모닥불 · 길드 광장 (남동쪽 개방 시야 크레인 앵글 — 원탁 파빌리온/길드 회관 차폐 회피)
-    const plazaX = 1.4;
-    const plazaZ = -0.6;
+    const { x: plazaX, z: plazaZ } = PLAZA.flightPin;
     const cfGy = meadow.getGroundHeight(plazaX, plazaZ);
     stops.push({
       key: "landmark:plaza",
@@ -2606,7 +2607,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       preferredYaw: 0.36,
       outsideVillage: false,
       actorYaw: 0.36,
-      label: en ? "Central Guild Plaza" : "중앙 길드 광장",
+      label: NAVAL_BASE_ENABLED ? (en ? "Naval Base Plaza" : "해군기지 광장") : (en ? "Central Guild Plaza" : "중앙 길드 광장"),
       actorId: null,
       commodoreId: null,
       status: "landmark",
@@ -4963,7 +4964,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const ghX = WORLD_GUILD_HALL_POS.x;
       const ghZ = WORLD_GUILD_HALL_POS.z;
       const distToGuild = Math.hypot(p.x - ghX, p.z - ghZ);
-      const ghY = meadow.getGroundHeight(ghX, ghZ) + 5.75;
+      // 기지는 건물 중앙이 아닌 계단 아래에서 E 안내와 상황실 표식을 함께 볼 수 있어야 한다.
+      const ghY = meadow.getGroundHeight(ghX, ghZ) + (NAVAL_BASE_ENABLED ? 2.85 : 5.75);
       tempPos.set(ghX, ghY, ghZ);
       if (
         (inOverview || distToGuild < 10.5)
@@ -6413,8 +6415,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         !liveMotion
           ? currentVillages.find((v) => v.commodoreId === commodoreId || v.id === commodoreId) ?? null
           : null;
-      const fallbackX = liveMotion?.x ?? village?.x ?? PLAZA_LAYOUT.guildHall.x;
-      const fallbackZ = liveMotion?.z ?? village?.z ?? PLAZA_LAYOUT.guildHall.z + 2.2;
+      const fallbackX = liveMotion?.x ?? village?.x ?? HALL_FRONT.x;
+      const fallbackZ = liveMotion?.z ?? village?.z ?? HALL_FRONT.z + 2.2;
       livingWorkflowFx.triggerMemoryConsolidationAura({
         commodoreId,
         actorId,
@@ -6435,7 +6437,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playEmoteSparkle();
       playFireworkBurst();
       if (options?.grand) {
-        director.celebrateObjectiveDone(0, -1.5, 0xfde047);
+        director.celebrateObjectiveDone(PLAZA.warp.x, PLAZA.warp.z, 0xfde047);
         playLevelUpFanfare();
       }
     },
@@ -6709,7 +6711,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       director.launchSkyLanternFestival(playerCtrl.player.x, playerCtrl.player.z, 28);
       for (let i = 0; i < Math.min(3, currentVillages.length); i += 1) {
         const v = currentVillages[i]!;
-        director.spawnCourierArc(0, -1.5, v.x, v.z, 0xfbbf24);
+        director.spawnCourierArc(PLAZA.warp.x, PLAZA.warp.z, v.x, v.z, 0xfbbf24);
       }
       playMongleChirp(5);
     },

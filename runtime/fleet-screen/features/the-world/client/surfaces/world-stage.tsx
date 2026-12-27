@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
+import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -14,9 +16,6 @@ import {
   computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   WORLD_ADMIRAL_ACTOR_ID,
-  WORLD_CAMPFIRE_BENCH_POS,
-  WORLD_GUILD_HALL_POS,
-  WORLD_ROUNDTABLE_POS,
   WORLD_TROPHY_STATUE_INTERACT_RADIUS,
   WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
@@ -520,7 +519,7 @@ function resolveWorldPlaceLabel(
     }
   }
   if (bestVillage) return bestVillage.label;
-  if (Math.hypot(x, z) <= 22.0) return t("theWorld.flight.placePlaza");
+  if (Math.hypot(x - PLAZA.flightCenter.x, z - PLAZA.flightCenter.z) <= 22.0) return t("theWorld.flight.placePlaza");
   const region = WORLD_REGION_SITES.find((site) => Math.hypot(x - site.x, z - site.z) < site.radius);
   if (region) return t(`theWorld.region.${region.id}`);
   return t("theWorld.flight.placeMeadow");
@@ -2128,7 +2127,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime = createWorldRuntime({
         canvas,
         getFuzz: deps.getAvatarFuzz,
-        supplyPlacement: { x: 2.45, z: -1.45, lift: 0.04, yaw: -0.43 },
+        supplyPlacement: NAVAL_BASE_ENABLED
+          ? { x: NAVAL_BASE_LAYOUT.supplyCrate.x, z: NAVAL_BASE_LAYOUT.supplyCrate.z, lift: 0.04, yaw: 0 }
+          : { x: 2.45, z: -1.45, lift: 0.04, yaw: -0.43 },
         isReducedMotion: deps.isReducedMotion,
         isLowerUnfocusedFrameRate: deps.isLowerUnfocusedFrameRate,
         // 열린 좌측 드로어가 루트 인라인 스타일에 싣는 오른쪽 경계(px)를 매 프레임 계산 없이 그대로 읽는다.
@@ -3400,9 +3401,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 포물선 착지·정렬.
     // 대규모 다열 점호(9명+)는 부감 각도(camPitch)를 높여 뒷줄 몽글이 몸과 앞줄 모자 사이 깊이 간격을 충분히 확보한다.
     const isLargeStandup = entries.length > 8;
-    const startedDive = runtimeRef.current?.teleport(-0.15, 4.1, {
-      lookAtX: -0.15,
-      lookAtZ: isLargeStandup ? -2.3 : -2.6,
+    const startedDive = runtimeRef.current?.teleport(STANDUP_VIEWER.x, STANDUP_VIEWER.z, {
+      lookAtX: STANDUP_VIEWER.x,
+      lookAtZ: PLAZA.standup.z - (isLargeStandup ? 2.3 : 2.6),
       exactLanding: true,
       camYawOffset: 0,
       camPitch: isLargeStandup ? 0.64 : 0.34,
@@ -5628,7 +5629,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [handleWarpTo]);
 
   const handleWarpToPlaza = useCallback(() => {
-    handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
+    handleWarpTo(PLAZA.warp.x, PLAZA.warp.z, t("theWorld.projection.plazaLabel"));
   }, [handleWarpTo, t]);
 
   const handleWarpToRegion = useCallback((region: WorldRegionSite) => {
@@ -5752,11 +5753,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    runtimeRef.current?.triggerLevelUpCelebration(0, -1.2, "amber");
+    runtimeRef.current?.triggerLevelUpCelebration(PLAZA.levelUp.x, PLAZA.levelUp.z, "amber");
     playLevelUpFanfare();
     pushCelebrationToast(
       tNow("theWorld.levelUp.toast", {
-        name: "Plaza",
+        name: NAVAL_BASE_ENABLED ? tNow("theWorld.projection.plazaLabel") : "Plaza",
         tier: 5,
         tierName: tNow(TIER_NAME_KEYS[5]),
       }),
@@ -5913,8 +5914,39 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     switch (command) {
       case "warp": {
+        if (NAVAL_BASE_ENABLED) {
+          const alias = q.replace(/\s+/g, "");
+          if (["해군기지", "기지", "함대사령부", "사령부", "해군기지광장", "항구", "navalbase", "navalbaseplaza", "base", "harbor", "headquarters"].includes(alias)) {
+            handleWarpToPlaza();
+            return true;
+          }
+          const { noticeBoard, mailbox, paradeBell, roundtable, entrance, campfireSeat, snowman } = PLAZA;
+          const { supplyCrate, slipway, signalTower, pier } = NAVAL_BASE_LAYOUT;
+          const places = [
+            { aliases: ["퀘스트", "게시판", "quest", "quests"], point: noticeBoard },
+            { aliases: ["우체통", "우편", "mail", "mailbox"], point: mailbox },
+            { aliases: ["종", "소집종", "bell"], point: paradeBell },
+            { aliases: ["상황실", "기억서고", "warroom", "archive"], point: entrance },
+            { aliases: ["원탁", "roundtable"], point: roundtable, arrival: ROUNDTABLE_VIEWER },
+            { aliases: ["모닥불", "벤치", "campfire"], point: campfireSeat, offset: 0 },
+            { aliases: ["눈사람", "snowman"], point: snowman },
+            { aliases: ["보급상자", "supplycrate"], point: supplyCrate.approach, offset: 0 },
+            { aliases: ["해변", "경사로", "회수경사로", "beach", "slipway"], point: slipway, offset: 0 },
+            { aliases: ["등대", "신호탑", "lighthouse", "signaltower"], point: signalTower.approach, offset: 0 },
+            { aliases: ["부두", "pier"], point: pier, offset: 0 },
+          ];
+          const place = places.find(({ aliases }) => aliases.includes(alias));
+          if (place) {
+            const { x, z } = place.point;
+            const arrival = place.arrival ?? { x, z: z + (place.offset ?? 2) };
+            handleWarpTo(arrival.x, arrival.z, arg, {
+              exactLanding: true, lookAtX: x, lookAtZ: z,
+            });
+            return true;
+          }
+        }
         if (!q || q === "plaza" || q === "hq" || q === "광장" || q === "중앙광장" || q === "중앙 광장") {
-          handleWarpTo(0, -1.5, tNow("theWorld.projection.plazaLabel"));
+          handleWarpTo(PLAZA.warp.x, PLAZA.warp.z, tNow("theWorld.projection.plazaLabel"));
           return true;
         }
         const villages = villagesRef.current;
@@ -6034,6 +6066,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleToggleCinemaMode,
     handleToggleFlight,
     handleWarpTo,
+    handleWarpToPlaza,
     handleWarpToDistrict,
     handleWarpToVillage,
     pushToast,

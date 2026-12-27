@@ -1,5 +1,6 @@
 /** 초원 씬 공개 타입과 여러 모듈이 함께 쓰는 고정 좌표. */
 
+import { PLAZA } from "../plaza-layout.js";
 import type { Group, Object3D, Quaternion, Raycaster, Vector3, Vector4 } from "three";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -169,15 +170,13 @@ export interface MeadowSceneHandle {
 
 /** 중앙 길드 광장 좌측 앞마당 「함대 소집 종 (Parade Bell)」 좌표 및 피킹 반경 (넓힌 광장·우물·이정표 비충돌). */
 export const PARADE_BELL_POS = {
-  x: -8.4,
-  z: 3.2,
+  ...PLAZA.paradeBell,
   radius: 1.85,
 } as const;
 
 /** 중앙 길드 광장 좌측 현관 앞 「함대 우체통 (Fleet Mailbox)」 좌표 및 피킹 반경 (스폰 정면 시야 개방, 회관·우물 여유 통로). */
 export const MAILBOX_POS = {
-  x: -3.4,
-  z: -5.4,
+  ...PLAZA.mailbox,
   radius: 1.65,
 } as const;
 

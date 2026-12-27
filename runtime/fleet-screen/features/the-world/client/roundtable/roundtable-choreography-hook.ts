@@ -1,4 +1,4 @@
-import { WORLD_ROUNDTABLE_POS } from "../../shared/world-types.js";
+import { WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 
 /**
  * F1 합동 작전 원탁(태스크포스) 인월드 회의 3D 연출 경계 계약 및 좌석 배치 단일 진실.

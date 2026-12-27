@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
+import { PLAZA, WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
   Box3,
   InstancedMesh,
@@ -12,7 +14,6 @@ import {
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 
 import {
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldCameraMode,
   type WorldLifecycleState,
 } from "../../shared/world-types.js";
@@ -629,9 +630,7 @@ function computeTerrainArmRatio(
 export function createPlayerAndCameraController(): PlayerAndCameraController {
   const keys = new Set<string>();
   const player: PlayerState = {
-    x: 0.4,
-    y: 0.36,
-    z: 2.2,
+    ...PLAZA.spawn,
     vx: 0,
     vz: 0,
     vy: 0,
@@ -657,7 +656,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   };
 
   // 지평선·길드회관·풍차·원경 산맥이 시원하게 한눈에 들어오는 어드벤처 카메라 각도
-  let camYaw = 0.22;
+  let camYaw = NAVAL_BASE_ENABLED ? 0 : 0.22;
   let camPitch = 0.28;
   let camDist = 9.8;
   let targetCamDist = 9.8;
@@ -831,7 +830,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const CAMPFIRE_FIRE_Z = WORLD_CAMPFIRE_BENCH_POS.faceZ;
 
   const orbitAnchor = new Vector3(0, 1.0, 1.5);
-  const cameraTarget = new Vector3(0.4, 1.45, 2.2);
+  const cameraTarget = new Vector3(player.x, player.y + 1.09, player.z);
 
   // 심시티 구역 선택 시 일시적인 쿼터뷰 포커스 상태 & RTS 하늘 비행 모드 상태
   const ORBIT_CLAMP = WORLD_ORBIT_CLAMP;
@@ -2221,7 +2220,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
     } else if (mode === "teleport") {
       // 중앙 길드 광장 인근(원점 반경 9m 이내): 길드 회관 남쪽 앞마당에서 정면(-Z) 바라보도록 배치
-      if (Math.hypot(x, z) < 9.0) {
+      if (NAVAL_BASE_ENABLED && x === PLAZA.warp.x && z === PLAZA.warp.z) {
+        lookX ??= PLAZA.entrance.x;
+        lookZ ??= PLAZA.entrance.z;
+      } else if (!NAVAL_BASE_ENABLED && Math.hypot(x, z) < 9.0) {
         desiredX = x;
         desiredZ = z + 3.0;
         if (lookX === undefined && lookZ === undefined) {
@@ -4619,7 +4621,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const seat = activeSeat ?? CAMPFIRE_SEAT_SPEC;
         if (seat.id === CAMPFIRE_SEAT_ID) {
           desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
-          desiredTargetY = gy + (campfireWithCompanions ? 0.85 : 0.92);
+          desiredTargetY = gy + (seat.yOffset ?? 0) * 0.5 + (campfireWithCompanions ? 0.85 : 0.92);
           desiredTargetZ = campfireWithCompanions
             ? CAMPFIRE_BENCH_Z * 0.35 + CAMPFIRE_FIRE_Z * 0.65
             : (CAMPFIRE_BENCH_Z + CAMPFIRE_FIRE_Z) * 0.5;

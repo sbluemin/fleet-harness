@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { Vector4 } from "three";
 import {
   WORLD_BROOK_DISCARD_X,
@@ -850,7 +851,7 @@ const ROAD_RIBBON_MASK_BODY = /* glsl */ `
 
   // 지형의 중앙 판석 가중치와 정확히 반대로 전환한다.
   vec2 plazaXZ = vWorldPos.xz - vec2(0.0, -1.6);
-  float plazaFade = smoothstep(3.8 * 3.8, 5.2 * 5.2, dot(plazaXZ, plazaXZ));
+  float plazaFade = ${NAVAL_BASE_ENABLED} ? 1.0 : smoothstep(3.8 * 3.8, 5.2 * 5.2, dot(plazaXZ, plazaXZ));
   float alpha = across * plazaFade * brookFade * 0.94;
   if (alpha < 0.02) discard;
 `;
@@ -1038,7 +1039,7 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         vec2 plazaUV = plazaXZ * 0.20;
         vec2 plazaDx = dFdx(plazaUV);
         vec2 plazaDy = dFdy(plazaUV);
-        if (plazaR2 < 5.2 * 5.2) {
+        if (${!NAVAL_BASE_ENABLED} && plazaR2 < 5.2 * 5.2) {
           vec3 paving = textureGrad(uPlazaStone, plazaUV, plazaDx, plazaDy).rgb;
           float pavingWeight = 1.0 - smoothstep(3.8 * 3.8, 5.2 * 5.2, plazaR2);
           diffuseColor.rgb *= mix(vec3(1.0), paving * 1.6, pavingWeight);
@@ -1111,7 +1112,7 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           float snowPatch = smoothstep(0.23, 0.77, sDrift1 * 0.38 + sDrift2 * 0.36 + sMicro * 0.26 + grain * 0.14);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
           // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
-          float plazaSoft = smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
+          float plazaSoft = ${NAVAL_BASE_ENABLED} ? 1.0 : smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
           float bankMask = smoothstep(-0.10, 0.14, vTerrainWorldPos.y + (sMicro - 0.5) * 0.09);
           float dampEdge = smoothstep(-0.14, 0.06, vTerrainWorldPos.y) * (1.0 - smoothstep(0.05, 0.24, vTerrainWorldPos.y));
           diffuseColor.rgb *= mix(1.0, 0.92 + sMicro * 0.06, dampEdge * 0.35);

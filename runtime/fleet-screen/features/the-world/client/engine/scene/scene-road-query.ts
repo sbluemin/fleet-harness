@@ -1,5 +1,6 @@
 /** 길 구간의 곡선 표본과 길까지의 거리 조회. */
 
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import type { Color } from "three";
 
 import type { RegionPlacement } from "../regions/region-contract.js";
@@ -155,7 +156,7 @@ export function distSqPointToSegment2D(
 
 export function isFenceSpanClearOfRoads(ctx: SceneContext, ax: number, az: number, bx: number, bz: number, margin = 0.45): boolean {
   const plazaClear = 4.6 + margin;
-  if (distSqPointToSegment2D(0, -1.6, ax, az, bx, bz) < plazaClear * plazaClear) {
+  if (!NAVAL_BASE_ENABLED && distSqPointToSegment2D(0, -1.6, ax, az, bx, bz) < plazaClear * plazaClear) {
     return false;
   }
   const fMinX = Math.min(ax, bx);

@@ -1,3 +1,4 @@
+import { PLAZA, WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
   AdditiveBlending,
   BackSide,
@@ -34,7 +35,6 @@ import {
 } from "three";
 
 import {
-  WORLD_CAMPFIRE_BENCH_POS,
   type WorldTimeMode,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
@@ -682,7 +682,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
   // 광장 모닥불 광원 (`WORLD_CAMPFIRE_BENCH_POS.faceX/Z`) — 노을·야간에 따뜻한 호박빛 온기 확산
   const campfireLight = new PointLight(0xff8c2e, 3.2, 20.0, 1.35);
-  campfireLight.position.set(WORLD_CAMPFIRE_BENCH_POS.faceX, 1.28, WORLD_CAMPFIRE_BENCH_POS.faceZ);
+  campfireLight.position.set(WORLD_CAMPFIRE_BENCH_POS.faceX, PLAZA.spawn.y + 0.92, WORLD_CAMPFIRE_BENCH_POS.faceZ);
   group.add(campfireLight);
 
   // 플레이어 휴대용 랜턴 광원 (visible 토글 시 Three.js가 NUM_POINT_LIGHTS 변경으로
@@ -1263,7 +1263,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let shadowFocusZ = 0;
   let shadowFocusY = 0;
   let allLampAnchors: readonly Vector3[] = [];
-  const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
+  const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, PLAZA.spawn.y, WORLD_CAMPFIRE_BENCH_POS.faceZ);
   let sampleGroundHeight: (x: number, z: number) => number = () => 0.36;
 
   function uploadStaticWarmHalos(
