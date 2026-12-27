@@ -9419,6 +9419,11 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   align-items: center;
   gap: 6px;
 }
+.fc-unified-deck-section[data-section-id="tabs"] .fc-unified-deck-trail { max-width: 56%; }
+.fc-unified-deck-section[data-section-id="tabs"] .fc-unified-deck-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .fc-unified-deck-value {
   font-size: var(--t-xs);
   color: var(--text-tertiary);
@@ -9555,6 +9560,30 @@ button.fc-inline-ref:focus-visible {
   text-align: center;
 }
 .fc-inline-ref[data-ref-kind="tab"] { max-width: 100%; }
+.fc-tab-ref-status {
+  flex: none;
+  margin-inline-start: 3px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  color: var(--warn);
+  cursor: default;
+}
+.fc-tab-ref-replace {
+  border: 0;
+  border-radius: 4px;
+  padding: 0 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fc-tab-ref-replace:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--wash-hover); }
+.fc-tab-ref-option {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .fc-inline-ref[data-ref-kind="tab"] .fc-inline-ref-label {
   overflow: hidden;
   text-overflow: ellipsis;

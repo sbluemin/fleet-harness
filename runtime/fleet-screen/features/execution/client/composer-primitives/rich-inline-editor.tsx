@@ -1,5 +1,6 @@
 import { ObjectiveIcon, SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import {
+  Fragment,
   forwardRef,
   useCallback,
   useEffect,
@@ -103,6 +104,8 @@ export interface RichInlineEditorProps {
   readonly isFile?: (file: File) => boolean;
   /** 인라인 토큰의 16px 아이콘 커스텀 렌더러(사령관·목표·구성원 아바타 등). 없으면 기본 아이콘을 쓴다. */
   readonly renderRefIcon?: (ref: ComposerInlineRef) => ReactNode | undefined;
+  /** 편집 값과 분리된 탭 표시. 교체를 명시적으로 고른 경우에만 편집 이력을 남긴다. */
+  readonly renderTabStatus?: (tab: ComposerInlineRef, element: HTMLElement, replace: (next: ComposerInlineRef) => void) => ReactNode;
 }
 
 interface IconSlot {
@@ -132,6 +135,7 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.contentEditable = "false";
   span.dataset.refId = ref.id;
   span.dataset.refKind = ref.kind;
+  if (ref.draftDocumentId) span.dataset.draftDocumentId = ref.draftDocumentId;
   if (ref.commodoreId) span.dataset.refCommodoreId = ref.commodoreId;
   if (ref.emoji) span.dataset.refEmoji = ref.emoji;
   span.dataset.refLabel = ref.label;
@@ -160,6 +164,7 @@ function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
     id: el.dataset.refId ?? "",
     label: el.dataset.refLabel ?? el.textContent ?? "",
     kind: (el.dataset.refKind as ConversationReferenceKind | undefined) ?? "plugin",
+    ...(el.dataset.draftDocumentId ? { draftDocumentId: el.dataset.draftDocumentId } : {}),
     ...(el.dataset.refCommodoreId ? { commodoreId: el.dataset.refCommodoreId } : {}),
     ...(el.dataset.refEmoji ? { emoji: el.dataset.refEmoji } : {}),
     ...(el.dataset.refTone ? { tone: el.dataset.refTone as ComposerRefTone } : {}),
@@ -925,10 +930,23 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       latest.current.onKeyDown?.(event);
     };
 
+    const replaceTab = (element: HTMLElement, next: ComposerInlineRef) => {
+      const root = rootRef.current;
+      if (!root || latest.current.disabled || composingRef.current || !root.contains(element)) return;
+      const nodes = serializeDomToNodes(root);
+      const index = nodes.findIndex((node) => node.type === "mention" && node.ref.kind === "tab" && node.ref.id === element.dataset.refId);
+      if (index < 0 || nodes.some((node) => node.type === "mention" && node.ref.kind === "tab" && node.ref.id === next.id)) return;
+      const updated = nodes.slice();
+      updated[index] = { type: "mention", ref: next };
+      const caret = getSelectionOffsets(root)?.start ?? latest.current.selectionMemory?.current?.focus ?? getCaretOffset(root);
+      applyAndEmitNodes(updated, caret, { focus: true });
+    };
+
     const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
       const root = rootRef.current;
       const target = event.target instanceof Element ? event.target.closest(".fc-inline-ref") : null;
       if (!root || !target || !root.contains(target) || latest.current.disabled || event.button !== 0) return;
+      if (event.target instanceof Element && event.target.closest("button")) return;
       event.preventDefault();
       root.focus({ preventScroll: true });
       const rect = target.getBoundingClientRect();
@@ -1140,10 +1158,15 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           const objective = slot.ref.kind === "objective" || slot.ref.kind === "peerObjective";
           const own = objective && custom === undefined && !slot.ref.emoji;
           const content = own ? <ObjectiveIcon referenceId={slot.ref.id} /> : custom !== undefined ? custom : defaultRefIcon(slot.ref);
-          return createPortal(<>
-            <span className="fc-inline-ref-icon" aria-hidden={own ? undefined : true}>{content}</span>
-            {objective && !own && <SwarmGlyph referenceId={slot.ref.id} />}
-          </>, slot.node, slot.key);
+          const tab = slot.ref.kind === "tab" ? slot.node.parentElement : null;
+          const status = tab && props.renderTabStatus?.(slot.ref, tab, (next) => replaceTab(tab, next));
+          return <Fragment key={slot.key}>
+            {createPortal(<>
+              <span className="fc-inline-ref-icon" aria-hidden={own ? undefined : true}>{content}</span>
+              {objective && !own && <SwarmGlyph referenceId={slot.ref.id} />}
+            </>, slot.node)}
+            {status}
+          </Fragment>;
         })}
       </>
     );

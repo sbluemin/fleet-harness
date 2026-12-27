@@ -57,6 +57,7 @@ import { launchProviderFromGroupId } from "../../../../../models/client/componen
 import { compareModelProviders } from "../../../../../models/client/model-provider-order.js";
 import { useComposerTools, withChromeShortcutDismiss } from "../../../../../commodore/client/composer-tools.js";
 import { isChromeSendFailure, useOpenFleetChromeSettings } from "../../../../../browser/client/fleet-chrome-recovery.js";
+import { ComposerTabStatus } from "../../../../../commodore/client/composer-tab-status.js";
 import { composerToolItems } from "../../../../../commodore/client/composer-tool-items.js";
 import { useComposerPluginIconUrl, useInstalledComposerPlugins } from "../../../../../commodore/client/installed-composer-plugins.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
@@ -1234,6 +1235,10 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             onFiles={(files) => draft.attachments.add(files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"))}
             isFile={isComposerAttachmentCandidate}
             renderRefIcon={renderRefIcon}
+            renderTabStatus={(tab, element, replace) => actions?.commodoreId && (
+              <ComposerTabStatus owner={actions.commodoreId} tab={tab} element={element} replace={replace}
+                disabled={busy} taken={nodes.flatMap((node) => node.type === "mention" && node.ref.kind === "tab" ? [node.ref.id] : [])} />
+            )}
           />
         </span>
         {stopMode ? (
