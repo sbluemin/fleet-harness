@@ -976,32 +976,35 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
 
   if (!hasArea) return null;
   if (worldOnly) {
-    if (!decked || filming) return null;
+    // 갑판이 닫혀 있어도 빈 층을 남겨 월드 제독 앵커와 구역 패널 자리(districtLeft)를 잴 수 있게 한다.
+    // .console-admiral-layer는 pointer-events: none이라 닫혀 있을 때 월드 클릭을 막지 않는다.
     return (
       <div
         ref={layerRef}
         className="console-admiral-layer"
         onKeyDown={(event) => { if (inWorld && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); }}
       >
-        <AdmiralDeck
-          key={server.id}
-          language={language}
-          tone={theme}
-          open={planning}
-          area={deckArea}
-          anchor={anchor}
-          from={deckFrom.current}
-          onTalk={send}
-          onGone={() => {
-            setDecked(false);
-            setPlaced(null);
-          }}
-          onOpenFlow={openFleetFlow}
-          onMove={(next, dragging) => {
-            if (dragging) return;
-            setAnchor(next);
-          }}
-        />
+        {decked && !filming ? (
+          <AdmiralDeck
+            key={server.id}
+            language={language}
+            tone={theme}
+            open={planning}
+            area={deckArea}
+            anchor={anchor}
+            from={deckFrom.current}
+            onTalk={send}
+            onGone={() => {
+              setDecked(false);
+              setPlaced(null);
+            }}
+            onOpenFlow={openFleetFlow}
+            onMove={(next, dragging) => {
+              if (dragging) return;
+              setAnchor(next);
+            }}
+          />
+        ) : null}
       </div>
     );
   }
