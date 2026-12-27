@@ -251,7 +251,7 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         diffuseColor.rgb *= bladeGrad;
         // 야간 무드 대비: 밤에 형광 녹색 채도를 차분한 지브리 미드나잇 블루/슬레이트로 톤 다운
         float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.24, 0.38, 0.56), vBladeH) * max(0.35, gLuma * 1.45);
+        vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.20, 0.35, 0.45), vBladeH) * max(0.35, gLuma * 1.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
         // 눈 날씨 풀 포기 전체 눈 덮임 (연한 초록 기운 제거 · 지면 설경과 자연스럽게 일체화, uSnow=0 불변)
         if (uSnow > 0.005) {
@@ -1489,8 +1489,8 @@ function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index:
   // 한 구획 안에서 낮고 넓은 포기와 키가 큰 속잎을 섞는다.
   const sun = meadowSunPatch(x, z);
   const growth = hash2(index, 3.1) * 0.7 + sun * 0.3;
-  const width = sc * (1.32 - growth * 0.24);
-  foliageDummy.scale.set(width, sc * (0.58 + growth * 0.93), width);
+  const width = sc * (1.08 - growth * 0.13);
+  foliageDummy.scale.set(width, sc * (0.82 + growth * 0.59), width);
   foliageDummy.updateMatrix();
   foliageColor
     .copy(grassDeep)
