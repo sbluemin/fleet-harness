@@ -6,6 +6,7 @@ import type { SceneContext } from "../../../scene/scene-context.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
+import { fleetRange, paintedBatches } from "./range.js";
 import { moorings, waterline } from "./waterline.js";
 
 const assets = import.meta.glob<string>("./*.{gz,webp}", { eager: true, query: "?url", import: "default" });
@@ -29,6 +30,7 @@ function finish(name: string, shared: NavalMaterials, maps: ReturnType<typeof pl
     return shared[name].clone();
   }
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.67 });
+  mat.name = name;
   if (name === "Plating") {
     // Local-space falloff under the flight deck. One shared shader covers all
     // three carriers without adding a row of shadow-casting point lights.
@@ -66,7 +68,7 @@ function finish(name: string, shared: NavalMaterials, maps: ReturnType<typeof pl
   }
   mat.onBeforeRender = () => {
     const night = ctx.core.meadowNightUniform.value;
-    mat.emissiveIntensity = lamp ? (name === "Windows" ? 0 : 0.32) + night * 1.58 : 0.035 + night * 0.135;
+    mat.emissiveIntensity = lamp ? (name === "Windows" ? 0 : 0.32) + night * 1.58 : 0.035 + night * (name === "Plating" ? 0.082 : 0.135);
   };
   return mat;
 }
@@ -151,7 +153,8 @@ function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, ya
       }
       mount("Lift", arrangement.lifts.map(dx => [dx, 0, 0]));
     }
-    lod.addLevel(group, distance, 0.09);
+    const model = level === 1 && arrangement ? paintedBatches([group], true) : group;
+    lod.addLevel(model, distance, 0.09);
   });
   return lod;
 }
@@ -184,13 +187,14 @@ export async function mountFleet(ctx: SceneContext, parent: Group, disposed: () 
   });
   const fleet = new Group();
   fleet.name = "naval-fleet";
+  const ships: LOD[] = [];
   const variants = { north: "North", center: "Center", south: "South" };
   for (const berth of layout.carriers) {
-    fleet.add(ship(parts, variants[berth.id], berth.x, berth.z, berth.rotationY));
+    ships.push(ship(parts, variants[berth.id], berth.x, berth.z, berth.rotationY));
   }
-  for (const berth of layout.destroyers) fleet.add(ship(parts, "Escort", berth.x, berth.z));
-  for (const berth of layout.submarines) fleet.add(ship(parts, "Sub", berth.x, berth.z));
-  fleet.add(moorings(), waterline(ctx), flightTemplate(parts));
+  for (const berth of layout.destroyers) ships.push(ship(parts, "Escort", berth.x, berth.z));
+  for (const berth of layout.submarines) ships.push(ship(parts, "Sub", berth.x, berth.z));
+  fleet.add(fleetRange(ships), moorings(), waterline(ctx), flightTemplate(parts));
   parent.add(fleet);
   fleet.updateMatrixWorld(true);
   ctx.core.options?.onAssetMounted?.(fleet);
