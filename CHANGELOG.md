@@ -5,6 +5,35 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.380.0] - 2026-12-27
+
+### fleet-console
+
+#### Added
+- The Admiral now leaves a shooting star trail during free flight and on the way to a Commodore in The World.
+- Follow one accessory clue at a time on The World's minimap and find invitations to the next region in the mailbox as you complete sets.
+- Display up to eight favorite props in The World's gallery and browse your collection by set.
+- Gather materials as seasons, weather and daylight change in The World. Craft four seasonal outfits and earn a companion for each set, using stardust for missing materials year-round.
+- Upgrade accessories in The World to choose their colors and unlock light and motion. The Admiral keeps your choices in chat and on the planning deck.
+- See where to gather and use materials in The World's workshop, fill missing blueprint pieces with stardust, and track progress toward the next workshop rank.
+- In The World, Commodores fly to the harbor when an objective starts and return home when the last one ends, leaving a trail of starlight.
+- Open supply crates in The World, check each item's chances, and see which duplicate blueprint fragments became stardust.
+- Give accessories to Commodores in The World to discover their favorite sets and accessory types, then revisit their favorites in Dress Up.
+
+#### Changed
+- The World now opens at the naval base. Find quests, the mailbox and the supply crate in the headquarters plaza, and gather shells on the slipway to the south.
+
+#### Fixed
+- In mobile Admiral and Commodore chats, the progress indicator no longer hides a full line of conversation while you scroll back.
+
+#### Removed
+- Removed the Add objective button from the mobile Commodore chat composer.
+
+### fleet-desktop
+
+#### Added
+- The desktop Admiral wears the colors and effects you unlock in The World.
+
 ## [1.379.0] - 2026-12-27
 
 ### fleet-console
