@@ -232,7 +232,7 @@
 .the-world-prop-conditions b:only-child { margin: auto; }
 .the-world-collection [data-met=true] { color: var(--world-ink-teal, var(--positive)); }
 .the-world-collection [data-met=false] b, .the-world-collection [role=alert] { color: var(--world-ink-rose, var(--coral)); }
-.the-world-collection .the-world-prop-link, .the-world-outfit .the-world-prop-link,
+.the-world-collection .the-world-prop-link,
 .the-world-root button.the-world-prop-primary {
   display: flex;
   align-items: center;
@@ -272,21 +272,6 @@
 }
 .the-world-customizer-tabs:has(> :nth-child(3)) { grid-template-columns: auto auto auto; }
 .the-world-customizer-tabs:has(> :nth-child(3)) button { padding-inline: 3px; height: auto; min-height: 30px; }
-.the-world-outfit-links { display: flex; gap: 8px; }
-.the-world-outfit .the-world-prop-link { margin: 0; }
-.the-world-outfit-target {
-  display: grid;
-  align-items: center;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
-  font-size: var(--t-sm);
-  color: var(--world-hud-ink-strong, var(--text-primary));
-}
-.the-world-root .the-world-outfit .the-world-qb-select-wrap { width: 100%; max-width: none; }
-.the-world-outfit section { font-size: var(--t-sm); color: var(--world-hud-ink-strong, var(--text-primary)); }
-.the-world-outfit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
-.the-world-outfit-grid button { color: inherit; }
-.the-world-outfit-grid strong { color: var(--world-ink-teal, var(--positive)); }
 .the-world-prop-pop {
   position: absolute;
   z-index: 16;
@@ -313,13 +298,17 @@
   top: 60px;
   align-items: safe center;
 }
-/* 오른쪽 패널(최대 376px)과 여백을 제외한 영역 중앙에 놓는다. */
+/* 오른쪽 패널과 여백을 제외한 영역 중앙에 놓는다. */
 .the-world-prop-pop:has(~ .the-world-customizer-sheet),
 :is(.the-world-snowman-panel, .the-world-shell-snack-sheet, .the-world-onsen-card, .the-world-scenic-card) ~ .the-world-prop-pop {
   --activity-space: calc(100% - var(--world-sidebar-inset, 0px));
   left: calc(var(--world-sidebar-inset, 0px) + (var(--activity-space) - 400px) / 2);
   width: min(400px, calc(var(--activity-space) - 424px));
   z-index: 49;
+}
+.the-world-prop-pop:has(~ .the-world-customizer-sheet) {
+  left: var(--world-outfit-center);
+  width: min(400px, calc(var(--activity-space) - 512px));
 }
 @container (max-width: 1120px) {
   /* 나란히 놓을 자리가 좁을 때는 패널 위로 분리한다. */

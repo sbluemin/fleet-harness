@@ -165,7 +165,7 @@ import {
   setCinemaPickerOpen,
   setCinemaSpotlight,
   toggleCinemaActiveOnly,
-  setCommodoreGift,
+  setOutfitTarget,
   setDistrictNote,
   setEmoteWheelOpen,
   setFishingState,
@@ -279,7 +279,8 @@ import {
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { renderOutfits } from "../../shared/prop-outfit.js";
-import type { PropTarget, WorldProp } from "../props/contract.js";
+import type { WorldProp } from "../props/contract.js";
+import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldOutfitReaction } from "./world-outfit-reaction.js";
 import { WorldPropUnlock } from "./world-outfit.js";
@@ -857,7 +858,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const prevOverviewModeRef = useRef(store.overviewMode);
   const prevFloatingApprovalItemsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
-  const [outfitTarget, setOutfitTarget] = useState<PropTarget>("admiral");
+  const { outfitTarget } = store;
   const [initialPropId, setInitialPropId] = useState<string>();
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -2653,18 +2654,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.sittingAtCampfire]);
 
   const customizerFocusActorId = useMemo(() => {
-    if (store.admiralCustomizerOpen && store.admiralCustomizerTab === "props") {
-      return snapshot.actors.find(a => (a.role === "commodore" && outfitTarget === `commodore:${a.commodoreId}`)
-        || (a.role === "commander" && outfitTarget === `commanders:${a.commodoreId}`))?.id ?? null;
-    }
-    if (!store.admiralCustomizerOpen || store.admiralCustomizerTab !== "gifts" || !store.admiralCustomizerFocusCommodoreId) {
-      return null;
-    }
-    const target = snapshot.actors.find(
-      (actor) => actor.role === "commodore" && actor.commodoreId === store.admiralCustomizerFocusCommodoreId,
-    );
-    return target?.id ?? null;
-  }, [outfitTarget, snapshot.actors, store.admiralCustomizerFocusCommodoreId, store.admiralCustomizerOpen, store.admiralCustomizerTab]);
+    if (!store.admiralCustomizerOpen || outfitTarget === "admiral") return null;
+    return snapshot.actors.find(a => (a.role === "commodore" && outfitTarget === `commodore:${a.commodoreId}`)
+      || (a.role === "commander" && outfitTarget === `commanders:${a.commodoreId}`))?.id ?? null;
+  }, [outfitTarget, snapshot.actors, store.admiralCustomizerOpen]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -2678,7 +2671,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       const left = Number.parseFloat(getComputedStyle(root).getPropertyValue("--world-sidebar-inset")) || 0;
       const centerX = (left + sheet.offsetLeft) / Math.max(1, root.clientWidth) - 1;
       root.style.setProperty("--world-outfit-center", `${(left + sheet.offsetLeft) / 2}px`);
-      runtimeRef.current?.setCustomizerMode?.(true, customizerFocusActorId, centerX);
+      const width = (sheet.offsetLeft - left) / Math.max(1, root.clientWidth);
+      runtimeRef.current?.setCustomizerMode?.(true, customizerFocusActorId, centerX, width);
     };
     frame();
     const resize = new ResizeObserver(frame);
@@ -5843,7 +5837,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleOpenGiftTab = useCallback((commodoreId: string) => {
     closeActorInteraction();
     playDistrictSelect();
-    openAdmiralCustomizer({ tab: "gifts", focusCommodoreId: commodoreId });
+    openAdmiralCustomizer(`commodore:${commodoreId}`);
   }, []);
 
   const handleCloseAdmiralCustomizer = useCallback(() => {
@@ -5858,9 +5852,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.triggerCustomizerPreviewBounce?.(view);
   }, []);
 
-  const previewProp = (prop: WorldProp, actor?: WorldActorSpec) => {
+  const previewProp = (prop: WorldProp | WorldBasicProp, actor?: WorldActorSpec) => {
     handlePreviewAdmiralChange(prop.slot === "back" ? "back" : "front");
-    if (!store.collection && actor && isRestingWorldMonggle(actor) && runtimeRef.current?.isActorSettled(actor.id)) {
+    if ((!store.collection || ("value" in prop && prop.slot !== "head")) && actor && isRestingWorldMonggle(actor) && runtimeRef.current?.isActorSettled(actor.id)) {
       runtimeRef.current?.playEmote(actor.id, "cheer");
       pushToast(t("theWorld.collection.thanks", { name: actor.name }));
     }
@@ -5878,8 +5872,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (activeActivitySession && activeActivitySession === activeActivitySessionRef.current) {
       handleCloseActivityOverlay();
     }
-    setOutfitTarget("admiral");
-    openAdmiralCustomizer({ tab: "props" });
+    openAdmiralCustomizer();
     previewProp(prop);
   };
 
@@ -6082,8 +6075,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     hat: WorldAdmiralHat | null,
     commodoreName: string,
   ) => {
-    setCommodoreGift(commodoreId, hat);
-    playDistrictSelect();
     const tNow = getWorldT(deps.commodore.language());
     if (hat === null) {
       pushToast(tNow("theWorld.admiral.giftClearedToast", { name: commodoreName }));
@@ -8037,8 +8028,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               }}
               style={store.admiralStyle}
               locale={locale}
-              commodores={commodoreActors}
-              commodoreGifts={store.commodoreGifts}
               onChangeStyle={handleChangeAdmiralStyle}
               onGiftHat={handleGiftHat}
               onPreviewChange={handlePreviewAdmiralChange}

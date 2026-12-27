@@ -747,6 +747,20 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     nextBody = { clearActivityState: true, clearWardrobe: true };
     await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });
+    // A stamp reward can be worn without becoming inventory. Empty inventory must still reset the outfit.
+    const basic = { target: "commanders:one", slot: "head", id: "basic-hat-flower-crown" };
+    nextBody = { activityMutation: { wardrobe: { ...basic, slot: "back", id: "basic-cape-aurora" } } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect((writes.at(-1)?.body as TheWorldStateResponse).activityMutationResult).toEqual({ applied: false, reason: "collection_locked" });
+    nextBody = { activityMutation: { wardrobe: basic } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(cappedFeature.stateStore!.readState().state).toMatchObject({
+      wardrobe: { owned: [], outfits: { [basic.target]: { head: basic.id } } },
+      collection: { collected: 0 },
+    });
+    nextBody = { clearActivityState: true, clearWardrobe: true };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });
     // Two clients try to open the same delivery. A restart must preserve exactly the
     // committed receipt and reset cannot replay the welcome boxes.
     cappedFeature.awardObjective("first");

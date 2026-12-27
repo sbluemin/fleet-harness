@@ -461,7 +461,7 @@ export interface WorldRuntimeHandle {
   /** 콘솔·갑판 전환 중 3D 월드 제독(및 오라·피킹)을 일시 숨긴다. */
   setAdmiralHandoffHidden(hidden: boolean): void;
   setCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void;
-  setCustomizerMode(open: boolean, focusActorId?: string | null, centerX?: number): void;
+  setCustomizerMode(open: boolean, focusActorId?: string | null, centerX?: number, widthFraction?: number): void;
   triggerCustomizerPreviewBounce(view?: "front" | "back"): void;
   setPhotoFov(fov: number | null): void;
   setCampfireSit(sitting: boolean): void;
@@ -1530,6 +1530,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   interface ActorRigEntry {
     readonly sig: string;
     readonly rig: MongleActorRig;
+    nextTrailAt?: number;
     shadowEnabled: boolean;
     poseInitialized: boolean;
     readonly contactTilt: ContactTilt;
@@ -2260,6 +2261,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let snowWeatherLevel = 0;
   let customizerOpen = false;
   let customizerCenterX = 0;
+  let customizerWidthFraction = 1;
   let pendingCustomizerView: "front" | "back" | undefined;
   let customizerFocusActorId: string | null = null;
   const customizerTargetScratch = { id: "", x: 0, z: 0, yaw: 0 };
@@ -2278,7 +2280,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let cachedCinemaActiveCount = 0;
   let cachedCinemaStopSummaries: readonly WorldCinemaStopSummary[] = [];
   const cinemaAvatarOccPool: CinemaAvatarOccluder[] = [];
-  let currentAdmiralTrail: WorldAdmiralTrail = "stardust";
+  let savedAdmiralTrail: WorldAdmiralTrail = "stardust";
+  let currentAdmiralTrail: WorldAdmiralTrail = savedAdmiralTrail;
   let currentCommodoreGifts: Record<string, WorldAdmiralHat> = {};
   let snapshotPrimed = false;
   const prevVillageDoneCounts = new Map<string, number>();
@@ -3141,6 +3144,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     } else {
       playerUpdateScratch.drawerAvatarOccluderCount = 0;
     }
+    playerUpdateScratch.customizerWidthFraction = customizerWidthFraction;
     playerUpdateScratch.customizerTarget = customizerFocusMotion ? customizerTargetScratch : null;
     playerUpdateScratch.cinemaTarget = activeCinemaTarget;
     playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
@@ -4571,6 +4575,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           updateContactTilt(entry.contactTilt, meadow.getGroundHeight, m.x, m.z, gy, isMidLod ? dt * 3 : dt);
           poseScratch.groundSlopeX = entry.contactTilt.slopeX;
           poseScratch.groundSlopeZ = entry.contactTilt.slopeZ;
+          const trail = entry.rig.basicTrail;
+          if (trail !== "none" && !reduceMotionNow && !isMidLod && m.moveSpeed > .1 && elapsed >= (entry.nextTrailAt ?? 0)) {
+            entry.nextTrailAt = elapsed + .12;
+            const color = resolveTrailColor(trail, Math.floor(elapsed * 8))!;
+            director.spawnTrailSparkle(m.x - Math.sin(m.yaw) * .32, gy + totalLift + .18,
+              m.z - Math.cos(m.yaw) * .32, color, .86, trail !== "sakura");
+          }
           entry.rig.updatePose(poseScratch);
           entry.poseInitialized = true;
         }
@@ -6188,19 +6199,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (typeof toneOrStyle === "object") {
         playerRig.setAdmiralStyle(toneOrStyle.tone, toneOrStyle.hat);
         (playerRig as MongleActorRigS13).setCape?.(toneOrStyle.cape);
-        currentAdmiralTrail = toneOrStyle.trail;
+        savedAdmiralTrail = toneOrStyle.trail;
       } else {
         playerRig.setAdmiralStyle(toneOrStyle, hat ?? "admiral");
         if (cape !== undefined) {
           (playerRig as MongleActorRigS13).setCape?.(cape);
         }
-        if (trail !== undefined) {
-          currentAdmiralTrail = trail;
-        }
+        if (trail !== undefined) savedAdmiralTrail = trail;
       }
+      currentAdmiralTrail = outfits.admiral?.trail ? "none" : savedAdmiralTrail;
     },
     setOutfits(next) {
       outfits = next;
+      currentAdmiralTrail = outfits.admiral?.trail ? "none" : savedAdmiralTrail;
       playerRig.setOutfit(outfits.admiral);
       for (const { spec } of director.motions.values()) {
         const actor = actorRigs.get(spec.id);
@@ -6226,7 +6237,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
     },
-    setCustomizerMode(open, focusActorId = null, centerX = 0) {
+    setCustomizerMode(open, focusActorId = null, centerX = 0, widthFraction = 1) {
+      customizerWidthFraction = widthFraction;
       if (!open) pendingCustomizerView = undefined;
       customizerCenterX = centerX;
       customizerOpen = open;
@@ -6235,7 +6247,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     triggerCustomizerPreviewBounce(view) {
       pendingCustomizerView = view;
-      if (customizerFocusActorId) return;
+      if (customizerFocusActorId) {
+        const motion = director.motions.get(customizerFocusActorId);
+        const trail = actorRigs.get(customizerFocusActorId)?.rig.basicTrail;
+        if (motion && trail && trail !== "none" && !config.isReducedMotion()) {
+          const ground = meadow.getGroundHeight(motion.x, motion.z);
+          for (let k = 0; k < 8; k++) {
+            director.spawnTrailSparkle(motion.x + Math.cos(k) * .42, ground + .2, motion.z + Math.sin(k) * .42,
+              resolveTrailColor(trail, k)!, .86, trail !== "sakura");
+          }
+        }
+        return;
+      }
       // 색상·모자·망토·궤적 변경 시 0.95초간 기분 좋은 cheer 바운스 + happy 표정 + 볼터치 + 모자 2차 스프링 튕김 + 테마 스파클 연출
       playerEmoteKind = "cheer";
       playerEmoteTimer = 0.95;

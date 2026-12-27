@@ -21,6 +21,7 @@ import {
   WORLD_ADMIRAL_HATS,
   WORLD_ADMIRAL_TRAILS,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { requiredWorldStamps } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { AGENT_EFFORTS } from "@fleet-console/protocol/features/models/shared/models";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { z } from "zod";
@@ -38,6 +39,7 @@ export interface AdmiralRoute {
 }
 
 export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
+  readonly worldStampCount?: (() => number) | undefined;
   readonly consoleDataDir: string;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
@@ -196,6 +198,16 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         const parsed = styleUpdateSchema.safeParse(raw ?? {});
         if (!parsed.success) return reject(400, "invalid_request");
         const { ifUnset, tone, hat, cape, trail } = parsed.data;
+        // 기존 이관과 다른 칸을 바꾸는 동안은 이미 착용한 보상을 유지한다.
+        if (!ifUnset && deps.worldStampCount) {
+          const current = deps.runtime.readStyle().style;
+          const count = deps.worldStampCount();
+          if ((hat && hat !== current.hat && requiredWorldStamps(hat) > count)
+            || (cape && cape !== current.cape && requiredWorldStamps(cape) > count)
+            || (trail && trail !== current.trail && requiredWorldStamps(trail) > count)) {
+            return reject(409, "collection_locked");
+          }
+        }
         const patch: AdmiralStylePatch = {
           ...(tone !== undefined ? { tone } : {}),
           ...(hat !== undefined ? { hat } : {}),

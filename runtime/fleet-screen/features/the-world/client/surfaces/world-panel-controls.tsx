@@ -1,6 +1,6 @@
 import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 export function useWorldPanelDismiss(
   open: boolean,
@@ -42,7 +42,7 @@ type WorldSelectProps = {
   readonly ariaLabel: string;
   readonly onChange: (value: string) => void;
 } & (
-  | { readonly kind: "outfit"; readonly disabled: boolean }
+  | { readonly kind: "outfit"; readonly disabled: boolean; readonly icon?: ReactNode }
   | { readonly kind: "quest"; readonly testId: string; readonly triggerLabel?: string | undefined }
   | { readonly kind: "trophy"; readonly dataAttr: "commodore" | "theater" }
   | {
@@ -91,6 +91,7 @@ export function WorldPanelSelect(props: WorldSelectProps) {
         data-testid={testId}
         {...(disabled !== undefined ? { disabled } : {})}
       >
+        {props.kind === "outfit" && props.icon}
         <span className={`${prefix}-text`}>{currentLabel}</span>
         <ChevronGlyph direction="down" className={`${prefix}-chevron`} />
       </button>

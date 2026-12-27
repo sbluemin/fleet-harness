@@ -986,7 +986,7 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
   return promise;
 }
 
-export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<AdmiralStyle> {
+export async function updateAdmiralStyle(patch: AdmiralStylePatch, options?: { waitForSave: boolean }): Promise<AdmiralStyle> {
   const current = snapshot.style;
   const next = sanitizeAdmiralStyle(
     {
@@ -1000,8 +1000,9 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<Admi
   if (areAdmiralStylesEqual(current, next)) {
     return current;
   }
-  applyStyleSnapshot(next, snapshot.stylePersisted, snapshot.styleLoaded);
+  if (!options?.waitForSave) applyStyleSnapshot(next, snapshot.stylePersisted, snapshot.styleLoaded);
   if (!deps) {
+    if (options?.waitForSave) throw new Error("admiral_unavailable");
     return next;
   }
   const seq = ++styleMutationSeq;
@@ -1022,7 +1023,8 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<Admi
       return finalStyle;
     }
     return snapshot.style;
-  } catch {
+  } catch (error) {
+    if (options?.waitForSave) throw error;
     return next;
   }
 }

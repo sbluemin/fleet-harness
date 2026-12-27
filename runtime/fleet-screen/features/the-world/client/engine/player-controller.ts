@@ -179,6 +179,7 @@ export interface PlayerAndCameraController {
      * 좌측 드로어가 열리면 드로어 오른쪽 가시 월드 영역의 가운데(양수)를 넘겨 제독·사령관이 드로어에 가리지 않게 한다.
      */
     readonly focusScreenCenterX?: number | undefined;
+    readonly customizerWidthFraction?: number | undefined;
     /**
      * 드로어 2샷 전경 가림 검사용 주변 액터(대화 상대 사령관·제독 제외: 인접 사령관·지휘관·동행 등) 실린더 목록.
      * 카메라→사령관 얼굴/2샷 중점 시선을 다른 액터가 가로막는 후보를 배제한다.
@@ -3947,6 +3948,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           : 0;
       }
       const customizerFraming = focusFraming === "customizer";
+      // 옆 패널 사이에는 장식까지 포함한 반폭 .95가 들어오도록 좁은 창에서만 물러난다.
+      const customizerDistance = customizerFraming
+        ? Math.max(3.85, .95 / Math.max(.08, drawerViewHalfWidthPerDist * (opts.customizerWidthFraction ?? 1)))
+        : 3.85;
       const cinemaFraming = focusFraming === "cinema" && opts.cinemaTarget != null;
       const pondFraming = pondFocus !== null && !overviewMode && !customizerFraming && !cinemaFraming && !player.diving;
       if (pondFocus && pondFocus.manualOrbitTimer > 0) {
@@ -4200,7 +4205,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             player.x,
             player.y + 0.85,
             player.z,
-            3.85,
+            customizerDistance,
             0.24,
             true,
           );
@@ -4224,7 +4229,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             opts.customizerTarget.x,
             subjectGy + 0.85,
             opts.customizerTarget.z,
-            3.85,
+            customizerDistance,
             0.24,
             true,
           );
@@ -4240,7 +4245,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             player.x,
             player.y + 0.85,
             player.z,
-            3.85,
+            customizerDistance,
             0.24,
             true,
           );
@@ -4540,7 +4545,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const campfireWithCompanions = sittingAtCampfire && !opts.inputLocked && (opts.companionCount ?? 0) > 0;
       if (customizerFraming) {
         // 사이드바와 꾸미기 시트 사이의 가시 영역 중심에 착용 대상을 맞춘다.
-        const shift = drawerLateralShift(3.85);
+        const shift = drawerLateralShift(customizerDistance);
         const subjectX = opts.customizerTarget ? opts.customizerTarget.x : player.x;
         const subjectY = opts.customizerTarget
           ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z))
@@ -4695,7 +4700,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const focusDist = interactingClose ? Math.min(camDist, 7.6) : camDist;
       const desiredEffDist =
         customizerFraming
-          ? 3.85
+          ? customizerDistance
           : takeoffCharging
             ? 4.9
             : takeoffAscending

@@ -1,3 +1,4 @@
+import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { WORLD_PROP_SLOTS, type WorldOutfit, type WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { getWorldPropLevel, type WorldCollection, type WorldPropLevel } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 
@@ -22,3 +23,22 @@ export function renderOutfit(outfit: WorldOutfit | undefined, collection?: World
 export function renderOutfits({ outfits }: WorldWardrobe, collection?: WorldCollection) {
   return Object.fromEntries(Object.entries(outfits).map(([who, outfit]) => [who, renderOutfit(outfit, collection)!]));
 }
+
+// Neutral SDF surface at x=0, y=eye line / -.30 / -.08, then grip position and buddy clearance.
+// Depth is measured in the same local space as sdMongleBody, sdQuakerBody and sdMarioStar.
+type Fit = readonly [face: number, neck: number, back: number, gripX: number, gripY: number, gripZ: number, buddyX: number];
+export type PropBody = MongleShape | "admiral" | "quaker";
+export const propFit: Record<PropBody, Fit> = {
+  bang:    [.540, .485, -.537, .65, -.14, .24, -.95],
+  gureum:  [.458, .434, -.522, .74, -.14, .26, -1.03],
+  tteok:   [.525, .516, -.524, .69, -.14, .28, -.96],
+  kong:    [.364, .265, -.358, .64, -.14, .22, -.96],
+  mul:     [.541, .519, -.539, .62, -.14, .23, -.93],
+  kkot:    [.370, .335, -.366, .61, -.14, .22, -.96],
+  dol:     [.470, .396, -.465, .68, -.14, .25, -1.00],
+  sat:     [.380, .320, -.375, .59, -.14, .21, -.94],
+  egg:     [.473, .475, -.487, .56, -.14, .18, -.90],
+  mandu:   [.543, .518, -.542, .71, -.14, .27, -.97],
+  quaker:  [.499, .408, -.488, .61, -.14, .29, -.96],
+  admiral: [.401, .304, -.396, .59,  .11, .18, -.99],
+};

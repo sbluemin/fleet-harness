@@ -1,8 +1,7 @@
 import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { PropFinish, RenderOutfit } from "../../shared/prop-outfit.js";
+import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "../../shared/prop-outfit.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
 import type { PropSlot } from "./contract.js";
 import { getWorldProp, getWorldPropModelUrl } from "./index.js";
@@ -12,27 +11,8 @@ const anchors: Record<PropSlot, [number, number, number]> = {
   hand: [.56, -.14, .18], buddy: [-.90, -.18, .10], halo: [0, .94, 0], trail: [0, 0, 0],
 };
 
-// Neutral SDF surface at x=0, y=eye line / -.30 / -.08, then grip position and buddy clearance.
-// Depth is measured in the same local space as sdMongleBody, sdQuakerBody and sdMarioStar.
-type Fit = readonly [face: number, neck: number, back: number, gripX: number, gripY: number, gripZ: number, buddyX: number];
-type Body = MongleShape | "admiral" | "quaker";
-const fit: Record<Body, Fit> = {
-  bang:    [.540, .485, -.537, .65, -.14, .24, -.95],
-  gureum:  [.458, .434, -.522, .74, -.14, .26, -1.03],
-  tteok:   [.525, .516, -.524, .69, -.14, .28, -.96],
-  kong:    [.364, .265, -.358, .64, -.14, .22, -.96],
-  mul:     [.541, .519, -.539, .62, -.14, .23, -.93],
-  kkot:    [.370, .335, -.366, .61, -.14, .22, -.96],
-  dol:     [.470, .396, -.465, .68, -.14, .25, -1.00],
-  sat:     [.380, .320, -.375, .59, -.14, .21, -.94],
-  egg:     [.473, .475, -.487, .56, -.14, .18, -.90],
-  mandu:   [.543, .518, -.542, .71, -.14, .27, -.97],
-  quaker:  [.499, .408, -.488, .61, -.14, .29, -.96],
-  admiral: [.401, .304, -.396, .59,  .11, .18, -.99],
-};
-
 // The Quaker eye line is -.015 in the shader's head space, .08 above the body origin.
-const eyeLine: Partial<Record<Body, number>> = { admiral: .04, quaker: .065, mul: -.10, mandu: -.04 };
+const eyeLine: Partial<Record<PropBody, number>> = { admiral: .04, quaker: .065, mul: -.10, mandu: -.04 };
 
 const loader = new GLTFLoader();
 const models = new Map<string, { users: number; expiry?: ReturnType<typeof setTimeout>; scene: Promise<Group> }>();
@@ -85,7 +65,7 @@ export class PropAttachments {
   private cursor = 0;
   private lastFoot: { x: number; y: number } | null = null;
 
-  constructor(parent: Group, scale: number, private readonly crown: number, private readonly body: Body, private readonly stepCount = 6) {
+  constructor(parent: Group, scale: number, private readonly crown: number, private readonly body: PropBody, private readonly stepCount = 6) {
     parent.add(this.root);
     this.root.scale.setScalar(scale);
     this.root.add(this.pose);
@@ -128,7 +108,7 @@ export class PropAttachments {
       const node = new Group();
       node.position.fromArray(anchors[slot]);
       if (slot === "head" || slot === "halo") node.position.y += this.crown - .45;
-      const [face, neck, back, hx, hy, hz, bx] = fit[this.body];
+      const [face, neck, back, hx, hy, hz, bx] = propFit[this.body];
       if (slot === "face") node.position.set(0, eyeLine[this.body] ?? .01, face + (this.body === "tteok" ? .038 : .018));
       if (slot === "neck") node.position.z = neck + .018;
       if (slot === "back") node.position.z = back - .018;
