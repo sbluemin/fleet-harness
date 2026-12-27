@@ -122,12 +122,36 @@ function ConversationSearch({
   };
 
   const needle = query.trim().toLowerCase();
-  const foundCommodores = useMemo(() => (kind !== "all" && kind !== "commodore") ? [] : commodores.filter((commodore) => {
-    if (needle === "") return true;
-    const name = commodoreSectionLabel(commodore, fallbackCommodore).toLowerCase();
-    if (name.includes(needle)) return true;
-    return commodore.theaters.some((theater) => theater.label.toLowerCase().includes(needle));
-  }), [commodores, fallbackCommodore, kind, needle]);
+  const { foundCommodores, messageMatches } = useMemo(() => {
+    const foundCommodores: (typeof commodores)[number][] = [];
+    const messageMatches: { commodore: (typeof commodores)[number]; preview: ReactNode }[] = [];
+    if (kind !== "all" && kind !== "commodore") return { foundCommodores, messageMatches };
+
+    // 대소문자가 달라도 원문의 위치와 길이로 강조한다. 이름·작전 구역으로 찾은 방은 중복하지 않는다.
+    const pattern = needle && new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+    for (const commodore of commodores) {
+      if (!pattern || commodoreSectionLabel(commodore, fallbackCommodore).toLowerCase().includes(needle)
+        || commodore.theaters.some((theater) => theater.label.toLowerCase().includes(needle))) {
+        foundCommodores.push(commodore);
+        continue;
+      }
+      const text = commodore.last?.text;
+      if (!text) continue;
+      const match = pattern.exec(text);
+      if (!match) continue;
+      messageMatches.push({
+        commodore,
+        preview: (
+          <span className="mobile-search-message">
+            <span>{text.slice(0, match.index)}</span>
+            <mark>{match[0]}</mark>
+            <span>{text.slice(match.index + match[0].length)}</span>
+          </span>
+        ),
+      });
+    }
+    return { foundCommodores, messageMatches };
+  }, [commodores, fallbackCommodore, kind, needle, query]);
 
   const foundTaskforces = useMemo(() => (kind !== "all" && kind !== "commodore") ? [] : taskforces.filter((tf) => {
     if (needle === "") return true;
@@ -178,8 +202,31 @@ function ConversationSearch({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- openCommodore/openConversation는 순수 스토어 전환이다.
   }, [commodores, conversations, fallbackCommodore, t]);
 
+  const renderCommodore = (commodore: (typeof commodores)[number], preview?: ReactNode) => {
+    const name = commodoreSectionLabel(commodore, fallbackCommodore);
+    const sub = preview ?? commodore.last?.text ?? (commodore.theaters.map((th) => th.label).join(" · ") || t("mobile.home.noMessage"));
+    return (
+      <button
+        key={commodore.commodoreId}
+        type="button"
+        data-press="r1"
+        className="mobile-conv-row"
+        onClick={() => openCommodore(commodore)}
+      >
+        <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={52} label="" decorative /></span>
+        <span className="mobile-conv-row-copy">
+          <span className="mobile-conv-row-top">
+            <span className="mobile-conv-row-title">{name}</span>
+            <span className="mobile-conv-kind">{t("mobile.search.label.commodore")}</span>
+          </span>
+          <span className="mobile-conv-row-sub">{sub}</span>
+        </span>
+      </button>
+    );
+  };
+
   const showRecent = needle === "" && kind === "all" && recentItems.length > 0;
-  const hasAny = foundCommodores.length > 0 || foundTaskforces.length > 0 || found.length > 0 || foundFresh.length > 0 || archived.length > 0;
+  const hasAny = messageMatches.length > 0 || foundCommodores.length > 0 || foundTaskforces.length > 0 || found.length > 0 || foundFresh.length > 0 || archived.length > 0;
 
   return (
     <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.aria")}>
@@ -212,28 +259,7 @@ function ConversationSearch({
         {foundCommodores.length > 0 || foundTaskforces.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.commodore")}</span></div>
-            {foundCommodores.map((commodore) => {
-              const name = commodoreSectionLabel(commodore, fallbackCommodore);
-              const sub = commodore.last?.text ?? (commodore.theaters.map((th) => th.label).join(" · ") || t("mobile.home.noMessage"));
-              return (
-                <button
-                  key={commodore.commodoreId}
-                  type="button"
-                  data-press="r1"
-                  className="mobile-conv-row"
-                  onClick={() => openCommodore(commodore)}
-                >
-                  <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={52} label="" decorative /></span>
-                  <span className="mobile-conv-row-copy">
-                    <span className="mobile-conv-row-top">
-                      <span className="mobile-conv-row-title">{name}</span>
-                      <span className="mobile-conv-kind">{t("mobile.search.label.commodore")}</span>
-                    </span>
-                    <span className="mobile-conv-row-sub">{sub}</span>
-                  </span>
-                </button>
-              );
-            })}
+            {foundCommodores.map((commodore) => renderCommodore(commodore))}
             {foundTaskforces.map((tf) => (
               <button
                 key={tf.id}
@@ -254,6 +280,15 @@ function ConversationSearch({
             ))}
           </>
         ) : null}
+
+        {messageMatches.length > 0 && (
+          <>
+            <div className="mobile-conv-section">
+              <span>{t("mobile.search.recentMessages", { count: messageMatches.length })}</span>
+            </div>
+            {messageMatches.map(({ commodore, preview }) => renderCommodore(commodore, preview))}
+          </>
+        )}
 
         {found.length > 0 || foundFresh.length > 0 ? (
           <>
