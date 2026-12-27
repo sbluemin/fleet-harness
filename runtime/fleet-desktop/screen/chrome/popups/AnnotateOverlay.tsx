@@ -685,6 +685,7 @@ export function AnnotateOverlay({
     setPromptComment(false);
     setDraftPin(null);
     setCommentText("");
+    setHover(null);
   };
 
   const confirmDraftPin = (): void => {
@@ -692,7 +693,6 @@ export function AnnotateOverlay({
     if (!draftPin || !trimmed) return;
     addMark({ kind: "pin", pin: { ...draftPin, text: trimmed } });
     cancelDraftPin();
-    setHover(null);
   };
 
   const handleCanvasPointerDown = (event: PointerEvent<HTMLCanvasElement>): void => {
@@ -935,7 +935,7 @@ export function AnnotateOverlay({
             }}
           />
 
-          {hover && hoverBox && (
+          {hover && hoverBox && !commentText && (
             <>
               <div className="fc-annotate-clip" aria-hidden="true">
                 <div

@@ -3850,7 +3850,7 @@
   color: var(--text-tertiary);
 }
 
-.fc-comment-ok {
+.fc-comment .fc-comment-ok {
   flex: none;
   width: 26px;
   height: 26px;
