@@ -270,3 +270,50 @@
 .objectives-commodore-trail-section.is-phone .objectives-commodore-trail-entry { padding-block: 7px; font-size: var(--m-fs-list); }
 .objectives-commodore-trail-section.is-phone .objectives-commodore-trail-row-open { padding: 8px 6px; font-size: var(--m-fs-caption); }
 .objectives-commodore-trail-section.is-phone .objectives-commodore-trail-more { padding: 12px; border: 0; border-radius: 14px; background: var(--m-surface); font-size: var(--m-fs-list); }
+
+/* 초상과 하단 탐색을 비운다. 통계는 지도 크기와 시점을 바꾸지 않고 위로 펼친다. */
+.objectives-cm .commodore-map-screen[data-mobile-panel] {
+  margin: calc(var(--m-chrome-top, 0px) + 10px) 0 var(--m-safe-bottom, 0px);
+}
+.objectives-cm .commodore-map-body { position: relative; isolation: isolate; }
+.objectives-cm .commodore-map-stage {
+  margin-bottom: 62px;
+  min-height: 0;
+}
+.objectives-cm .commodore-map-hint { display: none; }
+.commodore-map-sheet {
+  position: absolute;
+  inset: auto 12px 4px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  max-height: 82%;
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.commodore-map-sheet-toggle {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 48px;
+  padding: 6px 14px;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+.commodore-map-sheet-toggle span:first-child { margin-right: auto; text-align: start; }
+.commodore-map-sheet-toggle svg { flex: none; }
+.commodore-map-sheet-toggle:is(:hover, :focus-visible) { background: var(--wash-hover); }
+.commodore-map-sheet .commodore-map-panel[data-in-rail] {
+  overflow-y: auto;
+  border-left: 0;
+  border-top: 1px solid var(--hairline);
+  padding: 12px;
+  overscroll-behavior: contain;
+}

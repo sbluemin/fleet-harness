@@ -398,7 +398,7 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
                 commodoreId={commodoreId}
                 state={view.state}
                 facts={mapPanelFacts(view.run, view.defaults.model)}
-                showPanel
+                mobilePanel
                 onRequestReview={requestMapReview}
                 onOpenObjective={openChatObjective}
                 onExit={() => setCommodoreMapMode(commodoreId, "chat")}
