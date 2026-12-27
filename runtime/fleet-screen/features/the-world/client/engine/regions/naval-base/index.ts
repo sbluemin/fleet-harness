@@ -31,7 +31,7 @@ export const navalRegion: WorldRegionDefinition = {
     const { geometry, outerCount } = createFarSeaGeometry();
     root.add(sea.createMesh(geometry));
     const shared = acquireNavalMaterials();
-    const details = createQuayDetails(shared.materials);
+    const details = createQuayDetails();
     root.add(buildRevetment(shared.materials), details.root);
     return { root, dispose() {
       details.dispose();

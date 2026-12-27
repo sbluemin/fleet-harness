@@ -1,9 +1,11 @@
-import { Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from "three";
+import {
+  BatchedMesh, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  SRGBColorSpace, TextureLoader, Vector3, type BufferGeometry,
+} from "three";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import type { RegionFrame } from "../region-contract.js";
 import { NAVAL_BASE_LAYOUT as base, NAVAL_PIER_LIGHTS } from "./layout.js";
 import { loadNavalModel } from "./load-model.js";
-import type { NavalMaterials } from "./materials.js";
 
 const { deck, lookout, y } = base.pier;
 const detailRanges = { Edge: 92, Rail: 76, Light: 175, Beacon: 118, Bollard: 100, Barrier: 155 };
@@ -14,7 +16,7 @@ function placements() {
   function place(part: Part, x: number, z: number, yaw: number, width = 6, height: number = y) {
     const transform = new Matrix4().makeRotationY(yaw);
     if (width !== 6) transform.scale(new Vector3(width / 6, 1, 1));
-    transform.setPosition(x - base.center.x, height + 0.032, z - base.center.z);
+    transform.setPosition(x - base.center.x, height + (part === "Edge" ? 0.032 : 0.015), z - base.center.z);
     byPart[part].push(transform);
   }
 
@@ -62,42 +64,78 @@ function placements() {
   return byPart;
 }
 
-/** 묶음 하나 안에서도 카메라 가까이의 구간만 그린다. 반경을 8m 나눠 경계에서 깜빡이지 않는다. */
-function detailBatch(source: Mesh, material: MeshStandardMaterial, transforms: Matrix4[], radius: number) {
-  const mesh = new InstancedMesh(source.geometry, material, transforms.length);
-  mesh.name = source.name;
-  mesh.receiveShadow = true;
-  transforms.forEach((transform, i) => mesh.setMatrixAt(i, transform));
-  mesh.computeBoundingSphere();
-  const active = new Uint8Array(transforms.length);
-  mesh.visible = false;
+function createHardware() {
+  const loader = new TextureLoader();
+  const map = loader.load(new URL("./quay-color.webp", import.meta.url).href);
+  const normalMap = loader.load(new URL("./quay-normal.webp", import.meta.url).href);
+  const orm = loader.load(new URL("./quay-orm.webp", import.meta.url).href);
+  for (const tex of [map, normalMap, orm]) {
+    tex.flipY = false;
+    tex.anisotropy = 4;
+  }
+  map.colorSpace = SRGBColorSpace;
+  const hardware = new MeshStandardMaterial({
+    map, normalMap, aoMap: orm, roughnessMap: orm, metalnessMap: orm, metalness: 1,
+  });
+  hardware.normalScale.y = -1;
+  hardware.addEventListener("dispose", () => {
+    map.dispose();
+    normalMap.dispose();
+    orm.dispose();
+  });
+  return hardware;
+}
+
+interface DetailPart {
+  geometry: BufferGeometry;
+  transforms: Matrix4[];
+  radius: number;
+}
+
+/** 종류가 다른 난간·방현재도 같은 아틀라스를 쓴다. 조명과 본체를 각각 한 번만 제출한다. */
+function detailBatch(parts: DetailPart[], lights: boolean) {
+  let count = 0, vertices = 0, indices = 0;
+  for (const { geometry, transforms } of parts) {
+    count += transforms.length;
+    vertices += geometry.getAttribute("position").count;
+    indices += geometry.index!.count;
+  }
+  const material = lights ? new MeshBasicMaterial({ vertexColors: true }) : createHardware();
+  const mesh = new BatchedMesh(count, vertices, indices, material);
+  mesh.name = lights ? "quay-lamps" : "quay-fittings";
+  mesh.sortObjects = false;
+  mesh.receiveShadow = !lights;
+  const instances: { id: number; radius: number; position: Vector3 }[] = [];
+  for (const { geometry, transforms, radius } of parts) {
+    const shape = mesh.addGeometry(geometry);
+    for (const transform of transforms) {
+      const id = mesh.addInstance(shape);
+      mesh.setMatrixAt(id, transform);
+      mesh.setVisibleAt(id, false);
+      instances.push({ id, radius, position: new Vector3().setFromMatrixPosition(transform) });
+    }
+  }
+  const camera = new Vector3();
   return {
     mesh,
     update(frame: RegionFrame) {
-      let changed = false;
-      for (let i = 0; i < transforms.length; i++) {
-        const e = transforms[i]!.elements;
-        const distanceSq = (e[12] - frame.cameraX) ** 2 + (e[13] - (frame.cameraY ?? 0)) ** 2 + (e[14] - frame.cameraZ) ** 2;
-        const show = distanceSq < (radius + (active[i] ? 8 : 0)) ** 2 ? 1 : 0;
-        if (show !== active[i]) {
-          active[i] = show;
-          changed = true;
-        }
+      camera.set(frame.cameraX, frame.cameraY ?? 0, frame.cameraZ);
+      for (const { id, radius, position } of instances) {
+        const visible = mesh.getVisibleAt(id);
+        const show = camera.distanceToSquared(position) < (radius + (visible ? 8 : 0)) ** 2;
+        if (visible !== show) mesh.setVisibleAt(id, show);
       }
-      if (changed) {
-        mesh.count = 0;
-        for (let i = 0; i < transforms.length; i++) {
-          if (active[i]) mesh.setMatrixAt(mesh.count++, transforms[i]!);
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-        mesh.visible = mesh.count > 0;
-      }
-      if (material.name === "glass") material.emissiveIntensity = 0.25 + frame.night * 2.8;
+      if (lights) material.color.setScalar(0.55 + frame.night * 2.8);
+    },
+    dispose() {
+      mesh.removeFromParent();
+      mesh.dispose();
+      material.dispose();
     },
   };
 }
 
-export function createQuayDetails(materials: NavalMaterials) {
+export function createQuayDetails() {
   const root = new Group();
   root.name = "naval-quay-details";
   const batches: ReturnType<typeof detailBatch>[] = [];
@@ -105,29 +143,29 @@ export function createQuayDetails(materials: NavalMaterials) {
   let requested = false;
   async function mount() {
     const { scene } = await loadNavalModel(new URL("./quay-edge.glb.gz", import.meta.url));
-    if (disposed) {
+    try {
+      if (disposed) return;
+      const locations = placements();
+      const lights: DetailPart[] = [], fittings: DetailPart[] = [];
+      scene.traverse(part => {
+        if (!(part instanceof Mesh) || !(part.material instanceof MeshStandardMaterial)) return;
+        const name = part.name.split("_")[0] as Part;
+        const list = part.material.name === "lamps" ? lights : fittings;
+        list.push({ geometry: part.geometry, transforms: locations[name], radius: detailRanges[name] });
+      });
+      batches.push(detailBatch(fittings, false));
+      batches.push(detailBatch(lights, true));
+      for (const batch of batches) root.add(batch.mesh);
+    } finally {
       disposeObjectTree(scene);
-      return;
     }
-    const locations = placements();
-    scene.traverse(part => {
-      if (!(part instanceof Mesh) || !(part.material instanceof MeshStandardMaterial)) return;
-      const name = part.name.split("_")[0] as Part;
-      const key = part.material.name as keyof NavalMaterials;
-      const finish = materials[key].clone();
-      if (key === "glass") {
-        const light = name === "Light" ? 0xffbb62 : name === "Barrier" ? 0xff5926 : 0x78deff;
-        finish.emissive.setHex(light);
-      }
-      const batch = detailBatch(part, finish, locations[name], detailRanges[name]);
-      batches.push(batch);
-      root.add(batch.mesh);
-      part.material.dispose();
-    });
   }
   return {
     root,
-    dispose() { disposed = true; },
+    dispose() {
+      disposed = true;
+      for (const batch of batches) batch.dispose();
+    },
     update(frame: RegionFrame) {
       if (!requested && frame.edgeDistance < 200) {
         requested = true;

@@ -211,6 +211,8 @@ function courtGarden(face: Face): void {
     border(x, z, X, Z);
   }
   border(370, 15, 370, 26);
+  const seam = base.plazaY + 0.034;
+  face([353.595, seam, -6.06], [353.595, seam, 7.84], [354.005, seam, 7.84], [354.005, seam, -6.06], 0x627689);
   for (const z of [-23.4, -8.7]) {
     const level = base.plazaY + 0.043;
     for (const [d, w, color] of [[-0.45, 0.09, 0xefbd59], [-0.36, 0.72, 0x516576], [0.36, 0.09, 0xefbd59]] as const) {
