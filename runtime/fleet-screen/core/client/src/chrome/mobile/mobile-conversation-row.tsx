@@ -1,3 +1,6 @@
+import { mobileObjectiveMode } from "./mobile-objective-label.js";
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -17,6 +20,7 @@ import { MobileMarkedRow } from "./mobile-row-mark.js";
  */
 export interface MobileConversation {
   readonly objectiveRecord: ObjectiveRecord;
+  readonly executionMode?: ExecutionMode | undefined;
   /** 지휘관의 얼굴 — 사이드바와 같은 기준(`mongleStateOf`)을 지난다. 묶음 줄이 「완료」면 쉬거나 휴면일 때 완료 얼굴이다. */
   readonly face: MongleState;
   /** 지금 일하는 구성원(최대 3). 묶음이 아니면 비어 있다. */
@@ -44,6 +48,7 @@ export function useMobileConversationOf(state: Pick<ConsoleState, "objectiveReco
     const members = layout ? layout.cluster.members.filter((member) => !member.pending && member.objectiveId !== objectiveRecord.id) : [];
     return {
       objectiveRecord,
+      executionMode: mobileObjectiveMode(index, objectiveRecord.id),
       // 완료 지휘관은 활동만 읽으면 「쉼/휴면」이다 — 묶음 줄의 「완료」를 임무 완료 사실로 넘겨 지휘관 목록·검색·대화 머리가 같은 낱말을 쓴다.
       face: mongleStateOfMark(mark, { ...clusterFaceFacts(clusters, objectiveRecord.id), ...(isFinishedConversation(index, objectiveRecord.id) ? { workDone: true } : {}) }),
       minis: layout ? clusterWorkingMembers(layout.cluster, objectiveRecord.id, { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime }) : [],
@@ -147,7 +152,7 @@ export function ConversationRow({ conversation, sub, trailing, onOpen }: {
         <span className="mobile-conv-row-av"><ConversationAvatar conversation={conversation} /></span>
         <span className="mobile-conv-row-copy">
           <span className="mobile-conv-row-top">
-            <span className="mobile-conv-row-title">{conversation.objectiveRecord.title}</span>
+            <span className="mobile-conv-row-title"><SwarmGlyph mode={conversation.executionMode} />{conversation.objectiveRecord.title}</span>
             <span className="mobile-conv-row-aside">{trailing ?? time(conversation.objectiveRecord.ts.updatedAt)}</span>
           </span>
           <span className="mobile-conv-row-sub">{sub}</span>

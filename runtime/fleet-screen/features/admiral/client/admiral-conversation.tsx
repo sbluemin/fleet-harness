@@ -1,6 +1,6 @@
 import { ChromeContention, isChromeContention } from "../../browser/client/chrome-contention.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ADMIRAL_API_PATHS,
   DELEGATION_FIELD_KEYS,
@@ -743,6 +743,44 @@ function AdmiralClearButton({
   );
 }
 
+/** 퀵 입력에서는 질문과 입력창을 한 번에 맞바꾸고, 두 상태의 실제 높이 사이만 움직인다. */
+function useQuickQuestionMotion(dock: RefObject<HTMLElement | null>, quick: boolean, expandedKey: string | null): void {
+  const height = useRef(0);
+  useLayoutEffect(() => {
+    const node = dock.current;
+    if (!quick || !node || typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(() => { height.current = node.offsetHeight; });
+    sizes.observe(node);
+    return () => {
+      sizes.disconnect();
+      height.current = 0;
+    };
+  }, [dock, quick]);
+
+  useLayoutEffect(() => {
+    const node = dock.current;
+    const from = height.current;
+    if (!quick || !node || !from || !node.animate) return;
+    const doc = node.ownerDocument;
+    if (doc.documentElement.dataset.reduceMotion === "on" || doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const to = node.offsetHeight;
+    if (!to || from === to) return;
+    const motion = node.animate(
+      [from, to].map(px => ({ height: `${px}px`, overflow: "clip" })),
+      { duration: 260, easing: "cubic-bezier(.22, .65, .3, 1)" },
+    );
+    // 창이 표시 영역을 바꿀 때 아직 화면에 남아 있는 직전 프레임까지 보이게 한다.
+    node.dataset.quickQuestionTravel = String(Math.abs(to - from));
+    const clear = () => { delete node.dataset.quickQuestionTravel; };
+    motion.onfinish = clear;
+    return () => {
+      motion.onfinish = null;
+      motion.cancel();
+      clear();
+    };
+  }, [dock, quick, expandedKey]);
+}
+
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
@@ -800,15 +838,26 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
   const nav = useAdmiralNavigation();
   const ringHost = useContext(ConversationDockHost);
   const openUIOpen = useAdmiralOpenUIPort(language, nav);
+  const returnToComposer = useCallback(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const element = input.getElement();
+    if (!element?.isConnected || element.closest("[hidden], [inert]")) return;
+    // 리치 편집기가 초안에 기억한 커서와 선택 범위를 함께 복원한다.
+    input.focus({ preventScroll: true });
+  }, [inputRef]);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
     loaded: snap.loaded,
     directAsks,
     language,
+    quick: composerOnly,
+    onQuickReturn: returnToComposer,
     requestedAsk: snap.requestedAsk,
     onEnded: (message) => setAdmiralError(message),
   });
   const decisionShell = Conversation !== undefined && Conversation !== null;
+  useQuickQuestionMotion(dockRef, composerOnly, decisionDock?.expandedAskKey ?? null);
 
   const admiralSpeaker = useMemo<ConversationSpeaker>(
     () => ({ kind: "commodore", name: admiralName, commodoreId: "admiral" }),
@@ -1228,6 +1277,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         </div>
       ) : null}
       <AdmiralComposer
+        hidden={composerOnly && decisionShell && decisionDock?.expandedAskKey != null}
         compact={compact}
         composer={composer}
         language={language}

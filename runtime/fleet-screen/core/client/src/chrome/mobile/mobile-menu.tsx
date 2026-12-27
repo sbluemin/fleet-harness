@@ -1,5 +1,5 @@
 import { PopupPortal, usePopupDismiss, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
@@ -11,7 +11,7 @@ import "./mobile-overlay-motion.css";
  * 항목 모양은 호스트가 정하고(플러그인은 `MobileBarMenuItem`만 건넨다), 파괴 항목은 맨 아래에서 위험 색을 입는다.
  */
 export function MobileMenu({ caption, items, label, onClose }: {
-  readonly caption?: string;
+  readonly caption?: ReactNode;
   readonly items: readonly MobileBarMenuItem[];
   readonly label: string;
   readonly onClose: () => void;

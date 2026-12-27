@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useRef, useState } from "react";
 
 import { restoreObjectiveCluster } from "../../../../../features/execution/client/objective-records.js";
@@ -92,7 +93,7 @@ export function ArchiveRows({ entries, state: _state, restore, busy }: { readonl
         return (
           <div className="mobile-group-row is-two" key={entry.objectiveRecord.id}>
             <ObjectiveStatusIcon objectiveRecord={entry.objectiveRecord} status="ended" archived size={28} decorative />
-            <span className="mobile-group-row-copy">{entry.objectiveRecord.title}<small>{[theaterLabel, entry.archivedAt ? t("mobile.archive.when", { time: formatRelativeTime(entry.archivedAt, locale) }) : null].filter(Boolean).join(" · ")}</small></span>
+            <span className="mobile-group-row-copy"><SwarmGlyph referenceId={entry.objectiveRecord.id} />{entry.objectiveRecord.title}<small>{[theaterLabel, entry.archivedAt ? t("mobile.archive.when", { time: formatRelativeTime(entry.archivedAt, locale) }) : null].filter(Boolean).join(" · ")}</small></span>
             <button type="button" data-press="r1" className="mobile-pill-secondary mobile-archive-restore" disabled={busy !== null} onClick={() => void restore(entry.objectiveRecord.id)}>
               <MobileIcon name="copy" size={16} />{t("mobile.archive.restore")}
             </button>

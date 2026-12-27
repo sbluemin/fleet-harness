@@ -130,6 +130,17 @@ function QuickBubbleItem({
     const selection = typeof window !== "undefined" ? window.getSelection() : null;
     if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
     const card = bubbleRef.current?.closest<HTMLElement>(".companion-chat-card");
+    const question = card?.querySelector<HTMLElement>('.commodore-decision-detail.is-open [data-admiral-ask-id]');
+    if (question) {
+      const answer = question.querySelector<HTMLInputElement>(".group-card-own:enabled");
+      if (answer) {
+        answer.focus({ preventScroll: true });
+        answer.setSelectionRange(answer.value.length, answer.value.length);
+      } else {
+        question.focus({ preventScroll: true });
+      }
+      return;
+    }
     card?.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')?.focus({ preventScroll: true });
   };
 

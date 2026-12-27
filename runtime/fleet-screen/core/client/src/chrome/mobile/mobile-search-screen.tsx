@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
@@ -32,7 +33,7 @@ const RECENT_LIMIT = 8;
 
 interface RecentCardItem {
   readonly key: string;
-  readonly title: string;
+  readonly title: ReactNode;
   readonly meta: string;
   readonly timestamp: number;
   readonly avatar: ReactNode;
@@ -183,7 +184,7 @@ function ConversationSearch({
     const items: RecentCardItem[] = [
       ...conversations.map((conversation): RecentCardItem => ({
         key: `conv:${conversation.objectiveRecord.id}`,
-        title: conversation.objectiveRecord.title,
+        title: <><SwarmGlyph mode={conversation.executionMode} />{conversation.objectiveRecord.title}</>,
         meta: conversationStateWord(conversation.face, t),
         timestamp: conversation.objectiveRecord.ts.updatedAt,
         avatar: <ConversationAvatar conversation={conversation} size={34} />,
@@ -329,7 +330,7 @@ function ConversationSearch({
                   </span>
                   <span className="mobile-conv-row-copy">
                     <span className="mobile-conv-row-top">
-                      <span className="mobile-conv-row-title">{cluster.title}</span>
+                      <span className="mobile-conv-row-title"><SwarmGlyph mode={cluster.executionMode} />{cluster.title}</span>
                       <span className="mobile-conv-kind">{t("mobile.search.label.fresh")}</span>
                     </span>
                     <span className="mobile-conv-row-sub">{[ownerLabel, t("mobile.search.state.fresh")].filter(Boolean).join(" · ")}</span>

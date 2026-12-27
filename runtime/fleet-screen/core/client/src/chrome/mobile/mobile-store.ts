@@ -1,3 +1,4 @@
+import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useSyncExternalStore, type ReactNode } from "react";
 
 import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
@@ -410,6 +411,7 @@ export interface MobileBarState {
   readonly pill?: { readonly key: string; readonly label: string; readonly node: ReactNode; readonly onPress: () => void; readonly takeover?: ConversationPillTakeover | null };
   readonly portrait?: { readonly key: string; readonly label: string; readonly avatar: ReactNode; readonly section?: string | null; readonly toneKey?: string | null; readonly unread?: boolean; readonly compactLandscape?: boolean; readonly onPress: () => void };
   readonly title: string;
+  readonly objectiveMode?: ExecutionMode | undefined;
   readonly subtitle?: string;
   readonly leading: "back" | "menu";
   readonly onBack?: () => void;
@@ -432,7 +434,7 @@ export function useMobileBar(): MobileBarState | null {
 
 function barSignature(state: MobileBarState): string {
   return JSON.stringify({
-    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true, sf: state.surface ?? null,
+    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, prl: state.portrait?.label, pru: state.portrait?.unread === true, prcl: state.portrait?.compactLandscape === true, t: state.title, mode: state.objectiveMode, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true, sf: state.surface ?? null,
     a: state.actions?.map((action) => [action.id, action.label, action.pressed]),
     m: state.menu ? [state.menu.label, state.menu.caption, state.menu.items.map((item) => [item.id, item.label, item.destructive, item.disabled, item.checked])] : null,
   });

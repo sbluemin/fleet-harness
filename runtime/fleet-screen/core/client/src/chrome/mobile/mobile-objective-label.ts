@@ -1,3 +1,4 @@
+import type { ClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
 import type { useT } from "../../i18n/index.js";
 import type { ObjectiveRecord } from "../../integration/types.js";
 
@@ -11,4 +12,10 @@ export function objectiveRecordHarnessLabel(objectiveRecord: ObjectiveRecord, t:
     : null;
   if (session?.harness !== "claude-code") return undefined;
   return t("mobile.bar.viewChat");
+}
+
+/** rowOf에는 같은 줄로 접힌 구성원도 있으므로 지휘관 제목에만 방식을 붙인다. */
+export function mobileObjectiveMode(index: ClusterIndex, objectiveId: string) {
+  const cluster = index.rowOf.get(objectiveId)?.cluster;
+  return cluster?.root === objectiveId ? cluster.executionMode : undefined;
 }

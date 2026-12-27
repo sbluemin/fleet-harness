@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useSyncExternalStore } from "react";
 import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
 import { useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
@@ -132,7 +133,7 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
             <button type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, commodoreId, getViewedCommodoreId()); row.item.open(); })}>
               <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
               <span className="mobile-conv-row-copy">
-                <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.item.title}</span></span>
+                <span className="mobile-conv-row-top"><span className="mobile-conv-row-title"><SwarmGlyph mode={row.clusterId ? clusterIndex.layouts.get(row.clusterId)?.cluster.executionMode : undefined} />{row.item.title}</span></span>
                 <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
               </span>
             </button>
