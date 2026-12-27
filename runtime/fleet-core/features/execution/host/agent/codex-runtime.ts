@@ -54,6 +54,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
       injected = await prepareSessionPluginInjection({
         runtime: "codex",
         label,
+        ...(chat && inputs.additionalDirectories ? { theaterDirs: inputs.additionalDirectories } : {}),
         ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
         ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
         ...(inputs.env ? { env: inputs.env } : {}),
@@ -79,6 +80,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
       const has = (...names: string[]) => chat ? names.every((name) => !disabled!.has(name)) : names.some((name) => request.builtins.includes(name));
       const port = createCodexRuntime({
         executable, spawnProcess: host.spawnProcess, codexHome: home,
+        ...(chat && inputs.additionalDirectories ? { skillFiles: injected.codexSkillFiles } : {}),
         env: withCallerSessionId({ ...env, ...inputs.env }, chat ? request.objectiveId : request.callerSessionId),
         contextWindow, compactAt: !chat && request.compactAt ? Math.min(request.compactAt, threshold) : threshold,
         // Claude's Bash writes and reaches the network as freely as Edit and Write do.
@@ -116,7 +118,13 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
       const fleetMcp = built.mcp
         .filter((endpoint) => internalNames.has(endpoint.name))
         .map((endpoint) => ({ server: endpoint.name, name: `mcp__${endpoint.name}`, text: `- mcp__${endpoint.name}` }));
+      const listed = await session.listSkills?.();
+      const projects = injected.projectSkills;
       const estimated = withEstimatedContextSession(session, {
+        skills: (listed ?? []).flatMap(({ name }) => {
+          const path = projects.get(name);
+          return path ? [{ name, path, source: "projectSettings", text: name }] : [];
+        }),
         ...(prompt && prompt.mode !== "preset" ? { systemPrompt: prompt.text } : {}),
         mcpTools: fleetMcp, injected: injected.manifest,
       });

@@ -45,16 +45,23 @@ function rpcError(error: Fields): RuntimeError {
   return new RuntimeError("failed", "Codex could not complete the request.");
 }
 
-function inputOf(input: RuntimeInput) {
+function inputOf(input: RuntimeInput, skills: ReadonlyMap<string, string>) {
   const blocks = typeof input.content === "string" ? [{ kind: "text" as const, text: input.content }] : input.content;
   if (!blocks.length) throw invalid();
-  return { clientUserMessageId: input.id, input: blocks.map((block) => block.kind === "text"
-    ? { type: "text", text: block.text }
-    : { type: "image", url: `data:${block.mediaType};base64,${block.base64}` }) };
+  const first = blocks[0];
+  const name = first?.kind === "text" && /^\/([^\s/]+)(?=\s|$)/.exec(first.text)?.[1];
+  const skill = name && skills.get(name);
+  return { clientUserMessageId: input.id, input: [
+    ...(skill ? [{ type: "skill", name, path: skill }] : []),
+    ...blocks.map((block) => block.kind === "text"
+      ? { type: "text", text: block.text }
+      : { type: "image", url: `data:${block.mediaType};base64,${block.base64}` }),
+  ] };
 }
 
 export class CodexSession implements RuntimeSession {
-  readonly capabilities = capabilities;
+  readonly capabilities: RuntimeCapabilities;
+  private readonly skills = new Map<string, string>();
   private controller!: ReadableStreamDefaultController<RuntimeEvent>;
   readonly events = new ReadableStream<RuntimeEvent>({ start: (controller) => { this.controller = controller; } }).values({ preventCancel: true });
   private sequence = 0;
@@ -69,6 +76,7 @@ export class CodexSession implements RuntimeSession {
   private outputTokens = 0;
 
   constructor(private readonly child: StdioProcess, private readonly options: CodexRuntimeOptions) {
+    this.capabilities = options.skillFiles?.size ? { ...capabilities, "skill-catalog": true } : capabilities;
     this.context = { windowTokens: options.contextWindow, compactAtTokens: options.compactAt };
     this.wire = new StdioRpc(child, (method, params, id) => this.receive(method, params, id), (error) => {
       if (this.active) this.settle(this.active, this.closing ? { status: "cancelled" } : { status: "failed", failure: error });
@@ -105,7 +113,15 @@ export class CodexSession implements RuntimeSession {
     if (request.skillRoots?.length) {
       const extraRoots = [...new Set(request.skillRoots.map((root) => path.resolve(root)))];
       await this.wire.call("skills/extraRoots/set", { extraRoots });
-      await this.wire.call("skills/list", { cwds: [request.cwd], forceReload: true });
+      const listed = await this.wire.call("skills/list", { cwds: [request.cwd], forceReload: true });
+      for (const group of array(listed.data)) {
+        for (const entry of array(object(group).skills).map(object)) {
+          const name = text(entry.name), file = text(entry.path);
+          if (name && file && entry.enabled === true && this.options.skillFiles?.get(name) === file) {
+            this.skills.set(name, file);
+          }
+        }
+      }
     }
     // Never route an approval to the person or to Codex's reviewer agent: Fleet answers none of them.
     const persist = request.persistSession === true;
@@ -161,13 +177,16 @@ export class CodexSession implements RuntimeSession {
       ? { ...selection, effort: this.selected.effort } : selection);
   }
 
+  async listSkills() { return [...this.skills.keys()].map((name) => ({ name })); }
+  async listCommands() { return this.listSkills(); }
+
   async getContextUsage(): Promise<RuntimeContextUsage> { return this.context; }
 
   async send(request: RuntimeTurn): Promise<void> {
     if (this.wire.ended || this.active) throw invalid();
     if (request.signal?.aborted) throw new RuntimeError("cancelled");
     if (request.limits?.modelTurns != null || request.limits?.budgetUsd != null) throw new RuntimeError("unsupported", "Codex cannot enforce turn or budget limits.");
-    const input = inputOf(request);
+    const input = inputOf(request, this.skills);
     let finish!: () => void;
     const settled = new Promise<void>((resolve) => { finish = resolve; });
     const turn: Turn = { request, pending: new Set([request.id]), tools: new Map(), answer: "", settled, finish };
@@ -189,7 +208,7 @@ export class CodexSession implements RuntimeSession {
   async steer(input: RuntimeInput): Promise<void> {
     const turn = this.active;
     if (!turn?.wireId || turn.interrupting || turn.pending.has(input.id)) throw invalid();
-    const body = inputOf(input);
+    const body = inputOf(input, this.skills);
     turn.pending.add(input.id);
     void this.wire.call("turn/steer", { threadId: this.threadId, expectedTurnId: turn.wireId, ...body }).catch(() => {
       if (this.active === turn && turn.pending.delete(input.id)) this.emit({ kind: "input-cancelled", turnId: turn.request.id, inputId: input.id });

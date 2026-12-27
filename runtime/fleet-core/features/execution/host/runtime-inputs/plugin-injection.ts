@@ -34,6 +34,8 @@ export interface SessionPluginInjectionRequest {
   readonly label: string;
   /** Allowed `commodore-plugins` directories for this session. */
   readonly plugins?: readonly ClaudeLocalPlugin[];
+  /** Registered Theater roots, supplied only by Objective chat. */
+  readonly theaterDirs?: readonly string[];
   /** Caller-supplied external MCP declarations (may include Commodore's `plugin:<p>:<s>` entries). */
   readonly externalMcpServers?: Readonly<Record<string, ClaudeExternalMcpServer>>;
   /** Plugin `${VAR}` values (from `pluginEnv` / `workspace.env`). Never included in manifest. */
@@ -65,6 +67,9 @@ export interface PreparedSessionPluginInjection {
   readonly stdioMcpEndpoints: readonly RuntimeMcpEndpoint[];
   /** Staged skill parent directory for Codex (`skills/extraRoots/set`). */
   readonly codexSkillRoots: readonly string[];
+  readonly codexSkillFiles: ReadonlyMap<string, string>;
+  /** Runtime name to original SKILL.md. Host only, never part of the public manifest. */
+  readonly projectSkills: ReadonlyMap<string, string>;
   /** Staged workspace root containing `.agents/skills` for agy (`session/new.additionalDirectories`). */
   readonly agyAdditionalRoots: readonly string[];
   /** Secret-free manifest describing injected skills, MCP servers, skips, and duplicate notices. */
@@ -145,6 +150,27 @@ function declaredSkillDirs(dir: string, manifest: Record<string, unknown>): stri
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
   const candidates = [path.join(dir, "skills"), ...list.map((item) => inside(dir, item)).filter((item): item is string => item !== null)];
   return [...new Set(candidates)];
+}
+
+// Never parse a Theater as a plugin. Only direct, contained skill folders qualify.
+async function discoverProjectSkills(directories: readonly string[], reserved: ReadonlySet<string>) {
+  const selected = new Map<string, { name: string; file: string }>();
+  for (const directory of directories) {
+    const root = path.join(directory, ".claude", "skills");
+    if (!path.isAbsolute(directory) || !staysInside(directory, root)) continue;
+    const names = await fsp.readdir(root).catch(() => []);
+    for (const name of names.sort()) {
+      const key = name.toLowerCase();
+      if (!SAFE_SEGMENT.test(name) || reserved.has(key)) continue;
+      const source = await fsp.realpath(path.join(root, name)).catch(() => null);
+      if (!source || !inside(directory, source)) continue;
+      const file = path.join(source, "SKILL.md");
+      if (!(await fsp.lstat(file).catch(() => null))?.isFile()) continue;
+      // Later registrations can override a same-named local forwarding skill.
+      selected.set(key, { name, file });
+    }
+  }
+  return [...selected.values()];
 }
 
 function discoverPluginSkills(plugin: ParsedPlugin): DiscoveredSkill[] {
@@ -530,6 +556,7 @@ export async function prepareSessionPluginInjection(
     // 6. Stage ONLY verified skills into a per-session 0o700 temp directory.
     const claudePlugins: ClaudeLocalPlugin[] = [];
     const codexSkillRoots: string[] = [];
+    const codexSkillFiles = new Map<string, string>();
     const agyAdditionalRoots: string[] = [];
 
     const stagedFiles = new Map<DiscoveredSkill, string>();
@@ -538,13 +565,36 @@ export async function prepareSessionPluginInjection(
       await copyContainedTree(skill.sourceDir, destination, skill.pluginDir);
       stagedFiles.set(skill, path.join(destination, "SKILL.md"));
     };
-    if (allSkills.length > 0) {
+    const projectSkills = new Map<string, string>();
+    const projects = request.runtime === "antigravity" ? [] : await discoverProjectSkills(
+      request.theaterDirs ?? [], new Set(allSkills.map(({ name }) => name.toLowerCase())),
+    );
+    // Keep supporting files and parent-relative links at the original location.
+    // The session owns the links, never the project or its settings.
+    const linkProjects = async (root: string, prefix = "") => {
+      for (const { name, file } of projects) {
+        await fsp.symlink(path.dirname(file), path.join(root, name), process.platform === "win32" ? "junction" : "dir");
+        projectSkills.set(prefix + name, file);
+      }
+    };
+    if (allSkills.length || projects.length) {
       const tempDir = await fsp.mkdtemp(path.join(request.tempRoot ?? os.tmpdir(), `fleet-${request.runtime}-skills-`));
       cleanups.push(() => fsp.rm(tempDir, { recursive: true, force: true }));
       await fsp.chmod(tempDir, 0o700);
       const realTemp = await fsp.realpath(tempDir);
 
       if (request.runtime === "claude") {
+        if (projects.length) {
+          const used = new Set(parsedPlugins.map(({ name }) => name.toLowerCase()));
+          let namespace = "project";
+          for (let i = 2; used.has(namespace); i++) namespace = `project-${i}`;
+          const root = path.join(realTemp, namespace);
+          await fsp.mkdir(path.join(root, ".claude-plugin"), { recursive: true });
+          await fsp.writeFile(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: namespace }));
+          await fsp.mkdir(path.join(root, "skills"));
+          await linkProjects(path.join(root, "skills"), `${namespace}:`);
+          claudePlugins.push({ path: root, skipMcp: true });
+        }
         const byPlugin = new Map<string, { readonly plugin: ParsedPlugin; readonly skills: DiscoveredSkill[] }>();
         for (const skill of allSkills) {
           const owner = parsedPlugins.find((p) => p.dir === skill.pluginDir);
@@ -580,6 +630,9 @@ export async function prepareSessionPluginInjection(
         const skillsRoot = path.join(realTemp, "skills");
         await fsp.mkdir(skillsRoot, { recursive: true, mode: 0o700 });
         for (const skill of allSkills) await stageSkill(skill, skillsRoot);
+        await linkProjects(skillsRoot);
+        for (const [skill, file] of stagedFiles) codexSkillFiles.set(skill.name, file);
+        for (const [name, file] of projectSkills) codexSkillFiles.set(name, file);
         codexSkillRoots.push(skillsRoot);
       } else {
         const workspaceRoot = path.join(realTemp, "workspace");
@@ -615,6 +668,8 @@ export async function prepareSessionPluginInjection(
       claudeExternalMcpServers,
       stdioMcpEndpoints,
       codexSkillRoots,
+      codexSkillFiles,
+      projectSkills,
       agyAdditionalRoots,
       manifest,
       async readSkill(index, offset) {

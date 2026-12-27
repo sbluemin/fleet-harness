@@ -97,10 +97,10 @@ function prepareEstimate(materials: ContextEstimateMaterials) {
   }
 
   const seenSkills = new Set<string>();
-  const skills = injected?.skills.map(({ name, plugin }) => ({
+  const pluginSkills = injected?.skills.map(({ name, plugin }) => ({
     name, plugin, source: "plugin", text: `${plugin}:${name}`,
-  })) ?? materials.skills ?? [];
-  for (const skill of skills) {
+  })) ?? [];
+  for (const skill of [...pluginSkills, ...materials.skills ?? []]) {
     const name = skill.name.trim();
     if (!name) continue;
     const key = `${(skill.plugin ?? "").trim().toLowerCase()}\0${name.toLowerCase()}`;
