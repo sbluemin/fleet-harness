@@ -34,10 +34,10 @@ export function admiralSummaryLine(text: string | null | undefined, language: Ad
 const TRAILING_LINK_RE = /(^|[.!?…]\s+)\[[^\]]+\]\([^)]*\)(?:\s*\([^)]*\))?\s*$/u;
 
 /**
- * 제독이 글을 쓰지 못해 서버가 대신 적은 보고(core `admiral/host/reports.ts`의 `fallbackReport`)의 첫 줄, `이름 · 상태`.
+ * 제독이 글을 쓰지 못해 서버가 대신 적은 보고(core `admiral/host/reports.ts`의 `plainReport`)의 첫 줄, `이름 · 상태`.
  * 보고 언어는 서버 설정을 따르므로 두 언어를 함께 본다.
  */
-const FALLBACK_HEAD_RE = /^\s*\S.* · (?:대기|진행 중|완료|확인 필요|실패|취소|Queued|In progress|Completed|Needs input|Failed|Cancelled)\s*(?:\n|$)/u;
+const FALLBACK_HEAD_RE = /^\s*\S.* · (?:대기|진행 중|완료|확인 필요|실패|취소|멈춤|보관|Queued|In progress|Completed|Needs input|Failed|Cancelled|Stopped|Archived)\s*(?:\n|$)/u;
 
 /**
  * 보고 본문에서 표·제목·따로 선 링크를 뺀 줄. 전문은 채팅에서만 본다.

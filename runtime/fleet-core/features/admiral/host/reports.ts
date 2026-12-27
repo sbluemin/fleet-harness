@@ -1,5 +1,9 @@
-import type { AdmiralDelegation, AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import {
+  admiralDelegationState, admiralObjectiveState,
+  type AdmiralDelegation, type AdmiralLineState, type AdmiralReportRow, type AdmiralTask,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { DelegationMonitor } from "./delegations.js";
+import type { AdmiralObjectiveDetail } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 import { strandedRow } from "./turn-notes.js";
 
@@ -55,12 +59,6 @@ function formatFallbackReason(reason: string | undefined, language: "ko" | "en")
   if (!trimmed) return undefined;
   const table = language === "ko" ? FALLBACK_REASON_KO : FALLBACK_REASON_EN;
   if (Object.hasOwn(table, trimmed)) return table[trimmed];
-  if (trimmed.endsWith(" · failed")) {
-    return `${trimmed.slice(0, -" · failed".length)} · ${language === "ko" ? "실패" : "Failed"}`;
-  }
-  if (trimmed.endsWith(" · stopped")) {
-    return `${trimmed.slice(0, -" · stopped".length)} · ${language === "ko" ? "중단됨" : "Stopped"}`;
-  }
   return trimmed;
 }
 
@@ -107,22 +105,67 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, sto
   ].join("\n");
 }
 
-// 사람이 대화 중일 때 긴급한 판단을 기다리게 하지 않는다. 합성 실패 시에도 원장의 사실은 전달한다.
-export function fallbackReport(items: readonly AdmiralDelegation[], language: "ko" | "en"): string {
-  const labels = language === "ko"
-    ? { queued: "대기", working: "진행 중", completed: "완료", waiting_input: "확인 필요", failed: "실패", cancelled: "취소" }
-    : { queued: "Queued", working: "In progress", completed: "Completed", waiting_input: "Needs input", failed: "Failed", cancelled: "Cancelled" };
+const STATE_WORD: Readonly<Record<"en" | "ko", Readonly<Record<AdmiralLineState, string>>>> = {
+  en: { queued: "Queued", running: "In progress", stopped: "Stopped", failed: "Failed", waiting: "Needs input", done: "Completed", archived: "Archived", cancelled: "Cancelled" },
+  ko: { queued: "대기", running: "진행 중", stopped: "멈춤", failed: "실패", waiting: "확인 필요", done: "완료", archived: "보관", cancelled: "취소" },
+};
+
+/** 목표의 이름과 상태만 적은 이유. 목표 줄이 이미 보여 준다. */
+const isObjectiveStateReason = (reason: string | undefined) => /(?: · (?:stopped|failed)|^objective_archived)$/u.test(reason?.trim() ?? "");
+
+/** 원장의 요약에서 끝난 목표를 늘어놓은 앞줄을 뺀다. 그 내용은 목표 줄의 `note`가 싣는다. */
+function withoutDoneLines(summary: string, done: readonly AdmiralObjectiveDetail[]): string {
+  const lines = summary.split("\n");
+  const listed = (line: string) => done.some(({ title }) => line === maskSensitiveText(title) || line.startsWith(`${maskSensitiveText(title)} · `));
+  while (lines.length && (!lines[0]!.trim() || listed(lines[0]!))) lines.shift();
+  return lines.join("\n").trim();
+}
+
+function rowBody(item: AdmiralDelegation, done: readonly AdmiralObjectiveDetail[], language: "en" | "ko"): string {
+  if (item.openAsks?.length) return [...new Set(item.openAsks.map((ask) => ask.reason.trim() || ask.questions[0]?.text))].filter(Boolean).join("\n\n");
+  const summary = item.summary && !isObjectiveStateReason(item.summary) ? item.summary : undefined;
+  const told = summary === undefined ? item.latestReply : formatFallbackReason(withoutDoneLines(summary, done), language);
+  const reason = isObjectiveStateReason(item.attentionReason) ? undefined : formatFallbackReason(item.attentionReason, language);
+  return [...new Set([told, reason])].filter(Boolean).join("\n\n");
+}
+
+/** 보고가 전하는 위임과 그때의 목표 상태. `plain`이면 제독의 글을 대신할 본문도 싣고, `only`가 있으면 그 목표만 싣는다. */
+export function reportRows(
+  items: readonly AdmiralDelegation[],
+  monitor: Pick<DelegationMonitor, "details">,
+  language: "en" | "ko",
+  plain: boolean,
+  only?: ReadonlyMap<string, readonly string[]>,
+): AdmiralReportRow[] {
   return items.map((item) => {
-    const questions = item.openAsks?.flatMap((ask) => [
-      ask.reason,
-      ...ask.questions.map((q) => [q.text, ...q.options.map((option) => option.label)].join(" · ")),
-    ]) ?? [];
-    const lines = [
-      [item.commodoreAlias, labels[item.status]].join(" · "),
-      ...(questions.length ? [] : [formatFallbackReason(item.summary, language) ?? item.latestReply]),
-      ...(item.evidence ?? []).filter((row) => row.kind === "objective").map((row) => [row.label, row.detail].join(" · ")),
-      formatFallbackReason(item.attentionReason, language), ...questions,
-    ];
-    return [...new Set(lines.filter(Boolean))].join("\n\n").replaceAll("```", "'''").replaceAll("~~~", "---");
-  }).join("\n\n---\n\n");
+    const details = monitor.details(item);
+    const live = new Map(details.map((row) => [row.objectiveId, row]));
+    const known = (item.objectives ?? []).map((row) => live.get(row.objectiveId) ?? row);
+    const shown = only?.get(item.id);
+    const body = plain && !shown ? maskSensitiveText(rowBody(item, details.filter((row) => row.status === "done"), language)).replaceAll("```", "'''").replaceAll("~~~", "---") : "";
+    return {
+      delegationId: item.id, taskId: item.taskId, commodoreId: item.commodoreId, alias: item.commodoreAlias,
+      ...(item.taskforceId ? { taskforceId: item.taskforceId } : {}),
+      state: admiralDelegationState(item, known.map(admiralObjectiveState)),
+      objectives: known.filter((row) => !shown || shown.includes(row.objectiveId)).map((row) => {
+        const detail = plain && !shown && row.status === "done" ? live.get(row.objectiveId) : undefined;
+        const note = detail?.latestRecord?.[0] ?? detail?.results?.[0]?.label;
+        return {
+          objectiveId: row.objectiveId, ...(row.commodoreId ? { commodoreId: row.commodoreId } : {}), title: row.title, state: admiralObjectiveState(row),
+          ...(note ? { note: maskSensitiveText(note).slice(0, 400) } : {}),
+        };
+      }),
+      ...(body ? { body } : {}),
+    };
+  });
+}
+
+/** 서버가 대신 적은 보고를 글로 옮긴다. 줄을 그리지 못하는 자리와 이 보고로 되묻는 말이 읽는다. */
+export function plainReport(rows: readonly AdmiralReportRow[], language: "en" | "ko"): string {
+  const word = STATE_WORD[language];
+  return rows.map((row) => [
+    `${row.alias} · ${word[row.state]}`,
+    ...(row.body ? [row.body] : []),
+    ...row.objectives.map((item) => [item.title, word[item.state], item.note].filter(Boolean).join(" · ")),
+  ].join("\n\n")).join("\n\n---\n\n");
 }

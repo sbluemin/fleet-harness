@@ -153,6 +153,11 @@
   white-space: pre-line;
 }
 
+/* 보고와 개시 알림의 목표·작전 줄. 누르는 일은 말풍선이 받는다. */
+.companion-quick-bubble-line { display: block; pointer-events: none; }
+.companion-quick-bubble-line .chat-inline-header-item { padding: 0; font-size: inherit; line-height: inherit; vertical-align: top; }
+.companion-quick-bubble-line .chat-inline-header-glyph-wrap { margin-top: 4px; }
+
 /* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 채팅에서 본다. */
 .companion-quick-bubble-body > em {
   display: block;

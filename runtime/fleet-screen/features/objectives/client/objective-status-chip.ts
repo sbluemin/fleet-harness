@@ -65,7 +65,7 @@ const ENTITY_BADGE: Record<Exclude<ObjectiveEntityState, "done">, { readonly ko:
   review: { ko: "검토 대기", en: "Review", tone: "wait" },
   handoff: { ko: "인계 대기", en: "Handoff", tone: "wait" },
   waiting: { ko: "확인 대기", en: "Waiting", tone: "wait" },
-  stopped: { ko: "중지됨", en: "Stopped" },
+  stopped: { ko: "멈춤", en: "Stopped" },
   planning: { ko: "구상 중", en: "Planning", tone: "warn" },
   running: { ko: "진행 중", en: "Running", tone: "warn" },
 };

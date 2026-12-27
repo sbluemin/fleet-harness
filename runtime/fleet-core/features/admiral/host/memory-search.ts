@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type {
   AdmiralDelegation,
   AdmiralDelegationEvidence,
@@ -223,7 +224,7 @@ function entryHit(entry: AdmiralTranscriptEntry): {
     case "thinking":
       return null;
     case "message":
-      return { role: "person", text: entry.text, speaker: { role: "person", kind: "message" }, ...(entry.images?.preview ? { attachmentIds: entry.images.attachmentIds } : {}) };
+      return { role: "person", text: referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), speaker: { role: "person", kind: "message" }, ...(entry.images?.preview ? { attachmentIds: entry.images.attachmentIds } : {}) };
     case "text":
       return { role: "self", text: entry.text, speaker: { role: "self", kind: "text" } };
     case "question":

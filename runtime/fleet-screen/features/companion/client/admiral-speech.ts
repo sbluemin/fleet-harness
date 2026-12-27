@@ -1,3 +1,5 @@
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+
 import type { AdmiralEvent } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 /** 제독 곁에 띄울 말. 사람이 건넨 말, 그 말에 온 답, 답 없이 끝남, 작전을 개시했다는 알림이다. */
@@ -47,7 +49,8 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       before = turn;
       asked = typeof entry.seq === "number" ? entry.seq : null;
       text = "";
-      return { kind: "said", text: entry.text };
+      const names = Array.isArray(entry.references) ? entry.references.flatMap((item) => isRecord(item) && typeof item.title === "string" ? [{ id: "", label: item.title }] : []) : [];
+      return { kind: "said", text: referencePlainText(entry.text, names) };
     }
     if (entry.kind === "text" && entry.launched === true && typeof entry.text === "string") return { kind: "launched", text: entry.text };
     // 합친 답은 물은 말의 답이 끝난 뒤에 온다. 사람이 새로 말하지 않았어도 알린다.

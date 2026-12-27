@@ -1,13 +1,12 @@
 import { ChromeContention, isChromeContention } from "../../browser/client/chrome-contention.js";
-import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ADMIRAL_API_PATHS,
   DELEGATION_FIELD_KEYS,
+  admiralObjectiveState,
   delegationFieldTitle,
   type AdmiralApproval,
   type AdmiralDelegation,
-  type AdmiralDelegationStatus,
   type AdmiralTask,
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
@@ -27,7 +26,7 @@ import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { continuesAnswer, readAnswerFlow, strikeFixes } from "./admiral-answers.js";
 import { AdmiralAnswerFixes, AdmiralAnswerQuotes, AdmiralAskLines, AdmiralRetryButton, useEarlierReplies } from "./admiral-ask-lines.js";
 import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
-import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
+import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
@@ -41,6 +40,7 @@ import { openCommandBoard, setCommandBoardSelectedCardId } from "../../workspace
 import { findAnyObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
+import { AdmiralGoalLine, AdmiralOperationLine, AdmiralReportLines, admiralLineLabel, liveAdmiralReport, useAdmiralLines, useOpenOperation, type AdmiralLineLookup } from "./admiral-lines.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralComposer, AdmiralComposerNotices, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
@@ -61,7 +61,6 @@ import {
   loadOlderAdmiralTranscript,
   openAdmiralDelegationInRail,
   openAdmiralPlanning,
-  openAdmiralRailOverview,
   sendAdmiralMessage,
   setAdmiralError,
   setAdmiralRailOpen,
@@ -120,42 +119,11 @@ function resolveDelegationTone(
   return toneOf(commodoreAvatarKey(commodoreId));
 }
 
-function delegationStatePresentation(
-  status: AdmiralDelegationStatus,
-  needsAttention: boolean,
-  hasOpenAsks: boolean,
-  excluded: boolean,
-  recovery: "recovered" | "superseded" | null,
-  recoveredBy: string | undefined,
-  t: ReturnType<typeof getAdmiralT>,
-): { readonly label: string; readonly tone: ChatInlineHeaderStateTone } {
-  if (excluded) return { label: t("admiral.status.excluded"), tone: "default" };
-  if (recoveredBy) return { label: t("admiral.status.completed"), tone: "default" };
-  if (recovery) return { label: t(`admiral.status.${recovery}`), tone: "default" };
-  if (status === "failed") return { label: t("admiral.status.failed"), tone: "error" };
-  if (needsAttention || status === "waiting_input" || hasOpenAsks) {
-    return { label: t("admiral.status.waiting_input"), tone: "warn" };
-  }
-  if (status === "working" || status === "queued") {
-    return { label: t(`admiral.status.${status}`), tone: "active" };
-  }
-  return { label: t(`admiral.status.${status}`), tone: "default" };
-}
-
 function AdmiralDelegationGlyph() {
   return (
     <svg className="chat-inline-header-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M2.5 11.5v-1a4 4 0 0 1 4-4h7" />
       <path d="M10.5 3.5 13.5 6.5 10.5 9.5" />
-    </svg>
-  );
-}
-
-function AdmiralReportGlyph() {
-  return (
-    <svg className="chat-inline-header-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d="M7.5 2.2 8.9 6.1 12.8 7.5 8.9 8.9 7.5 12.8 6.1 8.9 2.2 7.5 6.1 6.1Z" />
-      <path d="M12.6 2.4v2.2M11.5 3.5h2.2" />
     </svg>
   );
 }
@@ -171,9 +139,8 @@ function AdmiralDelegationEntry({
   compact,
   sending,
   cancellation,
-  taskTitle,
   entry,
-  liveDelegation,
+  lines,
   recovery,
   taskforces,
   receivedAt,
@@ -182,9 +149,8 @@ function AdmiralDelegationEntry({
   readonly compact: boolean;
   readonly sending: boolean;
   readonly cancellation: { seq: number; sent: boolean } | undefined;
-  readonly taskTitle: string | undefined;
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
-  readonly liveDelegation: AdmiralDelegation | undefined;
+  readonly lines: AdmiralLineLookup;
   readonly recovery: "recovered" | "superseded" | null;
   readonly taskforces: readonly AdmiralTaskforceSummary[] | undefined;
   readonly receivedAt: number | undefined;
@@ -193,6 +159,8 @@ function AdmiralDelegationEntry({
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
   const toneOf = useAvatarToneOf();
+  const liveDelegation = lines.delegationOf(entry.delegationId);
+  const task = lines.taskOf(entry.delegationId);
   // HTTP 응답과 대화 기록 도착 순서가 달라도 두 번 누르지 못하게 한다.
   const [acceptedAfter, setAcceptedAfter] = useState<number | null>(null);
   const requested = cancellation?.sent || (acceptedAfter !== null && acceptedAfter === (cancellation?.seq ?? 0));
@@ -207,18 +175,9 @@ function AdmiralDelegationEntry({
   const excluded = liveDelegation?.excludedAt !== undefined;
   const status = liveDelegation?.status ?? entry.status;
   const openAsks = excluded ? [] : (liveDelegation?.openAsks ?? []);
-  const needsAttention = excluded
-    ? false
-    : (liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed"));
-  const stateInfo = delegationStatePresentation(
-    status,
-    needsAttention,
-    openAsks.length > 0,
-    excluded,
-    recovery,
-    liveDelegation?.recoveredBy,
-    t,
-  );
+  // 원장에서 내려간 위임의 지금 상태는 모른다. 보낼 때의 상태를 지금처럼 보이지 않는다.
+  const state = lines.delegation(entry.delegationId);
+  const stateLabel = excluded ? t("admiral.status.excluded") : recovery === "superseded" ? t("admiral.status.superseded") : state && admiralLineLabel(state, language);
   const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
   const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
   const targetTone = resolveDelegationTone(toneOf, entry.commodoreId, taskforceId, taskforces);
@@ -255,24 +214,41 @@ function AdmiralDelegationEntry({
   return (
     <div className="admiral-entry--delegation" data-delegation-status={status}>
       <div className="admiral-delegation-main">
-        <ChatInlineHeaderItem
-          className="admiral-delegation-strip"
-          glyph={<AdmiralDelegationGlyph />}
-          label={t("admiral.conversation.delegationLabel", { alias: entry.commodoreAlias })}
-          stateLabel={stateInfo.label}
-          stateTone={stateInfo.tone}
-          tone={targetTone}
-          receivedAt={receivedAt}
-          onClick={openTarget}
-        />
+        {task ? <>
+          <AdmiralOperationLine
+            testId="admiral-delegation-line"
+            title={task.title}
+            emoji={task.emoji}
+            state={state}
+            stateLabel={stateLabel}
+            language={language}
+            receivedAt={receivedAt}
+            onOpen={openTarget}
+          />
+          <span className="admiral-delegation-sub">
+            {t("admiral.conversation.delegationLabel", { alias: entry.commodoreAlias })}
+            {objectives.length ? ` · ${t(objectives.length === 1 ? "admiral.line.goal" : "admiral.line.goals", { n: objectives.length })}` : null}
+          </span>
+        </> : (
+          <ChatInlineHeaderItem
+            testId="admiral-delegation-line"
+            glyph={<AdmiralDelegationGlyph />}
+            label={t("admiral.conversation.delegationLabel", { alias: entry.commodoreAlias })}
+            mark={state}
+            stateLabel={state && stateLabel}
+            tone={targetTone}
+            receivedAt={receivedAt}
+            onClick={openTarget}
+          />
+        )}
       </div>
       {compact && liveDelegation?.request ? (
         <details className="admiral-request">
-          <summary>{taskTitle && <strong>{taskTitle} · </strong>}{t("admiral.conversation.request")}</summary>
+          <summary>{t("admiral.conversation.request")}</summary>
           <div>{liveDelegation.request}</div>
         </details>
       ) : null}
-      <div className="admiral-delegation-actions">
+      {canRequestCancel || openAsks.length > 0 ? <div className="admiral-delegation-actions">
         {canRequestCancel && (
           <button
             type="button"
@@ -290,128 +266,11 @@ function AdmiralDelegationEntry({
             data-testid="admiral-delegation-decide-btn"
             onClick={() => focusAdmiralAsk(entry.delegationId, openAsks[0]!.id)}
           >
-            {t("admiral.rail.action.decide")}
+            {t("admiral.line.decide")}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="admiral-delegation-drill-btn"
-          data-testid="admiral-drilldown-link"
-          onClick={openTarget}
-        >
-          {objectives.length > 1
-            ? t("admiral.rail.objectiveCount", { n: objectives.length })
-            : objectives.length === 1
-              ? t("admiral.rail.action.openObjective")
-              : isTaskforce
-                ? t("admiral.rail.action.openTaskforce")
-                : t(compact ? "admiral.conversation.chat" : "admiral.rail.action.openCommodore")}
-        </button>
-      </div>
+      </div> : null}
     </div>
-  );
-}
-
-export function AdmiralAutoReportHeader({
-  delegationIds,
-  delegationsById,
-  taskforces,
-  streaming,
-  receivedAt,
-  language,
-}: {
-  readonly delegationIds: readonly string[];
-  readonly delegationsById: ReadonlyMap<string, AdmiralDelegation>;
-  readonly taskforces: readonly AdmiralTaskforceSummary[] | undefined;
-  readonly streaming: boolean;
-  readonly receivedAt: number | undefined;
-  readonly language: AdmiralLanguage;
-}) {
-  const t = getAdmiralT(language);
-  const nav = useAdmiralNavigation();
-  const toneOf = useAvatarToneOf();
-  const linked = delegationIds
-    .map((id) => delegationsById.get(id))
-    .filter((item): item is AdmiralDelegation => item !== undefined);
-  const badgeLabel = streaming
-    ? t("admiral.conversation.reportStreaming")
-    : t("admiral.conversation.reportBadge");
-  const badgeTone: ChatInlineHeaderStateTone = streaming ? "active" : "default";
-
-  return (
-    <ChatInlineHeaderRow className="admiral-report-head" data-testid="admiral-auto-report-header">
-      {linked.length > 0 ? (
-        linked.map((delegation, index) => {
-          const excluded = delegation.excludedAt !== undefined;
-          const objectives = delegationObjectives(delegation);
-          const openAsks = excluded ? [] : (delegation.openAsks ?? []);
-          const targetTone = resolveDelegationTone(toneOf, delegation.commodoreId, delegation.taskforceId, taskforces);
-          const primaryLabel = objectives.length > 1
-            ? `${delegation.commodoreAlias} · ${t("admiral.rail.objectiveCount", { n: objectives.length })}`
-            : objectives[0]?.title
-              ? <>{delegation.commodoreAlias} · <SwarmGlyph mode={objectives[0].executionMode} />{objectives[0].title}</>
-              : delegation.commodoreAlias;
-          const isTaskforce = delegation.targetKind === "taskforce" || Boolean(delegation.taskforceId);
-          const openReportTarget = () => {
-            if (objectives.length > 1) {
-              openAdmiralDelegationInRail(delegation.id);
-            } else if (objectives.length === 1) {
-              const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? delegation.commodoreId : undefined);
-              if (nav?.openObjective) {
-                nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
-              } else {
-                openObjectiveDetail({
-                  objectiveId: objectives[0]!.objectiveId,
-                  ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
-                });
-              }
-            } else if (isTaskforce && delegation.taskforceId) {
-              if (nav?.openTaskforce) nav.openTaskforce(delegation.taskforceId);
-              else openTaskforce(delegation.taskforceId);
-            } else if (nav?.openCommodore) {
-              nav.openCommodore(delegation.commodoreId);
-            } else {
-              openCommodoreConversation(delegation.commodoreId);
-            }
-          };
-          return (
-            <span key={delegation.id} className="admiral-report-link-group">
-              <ChatInlineHeaderItem
-                className="admiral-report-link"
-                testId="admiral-report-delegation-link"
-                glyph={<AdmiralReportGlyph />}
-                label={primaryLabel}
-                stateLabel={badgeLabel}
-                stateTone={badgeTone}
-                tone={targetTone}
-                index={index}
-                receivedAt={receivedAt}
-                onClick={openReportTarget}
-              />
-              {openAsks.length > 0 ? (
-                <button
-                  type="button"
-                  className="admiral-report-decide"
-                  data-testid="admiral-report-decide-btn"
-                  onClick={() => focusAdmiralAsk(delegation.id, openAsks[0]!.id)}
-                >
-                  {t("admiral.rail.action.decide")}
-                </button>
-              ) : null}
-            </span>
-          );
-        })
-      ) : (
-        <ChatInlineHeaderItem
-          className="admiral-report-link"
-          glyph={<AdmiralReportGlyph />}
-          label={badgeLabel}
-          stateTone={badgeTone}
-          tone="amber"
-          receivedAt={receivedAt}
-        />
-      )}
-    </ChatInlineHeaderRow>
   );
 }
 
@@ -636,12 +495,12 @@ export function AdmiralApprovalDeck({
 
 function AdmiralRecallResultBanner({
   notice,
+  lines,
   language,
-  onOpenObjective,
 }: {
   readonly notice: AdmiralRecallNotice;
+  readonly lines: AdmiralLineLookup;
   readonly language: AdmiralLanguage;
-  readonly onOpenObjective: (objectiveId: string, commodoreId?: string) => void;
 }) {
   const t = getAdmiralT(language);
   const { cancelled, stopped, posted, objectives } = notice.result;
@@ -673,19 +532,11 @@ function AdmiralRecallResultBanner({
       {objectives.length > 0 ? (
         <div className="admiral-recall-objectives">
           <span className="admiral-recall-objectives-label">{t("admiral.recall.objectivesHeading")}</span>
-          <div className="admiral-recall-objective-links">
-            {objectives.map((obj) => (
-              <button
-                key={obj.objectiveId}
-                type="button"
-                className="admiral-recall-objective-link"
-                onClick={() => onOpenObjective(obj.objectiveId, obj.commodoreId)}
-              >
-                <SwarmGlyph referenceId={obj.objectiveId} />
-                {obj.title}
-              </button>
-            ))}
-          </div>
+          {objectives.map((obj) => {
+            // 지금을 모르면 거둬들일 때의 상태를 둔다. 달라져도 어긋날 글이 없어 당시 상태는 붙이지 않는다.
+            const now = lines.objective(obj.objectiveId) ?? admiralObjectiveState(obj);
+            return <AdmiralGoalLine key={obj.objectiveId} goal={obj} then={now} lines={lines} language={language} />;
+          })}
         </div>
       ) : null}
     </div>
@@ -829,7 +680,10 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     () => new Map(delegations.map((item) => [item.id, item] as const)),
     [delegations],
   );
-  const taskTitles = useMemo(() => new Map(state?.tasks.map((task) => [task.id, task.title])), [state?.tasks]);
+  const lines = useAdmiralLines(state);
+  const taskforces = state?.taskforces;
+  const membersOf = useCallback((id: string) => taskforces?.find((item) => item.taskforceId === id)?.members.map((member) => member.commodoreId) ?? [], [taskforces]);
+  const openOperation = useOpenOperation();
   const linkOpen = useLinkOpenChoice({ commodoreId: "", language });
   const onLinkClick = useMemo(
     () => createChatLinkInterceptor(linkOpen.choose, () => false),
@@ -911,12 +765,11 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
 
   const reportContent = useMemo(() => {
     const byId = new Map(transcript.map((entry) => [`a${entry.seq}`, entry]));
-    const titles = new Map<string, string>();
-    for (const task of state?.tasks ?? []) {
-      for (const id of task.delegationIds) titles.set(id, task.title);
-    }
-    const titleFor = (id: string, seq: number) => titles.get(id) || delegationsById.get(id)?.commodoreAlias
-      || `${getAdmiralT(language)("admiral.conversation.reportBadge")} #${seq}`;
+    const titleFor = (id: string, seq: number) => {
+      const task = lines.taskOf(id);
+      return task ? `${task.emoji} ${task.title}` : delegationsById.get(id)?.commodoreAlias
+        || `${getAdmiralT(language)("admiral.conversation.reportBadge")} #${seq}`;
+    };
     return ({ id }: { id: string }) => {
       const entry = byId.get(id);
       if (entry?.kind === "message" && entry.reportRef) {
@@ -925,21 +778,21 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       }
       const answer = id === LIVE_TEXT_ID ? snap.live.answer : entry?.kind === "text" ? entry.answer : undefined;
       const seq = entry?.seq ?? -1;
-      const lines = flow.lines.get(seq);
+      const asks = flow.lines.get(seq);
       const lead = flow.leadOf.get(seq);
-      if (answer || lines || lead !== undefined) {
+      if (answer || asks || lead !== undefined) {
         const replaced = lead === undefined ? undefined : earlier.folded.has(seq) ? "folded" as const : earlier.opened.has(seq) ? "quiet" as const : undefined;
         const group = lead === undefined ? [] : [...flow.leadOf].flatMap(([member, at]) => at === lead ? [member] : []);
         // 받은 답이 하나도 없고 물은 곳도 하나면 말풍선 안의 단추로 충분하다.
-        const failed = lines?.filter((line) => line.state === "failed") ?? [];
-        const inBubble = flow.unanswered.has(seq) && lead === undefined && lines?.length === 1 && failed.length === 1;
+        const failed = asks?.filter((line) => line.state === "failed") ?? [];
+        const inBubble = flow.unanswered.has(seq) && lead === undefined && asks?.length === 1 && failed.length === 1;
         return {
           ...(answer ? { header: <AdmiralAnswerQuotes asked={answer.asked} onOpen={goTo} /> } : {}),
           ...(answer?.fixes?.length ? { lead: <AdmiralAnswerFixes fixes={answer.fixes} language={language} /> } : {}),
           ...(inBubble ? { footer: <AdmiralRetryButton questionId={failed[0]!.questionId} language={language} /> } : {}),
-          ...(lines && !inBubble ? { after: (
+          ...(asks && !inBubble ? { after: (
             <AdmiralAskLines
-              lines={lines}
+              lines={asks}
               earlier={replaced ? { open: replaced === "quiet", toggle: () => earlier.toggle(group) } : undefined}
               retry={answer !== undefined && lead === undefined}
               onOpen={goTo}
@@ -949,13 +802,30 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
           replaced,
         };
       }
+      const report = id === LIVE_TEXT_ID ? snap.live.reportDelegationIds && liveAdmiralReport(snap.live.reportDelegationIds, lines) : entry?.kind === "text" ? entry.report : undefined;
+      const header = report?.rows.length ? (
+        <AdmiralReportLines report={report} lines={lines} membersOf={membersOf} language={language} receivedAt={report.plain && getAdmiralEntryReceivedAt(id) || undefined} />
+      ) : null;
+      if (id === LIVE_TEXT_ID) return header ? { header } : undefined;
+      if (entry?.kind === "text" && entry.launch) {
+        const { launch } = entry;
+        const now = lines.taskOf(launch.taskId);
+        return {
+          header: (
+            <div className="admiral-lines">
+              <AdmiralOperationLine title={now?.title ?? launch.title} emoji={now?.emoji ?? launch.emoji} state={lines.operation(launch.taskId)} language={language} receivedAt={getAdmiralEntryReceivedAt(id)} onOpen={() => openOperation(launch.taskId)} />
+            </div>
+          ),
+          body: <p className="admiral-line-body">{launch.text}</p>,
+        };
+      }
       if (entry?.kind !== "text" || entry.planId || !entry.reportDelegationIds?.length) return undefined;
       const targets = new Map<string, string>();
       for (const key of entry.reportDelegationIds) {
         const taskId = delegationsById.get(key)?.taskId ?? key;
         if (!targets.has(taskId)) targets.set(taskId, key);
       }
-      return { footer: (
+      return { ...(header ? { header } : {}), ...(header && report?.plain ? { body: <></> } : {}), footer: (
         <div className="admiral-report-targets">
           {[...targets.values()].map((delegationId) => (
             <AdmiralReportReplyButton
@@ -970,7 +840,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         </div>
       ) };
     };
-  }, [transcript, state?.tasks, delegationsById, language, flow, earlier, goTo, snap.live.answer]);
+  }, [transcript, lines, membersOf, openOperation, delegationsById, language, flow, earlier, goTo, snap.live.answer, snap.live.reportDelegationIds]);
 
   const entries = useMemo(() => {
     const out: AgentConversationEntry[] = [];
@@ -978,20 +848,23 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     const skipped = new Set(transcript.flatMap((entry) =>
       entry.kind === "result" && entry.undelivered && !entry.undelivered.retrying ? [entry.undelivered.messageSeq] : []));
     const cancellations = new Map<string, { seq: number; sent: boolean }>();
-    const bubbles = new Map<number, string>();
+    const bubbles = new Map<number, { readonly text: string; readonly references?: readonly ConversationReference[] }>();
     for (const entry of transcript) {
       if (entry.kind !== "message" || entry.planId || entry.reportRef || entry.references?.length || entry.images) continue;
       const target = cancellationTarget(entry.text);
       if (!target) continue;
       const live = delegationsById.get(target.delegationId);
-      const title = live && taskTitles.get(live.taskId);
-      bubbles.set(entry.seq, t("admiral.conversation.cancelBubble", { title: title || target.alias }));
+      const task = lines.taskOf(target.delegationId);
+      bubbles.set(entry.seq, {
+        text: t("admiral.conversation.cancelBubble", { title: task ? CONVERSATION_REFERENCE_MARK : live?.commodoreAlias ?? target.alias }),
+        ...(task ? { references: [{ id: `operation:${task.id}`, label: task.title, kind: "operation", emoji: task.emoji }] } : {}),
+      });
       cancellations.set(target.delegationId, { seq: entry.seq, sent: !skipped.has(entry.seq) });
     }
     for (const entry of transcript) {
       switch (entry.kind) {
         case "message": {
-          const references = toConversationReferences(entry.references);
+          const references = bubbles.get(entry.seq)?.references ?? toConversationReferences(entry.references);
           const images = entry.images;
           const attachments = images?.attachmentIds.map((id) => images.preview
             ? { preview: { id, url: `${ADMIRAL_API_PATHS.attachment}?${new URLSearchParams({ messageId: images.messageId, attachmentId: id })}` } }
@@ -1002,7 +875,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
             at: entry.at,
             objectiveId: "",
             speaker: humanSpeaker,
-            text: bubbles.get(entry.seq) ?? entry.text,
+            text: bubbles.get(entry.seq)?.text ?? entry.text,
             ...(references ? { references } : {}),
             ...(attachments?.length ? { attachments } : {}),
             ...(skipped.has(entry.seq) ? { deliveryNote: getCommodoreT(language)("commodore.message.skipped") } : {}),
@@ -1067,8 +940,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
                 entry={entry}
                 sending={sending}
                 cancellation={cancellations.get(entry.delegationId)}
-                taskTitle={live ? taskTitles.get(live.taskId) : undefined}
-                liveDelegation={live}
+                lines={lines}
                 recovery={delegationRecoveryStatus(live ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}
                 taskforces={state?.taskforces}
                 receivedAt={getAdmiralEntryReceivedAt(entryId)}
@@ -1125,7 +997,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     }
 
     return out;
-  }, [compact, sending, taskTitles, transcript, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.answer, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t, flow, earlier.opened, earlier.folded, goTo]);
+  }, [compact, sending, lines, transcript, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.answer, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t, flow, earlier.opened, earlier.folded, goTo]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
@@ -1151,8 +1023,8 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         return;
       }
       if (id.startsWith("operation:")) {
-        openAdmiralRailOverview(undefined, id.slice("operation:".length));
-        nav?.activityPanel?.setOpen(true);
+        const key = id.slice("operation:".length);
+        openOperation(lines.taskOf(key)?.id ?? key);
         return;
       }
       if (nav?.openObjective) nav.openObjective(id);
@@ -1160,7 +1032,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     },
     mark: (id: string, owner = "") => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
     describe: (reference) => ct("commodore.reference.open", { title: reference.label }),
-  }), [ct, nav]);
+  }), [ct, nav, lines, openOperation]);
 
   const slashCommands = useMemo<AdmiralComposerSlashCommands>(() => ({
     chatWidth: true,
@@ -1226,14 +1098,6 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
 
-  const handleOpenRecallObjective = useCallback((objectiveId: string, commodoreId?: string) => {
-    if (nav?.openObjective) {
-      nav.openObjective(objectiveId, commodoreId ?? null);
-    } else {
-      openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
-    }
-  }, [nav]);
-
   const pendingApprovals = state?.approvals ?? [];
 
   const planResumeNode = serverPlan !== null ? (
@@ -1256,7 +1120,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         <AdmiralRecallResultBanner
           notice={snap.lastRecall}
           language={language}
-          onOpenObjective={handleOpenRecallObjective}
+          lines={lines}
         />
       ) : null}
       {pendingApprovals.length > 0 ? (

@@ -4,9 +4,9 @@ import { catalogModelRuntime } from "@fleet-console/models";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { createDelegationMonitor, linkedIds } from "./delegations.js";
-import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { abandonedByArchive, createDelegationMonitor, linkedIds } from "./delegations.js";
+import { maskSensitiveText, plainReport, reportPrompt, reportRows, type ReportBatch } from "./reports.js";
+import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { admiralMessagePrompt, admiralReportQuote } from "./references.js";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import type {
@@ -40,6 +40,7 @@ import {
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
   DEFAULT_ADMIRAL_STYLE,
+  admiralObjectiveState,
   delegationHeadline,
   deriveAdmiralStarState,
   isTaskVisibleByDefault,
@@ -64,7 +65,7 @@ import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
 import { createPlanLedger, type AdmiralPlanRevision } from "./plan.js";
 import { AdmiralRefusal } from "./refusal.js";
-import { launchedText } from "./plan-words.js";
+import { departedText, launchedText } from "./plan-words.js";
 import { calledAboardNote, approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, priorRepliesNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
@@ -338,6 +339,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         title: objective.title,
         status: objective.status,
         ...(objective.archived ? { archived: true } : {}),
+        ...(objective.commenced !== undefined ? { commenced: objective.commenced } : {}),
+        ...(objective.attention ? { attention: objective.attention } : {}),
         ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
         missionsDone: objective.missionsDone,
         missionsTotal: objective.missionsTotal,
@@ -1103,7 +1106,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         if (turnText.length && !outdatedReport()) {
           const text = turnText.join("\n\n");
           if (batch.length) {
-            appendTranscript({ kind: "text", text, turnId, reportDelegationIds: batch.map(({ delegation }) => delegation.id) });
+            appendTranscript({ kind: "text", text, turnId, reportDelegationIds: batch.map(({ delegation }) => delegation.id), report: { rows: reportRows(asOfNow(batch), monitor, deps.store.readState().language, false) } });
             reportRecorded = true;
           }
           if (activeAnswer) {
@@ -1191,6 +1194,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const next = pendingQueue.shift();
     if (!next) {
       reportDue = false;
+      settleShifts();
       const batch = deps.store.pendingReports()
         .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
       if (batch.length) {
@@ -1276,16 +1280,44 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     reportDue = false;
   }
 
-  function deliverFallback(batch: ReportBatch, turnId = `adm_${randomUUID()}`) {
-    const current = batch.filter(({ delegation, token }) => deps.store.tracking(delegation.id).pending === token);
-    if (!current.length) return;
-    deps.store.markReporting(current, turnId);
+  /** 묶음을 만든 뒤 바뀐 원장까지 읽는다. */
+  function asOfNow(batch: ReportBatch): AdmiralDelegation[] {
+    return batch.map(({ delegation }) => deps.store.getDelegation(delegation.id) ?? delegation);
+  }
+
+  function deliverFallback(batch: ReportBatch, turnId = `adm_${randomUUID()}`, only?: ReadonlyMap<string, readonly string[]>) {
+    const due = batch.filter(({ delegation, token }) => deps.store.tracking(delegation.id).pending === token);
+    if (!due.length) return;
+    const { language } = deps.store.readState();
+    const rows = reportRows(asOfNow(due), monitor, language, true, only);
+    deps.store.markReporting(due, turnId);
     appendTranscript({
-      kind: "text", turnId, reportDelegationIds: current.map(({ delegation }) => delegation.id),
-      text: maskSensitiveText(fallbackReport(current.map(({ delegation }) => delegation), deps.store.readState().language)),
+      kind: "text", turnId, reportDelegationIds: due.map(({ delegation }) => delegation.id),
+      text: maskSensitiveText(plainReport(rows, language)), report: { rows, plain: true },
     });
-    deps.store.markReporting(current);
+    deps.store.markReporting(due);
     deps.store.markCompleted();
+  }
+
+  /**
+   * 목표가 멈추거나 실패하거나 보관되거나 다시 진행한 것뿐이면 앞 보고의 그 줄이 바뀐다. 같은 글을 되풀이하지 않고,
+   * 그 뒤에 다른 말이 오갔을 때만 멈추거나 실패한 목표의 줄을 새로 알린다. 아직 보고한 적이 없으면 보통 보고로 나간다.
+   */
+  function settleShifts() {
+    const fresh = new Map<string, readonly string[]>();
+    const due = deps.store.pendingReports().filter(({ delegation, token }) => {
+      const shifted = deps.store.tracking(delegation.id).pendingShift;
+      if (!shifted || activeReport.some((entry) => entry.token === token)) return false;
+      const rows = delegation.objectives?.filter((row) => shifted.includes(row.objectiveId)) ?? [];
+      const halted = rows.filter((row) => row.attention === "stopped" || row.attention === "failed").map((row) => row.objectiveId);
+      const told = deps.store.lastReportOf(delegation.id, shifted);
+      if (!told && (halted.length || rows.some(abandonedByArchive))) return false;
+      if (halted.length && !told!.latest) fresh.set(delegation.id, halted);
+      return true;
+    });
+    const silent = due.filter(({ delegation }) => !fresh.has(delegation.id));
+    if (silent.length) deps.store.markReporting(silent);
+    if (fresh.size) deliverFallback(due.filter(({ delegation }) => fresh.has(delegation.id)), undefined, fresh);
   }
 
   // 진행 방송이 이어져도 첫 대기 시각을 미루지 않는다. 사람이 대화 중이면 긴급 질문부터 별도로 표시한다.
@@ -1303,6 +1335,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       reportTimer = null;
       reportWindow = "normal";
       if (disposed || stopping) return;
+      settleShifts();
       const waiting = deps.store.pendingReports().filter(({ token }) => !activeReport.some((entry) => entry.token === token));
       if (!waiting.length) return;
       // 같은 요청의 나머지 결과에는 한 번만 유예한다. 모두 도착하면 바로 내보내고, 질문은 유예를 중단한다.
@@ -1380,10 +1413,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         || (item.commodoreId === event.commodoreId && closingDeadlines.has(item.id)));
     }
   });
-  // 목표별 마지막으로 본 보관 여부·수행 방식 — 전이에서만 스냅샷을 다시 방송한다.
+  // 목표별 마지막으로 본 보관 여부·상태·수행 방식 — 전이에서만 스냅샷을 다시 방송한다.
   const archivedSeen = new Map<string, boolean>();
+  const lineSeen = new Map<string, string>();
   const modeSeen = new Map<string, ExecutionMode | undefined>();
-  for (const objective of deps.objectives.listObjectives()) modeSeen.set(objective.objectiveId, objective.executionMode);
+  for (const objective of deps.objectives.listObjectives()) {
+    modeSeen.set(objective.objectiveId, objective.executionMode);
+    lineSeen.set(objective.objectiveId, admiralObjectiveState(objective));
+  }
   const unsubObjectives = deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => {
     const event = payload as ObjectiveEvent;
     if (!event) return;
@@ -1391,6 +1428,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     if (event.op === "remove" || event.objective?.removed) {
       archivedSeen.delete(event.objectiveId);
       modeSeen.delete(event.objectiveId);
+      lineSeen.delete(event.objectiveId);
       return;
     }
     if (!event.objective || disposed) return;
@@ -1402,7 +1440,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     modeSeen.set(event.objectiveId, mode);
     const archivedChanged = seen !== archived;
     const modeChanged = seenMode !== undefined && seenMode !== mode;
-    if (!archivedChanged && !modeChanged) return;
+    // 채팅의 목표 줄은 위임이 끝나거나 화면에서 내려간 뒤에도 지금 상태를 따라간다.
+    const row = deps.objectives.listObjectives(event.commodoreId).find((item) => item.objectiveId === event.objectiveId);
+    const line = row && admiralObjectiveState(row);
+    const lineChanged = !!line && lineSeen.get(event.objectiveId) !== line;
+    if (line) lineSeen.set(event.objectiveId, line);
+    if (!archivedChanged && !modeChanged && !lineChanged) return;
     // 끝난 위임 카드·보고 데이터도 최신 보관·수행 방식을 싣는다. 추적은 그대로라 보고 턴은 깨우지 않는다.
     let synced = false;
     if (archivedChanged) {
@@ -1419,6 +1462,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   reconcile(() => true);
   if (deps.pauseOnStartup) {
     clearReportTimer();
+    settleShifts();
     deliverFallback(deps.store.pendingReports());
   }
   // 사령관 질문 — 회신·실패·만료가 비사람 턴으로 제독을 깨운다.
@@ -1654,9 +1698,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         if (pending.drop !== reply.drop) throw new AdmiralRefusal("approval_pending");
         return { ...buildStateView(), repeated: true };
       }
-      const { shown } = operations.checkApproval(id, approve);
+      const held = operations.checkApproval(id, approve);
+      const { shown } = held;
       const label = deps.store.readState().language === "ko" ? (approve ? "승인" : "거절") : (approve ? "Approve" : "Decline");
-      const entry = appendTranscript({ kind: "message", text: `${label} · ${shown.title} (${shown.aliases.join(", ")})` });
+      // 아직 없는 작전은 승인하면 나갈 위임의 번호로 찾는다.
+      const operation = { kind: "operation" as const, id: "id" in held.task ? held.task.id : held.delegationIds[0]!, title: shown.title, emoji: shown.emoji };
+      const entry = appendTranscript({ kind: "message", text: `${label} · ${CONVERSATION_REFERENCE_MARK}`, references: [operation] });
       approvals.reserve(reply);
       // 사람의 답이지만 자유 대화와 섞지 않는다. 중지·오류·도구 누락 때도 카드를 돌려준다.
       enqueuePerson({
@@ -1714,7 +1761,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const plan = plans.read();
       const { taskId } = operations.launch(input);
       // 두 번 눌러도 한 번만 알린다. 어느 턴의 말도 아니므로 사람의 말에 대한 답으로 세지 않는다.
-      if (plan?.id === input.planId) appendTranscript({ kind: "text", launched: true, text: launchedText(plan.name || plan.aim || plan.ships[0]!.goal, departures(plan), deps.store.readState().language) });
+      if (plan?.id === input.planId) {
+        const { language } = deps.store.readState();
+        const task = deps.store.getTask(taskId);
+        const text = departedText(departures(plan), language);
+        appendTranscript({
+          kind: "text", launched: true, text: launchedText(plan.name || plan.aim || plan.ships[0]!.goal, text, language),
+          ...(task ? { launch: { taskId, title: task.title, emoji: task.emoji, text } } : {}),
+        });
+      }
       return { taskId, state: buildStateView() };
     },
     closePlan(planId: string): AdmiralStateView {
@@ -1753,6 +1808,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       clearReportTimer();
       clearClosingTimer();
       archivedSeen.clear();
+      lineSeen.clear();
       questions?.dispose();
       council.dispose();
       disconnectDelegations?.();

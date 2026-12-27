@@ -106,6 +106,8 @@ export interface DelegationTracking {
   readonly milestoneSignature?: string;
   readonly pendingLevel?: AdmiralReportLevel;
   readonly pending?: string;
+  /** 보고할 변화가 이 목표들의 멈춤·실패·보관·재개뿐이다. 다른 변화가 섞이면 비운다. */
+  readonly pendingShift?: readonly string[];
   readonly reportingTurn?: string;
   readonly outcome?: "completed" | "working" | "blocked" | "failed" | "cancelled" | "reply";
   readonly issue?: string;
@@ -876,7 +878,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
               ...(input.turnId ? { turnId: input.turnId } : {}),
             };
           case "text":
-            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.messageSeq !== undefined ? { messageSeq: input.messageSeq } : {}), ...(input.answer ? { answer: input.answer } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.messageSeq !== undefined ? { messageSeq: input.messageSeq } : {}), ...(input.answer ? { answer: input.answer } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.launch ? { launch: input.launch } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), ...(input.report ? { report: input.report } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "question": {
             const { questionId, commodoreId, commodoreAlias, question, messageSeq, joined, retryOf, turnId } = input;
             return { seq, at, kind: "question", questionId, commodoreId, commodoreAlias, question, messageSeq, ...(joined ? { joined } : {}), ...(retryOf ? { retryOf } : {}), ...(turnId ? { turnId } : {}) };
@@ -923,6 +925,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const asked = live.flatMap((entry) => entry.kind === "message" && wanted.has(entry.seq) ? [{ seq: entry.seq, text: clipText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), MAX_ASKED_TEXT) }] : []);
       const earlier = live.flatMap((entry) => entry.kind === "text" && (entry.messageSeq !== undefined && wanted.has(entry.messageSeq) || entry.answer?.asked.some(({ seq }) => wanted.has(seq))) ? [entry] : []);
       return { asked, earlier };
+    },
+    /** 이 목표들을 모두 실은 마지막 보고. 그 뒤에 다른 말이 없었으면 `latest`다. */
+    lastReportOf(delegationId: string, objectiveIds: readonly string[]): { readonly latest: boolean } | null {
+      const at = transcript.findLastIndex((entry) => entry.kind === "text" && entry.seq > state.clearedThrough
+        && !!entry.report?.rows.some((row) => row.delegationId === delegationId && objectiveIds.every((id) => row.objectives.some((item) => item.objectiveId === id))));
+      if (at < 0) return null;
+      return { latest: !transcript.slice(at + 1).some((entry) => (entry.kind === "message" || entry.kind === "delegation" || entry.kind === "text") && !("planId" in entry && entry.planId)) };
     },
     /** 화면에 불러온 범위나 작전 원장의 보존 기간과 무관하게 그때 고른 보고 한 건만 읽는다. */
     reportText({ seq, delegationId }: AdmiralReportRef): string | null {
@@ -995,8 +1004,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       for (const { delegation, token } of batch) {
         const saved = tracking.get(delegation.id);
         if (saved?.pending !== token) continue;
-        const { pending, pendingLevel, reportingTurn: _previous, ...rest } = saved;
-        tracking.set(delegation.id, turnId ? { ...rest, pending, pendingLevel, reportingTurn: turnId } : rest);
+        const { pending, pendingLevel, pendingShift, reportingTurn: _previous, ...rest } = saved;
+        tracking.set(delegation.id, turnId ? { ...rest, pending, pendingLevel, ...(pendingShift ? { pendingShift } : {}), reportingTurn: turnId } : rest);
       }
       persistLedger();
     },

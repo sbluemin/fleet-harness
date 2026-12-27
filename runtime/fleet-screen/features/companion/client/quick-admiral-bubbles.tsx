@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 
 import { splitConclusion } from "../../admiral/client/admiral-answers.js";
+import { admiralLineLabel, AdmiralOperationLine } from "../../admiral/client/admiral-lines.js";
 import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
+import { ChatGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
+import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
   resolveQuickBubbleLayout,
@@ -73,9 +76,36 @@ interface StackGeometry {
 function estimateBubbleHeight(message: QuickAdmiralBubbleMessage, maxLines: number): number {
   const text = message.text.trim();
   const explicitLines = text ? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 28)), 0) : 0;
-  const lines = Math.max(1, Math.min(maxLines, explicitLines || 1));
+  const lines = Math.max(1, Math.min(maxLines, explicitLines + (message.lines?.length ?? 0)));
   const extra = message.hasCard || explicitLines > maxLines ? 24 : 0;
   return lines * 20 + 18 + extra;
+}
+
+/** 말풍선 안의 글. 줄은 채팅과 같은 부품이고, 누르는 일은 말풍선이 맡는다. */
+function QuickBubbleBody({ item, speakerName, language }: {
+  readonly item: QuickAdmiralBubbleMessage;
+  readonly speakerName: string | null;
+  readonly language: AdmiralLanguage;
+}) {
+  const fixed = formatAdmiralFixNote(item.fixes, language);
+  const [conclusion, rest] = fixed ? splitConclusion(item.text) : [item.text, ""];
+  return (
+    <>
+      {speakerName ? <b>{speakerName}</b> : null}
+      {item.lines?.map((line) => {
+        const stateLabel = line.state && admiralLineLabel(line.state, language);
+        const pastLabel = line.past && admiralLineLabel(line.past, language);
+        return (
+          <span key={line.id} className="companion-quick-bubble-line">
+            {line.objectiveId ? <ChatGoalLine id={line.objectiveId} title={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} />
+              : line.emoji ? <AdmiralOperationLine title={line.title} emoji={line.emoji} state={line.state} language={language} />
+                : <ChatInlineHeaderItem glyph={null} label={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} tone="amber" />}
+          </span>
+        );
+      })}
+      {conclusion}{fixed ? <em>{fixed}</em> : null}{rest}
+    </>
+  );
 }
 
 function QuickBubbleItem({
@@ -87,7 +117,7 @@ function QuickBubbleItem({
   maxLines,
   delayMs,
   seeInChatLabel,
-  fixed,
+  language,
   onChat,
   onHeight,
 }: {
@@ -99,7 +129,7 @@ function QuickBubbleItem({
   readonly maxLines: number;
   readonly delayMs: number;
   readonly seeInChatLabel: string;
-  readonly fixed: string | undefined;
+  readonly language: AdmiralLanguage;
   readonly onChat: () => void;
   readonly onHeight: (id: string, height: number, maxLines: number) => void;
 }) {
@@ -118,11 +148,11 @@ function QuickBubbleItem({
     if (bubble && bubble.offsetHeight > 0) {
       onHeight(item.id, bubble.offsetHeight, maxLines);
     }
-  }, [item.id, item.text, maxLines, onHeight]);
+  }, [item.id, item.text, item.lines, maxLines, onHeight]);
 
   const isFirst = index === 0;
   const isLast = index === total - 1;
-  const showMore = item.hasCard || truncated;
+  const showMore = item.hasCard || item.moreLines || truncated;
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const target = event.target;
@@ -161,8 +191,7 @@ function QuickBubbleItem({
       } as CSSProperties}
     >
       <p ref={bodyRef} className="companion-quick-bubble-body">
-        {showSpeaker ? <b>{speakerName}</b> : null}
-        {fixed ? <>{splitConclusion(item.text)[0]}<em>{fixed}</em>{splitConclusion(item.text)[1]}</> : item.text}
+        <QuickBubbleBody item={item} speakerName={showSpeaker ? speakerName : null} language={language} />
       </p>
       {showMore ? (
         <button
@@ -473,8 +502,7 @@ export function QuickAdmiralBubbleStack({
           } as CSSProperties}
         >
           <p className="companion-quick-bubble-body">
-            {ghost.showSpeaker ? <b>{speakerName}</b> : null}
-            {ghost.item.text}
+            <QuickBubbleBody item={ghost.item} speakerName={ghost.showSpeaker ? speakerName : null} language={language} />
           </p>
         </div>
       ))}
@@ -497,7 +525,7 @@ export function QuickAdmiralBubbleStack({
             maxLines={maxLines}
             delayMs={delayMs}
             seeInChatLabel={seeInChatLabel}
-            fixed={formatAdmiralFixNote(item.fixes, language)}
+            language={language}
             onChat={onChat}
             onHeight={onBubbleHeight}
           />

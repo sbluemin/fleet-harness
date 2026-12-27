@@ -153,8 +153,8 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
     stateText: btn.querySelector(".group-chat-goal-state")?.textContent?.trim(),
     active: btn.querySelector(".group-chat-goal-state")?.classList.contains("is-state-active") ?? false,
   }))).toEqual([
-    { label: "Goal", state: "steer", stateText: "· 스티어링", active: true },
-    { label: "Done Goal", state: "complete", stateText: "· 완료", active: false },
+    { label: "Goal", state: "steer", stateText: "스티어링", active: true },
+    { label: "Done Goal", state: "complete", stateText: "완료", active: false },
     { label: "Mention Goal", state: null, stateText: undefined, active: false },
   ]);
 

@@ -19,6 +19,7 @@ import {
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import type { AdmiralObjectiveDetail } from "../features/admiral/host/ports.js";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
 import { admiralSystemPrompt } from "../features/admiral/host/runtime.js";
 import { createAdmiralStore } from "../features/admiral/host/store.js";
@@ -548,6 +549,78 @@ describe("Admiral feature contract", () => {
     expect(restoredState.activity.length).toBeGreaterThanOrEqual(3);
     expect(restarted.store.transcriptRead().entries.some((entry) => entry.kind === "text" && entry.text.includes("Alpha confirmed"))).toBe(true);
     await restarted.dispose();
+  });
+
+  it("updates an existing report when objectives stop, and adds a line only after other talk", async () => {
+    vi.useFakeTimers();
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    const commodoreId = "alpha";
+    const objectives: AdmiralObjectiveDetail[] = ["one", "two", "three"].map((id) => ({
+      objectiveId: id, title: id, commodoreId, status: "open", commenced: true,
+      missionsDone: 0, missionsTotal: 1, criteriaTotal: 1, criteriaMet: 0, updatedAt: Date.now(),
+    }));
+    const prompts: string[] = [];
+    let tools: readonly ConsoleMcpTool[] = [];
+    const host = createAdmiralFeature({
+      consoleDataDir: makeTempDir(), events, http: harness.http, security: harness.security,
+      agentHost: {
+        createSession: async (options) => {
+          tools = options.tools!.custom![0]!.tools;
+          return {
+            async send(input) {
+              prompts.push(String(input));
+              options.onEvent?.({ kind: "text", text: "Reply" });
+              options.onEvent?.({ kind: "result", source: "message", isError: false });
+            },
+            steer: () => false, cancel() {}, async dispose() {},
+          };
+        },
+      },
+      objectives: { listObjectives: () => objectives },
+      commodores: {
+        listCommodores: () => [{ commodoreId, label: "Alpha", phase: "idle", acceptsMessage: true, openAsks: [], theaters: [] }],
+        dispatchToCommodore: () => ({ commodoreId, commodoreAlias: "Alpha", seq: 1, at: Date.now() }),
+        readCommodore: () => ({ commodoreId, alias: "Alpha", phase: "idle", acceptsMessage: true, openAsks: [], entries: [], theaters: [] }),
+        answerCommodoreAsk: (_, askId) => ({ askId, repeated: false }),
+      },
+    });
+    host.runtime.setCommand("full");
+    host.runtime.sendMessage("Delegate");
+    await host.runtime.waitForIdle();
+    const sent = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({
+      operation: releaseTask, delegations: [{ commodoreId, ...brief("Work"), objectiveIds: ["one", "two", "three"] }],
+    }, { cwd: "/" }) as { structuredContent: DispatchResult };
+    const id = sent.structuredContent.delegations[0]!.delegationId;
+    const mark = async (at: number, attention: AdmiralObjectiveDetail["attention"]) => {
+      const { attention: _previous, ...rest } = objectives[at]!;
+      objectives[at] = { ...rest, ...(attention ? { attention } : {}) };
+      events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId, objectiveId: rest.objectiveId, objective: { archived: false } });
+      await vi.advanceTimersByTimeAsync(5000);
+    };
+    const reports = () => host.store.transcriptRead().entries.filter((entry) => entry.kind === "text" && entry.reportDelegationIds);
+
+    // A stopped objective is reported, but it does not block the delegation while others move.
+    await mark(0, "stopped");
+    expect(host.store.getDelegation(id)).toMatchObject({ status: "queued", needsAttention: false });
+    expect(reports()).toMatchObject([{ report: { rows: [{ delegationId: id, objectives: [{ state: "stopped" }, { state: "running" }, { state: "running" }] }] } }]);
+    const turns = prompts.length;
+
+    await mark(1, "stopped");
+    await mark(0, undefined);
+    expect(reports()).toHaveLength(1);
+    expect(host.runtime.stateView().commodores[0]!.objectives.map((row) => row.attention)).toEqual([undefined, "stopped", undefined]);
+
+    host.runtime.sendMessage("Something else");
+    await host.runtime.waitForIdle();
+    await mark(2, "failed");
+    expect(reports()).toHaveLength(2);
+    expect(reports()[1]).toMatchObject({ report: { plain: true, rows: [{ objectives: [{ objectiveId: "three", state: "failed" }] }] } });
+    expect(host.store.getDelegation(id)).toMatchObject({ status: "failed", needsAttention: true });
+    expect(host.store.pendingReports()).toHaveLength(0);
+    // Only the person's message used a model turn.
+    expect(prompts).toHaveLength(turns + 1);
+    await host.dispose();
   });
 
   it("keeps concurrent asks and replies scoped, combines verified outcomes and recovers undelivered reports once", async () => {

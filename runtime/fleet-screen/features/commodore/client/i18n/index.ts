@@ -1434,7 +1434,7 @@ export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
   "commodore.status.running": "진행 중",
   "commodore.status.review": "검토 대기",
   "commodore.status.handoff": "인계 대기",
-  "commodore.status.stopped": "중단됨",
+  "commodore.status.stopped": "멈춤",
   "commodore.status.pending": "개시 전",
   "commodore.status.done": "완료",
   "commodore.action.hand_to_person": "사람에게 넘김",

@@ -1,3 +1,4 @@
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { readTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
@@ -24,6 +25,7 @@ interface PageEntry {
   kind?: string;
   speaker?: { kind: string };
   text?: string;
+  references?: { id: string; title: string }[];
   questions?: { text: string; options: string[] }[];
 }
 interface Page { entries: PageEntry[]; hasMore: boolean }
@@ -31,7 +33,8 @@ interface Page { entries: PageEntry[]; hasMore: boolean }
 function displayLines(page: Page, group: boolean): Line[] {
   return page.entries.flatMap((entry) => {
     const text = entry.kind === "ask" ? entry.questions?.map((q) => [q.text, ...q.options].join(" · ")).join("\n")
-      : group || entry.kind === "message" || entry.kind === "text" ? entry.text : undefined;
+      : group || entry.kind === "message" || entry.kind === "text"
+        ? entry.text && referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))) : undefined;
     return text ? [{ seq: entry.seq, at: entry.at, text, person: entry.kind === "message" || entry.speaker?.kind === "person" }] : [];
   });
 }
