@@ -237,11 +237,12 @@ describe("BrowserTabPreviewCard", () => {
       ownerId: "objective", participantId: "member", actorLabel: "Reviewer", spaceId: `commodore:${CMD_1}`,
       tabId: "internal", title: "Docs", url: "https://example.com", action: null,
     };
-    const chrome: BrowserChatPreview = { ...builtIn, source: "chrome", tabId: "session", title: "Chrome", url: "" };
+    const chrome: BrowserChatPreview = { ...builtIn, source: "chrome", tabId: "session", title: "Chrome", url: "", chromeActivity: "input", chromeActivityLabel: "Memo" };
     const jpeg = () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { headers: { "Content-Type": "image/jpeg" } });
     let resolveLate!: (response: Response) => void;
     const frames = vi.fn<(query: URLSearchParams) => Promise<Response>>()
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jpeg())
       .mockResolvedValueOnce(jpeg())
       .mockResolvedValueOnce(jpeg())
       .mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }))
@@ -274,6 +275,7 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".fc-share-stack-caption")?.textContent).toContain("Reviewer");
     expect(node.querySelector(".fc-share-stack-caption")?.textContent).not.toContain("Reviewer ·");
     expect(node.querySelector(".browser-tab-preview-open")).toBeNull();
+    expect(node.querySelector(".fc-share-stack-caption")?.textContent).toContain("Memo");
     const canvas = card.querySelector("canvas")!;
     const observer = FakeResizeObserver.instances.find((item) => item.target === canvas)!;
     vi.stubGlobal("devicePixelRatio", 3);
@@ -293,12 +295,25 @@ describe("BrowserTabPreviewCard", () => {
     expect(card.querySelector("canvas")).toBe(canvas);
     expect(frames.mock.calls[2]![0].get("mode")).toBe("expanded");
     await flushMicrotasks();
-    await act(async () => { await vi.advanceTimersByTimeAsync(199); });
-    expect(frames).toHaveBeenCalledTimes(3);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(frames.mock.calls[3]![0].get("mode")).toBe("expanded");
+    act(() => emitChannel("objective-use:state", { browserPreviews: [builtIn, {
+      ...chrome, action: "handoff", handoffReason: "private", handoffExpiresAt: Date.now() + 5000,
+    }] }));
+    expect(card.querySelector("canvas")).toBeNull();
+    expect(card.querySelector(".browser-tab-preview-placeholder")?.textContent).toContain("control");
+    expect(node.querySelector(".browser-tab-preview-open, .is-return, .browser-tab-preview-status.is-handoff")).toBeNull();
+    expect(card.textContent).not.toMatch(/private|Memo/);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(frames).toHaveBeenCalledTimes(3);
+    act(() => emitChannel("objective-use:state", { browserPreviews: [builtIn, chrome] }));
+    await flushMicrotasks();
+    expect(card.querySelector("canvas")).not.toBe(canvas);
+    expect(card.querySelector("canvas")?.width).toBe(1280);
+    await act(async () => { await vi.advanceTimersByTimeAsync(199); });
     expect(frames).toHaveBeenCalledTimes(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(frames.mock.calls[4]![0].get("mode")).toBe("expanded");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(frames).toHaveBeenCalledTimes(5);
     act(() => emitChannel("objective-use:state", { browserPreviews: [builtIn] }));
     expect(card.isConnected).toBe(false);
     // The expanded view moves on to the remaining share instead of showing the ended one
@@ -306,16 +321,16 @@ describe("BrowserTabPreviewCard", () => {
     expect(internalCard!.classList.contains("is-maximized")).toBe(true);
     resolveLate(jpeg());
     await flushMicrotasks();
-    expect(createImageBitmap).toHaveBeenCalledTimes(3);
+    expect(createImageBitmap).toHaveBeenCalledTimes(4);
     act(() => socket.pushBrowserFrame("internal"));
     await flushMicrotasks();
-    expect(createImageBitmap).toHaveBeenCalledTimes(4);
+    expect(createImageBitmap).toHaveBeenCalledTimes(5);
     act(() => emitChannel("objective-use:state", { browserPreviews: [{ ...chrome, tabId: "next" }] }));
     expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
     show();
     await flushMicrotasks();
     expect(socket.readyState).toBe(3);
-    expect(frames.mock.calls[4]![0].get("tabId")).toBe("next");
+    expect(frames.mock.calls[5]![0].get("tabId")).toBe("next");
     expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
   });
 
@@ -1078,6 +1093,13 @@ describe("BrowserTabPreviewCard", () => {
 
     expect(tabSelectBodies).toHaveLength(0);
     expect(node.querySelector(".fc-share-stack-anchor")?.classList.contains("has-visible-caption")).toBe(true);
+    // A pending Fleet Browser return cue must never be attached to an external Chrome handoff.
+    act(() => emitChannel("objective-use:state", { browserPreviews: [
+      { ...alphaPreview, source: "chrome", tabId: "external", action: "handoff" },
+    ] }));
+    expect(node.querySelector('[data-browser-preview-tab="external"]')).not.toBeNull();
+    expect(node.querySelector('[data-browser-return-action], .browser-tab-preview-open')).toBeNull();
+    act(() => emitChannel("objective-use:state", { browserPreviews: [alphaPreview] }));
     const returnBtn = node.querySelector<HTMLButtonElement>('[data-browser-return-action="tab"]');
     expect(returnBtn).not.toBeNull();
     expect(returnBtn?.dataset.browserReturnTab).toBe("tab-alpha-prev");

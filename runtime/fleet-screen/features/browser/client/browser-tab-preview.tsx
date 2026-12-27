@@ -311,6 +311,7 @@ function BrowserTabPreviewItem({
   const displayUrl = formatDisplayUrl(preview.url);
   const titleText = preview.title.trim() || displayUrl || t("terminal.browser.preview.untitled");
   const isHandoff = preview.action === "handoff";
+  const chromePaused = isChrome && isHandoff;
   const handoffRemainingSec = handoffExpiresAt !== null ? Math.max(0, Math.ceil((handoffExpiresAt - nowMs) / 1000)) : null;
   const handoffExpired = isHandoff && handoffRemainingSec !== null && handoffRemainingSec <= 0;
   const handoffReason = isHandoff && typeof preview.handoffReason === "string" && preview.handoffReason.trim().length > 0
@@ -320,6 +321,10 @@ function BrowserTabPreviewItem({
   // 카드가 떠 있는 동안 공용 상태 칩을 늘 유지해 도구 호출 사이(action === null) 깜박임을 막고, 기본 문구·진행 중 동작·핸드오프를 은은하게 전달한다.
   const status: ShareCardStatus = useMemo(() => {
     const actionText = formatBrowserPreviewAction(preview.action, t);
+    if (chromePaused) {
+      const label = t("terminal.browser.preview.chrome.paused");
+      return { label, title: label, tone: "warn", pulse: false };
+    }
     if (isHandoff) {
       const label = handoffExpired
         ? `${actionText} · ${t("terminal.browser.handoff.expired")}`
@@ -353,7 +358,7 @@ function BrowserTabPreviewItem({
       className: "browser-tab-preview-status",
       labelClassName: "browser-tab-preview-action",
     };
-  }, [actorLabel, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, preview.action, preview.chromeActivity, preview.chromeActivityLabel, previewSpaceId, previewTabId, t, titleText]);
+  }, [actorLabel, chromePaused, handoffExpired, handoffReason, handoffRemainingSec, isChrome, isHandoff, preview.action, preview.chromeActivity, preview.chromeActivityLabel, previewSpaceId, previewTabId, t, titleText]);
 
   const actions = useMemo<readonly ShareCardAction[]>(() => {
     const openAction: ShareCardAction | null = returnAction !== null
@@ -423,7 +428,11 @@ function BrowserTabPreviewItem({
       keepCaptionVisible={isChrome || returnAction !== null}
       language={language}
     >
-      {chromeServer && visible ? (
+      {chromePaused ? (
+        <span className="browser-tab-preview-placeholder is-paused" role="status">
+          {t("terminal.browser.preview.chrome.paused")}
+        </span>
+      ) : chromeServer && visible ? (
         <ChromePreviewCanvas
           server={chromeServer}
           maximized={maximized}
@@ -510,8 +519,9 @@ export function BrowserTabPreviewCard({
     [effectiveReturnCue, t],
   );
 
-  // 보이는 카드가 하나도 없을 때만 복귀 동작을 대화 상단 스트립으로 넘긴다. 카드가 보이면 카드 캡션이 복귀 버튼을 싣는다.
-  const returnStripAction = enabled && visiblePreviews.length === 0 ? returnAction : null;
+  // 보이는 내장 브라우저 카드가 없을 때만 복귀 동작을 대화 상단 스트립으로 넘긴다. 카드가 보이면 카드 캡션이 복귀 버튼을 싣는다.
+  const firstBuiltIn = visiblePreviews.findIndex((item) => item.source !== "chrome");
+  const returnStripAction = enabled && firstBuiltIn === -1 ? returnAction : null;
   useEffect(() => {
     if (returnStripAction === null) {
       clearBrowserHandoffReturnStrip(ownerKey);
@@ -525,7 +535,7 @@ export function BrowserTabPreviewCard({
   }, [ownerKey]);
 
   const [streamHost, setStreamHost] = useState<BrowserPreviewStreamHost | null>(null);
-  const hasVisibleBuiltInPreviews = enabled && visiblePreviews.some((item) => item.source !== "chrome");
+  const hasVisibleBuiltInPreviews = enabled && firstBuiltIn !== -1;
   useEffect(() => {
     if (!hasVisibleBuiltInPreviews || !serverCanFetch || !activeServer) {
       setStreamHost(null);
@@ -596,9 +606,10 @@ export function BrowserTabPreviewCard({
 
   if (!enabled || visiblePreviews.length === 0) return null;
 
-  const returnTargetIndex = returnAction !== null
-    ? Math.max(0, returnAction.tabId ? visiblePreviews.findIndex((item) => item.source !== "chrome" && item.tabId === returnAction.tabId) : 0)
+  const matchingTab = returnAction?.tabId
+    ? visiblePreviews.findIndex((item) => item.source !== "chrome" && item.tabId === returnAction.tabId)
     : -1;
+  const returnTargetIndex = matchingTab === -1 ? firstBuiltIn : matchingTab;
 
   const items = visiblePreviews.map((preview, index) => {
     const actor = resolvedActors[index]!;

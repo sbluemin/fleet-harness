@@ -10,7 +10,7 @@
 
 import { capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
-import { assertControl, forgetHandoff, syncHandoff } from "./handoff.js";
+import { assertControl, forgetHandoff, onPreviewPaused, previewPermission, syncHandoff } from "./handoff.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
 const VALID_GROUP_COLORS = new Set([
@@ -62,6 +62,14 @@ const previousTabByParticipant = new Map();
  * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
+onPreviewPaused(id => {
+  stopPreview(id);
+  const control = controlByChromeTab.get(id);
+  if (control) {
+    control.activity = undefined;
+    control.activityLabel = undefined;
+  }
+});
 
 /**
  * Controlled tabs remembered across an MV3 service-worker restart so release/disconnect
@@ -818,12 +826,16 @@ async function handlePreview(owner, participant, input) {
   };
   const tab = await canPreview();
   if (!tab) return null;
+  const permitted = await previewPermission(target);
+  if (!isCurrent()) return null;
+  if (!permitted) return { tabId, paused: true };
   const preview = control.activity ? { tabId, activity: control.activity, activityLabel: control.activityLabel } : { tabId };
   if (input.frame !== true) return preview;
-  const data = await capturePreview(target, isCurrent, {
+  const data = await capturePreview(target, () => isCurrent() && permitted(), {
     mode: input.mode, maxWidth: input.maxWidth, maxHeight: input.maxHeight,
   });
   if (!await canPreview()) return null;
+  if (!permitted()) return { tabId, paused: true };
   return data ? { ...preview, data } : preview;
 }
 
