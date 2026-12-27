@@ -328,6 +328,8 @@
   }
   .the-world-prop-pop:has(~ .the-world-customizer-sheet) .the-world-prop-art {
     flex-basis: 56px;
+    overflow: clip;
+    overflow-clip-margin: 4px;
   }
   .the-world-prop-pop ~ .the-world-customizer-sheet {
     top: 172px;
