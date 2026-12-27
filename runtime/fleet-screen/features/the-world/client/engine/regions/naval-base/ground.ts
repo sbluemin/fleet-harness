@@ -86,6 +86,11 @@ function hasLand(x: number, z: number): boolean {
   return !!q && x >= q.x0 && x <= q.x1;
 }
 
+/** 추적 카메라가 경사와 부두를 지형과 같은 경계로 판정한다. */
+export function isNavalWalkway(x: number, z: number): boolean {
+  return x >= base.gate.x && Math.abs(z) < base.coast.walkingLimit && (hasLand(x, z) || onPier(x, z));
+}
+
 function onApproach(x: number, z: number): boolean {
   return x >= gateApproach.startX && x <= base.gate.x &&
     z >= gateApproach.z0 - 2 && z <= gateApproach.z1 + 2;
@@ -162,7 +167,7 @@ export const navalGround: RegionGround = {
       }
       return x > pier.deck.x1 - 0.6 || lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
     }
-    if (Math.abs(lz) >= 240) return true;
+    if (Math.abs(lz) >= base.coast.walkingLimit) return true;
     const q = coastAt(lz);
     if (!q || x < q.x1 - 0.6) return false;
     return lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;

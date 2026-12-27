@@ -169,8 +169,9 @@ function apron(face: Face): void {
     for (let z = -185; z < -134; z += 1.6) stripe(x - 0.52, z, 1.04, 0.18, 0x695946, 0.04);
   }
   for (const q of NAVAL_COAST) {
-    if (Math.abs(q.z0 + q.z1) < 260 || Math.abs(q.z0 + q.z1) > 540) continue;
+    if (q.z0 < 130 && q.z1 > -130) continue;
     const start = Math.max(q.z0, -287), end = Math.min(q.z1, 287);
+    if (start >= end) continue;
     stripe(q.x1 - 1.8, start, 0.25, end - start, drain);
     for (let z = start + 1; z < end - 2; z += 3) {
       stripe(q.x1 - 1.35, z, 0.84, 1.65, paint);

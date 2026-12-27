@@ -56,7 +56,7 @@ function placements() {
   for (const sign of [-1, 1]) {
     const yaw = sign === 1 ? 0 : Math.PI;
     for (let x = 398; x < 456; x += 6) {
-      place("Barrier", x, sign * 240, yaw, 6, 3.2);
+      place("Barrier", x, sign * base.coast.walkingLimit, yaw, 6, 3.2);
     }
   }
   return byPart;

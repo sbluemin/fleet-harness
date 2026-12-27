@@ -78,7 +78,7 @@ export const NAVAL_BASE_LAYOUT = {
     ],
   },
   // 사령관 마을·다른 명소 쪽을 침범하지 않는 해안 띠. 양 끝은 원경 전용이다.
-  coast: { z0: -350, z1: 350, innerZ: 130 },
+  coast: { z0: -350, z1: 350, innerZ: 130, walkingLimit: 240 },
   // 안벽의 바다 쪽 끝과 평탄부 높이. 인접 구역 사이는 경사로 연결한다.
   quays: {
     shipyard: { x0: 351, x1: 428.5, z0: -190, z1: -130, y: 3.2 },
