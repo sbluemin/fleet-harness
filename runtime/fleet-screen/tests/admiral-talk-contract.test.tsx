@@ -17,6 +17,8 @@ const given = vi.hoisted(() => ({
   stage: null as null | Pick<CompanionOverlayStageProps, "talk" | "callbacks" | "visible" | "onDeck">,
   deck: null as null | ((event: AdmiralTalkEvent) => void),
   deckOnGone: null as null | (() => void),
+  deckArea: null as null | { readonly width: number; readonly height: number },
+  deckAnchor: null as null | { readonly x: number; readonly y: number; readonly actorSize?: number },
   chat: null as null | { readonly talk: AdmiralTalk; readonly onTalk: (event: AdmiralTalkEvent) => void },
 }));
 vi.mock("../features/companion/client/companion-overlay-stage.js", () => ({
@@ -26,9 +28,17 @@ vi.mock("../core/client/src/app/companion-admiral.js", () => ({
   CompanionAdmiralChat: (props: NonNullable<typeof given.chat>) => { given.chat = props; return <textarea data-testid="input" />; },
 }));
 vi.mock("../features/admiral/client/deck/admiral-deck.js", () => ({
-  AdmiralDeck: ({ open, onTalk, onGone }: { readonly open: boolean; readonly onTalk: (event: AdmiralTalkEvent) => void; readonly onGone: () => void }) => {
+  AdmiralDeck: ({ open, area, anchor, onTalk, onGone }: {
+    readonly open: boolean;
+    readonly area: { readonly width: number; readonly height: number };
+    readonly anchor: { readonly x: number; readonly y: number; readonly actorSize?: number } | null;
+    readonly onTalk: (event: AdmiralTalkEvent) => void;
+    readonly onGone: () => void;
+  }) => {
     given.deck = onTalk;
     given.deckOnGone = onGone;
+    given.deckArea = area;
+    given.deckAnchor = anchor;
     return open ? <section data-testid="admiral-deck" /> : null;
   },
 }));
@@ -140,7 +150,7 @@ describe("Single-Admiral handoff with The World", () => {
     };
   }
 
-  async function worldHost(options?: { readonly hidden?: boolean; readonly reducedMotion?: boolean; readonly spot?: WorldAdmiralScreenSpot | null }) {
+  async function worldHost(options?: { readonly hidden?: boolean; readonly reducedMotion?: boolean; readonly spot?: WorldAdmiralScreenSpot | null; readonly worldOnly?: boolean }) {
     if (typeof globalThis.ResizeObserver === "undefined") {
       const originalResizeObserver = globalThis.ResizeObserver;
       globalThis.ResizeObserver = class {
@@ -175,7 +185,7 @@ describe("Single-Admiral handoff with The World", () => {
       root.render(
         <ScreenRuntimeProvider value={{ slots, storage, servers, serverAccess }}>
           <FeatureRegistryProvider value={registry}>
-            <ConsoleAdmiralLayer server={servers.get("home")!} store={store} ui={store.get()} />
+            <ConsoleAdmiralLayer server={servers.get("home")!} store={store} ui={store.get()} worldOnly={options?.worldOnly === true} />
           </FeatureRegistryProvider>
         </ScreenRuntimeProvider>,
       );
@@ -246,6 +256,57 @@ describe("Single-Admiral handoff with The World", () => {
     await host.render();
     expect(host.hopPhase()).toBe("console");
     expect(given.stage?.visible).toBe(false);
+  });
+
+  it("keeps an empty layer mounted in worldOnly mode so World deck anchors to World Admiral and avoids the district panel", async () => {
+    given.stage = null;
+    given.deckArea = null;
+    given.deckAnchor = null;
+    const host = await worldHost({ worldOnly: true, spot: { x: 640, y: 460, size: 110 } });
+
+    // Empty .console-admiral-layer is mounted even before opening the deck, with no floating stage or hop actor.
+    const layer = host.element.querySelector<HTMLElement>(".console-admiral-layer");
+    expect(layer).not.toBeNull();
+    expect(layer!.childElementCount).toBe(0);
+    expect(given.stage).toBeNull();
+    expect(host.hopPhase()).toBeNull();
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    // Give the layer a real console-area origin rect and enter The World with an open district card.
+    layer!.getBoundingClientRect = () => ({
+      left: 40, top: 20, right: 1480, bottom: 920, width: 1440, height: 900, x: 40, y: 20, toJSON: () => ({}),
+    });
+    const districtCard = document.createElement("aside");
+    districtCard.className = "the-world-district-card";
+    districtCard.getBoundingClientRect = () => ({
+      left: 1080, top: 60, right: 1468, bottom: 760, width: 388, height: 700, x: 1080, y: 60, toJSON: () => ({}),
+    });
+    host.element.appendChild(districtCard);
+
+    await act(async () => { host.world.setContext("world"); });
+    await host.render();
+    expect(host.world.isWorldHidden()).toBe(false);
+
+    // Open AdmiralDeck inside The World: anchor must reflect World Admiral spot (relative to layer origin)
+    // and area.width must clamp to districtLeft (1080 - 40 = 1040).
+    await act(async () => { host.store.send({ type: "planning", on: true }); });
+    await host.render();
+    expect(host.world.isWorldHidden()).toBe(true);
+    expect(given.deckAnchor).toEqual({
+      x: 600,
+      y: Math.round(460 - 20 - 64 * 0.42),
+      actorSize: 64,
+    });
+    expect(given.deckArea).toMatchObject({ width: 1040 });
+
+    // Folding the deck restores World Admiral and returns the layer to empty while keeping it mounted.
+    await act(async () => { given.deck?.({ type: "close" }); });
+    await host.render();
+    await act(async () => { given.deckOnGone?.(); });
+    await host.render();
+    expect(host.world.isWorldHidden()).toBe(false);
+    expect(host.element.querySelector(".console-admiral-layer")?.childElementCount).toBe(0);
+    districtCard.remove();
   });
 
   it("holds the floating Admiral until the hop avatar paints and settles two frames, and cleans up on cancel or open", async () => {
