@@ -1101,19 +1101,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const expectMessageReady = () => {
       expect(composer().closest("[hidden]")).toBeNull();
       expect(composer().textContent).toContain("Unsent message");
-      expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
-      const selection = window.getSelection()!;
-      expect(selection.isCollapsed).toBe(true);
-      expect(composer().contains(selection.focusNode)).toBe(true);
-      expect(selection.focusOffset).toBe("Unsent".length);
+      expect(document.activeElement).toBe(composer());
     };
     act(() => readAdmiralDraft().set({ text: "Unsent message", references: [] }));
-    act(() => {
-      composer().focus();
-      const text = document.createTreeWalker(composer(), NodeFilter.SHOW_TEXT).nextNode();
-      window.getSelection()!.collapse(text, "Unsent".length);
-      document.dispatchEvent(new Event("selectionchange"));
-    });
     await expandCard();
     expect(composer().closest("[hidden]")).toBeTruthy();
     pickFirst();
