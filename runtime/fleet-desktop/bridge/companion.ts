@@ -180,7 +180,7 @@ export interface CompanionFlowRequest extends CompanionOpenFlowInput {
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  /** 투명한 창 안에서 카드가 선 자리. 창 왼쪽 위에서 잰다. */
+  /** 화면 문서 왼쪽 위에서 잰 카드의 자리. */
   readonly card: CompanionBounds;
   /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds;

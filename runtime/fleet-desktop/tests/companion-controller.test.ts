@@ -195,6 +195,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
   let destroyed = false;
   let visible = false;
   let bounds: CompanionBounds = { ...initialBounds };
+  let viewport: CompanionBounds | null = null;
   const loadedUrls: string[] = [];
   const showCalls = vi.fn(() => { visible = true; });
   const focusCalls = vi.fn();
@@ -218,6 +219,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
     setIgnoreMouseEvents: (ignore) => { ignoreCalls.push(ignore); },
     setShape: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
+    setViewport: (next) => { viewport = next; },
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     show: showCalls,
@@ -251,15 +253,17 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
     hideCalls,
     ignoreCalls,
     getBounds: () => bounds,
+    getViewport: () => viewport,
     emit,
   };
 }
 
 /** The chat window is a transparent room. What a person sees is the card, so placement is about the card on the screen. */
-function cardOnScreen(chat: { getBounds(): CompanionBounds }, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
+function cardOnScreen(chat: ReturnType<typeof createFakeChatWindow>, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
   const { x, y } = chat.getBounds();
   const { card } = controller.getChatTarget();
-  return { ...card, x: x + card.x, y: y + card.y };
+  const viewport = chat.getViewport();
+  return { ...card, x: x + (viewport?.x ?? 0) + card.x, y: y + (viewport?.y ?? 0) + card.y };
 }
 
 function dragChatEdge(controller: Pick<CompanionController, "resizeChat">, edge: CompanionResizeChatInput["edge"], dx: number, dy: number): void {

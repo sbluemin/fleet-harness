@@ -30,7 +30,7 @@ function fakeWindow() {
     isFocused: () => visible,
     getBounds: () => bounds,
     setBounds: (next: CompanionBounds) => { bounds = next; },
-    setShape() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
+    setViewport() {}, setShape() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
     show: () => { visible = true; },
     showInactive: () => { visible = true; },
     focus() {}, blur() {},

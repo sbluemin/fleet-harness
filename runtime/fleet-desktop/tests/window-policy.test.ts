@@ -25,7 +25,8 @@ describe("secure window policy", () => {
       this.webContents = {};
     });
     const session = {};
-    const shell = createCompanionScreen(baseCtor as never, viewCtor as never, {
+    const viewport = { addChildView: vi.fn(), setBounds: vi.fn() };
+    const shell = createCompanionScreen(baseCtor as never, viewCtor as never, viewport as never, {
       iconPath: "/assets/icon.png",
       platform: "darwin",
       bounds: { x: 12, y: 28, width: 1100, height: 780 },

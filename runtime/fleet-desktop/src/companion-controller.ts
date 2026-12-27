@@ -151,6 +151,7 @@ export interface CompanionOverlayWindowLike {
 
 export interface CompanionChatWindowLike {
   useQuickPanel?(quick: boolean): void;
+  setViewport(bounds: CompanionBounds | null): void;
   deferFullScreenClose?(close: () => void): boolean;
   readonly webContents: CompanionWebContentsLike;
   isDestroyed(): boolean;
@@ -586,6 +587,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let roomSize = { width: 0, height: 0 };
   let placedRoom: CompanionBounds | null = null;
   let beforeSystemLayout: CompanionBounds | null = null;
+  // 실제 창은 카드까지만 보인다. 그 안의 문서는 작업 영역을 기준으로 그린다.
+  let viewport: CompanionBounds | null = null;
   let moveOffset = { x: 0, y: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
@@ -907,6 +910,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (fresh || current.x !== room.x || current.y !== room.y || current.width !== room.width || current.height !== room.height) {
       applyWindowBounds(chatWindow, room);
     }
+    // 창과 뷰를 반대로 옮겨 이전 그림도 다음 그림도 같은 화면 좌표에 둔다.
+    viewport = talk.form === "chat" ? { ...area, x: area.x - room.x, y: area.y - room.y } : null;
+    chatWindow.setViewport(viewport);
     placedRoom = room;
     roomSize = room;
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
@@ -919,6 +925,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const { width, height } = workArea;
     // 갑판에서 돌아온 창은 보통 크기로 선다.
     chatHome = null;
+    viewport = null;
+    chatWindow.setViewport(null);
     fillWorkArea(chatWindow);
     placedRoom = { x: workArea.x, y: workArea.y, width, height };
     roomSize = { width, height };
@@ -1246,7 +1254,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return {
       talk,
       connectionId: chatConnectionId ?? serverConnectionId(),
-      card: cardInRoom,
+      card: viewport
+        ? { ...cardInRoom, x: cardInRoom.x - viewport.x, y: cardInRoom.y - viewport.y }
+        : cardInRoom,
       ...(talk.form === "quick" && quickMeasured ? { measured: true as const } : {}),
       ...(foldTimer !== null ? { folding: true as const } : {}),
       ...(quickFoldTimer !== null ? { quickClosing: true as const } : {}),
@@ -3003,9 +3013,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
-        // 드래그 시작 시 화면이 보고한 카드 좌표는 창 기준이다. 이동량은 화면 좌표로 들어온다.
+        // 끌기 시작 시 문서의 원점을 활성 작업 영역 기준으로 환산한다.
         const origin = chatWindow.getBounds();
-        moveOffset = { x: origin.x - workArea.x, y: origin.y - workArea.y };
+        moveOffset = { x: origin.x + (viewport?.x ?? 0) - workArea.x, y: origin.y + (viewport?.y ?? 0) - workArea.y };
         moveHome = chatHome;
         applyChatHits();
         return { ok: true };
@@ -3335,6 +3345,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           const { width, height } = chatWindow.getBounds();
           const room = placedRoom ?? workArea;
           beforeSystemLayout ??= { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
+          viewport = null;
+          chatWindow.setViewport(null);
           roomSize = { width, height };
           cardInRoom = { x: 0, y: 0, width, height };
           applyChatHits();
