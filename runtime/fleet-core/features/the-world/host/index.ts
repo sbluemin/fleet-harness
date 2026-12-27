@@ -226,8 +226,10 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     deps.events?.publish(THE_WORLD_CHANNEL, event);
   }
 
-  // 목표 완료 저장은 월드 저장 실패에 영향을 받지 않는다. 다음 조회 때 다시 시도한다.
-  const pending = new Set<string>();
+  // 상태 쓰기가 실패하면 미지급 목표만 따로 남겨 다음 조회나 재시작 때 다시 시도한다.
+  // 지급 뒤 대기 파일 정리에 실패해도 상태 파일의 지급 이력이 중복을 막는다.
+  const pending = new Set(stateStore?.readPendingAwards());
+  let hasPendingFile = pending.size > 0;
   function flushAwards() {
     if (!stateStore) return;
     for (const id of pending) {
@@ -240,7 +242,16 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
         break;
       }
     }
+    if (pending.size || hasPendingFile) {
+      try {
+        stateStore.savePendingAwards(pending);
+        hasPendingFile = pending.size > 0;
+      } catch {
+        console.warn("[the-world] pending_awards_write_failed");
+      }
+    }
   }
+  if (pending.size && deps.isEnabled?.() !== false) flushAwards();
 
   const handleMetrics: RouteHandler = async ({ req, res, pathname }) => {
     if (pathname !== THE_WORLD_METRICS_PATH) return false;

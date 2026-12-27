@@ -281,6 +281,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   const consoleDataDir = options.consoleDataDir;
   const dir = path.join(consoleDataDir, "the-world");
   const stateFile = path.join(dir, "state.json");
+  const pendingFile = path.join(dir, "pending-boxes.json");
 
   // 지급 이력은 같은 원자 쓰기에 넣되 GET과 실시간 이벤트에는 싣지 않는다.
   const receipts = new Set<string>();
@@ -346,6 +347,13 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
     stateFile,
     readState(): TheWorldStateResponse {
       return buildResponse(snapshot);
+    },
+    readPendingAwards(): string[] {
+      const ids = readContainedJsonRecord(consoleDataDir, dir, pendingFile)?.ids;
+      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && !receipts.has(id)) : [];
+    },
+    savePendingAwards(ids: ReadonlySet<string>) {
+      writeFileAtomicContained(consoleDataDir, pendingFile, JSON.stringify({ ids: [...ids] }));
     },
     awardObjective(id: string): TheWorldStateResponse | null {
       if (receipts.has(id)) return null;

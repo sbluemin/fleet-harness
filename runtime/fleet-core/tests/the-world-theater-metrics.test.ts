@@ -267,6 +267,12 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       ...worldDisk,
       auroraEnabled: "not-a-boolean",
       operationFlag: { broken: true },
+      wardrobe: { owned: ["dawn-lantern"], outfits: {} },
+      collection: {
+        boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2, broken: 8 },
+        fragments: { "harbor-gull": 4, bad: -1 },
+        lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"], dustPropIds: [], dust: 0, materialOverflow: false }],
+      },
     }), "utf8");
     const partiallyRecovered = createTheWorldFeature({
       isEnabled: () => true,
@@ -288,6 +294,13 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     });
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("auroraEnabled");
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("operationFlag");
+    // Re-save a past draw table and a partially damaged map without losing progress.
+    partiallyRecovered.stateStore!.setState({ weatherMode: "rain" });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).collection).toMatchObject({
+      boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2 }, fragments: { "harbor-gull": 4 },
+      lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"] }],
+    });
+    expect(partiallyRecovered.stateStore!.readState().state.collection!.levels).not.toHaveProperty("broken");
     partiallyRecovered.dispose();
 
     // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
@@ -753,6 +766,17 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(stale.activityMutationResult).toEqual({ applied: false, reason: "stale_collection" });
     expect(stale.state).toEqual(opened.state);
     expect(stale.state).not.toHaveProperty("collectionReceipts");
+    // A failed state rename must not strand an already confirmed objective on restart.
+    fs.renameSync(worldStateFile, worldStateFile + ".saved");
+    fs.mkdirSync(worldStateFile);
+    resumed.awardObjective("second");
     resumed.dispose();
+    fs.rmdirSync(worldStateFile);
+    fs.renameSync(worldStateFile + ".saved", worldStateFile);
+    const recovered = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    expect(recovered.stateStore!.readState().state.collection?.boxes).toBe(1);
+    recovered.awardObjective("second");
+    expect(recovered.stateStore!.readState().state.collection?.boxes).toBe(1);
+    recovered.dispose();
   });
 });

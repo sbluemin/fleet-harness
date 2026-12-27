@@ -7,7 +7,8 @@ import {
   type WorldBoxDrop, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import {
-  applyWorldActivityMutation, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES, WORLD_PROP_ID,
+  applyWorldActivityMutation, isValidWorldActivityId, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES,
+  MAX_ACTIVITY_MUTATION_OPS, WORLD_PROP_ID,
   type WorldActivityMutation, type WorldActivityMutationRejectionReason, type WorldWardrobe,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 
@@ -30,16 +31,35 @@ export const collectionActionSchema = z.discriminatedUnion("kind", [
   }).strict(),
 ]);
 
+// Old receipts describe what was delivered, independently of today's draw table.
+// A damaged entry must not invalidate other props or the player's balance.
+function savedMap<T>(key: z.ZodType<string>, value: z.ZodType<T>) {
+  return z.record(z.string(), z.unknown()).catch({}).transform(entries => {
+    const valid: Record<string, T> = {};
+    for (const [id, raw] of Object.entries(entries)) {
+      if (!key.safeParse(id).success) continue;
+      const item = value.safeParse(raw);
+      if (item.success) valid[id] = item.data;
+    }
+    return valid;
+  }).default({});
+}
+
+const savedDrops = z.array(z.object({
+  materialId: z.string().refine(isValidWorldActivityId),
+  propIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
+  dustPropIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
+  dust: count, materialOverflow: z.boolean(),
+})).max(MAX_ACTIVITY_MUTATION_OPS);
+
 export const collectionSchema = z.object({
-  boxes: count, opened: count, dust: count, crafted: count, collected: count,
-  lastDrops: z.array(z.object({
-    materialId: z.enum(WORLD_BOX_MATERIALS), propIds: z.array(prop).length(WORLD_BOX_FRAGMENTS),
-    dustPropIds: z.array(prop).max(WORLD_BOX_FRAGMENTS), dust: count, materialOverflow: z.boolean(),
-  })).max(WORLD_BOX_BATCH),
-  fragments: z.record(prop, count.max(WORLD_WORKSHOP.fragments)),
-  levels: z.record(prop, level), colors: z.record(prop, color), exhibits,
-  reactions: z.record(owner, prop),
-  tastes: z.record(owner, z.record(z.string().regex(/^\d{1,3}$/), z.array(prop).max(1024))),
+  boxes: count.catch(0).default(0), opened: count.catch(0).default(0), dust: count.catch(0).default(0),
+  crafted: count.catch(0).default(0), collected: count.catch(0).default(0),
+  lastDrops: savedDrops.catch([]).default([]),
+  fragments: savedMap(prop, count.max(MAX_ACTIVITY_ITEM_STACK)),
+  levels: savedMap(prop, level), colors: savedMap(prop, color), exhibits: exhibits.catch([]).default([]),
+  reactions: savedMap(owner, prop),
+  tastes: savedMap(owner, savedMap(z.string().regex(/^\d{1,3}$/), z.array(prop).max(1024))),
 });
 
 export function initialCollection(collected: number, boxes = 3): WorldCollection {
