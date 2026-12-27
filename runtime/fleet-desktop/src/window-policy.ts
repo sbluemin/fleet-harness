@@ -1,5 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
+import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, View, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
@@ -211,6 +211,7 @@ export function createSecureCompanionOverlayWindow(
 export function createCompanionScreen(
   BaseWindowCtor: typeof BaseWindow,
   ViewCtor: typeof WebContentsView,
+  viewport: View,
   options: SecureCompanionWindowOptions,
 ): DesktopShellWindow {
   const base = new BaseWindowCtor({
@@ -241,7 +242,7 @@ export function createCompanionScreen(
     },
   });
   view.setBackgroundColor("#00000000");
-  return createDesktopShellWindow(base, view, createDesktopViewStack(base, view));
+  return createDesktopShellWindow(base, view, createDesktopViewStack(base, view, viewport));
 }
 
 export interface OwnScreenWindowPolicyOptions {

@@ -50,6 +50,7 @@ export function companionChatWindow(screen: DesktopShellWindow, Panel?: typeof B
   };
   return {
     webContents: consoleContents,
+    setViewport: (bounds) => screen.stack.setViewport(bounds),
     useQuickPanel,
     deferFullScreenClose(close) {
       if (leavingFullScreen) return true;

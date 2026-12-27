@@ -180,7 +180,7 @@ export interface CompanionFlowRequest extends CompanionOpenFlowInput {
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
-  /** 투명한 창 안에서 카드가 선 자리. 창 왼쪽 위에서 잰다. */
+  /** 화면 문서 왼쪽 위에서 잰 카드의 자리. */
   readonly card: CompanionBounds;
   /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds;
@@ -204,6 +204,13 @@ export interface CompanionChatTarget {
   readonly enlarge?: "can" | "on";
   /** 콘솔에서 보낸 플로우 열기·닫기 요청. */
   readonly flowRequest?: CompanionFlowRequest;
+  /** 가린 창의 번호. 이 상태의 그림이 화면에 오르면 `chatReady`의 `drawn`으로 돌려준다. */
+  readonly veil?: number;
+}
+
+/** `drawn`이 없으면 글을 받을 준비가 됐다는 뜻이다. */
+export interface CompanionChatReadyInput {
+  readonly drawn?: number;
 }
 
 export type CompanionChatHopPhase = "idle" | "open" | "close";
@@ -634,6 +641,15 @@ function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
   return { phase, seq };
 }
 
+function validateChatReadyArgs(raw: unknown): CompanionChatReadyInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const { drawn, ...rest } = raw;
+  if (Object.keys(rest).length > 0) return null;
+  if (drawn === undefined) return {};
+  return typeof drawn === "number" && Number.isSafeInteger(drawn) && drawn >= 0 ? { drawn } : null;
+}
+
 function validateStoodArgs(raw: unknown): { readonly nonce: number } | null {
   if (!isPlainRecord(raw)) return null;
   const { nonce } = raw;
@@ -924,13 +940,13 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
-  /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
-  chatReady: defineCompanionAction<"companion.chatReady", Record<string, never>, { readonly ok: true }>({
+  /** 글을 받을 준비가 됐거나 이번에 연 그림이 화면에 올랐다. 메인 프로세스는 둘 다 올 때까지 창을 투명하게 둔다. */
+  chatReady: defineCompanionAction<"companion.chatReady", CompanionChatReadyInput, { readonly ok: true }>({
     name: "companion.chatReady",
-    budget: { capacity: 5, refillPerSecond: 1 },
+    budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
     allowedRoles: ["main"],
-    validate: validateEmptyObject,
+    validate: validateChatReadyArgs,
   }),
   openMainWindow: defineCompanionAction<
     "companion.openMainWindow",

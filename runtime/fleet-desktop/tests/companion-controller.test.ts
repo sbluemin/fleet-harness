@@ -195,6 +195,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
   let destroyed = false;
   let visible = false;
   let bounds: CompanionBounds = { ...initialBounds };
+  let viewport: CompanionBounds | null = null;
   const loadedUrls: string[] = [];
   const showCalls = vi.fn(() => { visible = true; });
   const focusCalls = vi.fn();
@@ -218,6 +219,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
     setIgnoreMouseEvents: (ignore) => { ignoreCalls.push(ignore); },
     setShape: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
+    setViewport: (next) => { viewport = next; },
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     show: showCalls,
@@ -251,15 +253,17 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
     hideCalls,
     ignoreCalls,
     getBounds: () => bounds,
+    getViewport: () => viewport,
     emit,
   };
 }
 
 /** The chat window is a transparent room. What a person sees is the card, so placement is about the card on the screen. */
-function cardOnScreen(chat: { getBounds(): CompanionBounds }, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
+function cardOnScreen(chat: ReturnType<typeof createFakeChatWindow>, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
   const { x, y } = chat.getBounds();
   const { card } = controller.getChatTarget();
-  return { ...card, x: x + card.x, y: y + card.y };
+  const viewport = chat.getViewport();
+  return { ...card, x: x + (viewport?.x ?? 0) + card.x, y: y + (viewport?.y ?? 0) + card.y };
 }
 
 function dragChatEdge(controller: Pick<CompanionController, "resizeChat">, edge: CompanionResizeChatInput["edge"], dx: number, dy: number): void {
@@ -1350,8 +1354,16 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
       controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
       const lateDrawnSeq = targets.at(-1)!.hop!.seq;
-      vi.advanceTimersByTime(1_800);
+      // The last close hid a fully drawn chat. Neither the composer, the time limit, nor an earlier opening may reveal it.
+      const veil = controller.getChatTarget().veil!;
+      controller.chatReady();
+      controller.chatReady({ drawn: veil - 1 });
       controller.chatHop({ phase: "drawn", seq: lateDrawnSeq });
+      vi.advanceTimersByTime(1_800);
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.chatReady({ drawn: veil });
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
       expect(controller.getState().chatAvatarHeld).toBe(true);
       vi.advanceTimersByTime(500);
       expect(targets.at(-1)!.hop?.phase).toBe("open");
@@ -1360,6 +1372,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!.hop?.phase).toBe("idle");
       expect(lastShape()?.[0]?.width).toBeLessThan(1920);
       controller.talk({ event: { type: "close" } });
+      vi.advanceTimersByTime(300);
       controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
       vi.advanceTimersByTime(100);
 

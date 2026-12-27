@@ -68,6 +68,8 @@ export interface CompanionChatTarget {
   readonly enlarge?: "can" | "on" | null;
   /** 콘솔에서 보낸 플로우 요청. */
   readonly flowRequest?: CompanionFlowRequestTarget | null;
+  /** 창을 가린 쪽이 붙인 번호. 이 상태의 그림이 화면에 오르면 `onDrawn`으로 돌려준다. */
+  readonly veil?: number | null;
 }
 
 export interface CompanionChatHopPlace {
@@ -129,6 +131,8 @@ export interface ScreenWindowHost {
   readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
+  /** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */
+  readonly onDrawn?: (veil: number) => void;
   /** 플로우 화면이 열리거나 닫힐 때 호스트에 알린다. */
   readonly onFlowOpenChange?: (open: boolean) => void;
   /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 바꿀 길이 없으므로 서버 줄을 세우지 않는다. */

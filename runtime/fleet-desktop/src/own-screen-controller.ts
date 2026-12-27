@@ -833,8 +833,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     "companion.enlargeChat": (input) => deps.companion?.enlargeChat(input) ?? { ok: true as const },
     "companion.chatHop": (input) => deps.companion?.chatHop(input) ?? { ok: true as const },
 
-    "companion.chatReady": () => {
-      if (deps.companion) return deps.companion.chatReady();
+    "companion.chatReady": (input) => {
+      if (deps.companion) return deps.companion.chatReady(input);
       return { ok: true as const };
     },
 

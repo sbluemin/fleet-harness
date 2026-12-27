@@ -17,6 +17,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import { useConsoleLocale } from "../i18n/index.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
+import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { ConversationPresenceSurface, useActiveServerStore, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
@@ -340,6 +341,9 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
   );
 }
 
+/** 그림이 올랐다는 소식이 끝내 없을 때 창이 투명하게 남지 않게 하는 한도. */
+const VEIL_PRESENTED_LIMIT_MS = 5_000;
+
 const CHAT_CROSS_PX = 8;
 const CHAT_CROSS_AGAIN_MS = 250;
 
@@ -347,7 +351,7 @@ const CHAT_CROSS_AGAIN_MS = 250;
 /** 창 모양과 입력만 맡는다. 내부에는 페이지와 같은 서버·기능·라우터가 선다. */
 export default function ScreenWindowFrame({ state, children }: { readonly state: WindowState; readonly children: ReactNode }) {
   const { host, store: uiStore } = state;
-  const { getZoomFactor = actualSize, onQuickSize, onDeck, onResize, onMove, onEnlarge, onChatHop, onReady, onFlowOpenChange } = host;
+  const { getZoomFactor = actualSize, onQuickSize, onDeck, onResize, onMove, onEnlarge, onChatHop, onReady, onDrawn, onFlowOpenChange } = host;
   const { shell } = useScreenSlots();
   const theme = useConsoleState().activeTheme;
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -642,6 +646,23 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (open && unavailable) onReady?.();
   }, [onReady, open, unavailable]);
+
+  // 창에 닫기 전의 그림이 남아 있다. 프레임 수만 세면 화면이 밀릴 때 그 그림이 먼저 드러난다.
+  const { veil } = ui;
+  useEffect(() => {
+    if (veil === null || !open || !onDrawn) return undefined;
+    let stop: (() => void) | null = null;
+    // 숨은 문서의 그림은 화면에 오르지 않는다. 보이게 된 뒤에 확인한다.
+    const watch = (): void => {
+      if (!document.hidden) stop ??= waitPresentedThen(document.body, () => onDrawn(veil), VEIL_PRESENTED_LIMIT_MS);
+    };
+    document.addEventListener("visibilitychange", watch);
+    watch();
+    return () => {
+      document.removeEventListener("visibilitychange", watch);
+      stop?.();
+    };
+  }, [onDrawn, open, veil]);
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;

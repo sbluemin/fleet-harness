@@ -70,7 +70,7 @@ const PRESENTED_LIMIT_MS = 150;
  * 같은 장에 보이지 않는 글자 하나를 함께 그리고, 그 장이 나갔다는 Element Timing 알림을 기다린다.
  * 알림이 없거나 늦어도 `DRAWN_DELAY_FRAMES`와 한도가 지나면 잇는다.
  */
-export function waitPresentedThen(host: Element, onDone: () => void): () => void {
+export function waitPresentedThen(host: Element, onDone: () => void, limitMs = PRESENTED_LIMIT_MS): () => void {
   const Observer = typeof PerformanceObserver === "undefined" ? null : PerformanceObserver;
   if (document.hidden || !Observer?.supportedEntryTypes?.includes("element")) return waitAnimationFrames(DRAWN_DELAY_FRAMES, onDone);
   const mark = document.createElement("span");
@@ -96,7 +96,7 @@ export function waitPresentedThen(host: Element, onDone: () => void): () => void
   });
   observer.observe({ type: "element" });
   host.append(mark);
-  const timer = window.setTimeout(present, PRESENTED_LIMIT_MS);
+  const timer = window.setTimeout(present, limitMs);
   const cancelFrames = waitAnimationFrames(DRAWN_DELAY_FRAMES, step);
   function stop(): void {
     observer.disconnect();

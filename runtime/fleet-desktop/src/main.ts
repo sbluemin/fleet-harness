@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session, type WebContents } from "electron";
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, View, WebContentsView, type Session, type WebContents } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -2481,7 +2481,7 @@ async function boot(): Promise<void> {
     const launch = createLaunchController({
       startInactive,
       createWindow: async () => {
-        const createdWindow = createCompanionScreen(BaseWindow, WebContentsView, {
+        const createdWindow = createCompanionScreen(BaseWindow, WebContentsView, new View(), {
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           bounds: companionController.getInitialBounds(),
@@ -2559,7 +2559,7 @@ async function boot(): Promise<void> {
           windowId: ownScreenMainWindowId,
           openerContents: createdWindow.consoleContents,
           hostWindow: createdWindow.base,
-          getContentBounds: () => createdWindow.getContentBounds(),
+          getContentBounds: () => createdWindow.consoleView.getBounds(),
           getZoomFactor: () =>
             (createdWindow.consoleContents.isDestroyed() ? 1 : createdWindow.consoleContents.getZoomFactor()),
           createSlotView: (_slot, opts, sanitized) =>
