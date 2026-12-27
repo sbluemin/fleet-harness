@@ -1036,18 +1036,31 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         addCameraOccluder(ctx, lmx, lmz, 1.1, 3.1, 0, "prop");
       } else if (chosenLandmark === "clocktower") {
         b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
-          b.addBox(matStoneDark, [0, 0.18, 0], [1.26, 0.36, 1.26], undefined, { receiveShadow: true, castShadow: true, color: houseTint.tower });
-          b.addBox(matMarble, [0, 1.26, 0], [0.88, 1.88, 0.88], undefined, { castShadow: true, receiveShadow: true });
-          b.addBox(matStone, [0, 2.24, 0], [1.02, 0.16, 1.02], undefined, { color: houseTint.tower });
-          // 사면 발광 시계판 + 황동 테두리: 원판을 세운 뒤 벽마다 바깥쪽으로 향하게 한다.
+          b.addBox(matStoneDark, [0, 0.14, 0], [1.26, 0.28, 1.26], undefined, { receiveShadow: true, castShadow: true, color: houseTint.tower });
+          b.addBox(matMarble, [0, 0.35, 0], [1.11, 0.16, 1.11], undefined, { color: 0xffdfad });
+          b.addBox(matCanvas, [0, 1.27, 0], [0.91, 1.74, 0.91], undefined, { castShadow: true, receiveShadow: true, color: 0xffeac0 });
+          for (const h of [0.48, 1.32, 2.16]) {
+            b.addBox(matWood, [0, h, 0], [1.06, 0.10, 1.06]);
+          }
+          // 네 면의 시침·분침과 황동 테두리. 창과 시계판은 같은 야간 조명을 쓴다.
           for (let fi = 0; fi < 4; fi += 1) {
-            b.withFrame(0, 1.79, 0, fi * Math.PI / 2, 1, () => {
-              b.addCylinder(matBrass, [0, 0, 0.46], [0.62, 0.09, 0.62], [Math.PI / 2, 0, 0]);
-              b.addCylinder(matLanternGlass, [0, 0, 0.50], [0.50, 0.06, 0.50], [Math.PI / 2, 0, 0]);
+            b.withFrame(0, 0, 0, fi * Math.PI / 2, 1, () => {
+              b.addBox(matWood, [0.44, 1.31, 0.44], [0.11, 1.72, 0.11]);
+              b.addBox(matWood, [0, 0.89, 0.46], [0.33, 0.54, 0.07]);
+              b.addBox(matLanternGlass, [0, 0.89, 0.49], [0.21, 0.43, 0.04]);
+              b.addBox(matWood, [0, 0.94, 0.51], [0.24, 0.04, 0.03]);
+              b.addCylinder(matBrass, [0, 1.75, 0.47], [0.73, 0.12, 0.73], [Math.PI / 2, 0, 0]);
+              b.addCylinder(matLanternGlass, [0, 1.75, 0.52], [0.61, 0.06, 0.61], [Math.PI / 2, 0, 0]);
+              b.addBox(matTimber, [-0.07, 1.79, 0.56], [0.048, 0.18, 0.035], [0, 0, Math.PI / 3]);
+              b.addBox(matTimber, [0.10, 1.81, 0.56], [0.038, 0.24, 0.035], [0, 0, -Math.PI / 3]);
+              b.addSphere(matBrass, [0, 1.75, 0.58], [0.09, 0.09, 0.07], undefined, { low: true });
             });
           }
-          b.addCone(matRoofBase, [0, 2.90, 0], [1.42, 1.24, 1.42], undefined, { color: toneHex, castShadow: true });
-          b.addSphere(matBrass, [0, 3.54, 0], [0.17, 0.23, 0.17]);
+          b.addCylinder(matWood, [0, 2.24, 0], [1.49, 0.11, 1.49]);
+          b.addCylinder(matRoofBase, [0, 2.42, 0], [1.63, 0.31, 1.63], undefined, { color: toneHex, tapered: true, castShadow: true });
+          b.addCylinder(matBrass, [0, 2.57, 0], [1.21, 0.06, 1.21]);
+          b.addCone(matRoofBase, [0, 3.02, 0], [1.27, 0.91, 1.27], undefined, { color: toneHex, castShadow: true });
+          b.addSphere(matBrass, [0, 3.51, 0], [0.23, 0.29, 0.23]);
         });
         streetlampAnchors.push(new Vector3(lmx, lmy + 2.2, lmz));
         ctx.spatial.colliders.push({ x: lmx, z: lmz, r: 0.85 });
@@ -1106,12 +1119,13 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         b.withFrame(px, py, pz, tangYaw, 1, () => {
           b.addBox(isGrandWall ? matMarble : matStone, [0, postH / 2, 0], [0.42, postH, 0.42], undefined, { color: masonry.post });
           b.addBox(isGrandWall ? matMarble : matStone, [0, 0.07, 0], [0.54, 0.22, 0.54], undefined, { color: masonry.wall });
-          b.addBox(isGrandWall ? matMarble : matStone, [0, postH, 0], [0.54, 0.10, 0.54], undefined, { color: masonry.coping });
+          b.addBox(matStone, [0, postH - 0.11, 0], [0.47, 0.11, 0.47], undefined, { color: masonry.wall });
+          b.addCylinder(matMarble, [0, postH, 0], [0.71, 0.17, 0.71], undefined, { tapered: true, color: masonry.coping });
           if (crown) {
-            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.74, 0.46, 0.74], undefined, { color: toneHex, castShadow: true, receiveShadow: true });
+            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.77, 0.46, 0.77], undefined, { color: toneHex, castShadow: true, receiveShadow: true });
             b.addSphere(matBrass, [0, postH + 0.53, 0], [0.13, 0.17, 0.13]);
           } else if (wallTier >= 4) {
-            b.addSphere(matBrass, [0, postH + 0.13, 0], [0.21, 0.24, 0.21]);
+            b.addSphere(matBrass, [0, postH + 0.17, 0], [0.23, 0.26, 0.23]);
           }
         });
         addCameraOccluder(ctx, px, pz, 0.46, postH + (crown ? 0.75 : 0.45), 0, "wall");
@@ -1135,8 +1149,23 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       if (isStoneWall) {
         const span = segLen + 0.08;
         b.withFrame(mx, my, mz, segYaw, 1, () => {
-          // 벚꽃 담만 흰 회벽이고 나머지는 돌담이다. 회벽 결을 가진 천막 천 재질의 묶음을 함께 써서 드로우를 늘리지 않는다.
-          b.addBox(isSakuraBiome ? matCanvas : matStone, [0, wallH / 2, 0], [wallW, wallH, span], undefined, { color: wallShade, castShadow: isSakuraBiome, receiveShadow: true });
+          // 회벽은 넓게 남기고, 돌담에는 바깥과 안쪽 모두에서 보이는 엇갈린 돌켜를 쌓는다.
+          b.addBox(isSakuraBiome ? matCanvas : matStone, [0, wallH / 2, 0], [wallW - 0.03, wallH, span], undefined, { color: wallShade, castShadow: isSakuraBiome, receiveShadow: true });
+          if (!isSakuraBiome) {
+            const rows = isCitadelBiome ? 3 : 2;
+            const rise = (wallH - 0.14) / rows;
+            for (let row = 0; row < rows; row += 1) {
+              const count = 3 + ((i + row) % 2);
+              const width = segLen / count;
+              for (let col = 0; col < count; col += 1) {
+                const offset = (col + 0.5) * width - segLen / 2;
+                const variation = hash2(mx + col, mz + row);
+                const color = variation < 0.42 ? wallShade : variation < 0.87 ? masonry.post : masonry.coping;
+                b.addBox(matCanvas, [0, 0.14 + rise * (row + 0.5), offset],
+                  [wallW + variation * 0.026, rise - 0.016, width - 0.018], undefined, { color, receiveShadow: true });
+              }
+            }
+          }
           b.addBox(matStone, [0, 0.06, 0], [wallW + 0.10, 0.20, span], undefined, { color: isSakuraBiome ? 0xd9c3bd : masonry.post, receiveShadow: true });
           if (isSakuraBiome) {
             // 기와 맞배 갓: 두 면이 가운데서 만나고 용마루가 이음새를 덮는다.
@@ -1147,7 +1176,9 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
           } else if (isCitadelBiome) {
             b.addBox(matMarble, [0, wallH, 0], [wallW + 0.10, 0.10, span], undefined, { color: masonry.coping });
             for (const side of [-1, 1]) {
-              b.addBox(matMarble, [0, wallH + 0.19, side * segLen * 0.25], [wallW, 0.30, segLen * 0.27], undefined, { color: masonry.post });
+              const offset = side * segLen * 0.25;
+              b.addBox(matCanvas, [0, wallH + 0.18, offset], [wallW, 0.28, segLen * 0.25], undefined, { color: masonry.post, receiveShadow: true });
+              b.addBox(matMarble, [0, wallH + 0.32, offset], [wallW + 0.075, 0.08, segLen * 0.28], undefined, { color: masonry.coping });
             }
           } else if (isAutumnBiome) {
             // 낮은 적갈색 돌담 위에 통나무 가로대를 얹는다.
