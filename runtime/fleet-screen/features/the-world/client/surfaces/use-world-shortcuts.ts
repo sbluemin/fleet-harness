@@ -265,11 +265,72 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
   return false;
 }
 
+/** 월드 위에 뜨는 콘솔 대화창. 바깥 요소에 `data-world-overlay`를 붙인다. */
+const WORLD_OVERLAY_SELECTOR = "[data-world-overlay], .console-admiral-layer";
+
+/**
+ * 월드 뒤에서 막을 요소를 고른다. 안에 월드 위 대화창이 있으면 통째로 막지 않고 대화창이 없는 가지만 고른다.
+ * `inert`는 자손에서 풀 수 없기 때문이다.
+ */
+function collectBackgroundBranches(el: HTMLElement): HTMLElement[] {
+  if (el.matches(WORLD_OVERLAY_SELECTOR)) return [];
+  if (el.querySelector(WORLD_OVERLAY_SELECTOR) === null) return [el];
+  return Array.from(el.children).flatMap((child) => (child instanceof HTMLElement ? collectBackgroundBranches(child) : []));
+}
+
+interface IsolatedElementState {
+  readonly inert: boolean;
+  readonly ariaHidden: string | null;
+  readonly avatarOccluded: string | null;
+}
+
+function restoreAttribute(el: HTMLElement, name: string, value: string | null): void {
+  if (value === null) el.removeAttribute(name);
+  else el.setAttribute(name, value);
+}
+
+/** 월드가 앞에 있는 동안 배경을 inert·aria-hidden·data-avatar-occluded로 막는다. 대화창이 나중에 뜨거나 사라져도 다시 맞춘다. */
+export function isolateWorldBackground(roots: readonly HTMLElement[]): () => void {
+  const isolated = new Map<HTMLElement, IsolatedElementState>();
+  const release = (el: HTMLElement, state: IsolatedElementState): void => {
+    isolated.delete(el);
+    el.inert = state.inert;
+    restoreAttribute(el, "aria-hidden", state.ariaHidden);
+    restoreAttribute(el, "data-avatar-occluded", state.avatarOccluded);
+  };
+  const sync = (): void => {
+    const next = new Set(roots.flatMap(collectBackgroundBranches));
+    for (const [el, state] of [...isolated]) {
+      if (!next.has(el)) release(el, state);
+    }
+    for (const el of next) {
+      if (isolated.has(el)) continue;
+      isolated.set(el, {
+        inert: el.inert,
+        ariaHidden: el.getAttribute("aria-hidden"),
+        avatarOccluded: el.getAttribute("data-avatar-occluded"),
+      });
+      el.inert = true;
+      el.setAttribute("aria-hidden", "true");
+      el.setAttribute("data-avatar-occluded", "true");
+    }
+  };
+  sync();
+  const observer = new MutationObserver(sync);
+  for (const root of roots) {
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-world-overlay"] });
+  }
+  return () => {
+    observer.disconnect();
+    for (const [el, state] of [...isolated]) release(el, state);
+  };
+}
+
 export function isHiddenBehindTheWorld(el: HTMLElement, rootEl: HTMLElement | null): boolean {
   if (!rootEl || rootEl.contains(el)) return false;
   if (el.closest(EXTERNAL_CONSOLE_SURFACE_SELECTOR)) return false;
   // 월드 위에 뜬 제독 대화창은 월드를 막지 않지만, 거기서 쓰는 글의 초점은 거두지 않는다.
-  if (el.closest(".console-admiral-layer")) return false;
+  if (el.closest(WORLD_OVERLAY_SELECTOR)) return false;
   const stage = rootEl.closest(".conversation-stage")
     ?? rootEl.closest(".console-body")?.querySelector<HTMLElement>(":scope > .conversation-stage")
     ?? null;
