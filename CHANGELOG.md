@@ -5,6 +5,49 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.379.0] - 2026-12-27
+
+### fleet-console
+
+#### Added
+- Talk to a goal's Commander inside the Admiral chat or Flow, then step back to where you were with your place and unsent text intact.
+- Earn 14 Fleet Uniforms and Honors in The World through completed objectives, trophies, village growth, focus sessions and voyage stamps. Collect them all to unlock the Halo of Stars.
+- Collect 14 Forest & Snow accessories in The World to leave a trail of maple leaves and snowflakes.
+- Collect 16 Sea & Harbor accessories in The World through fishing, exploring and crafting, then complete the set for a foamy wake trail.
+- The Admiral wears the props you picked in The World in chat, Flow and the planning deck.
+- Collect 14 Hot Springs & Farm accessories in The World to unlock a bubble trail.
+- Find an ember lantern at the plaza campfire in The World and unlock a halo for completing the set.
+- Collect 12 Night Sky and Weather accessories in The World by charting constellations, finding rainbows and crafting gear. Complete the set to unlock the Milky Way Halo.
+- Browse accessory sets in The World's Voyage Book, craft pieces with gathered materials and dress up your Admiral, Commodores and Commanders.
+
+#### Changed
+- Admiral chat now shows operations and objectives as live lines that open with a click, and each line updates in place when its state changes. Stopping an objective no longer marks the whole delegation as failed while others continue.
+- The World's forest ruins, observatory, mountain lodge, lookouts and waterside pavilions now have rounded stonework, layered roofs and richer colors.
+- Give meadow and harbor trees in The World distinct crowns, branching trunks and softer shade, with layered evergreens on the horizon and snow-laden Christmas trees.
+- Trees across The World's forests, wetlands, mountains and canyon now have more distinct silhouettes, branching roots and layered foliage.
+- Console opens in Admiral chat. Use the top picker to switch between the Admiral, Commodores and Commanders, and open Flow, tools and settings in the same window.
+- Villages in The World now have curved tiled roofs, warm arched windows, and distinct gates, stone walls and clock towers.
+- Grass in The World now grows in varied tufts with sunlit tips, and meadow textures stay visible in flight.
+- Buildings in The World's plaza, hills, harbor, and sunflower farm now stand out with curved roofs, warm stonework, and distinct windows.
+
+#### Fixed
+- Dialogs opened from Flow inside the Admiral chat window respond to clicks again.
+- Keep server names readable at the top of the Admiral chat when messages scroll behind them.
+
+### fleet-desktop
+
+#### Added
+- Goal links in the companion's chat and Flow open the Commander in the same window instead of bringing up the Console.
+- Your desktop Admiral wears the same props as in chat and leaves footprints while walking.
+
+#### Changed
+- Fleet Browser now always opens in a separate window. Closing it keeps agent tabs running in the background.
+- Desktop opens the sidebar, chat and The World in the Companion window. Close it to return to the floating Admiral, then reopen it at the size you chose.
+- Double-click the top of chat to fill the work area or restore the window. The Companion window does not support native macOS full screen or Windows snapping with Win+Arrow.
+
+#### Fixed
+- Restore the Admiral's open and close hop when opening chat or Flow from the Console, and apply Light Motion setting changes immediately to already-open companion windows without restarting the app.
+
 ## [1.378.0] - 2026-12-27
 
 ### fleet-console
