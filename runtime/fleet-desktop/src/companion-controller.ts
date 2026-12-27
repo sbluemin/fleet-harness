@@ -602,6 +602,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let moveOffset = { x: 0, y: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
+  /** Windows에서 크기를 바꾼 뒤 카드보다 넓은 창을 그대로 두고 있다. */
+  let roomHeld = false;
   let moveStart: CompanionBounds | null = null;
   /** 옮기기 시작할 때의 `chatHome`. */
   let moveHome: CompanionBounds | null = null;
@@ -917,10 +919,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (compact) {
       room = clipBounds(roomAround(card), area);
       if (placedRoom && chatShrinkTimer !== null && containsBounds(placedRoom, card)) room = placedRoom;
-      // Windows가 지난 그림을 새 창 원점에 한 장 더 표시할 수 있다. 끄는 동안은
-      // 모자라는 쪽만 넓히고 놓을 때 카드에 맞춘다. 입력 영역은 매번 갱신한다.
-      if (platform === "win32" && resizeStart && placedRoom) room = clipBounds(unionBounds(placedRoom, room), area);
-    }
+      // Windows는 창 원점을 옮길 때 지난 그림을 한 장 더 보일 수 있다. 끄는 동안은 모자라는 쪽만 넓히고,
+      // 놓은 뒤에도 초점을 잃을 때까지 그대로 둔다. 창 모양은 카드와 그림자만 남긴다.
+      if (roomHeld && placedRoom) {
+        if (resizeStart) room = clipBounds(unionBounds(placedRoom, room), area);
+        else if (card.width === cardInRoom.width && card.height === cardInRoom.height) {
+          room = clipBounds(unionBounds({ ...placedRoom, x: card.x - cardInRoom.x, y: card.y - cardInRoom.y }, room), area);
+        } else roomHeld = false;
+      }
+    } else roomHeld = false;
     const current = chatWindow.getBounds();
     if (fresh || current.x !== room.x || current.y !== room.y || current.width !== room.width || current.height !== room.height) {
       applyWindowBounds(chatWindow, room);
@@ -941,6 +948,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 갑판에서 돌아온 창은 보통 크기로 선다.
     chatHome = null;
     viewport = null;
+    roomHeld = false;
     chatWindow.setViewport(null);
     fillWorkArea(chatWindow);
     placedRoom = { x: workArea.x, y: workArea.y, width, height };
@@ -1045,7 +1053,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       saveScreen(card);
     }
     placeCard(card);
+    if (roomHeld && !chatWindow?.isFocused()) settleChatRoom();
     emitChatTargetChanged();
+  };
+
+  /** 넓혀 둔 창을 카드와 그림자에 맞춘다. 작업 전환기에 빈 자리가 보이지 않는다. */
+  const settleChatRoom = (): void => {
+    if (resizeStart !== null) finishChatResize(cardBounds());
+    if (!roomHeld) return;
+    roomHeld = false;
+    placeCard(cardBounds());
   };
 
   const endChatShrink = (): void => {
@@ -1726,6 +1743,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatConnectionId = null;
     chatAnchor = null;
     resizeStart = null;
+    roomHeld = false;
     moveStart = null;
     moveHome = null;
     chatHome = null;
@@ -2272,8 +2290,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     });
     created.on("blur", () => {
       if (created !== chatWindow || !chatOpen || quitting || disposed || created.isDestroyed()) return;
-      // Windows에서 끌다가 다른 앱으로 넘어가면 놓은 것을 화면이 모른다. 넓혀 둔 창을 카드에 맞추고 끝낸다.
-      if (platform === "win32") finishChatResize(cardBounds());
+      // Windows에서 끌다가 다른 앱으로 넘어가면 놓은 것을 화면이 모른다. 여기서 끝낸다.
+      if (platform === "win32") settleChatRoom();
       if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
       // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
       runTalk({ type: "outside" });
@@ -3024,6 +3042,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatHome = null;
         workAreaHome = null;
         resizeStart = cardBounds();
+        roomHeld = platform === "win32";
         applyChatHits();
         return { ok: true };
       }
