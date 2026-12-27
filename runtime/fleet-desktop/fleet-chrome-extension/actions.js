@@ -494,27 +494,53 @@ function domBuildSnapshot(opts) {
   // Virtual lists recycle connected nodes. Keep identity in the isolated world,
   // never in page attributes. Report control names without copying whole rows.
   const identities = window.__fleetChromeIdentities ??= new WeakMap();
+  const rowSelector = "tr, [role=row], li, [role=listitem], article";
   function rowContext(row) {
-    if (!row) return null;
-    // Compare item text, never a draft or a ticking clock. Keep bare numbers:
+    // Compare item text, never a draft. Keep bare numbers:
     // the only difference between two orders can be a single numeric cell.
     const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     const parts = [];
+    const times = [];
     while (nodes.nextNode()) {
       const parent = nodes.currentNode.parentElement;
       const text = nodes.currentNode.data.trim().replace(/\s+/g, " ");
       if (!text || parent.isContentEditable || parent.closest("textarea,script,style,[hidden],[role=timer],[role=progressbar]")) continue;
-      if (/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(text)) continue;
+      if (/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(text)) {
+        times.push([parts.length, text]);
+        continue;
+      }
       if (/^\d+\s*(?:자|characters?|\/\s*\d+)$/i.test(text) && row.querySelector("textarea,[contenteditable],[role=textbox]")) continue;
       parts.push(text);
     }
-    return parts;
+    return { key: JSON.stringify(parts), times: times.length ? JSON.stringify(times) : null };
+  }
+  function duplicateRows() {
+    const seen = new Map();
+    const duplicates = new Set();
+    for (const row of document.querySelectorAll(rowSelector)) {
+      if (!isVisible(row)) continue;
+      const { key } = rowContext(row);
+      // A list item wrapping an article is still one item.
+      const previous = seen.get(key);
+      if (previous && !previous.contains(row)) duplicates.add(key);
+      seen.set(key, row);
+    }
+    return duplicates;
   }
   function identity(el, role, name) {
-    const row = el.closest("tr, [role=row], li, [role=listitem], article");
+    const row = el.closest(rowSelector);
+    const context = row && rowContext(row);
     // An unlabelled contenteditable's accessible name falls back to its current draft.
     const label = el.isContentEditable ? el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby") : name;
-    return JSON.stringify([role, label, row?.getAttribute("aria-rowindex"), rowContext(row)]);
+    return { role, label, index: row?.getAttribute("aria-rowindex"), key: context?.key, times: context?.times };
+  }
+  function sameIdentity(previous, current) {
+    if (!previous || previous.role !== current.role || previous.label !== current.label ||
+        previous.index !== current.index || previous.key !== current.key) return false;
+    // A ticking clock is harmless only if the item is unique both when
+    // observed and now. Check live peers only when the time actually changed.
+    return previous.times === current.times ||
+      (!previous.ambiguous && !(current.ambiguous ?? duplicateRows().has(current.key)));
   }
   window.__fleetCheckRef = (target) => {
     for (let t = target; t; t = t.within) {
@@ -524,8 +550,8 @@ function domBuildSnapshot(opts) {
       const expected = identities.get(el);
       const name = accessibleName(el);
       if (!expected) return "chrome_target_not_found";
-      if (expected !== identity(el, inferRole(el), name)) {
-        const [role, previous] = JSON.parse(expected);
+      if (!sameIdentity(expected, identity(el, inferRole(el), name))) {
+        const { role, label: previous } = expected;
         const context = role === "button" && inferRole(el) === "button" && previous !== name
           ? " Expected " + JSON.stringify(previous) + ", found " + JSON.stringify(name) + "." : "";
         return "chrome_ref_row_changed: Target or row changed. No input sent." + context +
@@ -539,6 +565,7 @@ function domBuildSnapshot(opts) {
   }
   let totalChars = 0;
   let truncated = false;
+  let duplicates;
 
   function walk(el, depth) {
     if (truncated || depth > maxDepth || !el || el.nodeType !== 1) return;
@@ -558,11 +585,13 @@ function domBuildSnapshot(opts) {
       let refStr = "";
       if (interactive) {
         const current = identity(el, role, name);
-        if (identities.get(el) !== current) {
+        const previous = identities.get(el);
+        if (current.times || previous?.times) current.ambiguous = (duplicates ??= duplicateRows()).has(current.key);
+        if (!sameIdentity(previous, current)) {
           window.__fleetChromeRefs.delete(byElement.get(el));
           byElement.delete(el);
-          identities.set(el, current);
         }
+        identities.set(el, current);
         const refId = byElement.get(el) ?? `ref_${prefix}_${++nextRefNum}`;
         byElement.set(el, refId);
         window.__fleetChromeRefs.set(refId, el);
