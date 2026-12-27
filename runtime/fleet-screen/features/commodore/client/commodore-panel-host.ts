@@ -1,7 +1,7 @@
 import { createContext } from "react";
 
 /**
- * 사령관이나 태스크포스의 대화가 가운데 화면이 아닌 창에 설 때 그 창이 정하는 옆 패널의 자리.
+ * 사령관이나 태스크포스, 지휘관의 대화가 가운데 화면이 아닌 창에 설 때 그 창이 정하는 옆 패널의 자리.
  * 가운데 화면의 패널과 열림 여부, 폭, 서랍 전환이 섞이지 않게 한다. 없으면 가운데 화면의 것을 쓴다.
  */
 export interface CommodorePanelHost {
@@ -15,6 +15,8 @@ export interface CommodorePanelHost {
   /** `commodoreId`가 없으면 지금 대화하는 사령관의 목표다. */
   readonly openObjective: (objectiveId: string, commodoreId?: string) => void;
   readonly openCommodore: (commodoreId: string) => void;
+  /** 같은 지휘관 대화를 콘솔 가운데 화면에서 크게 연다. */
+  readonly openInConsole?: ((objectiveId: string, commodoreId: string | null) => void) | undefined;
   /** 플로우를 여는 길. 없으면 이 화면에서 연다. */
   readonly openFlow?: ((searchQuery: string) => void) | undefined;
 }

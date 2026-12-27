@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { takeAdmiralWelcomeAvatarRect } from "../../../../features/admiral/client/admiral-welcome.js";
@@ -8,8 +8,10 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { useCommodoreMongleState } from "../../../../features/commodore/client/commodore-header.js";
 import { taskforceAccent } from "../../../../features/commodore/client/taskforce/taskforce-accent.js";
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
+import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
 import { claimChatOpenHopForWelcome } from "./companion-chat-hop.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
@@ -19,6 +21,8 @@ const TEXT = {
   ko: {
     change: (name: string) => `지금 상대 ${name}. 눌러서 바꾸기`,
     back: "제독에게 돌아가기", backWaiting: "제독에게 돌아가기. 확인할 일이 있어요",
+    backTo: (name: string) => `${name}에게 돌아가기`, backToRoom: (name: string) => `${name} 대화로 돌아가기`, backToGoal: (title: string) => `${title} 지휘관에게 돌아가기`, backToFlow: "플로우로 돌아가기",
+    changeCommander: (title: string) => `지금 상대 ${title} 지휘관. 눌러서 바꾸기`, nowCommander: (title: string) => `이제 ${title} 지휘관에게 말해요`,
     list: "말할 상대", find: "이름이나 마지막 말로 찾기", none: "검색 결과가 없어요.",
     asks: (name: string) => `${name}, 답을 기다려요`, replied: (name: string) => `${name}, 새 답을 남겼어요`,
     more: (n: number) => `${n}명 더 보기`,
@@ -29,6 +33,8 @@ const TEXT = {
   en: {
     change: (name: string) => `Talking to ${name}. Press to change`,
     back: "Back to Admiral", backWaiting: "Back to Admiral. Something is waiting for you",
+    backTo: (name: string) => `Back to ${name}`, backToRoom: (name: string) => `Back to ${name}`, backToGoal: (title: string) => `Back to the Commander of ${title}`, backToFlow: "Back to Flow",
+    changeCommander: (title: string) => `Talking to the Commander of ${title}. Press to change`, nowCommander: (title: string) => `Now talking to the Commander of ${title}`,
     list: "Who to talk to", find: "Find by name or last message", none: "No matches.",
     asks: (name: string) => `${name} is waiting for your answer`, replied: (name: string) => `${name} left a new reply`,
     more: (n: number) => `Show ${n} more`,
@@ -102,14 +108,14 @@ interface Flight { readonly stop: () => void }
 function usePartnerFlight(rowRef: RefObject<HTMLElement | null>, avatarRef: RefObject<HTMLElement | null>, backRef: RefObject<HTMLElement | null>) {
   const flight = useRef<Flight | null>(null);
   const flying = useRef<HTMLElement | null>(null);
-  const prepared = useRef<((fromAdmiral: boolean) => void) | null>(null);
+  const prepared = useRef<((toBack: boolean) => void) | null>(null);
   useEffect(() => () => flight.current?.stop(), []);
   /** 상대가 바뀌기 전에 불러 지금의 모습과 자리를 붙든다. */
   const prepare = (source: Element | null): void => {
     const row = rowRef.current;
     const avatar = avatarRef.current;
     prepared.current = null;
-    if (!row || !avatar || !source || motionReduced(row.ownerDocument) || typeof row.animate !== "function") {
+    if (!row || !avatar || motionReduced(row.ownerDocument) || typeof row.animate !== "function") {
       flight.current?.stop();
       return;
     }
@@ -121,13 +127,17 @@ function usePartnerFlight(rowRef: RefObject<HTMLElement | null>, avatarRef: RefO
     };
     const rising = pictureOf(source, doc);
     const leaving = pictureOf(avatar, doc);
-    const from = spot(boxOf(source));
-    const old = spot((flying.current ?? avatar).getBoundingClientRect());
+    const seenFrom = source ? spot(boxOf(source)) : null;
+    const seenOld = spot((flying.current ?? avatar).getBoundingClientRect());
     flight.current?.stop();
-    prepared.current = (fromAdmiral) => {
+    prepared.current = (toBack) => {
+      // 이름표 폭이 달라지면 가운데 선 줄도 옮겨 앉는다. 떠나던 자리는 화면에서 그대로여야 한다.
+      const moved = (origin.left - row.getBoundingClientRect().left) / scale;
+      const from = seenFrom && { ...seenFrom, x: seenFrom.x + moved };
+      const old = { ...seenOld, x: seenOld.x + moved };
       const home: Spot = { x: avatar.offsetLeft, y: avatar.offsetTop, size: AVATAR_PX };
       const back = backRef.current;
-      const away: Spot = fromAdmiral && back ? { x: back.offsetLeft, y: back.offsetTop, size: back.offsetWidth } : { x: old.x + 26, y: old.y + 34, size: 24 };
+      const away: Spot = toBack && back ? { x: back.offsetLeft, y: back.offsetTop, size: back.offsetWidth } : { x: old.x + 26, y: old.y + 34, size: 24 };
       const running: Animation[] = [];
       const pieces: HTMLElement[] = [];
       const at = ({ x, y, size }: Spot): string => `translate(${x}px, ${y}px) scale(${size / AVATAR_PX})`;
@@ -143,11 +153,11 @@ function usePartnerFlight(rowRef: RefObject<HTMLElement | null>, avatarRef: RefO
         running.push(piece.animate(frames.map((opacity) => ({ opacity })), { duration: FLY_MS, fill: "forwards" }));
         return piece;
       };
-      flying.current = fly(rising, from, home, [1, 1, 1, 0]);
-      fly(leaving, old, away, fromAdmiral ? [1, 1, 1, 0] : [1, 0, 0]);
+      flying.current = from && fly(rising, from, home, [1, 1, 1, 0]);
+      fly(leaving, old, away, toBack ? [1, 1, 1, 0] : [1, 0, 0]);
       const face = avatar.firstElementChild;
       if (face) running.push(face.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: FLY_MS }));
-      if (fromAdmiral && back) running.push(back.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], { duration: FLY_MS }));
+      if (toBack && back) running.push(back.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], { duration: FLY_MS }));
       const mine: Flight = {
         stop: () => {
           for (const animation of running) animation.cancel();
@@ -163,12 +173,18 @@ function usePartnerFlight(rowRef: RefObject<HTMLElement | null>, avatarRef: RefO
     };
   };
   /** 새 상대가 그려진 직후에 부른다. */
-  const launch = (fromAdmiral: boolean): void => {
-    prepared.current?.(fromAdmiral);
+  const launch = (toBack: boolean): void => {
+    prepared.current?.(toBack);
     prepared.current = null;
   };
   return { prepare, launch };
 }
+
+const FlowGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M2.8 3h2.8v10H2.8zM6.6 3h2.8v6.4H6.6zM10.4 3h2.8v8.4h-2.8z" />
+  </svg>
+);
 
 const RISE_MS = 720;
 const RISE_EASING = "cubic-bezier(0.4, 0.14, 0.2, 1)";
@@ -194,13 +210,28 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
   }, [avatarRef, rowRef]);
 }
 
+/** 목록과 전환이 지휘관을 가리키는 값. 사령관이나 단체방의 id와 겹치지 않는다. */
+const COMMANDER_PREFIX = "objective:";
+export const commanderKey = (objectiveId: string): string => `${COMMANDER_PREFIX}${objectiveId}`;
+export const commanderIdOf = (key: string | null): string | null => key?.startsWith(COMMANDER_PREFIX) ? key.slice(COMMANDER_PREFIX.length) : null;
+
+/** 왼쪽의 작은 아바타를 누르면 돌아갈 곳. */
+export interface CompanionReturn {
+  /** 돌아가면 말할 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
+  readonly partnerId: string | null;
+  readonly commander: CompanionCommander | null;
+  readonly flow: boolean;
+}
+
 const askText = ({ members, name }: CompanionPartner, text: Text): string => members ? text.asksRoom(name) : text.asks(name);
 
 /** 아바타에서 자라나는 목록. 열 때의 순서를 지켜, 고르는 사이 자리가 바뀌어 잘못 누르지 않게 한다. */
-function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFace, text, seedRef, onPick, onClose }: {
+function PartnerList({ open, onGone, partners, commanders, partnerId, admiralName, admiralFace, text, seedRef, onPick, onClose }: {
   readonly open: boolean;
   readonly onGone: () => void;
   readonly partners: readonly CompanionPartner[];
+  readonly commanders: readonly CompanionCommander[];
+  /** 지휘관과 말하는 중이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly admiralName: string;
   readonly admiralFace: AdmiralAvatarProps;
@@ -219,6 +250,7 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
   const [ahead, setAhead] = useState<{ readonly id: string; readonly up: boolean } | null>(null);
 
   const byId = useMemo(() => new Map(partners.map((partner) => [partner.id, partner])), [partners]);
+  const commanderOf = useMemo(() => new Map(commanders.map((commander) => [commanderKey(commander.objectiveId), commander])), [commanders]);
   const ids = useMemo(() => {
     const known = new Set(order);
     const all = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
@@ -230,8 +262,13 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
       if (matchesPartnerText(partner.name, query)) names.push(id);
       else if (matchesPartnerText(partner.last, query)) messages.push(id);
     }
-    return [...names, ...messages];
-  }, [admiralName, byId, order, partners, query]);
+    // 지휘관은 자기 사령관 바로 아래에 선다. 찾는 중에 사령관이 걸러졌으면 이름이 맞은 것끼리 앞에 둔다.
+    const wanted = [...commanderOf].filter(([, { title }]) => matchesPartnerText(title, query));
+    const under = (owner: string | null): string[] => wanted.filter(([, { commodoreId }]) => commodoreId === owner).map(([key]) => key);
+    const shown = [...names, ...messages];
+    const loose = wanted.filter(([, { commodoreId }]) => commodoreId === null || !shown.includes(commodoreId)).map(([key]) => key);
+    return [...names, ...loose, ...messages].flatMap((id) => id === null || commanderOf.has(id) ? [id] : [id, ...under(id)]);
+  }, [admiralName, byId, commanderOf, order, partners, query]);
   // 검색 중에는 지금 상대라도 첫 결과를 고른다. 이름 대신 다른 상대의 마지막 말로 넘어가지 않게 한다.
   const preferred = query.trim() ? ids[0] : ids.find((id) => id !== partnerId) ?? ids[0];
   const chosen = active !== undefined && ids.includes(active) ? active : preferred;
@@ -367,16 +404,17 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
         </label>
         <div ref={listRef} id="companion-partner-options" className="companion-partner-options" role="listbox" aria-label={text.list} onScroll={lookAhead}>
           {ids.map((id, index) => {
-            const partner = id === null ? null : byId.get(id)!;
+            const commander = id === null ? undefined : commanderOf.get(id);
+            const partner = id === null ? null : byId.get(id) ?? null;
             const state = id === partnerId ? null : partner?.state ?? null;
-            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : id !== null && drafts.has(id) ? text.draft : "";
+            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : commander || id !== null && drafts.has(id) ? text.draft : "";
             return (
               <div
                 key={id ?? "admiral"}
                 id={domId(id)}
                 role="option"
                 aria-selected={id === partnerId}
-                className={`companion-partner-row${id === chosen ? " is-active" : ""}${id === null ? " is-admiral" : ""}`}
+                className={`companion-partner-row${id === chosen ? " is-active" : ""}${id === null ? " is-admiral" : ""}${commander ? " is-commander" : ""}`}
                 data-testid="companion-partner-option"
                 data-partner-id={id ?? "admiral"}
                 data-partner-ask={state === "ask" ? id ?? undefined : undefined}
@@ -385,9 +423,9 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
                 onClick={() => pick(id, false)}
               >
                 <span className="companion-partner-row-face">
-                  {partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
+                  {commander ? <CommanderFace commander={commander} size={26} /> : partner ? <PartnerFace partner={partner} size={32} /> : <AdmiralAvatar {...admiralFace} size={32} decorative testId="companion-partner-admiral" />}
                 </span>
-                <b>{partner?.name ?? admiralName}</b>
+                <b>{commander ? <><SwarmGlyph mode={commander.mode} />{commander.title}</> : partner?.name ?? admiralName}</b>
                 {partner?.members ? <span className="companion-partner-row-count">{text.people(partner.members.length)}</span> : null}
                 <span className="companion-partner-row-last">{partner?.last}</span>
                 <span key={note} className={`companion-partner-row-note${state ? ` is-${state}` : ""}`}>{note}</span>
@@ -410,10 +448,17 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
  * 대화 위에 뜬 상대의 아바타와 이름표. 아바타는 상대를 바꾸고, 이름표는 그 상대의 컨텍스트를 연다.
  * 왼쪽에는 제독에게 돌아가는 별이, 오른쪽에는 답을 기다리거나 새 답을 남긴 사령관 한 명이 선다.
  */
-export function CompanionPartnerHeader({ language, partnerId, partners, session, memberSessions, admiralFace, admiralWaiting, ways, onPick }: {
+export function CompanionPartnerHeader({ language, partnerId, partners, commander, commanders, back, flightRef, session, memberSessions, admiralFace, admiralWaiting, ways, onPick, onBack }: {
   readonly language: AdmiralLanguage;
+  /** 지금 상대. 제독이면 `null`이고, 지휘관이면 `commanderKey`다. */
   readonly partnerId: string | null;
   readonly partners: readonly CompanionPartner[];
+  readonly commander: CompanionCommander | null;
+  readonly commanders: readonly CompanionCommander[];
+  /** 지휘관과 말할 때 돌아갈 곳. 사령관이나 단체방은 늘 제독에게 돌아간다. */
+  readonly back: CompanionReturn | null;
+  /** 이 머리 밖에서 상대를 바꾸기 직전에 부른다. 지금의 얼굴이 돌아가는 자리로 물러난다. */
+  readonly flightRef: RefObject<((source: Element | null) => void) | null>;
   readonly session: ContextRailSession;
   /** 태스크포스에 있는 사령관마다의 컨텍스트. 이름표가 한꺼번에 펼친다. */
   readonly memberSessions: readonly ContextRailSession[] | undefined;
@@ -423,6 +468,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   /** 제독에게 커서를 올리면 펴지는 갈래. 제독과 말할 때는 아바타에서, 다른 상대일 때는 돌아가는 별에서 펴진다. */
   readonly ways: ChatAdmiralWays;
   readonly onPick: (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean) => void;
+  readonly onBack: (byKey: boolean, apply: () => void) => void;
 }) {
   const text: Text = TEXT[language === "ko" ? "ko" : "en"];
   const admiralName = getAdmiralT(language)("admiral.name");
@@ -433,10 +479,20 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   const [list, setList] = useState<"open" | "closing" | null>(null);
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
   const avatarWays = useChatWays(avatarRef, partnerId === null ? ways : null, language);
-  const backWays = useChatWays(backRef, partnerId === null ? null : ways, language);
+  const backToAdmiral = !back || back.partnerId === null && !back.flow;
+  const backWays = useChatWays(backRef, partnerId === null || !backToAdmiral ? null : ways, language);
   useRiseFromWelcome(rowRef, avatarRef);
   const partner = partners.find(({ id }) => id === partnerId);
-  const name = partner?.name ?? admiralName;
+  const name = commander?.title ?? partner?.name ?? admiralName;
+  const backPartner = partners.find(({ id }) => id === back?.partnerId);
+  const backLabel = back?.flow ? text.backToFlow
+    : back?.commander ? text.backToGoal(back.commander.title)
+      : backPartner ? (backPartner.members ? text.backToRoom : text.backTo)(backPartner.name)
+        : admiralWaiting ? text.backWaiting : text.back;
+  useLayoutEffect(() => {
+    flightRef.current = flight.prepare;
+    return () => { flightRef.current = null; };
+  });
 
   const close = (refocus: boolean): void => {
     setList((current) => current === "open" ? "closing" : current);
@@ -453,7 +509,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
     if (shownPartner.current === partnerId) return;
     const before = shownPartner.current;
     shownPartner.current = partnerId;
-    flight.launch(before === null);
+    // 있던 얼굴이 돌아가는 자리에 서면 그리로, 아니면 제자리에서 물러난다.
+    flight.launch(partnerId !== null && (back && !back.flow ? back.partnerId === before : before === null));
   });
 
   // 목록 밖을 누르면 접는다. 누른 것은 막지 않는다.
@@ -473,6 +530,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   const pointed = useRef<string | null>(null);
   const [, release] = useState(0);
   const caller = callers.find(({ id }) => id === pointed.current) ?? callers[0];
+  const changeLabel = commander ? text.changeCommander(name) : text.change(name);
   const callText = caller ? caller.state === "ask" ? askText(caller, text) : text.replied(caller.name) : "";
 
   return (
@@ -483,14 +541,25 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
             ref={backRef}
             type="button"
             className="companion-partner-side is-back"
-            aria-label={admiralWaiting ? text.backWaiting : text.back}
-            title={admiralWaiting ? text.backWaiting : text.back}
+            aria-label={backLabel}
+            title={backLabel}
             data-testid="companion-partner-back"
-            onClick={(event) => pick(null, event.currentTarget, event.detail === 0)}
+            data-back-to={back?.flow ? "flow" : back?.partnerId ?? "admiral"}
+            onClick={(event) => {
+              if (!back) { pick(null, event.currentTarget, event.detail === 0); return; }
+              const source = back.flow ? null : event.currentTarget;
+              onBack(event.detail === 0, () => {
+                flight.prepare(source);
+                close(false);
+              });
+            }}
             {...backWays.seatProps}
           >
-            <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />
-            {admiralWaiting ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
+            {back?.commander && !back.flow ? <CommanderFace commander={back.commander} size={38} />
+              : backPartner && !back?.flow ? <PartnerFace partner={backPartner} size={38} />
+                : <AdmiralAvatar {...admiralFace} size={38} decorative testId="companion-partner-back-avatar" />}
+            {back?.flow ? <span className="companion-partner-flow" aria-hidden="true"><FlowGlyph /></span> : null}
+            {admiralWaiting && !back?.flow && !back?.commander && !backPartner ? <i className="companion-partner-mark is-ask" aria-hidden="true" /> : null}
           </button>
         ) : null}
         {backWays.box}
@@ -500,8 +569,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           className="companion-partner-avatar"
           aria-haspopup="listbox"
           aria-expanded={list === "open"}
-          aria-label={text.change(name)}
-          title={text.change(name)}
+          aria-label={changeLabel}
+          title={changeLabel}
           data-testid="companion-partner-avatar"
           onClick={() => { if (list === "open") close(true); else setList("open"); }}
           onKeyDown={(event) => {
@@ -514,6 +583,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           <span key={partnerId ?? "admiral"} className="companion-partner-face">
             {partnerId === null
               ? <AdmiralAvatar {...admiralFace} size={AVATAR_PX} decorative testId="admiral-header-avatar" />
+              : commander ? <CommanderFace commander={commander} size={AVATAR_PX} />
               : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
@@ -523,8 +593,9 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           session={session}
           members={memberSessions}
           tone={memberSessions ? taskforceAccent : undefined}
-          avatarKey={partnerId === null || memberSessions ? null : commodoreAvatarKey(partnerId)}
+          avatarKey={partnerId === null || memberSessions ? null : commander ? objectiveRecordAvatarKey(commander.objectiveId) : commodoreAvatarKey(partnerId)}
           titleTone={partnerId !== null}
+          titleMark={commander ? <SwarmGlyph mode={commander.mode} /> : null}
         />
         {caller ? (
           <div
@@ -554,6 +625,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           open={list === "open"}
           onGone={() => setList((current) => current === "closing" ? null : current)}
           partners={partners}
+          commanders={commanders}
           partnerId={partnerId}
           admiralName={admiralName}
           admiralFace={admiralFace}
@@ -563,7 +635,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
           onClose={close}
         />
       ) : null}
-      <span className="companion-partner-status" role="status">{partner ? partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>
+      <span className="companion-partner-status" role="status">{commander ? text.nowCommander(name) : partner ? partner.members ? text.nowRoom(name, partner.members.length) : text.now(name) : ""}</span>
     </div>
   );
 }

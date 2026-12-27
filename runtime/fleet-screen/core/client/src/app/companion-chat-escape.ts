@@ -13,7 +13,7 @@ export function handleAdmiralChatEscape(
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
   if (popupRoot && popupRoot.childElementCount > 0) return;
   // 플로우와 새 목표를 쓰는 입력창은 안에서 열린 것부터 스스로 물러난다.
-  if (shell?.querySelector(".companion-flow, .companion-goal")) return;
+  if (shell?.querySelector(".companion-flow:not([inert]), .companion-goal")) return;
   if (shell?.querySelector(`[data-modal-open="true"], .context-rail-fly, .avatar-context-surface:not([inert]), .companion-partner-list[data-open], .companion-admiral-ways[data-open], ${COMPOSER_LIST}`)) return;
   if (readAdmiralSnapshot().railDrawerOpen) return;
 

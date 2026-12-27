@@ -41,7 +41,7 @@ const CHAT_PIECES = [
   ".group-chat-dock", ".companion-goal", ".companion-notice-cards", ".context-rail-stack",
   ".companion-partner > .avatar-context-trigger", ".companion-partner-side.is-wait",
   // 제독은 스스로 옮겨 간다. 다른 상대의 얼굴만 함께 거둔다.
-  ".companion-partner-avatar:not(:has(.admiral-avatar))",
+  ".companion-partner-avatar:not(:has(.admiral-avatar))", ".companion-partner-side.is-back:not(:has(.admiral-avatar))", ".companion-partner-flow",
 ].join(", ");
 const FLOW_PIECES = [
   "[data-command-board-card]", ".command-board-col-empty", ".command-board-col-quick-add", ".command-board-col-head",

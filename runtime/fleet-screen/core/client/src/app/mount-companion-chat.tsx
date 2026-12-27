@@ -106,7 +106,10 @@ import { startAgentConnection } from "../../../../features/execution/client/agen
 import {
   bindGroupClusterSource,
   GroupClusterProvider,
+  installGroupTimeline,
 } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
+import { registerObjectiveContextRail } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
+import { installObjectiveViewState } from "../../../../features/execution/client/objective-view-state.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { installQuotaClient, quotaClient } from "../../../../features/quota/client/index.js";
@@ -129,6 +132,7 @@ import {
   openConversationSurface,
   subscribeConversationSurface,
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { companionNavigation } from "./companion-navigation.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import { setDeviceLocale, useConsoleLocale } from "../i18n/index.js";
 import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
@@ -1400,7 +1404,7 @@ function CompanionChatApp({
               key={activeServer.id}
               server={activeServer}
               open={ui.form === "chat" && isTargetActive}
-              onOpenObjective={(commodoreId, objectiveId) => onOpenMainWindow({ connectionId: activeServer.id, commodoreId, objectiveId })}
+              onOpenObjective={(commodoreId, objectiveId) => companionNavigation()?.openObjective(objectiveId, commodoreId)}
               onOpenArchive={() => onOpenMainWindow({ connectionId: activeServer.id, screen: { surface: "archive" } })}
             />
           ) : null}
@@ -1493,24 +1497,10 @@ function CompanionServerBody({
 
   useModelsInMainWindow(connectionId, onOpenMainWindow);
 
-  const navigation = useMemo(() => ({
-    openCommodore: (commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => {
-      onOpenMainWindow({
-        connectionId,
-        commodoreId,
-        ...(options?.objectiveId
-          ? { objectiveId: options.objectiveId }
-          : options?.askId ? { askId: options.askId } : {}),
-      });
-    },
-    openObjective: (objectiveId: string, commodoreId?: string | null) => {
-      onOpenMainWindow({ connectionId, objectiveId, ...(commodoreId ? { commodoreId } : {}) });
-    },
-    openTaskforce: (taskforceId: string) => {
-      onOpenMainWindow({ connectionId, screen: { surface: "taskforce", taskforceId } });
-    },
-  }), [onOpenMainWindow, connectionId]);
-  // 플로우는 이 창 안에 선다. 지휘관의 대화와 보관함만 콘솔 본 창에서 연다.
+  const openObjectiveInConsole = useCallback((objectiveId: string, commodoreId: string | null): void => {
+    onOpenMainWindow({ connectionId, objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+  }, [onOpenMainWindow, connectionId]);
+  // 플로우와 지휘관의 대화는 이 창 안에 선다. 보관함만 콘솔 본 창에서 연다.
   const flowOpen = useCommandBoardOpen() && talk.form === "chat";
   // 보관 수는 플로우의 머리 줄에만 보인다. 보는 동안만 읽고 따라간다.
   useEffect(() => {
@@ -1523,10 +1513,9 @@ function CompanionServerBody({
     return () => { for (const off of offs) off(); };
   }, [events, flowOpen, store]);
   const flowNavigation = useMemo(() => ({
-    openObjective: (commodoreId: string, objectiveId: string) => navigation.openObjective(objectiveId, commodoreId),
     openArchive: () => onOpenMainWindow({ connectionId, screen: { surface: "archive" } }),
     enlarge: enlarge && onEnlarge ? { on: enlarge === "on", toggle: () => onEnlarge(enlarge !== "on") } : undefined,
-  }), [connectionId, enlarge, navigation, onEnlarge, onOpenMainWindow]);
+  }), [connectionId, enlarge, onEnlarge, onOpenMainWindow]);
 
   const openConsole = useCallback(() => {
     onTalk({ type: "console" });
@@ -1552,7 +1541,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} theme={theme} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" admiralSide={admiralSide} quickClosing={quickClosing} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} theme={theme} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} flowNavigation={flowNavigation} onOpenObjectiveInConsole={openObjectiveInConsole} onOpenConsole={openConsole} admiralSide={admiralSide} quickClosing={quickClosing} />;
 }
 
 /**
@@ -1593,7 +1582,7 @@ function CompanionObjectivesProvider({ children }: { readonly children: ReactNod
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
  * Mounts one server's Admiral conversation directly on that connection, without the main Fleet
- * Console window or settings writes. Commodores, objectives and taskforces open in the main window.
+ * Console window or settings writes. Commodores, objectives and taskforces open in this window.
  */
 export function mountCompanionChat(
   root: HTMLElement,
@@ -1885,6 +1874,15 @@ export function mountCompanionChat(
     return true;
   };
 
+  /** 대화가 선 이 창에서 연다. 제독을 쓸 수 없는 서버이거나 아직 모르는 상대일 때만 콘솔 본 창을 연다. */
+  const openObjective = (objectiveId: string): void => {
+    const here = companionNavigation();
+    if (here) here.openObjective(objectiveId);
+    else openInMainWindow({ objectiveId });
+  };
+  const openCommodore = (commodoreId: string): boolean =>
+    companionNavigation()?.openCommodore(commodoreId) === true || openInMainWindow({ commodoreId });
+
   const commodoreDeps: CommodoreClientDeps = {
     api: baseCaps.api,
     chat: {
@@ -1921,9 +1919,8 @@ export function mountCompanionChat(
       isActive: () => true,
       subscribe: subscribeConversationSurface,
       open: (surfaceId, params) => {
-        // 사령관 대화는 콘솔 본 창에서 연다.
         if (surfaceId === COMMODORE_SURFACE_ID) {
-          return typeof params?.commodoreId === "string" && openInMainWindow({ commodoreId: params.commodoreId });
+          return typeof params?.commodoreId === "string" && openCommodore(params.commodoreId);
         }
         return openConversationSurface(surfaceId, params);
       },
@@ -1977,7 +1974,7 @@ export function mountCompanionChat(
     waitForListRefresh: () => waitForInflightCommodoreListRefresh(),
     revision: commodoreRevision,
     load: (commodoreId) => loadCommodore(commodoreId),
-    open: (commodoreId) => openInMainWindow({ commodoreId }),
+    open: openCommodore,
     language: () => uiStore.get().locale,
     conversationActive: () => uiStore.get().form !== "away",
     subscribeConversation: (listener) => uiStore.subscribe(listener),
@@ -1997,8 +1994,8 @@ export function mountCompanionChat(
     },
     consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
-    // 이 창에는 목표의 대화가 설 자리가 없다. 콘솔이 가운데로 옮기는 곳에서 콘솔 창을 연다.
-    objectiveRecords: { ...baseCaps.objectiveRecords, focus: (objectiveId) => { openInMainWindow({ objectiveId }); } },
+    // 콘솔이 가운데로 옮기는 곳에서 이 창의 대화를 바꾼다.
+    objectiveRecords: { ...baseCaps.objectiveRecords, focus: openObjective },
     preferences: baseCaps.preferences,
     runtime: baseCaps.runtime,
     rail: baseCaps.rail,
@@ -2013,9 +2010,9 @@ export function mountCompanionChat(
 
   const companionBoard: CommodoreBoardClient = {
     ...objectivesCommodoreBoard,
-    openObjective: (objectiveId) => { openInMainWindow({ objectiveId }); },
-    openObjectiveFromCluster: (_theaterId, objectiveId) => { openInMainWindow({ objectiveId }); },
-    revealObjective: ({ objectiveId }) => { openInMainWindow({ objectiveId }); },
+    openObjective,
+    openObjectiveFromCluster: (_theaterId, objectiveId) => { if (objectiveId) openObjective(objectiveId); },
+    revealObjective: ({ objectiveId }) => openObjective(objectiveId),
   };
 
   cleanups.push(() => hostSnapshots.clear());
@@ -2036,6 +2033,9 @@ export function mountCompanionChat(
     runtime: { set: setObjectiveRuntime, clear: clearObjectiveRuntime, setHydration: setObjectiveRuntimeHydration },
     refreshObjectiveRecords: baseCaps.api.resync,
   }));
+  // 지휘관 대화의 말풍선과 입력창. 이 창에서 연 목표의 것만 읽는다.
+  cleanups.push(installObjectiveViewState(commodoreDeps.consoleState));
+  cleanups.push(installGroupTimeline({ experiments: commodoreDeps.experiments, conversation: commodoreDeps.conversation }));
   cleanups.push(installCommodoreBoard(companionBoard));
   bindGroupClusterSource(objectivesClusterSource);
   publishConversationClusters(objectivesClusterSource.get());
@@ -2046,8 +2046,11 @@ export function mountCompanionChat(
   );
   cleanups.push(registerAdmiralContextRail());
   cleanups.push(registerCommodoreContextRail());
-  cleanups.push(registerObjectiveDetailOpener(({ objectiveId, commodoreId }) => {
-    openInMainWindow({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+  cleanups.push(registerObjectiveContextRail());
+  cleanups.push(registerObjectiveDetailOpener((request) => {
+    const here = companionNavigation();
+    if (here) here.openObjectiveDetail(request);
+    else openInMainWindow({ objectiveId: request.objectiveId, ...(request.commodoreId ? { commodoreId: request.commodoreId } : {}) });
   }));
 
   watchActiveServer();

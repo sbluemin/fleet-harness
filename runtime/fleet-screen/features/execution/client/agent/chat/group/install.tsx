@@ -1,4 +1,5 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { InPlaceNavigationContext } from "../../../../../workspace/client/conversation/in-place-navigation.js";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { OpenUINavigationContext } from "../../openui-boundary.js";
 import type { ConversationSpeaker, GroupConversationActions } from "../../../../shared/conversation/types.js";
@@ -62,6 +63,16 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   return <RootBody root={context.objectiveRecord} language={context.language} links={links} />;
 }
 
+/** 제독 대화창에 세우는 지휘관 대화. 가운데 칸과 같은 본문과 입력창이고, 폭이 좁으면 휴대폰의 세로 흐름으로 선다. */
+export function CommanderConversation({ root, language, narrow, navigate }: {
+  readonly root: ObjectiveRecord;
+  readonly language: "en" | "ko";
+  readonly narrow: boolean;
+  readonly navigate: ConversationBodyContext["navigate"];
+}) {
+  return <RootBody root={root} language={language} phone={narrow} links={{ navigate }} />;
+}
+
 /** 모바일 Objective 화면의 그룹 대화 — 살아 있는 그룹 채팅 루트에서 0.31.0 수직 thread 문법으로 세운다. */
 export function MobileGroupConversation({ root, language }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko" }) {
   return <RootBody root={root} language={language} phone />;
@@ -123,7 +134,15 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
   const useRequests = useGroupUseRequests(root.id);
   const clusters = useGroupClusters();
   const conversation = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation;
-  const openUIOpen = conversation?.openUIOpen;
+  const here = React.useContext(InPlaceNavigationContext);
+  const board = conversation?.openUIOpen;
+  const openUIOpen = React.useMemo(() => here && board ? {
+    ...board,
+    open: (target: Parameters<typeof board.open>[0], at: Parameters<typeof board.open>[1]) => {
+      if (target.kind !== "objective") board.open(target, at);
+      else if (board.accepts(target)) here.openObjective(target.id);
+    },
+  } : board, [board, here]);
   // 답이 받아들여진 요청은 보드가 요청을 걷기 전에도 카드를 내린다. 답은 보드가 결정으로 남긴 대화 줄로 그 시각 자리에 선다.
   const [answered, setAnswered] = React.useState<readonly string[]>([]);
   React.useEffect(() => setAnswered([]), [root.id]);
@@ -195,7 +214,7 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
  * 아직 서지 않은(시작 전) 또는 보관된(완료한) 지휘관 자리의 입력창 — 플러그인 대화가 자리를 고르고, 입력창은 그 id 의 묶음 대화 계약으로
  * 같은 그룹 입력창이 선다. 일하는 참여자가 없으므로 정지는 서지 않는다.
  */
-function StandInComposer({ rootId, language }: { readonly rootId: string; readonly language: "en" | "ko" }) {
+export function StandInComposer({ rootId, language }: { readonly rootId: string; readonly language: "en" | "ko" }) {
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   useConversationDockHeight(dockRef);
   const snapshot = useLocalizedSnapshot(useGroupTimeline(rootId), language);

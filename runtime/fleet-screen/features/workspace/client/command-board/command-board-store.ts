@@ -638,6 +638,19 @@ export function closeCommandBoard(targetServer?: ServerStore | null): void {
   updateBucket(bucket, { open: false });
 }
 
+/** 플로우로 새로 연 창인가. 지휘관 대화에 다녀와도 그대로 물러날 수 있게 함께 넘긴다. */
+export function isCommandBoardDirect(): boolean {
+  return resolveBucket().direct;
+}
+
+/** 지휘관 대화로 가느라 비켜 둔 플로우로 돌아온다. 보던 보기, 조건, 고른 카드를 하나도 바꾸지 않는다. */
+export function resumeCommandBoard(direct: boolean): void {
+  const bucket = resolveBucket();
+  if (bucket.open) return;
+  updateBucket(bucket, { open: true });
+  bucket.direct = direct;
+}
+
 /** 플로우에서 물러난다. 플로우로 새로 연 창이면 창을 닫고, 대화하던 창이면 대화로 돌아간다. */
 export function leaveCommandBoard(): void {
   const bucket = resolveBucket();

@@ -21,7 +21,6 @@ import {
 import type { AdmiralNavigationOverrides } from "../../../../features/admiral/client/admiral-nav-context.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import type { CompanionWorkArea } from "../../../../features/companion/shared/companion-types.js";
-import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
 import { useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
@@ -177,10 +176,10 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, onQ
   }, [area, chatBounds, largeAt]);
   const large = enlarged && largeBounds !== null;
   const flowNavigation = useMemo(() => ({
-    openObjective: openCommanderConversation,
+    ...(theWorld ? { openObjective: openCommanderConversation } : {}),
     openArchive: openConsoleArchive,
     enlarge: largeBounds ? { on: large, toggle: () => setEnlarged((on) => !on) } : undefined,
-  }), [large, largeBounds]);
+  }), [large, largeBounds, theWorld]);
   const bounds = quickBounds ?? (large ? largeBounds : chatBounds);
 
   const placedArea = useRef(area);
@@ -196,16 +195,20 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, onQ
     onReconnect: (listener) => subscribeServerConsoleReconnect(server, listener),
   }), [server]);
 
-  const navigation = useMemo<AdmiralNavigationOverrides>(() => theWorld ? {
+  /** 월드에서 연 제독은 월드의 목표와 사령관에게 간다. */
+  const navigation = useMemo<AdmiralNavigationOverrides | undefined>(() => theWorld ? {
     openCommodore: (commodoreId, options) => {
       if (options?.objectiveId) theWorld.focusObjective(commodoreId, options.objectiveId);
       else theWorld.focusCommodore(commodoreId);
     },
     openObjective: (objectiveId, commodoreId) => theWorld.focusObjective(commodoreId ?? "", objectiveId),
     openTaskforce: theWorld.openTaskforce,
-  } : {
-    openObjective: (objectiveId, commodoreId) => openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }),
-  }, [theWorld]);
+  } : undefined, [theWorld]);
+  /** 가운데 화면이 같은 대화를 보이므로 앞을 가린 이 창은 물러난다. */
+  const openObjectiveInConsole = useCallback((objectiveId: string, commodoreId: string | null): void => {
+    openCommanderConversation(commodoreId ?? "", objectiveId);
+    onClose();
+  }, [onClose]);
 
   /** 사람이 옮기거나 키운 자리만 기억한다. */
   const settle = (start: CompanionBounds, latest: CompanionBounds, resized: boolean): void => {
@@ -340,7 +343,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, onQ
           events={events}
           onReady={undefined}
           onSelectServer={undefined}
-          host="console"
+          onOpenObjectiveInConsole={openObjectiveInConsole}
           admiralSide={admiralSide}
           quickClosing={quickClosing}
         />

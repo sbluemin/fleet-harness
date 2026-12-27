@@ -101,6 +101,22 @@
 .companion-partner-mark:empty { top: 3px; right: 3px; width: 9px; min-width: 0; height: 9px; box-shadow: 0 0 0 2px var(--canvas-abyss); }
 .companion-partner-mark.is-new { background: var(--aurora); }
 
+/* 플로우에서 왔으면 제독 곁에 보드 표시가 선다. */
+.companion-partner-flow {
+  position: absolute;
+  top: -5px;
+  left: -9px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  background: var(--popover-face);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--text-primary);
+}
+.companion-partner-flow svg { width: 12px; height: 12px; }
+
 .companion-partner-more {
   flex: none;
   min-width: 26px;
@@ -218,6 +234,10 @@
 }
 .companion-partner-row-face { flex: none; width: 32px; height: 32px; }
 .companion-partner-row b { flex: 0 1 auto; max-width: 58%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-bold); }
+/* 지휘관은 자기 사령관 아래에 한 칸 들여 선다. */
+.companion-partner-row.is-commander { height: 38px; padding-left: 30px; }
+.companion-partner-row.is-commander .companion-partner-row-face { width: 26px; height: 26px; }
+.companion-partner-row.is-commander b { max-width: none; font-weight: var(--weight-medium); }
 .companion-partner-row-count { flex: none; margin-left: -4px; color: var(--text-secondary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 .companion-partner-row-last { flex: 1 1 34px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: var(--t-sm); }
 .companion-partner-row-note { flex: none; color: var(--text-tertiary); font-size: var(--t-sm); }

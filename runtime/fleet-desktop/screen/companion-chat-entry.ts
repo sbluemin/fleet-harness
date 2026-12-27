@@ -118,7 +118,7 @@ export interface CompanionChatBridgeClient {
   readonly connections?: {
     readonly socketOpen: (args: {
       readonly id: string;
-      readonly kind: "events";
+      readonly kind: "events" | "chat";
       readonly fields: Readonly<Record<string, string>>;
     }) => Promise<BridgeSocketOpenResult>;
     readonly socketSendPresence?: BridgeSocketClientLike["connections"]["socketSend"];
@@ -569,7 +569,7 @@ export function resolveCompanionChatBridge(
       ? {
           socketOpen: (args: {
             readonly id: string;
-            readonly kind: "events";
+            readonly kind: "events" | "chat";
             readonly fields: Readonly<Record<string, string>>;
           }) => (rawConnections.socketOpen as (input: unknown) => Promise<BridgeSocketOpenResult>)(args),
           socketSendPresence: typeof rawConnections.socketSendPresence === "function"
@@ -707,13 +707,15 @@ export function createCompanionHomeRelayTransport(
   };
 
   const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
-    if (kind !== "events" || Object.keys(fields).length > 0) {
-      throw createSocketOpenError("refused", "companion_chat_events_only");
+    // 알림과, 이 창에서 연 지휘관 대화 하나를 받기만 한다. 보내는 것은 HTTP로 간다.
+    const names = Object.keys(fields);
+    if (kind === "events" ? names.length > 0 : kind !== "chat" || names.length !== 1 || !fields.objectiveId) {
+      throw createSocketOpenError("refused", "companion_chat_socket_refused");
     }
     if (!socketTransport) {
       throw createSocketOpenError("unavailable", "companion_chat_sockets_disabled");
     }
-    return openBufferedBridgeSocket(socketTransport, homeConnectionId, "events", {}, {
+    return openBufferedBridgeSocket(socketTransport, homeConnectionId, kind, fields, {
       isDisposed: () => disposed,
       activeSocketCloses,
     });
@@ -1027,7 +1029,7 @@ export function mountDesktopCompanionChat(
           connections: {
             socketOpen: (input) => bridge.connections!.socketOpen({
               id: input.id,
-              kind: "events",
+              kind: input.kind === "chat" ? "chat" : "events",
               fields: input.fields,
             }),
             socketSend: bridge.connections.socketSendPresence,

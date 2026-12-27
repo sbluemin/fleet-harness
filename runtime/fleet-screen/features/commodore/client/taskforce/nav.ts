@@ -28,6 +28,8 @@ export function openTaskforce(id: string, options: { readonly focusComposer?: bo
 /** 목표를 떠나기 전에 원문을 확인한다. 페이지를 더 읽을 수 없거나 목표를 닫았으면 이동하지 않는다. */
 export async function openTaskforceRequest(
   id: string, seq: number, isCurrent: () => boolean,
+  /** 가운데 화면이 아닌 창에서 여는 길. */
+  show?: (taskforceId: string, seq: number) => void,
 ): Promise<boolean> {
   const server = getActiveServer();
   let before = Infinity;
@@ -39,6 +41,7 @@ export async function openTaskforceRequest(
     const entry = entries.find((row) => row.seq === seq);
     if (entry) {
       if (entry.speaker.kind === "system" || (!entry.text.trim() && !entry.images?.length)) return false;
+      if (show) { show(id, seq); return true; }
       return conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, requestSeq: seq, focusComposer: false }) ?? false;
     }
     const first = entries[0]?.seq;

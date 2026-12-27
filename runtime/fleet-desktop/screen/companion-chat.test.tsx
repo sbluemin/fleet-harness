@@ -107,8 +107,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
 
       await expect(handle.transport.request("/etc/passwd")).rejects.toThrow("Invalid contract path");
       await expect(handle.transport.request("/api/v1/relay-fail")).rejects.toThrow("Companion home relay: unreachable");
-      await expect(handle.transport.openSocket("chat", { objectiveId: "x" })).rejects.toThrow(
-        "companion_chat_events_only",
+      await expect(handle.transport.openSocket("remote-stream", {})).rejects.toThrow(
+        "companion_chat_socket_refused",
       );
       await expect(handle.transport.openSocket("events", {})).rejects.toThrow(
         "companion_chat_sockets_disabled",
@@ -155,6 +155,11 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       expect(ackedBytes.reduce((sum, n) => sum + n, 0)).toBe(frame.length);
       opened.socket.close(1000, "done");
       expect(closedCount).toBe(1);
+
+      // A Commander's conversation in this window listens to that one goal.
+      await wsHandle.transport.openSocket("chat", { objectiveId: "x" });
+      expect(openedKinds.at(-1)).toBe('home:chat:{"objectiveId":"x"}');
+      await expect(wsHandle.transport.openSocket("chat", {})).rejects.toThrow("companion_chat_socket_refused");
     } finally {
       wsHandle.dispose();
     }

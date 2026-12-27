@@ -160,8 +160,8 @@ export function useCompanionReviews(): Loaded<Objective> {
 }
 
 const TEXT = {
-  ko: { title: "확인할 일", approval: "승인", launch: "맡기기", review: "검토", waiting: "검토 대기", from: (name: string) => `사령관 ${name}`, reason: "넘긴 이유", open: "콘솔에서 자세히", openHint: "콘솔이 열리면 컴패니언은 닫혀요.", openHere: "자세히 보기", more: "아래에 내용이 더 있어요 ↓" },
-  en: { title: "Waiting for you", approval: "Approval", launch: "Hand-off", review: "Review", waiting: "Review", from: (name: string) => `Commodore ${name}`, reason: "Why it's yours", open: "See details in Console", openHint: "Opening Console closes the companion.", openHere: "See details", more: "More below ↓" },
+  ko: { title: "확인할 일", approval: "승인", launch: "맡기기", review: "검토", waiting: "검토 대기", from: (name: string) => `사령관 ${name}`, reason: "넘긴 이유", open: "자세히 보기", more: "아래에 내용이 더 있어요 ↓" },
+  en: { title: "Waiting for you", approval: "Approval", launch: "Hand-off", review: "Review", waiting: "Review", from: (name: string) => `Commodore ${name}`, reason: "Why it's yours", open: "See details", more: "More below ↓" },
 } as const;
 
 /** 한 번에 하나만 편다. 나머지는 종류와 건수가 적힌 한 줄로 접힌다. */
@@ -176,7 +176,7 @@ export interface CompanionNoticeFocus {
 
 /** 이보다 낮게 남은 대화는 읽을 수 없는 띠로만 보인다. */
 const MIN_CONVERSATION_PX = 120;
-/** 카드 아래쪽 여백과 '콘솔에서 자세히' 줄만 남았으면 다 본 것으로 친다. */
+/** 카드 아래쪽 여백과 '자세히 보기' 줄만 남았으면 다 본 것으로 친다. */
 const READ_SLACK_PX = 12;
 const MAX_FADE_PX = 36;
 
@@ -236,7 +236,7 @@ const openQuestion = (root: HTMLElement | null): HTMLElement | null =>
  * 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다.
  * 맡기기와 질문은 입력창 위의 제자리에 서고, 여기서는 무엇을 펼지만 정한다.
  */
-export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, onReviewFold, focus, folded, language, host, openObjective }: {
+export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, onReviewFold, focus, folded, language, openObjective }: {
   readonly approvals: readonly ApprovalItem[];
   readonly onApprovalAnswered: (id: string) => void;
   readonly launches: number;
@@ -246,7 +246,6 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
   /** 고르기 전에는 한 줄로 접어 둔다. 퀵 입력에서는 말을 거는 것이 먼저다. */
   readonly folded: boolean;
   readonly language: AdmiralLanguage;
-  readonly host: "desktop" | "console";
   readonly openObjective: (objective: Objective) => void;
 }) {
   const text = TEXT[language === "ko" ? "ko" : "en"];
@@ -356,8 +355,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
                   </div>
                 ))}
                 <p className="companion-review-open">
-                  <button type="button" className="group-chat-link" onClick={() => openObjective(objective)}>{host === "console" ? text.openHere : text.open}</button>
-                  {host === "console" ? null : <span>{text.openHint}</span>}
+                  <button type="button" className="group-chat-link" onClick={() => openObjective(objective)}>{text.open}</button>
                 </p>
               </ApprovalCardFrame>
             </div>

@@ -159,7 +159,7 @@ const objectiveIdOf = (params: Readonly<Record<string, unknown>>): string | null
 const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId));
 const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.commodoreId === "string" && params.commodoreId ? params.commodoreId : null);
 /** 지휘관 Objective 이 목록에 섰고 실제 시작됐거나 완료됐다 — 보관 후 복원된 미시작 휴면 레코드와 보관 describe 요약은 세지 않는다. */
-const commanderLive = (objectiveId: string): boolean => {
+export const commanderLive = (objectiveId: string): boolean => {
   const summary = listedObjectiveSummaries().find((item) => item.id === objectiveId);
   if (!summary) return false;
   const objective = findObjective(objectiveId);
@@ -234,7 +234,8 @@ function FreshProposalItem({ objective, proposal, t }: {
   );
 }
 
-function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined }) {
+/** `onLive`는 가운데 칸이 아닌 창이 넘긴다. 지휘관이 서면 부르고, 돌아가는 길은 그 창의 머리가 맡는다. 없으면 가운데 칸을 그 대화로 넘긴다. */
+export function FreshObjectiveBody({ objectiveId, language, onClose, composer, onLive }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined; readonly onLive?: () => void }) {
   const t = getT(language);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
@@ -272,7 +273,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   // 개시·범위 넓히기·완료 뒤 메시지로 지휘관 Objective 이 서면 그 대화로 넘긴다. 목표가 사라지면(정리) 칸을 걷어 직전 대화로 돌아간다.
   // 읽는 중인지는 렌더 값이 아니라 지금 값으로 본다 — 바로 위 효과가 같은 커밋에서 다시 읽기를 시작했을 수 있다.
   useEffect(() => {
-    if (live) focusObjective(objectiveId);
+    if (live) (onLive ?? (() => focusObjective(objectiveId)))();
     else if ((objective === null && !waiting() && !failedNow()) || objective?.removed) onClose();
   }, [live, objective, objectiveId, onClose, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!objective) {
@@ -313,14 +314,14 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                   </span>
                 ) : null}
               </div>
-              <button
+              {onLive ? null : <button
                 type="button"
                 className="objectives-fresh-board-link"
                 onClick={() => openCommandBoard()}
               >
                 <span aria-hidden="true">←</span>
                 <span>{t("objectives.fresh.backToBoard")}</span>
-              </button>
+              </button>}
             </div>
             <h2 ref={titleRef} tabIndex={-1} className="objectives-fresh-title"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
           </header>

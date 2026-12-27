@@ -67,6 +67,7 @@ import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useMentionableCommodores, useReferenceGroups, type ReferenceOwner } from "./commodore-reference-groups.js";
 import { useOperationMentions, type OperationMentionSource } from "./operation-mentions.js";
 import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
+import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { useTaskforces } from "./taskforce/state.js";
 import { TaskforceStack } from "./taskforce/taskforce-stack.js";
@@ -1175,7 +1176,9 @@ export function openReferencedObjective(commodoreId: string, objectiveId: string
  * 기록 말풍선의 참조 토큰 — 표식은 지휘관 얼굴·플러그인 아이콘·파일 아이콘이고, 목표·사령관 토큰은 누르면 연다.
  */
 export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatReferenceHost {
-  const navigation = useContext(CommodoreLinkNavigation);
+  const links = useContext(CommodoreLinkNavigation);
+  const here = useContext(InPlaceNavigationContext);
+  const navigation = links ?? here;
   useEffect(() => { if (!finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
   return useMemo(() => ({
     open: (id: string) => {

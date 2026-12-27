@@ -218,7 +218,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     document.documentElement.removeAttribute("lang");
   });
 
-  it("answers a remote Admiral question in place and opens its delegation in the main window", async () => {
+  it("answers a remote Admiral question and opens its commodore in the same window", async () => {
     const home = createCompanionFixture();
     const answers: unknown[] = [];
     const ask = {
@@ -315,7 +315,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await flushUi();
     click(".admiral-task-commodore-link");
     await flushUi();
-    expect(onOpenMainWindow).toHaveBeenLastCalledWith({ connectionId: "lab", commodoreId: COMMODORE_B });
+    expect(root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label")).toContain("Beta");
+    expect(onOpenMainWindow).not.toHaveBeenCalled();
 
     // Text typed but not sent survives closing and reopening the chat window.
     const draft = readAdmiralDraft();
@@ -1366,7 +1367,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }
   });
 
-  it("offers a goal's Console menu: opens it in the main window, renames it, archives it and takes that back", async () => {
+  it("offers a goal's menu: opens its Commander here or in the Console, renames it, archives it and takes that back", async () => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const goalId = "44444444-4444-4444-8444-444444444444";
     let title = "Alpha goal";
@@ -1444,10 +1445,19 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(menu()).toBeNull();
     expect(target.talk.form).toBe("chat");
 
+    // The Commander takes over this window, and one step back shows the same list again.
     click((await rightClick())[0]);
-    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", commodoreId: COMMODORE_A, objectiveId: goalId }]]);
+    await until(() => expect(root.querySelector(".companion-commander-layer")).toBeTruthy());
+    expect(row()?.closest("[inert]")).toBeTruthy();
+    expect(onOpenMainWindow).not.toHaveBeenCalled();
+    click(root.querySelector('[data-testid="companion-partner-back"]'));
+    await until(() => expect(root.querySelector(".companion-commander-layer")).toBeNull());
+    expect(row()?.closest("[inert]")).toBeNull();
 
     click((await rightClick())[1]);
+    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", commodoreId: COMMODORE_A, objectiveId: goalId }]]);
+
+    click((await rightClick())[2]);
     await flushUi();
     const input = row()!.querySelector("input")!;
     act(() => {

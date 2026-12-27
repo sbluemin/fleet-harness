@@ -62,7 +62,8 @@ export function CommanderRowMenuLayer({
         objectiveRecord={objective}
         anchor={request.anchor}
         actions={{
-          onOpen: () => openRow(request.item, objective, onOpenObjective),
+          onOpen: () => openRow(request.item, objective, request.open ?? onOpenObjective),
+          ...(request.openInConsole ? { onOpenInConsole: () => openRow(request.item, objective, request.openInConsole) } : {}),
           ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(objective.id, "rename") } : {}),
           onCloseObjective: () => onArchiveObjective(objective.id),
         }}

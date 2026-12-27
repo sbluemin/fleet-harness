@@ -706,7 +706,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "connections.socketOpen": async ({ id, kind, fields }, caller) => {
-      if (caller.role !== "main" && (kind !== "events" || Object.keys(fields).length > 0)) {
+      const names = Object.keys(fields);
+      // 컴패니언의 채팅 창은 지휘관 대화 하나를 받기만 한다. `socketSendPresence`는 `events`에만 쓰인다.
+      const listens = kind === "events" ? names.length === 0
+        : caller.role === "companion-chat" && kind === "chat" && names.length === 1 && Boolean(fields.objectiveId);
+      if (caller.role !== "main" && !listens) {
         return { ok: false, kind: "refused", code: "forbidden" };
       }
       if (!deps.connections) {

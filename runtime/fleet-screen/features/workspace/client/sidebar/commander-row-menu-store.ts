@@ -7,7 +7,10 @@ export interface CommanderRowMenuRequest {
   readonly item: SideBarRowItem;
   readonly anchor: DOMRect;
   readonly returnFocus: HTMLElement | null;
-  readonly focusFirst?: boolean;
+  readonly focusFirst?: boolean | undefined;
+  /** 목록이 콘솔 가운데 화면이 아닌 창에 있을 때 여는 곳. */
+  readonly open?: (commodoreId: string, objectiveId: string) => void;
+  readonly openInConsole?: (commodoreId: string, objectiveId: string) => void;
 }
 
 let request: CommanderRowMenuRequest | null = null;

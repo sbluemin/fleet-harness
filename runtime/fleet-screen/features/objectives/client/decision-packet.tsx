@@ -1,3 +1,4 @@
+import { ObjectiveOpensGlyph } from "../../workspace/client/conversation/in-place-navigation.js";
 import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
 import { SwarmGlyph } from "./swarm-glyph.js";
 /**
@@ -820,7 +821,7 @@ export function DecisionPacket({
             onClick={() => openCommodoreChat(commodoreId)}
           >
             <span>{t("objectives.packet.openCommodore")}</span>
-            <ExternalGlyph />
+            <ObjectiveOpensGlyph />
           </button>,
         )}
 
@@ -981,7 +982,7 @@ export function DecisionPacket({
             onClick={() => onOpenObjectiveChat(entry.commodoreId, entry.id)}
           >
             <span>{t("objectives.packet.openChat")}</span>
-            <ExternalGlyph />
+            <ObjectiveOpensGlyph />
           </button>
         </>,
       )}
@@ -1016,7 +1017,7 @@ export function DecisionPacket({
                 onClick={() => onOpenObjectiveChat(entry.commodoreId, entry.id)}
               >
                 <span>{t("objectives.packet.openConsults", { n: openConsults.length })}</span>
-                <ExternalGlyph />
+                <ObjectiveOpensGlyph />
               </button>
             ) : null}
           </div>

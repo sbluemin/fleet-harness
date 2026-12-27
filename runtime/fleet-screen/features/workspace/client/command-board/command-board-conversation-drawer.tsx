@@ -20,6 +20,7 @@ import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-lin
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
 import { CommandBoardRecipient } from "./command-board-recipient.js";
 import { FlowNavigationContext } from "./flow-navigation.js";
+import { BehindConversationContext, InPlaceNavigationContext } from "../conversation/in-place-navigation.js";
 import { useCommodoreOpenUIPort } from "../../../commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../execution/client/agent/streamed-markdown.js";
@@ -99,7 +100,12 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const name = useCommodoreName(commodoreId, ct);
   const navigation = useContext(CommodoreLinkNavigation);
   const board = useContext(FlowNavigationContext);
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective, navigation?.openCommodore ?? board?.openCommodore ?? openCommodoreConversation);
+  const here = useContext(InPlaceNavigationContext);
+  const behind = useContext(BehindConversationContext);
+  // 돌아오면 상세보다 나중에 Esc 층을 등록해, 처음처럼 이 서랍부터 접힌다.
+  const [front, setFront] = useState(!behind);
+  useLayoutEffect(() => setFront(!behind), [behind]);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective ?? here?.openObjective, navigation?.openCommodore ?? board?.openCommodore ?? here?.openCommodore ?? openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
   const stopLabel = t("commandBoard.chat.stopReply");
   const [stopping, setStopping] = useState(false);
@@ -221,7 +227,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   };
   const anchors = useMemo(() => (boundaryRef ? [footer, boundaryRef] : [footer]), [boundaryRef]);
   usePopupDismiss({
-    open: activated && open,
+    open: activated && open && front && !behind,
     surfaceRef: panel,
     anchorRefs: anchors,
     dismissOnOutsidePointer: true,
@@ -229,8 +235,11 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       if (reason === "outside") {
         // 목표 상세나 대화 시트 위에서 열린 별도 모달 팝업(링크 카드·기동 설정 등) 내부 클릭은 외부 클릭으로 접지 않는다.
         const target = event?.target as { closest?: (selector: string) => Element | null; parentElement?: Element | null } | null | undefined;
-        const modalSlot = (typeof target?.closest === "function" ? target : target?.parentElement)?.closest?.('[data-popup-mode="modal"]') ?? null;
+        const pressed = typeof target?.closest === "function" ? target : target?.parentElement;
+        const modalSlot = pressed?.closest?.('[data-popup-mode="modal"]') ?? null;
         if (modalSlot && !modalSlot.contains(panel.current)) return;
+        // 같은 목표를 콘솔과 제독 대화창에서 함께 열면 두 서랍이 한 상태를 쓴다. 저쪽을 누른 것은 바깥이 아니다.
+        if (pressed?.closest?.(`[data-chat-drawer="${id}"]`)) return;
       }
       dismiss(reason === "escape", reason === "outside");
     },
@@ -342,7 +351,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   return <>
     <div className="command-board-chat-layer" data-open={open} inert={!open}>
       <button type="button" className="command-board-chat-scrim" onClick={collapse} tabIndex={-1} aria-label={t("commandBoard.chat.close")} />
-      <section className="command-board-chat" ref={panel} id={panelId} aria-label={t("commandBoard.chat.title")}>
+      <section className="command-board-chat" data-chat-drawer={id} ref={panel} id={panelId} aria-label={t("commandBoard.chat.title")}>
         <header className="command-board-chat-head"
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest("button")) return;
@@ -455,7 +464,7 @@ function ConversationComposer({ recipient, recipientMark, objective, draft, open
   </button>;
   const showDot = !open && (pending || (!seen && hasMessages));
   return (
-    <footer ref={footer} className="command-board-sheet-footer">
+    <footer ref={footer} className="command-board-sheet-footer" data-chat-drawer={objective.id}>
       {(error || settingError) && <p className="command-board-error" role="alert">{error || settingError}</p>}
       {flow}
       <DeliveryNotice delivery={delivery} editor={draft.editor} hasDraft={hasText} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
