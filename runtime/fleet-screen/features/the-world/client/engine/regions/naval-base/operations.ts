@@ -26,7 +26,7 @@ export function updateNavalOperations(
   }
   signals.ready = true;
   signals.count = count;
-  signals.update(dt, camera, reduced, crew);
+  signals.update(dt, camera, reduced, crew, night);
 }
 
 export const operationSignals: NavalBaseStructure = {
@@ -92,7 +92,7 @@ function createSignals(parent: Group) {
 
   return {
     ready: false, count: 0, nextHorn: 0,
-    update(dt: number, camera: Vector3, reduced: boolean, crew: ReadonlyMap<string, LiveActorMotion>) {
+    update(dt: number, camera: Vector3, reduced: boolean, crew: ReadonlyMap<string, LiveActorMotion>, night: number) {
       const active = this.count > 0;
       if (!active && !power) return;
       power = reduced ? Number(active) : Math.min(1, Math.max(0, power + dt * (active ? 1.6 : -0.6)));
@@ -157,7 +157,7 @@ function createSignals(parent: Group) {
         hoist(distance < 110 ? (0.5 - 3.5 * Math.cos(clock * (0.52 + strength * 0.08))) * power : 0);
         if (sortie) {
           sortie.root.visible = true;
-          sortie.update(clock, strength, power);
+          sortie.update(clock, strength, power, night);
         }
       }
       lamps.visible = true;
