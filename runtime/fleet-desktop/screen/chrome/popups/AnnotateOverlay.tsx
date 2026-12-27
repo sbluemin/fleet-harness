@@ -1,20 +1,18 @@
 /**
- * Live page annotation overlay rendered on `@fleet-console/ui/popup-layer` in `modal` (`hold()`, `blocking`) mode.
+ * Screenshot annotation overlay rendered on `@fleet-console/ui/popup-layer` in `modal` (`hold()`, `blocking`) mode.
  *
  * - Positioned directly over `PageArea` at `tier="annotate"` (z-index 40).
  * - Supports element-hover inspection (`actions.annotateInspect`, throttled 90ms), numbered
  *   comment pins, freehand pen, arrow, rectangle, 4 theme-token ink swatches, undo, and clear.
- * - Aligns its interactive stage and converts between stage CSS px and page CSS px using
- *   `computeEmulatedFrameInPage` (emulated offset, fit scale, `viewportPan`) and `state.zoom`.
- * - On Attach: captures a fresh screenshot via `actions.captureScreenshot`, composites strokes
- *   and numbered pins on an offscreen `<canvas>` owned by `ownerDocument`, and calls
- *   `actions.deliverAttachment({ surface, kind: "annotation", pngBase64 })`.
+ * - Keeps a single capture with the tab draft. The stage, marks and attachment all use
+ *   its CSS coordinates even when the live page scrolls, reflows or navigates.
  * - Keeps the overlay open with all marks intact if `delivered !== true` (lane design §6.4).
  */
 
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -58,14 +56,21 @@ export type AnnotateMark =
   | { readonly kind: "stroke"; readonly stroke: AnnotateStroke }
   | { readonly kind: "pin"; readonly pin: AnnotatePin };
 
-export interface AnnotateDraft {
+type UndoStep = { readonly kind: "add" } | { readonly kind: "delete"; readonly index: number; readonly pin: AnnotatePin };
+
+interface AnnotationEdits {
   readonly marks: readonly AnnotateMark[];
+  readonly undo: readonly UndoStep[];
+}
+
+export interface AnnotateDraft extends AnnotationEdits {
+  readonly shot: ChromeCaptureResult | null;
   readonly draftPin: AnnotatePoint | null;
   readonly commentText: string;
 }
 
 export function hasAnnotateDraftContent(draft: AnnotateDraft): boolean {
-  return draft.marks.length > 0 || draft.commentText.trim().length > 0;
+  return draft.marks.length > 0 || draft.undo.length > 0 || draft.commentText.trim().length > 0;
 }
 
 class AnnotateTabMismatchError extends Error {
@@ -384,38 +389,38 @@ function isAnnotateElementInfo(value: unknown): value is AnnotateElementInfo {
 }
 
 async function defaultComposeAnnotatedPng(
-  doc: Document,
+  image: HTMLImageElement,
   shot: ChromeCaptureResult,
   marks: readonly AnnotateMark[],
   pinColor: string,
 ): Promise<string> {
-  const win = doc.defaultView;
-  const ImageCtor = win?.Image ?? Image;
-  return new Promise<string>((resolve, reject) => {
-    const image = new ImageCtor();
-    image.onload = () => {
-      const out = doc.createElement("canvas");
-      out.width = image.naturalWidth || shot.width;
-      out.height = image.naturalHeight || shot.height;
-      const ctx = out.getContext("2d");
-      if (!ctx) {
-        resolve(shot.data);
-        return;
-      }
-      ctx.drawImage(image, 0, 0, out.width, out.height);
-      const factor = shot.width > 0 ? out.width / shot.width : 1;
-      const pins: AnnotatePin[] = [];
-      for (const mark of marks) {
-        if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, factor);
-        else pins.push(mark.pin);
-      }
-      drawAnnotatePins(ctx, pins, factor, pinColor);
-      const encoded = out.toDataURL("image/png").split(",")[1] ?? "";
-      resolve(encoded || shot.data);
-    };
-    image.onerror = () => reject(new Error("Failed to decode captured screenshot"));
-    image.src = `data:${shot.mime};base64,${shot.data}`;
-  });
+  const out = image.ownerDocument.createElement("canvas");
+  out.width = image.naturalWidth;
+  out.height = image.naturalHeight;
+  const ctx = out.getContext("2d");
+  if (!ctx) throw new Error("Unable to draw annotation");
+  ctx.drawImage(image, 0, 0);
+  const factor = out.width / shot.width;
+  const pins: AnnotatePin[] = [];
+  for (const mark of marks) {
+    if (mark.kind === "stroke") drawAnnotateStroke(ctx, mark.stroke, factor);
+    else pins.push(mark.pin);
+  }
+  drawAnnotatePins(ctx, pins, factor, pinColor);
+  return out.toDataURL("image/png").split(",")[1] ?? "";
+}
+
+function fitCapture(shot: ChromeCaptureResult, page: ViewportRect, zoom: number) {
+  const ratio = Math.min(1 / zoom, page.width / shot.width, page.height / shot.height);
+  const width = Math.round(shot.width * ratio);
+  const height = Math.round(shot.height * ratio);
+  return {
+    width, height,
+    offsetX: Math.floor((page.width - width) / 2),
+    offsetY: Math.floor((page.height - height) / 2),
+    scale: ratio * zoom,
+    panX: 0, panY: 0, emulated: false,
+  };
 }
 
 export interface AnnotateOverlayProps {
@@ -465,15 +470,24 @@ export function AnnotateOverlay({
 }: AnnotateOverlayProps): ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const commentInputRef = useRef<HTMLInputElement | null>(null);
   const swatchRefs = useRef<Partial<Record<InkKey, HTMLButtonElement | null>>>({});
 
-  const [marks, setMarks] = useState<readonly AnnotateMark[]>(() => initialDraft?.marks ?? initialMarks ?? []);
+  const [shot, setShot] = useState(() => initialDraft?.shot ?? null);
+  const [imageState, setImageState] = useState<"loading" | "ready" | "failed">("loading");
+  const imageReady = imageState === "ready";
+  const imageSrc = useMemo(() => shot && `data:${shot.mime};base64,${shot.data}`, [shot]);
+  const [{ marks, undo }, setEdits] = useState<AnnotationEdits>(() => ({
+    marks: initialDraft?.marks ?? initialMarks ?? [],
+    undo: initialDraft?.undo ?? initialMarks?.map(() => ({ kind: "add" })) ?? [],
+  }));
   const [tool, setTool] = useState<AnnotateTool>("comment");
   const [colorKey, setColorKey] = useState<InkKey>("red");
   const [draftPin, setDraftPin] = useState<AnnotatePoint | null>(() => initialDraft?.draftPin ?? null);
   const [commentText, setCommentText] = useState(() => initialDraft?.commentText ?? "");
+  const [promptComment, setPromptComment] = useState(false);
   const [hover, setHover] = useState<AnnotateElementInfo | null>(initialHover);
   const [attaching, setAttaching] = useState(false);
 
@@ -483,8 +497,8 @@ export function AnnotateOverlay({
   );
   const activeTabIdRef = useRef<string | null>(currentTabId);
   activeTabIdRef.current = currentTabId;
-  const draftRef = useRef<AnnotateDraft>({ marks, draftPin, commentText });
-  draftRef.current = { marks, draftPin, commentText };
+  const draftRef = useRef<AnnotateDraft>({ shot, marks, undo, draftPin, commentText });
+  draftRef.current = { shot, marks, undo, draftPin, commentText };
   const tabSwitchHandledRef = useRef(false);
 
   useEffect(() => {
@@ -500,6 +514,22 @@ export function AnnotateOverlay({
     }
   }, [currentTabId, onTabSwitch, onClose]);
 
+  // Busy notifications replace the live surface snapshot during capture. Only opening
+  // a new session should request pixels, never a snapshot update or an attach retry.
+  const captureRef = useRef(() => actions.captureScreenshot({ surface: state.surface }));
+  useEffect(() => {
+    if (shot || (originTabIdRef.current !== null && currentTabId !== originTabIdRef.current)) return;
+    let cancelled = false;
+    void captureRef.current().then((result) => {
+      if (cancelled) return;
+      if (result?.data && result.width > 0 && result.height > 0) setShot(result);
+      else setImageState("failed");
+    }).catch(() => {
+      if (!cancelled) setImageState("failed");
+    });
+    return () => { cancelled = true; };
+  }, [currentTabId, shot]);
+
   const drawingRef = useRef<AnnotateStroke | null>(null);
   const inspectSeqRef = useRef(0);
   const inspectWaitingRef = useRef(false);
@@ -509,17 +539,23 @@ export function AnnotateOverlay({
   const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
   const activeTab = activeTabOf(state);
   const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
-  const emulatedFrame = computeEmulatedFrameInPage(
+  const liveFrame = computeEmulatedFrameInPage(
     hasRect ? pageRect.width : 0,
     hasRect ? pageRect.height : 0,
     effectiveViewport,
     zoom,
     viewportPan,
   );
-  const frameScale = emulatedFrame.scale > 0 && Number.isFinite(emulatedFrame.scale) ? emulatedFrame.scale : 1;
+  // Preserve 1:1 device panning only while the viewport still describes this capture.
+  const actual = shot && effectiveViewport?.displayScale === "actual"
+    && effectiveViewport.preset !== "responsive"
+    && effectiveViewport.width === shot.width && effectiveViewport.height === shot.height;
+  const emulatedFrame = shot && hasRect && !actual
+    ? fitCapture(shot, pageRect, zoom)
+    : liveFrame;
   const panX = emulatedFrame.panX;
   const panY = emulatedFrame.panY;
-  const stageScale = frameScale / zoom;
+  const stageScale = emulatedFrame.scale / zoom;
 
   const viewportKey = effectiveViewport
     ? `${effectiveViewport.preset}:${effectiveViewport.width}x${effectiveViewport.height}:${effectiveViewport.displayScale ?? "fit"}`
@@ -582,10 +618,8 @@ export function AnnotateOverlay({
   }, [redrawCanvas]);
 
   useEffect(() => {
-    if (draftPin) {
-      commentInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [draftPin]);
+    if (draftPin && imageReady) commentInputRef.current?.focus({ preventScroll: true });
+  }, [draftPin, imageReady]);
 
   const stagePointFromClient = (
     clientX: number,
@@ -627,17 +661,38 @@ export function AnnotateOverlay({
       });
   };
 
+  const addMark = (mark: AnnotateMark): void => {
+    setEdits({ marks: [...marks, mark], undo: [...undo, { kind: "add" }] });
+  };
+
+  const undoEdit = (): void => {
+    const last = undo.at(-1);
+    if (!last) return;
+    const restored = [...marks];
+    if (last.kind === "delete") restored.splice(last.index, 0, { kind: "pin", pin: last.pin });
+    else restored.pop();
+    setEdits({ marks: restored, undo: undo.slice(0, -1) });
+  };
+
+  const promptIfWriting = (): boolean => {
+    if (!draftPin || !commentText.trim()) return false;
+    setPromptComment(true);
+    commentInputRef.current?.focus({ preventScroll: true });
+    return true;
+  };
+
   const cancelDraftPin = (): void => {
+    setPromptComment(false);
     setDraftPin(null);
     setCommentText("");
+    setHover(null);
   };
 
   const confirmDraftPin = (): void => {
     const trimmed = commentText.trim();
     if (!draftPin || !trimmed) return;
-    setMarks((prev) => [...prev, { kind: "pin", pin: { x: draftPin.x, y: draftPin.y, text: trimmed } }]);
+    addMark({ kind: "pin", pin: { ...draftPin, text: trimmed } });
     cancelDraftPin();
-    setHover(null);
   };
 
   const handleCanvasPointerDown = (event: PointerEvent<HTMLCanvasElement>): void => {
@@ -646,7 +701,7 @@ export function AnnotateOverlay({
     event.preventDefault();
     if (tool === "comment") {
       if (draftPin) {
-        cancelDraftPin();
+        if (!promptIfWriting()) cancelDraftPin();
         return;
       }
       setDraftPin(p);
@@ -696,7 +751,7 @@ export function AnnotateOverlay({
     const active = drawingRef.current;
     if (!active) return;
     drawingRef.current = null;
-    setMarks((prev) => [...prev, { kind: "stroke", stroke: active }]);
+    addMark({ kind: "stroke", stroke: active });
   };
 
   const handleCommentKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -712,29 +767,23 @@ export function AnnotateOverlay({
   };
 
   const handleAttach = (): void => {
-    if (marks.length === 0 || state.busy || attaching) return;
+    if (marks.length === 0 || state.busy || attaching || promptIfWriting()) return;
     const startedTabId = originTabIdRef.current;
     if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
       if (onTabMismatch) onTabMismatch();
       else onDeliverFailed();
       return;
     }
-    const doc = rootRef.current?.ownerDocument;
-    if (!doc) return;
+    const image = imageRef.current;
+    if (!image || !shot || !imageReady) return;
     setAttaching(true);
     const pinColor = readSwatchColor("blue");
 
-    void Promise.resolve(actions.captureScreenshot({ surface: state.surface }))
-      .then(async (shot) => {
-        if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
-          throw new AnnotateTabMismatchError();
-        }
-        if (!shot || !shot.data || shot.width <= 0) {
-          throw new Error("Empty screenshot capture");
-        }
-        const pngBase64 = composePng
-          ? await composePng(shot, marks, pinColor)
-          : await defaultComposeAnnotatedPng(doc, shot, marks, pinColor);
+    const composed = composePng
+      ? composePng(shot, marks, pinColor)
+      : defaultComposeAnnotatedPng(image, shot, marks, pinColor);
+    void composed
+      .then((pngBase64) => {
         if (!pngBase64) throw new Error("Empty composed annotation PNG");
         if (startedTabId !== null && activeTabIdRef.current !== startedTabId) {
           throw new AnnotateTabMismatchError();
@@ -821,7 +870,7 @@ export function AnnotateOverlay({
     : "";
 
   const handleOverlayPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-    if (event.target === rootRef.current && draftPin) {
+    if (!attaching && event.target === rootRef.current && draftPin && !promptIfWriting()) {
       cancelDraftPin();
     }
   };
@@ -853,7 +902,26 @@ export function AnnotateOverlay({
         style={overlayStyle}
         onPointerDown={handleOverlayPointerDown}
       >
-        <div ref={stageRef} className="fc-annotate-stage" style={stageStyle}>
+        <div ref={stageRef} className="fc-annotate-stage" style={stageStyle} inert={!imageReady || attaching}>
+          {shot && imageSrc && (
+            <div className="fc-annotate-clip">
+              <img
+                ref={imageRef}
+                alt=""
+                draggable={false}
+                src={imageSrc}
+                style={{
+                  position: "absolute",
+                  left: -panX,
+                  top: -panY,
+                  width: shot.width * stageScale,
+                  height: shot.height * stageScale,
+                }}
+                onLoad={() => setImageState("ready")}
+                onError={() => setImageState("failed")}
+              />
+            </div>
+          )}
           <canvas
             ref={canvasRef}
             className={`fc-sketch${tool === "comment" ? " is-comment" : ""}`}
@@ -867,7 +935,7 @@ export function AnnotateOverlay({
             }}
           />
 
-          {hover && hoverBox && (
+          {hover && hoverBox && !commentText && (
             <>
               <div className="fc-annotate-clip" aria-hidden="true">
                 <div
@@ -889,7 +957,9 @@ export function AnnotateOverlay({
                     : { top: `${clampedHoverBottom + 6}px` }),
                 }}
               >
+                <span className="fc-hovercard-key">{t("annotate.liveElement")}</span>
                 <span className="fc-hovercard-name">{hoverName}</span>
+                <span className="fc-hovercard-key">{t("annotate.size")}</span>
                 <span className="fc-hovercard-value">{`${hover.box.width}×${hover.box.height}`}</span>
                 {hover.component && (
                   <>
@@ -939,7 +1009,10 @@ export function AnnotateOverlay({
                       type="button"
                       aria-label={t("removePin", { n: String(n) })}
                       onClick={() => {
-                        setMarks((prev) => prev.filter((_m, i) => i !== index));
+                        setEdits({
+                          marks: marks.filter((_m, i) => i !== index),
+                          undo: [...undo, { kind: "delete", index, pin: mark.pin }],
+                        });
                       }}
                     >
                       {String(n)}
@@ -968,8 +1041,8 @@ export function AnnotateOverlay({
                 style={{
                   left: `clamp(8px, calc(${draftPinStage.x}px - 14px), max(8px, calc(100% - 328px)))`,
                   top:
-                    hasRect && draftPinStage.y + 64 > emulatedFrame.height
-                      ? `${Math.max(8, draftPinStage.y - 54)}px`
+                    hasRect && draftPinStage.y + 96 > emulatedFrame.height
+                      ? `${Math.max(8, draftPinStage.y - 86)}px`
                       : `calc(${draftPinStage.y}px + 18px)`,
                 }}
               >
@@ -980,9 +1053,22 @@ export function AnnotateOverlay({
                   placeholder={t("commentPlaceholder")}
                   aria-label={t("commentPlaceholder")}
                   value={commentText}
-                  onChange={(event) => setCommentText(event.currentTarget.value)}
+                  aria-describedby={promptComment ? "fc-comment-prompt" : undefined}
+                  onChange={(event) => {
+                    setPromptComment(false);
+                    setCommentText(event.currentTarget.value);
+                  }}
                   onKeyDown={handleCommentKeyDown}
                 />
+                <button
+                  className="fc-icon"
+                  type="button"
+                  title={t("commentCancel")}
+                  aria-label={t("commentCancel")}
+                  onClick={cancelDraftPin}
+                >
+                  <CloseGlyph />
+                </button>
                 <button
                   className="fc-comment-ok"
                   type="button"
@@ -993,6 +1079,11 @@ export function AnnotateOverlay({
                 >
                   <CheckGlyph />
                 </button>
+                {promptComment && (
+                  <span className="fc-comment-prompt" id="fc-comment-prompt" role="alert">
+                    {t("annotate.finishComment")}
+                  </span>
+                )}
               </div>
             </>
           )}
@@ -1004,6 +1095,9 @@ export function AnnotateOverlay({
           aria-label={t("annotate")}
           style={guardInset ? { bottom: guardInset } : undefined}
         >
+          <span className="fc-annotate-status" role="status">
+            {imageState === "failed" ? t("annotate.captureFailed") : imageReady ? t("annotate.frozen") : t("control.action.capture")}
+          </span>
           <div className="fc-sketch-group">
             {(["comment", "pen", "arrow", "rect"] as const).map((entry) => (
               <button
@@ -1014,6 +1108,7 @@ export function AnnotateOverlay({
                 aria-label={t(`tool.${entry}`)}
                 aria-pressed={tool === entry}
                 onClick={() => {
+                  if (promptIfWriting()) return;
                   setTool(entry);
                   cancelDraftPin();
                 }}
@@ -1052,10 +1147,10 @@ export function AnnotateOverlay({
             <button
               className="fc-icon"
               type="button"
-              disabled={marks.length === 0 || attaching}
+              disabled={undo.length === 0 || attaching}
               title={t("undo")}
               aria-label={t("undo")}
-              onClick={() => setMarks((prev) => prev.slice(0, -1))}
+              onClick={undoEdit}
             >
               <UndoGlyph />
             </button>
@@ -1064,7 +1159,8 @@ export function AnnotateOverlay({
               type="button"
               disabled={marks.length === 0 || attaching}
               onClick={() => {
-                setMarks([]);
+                if (promptIfWriting()) return;
+                setEdits({ marks: [], undo: [] });
                 cancelDraftPin();
                 onClear?.();
               }}
@@ -1077,7 +1173,7 @@ export function AnnotateOverlay({
             <button
               className="fc-button is-primary"
               type="button"
-              disabled={marks.length === 0 || state.busy || attaching}
+              disabled={marks.length === 0 || state.busy || attaching || !imageReady}
               onClick={handleAttach}
             >
               {t("attachMarks", { count: String(marks.length) })}
