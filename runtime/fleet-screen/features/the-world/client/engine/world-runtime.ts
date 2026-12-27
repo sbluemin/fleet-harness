@@ -3686,7 +3686,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (NAVAL_BASE_ENABLED) {
       const { pier } = NAVAL_BASE_LAYOUT;
       updateNavalOperations(scene, onWatch, elapsed, dt, skyLighting.nightFactor, camera.position, reduceMotionNow,
-        currentLifecycle === "open" && Math.hypot(playerCtrl.player.x - pier.x, playerCtrl.player.z - pier.z) < 124);
+        currentLifecycle === "open" && Math.hypot(playerCtrl.player.x - pier.x, playerCtrl.player.z - pier.z) < 124, director.motions);
     }
     livingWorkflowCamScratch.x = camera.position.x;
     livingWorkflowCamScratch.z = camera.position.z;

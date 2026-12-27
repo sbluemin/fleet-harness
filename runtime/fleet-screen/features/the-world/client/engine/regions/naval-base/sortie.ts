@@ -23,6 +23,7 @@ function sample(t: number, lane: number, out: Vector3) {
 
 export function createSortie(parent: Group, fleet: Group) {
   const jets = [makeDeckJet(fleet), makeDeckJet(fleet), makeDeckJet(fleet)];
+  const wheels = jets.map(jet => jet.getObjectByName("LandingGear"));
   const trails = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({
     color: 0xc6edff, transparent: true, opacity: 0.52, depthWrite: false,
   }), samples * 2 * jets.length);
@@ -47,6 +48,8 @@ export function createSortie(parent: Group, fleet: Group) {
         if (!jet.visible) continue;
         const t = Math.max(0, age - 1.6);
         const angle = sample(t, i, jet.position);
+        const gear = wheels[i];
+        if (gear) gear.visible = t < 4.24;
         const bank = Math.min(1, Math.max(0, (t - 4) * 2), Math.max(0, Math.PI * 0.85 - angle) * 3);
         jet.rotation.set(-0.58 * bank, angle, 0.4 * (1 - Math.exp(-Math.max(0, t - 3.65))), "YZX");
         const fade = Math.min(1, age * 2, (18 - age) / 2, power);
