@@ -76,7 +76,7 @@ import {
   type WorldVillageLandmark,
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { PropSlot, PropTarget, WorldWardrobe } from "./props/contract.js";
+import type { PropSlot, PropTarget, WorldCollection, WorldWardrobe } from "./props/contract.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   subscribeServerConsoleChannel,
@@ -835,6 +835,7 @@ export interface WorldDetailReturnFocus {
 }
 
 export interface WorldStoreSnapshot {
+  readonly collection?: WorldCollection | undefined;
   readonly lifecycle: WorldLifecycleState;
   /** 백그라운드 절전 상주(`suspended`)에서 재진입 중일 때 짧은 진입 애니메이션을 구동한다. */
   readonly resumeDive: boolean;
@@ -2790,6 +2791,17 @@ function notifyPropUnlocks(server: ServerStore, ids: readonly string[], initial:
   if (server !== getActiveServer()) return;
   for (const listener of propListeners) listener(ids, initial ? "initial" : "play");
 }
+
+async function collectionUnavailable(): Promise<WorldActivityMutationResult> {
+  return { applied: false, reason: "unsupported_host" };
+}
+
+export const openWorldBoxes = (_count = 1) => collectionUnavailable();
+export const craftWorldBlueprint = (_id: string) => collectionUnavailable();
+export const upgradeWorldProp = (_id: string) => collectionUnavailable();
+export const setWorldPropColor = (_id: string, _color: number) => collectionUnavailable();
+export const setWorldExhibits = (_ids: readonly string[]) => collectionUnavailable();
+export const setWorldReaction = (_commodoreId: string, _id: string | null) => collectionUnavailable();
 
 export async function craftWorldPropResult(id: string): Promise<"crafted" | "insufficient_items" | "already_owned" | "request_failed"> {
   const { server } = resolveBucket();

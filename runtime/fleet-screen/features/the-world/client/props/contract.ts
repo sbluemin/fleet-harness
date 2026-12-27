@@ -34,3 +34,7 @@ export interface WorldPropSet {
   readonly name: PropText;
   readonly props: readonly WorldProp[];
 }
+
+export type {
+  WorldBoxDrop, WorldCollection, WorldCollectionAction, WorldCollectionCost, WorldCollectionSnapshot, WorldPropLevel,
+} from "@fleet-console/protocol/features/the-world/shared/world-collection";

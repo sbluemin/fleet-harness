@@ -1,3 +1,4 @@
+import type { WorldBoxDrop, WorldCollection, WorldCollectionAction } from "./world-collection.js";
 import {
   isWorldAdmiralHat,
   type WorldAdmiralHat,
@@ -188,6 +189,7 @@ export function sanitizeWorldWardrobe(raw: unknown): WorldWardrobe {
 }
 
 export interface WorldActivityMutation {
+  readonly collection?: WorldCollectionAction | undefined;
   readonly wardrobe?: { readonly acquire: readonly string[] }
     | { readonly target: string; readonly slot: WorldPropSlot; readonly id: string | null } | undefined;
   readonly itemDeltas?: readonly WorldActivityItemDelta[] | undefined;
@@ -210,7 +212,7 @@ export type WorldActivityMutationRejectionReason =
   | "request_failed";
 
 export type WorldActivityMutationResult =
-  | { readonly applied: true }
+  | { readonly applied: true; readonly drops?: readonly WorldBoxDrop[] }
   | { readonly applied: false; readonly reason: WorldActivityMutationRejectionReason };
 
 export const THE_WORLD_PERSISTED_FIELDS = [
@@ -738,6 +740,7 @@ export function formatWorldDistrictId(commodoreId: string, theaterId: string): s
  * 원자 병합 시 미지 최상위 필드를 그대로 보존한다.
  */
 export interface TheWorldPersistedState {
+  readonly collection?: WorldCollection | undefined;
   readonly version: typeof THE_WORLD_STATE_VERSION;
   readonly weatherMode: WorldWeatherMode;
   readonly auroraEnabled: boolean;
