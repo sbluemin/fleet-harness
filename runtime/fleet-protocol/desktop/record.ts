@@ -3,6 +3,8 @@ import { RESULT_LIMITS } from "../features/objectives/shared/results.js";
 // Target identities belong to the Browser and Computer Use channels, never to the codec.
 export const DESKTOP_RECORD_MAX_SEGMENTS = 16;
 export const DESKTOP_RECORD_MAX_MS = 10_000;
+export const DESKTOP_RECORD_RETAIN_MS = 120_000;
+export const DESKTOP_RECORD_MAX_RETAINED = 3;
 export const DESKTOP_RECORD_MAX_EDGE = 1280;
 export const DESKTOP_RECORD_MAX_BYTES = RESULT_LIMITS.imageBytes;
 export const DESKTOP_RECORD_FRAME_MS = 60;

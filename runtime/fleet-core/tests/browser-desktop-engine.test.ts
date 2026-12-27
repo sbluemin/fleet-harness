@@ -372,6 +372,10 @@ describe("desktop native browser engine", () => {
           if (recordCommands.some((entry) => entry.id === command.id)) continue;
           const params = command.params as unknown as DesktopBrowserRecordParams;
           recordCommands.push({ id: command.id, params });
+          if (params.command.action === "start" && params.command.id === "rec-busy-active") {
+            queueMicrotask(() => engine.relay("manager", { results: [{ id: command.id, error: "record_busy_active" }] }));
+            continue;
+          }
           const reply: DesktopRecordReply = params.command.action === "start"
             ? { status: "started" }
             : params.command.action === "stop"
@@ -415,6 +419,9 @@ describe("desktop native browser engine", () => {
 
     // Foreign space tab is rejected.
     await expect(service.record(callerA, { command: { action: "start", id: "rec-foreign" }, tabId: tabB.id })).rejects.toMatchObject({ code: "browser_space_read_only" });
+
+    // Desktop CDP record errors unwrap the method prefix into BrowserPolicyError codes.
+    await expect(service.record(callerA, { command: { action: "start", id: "rec-busy-active" }, tabId: tabA.id })).rejects.toMatchObject({ code: "record_busy_active" });
 
     // Start + stop happy path on caller-writable tab; sibling cannot stop/cancel caller's recording.
     const started = await service.record(callerA, {

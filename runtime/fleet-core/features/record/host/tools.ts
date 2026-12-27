@@ -4,17 +4,36 @@ import path from "node:path";
 import { z } from "zod";
 import {
   DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS,
+  DESKTOP_RECORD_MAX_RETAINED, DESKTOP_RECORD_RETAIN_MS,
   isDesktopRecordReply, type DesktopRecordCaptureGap, type DesktopRecordCommand, type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
 import type { ChromeRecording } from "../../browser/host/mcp.js";
 import type { BrowserCaller, BrowserService } from "../../browser/host/service.js";
 import type { ComputerUseService } from "../../computer-use/host/computer-use.js";
 
+const DEFAULT_ACTIVE_WAIT_MS = DESKTOP_RECORD_MAX_MS + 2_000;
+const DEFAULT_FULL_WAIT_MS = 2_000;
+const DEFAULT_POLL_INTERVAL_MS = 250;
+
+export class RecordToolError extends Error {
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+  constructor(code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "RecordToolError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
 export interface RecordToolDeps {
   readonly browser: Pick<BrowserService, "record">;
   readonly computerUse: Pick<ComputerUseService, "record">;
   readonly evidenceDirectory: (sessionId: string) => string | null;
   readonly dataDir: string;
+  readonly activeWaitMs?: number;
+  readonly fullWaitMs?: number;
+  readonly pollIntervalMs?: number;
 }
 export interface RecordToolCtx {
   readonly objectiveId: string | null;
@@ -113,7 +132,161 @@ async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRec
   } catch { throw new Error("record_save_failed"); }
 }
 
+type BusyCode = "record_busy" | "record_busy_active" | "record_busy_full";
+type RecordTarget = z.infer<typeof start>["target"];
+
+interface Waiter {
+  wake: () => void;
+}
+
+interface TrackedRecording {
+  readonly startedAt: number;
+  readonly activeUntil: number;
+  readonly expiresAt: number;
+}
+
+class TargetTracker {
+  private readonly records = new Map<string, TrackedRecording>();
+  private readonly queue: Waiter[] = [];
+
+  private prune(now: number): void {
+    for (const [id, entry] of this.records) {
+      if (entry.expiresAt <= now) this.records.delete(id);
+    }
+  }
+
+  markStarted(id: string, now: number): void {
+    this.prune(now);
+    const activeUntil = now + DESKTOP_RECORD_MAX_MS;
+    this.records.set(id, {
+      startedAt: now,
+      activeUntil,
+      expiresAt: activeUntil + DESKTOP_RECORD_RETAIN_MS,
+    });
+  }
+
+  markReleased(id: string): void {
+    if (this.records.delete(id)) this.wakeHead();
+  }
+
+  enqueue(waiter: Waiter): void {
+    this.queue.push(waiter);
+  }
+
+  dequeue(waiter: Waiter): void {
+    const idx = this.queue.indexOf(waiter);
+    if (idx === -1) return;
+    this.queue.splice(idx, 1);
+    if (idx === 0) this.wakeHead();
+  }
+
+  isHead(waiter: Waiter): boolean {
+    return this.queue[0] === waiter;
+  }
+
+  wakeHead(): void {
+    this.queue[0]?.wake();
+  }
+
+  estimateRetrySeconds(kind: BusyCode, now: number): number {
+    this.prune(now);
+    const maxActiveSec = Math.ceil(DESKTOP_RECORD_MAX_MS / 1000);
+    const maxRetainSec = Math.ceil(DESKTOP_RECORD_RETAIN_MS / 1000);
+    let latestActiveUntil: number | undefined;
+    let earliestExpiry: number | undefined;
+    for (const entry of this.records.values()) {
+      if (entry.activeUntil > now && (latestActiveUntil === undefined || entry.activeUntil > latestActiveUntil)) {
+        latestActiveUntil = entry.activeUntil;
+      }
+      if (entry.expiresAt > now && (earliestExpiry === undefined || entry.expiresAt < earliestExpiry)) {
+        earliestExpiry = entry.expiresAt;
+      }
+    }
+    if (kind === "record_busy_active") {
+      const remainingMs = latestActiveUntil !== undefined ? Math.max(1_000, latestActiveUntil - now) : DESKTOP_RECORD_MAX_MS;
+      return Math.max(1, Math.min(maxActiveSec, Math.ceil(remainingMs / 1000)));
+    }
+    if (kind === "record_busy_full") {
+      const remainingMs = earliestExpiry !== undefined ? Math.max(1_000, earliestExpiry - now) : DESKTOP_RECORD_RETAIN_MS;
+      return Math.max(1, Math.min(maxRetainSec, Math.ceil(remainingMs / 1000)));
+    }
+    if (latestActiveUntil !== undefined) {
+      return Math.max(1, Math.min(maxActiveSec, Math.ceil(Math.max(1_000, latestActiveUntil - now) / 1000)));
+    }
+    if (this.records.size >= DESKTOP_RECORD_MAX_RETAINED && earliestExpiry !== undefined) {
+      return Math.max(1, Math.min(maxRetainSec, Math.ceil(Math.max(1_000, earliestExpiry - now) / 1000)));
+    }
+    return maxActiveSec;
+  }
+}
+
+function recordErrorCode(error: unknown): string | null {
+  if (error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string") {
+    return (error as { code: string }).code;
+  }
+  return error instanceof Error ? error.message : null;
+}
+
+function isBusyCode(code: string | null): code is BusyCode {
+  return code === "record_busy" || code === "record_busy_active" || code === "record_busy_full";
+}
+
+function buildBusyError(kind: BusyCode, tracker: TargetTracker, waitedMs: number, now: number): RecordToolError {
+  const retryAfterSeconds = tracker.estimateRetrySeconds(kind, now);
+  const waitedSec = Math.max(1, Math.round(waitedMs / 1000));
+  if (kind === "record_busy_active") {
+    return new RecordToolError(
+      kind,
+      `Another recording is currently active on this target (each recording runs up to ${DESKTOP_RECORD_MAX_MS / 1000}s). Waited ${waitedSec}s and no slot opened. Retry in about ${retryAfterSeconds}s.`,
+      { reason: "another_recording_active", retryAfterSeconds, waitedMs },
+    );
+  }
+  if (kind === "record_busy_full") {
+    return new RecordToolError(
+      kind,
+      `The recorder is full with ${DESKTOP_RECORD_MAX_RETAINED} unretrieved recordings waiting for stop or cancel (retained up to ${DESKTOP_RECORD_RETAIN_MS / 1000}s each). Retry once an earlier caller retrieves its clip or in about ${retryAfterSeconds}s when the oldest clip expires.`,
+      { reason: "unretrieved_recordings_full", retryAfterSeconds, waitedMs },
+    );
+  }
+  return new RecordToolError(
+    kind,
+    `The recorder is still busy after waiting ${waitedSec}s (another recording may be active for up to ${DESKTOP_RECORD_MAX_MS / 1000}s, or up to ${DESKTOP_RECORD_MAX_RETAINED} unretrieved clips may be retained for up to ${DESKTOP_RECORD_RETAIN_MS / 1000}s). Retry in about ${retryAfterSeconds}s.`,
+    { reason: "recorder_busy", retryAfterSeconds, waitedMs },
+  );
+}
+
+function waitUntilWokenOrTimeout(waiter: Waiter, ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      waiter.wake = () => {};
+      resolve();
+    };
+    waiter.wake = done;
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export function createRecordToolSpecs(deps: RecordToolDeps) {
+  const activeWaitMs = Math.max(0, deps.activeWaitMs ?? DEFAULT_ACTIVE_WAIT_MS);
+  const fullWaitMs = Math.max(0, deps.fullWaitMs ?? DEFAULT_FULL_WAIT_MS);
+  const pollIntervalMs = Math.max(10, deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
+  const trackers = new Map<RecordTarget, TargetTracker>();
+  const trackerFor = (target: RecordTarget): TargetTracker => {
+    let tracker = trackers.get(target);
+    if (!tracker) {
+      tracker = new TargetTracker();
+      trackers.set(target, tracker);
+    }
+    return tracker;
+  };
   // Neither the target nor the opaque Desktop id can be supplied to stop by another caller.
   const sessions = new WeakMap<AbortSignal, { stop: (signal: AbortSignal) => Promise<DesktopRecordReply>; cancel: () => Promise<void> }>();
   async function begin(input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
@@ -121,39 +294,117 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
     const send = resolveTarget(deps, ctx, args);
     const { session, lifetime, signal } = ctx;
     if (sessions.has(session)) throw new Error("record_already_started");
-    const id = randomUUID();
     const ended = AbortSignal.any([session, lifetime]);
+    if (ended.aborted || signal.aborted) throw new Error("record_cancelled");
+    const tracker = trackerFor(args.target);
+    const waitAbort = new AbortController();
+    const callSignal = AbortSignal.any([signal, ended, waitAbort.signal]);
+    let currentId = randomUUID();
+    let ready = false;
+    let needsRemoteCancel = false;
+    let cancelled = false;
     const clear = () => {
       ended.removeEventListener("abort", abort);
       if (sessions.get(session) === job) sessions.delete(session);
     };
     const abort = () => { void job.cancel().catch(() => {}); };
-    let ready = false;
     const job = {
       async cancel() {
+        const shouldRemoteCancel = needsRemoteCancel;
+        const cancelId = currentId;
+        cancelled = true;
+        ready = false;
+        needsRemoteCancel = false;
+        waitAbort.abort();
         clear();
-        await send({ action: "cancel", id });
+        if (shouldRemoteCancel) {
+          try { await send({ action: "cancel", id: cancelId }); }
+          finally { tracker.markReleased(cancelId); }
+        } else {
+          tracker.markReleased(cancelId);
+        }
       },
       async stop(call: AbortSignal) {
         if (!ready) throw new Error("record_not_ready");
         ready = false;
+        const stopId = currentId;
         try {
-          const result = await send({ action: "stop", id }, call);
+          const result = await send({ action: "stop", id: stopId }, call);
           if (call.aborted || ended.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+          needsRemoteCancel = false;
           clear();
+          tracker.markReleased(stopId);
           return result;
         } catch (error) { abort(); throw error; }
       },
     };
-    if (ended.aborted || signal.aborted) throw new Error("record_cancelled");
     sessions.set(session, job);
     ended.addEventListener("abort", abort, { once: true });
+    const startedWaitAt = Date.now();
+    const activeDeadline = startedWaitAt + activeWaitMs;
+    let fullDeadline: number | null = null;
+    let lastBusy: BusyCode | null = null;
+    let waiter: Waiter | null = null;
+
+    const tryStart = async (): Promise<boolean> => {
+      if (cancelled || callSignal.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+      currentId = randomUUID();
+      needsRemoteCancel = true;
+      try {
+        const result = await send({ action: "start", id: currentId, region: args.region }, callSignal);
+        if (result.status !== "started" || cancelled || callSignal.aborted || sessions.get(session) !== job) {
+          throw new Error("record_cancelled");
+        }
+        return true;
+      } catch (error) {
+        const code = recordErrorCode(error);
+        if (isBusyCode(code)) {
+          needsRemoteCancel = false;
+          lastBusy = code;
+          if (code === "record_busy_full") {
+            if (fullDeadline === null) fullDeadline = Math.min(activeDeadline, Date.now() + fullWaitMs);
+          } else {
+            fullDeadline = null;
+          }
+          return false;
+        }
+        throw error;
+      }
+    };
+
     try {
-      const result = await send({ action: "start", id, region: args.region }, signal);
-      if (result.status !== "started" || ended.aborted || signal.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+      let startedOk = await tryStart();
+      if (!startedOk) {
+        waiter = { wake: () => {} };
+        tracker.enqueue(waiter);
+        while (!startedOk) {
+          if (cancelled || callSignal.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+          const now = Date.now();
+          const deadline = fullDeadline !== null ? Math.min(activeDeadline, fullDeadline) : activeDeadline;
+          const remaining = deadline - now;
+          if (remaining <= 0) {
+            throw buildBusyError(lastBusy ?? "record_busy", tracker, now - startedWaitAt, now);
+          }
+          const waitMs = tracker.isHead(waiter) ? Math.min(pollIntervalMs, remaining) : remaining;
+          await waitUntilWokenOrTimeout(waiter, waitMs, callSignal);
+          if (cancelled || callSignal.aborted || sessions.get(session) !== job) throw new Error("record_cancelled");
+          if (!tracker.isHead(waiter)) continue;
+          startedOk = await tryStart();
+        }
+      }
       ready = true;
-      return { status: "started", maxDurationMs: DESKTOP_RECORD_MAX_MS, next: "Perform the interaction now, then call stop." };
+      tracker.markStarted(currentId, Date.now());
+      const waitedMs = Date.now() - startedWaitAt;
+      return {
+        status: "started",
+        maxDurationMs: DESKTOP_RECORD_MAX_MS,
+        ...(lastBusy !== null ? { waitedMs } : {}),
+        next: "Perform the interaction now, then call stop.",
+      };
     } catch (error) { abort(); throw error; }
+    finally {
+      if (waiter) tracker.dequeue(waiter);
+    }
   }
   return [
     {

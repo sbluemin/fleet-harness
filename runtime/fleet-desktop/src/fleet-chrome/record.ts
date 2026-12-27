@@ -41,6 +41,7 @@ export function createChromeRecorder(host: FleetChromeHost) {
       if (renderId) renders.set(renderId, finish);
       const result = await host.run({ ...request, action: "record_frame", input: { tabId, controlId, region, renderId } });
       if (result.error === "response_too_large") throw new Error("record_too_large");
+      if (result.error === "record_busy") throw new Error("record_busy");
       if (result.error && !["chrome_tab_outside_group", "record_chrome_access_lost", "tab_required", "tab_closed", "tab_not_found"].includes(result.error)) {
         throw new Error("record_capture_failed");
       }
