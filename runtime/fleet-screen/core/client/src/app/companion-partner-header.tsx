@@ -12,14 +12,14 @@ import { AvatarContextPill } from "../../../../features/workspace/client/convers
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { claimChatOpenHopForWelcome } from "./companion-chat-hop.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
-import { matchesPartnerName, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
+import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
 
 const TEXT = {
   ko: {
     change: (name: string) => `지금 상대 ${name}. 눌러서 바꾸기`,
     back: "제독에게 돌아가기", backWaiting: "제독에게 돌아가기. 확인할 일이 있어요",
-    list: "말할 상대", find: "이름으로 찾기", none: "그런 이름은 없어요.",
+    list: "말할 상대", find: "이름이나 마지막 말로 찾기", none: "검색 결과가 없어요.",
     asks: (name: string) => `${name}, 답을 기다려요`, replied: (name: string) => `${name}, 새 답을 남겼어요`,
     more: (n: number) => `${n}명 더 보기`,
     current: "지금 상대", ask: "답 기다림", new: "새 답", running: "답하는 중", draft: "쓰던 글",
@@ -29,7 +29,7 @@ const TEXT = {
   en: {
     change: (name: string) => `Talking to ${name}. Press to change`,
     back: "Back to Admiral", backWaiting: "Back to Admiral. Something is waiting for you",
-    list: "Who to talk to", find: "Find by name", none: "No one by that name.",
+    list: "Who to talk to", find: "Find by name or last message", none: "No matches.",
     asks: (name: string) => `${name} is waiting for your answer`, replied: (name: string) => `${name} left a new reply`,
     more: (n: number) => `Show ${n} more`,
     current: "Talking now", ask: "Needs answer", new: "New reply", running: "Working", draft: "Draft",
@@ -221,11 +221,20 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
   const byId = useMemo(() => new Map(partners.map((partner) => [partner.id, partner])), [partners]);
   const ids = useMemo(() => {
     const known = new Set(order);
-    const all: (string | null)[] = [null, ...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
-    return all.filter((id) => (id === null || byId.has(id)) && matchesPartnerName(id === null ? admiralName : byId.get(id)!.name, query));
+    const all = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
+    const names: (string | null)[] = matchesPartnerText(admiralName, query) ? [null] : [];
+    const messages: string[] = [];
+    for (const id of all) {
+      const partner = byId.get(id);
+      if (!partner) continue;
+      if (matchesPartnerText(partner.name, query)) names.push(id);
+      else if (matchesPartnerText(partner.last, query)) messages.push(id);
+    }
+    return [...names, ...messages];
   }, [admiralName, byId, order, partners, query]);
-  // 답을 기다리는 사람이 먼저이므로, 지금 상대가 아닌 첫 줄이 곧 다음에 갈 사람이다.
-  const chosen = active !== undefined && ids.includes(active) ? active : ids.find((id) => id !== partnerId) ?? ids[0];
+  // 검색 중에는 지금 상대라도 첫 결과를 고른다. 이름 대신 다른 상대의 마지막 말로 넘어가지 않게 한다.
+  const preferred = query.trim() ? ids[0] : ids.find((id) => id !== partnerId) ?? ids[0];
+  const chosen = active !== undefined && ids.includes(active) ? active : preferred;
   const domId = (id: string | null): string => `companion-partner-${id ?? "admiral"}`;
 
   const clip = (from: Element | null): string => {
@@ -413,7 +422,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
   readonly admiralWaiting: boolean;
   /** 제독에게 커서를 올리면 펴지는 갈래. 제독과 말할 때는 아바타에서, 다른 상대일 때는 돌아가는 별에서 펴진다. */
   readonly ways: ChatAdmiralWays;
-  readonly onPick: (id: string | null, byKey: boolean, apply: () => void) => void;
+  readonly onPick: (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean) => void;
 }) {
   const text: Text = TEXT[language === "ko" ? "ko" : "en"];
   const admiralName = getAdmiralT(language)("admiral.name");
@@ -433,11 +442,11 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
     setList((current) => current === "open" ? "closing" : current);
     if (refocus) avatarRef.current?.focus({ preventScroll: true });
   };
-  const pick = (id: string | null, source: Element | null, byKey: boolean): void => {
+  const pick = (id: string | null, source: Element | null, byKey: boolean, fromQuestion = false): void => {
     onPick(id, byKey, () => {
       if (id !== partnerId) flight.prepare(source);
       close(false);
-    });
+    }, fromQuestion);
   };
   const shownPartner = useRef(partnerId);
   useLayoutEffect(() => {
@@ -529,7 +538,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, session,
               aria-label={callText}
               title={callText}
               data-testid="companion-partner-waiting"
-              onClick={(event) => pick(caller.id, event.currentTarget, event.detail === 0)}
+              onClick={(event) => pick(caller.id, event.currentTarget, event.detail === 0, caller.state === "ask")}
             >
               <PartnerFace partner={caller} size={38} />
               <i className={`companion-partner-mark is-${caller.state}`} aria-hidden="true">{caller.state === "ask" ? "?" : null}</i>
