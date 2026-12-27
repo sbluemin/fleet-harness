@@ -1732,20 +1732,42 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
 
 /** 기존 Objective 초원 공방 캠프 및 사령관 정원 파빌리온 구축 */
 export function buildZoneStructures(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, zone: WorldZoneSpec): void {
-  const { matBrass, matPlaster, matRoofBase, matStone, matStoneDark, matWood } = ctx.materials;
+  const { matAccentBase, matBrass, matLanternGlass, matPlaster, matRoofBase, matStone, matStoneDark, matWood } = ctx.materials;
   if (zone.kind === "garden") {
     const gy = getTerrainBaseHeight(ctx, zone.x, zone.z);
     b.withFrame(zone.x, gy, zone.z, 0, 1, () => {
       b.addCylinder(matStoneDark, [0, 0.09, 0], [5.1, 0.18, 5.1], undefined, { tapered: true, receiveShadow: true });
       b.addCylinder(matStone, [0, 0.26, 0], [4.45, 0.24, 4.45], undefined, { tapered: true, receiveShadow: true });
+      // 기단과 여섯 기둥의 자리는 그대로 두고 주초와 공포로 처마를 받친다.
       for (let k = 0; k < 6; k += 1) {
-        const a = (k / 6) * Math.PI * 2 + 0.26;
-        b.addCylinder(matPlaster, [Math.cos(a) * 1.72, 1.28, Math.sin(a) * 1.72], [0.30, 1.85, 0.30], undefined, { castShadow: true, color: houseTint.plaster });
+        const a = k * Math.PI / 3 + 0.26;
+        b.withFrame(Math.cos(a) * 1.72, 0, Math.sin(a) * 1.72, Math.PI / 2 - a, 1, () => {
+          b.addCylinder(matPlaster, [0, 1.28, 0], [0.30, 1.85, 0.30], undefined, { castShadow: true, color: 0xffe7b4 });
+          b.addCylinder(matWood, [0, 0.52, 0], [0.44, 0.31, 0.44]);
+          for (const y of [0.68, 1.98]) {
+            b.addCylinder(matAccentBase, [0, y, 0], [0.35, 0.11, 0.35], undefined, { color: 0x229b91 });
+          }
+          b.addBox(matWood, [0, 2.10, 0.16], [0.29, 0.18, 1.05]);
+          for (const side of [-1, 1]) {
+            b.addBox(matWood, [0.27 * side, 1.98, -0.07], [0.58, 0.13, 0.15], [0, 0, side * 0.66]);
+          }
+          b.addCylinder(matLanternGlass, [0, 1.90, 0.54], [0.22, 0.27, 0.22]);
+          b.addCylinder(matWood, [0, 1.75, 0.54], [0.20, 0.06, 0.20]);
+        });
       }
-      b.addCylinder(matWood, [0, 2.24, 0], [4.04, 0.22, 4.04]);
-      b.addCone(matRoofBase, [0, 2.75, 0], [5.02, 0.92, 5.02], undefined, { color: 0x386799, castShadow: true });
-      b.addCone(matRoofBase, [0, 3.30, 0], [2.68, 0.84, 2.68], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
-      b.addSphere(matBrass, [0, 3.74, 0], [0.26, 0.26, 0.26]);
+      b.addCylinder(matWood, [0, 2.24, 0], [4.30, 0.22, 4.30]);
+      // 완만한 아랫단 위에 푸른 기와를 포개 멀리서도 처마 선을 남긴다.
+      b.addCone(matRoofBase, [0, 2.64, 0], [5.02, 0.70, 5.02], undefined, { color: 0x26609d, castShadow: true });
+      b.addCone(matRoofBase, [0, 2.95, 0], [3.65, 0.94, 3.65], undefined, { color: 0x268cc0, castShadow: true });
+      b.addCone(matRoofBase, [0, 3.33, 0], [2.04, 0.92, 2.04], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
+      for (let i = 0; i < 24; i++) {
+        b.withFrame(0, 0, 0, i * Math.PI / 12, 1, () => {
+          b.addBox(matAccentBase, [0, 2.33, 2.33], [0.59, 0.15, 0.38], [0.16, 0, 0], {
+            color: [0x328ac0, 0x2577ac, 0x359ace][i % 3],
+          });
+        });
+      }
+      b.addSphere(matBrass, [0, 3.74, 0], [0.33, 0.33, 0.33]);
     });
     addContactShadow(ctx, b, zone.x, zone.z, 3.05, 3.05);
     addGrassClearZone(ctx, zone.x, zone.z, 3.25);
