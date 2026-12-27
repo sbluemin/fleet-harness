@@ -27,7 +27,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, applyExternalMotion, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -46,7 +46,7 @@ import { CommodoreCreateModal } from "../../../../features/commodore/client/comm
 import { requestTaskforceCreate } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { SettingsModalHost } from "../../../../features/settings/client/settings-modal.js";
 import { TheaterInboxHost } from "../integration/theater-inbox.js";
-import { refreshObserverStatus, subscribeServerConsoleChannel } from "../integration/objective-records-sse.js";
+import { refreshObserverStatus, subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import {
   closeKeyboardShortcuts,
   closeObjectiveSearch,
@@ -111,7 +111,7 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
   useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     if (lightMotion) root.dataset.reduceMotion = "on";
     else delete root.dataset.reduceMotion;
@@ -189,6 +189,30 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         // 잘못된 SSE 프레임 무시
       }
     });
+  }, [activeServer, homeServerStore, isActiveHomeServer]);
+
+  useEffect(() => {
+    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
+    if (!targetStore) return;
+    // 표시 설정은 홈 서버 소유다. 다른 기기/원격 서버 소식으로 로컬 모션 설정이 바뀌지 않도록 홈 서버만 구독한다.
+    const offMotion = subscribeServerConsoleChannel(targetStore, "settings:motion", (raw) => {
+      try {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        applyExternalMotion(parsed, targetStore);
+        if (!getGlobalSettingsStoreState(targetStore).state) {
+          void loadGlobalSettings(undefined, targetStore);
+        }
+      } catch {
+        // 잘못된 SSE 프레임 무시
+      }
+    });
+    const offReconnect = subscribeServerConsoleReconnect(targetStore, () => {
+      void loadGlobalSettings(undefined, targetStore);
+    });
+    return () => {
+      offMotion();
+      offReconnect();
+    };
   }, [activeServer, homeServerStore, isActiveHomeServer]);
   const undoLast = useUndoLastClose(activeServer);
   const { active: activeUndo, enqueueArchive, undo: undoLastClose, canUndo: canUndoLastClose, lastKind: lastUndoKind } = undoLast;

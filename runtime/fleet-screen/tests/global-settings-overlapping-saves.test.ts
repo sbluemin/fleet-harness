@@ -133,4 +133,29 @@ describe("overlapping global settings saves", () => {
     deferred.get("theme")!.resolve({ state: { ...BASE, theme: "light" } });
     await expect(first).resolves.toBe(true);
   });
+
+  it("applies external motion updates without clobbering in-flight saves or letting an earlier read revert them", async () => {
+    const api = await import("../features/settings/client/global-settings-api.js");
+    let resolveRead!: (state: GlobalSettingsState) => void;
+    vi.mocked(api.fetchGlobalSettingsState).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve; }));
+    const store = await import("../features/settings/client/global-settings-store.js");
+    store.hydrateGlobalSettings({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true });
+
+    const reading = store.loadGlobalSettings();
+    const savingUnfocused = store.setGlobalSettingsField("lowerUnfocusedFrameRate", false);
+
+    // External motion update arrives while lowerUnfocusedFrameRate save is in flight and an older GET is still pending.
+    store.applyExternalMotion({ lightMotion: false, lowerUnfocusedFrameRate: true });
+    expect(store.getGlobalSettingsStoreState().state?.lightMotion).toBe(false);
+    expect(store.getGlobalSettingsStoreState().state?.lowerUnfocusedFrameRate).toBe(false);
+
+    // The stale read started before applyExternalMotion must not revert lightMotion back to true.
+    resolveRead({ ...BASE, lightMotion: true, lowerUnfocusedFrameRate: true });
+    await reading;
+    expect(store.getGlobalSettingsStoreState().state?.lightMotion).toBe(false);
+
+    deferred.get("lowerUnfocusedFrameRate")!.resolve({ state: { ...BASE, lightMotion: false, lowerUnfocusedFrameRate: false } });
+    await expect(savingUnfocused).resolves.toBe(true);
+    expect(store.getGlobalSettingsStoreState().state).toMatchObject({ lightMotion: false, lowerUnfocusedFrameRate: false });
+  });
 });

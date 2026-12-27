@@ -756,6 +756,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.openMainWindow",
       "companion.pickImages",
       "companion.pointerPressed",
+      "companion.reportAnchor",
       "companion.reportFlowOpen",
       "companion.resetPosition",
       "companion.resizeChat",
@@ -1585,7 +1586,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { displayId: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
-    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.stood", { nonce: 1 }]] as const) {
+    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.reportAnchor", { anchor: { x: 100, y: 200, actorSize: 45 } }], ["companion.stood", { nonce: 1 }]] as const) {
       exercisedActions.add(action);
       const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value });

@@ -333,6 +333,8 @@ export interface CompanionController {
   stood(nonce: number): { readonly ok: true };
   /** 옮긴 창에 제독이 그려졌다. */
   displayDrawn(): { readonly ok: true };
+  /** 오버레이에 실제로 그려진 제독의 현재 자리를 기록한다. 보이지 않으면 null이다. */
+  reportAnchor(anchor: CompanionAnchor | null): { readonly ok: true };
   openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
@@ -545,6 +547,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let overlayPassthrough = true;
   let overlayHasShape = false;
   let overlayVisible = false;
+  /** 오버레이에 실제로 그려져 있는 제독의 최근 화면 자리. 숨김·모니터 전환·파기 때는 비워 엉뚱한 홉을 막는다. */
+  let liveOverlayAnchor: CompanionAnchor | null = null;
+  const clearLiveOverlayAnchor = (): void => { liveOverlayAnchor = null; };
+  const visibleOverlayAnchor = (): CompanionAnchor | undefined => (
+    overlayVisible
+    && !snoozed
+    && !hiddenByWorld
+    && !hiddenByFullScreen
+    && !powerPaused
+    && liveOverlayAnchor !== null
+      ? { ...liveOverlayAnchor }
+      : undefined
+  );
   /** 모니터를 넘긴 창을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
   let overlayVeilTimer: ReturnType<typeof setTimeout> | null = null;
   /** 이번에 끄는 동안 모니터를 넘었다. */
@@ -720,6 +735,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const hideOverlayForFullScreen = (): void => {
     if (hiddenByFullScreen) return;
     hiddenByFullScreen = true;
+    clearLiveOverlayAnchor();
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       try {
         overlayWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -1527,6 +1543,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
       workArea = next;
+      clearLiveOverlayAnchor();
       if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, prevArea, next);
       placeOverlay();
       if (chatOpen) {
@@ -1630,6 +1647,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     overlayLoaded = false;
     overlayVisible = false;
     overlayPassthrough = true;
+    clearLiveOverlayAnchor();
     detachOverlayBridge?.();
     detachOverlayBridge = null;
     if (contents) {
@@ -1887,6 +1905,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 끄는 제독을 따라 다른 모니터로 간다. */
   const crossToDisplay = (target: CompanionDisplayInfo): void => {
     crossedDisplay = true;
+    clearLiveOverlayAnchor();
     activeDisplayId = target.id;
     // 끄는 중에 화면 구성이 바뀌어도 앞서 고른 모니터로 되돌아가지 않는다.
     pinnedDisplayId = target.id;
@@ -2496,6 +2515,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (nextWorldHidden === hiddenByWorld) return;
     hiddenByWorld = nextWorldHidden;
     if (hiddenByWorld) {
+      clearLiveOverlayAnchor();
       if (chatOpen) closeChatInternal(true, false);
       else if (quickFoldTimer !== null) {
         stopQuickFold();
@@ -2568,11 +2588,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (overlayLoaded) deps.getBridge()?.emit("companion.summonRequested", request);
     else pendingSummonOnOverlayLoad = request;
     // 오버레이가 제독의 자리를 알려 주지 못해도 단축키는 홈 제독 채팅을 연다.
+    // 실제로 그려진 마지막 자리가 있으면 그 자리에서 뛰고, 없으면 이동 없이 연다.
     summonFallbackTimer = setTimeout(() => {
       summonFallbackTimer = null;
       if (!sessionActive || quitting || disposed || chatOpen) return;
       pendingSummonOnOverlayLoad = null;
-      runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
+      const anchor = visibleOverlayAnchor();
+      runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" }, anchor ? { anchor } : {});
     }, SUMMON_FALLBACK_TIMEOUT_MS);
     return { ok: true };
   };
@@ -2745,6 +2767,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       snoozed = normalized;
       savePrefs();
       if (snoozed) {
+        clearLiveOverlayAnchor();
         closeChatInternal(false, true);
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
@@ -2785,6 +2808,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resetPosition(): { readonly ok: true } {
       if (quitting || disposed) return { ok: true };
       position = undefined;
+      clearLiveOverlayAnchor();
       savePrefs();
       if (enabled && sessionActive) deps.getBridge()?.emit("companion.positionReset", {});
       return { ok: true };
@@ -2840,7 +2864,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           : input.openMode === "plan" || input.openMode === "ask" || input.openMode === "chat"
             ? { type: "chat", mode: input.openMode }
             : { type: "chat" };
-      runTalk(event, { connectionId });
+      const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
+      runTalk(event, { connectionId, ...(anchor ? { anchor } : {}) });
       return { ok: true };
     },
 
@@ -2874,7 +2899,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         direct: wasChatOpen ? false : (input.direct ?? true),
       };
       flowOpen = true;
-      runTalk({ type: "flow" }, { connectionId });
+      const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
+      runTalk({ type: "flow" }, { connectionId, ...(anchor ? { anchor } : {}) });
       return { ok: true };
     },
 
@@ -2947,6 +2973,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       clearPendingSelection();
+      if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
+        liveOverlayAnchor = { ...anchor };
+      }
       return runTalk(event, {
         ...(connectionId !== undefined ? { connectionId } : {}),
         ...(anchor ? { anchor } : {}),
@@ -3190,6 +3219,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     savePosition({ anchor, ...next }: CompanionDropInput): { readonly ok: true } {
       position = next;
+      if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
+        liveOverlayAnchor = { ...anchor };
+      }
       // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
       if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) pinnedDisplayId = activeDisplayId;
       savePrefs();
@@ -3231,6 +3263,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
+    reportAnchor(anchor: CompanionAnchor | null): { readonly ok: true } {
+      if (!overlayVisible || snoozed || hiddenByWorld || hiddenByFullScreen || powerPaused || quitting || disposed) {
+        liveOverlayAnchor = null;
+        return { ok: true };
+      }
+      liveOverlayAnchor = anchor ? { ...anchor } : null;
+      return { ok: true };
+    },
+
     listDisplays(): readonly CompanionDisplayDescriptor[] {
       return listDisplaysInternal();
     },
@@ -3239,7 +3280,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const allDisplays = deps.displays.getAllDisplays?.() ?? [];
       const matched = allDisplays.find((d) => d.id === displayId);
       if (!matched) return { ok: true };
-      if (matched.id !== activeDisplayId) chatPlaced = null;
+      if (matched.id !== activeDisplayId) {
+        chatPlaced = null;
+        clearLiveOverlayAnchor();
+      }
       pinnedDisplayId = matched.id;
       activeDisplayId = matched.id;
       savePrefs();
@@ -3393,6 +3437,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (powerPaused === normalized) return;
       powerPaused = normalized;
       if (powerPaused) {
+        clearLiveOverlayAnchor();
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
         stopChatHits();

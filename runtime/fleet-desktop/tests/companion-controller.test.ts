@@ -1680,6 +1680,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "getState",
       "openMainWindow",
       "pointerPressed",
+      "reportAnchor",
       "resetPosition",
       "savePosition",
       "selectDisplay",
@@ -3099,6 +3100,97 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getState().overlayVisible).toBe(false);
     } finally {
       controller.dispose();
+    }
+  });
+
+  it("hops from the live overlay anchor on openChat/openFlow/summon fallback and clears anchor when hidden or moving displays", async () => {
+    vi.useFakeTimers();
+    const areas = [
+      { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+      { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 },
+    ];
+    const displays: CompanionDisplaySource = {
+      getPrimaryWorkArea: () => areas[0]!,
+      getAllDisplays: () => [
+        { id: 1, primary: true, workArea: areas[0]!, bounds: areas[0]! },
+        { id: 2, primary: false, workArea: areas[1]!, bounds: areas[1]! },
+      ],
+      getDisplayMatching: (bounds) => (bounds.x >= 1440
+        ? { id: 2, primary: false, workArea: areas[1]!, bounds: areas[1]! }
+        : { id: 1, primary: true, workArea: areas[0]!, bounds: areas[0]! }),
+      subscribe: () => () => undefined,
+    };
+    const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
+    const fakeBridge = {
+      attach: () => () => undefined,
+      emit: (topic: string, payload: unknown) => {
+        if (topic === "companion.chatTargetChanged") targets.push(payload as typeof targets[number]);
+      },
+    } as unknown as ScreenBridge;
+    const controller = createCompanionController({
+      platform: "win32",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays,
+      createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      const liveAnchor: CompanionAnchor = { x: 1180, y: 720, actorSize: 45 };
+      controller.reportAnchor(liveAnchor);
+
+      // Console openChat hops from the live reported anchor and hops back on close.
+      expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
+      const chatOpenTarget = targets.at(-1)!;
+      expect(chatOpenTarget.hop).toMatchObject({ phase: "open", anchor: liveAnchor });
+      controller.chatHop({ phase: "drawn", seq: chatOpenTarget.hop!.seq });
+      controller.chatHop({ phase: "landed", seq: chatOpenTarget.hop!.seq });
+      controller.talk({ event: { type: "close" } });
+      expect(targets.at(-1)!.hop).toMatchObject({ phase: "close", anchor: liveAnchor });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      await vi.advanceTimersByTimeAsync(100);
+
+      // Console openFlow also hops from the live anchor, and preserves user-moved bounds when already open.
+      const movedAnchor: CompanionAnchor = { x: 640, y: 500, actorSize: 45 };
+      controller.reportAnchor(movedAnchor);
+      expect(controller.openFlow({ direct: true })).toEqual({ ok: true });
+      expect(targets.at(-1)!.hop).toMatchObject({ phase: "open", anchor: movedAnchor });
+      controller.chatHop({ phase: "drawn", seq: targets.at(-1)!.hop!.seq });
+      controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
+      controller.talk({ event: { type: "close" } });
+      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
+      await vi.advanceTimersByTimeAsync(100);
+
+      // Switching displays clears the stale anchor so openChat does not hop from the old display's spot.
+      controller.selectDisplay(2);
+      expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
+      expect(targets.at(-1)!.hop).toMatchObject({ phase: "idle", anchor: null });
+      controller.talk({ event: { type: "close" } });
+
+      // Entering The World clears live anchor; opening Flow right as World exits opens without a stale hop.
+      controller.reportAnchor(liveAnchor);
+      controller.setWorldVisible(true, true);
+      expect(controller.openFlow({ direct: true })).toEqual({ ok: true });
+      expect(targets.at(-1)!.hop).toMatchObject({ phase: "idle", anchor: null });
+      controller.talk({ event: { type: "close" } });
+
+      // Summon fallback timeout uses the live anchor when visible and omits it when snoozed/cleared.
+      controller.reportAnchor(liveAnchor);
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(targets.at(-1)!.talk.form).toBe("quick");
+      controller.talk({ event: { type: "chat" } });
+      expect(targets.at(-1)!.hop).toMatchObject({ phase: "open", anchor: liveAnchor });
+      controller.talk({ event: { type: "close" } });
+    } finally {
+      controller.dispose();
+      vi.useRealTimers();
     }
   });
 });

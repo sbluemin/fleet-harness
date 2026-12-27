@@ -557,7 +557,7 @@ export function HarnessApp() {
               withNoticeStrip={quickWithNotice}
               onOpenChat={() => setChatOpenClicks((c) => c + 1)}
             />
-            {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest && (
+            {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest?.anchor && (
               <div
                 className="companion-harness-chat-anchor"
                 data-testid="harness-chat-anchor"
@@ -710,7 +710,7 @@ export function HarnessApp() {
           <ul className="companion-harness-log" data-testid="harness-selection-log">
             {bridgeSnapshot?.talks.map((request, index) => (
               <li key={index}>
-                #{index + 1} {request.event.type} · {request.connectionId}{request.event.type === "pick" ? `/${request.event.notice.kind}/${request.event.notice.id}` : ""} @ {request.anchor.x},{request.anchor.y}
+                #{index + 1} {request.event.type} · {request.connectionId}{request.event.type === "pick" ? `/${request.event.notice.kind}/${request.event.notice.id}` : ""}{request.anchor ? ` @ ${request.anchor.x},${request.anchor.y}` : ""}
               </li>
             ))}
           </ul>

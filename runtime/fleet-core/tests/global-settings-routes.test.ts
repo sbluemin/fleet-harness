@@ -34,6 +34,7 @@ interface RouterHarnessOptions {
   readonly general?: ConsoleGeneralSettings;
   readonly quota?: ConsoleSettingsData["quota"];
   readonly onThemeChanged?: (theme: "dark" | "light") => void;
+  readonly onMotionChanged?: (motion: { readonly lightMotion: boolean; readonly lowerUnfocusedFrameRate: boolean }) => void;
   readonly onRemoteAccessChanged?: (change: { readonly previous: ConsoleGeneralSettings["remoteAccess"] & {}; readonly next: ConsoleGeneralSettings["remoteAccess"] & {} }) => void;
 }
 
@@ -477,10 +478,16 @@ describe("global settings routes", () => {
     expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_light_motion" } });
 
     // 이전 값이 켜져 있어도 새로 끄면 lightMotion=false가 이긴다.
-    const harness = createRouterHarness({ general: { reduceMotion: true, calmAvatars: true }, body: { lightMotion: false } });
+    const motionEvents: Array<{ lightMotion: boolean; lowerUnfocusedFrameRate: boolean }> = [];
+    const harness = createRouterHarness({
+      general: { reduceMotion: true, calmAvatars: true, lowerUnfocusedFrameRate: false },
+      body: { lightMotion: false },
+      onMotionChanged: (motion) => { motionEvents.push(motion); },
+    });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(harness.currentGeneral()?.lightMotion).toBe(false);
     expect(harness.writes[0]?.body).toMatchObject({ state: { lightMotion: false } });
+    expect(motionEvents).toEqual([{ lightMotion: false, lowerUnfocusedFrameRate: false }]);
   });
 
   it("PUT /global-settings rejects unauthorized requests with 401", async () => {
@@ -571,6 +578,7 @@ function createRouterHarness(options: RouterHarnessOptions = {}) {
     isRemoteAccessOwner: () => options.local ?? true,
     computerUseAvailability: async () => options.installation ?? "available",
     onThemeChanged: options.onThemeChanged,
+    onMotionChanged: options.onMotionChanged,
     onRemoteAccessChanged: options.onRemoteAccessChanged,
     readJsonBody: async () => (options.bodyNull ? null : (body ?? {})) as never,
     writeJson: (_res, status, body) => { writes.push({ status, body }); },
