@@ -52,7 +52,7 @@ describe("unified @ and / composer contracts", () => {
     document.body.append(host);
     const root = createRoot(host);
     act(() => { root.render(node); });
-    cleanups.push(() => {
+    cleanups.unshift(() => {
       act(() => { root.unmount(); });
       host.remove();
     });
