@@ -513,6 +513,8 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
 
     // 2. Reject invalid IDs (e.g. "constructor" / missing prefix:name) and reject mixing activityMutation with other fields or ifUnset.
     for (const badBody of [
+      { activityMutation: { collection: { kind: "open", count: 5, opened: 0 } } },
+      { activityMutation: { collection: { kind: "open", count: 1, opened: 0 }, itemDeltas: [{ id: "shell:scallop", delta: 1 }] } },
       { activityMutation: { itemDeltas: [{ id: "constructor", delta: 1 }] } },
       { activityMutation: { itemDeltas: [{ id: "no_colon_id", delta: 1 }] } },
       { weatherMode: "rain", activityMutation: { itemDeltas: [{ id: "mushroom:red", delta: 1 }] } },
@@ -732,6 +734,25 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     nextBody = { clearActivityState: true, clearWardrobe: true };
     await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });
+    // Two clients try to open the same delivery. A restart must preserve exactly the
+    // committed receipt and reset cannot replay the welcome boxes.
+    cappedFeature.awardObjective("first");
+    cappedFeature.awardObjective("first");
+    expect(cappedFeature.stateStore!.readState().state.collection?.boxes).toBe(1);
+    nextBody = { activityMutation: { collection: { kind: "open", count: 1, opened: 0 } } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const opened = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(opened.activityMutationResult).toEqual({ applied: true, drops: opened.state.collection!.lastDrops });
+    expect(opened.state.collection).toMatchObject({ boxes: 0, opened: 1 });
     cappedFeature.dispose();
+    const resumed = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    resumed.awardObjective("first");
+    const route = resumed.routes.find(r => r.path === THE_WORLD_STATE_PATH)!;
+    await route.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const stale = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(stale.activityMutationResult).toEqual({ applied: false, reason: "stale_collection" });
+    expect(stale.state).toEqual(opened.state);
+    expect(stale.state).not.toHaveProperty("collectionReceipts");
+    resumed.dispose();
   });
 });
