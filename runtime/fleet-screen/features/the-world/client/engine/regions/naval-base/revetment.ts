@@ -243,7 +243,7 @@ export function buildRevetment(materials: NavalMaterials): Group {
         seawall(face, west, q.z0, Math.max(prev.x0, center.x), q.z0);
       }
       if (west > center.x) seawall(face, west, q.z1, west, q.z0);
-      if (q === base.quays.central) {
+      if (q.z0 <= deck.z0 && deck.z1 <= q.z1) {
         seawall(face, q.x1, q.z0, q.x1, deck.z0);
         seawall(face, q.x1, deck.z1, q.x1, q.z1);
       } else {

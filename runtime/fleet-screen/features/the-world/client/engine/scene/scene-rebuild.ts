@@ -4,7 +4,7 @@ import { type Color, Group, type Object3D } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { createInstancedBucketBuilder, disposeObjectTree, type InstancedBucketBuilder } from "../instanced-buckets.js";
-import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
+import { NAVAL_BASE_ENABLED, NAVAL_WALK_ROADS } from "../regions/naval-base/layout.js";
 import { NAVAL_BASE_STRUCTURES } from "../regions/naval-base/structures.js";
 import { WORLD_MAIN_ROADS, WORLD_ROAD_LINKS } from "../world-layout.js";
 import type { NavRoad } from "../world-road-graph.js";
@@ -294,6 +294,7 @@ function rebuildWorld(ctx: SceneContext, zones: readonly WorldZoneSpec[], villag
 function navRoads(ctx: SceneContext): NavRoad[] {
   const roads: NavRoad[] = [...WORLD_MAIN_ROADS.map((road) => road.points), ...WORLD_ROAD_LINKS];
   for (const { definition, placement } of ctx.regions.regionField.active) {
+    if (NAVAL_BASE_ENABLED && definition.id === "harbor") roads.push(...NAVAL_WALK_ROADS);
     for (const path of definition.paths ?? []) {
       roads.push(path.points.map((point) => ({ x: placement.x + point.x, z: placement.z + point.z })));
     }

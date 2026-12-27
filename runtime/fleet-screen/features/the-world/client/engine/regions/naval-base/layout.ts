@@ -90,6 +90,8 @@ export const NAVAL_BASE_LAYOUT = {
     recovery: { x0: 343, x1: 394, z0: 26, z1: 94, y: 2.25 },
     service: { x0: 348, x1: 424, z0: 94, z1: 130, y: 3.2 },
   },
+  // 동관(동쪽 끝 x391)을 돌아 신호 요새로 오르는 접안부.
+  eastWalk: { x0: 390, x1: 399, z0: -65, z1: -47 },
   dryDock: { x: 409, z: 60 },
   shipyard: { x: 419, z: -160 },
   supplyPort: { x: 426, z: 200 },
@@ -123,7 +125,10 @@ const outer = [
 
 export const NAVAL_COAST = [
   ...outer.map(q => ({ ...q, z0: -q.z1, z1: -q.z0 })).reverse(),
-  quays.shipyard, quays.north, quays.signal, quays.central, quays.recovery, quays.service,
+  quays.shipyard, quays.north, quays.signal,
+  { ...quays.central, z1: NAVAL_BASE_LAYOUT.eastWalk.z1, x1: NAVAL_BASE_LAYOUT.eastWalk.x1 },
+  { ...quays.central, z0: NAVAL_BASE_LAYOUT.eastWalk.z1 },
+  quays.recovery, quays.service,
   { x0: 351, x1: 438, z0: 130, z1: 190 },
   ...outer,
 ] as const;
@@ -132,3 +137,12 @@ export const NAVAL_COAST = [
 export const NAVAL_PIER_LIGHTS = [393, 405, 423, 441, 453, 471, 483, 501].map((x, i) => ({
   x, side: i % 2 === 0 ? -1 : 1,
 }));
+
+/** 먼 길을 찾는 대원용 안벽 통로. 석재 포장 위에 초원 흙길은 그리지 않는다. */
+const cross = { x: 381, z: NAVAL_BASE_LAYOUT.pier.z };
+export const NAVAL_WALK_ROADS = [
+  [NAVAL_BASE_LAYOUT.gate, { x: NAVAL_BASE_LAYOUT.rally.x, z: cross.z }, cross, NAVAL_BASE_LAYOUT.pier.end],
+  [cross, { x: 381, z: -53 }, { x: 395, z: -53 }, { x: 395, z: -87 },
+    { x: 397, z: -150 }, { x: 396, z: -183 }, { x: 405, z: -237 }],
+  [cross, { x: 381, z: 61 }, { x: 382, z: 123 }, { x: 410, z: 154 }, { x: 410, z: 237 }],
+] as const;
