@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "../../../engine/regions/naval-base/layout.js";
 import type { WorldPropSet } from "../../contract.js";
 
 export default {
@@ -22,7 +23,7 @@ export default {
       id: "sky-snow-pendant", slot: "neck", rarity: "common", model: "snow-pendant.glb",
       name: { ko: "첫눈 목걸이", en: "First Snow Pendant" },
       description: { ko: "체온에도 녹지 않는 첫눈 한 송이를 꿰었어요.", en: "A single snowflake that stays frozen against your heart." },
-      hint: { ko: "눈 오는 날 광장에서 눈사람을 완성하세요.", en: "Build a snowman in the snowy plaza." },
+      hint: { ko: NAVAL_BASE_ENABLED ? "눈 오는 날 해군기지 뜰에서 눈사람을 완성하세요." : "눈 오는 날 광장에서 눈사람을 완성하세요.", en: NAVAL_BASE_ENABLED ? "Build a snowman in the naval base courtyard." : "Build a snowman in the snowy plaza." },
       unlock: { kind: "record", id: "snowman:built" },
     },
     {

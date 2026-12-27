@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "../../../engine/regions/naval-base/layout.js";
 import type { WorldPropSet } from "../../contract.js";
 
 export default {
@@ -33,7 +34,7 @@ export default {
       id: "harbor-crab", slot: "buddy", rarity: "common",
       name: { ko: "모래알 꼬마 게", en: "Pebble Crab" },
       description: { ko: "모래알만 한 친구가 집게를 번쩍 들어 인사해요.", en: "This little crab raises both claws to say hello." },
-      hint: { ko: "등대 항구의 모래사장을 찾아가요.", en: "Visit the sandy beach in Lighthouse Harbor." },
+      hint: { ko: NAVAL_BASE_ENABLED ? "해군기지 남쪽 회수 경사로를 찾아가요." : "등대 항구의 모래사장을 찾아가요.", en: NAVAL_BASE_ENABLED ? "Visit the slipway south of the naval base." : "Visit the sandy beach in Lighthouse Harbor." },
       model: "crab.glb",
       unlock: { kind: "discover", x: 361, z: 60, radius: 7 },
     },
@@ -41,7 +42,7 @@ export default {
       id: "harbor-starfish", slot: "head", rarity: "common",
       name: { ko: "노을 불가사리 핀", en: "Sunset Starfish Clip" },
       description: { ko: "다섯 팔에 노란 볕이 한 점씩 맺혔어요.", en: "A dot of sunshine rests on each of its five arms." },
-      hint: { ko: "모래사장에서 노을 불가사리를 주워요.", en: "Pick up a Sunset Starfish on the beach." },
+      hint: { ko: NAVAL_BASE_ENABLED ? "회수 경사로에서 노을 불가사리를 주워요." : "모래사장에서 노을 불가사리를 주워요.", en: NAVAL_BASE_ENABLED ? "Pick up a Sunset Starfish on the slipway." : "Pick up a Sunset Starfish on the beach." },
       model: "starfish.glb",
       unlock: { kind: "record", id: "codex:shell:starfish" },
     },
@@ -49,7 +50,7 @@ export default {
       id: "harbor-lantern", slot: "hand", rarity: "rare",
       name: { ko: "손안의 등대", en: "Pocket Lighthouse" },
       description: { ko: "항구를 비추던 빨간 지붕 등대가 한 손에 쏙 들어와요.", en: "The harbor’s red-roofed beacon fits in one hand." },
-      hint: { ko: "항구 북쪽 언덕의 등대 앞으로 가요.", en: "Walk up to the lighthouse north of the harbor." },
+      hint: { ko: NAVAL_BASE_ENABLED ? "해군기지 북쪽 신호탑 앞으로 가요." : "항구 북쪽 언덕의 등대 앞으로 가요.", en: NAVAL_BASE_ENABLED ? "Walk up to the signal tower north of the base." : "Walk up to the lighthouse north of the harbor." },
       model: "lantern.glb",
       offset: [0.04, 0, 0.045],
       unlock: { kind: "discover", x: 411.5, z: -86, radius: 5 },
@@ -67,7 +68,7 @@ export default {
       id: "harbor-bottle", slot: "neck", rarity: "rare",
       name: { ko: "파도병 펜던트", en: "Bottled Surf Pendant" },
       description: { ko: "마개를 꼭 닫아 작은 파도 한 줄을 가뒀어요.", en: "A tight cork keeps a single wave inside." },
-      hint: { ko: "항구 해변에서 파도 소리를 병에 담아요.", en: "Bottle the sound of waves on the harbor beach." },
+      hint: { ko: NAVAL_BASE_ENABLED ? "회수 경사로에서 파도 소리를 병에 담아요." : "항구 해변에서 파도 소리를 병에 담아요.", en: NAVAL_BASE_ENABLED ? "Bottle the sound of waves on the slipway." : "Bottle the sound of waves on the harbor beach." },
       model: "bottle.glb",
       offset: [0, 0.035, -0.012],
       unlock: { kind: "record", id: "sound:waves" },

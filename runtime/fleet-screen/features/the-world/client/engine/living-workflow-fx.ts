@@ -32,7 +32,7 @@ import {
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import { HALL_FRONT, PLAZA_LAYOUT } from "./plaza-layout.js";
 import {
   WORLD_FX_BOUND_RADIUS,
   WORLD_SKY_RING_RADIUS_X,
@@ -1997,8 +1997,8 @@ export function createLivingWorkflowFx(
     commodoreId: "",
     actorId: "",
     commodoreActorId: "",
-    fallbackX: PLAZA_LAYOUT.guildHall.x,
-    fallbackZ: PLAZA_LAYOUT.guildHall.z + 2.2,
+    fallbackX: HALL_FRONT.x,
+    fallbackZ: HALL_FRONT.z + 2.2,
     age: 0,
     duration: MEMORY_AURA_DEFAULT_DURATION_SEC,
     seed: idx * 1.91 + 0.37,
@@ -3742,8 +3742,8 @@ export function createLivingWorkflowFx(
     }
 
     if (activeMemorySlotCount > 0 && maxGuildEnvelope > 0.004) {
-      const hx = PLAZA_LAYOUT.guildHall.x;
-      const hz = PLAZA_LAYOUT.guildHall.z;
+      const hx = HALL_FRONT.x;
+      const hz = HALL_FRONT.z;
       const hRot = PLAZA_LAYOUT.guildHall.rotationY;
       const cosH = Math.cos(hRot);
       const sinH = Math.sin(hRot);

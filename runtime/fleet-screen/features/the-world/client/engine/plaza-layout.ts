@@ -1,3 +1,5 @@
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
+
 /**
  * 중앙 길드 광장 고정 소품 배치 단일 진실(Single Source of Truth).
  *
@@ -26,7 +28,7 @@ export interface PlazaLayoutSpec {
 }
 
 // PLAZA_LAYOUT_DATA_START
-export const PLAZA_LAYOUT: PlazaLayoutSpec = {
+const MEADOW_PROPS: PlazaLayoutSpec = {
   guildHall: { x: 0.0, z: -10.8, rotationY: 0.0 },
   windmill: { x: 9.8, z: -10.4, rotationY: 0.0 },
   well: { x: -6.2, z: -2.0, rotationY: 0.0 },
@@ -38,7 +40,40 @@ export const PLAZA_LAYOUT: PlazaLayoutSpec = {
 // PLAZA_LAYOUT_DATA_END
 
 /** 공용 시설과 제독 시점. 사령관별 마을의 배치·경로와 독립된 월드 좌표다. */
-export const PLAZA = {
+const base = NAVAL_BASE_LAYOUT;
+const { rally } = base;
+
+/** 월드의 행동·피킹과 장면이 같은 소품 위치를 쓴다. */
+export const PLAZA_LAYOUT: PlazaLayoutSpec = NAVAL_BASE_ENABLED ? {
+  guildHall: { x: base.headquarters.x, z: base.headquarters.z, rotationY: 0 },
+  windmill: { ...base.windmill, rotationY: MEADOW_PROPS.windmill.rotationY },
+  well: { ...base.well, rotationY: MEADOW_PROPS.well.rotationY },
+  campfire: { ...base.campfire, rotationY: MEADOW_PROPS.campfire.rotationY },
+  benchEast: { ...base.benchEast, rotationY: MEADOW_PROPS.benchEast.rotationY },
+  benchSouth: { ...base.benchSouth, rotationY: MEADOW_PROPS.benchSouth.rotationY },
+  signpost: { ...base.signpost, rotationY: MEADOW_PROPS.signpost.rotationY },
+} : MEADOW_PROPS;
+
+export const PLAZA = NAVAL_BASE_ENABLED ? {
+  spawn: { ...base.spawn, y: base.plazaY },
+  warp: rally,
+  flightPin: rally,
+  flightCenter: rally,
+  emergency: rally,
+  salute: base.headquarters.entrance,
+  burst: rally,
+  levelUp: rally,
+  bellRally: rally,
+  paradeBell: base.paradeBell,
+  mailbox: base.mailbox,
+  noticeBoard: base.noticeBoard,
+  entrance: base.headquarters.entrance,
+  roundtable: base.roundtable,
+  campfireSeat: base.campfireSeat,
+  snowman: base.snowman,
+  tree: { x: base.well.x, z: base.well.z - 8 },
+  standup: rally,
+} : {
   spawn: { x: 0.4, y: 0.36, z: 2.2 },
   warp: { x: 0, z: -1.5 },
   flightPin: { x: 1.4, z: -0.6 },
@@ -59,6 +94,7 @@ export const PLAZA = {
   standup: { x: 0, z: 0 },
 };
 
+export const HALL_FRONT = NAVAL_BASE_ENABLED ? base.headquarters.door : MEADOW_PROPS.guildHall;
 export const WORLD_NOTICE_BOARD_POS = { ...PLAZA.noticeBoard, radius: 1.95 };
 export const WORLD_GUILD_HALL_POS = { ...PLAZA.entrance, radius: 3.4 };
 export const WORLD_CAMPFIRE_BENCH_POS = {

@@ -1,5 +1,6 @@
 /** 길 구간 생성, 길 거리 조회, 길 리본 메쉬, 길가 소품. */
 
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../regions/naval-base/layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -394,8 +395,8 @@ export function buildRoadNetwork(ctx: SceneContext, pass: WorldRebuildPass): voi
   const westSouth = (pass.westSouth = fromBridgeLocal(BRIDGE_WEST, 0, BRIDGE_WEST.halfSpan + 0.45));
 
   // 중앙 광장 → 중앙 목교 2기 진입로 + 전체 목교 직선 교량 구간
-  ctx.roads.roadSegments.push({ ax: 1.6, az: 2.0, bx: eastNorth.x, bz: eastNorth.z, width: 1.45, curveAmp: 1.35, curvePhase: 0.45 });
-  ctx.roads.roadSegments.push({ ax: -2.2, az: 2.2, bx: westNorth.x, bz: westNorth.z, width: 1.40, curveAmp: -1.30, curvePhase: -0.35 });
+  ctx.roads.roadSegments.push({ ax: NAVAL_BASE_ENABLED ? 0 : 1.6, az: NAVAL_BASE_ENABLED ? 0 : 2.0, bx: eastNorth.x, bz: eastNorth.z, width: 1.45, curveAmp: 1.35, curvePhase: 0.45 });
+  ctx.roads.roadSegments.push({ ax: NAVAL_BASE_ENABLED ? 0 : -2.2, az: NAVAL_BASE_ENABLED ? 0 : 2.2, bx: westNorth.x, bz: westNorth.z, width: 1.40, curveAmp: -1.30, curvePhase: -0.35 });
   for (let bi = 0; bi < BRIDGES.length; bi += 1) {
     const br = BRIDGES[bi]!;
     const bn = fromBridgeLocal(br, 0, -br.halfSpan - 0.4);
@@ -460,11 +461,19 @@ export function placeRoadsideProps(ctx: SceneContext, pass: WorldRebuildPass): v
   const { bucketBuilder, villages, zones } = pass;
 
   // 4. 광장 및 초원 외곽 풍경림 · 울타리 · 길가 가로등 · 갈림길 이정표 · 초원 쉼터 배치
-  // 중앙 광장 대표 가로등 4기 (넓힌 광장·우체통·원탁·연못 여유 확보)
-  addHangingStreetlamp(ctx, bucketBuilder, -6.2, -5.8, 0.4, true);
-  addHangingStreetlamp(ctx, bucketBuilder, 5.8, -6.4, -0.4, true);
-  addHangingStreetlamp(ctx, bucketBuilder, 8.6, 5.2, -0.8, true);
-  addHangingStreetlamp(ctx, bucketBuilder, -9.2, 5.8, 0.8, true);
+  if (NAVAL_BASE_ENABLED) {
+    const { x, z } = NAVAL_BASE_LAYOUT.spawn;
+    for (const side of [-1, 1]) {
+      addHangingStreetlamp(ctx, bucketBuilder, x + side * 9, z + 3, -side * 0.4, true);
+      addHangingStreetlamp(ctx, bucketBuilder, x + side * 12, z - 12, -side * 0.8, true);
+    }
+  } else {
+    // 중앙 광장 대표 가로등 4기 (넓힌 광장·우체통·원탁·연못 여유 확보)
+    addHangingStreetlamp(ctx, bucketBuilder, -6.2, -5.8, 0.4, true);
+    addHangingStreetlamp(ctx, bucketBuilder, 5.8, -6.4, -0.4, true);
+    addHangingStreetlamp(ctx, bucketBuilder, 8.6, 5.2, -0.8, true);
+    addHangingStreetlamp(ctx, bucketBuilder, -9.2, 5.8, 0.8, true);
+  }
 
   // 4a-1. 큰 길을 따라 가로등과 낮은 울타리를 번갈아 놓는다.
   for (const [roadIndex, road] of WORLD_MAIN_ROADS.entries()) {

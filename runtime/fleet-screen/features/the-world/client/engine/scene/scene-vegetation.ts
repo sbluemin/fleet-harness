@@ -1,5 +1,6 @@
 /** 나무·덤불·숲 군락·풀잎·들꽃·원경 수목 띠. */
 
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -1158,8 +1159,10 @@ export function placeWildflowerClusters(ctx: SceneContext, pass: WorldRebuildPas
 export function plantPlazaBushes(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { bucketBuilder, placedMicroProps, villages, zones } = pass;
 
-  addFenceRun(ctx, bucketBuilder, -15.2, -13.2, -8.8, -13.8, 5);
-  addFenceRun(ctx, bucketBuilder, 11.4, -12.6, 17.2, -10.4, 5);
+  if (!NAVAL_BASE_ENABLED) {
+    addFenceRun(ctx, bucketBuilder, -15.2, -13.2, -8.8, -13.8, 5);
+    addFenceRun(ctx, bucketBuilder, 11.4, -12.6, 17.2, -10.4, 5);
+  }
   // 중앙 광장 전경·모서리 및 광장~1링 내곽 공원 덤불·이끼바위 군락 (사람 시선 빈 곳 해소)
   const plazaForegroundBushes: readonly [number, number, number][] = [
     [-2.8, 6.2, 1.08],
@@ -1172,6 +1175,7 @@ export function plantPlazaBushes(ctx: SceneContext, pass: WorldRebuildPass): voi
     [5.8, -9.0, 0.94],
   ];
   for (const [bx, bz, bsc] of plazaForegroundBushes) {
+    if (NAVAL_BASE_ENABLED && minRoadDistance(ctx, bx, bz).dist < 3.5) continue;
     if (isInBrookChannel(bx, bz, 1.2)) continue;
     if (ctx.spatial.colliders.some((c) => Math.hypot(bx - c.x, bz - c.z) < c.r + 0.72)) continue;
     addBushAndRockCluster(ctx, bucketBuilder, bx, bz, bsc);
@@ -1233,7 +1237,7 @@ export function placeInnerParkFlora(ctx: SceneContext, pass: WorldRebuildPass): 
     if (py < 0.14 || isInBrookChannel(px, pz, 1.3)) continue;
     if (ctx.spatial.colliders.some((c) => Math.hypot(px - c.x, pz - c.z) < c.r + 0.6)) continue;
     const rd = minRoadDistance(ctx, px, pz);
-    if (Math.hypot(px, pz) >= 14.0 && rd.dist < rd.halfWidth + 0.75) continue;
+    if ((NAVAL_BASE_ENABLED || Math.hypot(px, pz) >= 14.0) && rd.dist < rd.halfWidth + 0.75) continue;
     if (assetRegistry.hasCustomModel("wildflower-cluster") && i % 2 === 0) {
       queueInstancedSlot(ctx, "wildflower-cluster", {
         x: px,
@@ -1268,7 +1272,7 @@ export function placeInnerParkFlora(ctx: SceneContext, pass: WorldRebuildPass): 
 /** 풀 한 포기가 설 수 있는 자리면 땅 높이를, 아니면 `null`을 돌려준다. */
 function grassGroundAt(ctx: SceneContext, villages: VillageList, x: number, z: number): number | null {
   const plazaZ = z + 1.6;
-  if (x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
+  if (!NAVAL_BASE_ENABLED && x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
   if (isInsideAnyVillage(villages, x, z, 0.90)) return null;
   if (isThinnedByRegion(ctx, x, z)) return null;
   const y = getTerrainBaseHeight(ctx, x, z);
@@ -1292,7 +1296,7 @@ function flowerGroundAt(
   avoidBrook: boolean,
 ): number | null {
   const plazaZ = z + 1.6;
-  if (x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
+  if (!NAVAL_BASE_ENABLED && x * x + plazaZ * plazaZ < 4.4 * 4.4) return null;
   if (isInsideAnyVillage(villages, x, z, 0.95)) return null;
   if (isThinnedByRegion(ctx, x, z)) return null;
   const y = getTerrainBaseHeight(ctx, x, z);

@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import { PLAZA } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -360,11 +361,18 @@ export const WorldMinimap = memo(
     const plazaPt = useMemo(() => projectToMap(PLAZA.warp.x, PLAZA.warp.z, metrics), [metrics]);
     const plazaHitR = PLAZA_HIT_RADIUS[expanded ? "expanded" : "compact"];
     const roundtableHitR = ROUNDTABLE_HIT_RADIUS[expanded ? "expanded" : "compact"];
-    // 원탁은 광장 안에 있어 제자리에 찍으면 광장 표식을 덮는다. 누르는 영역이 겹치지 않게 바로 서쪽에 둔다.
-    const roundtablePt = useMemo(
-      () => ({ mx: plazaPt.mx - plazaHitR - roundtableHitR, my: plazaPt.my }),
-      [plazaHitR, plazaPt, roundtableHitR],
-    );
+    const roundtablePt = useMemo(() => {
+      const minGap = plazaHitR + roundtableHitR;
+      if (!NAVAL_BASE_ENABLED) return { mx: plazaPt.mx - minGap, my: plazaPt.my };
+      // 실제 방위를 유지하고 두 클릭 영역이 겹칠 때만 원탁을 바깥으로 민다.
+      const pt = projectToMap(PLAZA.roundtable.x, PLAZA.roundtable.z, metrics);
+      const dx = pt.mx - plazaPt.mx;
+      const dy = pt.my - plazaPt.my;
+      const distance = Math.hypot(dx, dy);
+      if (distance >= minGap) return pt;
+      if (distance === 0) return { mx: plazaPt.mx - minGap, my: plazaPt.my };
+      return { mx: plazaPt.mx + dx * minGap / distance, my: plazaPt.my + dy * minGap / distance };
+    }, [metrics, plazaHitR, plazaPt, roundtableHitR]);
     const opFlagPt = useMemo(
       () => (operationFlag ? projectToMap(operationFlag.x, operationFlag.z, metrics) : null),
       [operationFlag, metrics],
@@ -663,7 +671,7 @@ export const WorldMinimap = memo(
     const labelObstacles = useMemo<readonly LabelObstacleBox[]>(() => {
       const boxes: LabelObstacleBox[] = regions.map((region) => ({
         cx: region.mx,
-        cy: region.my,
+        cy: region.my + (NAVAL_BASE_ENABLED && region.site.id === "harbor" ? 13 : 0),
         halfW: Math.max(38, measureMinimapLabel(t(`theWorld.region.${region.site.id}`)).width * 0.5),
         halfH: 9,
       }));
@@ -915,7 +923,7 @@ export const WorldMinimap = memo(
               >
                 <title>{label}</title>
                 <circle cx={mx} cy={my} r={r} className="the-world-minimap-region-area" />
-                <text x={mx} y={my + (expanded ? 4 : 3)} textAnchor="middle" className="the-world-minimap-region-label">{label}</text>
+                <text x={mx} y={my + (expanded ? 4 : 3) + (NAVAL_BASE_ENABLED && site.id === "harbor" ? 13 : 0)} textAnchor="middle" className="the-world-minimap-region-label">{label}</text>
               </g>
             );
           })}

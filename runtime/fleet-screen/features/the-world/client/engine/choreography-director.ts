@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { PLAZA, PLAZA_LAYOUT, STANDUP_FRONT, STANDUP_VIEWER, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import {
   BoxGeometry,
@@ -456,8 +457,8 @@ export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayo
   const crewNavStates = new Map<string, CrewNavState>();
   const navSteerStates = new Map<string, { detourSign: 1 | -1; detourTimer: number; stuckTimer: number }>();
   let navGrid: WorldNavGrid | null = null;
-  let lastPlayerX = 0;
-  let lastPlayerZ = 1.6;
+  let lastPlayerX = NAVAL_BASE_ENABLED ? PLAZA.spawn.x : 0;
+  let lastPlayerZ = NAVAL_BASE_ENABLED ? PLAZA.spawn.z : 1.6;
   const steerOutScratch = { x: 0, z: 0, moved: 0, yaw: 0 };
   const STEER_PROBE_ANGLES: readonly number[] = [0.92, -0.92, 1.54, -1.54, 2.16, -2.16, 2.70, -2.70, Math.PI];
 
@@ -1780,7 +1781,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       m.hopBoost = Math.max(m.hopBoost, 1.3);
       if (m.speechTimer < 900) {
-        m.speech = "[rally] 긴급 소집! 중앙 광장으로 집결합니다!";
+        m.speech = NAVAL_BASE_ENABLED ? "[rally] 긴급 소집! 해군기지로 집결합니다!" : "[rally] 긴급 소집! 중앙 광장으로 집결합니다!";
         m.speechTimer = 3.2;
       }
     }
@@ -2222,7 +2223,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
     if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
     // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
-    if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
+    if ((!NAVAL_BASE_ENABLED || x > PARADE_BELL_POS.x - 1.0) && x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
     if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 2.05) return false;
     // 계절 광장 메인 트리(christmas-decorations.ts: (4.7, -4.6)) 기단 및 점호 카메라 시선 뒤쪽(z ≈ -7) 가림 구역 회피
     const { x: heroTreeX, z: heroTreeZ } = PLAZA.tree;
@@ -5966,7 +5967,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const fz = PLAZA_LAYOUT.campfire.z + (Math.random() - 0.5) * 0.32;
         pushParticle({
           x: fx,
-          y: 0.72,
+          y: PLAZA.spawn.y + 0.36,
           z: fz,
           vx: (Math.random() - 0.5) * 0.4,
           vy: 1.35 + Math.random() * 0.7,

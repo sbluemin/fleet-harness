@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "../../engine/regions/naval-base/layout.js";
 import { PLAZA } from "../../engine/plaza-layout.js";
 import type { WorldWeatherMode } from "../../../shared/world-types.js";
 import { BEACH_FINDS, type BeachFindMeshKind, type BeachFindSpec } from "../shell-snack-share/catalog.js";
@@ -17,7 +18,7 @@ export const SNOWMAN_BUILT_RECORD_ID = "snowman:built" as const;
 export const SNOWMAN_PLAZA_SPOT = {
   ...PLAZA.snowman,
   radius: 2.6,
-  yaw: Math.atan2(-PLAZA.snowman.x, 0.4 - PLAZA.snowman.z),
+  yaw: NAVAL_BASE_ENABLED ? Math.PI / 2 : Math.atan2(-PLAZA.snowman.x, 0.4 - PLAZA.snowman.z),
 } as const;
 
 export const SNOWMAN_BUILD_DURATION_SEC = 0.85;

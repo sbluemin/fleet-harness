@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "../../engine/regions/naval-base/layout.js";
 import type { WorldRegionId } from "../../engine/regions/region-contract.js";
 import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
 
@@ -105,7 +106,7 @@ export const LANDMARK_THOUGHTS: Readonly<Record<WorldRegionId, LandmarkThoughtSp
     lz: -30,
     radius: 4.8,
     sparkleHex: 0x38bdf8,
-    title: { ko: "등대 항구", en: "Lighthouse Harbor" },
+    title: { ko: NAVAL_BASE_ENABLED ? "해군기지" : "등대 항구", en: NAVAL_BASE_ENABLED ? "Naval Base" : "Lighthouse Harbor" },
     variants: [
       {
         voiceId: "curious",

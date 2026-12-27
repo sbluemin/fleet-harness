@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import {
   BufferAttribute,
@@ -201,7 +202,7 @@ const PLAZA_OBSTACLES: readonly { readonly x: number; readonly z: number; readon
   { ...PLAZA.paradeBell, r: 1.3 }, // parade bell
   { ...PLAZA.mailbox, r: 1.2 }, // mailbox
   { x: 12.2, z: 3.2, r: 2.3 }, // starlight pond
-  { x: 0.0, z: 0.4, r: 2.4 }, // player spawn center
+  NAVAL_BASE_ENABLED ? { ...PLAZA.spawn, r: 3 } : { x: 0, z: 0.4, r: 2.4 },
   // plaza flowerbeds & foreground bushes
   { x: -4.1, z: 2.1, r: 1.1 },
   { x: -2.0, z: 4.6, r: 1.0 },
@@ -918,7 +919,9 @@ export function createChristmasDecorations(
       [-11.2, 0.8, 0.58, 0xe0a229],
     ];
     for (let i = 0; i < plazaAccentTrees.length; i += 1) {
-      const [ax, az, asc, accent] = plazaAccentTrees[i]!;
+      const [dx, dz, asc, accent] = plazaAccentTrees[i]!;
+      const ax = NAVAL_BASE_ENABLED ? PLAZA.spawn.x + Math.sign(dx) * 14 : dx;
+      const az = NAVAL_BASE_ENABLED ? PLAZA.spawn.z + (i < 2 ? -5 : 5) : dz;
       addChristmasTree(ax, az, asc, {
         isHero: false,
         accentHex: accent,
@@ -928,7 +931,7 @@ export function createChristmasDecorations(
     }
 
     // 1c. 길드 회관 — 문 리스 + 전면/현관/측면 처마 전구 가랜드 + 현관 양옆 선물 상자
-    {
+    if (!NAVAL_BASE_ENABLED) {
       const hx = PLAZA_LAYOUT.guildHall.x;
       const hz = PLAZA_LAYOUT.guildHall.z;
       const hgy = getGroundHeight(hx, hz);
@@ -954,17 +957,19 @@ export function createChristmasDecorations(
     // 1d. 광장 풍차·원탁 파빌리온·소집 종루·우물·퀘스트 게시판 전구 & 미니 리스
     {
       // 풍차 시계탑 처마·허리 링 전구 + 출입구 리스
-      const mx = PLAZA_LAYOUT.windmill.x;
-      const mz = PLAZA_LAYOUT.windmill.z;
-      const mgy = getGroundHeight(mx, mz);
-      b.withFrame(mx, mgy, mz, PLAZA_LAYOUT.windmill.rotationY, 1, () => {
-        addWreath(0, 1.18, 1.24, 0.85, 0xd9303e);
-        for (let i = 0; i < 14; i += 1) {
-          const ang = (i / 14) * Math.PI * 2;
-          const col = BULB_PALETTE[(i + 2) % BULB_PALETTE.length]!;
-          addBulb([Math.cos(ang) * 1.14, 3.92, Math.sin(ang) * 1.14], 0.08, col, i);
-        }
-      });
+      if (!NAVAL_BASE_ENABLED) {
+        const mx = PLAZA_LAYOUT.windmill.x;
+        const mz = PLAZA_LAYOUT.windmill.z;
+        const mgy = getGroundHeight(mx, mz);
+        b.withFrame(mx, mgy, mz, PLAZA_LAYOUT.windmill.rotationY, 1, () => {
+          addWreath(0, 1.18, 1.24, 0.85, 0xd9303e);
+          for (let i = 0; i < 14; i += 1) {
+            const ang = (i / 14) * Math.PI * 2;
+            const col = BULB_PALETTE[(i + 2) % BULB_PALETTE.length]!;
+            addBulb([Math.cos(ang) * 1.14, 3.92, Math.sin(ang) * 1.14], 0.08, col, i);
+          }
+        });
+      }
 
       // 원탁 파빌리온 처마 원형 전구 가랜드 + 선물
       const rtx = WORLD_ROUNDTABLE_POS.x;
@@ -989,12 +994,14 @@ export function createChristmasDecorations(
       });
 
       // 우물 지붕 처마 전구
-      const wx = PLAZA_LAYOUT.well.x;
-      const wz = PLAZA_LAYOUT.well.z;
-      const wgy = getGroundHeight(wx, wz);
-      b.withFrame(wx, wgy, wz, 0, 1, () => {
-        addStringLightSpan(-0.82, 1.72, 0.64, 0.82, 1.72, 0.64, 6, 0.07, 0.068, 61);
-      });
+      if (!NAVAL_BASE_ENABLED) {
+        const wx = PLAZA_LAYOUT.well.x;
+        const wz = PLAZA_LAYOUT.well.z;
+        const wgy = getGroundHeight(wx, wz);
+        b.withFrame(wx, wgy, wz, 0, 1, () => {
+          addStringLightSpan(-0.82, 1.72, 0.64, 0.82, 1.72, 0.64, 6, 0.07, 0.068, 61);
+        });
+      }
 
       // 퀘스트 게시판 처마 전구 + 미니 리스
       const nbx = WORLD_NOTICE_BOARD_POS.x;
@@ -1020,7 +1027,9 @@ export function createChristmasDecorations(
       [2.6, 4.9, -0.48, 0.88, 0xd63646, false], // 남동 목교 진입부 북쪽 잔디
     ];
     for (let i = 0; i < plazaSnowmen.length; i += 1) {
-      const [sx, sz, syaw, ssc, scarf, topHat] = plazaSnowmen[i]!;
+      const [dx, dz, syaw, ssc, scarf, topHat] = plazaSnowmen[i]!;
+      const sx = NAVAL_BASE_ENABLED ? PLAZA.spawn.x + Math.sign(dx) * (5 + Math.abs(dx)) : dx;
+      const sz = NAVAL_BASE_ENABLED ? PLAZA.spawn.z + dz : dz;
       if (!isClearOfPlazaAndDecor(sx, sz, 0.45)) continue;
       if (addSnowman(sx, sz, syaw, ssc, scarf, topHat)) {
         addGiftCluster(sx + Math.cos(syaw) * 0.72, sz + Math.sin(syaw) * 0.72, 2, 0.34, 140 + i * 5, 0.80);
@@ -1169,11 +1178,13 @@ export function createChristmasDecorations(
       if (!isSafeLandSpot(pole.x, pole.z, 1.8)) continue;
 
       const seed = 700 + li * 11;
-      const isPlazaPole = Math.hypot(pole.x, pole.z) <= 13.5;
+      const isPlazaPole = NAVAL_BASE_ENABLED
+        ? Math.hypot(pole.x - PLAZA.spawn.x, pole.z - PLAZA.spawn.z) <= 18
+        : Math.hypot(pole.x, pole.z) <= 13.5;
       addStreetlampFestiveLights(pole.x, pole.z, pole.yaw, seed, isPlazaPole);
 
       // 일부 오솔길 가로등 발치에 길가 눈사람·선물 소품을 흩뿌려 이동 경로에도 크리스마스 분위기 연출
-      if (roadsideDecorCount < 16 && Math.hypot(pole.x, pole.z) > 15.5) {
+      if (!isPlazaPole && roadsideDecorCount < 16 && Math.hypot(pole.x, pole.z) > 15.5) {
         const offsetAng = hash2(pole.x * 1.7, pole.z * 1.3) * Math.PI * 2;
         const rx = pole.x + Math.cos(offsetAng) * 1.15;
         const rz = pole.z + Math.sin(offsetAng) * 1.15;

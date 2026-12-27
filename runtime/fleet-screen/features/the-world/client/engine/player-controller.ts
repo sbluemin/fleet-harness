@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { PLAZA, WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
   Box3,
@@ -655,7 +656,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   };
 
   // 지평선·길드회관·풍차·원경 산맥이 시원하게 한눈에 들어오는 어드벤처 카메라 각도
-  let camYaw = 0.22;
+  let camYaw = NAVAL_BASE_ENABLED ? 0 : 0.22;
   let camPitch = 0.28;
   let camDist = 9.8;
   let targetCamDist = 9.8;
@@ -2219,7 +2220,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
     } else if (mode === "teleport") {
       // 중앙 길드 광장 인근(원점 반경 9m 이내): 길드 회관 남쪽 앞마당에서 정면(-Z) 바라보도록 배치
-      if (Math.hypot(x, z) < 9.0) {
+      if (NAVAL_BASE_ENABLED && x === PLAZA.warp.x && z === PLAZA.warp.z) {
+        lookX ??= PLAZA.entrance.x;
+        lookZ ??= PLAZA.entrance.z;
+      } else if (!NAVAL_BASE_ENABLED && Math.hypot(x, z) < 9.0) {
         desiredX = x;
         desiredZ = z + 3.0;
         if (lookX === undefined && lookZ === undefined) {

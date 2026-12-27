@@ -1,5 +1,6 @@
 /** 중앙 길드 회관과 광장 시설(퀘스트 게시판·소집 종·우체통). */
 
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import {
   AdditiveBlending,
   BoxGeometry,
@@ -244,11 +245,16 @@ export function buildGrandGuildHall(ctx: SceneContext, b: InstancedBucketBuilder
   const { customBladePivots, windowGroundAnchors } = ctx.architecture;
   const { windmillBlades } = ctx.plaza;
   const { smokePuffs } = ctx.ambient;
+  smokePuffs.length = 0;
+  if (NAVAL_BASE_ENABLED) {
+    // 기지 사령부와 거리 풍차는 각 시설의 build에서 한 번만 등록한다.
+    windmillBlades.visible = false;
+    return;
+  }
   const hx = PLAZA_LAYOUT.guildHall.x;
   const hz = PLAZA_LAYOUT.guildHall.z;
   const gy = getTerrainBaseHeight(ctx, hx, hz);
 
-  smokePuffs.length = 0;
   for (let s = 0; s < 4; s += 1) {
     smokePuffs.push({
       phase: s * 0.25,
@@ -387,18 +393,9 @@ export function buildGrandGuildHall(ctx: SceneContext, b: InstancedBucketBuilder
   ctx.spatial.colliders.push({ x: mx, z: mz, r: 1.55 });
 }
 
-/** 중앙 광장 우물 · 모닥불 · 이정표 · 벤치 · 길드 퀘스트 게시판 */
-export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group): void {
-  const { assetRegistry } = ctx.core;
-  const {
-    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matParchment, matPlaster,
-    matPlasterWarm, matRoofBase, matStone, matStoneDark, matTimber, matWaterTile, matWood, matWoodLight,
-  } = ctx.materials;
-  const { compassGeo, roundtableWoodGeo } = ctx.signage;
-  const { pondWaterMesh } = ctx.pond;
-  const { windowGroundAnchors } = ctx.architecture;
-  const { mailboxAnimGroup, paradeBellMountGroup, questAlertGroup } = ctx.plaza;
-  const courtY = getTerrainBaseHeight(ctx, 0, -1.6);
+/** 갈림길로 복원할 때는 디딤돌·그림자·잔디 제거를 함께 생략한다. */
+function buildMeadowPaving(ctx: SceneContext, b: InstancedBucketBuilder): void {
+  const { matStone, matStoneDark } = ctx.materials;
   addGrassClearZone(ctx, 0, -1.6, 4.4);
   // 자연스럽게 크기·타원 비율·색감에 변주를 준 넓힌 광장 디딤돌 링 (단일 회색 원판 반복 느낌 제거)
   const plazaStonePalette = [0xd6cfc2, 0xc8c2b6, 0xbec1b4, 0xcfc7b8];
@@ -446,7 +443,11 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
       { color: plazaStonePalette[(si + 1) % plazaStonePalette.length], receiveShadow: true },
     );
   }
+}
 
+function buildMeadowAmenities(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group): void {
+  const { assetRegistry } = ctx.core;
+  const { matBark, matPlaster, matRoofBase, matStone, matStoneDark, matTimber, matWaterTile, matWood } = ctx.materials;
   // 석조 소원 우물 (PLAZA_LAYOUT 단일 소스)
   const wx = PLAZA_LAYOUT.well.x;
   const wz = PLAZA_LAYOUT.well.z;
@@ -531,6 +532,23 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
 
   // 나무 이정표 (PLAZA_LAYOUT 단일 소스)
   addWoodenSignpost(ctx, b, parent, PLAZA_LAYOUT.signpost.x, PLAZA_LAYOUT.signpost.z, PLAZA_LAYOUT.signpost.rotationY, true);
+}
+
+/** 중앙 광장 우물 · 모닥불 · 이정표 · 벤치 · 길드 퀘스트 게시판 */
+export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group): void {
+  const { assetRegistry } = ctx.core;
+  const {
+    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matParchment, matPlaster,
+    matPlasterWarm, matRoofBase, matStone, matStoneDark, matTimber, matWaterTile, matWood, matWoodLight,
+  } = ctx.materials;
+  const { compassGeo, roundtableWoodGeo } = ctx.signage;
+  const { pondWaterMesh } = ctx.pond;
+  const { windowGroundAnchors } = ctx.architecture;
+  const { mailboxAnimGroup, paradeBellMountGroup, questAlertGroup } = ctx.plaza;
+  if (!NAVAL_BASE_ENABLED) buildMeadowPaving(ctx, b);
+
+  // 거리의 풍차·우물·벤치·모닥불은 기지 등록부가 불꽃과 충돌체까지 맡는다.
+  if (!NAVAL_BASE_ENABLED) buildMeadowAmenities(ctx, b, parent);
 
   // 5. 중앙 광장 3D 길드 퀘스트 게시판 (WORLD_NOTICE_BOARD_POS: 북동쪽 가로등 옆, 풍차 비충돌)
   const nbx = WORLD_NOTICE_BOARD_POS.x;
@@ -859,6 +877,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   addCameraOccluder(ctx, rtx, rtz, 2.0, 4.0, 2.4, "building");
   ctx.spatial.colliders.push({ x: rtx, z: rtz, r: 1.98 });
 
+  if (NAVAL_BASE_ENABLED) return;
   // 10. 광장 흙길 ↔ 초원 경계 자연화 (잔돌·들꽃 포인트 28개, 단일 배칭 0 추가 draw call)
   const borderFloralColors = [0xfef08a, 0xfbcfe8, 0xbae6fd, 0xfed7aa] as const;
   for (let i = 0; i < 28; i += 1) {

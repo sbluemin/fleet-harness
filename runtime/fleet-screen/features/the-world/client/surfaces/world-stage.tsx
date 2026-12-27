@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
 import { PLAZA, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -5911,6 +5912,36 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     switch (command) {
       case "warp": {
+        if (NAVAL_BASE_ENABLED) {
+          const alias = q.replace(/\s+/g, "");
+          if (["해군기지", "기지", "함대사령부", "사령부", "해군기지광장", "항구", "navalbase", "navalbaseplaza", "base", "harbor", "headquarters"].includes(alias)) {
+            handleWarpToPlaza();
+            return true;
+          }
+          const { noticeBoard, mailbox, paradeBell, roundtable, entrance, campfireSeat, snowman } = PLAZA;
+          const { supplyCrate, slipway, signalTower, pier } = NAVAL_BASE_LAYOUT;
+          const places = [
+            { aliases: ["퀘스트", "게시판", "quest", "quests"], point: noticeBoard },
+            { aliases: ["우체통", "우편", "mail", "mailbox"], point: mailbox },
+            { aliases: ["종", "소집종", "bell"], point: paradeBell },
+            { aliases: ["상황실", "기억서고", "warroom", "archive"], point: entrance },
+            { aliases: ["원탁", "roundtable"], point: roundtable, east: true },
+            { aliases: ["모닥불", "벤치", "campfire"], point: campfireSeat, offset: 0 },
+            { aliases: ["눈사람", "snowman"], point: snowman },
+            { aliases: ["보급상자", "supplycrate"], point: supplyCrate.approach, offset: 0 },
+            { aliases: ["해변", "경사로", "회수경사로", "beach", "slipway"], point: slipway, offset: 0 },
+            { aliases: ["등대", "신호탑", "lighthouse", "signaltower"], point: signalTower.approach, offset: 0 },
+            { aliases: ["부두", "pier"], point: pier, offset: 0 },
+          ];
+          const place = places.find(({ aliases }) => aliases.includes(alias));
+          if (place) {
+            const { x, z } = place.point;
+            handleWarpTo(x + (place.east ? 3.8 : 0), z + (place.east ? 0 : place.offset ?? 2), arg, {
+              exactLanding: true, lookAtX: x, lookAtZ: z,
+            });
+            return true;
+          }
+        }
         if (!q || q === "plaza" || q === "hq" || q === "광장" || q === "중앙광장" || q === "중앙 광장") {
           handleWarpTo(PLAZA.warp.x, PLAZA.warp.z, tNow("theWorld.projection.plazaLabel"));
           return true;
@@ -6032,6 +6063,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleToggleCinemaMode,
     handleToggleFlight,
     handleWarpTo,
+    handleWarpToPlaza,
     handleWarpToDistrict,
     handleWarpToVillage,
     pushToast,
