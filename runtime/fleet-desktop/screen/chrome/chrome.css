@@ -3632,10 +3632,25 @@
   color: var(--coral);
 }
 
-/* ---- Live page annotation editor overlay ---- */
+/* ---- Screenshot annotation editor overlay ---- */
 
 .fc-annotate {
   overflow: hidden;
+  background: var(--fc-chrome-frame);
+}
+
+.fc-annotate-status {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  max-width: 100%;
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--ink-mid);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
 }
 
 .fc-annotate:focus {
@@ -3795,6 +3810,7 @@
 
 .fc-comment {
   position: absolute;
+  flex-wrap: wrap;
   z-index: 6;
   display: flex;
   align-items: center;
@@ -3805,6 +3821,13 @@
   border: 0;
   border-radius: var(--popover-radius);
   box-shadow: var(--popover-surface-shadow);
+}
+
+.fc-comment-prompt {
+  flex-basis: 100%;
+  padding: 0 var(--space-1) var(--space-1) 0;
+  font-size: var(--t-xs);
+  color: var(--text-primary);
 }
 
 .fc-comment-input {
