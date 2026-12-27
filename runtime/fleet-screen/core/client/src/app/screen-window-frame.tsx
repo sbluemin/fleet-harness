@@ -1,6 +1,6 @@
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
+  type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
@@ -23,7 +23,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
 import { avatarSpotIn, CompanionChatHop, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
-import { useWidened } from "./companion-chat-card.js";
+import { useCardMotion, useEnlargeTurns, useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
@@ -226,6 +226,13 @@ function useQuickOverflow(
 
 const scaled = <T extends { readonly x: number; readonly y: number }>(box: T, zoom: number): T =>
   Object.fromEntries(Object.entries(box).map(([key, value]) => [key, typeof value === "number" ? value / zoom : value])) as T;
+
+const cardStyle = (card: CompanionBounds, zoom: number): CSSProperties => ({
+  left: card.x / zoom,
+  top: card.y / zoom,
+  width: card.width / zoom,
+  height: card.height / zoom,
+});
 
 /** 갑판과 제독, 자리를 옮기는 사령관처럼 그림자 폭보다 멀리 가는 움직임인가. */
 const travels = (animation: Animation): boolean => "animationName" in animation
@@ -463,7 +470,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (heightDip > 0 && ui.measured));
-  const widened = useWidened(ui.form);
+  const widened = useWidened(ui.form, ui.card);
+  const [growing, endGrowth] = useCardMotion(widened);
+  const [enlarging, endEnlarge] = useCardMotion(useEnlargeTurns(ui.enlarge));
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
   const [placing, setPlacing] = useState(true);
   useLayoutEffect(() => {
@@ -679,18 +688,27 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
       <ObjectiveLinkOpenProvider value={handleOpenUIHttps}>
+        {growing ? (
+          // 카드의 면만 퀵 입력에서 채팅까지 자란다. 본문은 첫 장부터 최종 크기로 배치해 눌리지 않는다.
+          <div className="companion-chat-shell companion-chat-growth" aria-hidden="true" style={{
+            ...cardStyle(ui.card, zoom),
+            "--grow-left": `${growing.x / zoom}px`,
+            "--grow-top": `${growing.y / zoom}px`,
+            "--grow-width": `${growing.width / zoom}px`,
+            "--grow-height": `${growing.height / zoom}px`,
+          } as CSSProperties} />
+        ) : null}
         <div
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
-          style={deckPlace ? { inset: 0 } : {
-            left: shownCard.x / zoom,
-            top: shownCard.y / zoom,
-            width: shownCard.width / zoom,
-            height: shownCard.height / zoom,
-          }}
+          style={deckPlace ? { inset: 0 } : cardStyle(shownCard, zoom)}
+          onAnimationEnd={(event) => { if (event.target === event.currentTarget) endGrowth(); }}
+          onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "width") endEnlarge(); }}
           data-placed={(placed || closingChat || holdingQuick) || undefined}
           data-quick-closing={closingQuick ? "true" : undefined}
-          data-widened={widened}
+          data-widened={widened ? true : undefined}
+          data-growing={growing ? true : undefined}
+          data-enlarging={enlarging ? true : undefined}
           data-placing={(placing && ui.form === "chat") || undefined}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
           data-pointer-move={onMove ? "true" : undefined}

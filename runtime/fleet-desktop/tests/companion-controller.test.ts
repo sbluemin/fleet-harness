@@ -618,7 +618,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = cardOnScreen(chat, controller);
     expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380 - COMPANION_CHAT_ANCHOR_CLEARANCE_X);
-    expect(chatBounds).toMatchObject({ width: 1080, height: 760 });
+    expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
@@ -904,7 +904,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.talk({ event: { type: "chat" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
       const overlay = overlays[0]!;
       const chat = chats[0]!;
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 648, width: 1080, height: 760 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 1268, width: 460, height: 620 });
 
       // 100% -> 125% -> 150%: anchor scales with workArea and card stays strictly inside bounds.
       displays.setWorkArea(shrunk125);
@@ -936,10 +936,10 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.moveChat({ x: 120, y: 60, phase: "start" });
       controller.moveChat({ x: 120, y: 60, phase: "move" });
       controller.moveChat({ x: 120, y: 60, phase: "end" });
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
 
       displays.setWorkArea(shrunk125);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
 
       displays.setWorkArea(shrunk150);
       const clampedMoved = cardOnScreen(chat, controller);
@@ -947,7 +947,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(clampedMoved.y + clampedMoved.height).toBeLessThanOrEqual(shrunk150.height);
 
       displays.setWorkArea(area100);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 1080, height: 760 });
+      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
 
       // Quick input and planning deck also stay inside the scaled workArea.
       controller.talk({ event: { type: "close" } });
@@ -1225,11 +1225,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
       const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; enlarge?: string; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
       let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
-      const saveScreen = vi.fn();
       const showMainWindow = vi.fn();
       const controller = createCompanionController({
         platform: "win32",
-        screenBounds: { load: () => null, save: saveScreen },
         store: { load: () => saved, save: (next) => { saved = next; } },
         initialLocale: "ko",
         initialTheme: "dark",
@@ -1415,7 +1413,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
-      expect(saveScreen).toHaveBeenCalledTimes(1);
+      expect(saved.chatSize).toBeUndefined();
       // The enlarged card moves too, and shrinks back as far from its first place as it was moved.
       controller.enlargeChat({ on: true });
       const wide = targets.at(-1)!.card;
@@ -1476,7 +1474,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(chosen.width).toBeGreaterThan(1024);
       expect(chosen.height).toBeGreaterThan(700);
       expect(carry({ x: 1600, y: 200 }, { x: 900, y: 200 }, -300)).toEqual(expect.toSatisfy(inside));
-      expect(saveScreen).toHaveBeenLastCalledWith(expect.objectContaining(chosen));
+      expect(saved.chatSize).toEqual(chosen);
       expect(carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40)).toMatchObject(chosen);
       controller.dispose();
     } finally {
@@ -1642,7 +1640,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + 20, y: room.y + bubble1.y + bubble1.height + 3 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
-      const widened = { x: workArea.x + (workArea.width - 1080) / 2, y: workArea.y + Math.round((workArea.height - 760) / 2), width: 1080, height: 760 };
+      const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
       const onlyInChat = { x: widened.x + 20, y: widened.y + widened.height - 20 };
       expect(await chatTakesClicksAt(onlyInChat)).toBe(false);
       controller.talk({ event: { type: "chat" } });
@@ -2533,8 +2531,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       controller.setPreferences({ hideOnFullScreen: false });
-      // Both surfaces follow the active desktop. Only quick input joins full-screen apps.
-      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
+      // The Admiral's window stays above other apps, full-screen ones included. Only a chat that fills the work area may go behind.
+      const { setAlwaysOnTop, setVisibleOnAllWorkspaces } = chats[0]!.win;
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+      expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      controller.toggleWorkArea();
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
+      expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
+      controller.toggleWorkArea();
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
@@ -2578,7 +2583,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       await controller.withNativeDialogFocusGuard(async () => {
         expect(setAlwaysOnTopSpy).toHaveBeenCalledWith(false);
       });
-      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(false);
+      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
 
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });
@@ -2920,11 +2925,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const chat = createFakeChatWindow();
     const controller = createCompanionController({
       platform: "darwin",
-      store: createInMemoryCompanionStore({ enabled: true, snoozed: true }),
+      store: createInMemoryCompanionStore({ enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } }),
       initialLocale: "ko",
       initialTheme: "dark",
       initialHomeConnectionId: null,
-      screenBounds: { load: () => ({ x: 70, y: 50, width: 1160, height: 782, maximized: false }), save: vi.fn() },
       displays: createFakeDisplays({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }).source,
       createOverlayWindow: vi.fn(),
       getChatWindow: () => chat.win,
@@ -2933,7 +2937,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
     controller.start();
     controller.prepareScreen();
-    expect(cardOnScreen(chat, controller)).toEqual({ x: 70, y: 50, width: 1160, height: 782 });
+    expect(cardOnScreen(chat, controller)).toEqual({ x: 1440 - 12 - 520, y: 900 - 12 - 700, width: 520, height: 700 });
     controller.setShortcut({ enabled: false });
     expect(controller.closeScreen()).toBe(true);
     controller.openChat();

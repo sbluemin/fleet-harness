@@ -30,20 +30,6 @@ export interface ZoomState {
   save(zoomLevel: number): void;
 }
 
-/** 사람이 정한 화면의 자리와 크기. 퀵 입력이나 제독 이동 중의 투명 여백은 포함하지 않는다. */
-export interface WindowState {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly maximized: boolean;
-}
-
-export interface WindowStateStore {
-  load(): WindowState | null;
-  save(state: WindowState): void;
-}
-
 /** 플릿 브라우저 탭 표시줄의 모양 — 세로 레일을 펼쳐 두는가, 세로인가 가로인가, 접힌 레일이 포인터에 스스로 펼쳐지는가. */
 export interface BrowserStripPrefs {
   readonly pinned: boolean;
@@ -75,6 +61,8 @@ export interface CompanionShortcutPrefs {
 }
 
 export interface CompanionPrefs {
+  /** 사람이 고른 제독 채팅의 크기. */
+  readonly chatSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
@@ -90,10 +78,9 @@ export interface CompanionStateStore {
   save(prefs: CompanionPrefs): void;
 }
 
-/** desktop-state.json 한 파일을 줌·창·브라우저 탭 표시줄·언어·컴패니언이 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
+/** desktop-state.json 한 파일을 줌·브라우저 탭 표시줄·언어·컴패니언이 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
 export interface DesktopState {
   readonly zoom: ZoomState;
-  readonly window: WindowStateStore;
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
@@ -108,7 +95,6 @@ export function clampZoomLevel(zoomLevel: number): number {
 
 interface PersistedDesktopState {
   zoomLevel?: number;
-  window?: WindowState;
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
@@ -120,7 +106,7 @@ const LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
 
 export function createDesktopState(statePath: string, fileSystem: DesktopStateFileSystem = fs): DesktopState {
   const temporaryPath = `${statePath}.tmp`;
-  // 필드마다 따로 검증한다 — 깨진 창 값이 줌을, 깨진 줌 값이 창을 버리게 하지 않는다.
+  // 필드마다 따로 검증한다 — 깨진 줌 값이 컴패니언을, 깨진 컴패니언 값이 줌을 버리게 하지 않는다.
   const read = (): PersistedDesktopState => {
     try {
       const parsed: unknown = JSON.parse(fileSystem.readFileSync(statePath, "utf8"));
@@ -128,8 +114,6 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       const record = parsed as Record<string, unknown>;
       const state: PersistedDesktopState = {};
       if (typeof record.zoomLevel === "number") state.zoomLevel = record.zoomLevel;
-      const window = parseWindowState(record.window);
-      if (window) state.window = window;
       const browserStrip = parseBrowserStrip(record.browserStrip);
       if (browserStrip) state.browserStrip = browserStrip;
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
@@ -161,10 +145,6 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     zoom: {
       load: () => clampZoomLevel(read().zoomLevel ?? DEFAULT_ZOOM_LEVEL),
       save: (zoomLevel) => write({ zoomLevel: clampZoomLevel(zoomLevel) }),
-    },
-    window: {
-      load: () => read().window ?? null,
-      save: (state) => write({ window: state }),
     },
     browserStrip: {
       load: () => read().browserStrip ?? null,
@@ -212,6 +192,10 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
   const enabled = true;
   const snoozed = record.snoozed === true ? true : undefined;
+  const size = record.chatSize;
+  const chatSize = isRecord(size) && isFiniteNumber(size.width) && size.width > 0 && isFiniteNumber(size.height) && size.height > 0
+    ? { width: size.width, height: size.height }
+    : undefined;
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
   const position = isRecord(saved) && isFiniteNumber(saved.xRatio) && isFiniteNumber(saved.yRatio)
@@ -236,6 +220,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   return {
     enabled,
     ...(snoozed ? { snoozed } : {}),
+    ...(chatSize ? { chatSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
@@ -248,14 +233,6 @@ function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {
   const { pinned, orientation, autoExpand } = value as Record<string, unknown>;
   if (typeof pinned !== "boolean" || typeof autoExpand !== "boolean" || (orientation !== "vertical" && orientation !== "horizontal")) return null;
   return { pinned, orientation, autoExpand };
-}
-
-function parseWindowState(value: unknown): WindowState | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { x, y, width, height, maximized } = value as Record<string, unknown>;
-  if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(width) || !isFiniteNumber(height)) return null;
-  if (width <= 0 || height <= 0) return null;
-  return { x, y, width, height, maximized: maximized === true };
 }
 
 function isFiniteNumber(value: unknown): value is number {

@@ -2085,7 +2085,6 @@ async function boot(): Promise<void> {
       showChatInactive: startInactive,
       platform: process.platform,
       store: desktopState.companion,
-      screenBounds: desktopState.window,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
@@ -2153,7 +2152,7 @@ async function boot(): Promise<void> {
       },
       getChatWindow: () => {
         if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
-        return companionChatWindow(window, process.platform === "darwin" ? BaseWindow : undefined);
+        return companionChatWindow(window);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)

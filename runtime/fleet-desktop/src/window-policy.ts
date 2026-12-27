@@ -225,7 +225,13 @@ export function createCompanionScreen(
     hasShadow: false,
     roundedCorners: false,
     acceptFirstMouse: true,
-    // Windows의 키보드 창 배치에는 크기 조절이 가능한 일반 창이 필요하다.
+    movable: true,
+    focusable: true,
+    alwaysOnTop: true,
+    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 panel이어야 한다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    // 하나뿐인 앱 창이라 예전 제독창에 없던 최대화, 전체 화면, 작업 표시줄을 더한다. Windows의 toolbar는 작업 표시줄과
+    // Alt+Tab에서 빠지는 종류라 쓰지 않고, 키보드 창 배치를 위해 크기 조절이 가능한 창으로 둔다.
     resizable: options.platform === "win32",
     maximizable: true,
     minimizable: true,
