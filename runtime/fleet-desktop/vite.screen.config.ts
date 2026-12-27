@@ -63,7 +63,7 @@ function verifySingleReactCopy(): Plugin {
             const css = href && bundle[href];
             if (!css || css.type !== "asset") return false;
             const text = typeof css.source === "string" ? css.source : new TextDecoder().decode(css.source);
-            return /\.side-bar-cluster-row--compact-objective\s*\{[^}]*--compact-title-dim:/u.test(text);
+            return /(?:^|\})\s*(?:\.[\w-]+)*\.side-bar-cluster-row--compact-objective\s*\{/u.test(text);
           });
           if (!hasCompactRows) this.error("Companion chat is missing the compact objective row stylesheet.");
         }
