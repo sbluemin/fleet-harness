@@ -2801,7 +2801,7 @@ export const craftWorldBlueprint = (_id: string) => collectionUnavailable();
 export const upgradeWorldProp = (_id: string) => collectionUnavailable();
 export const setWorldPropColor = (_id: string, _color: number) => collectionUnavailable();
 export const setWorldExhibits = (_ids: readonly string[]) => collectionUnavailable();
-export const setWorldReaction = (_commodoreId: string, _id: string | null) => collectionUnavailable();
+export const setWorldReaction = (_commodoreId: string, _id: string | null, _baseId?: number) => collectionUnavailable();
 
 export async function craftWorldPropResult(id: string): Promise<"crafted" | "insufficient_items" | "already_owned" | "request_failed"> {
   const { server } = resolveBucket();

@@ -1,5 +1,7 @@
 import type { WorldWardrobe } from "./world-state-contract.js";
 
+export { WORLD_SEASON_RECIPES } from "./world-season-recipes.js";
+
 export type WorldPropLevel = 1 | 2 | 3;
 export interface WorldBoxDrop {
   readonly materialId: string;
@@ -17,6 +19,8 @@ export interface WorldCollection {
   readonly levels: Readonly<Record<string, WorldPropLevel>>;
   readonly colors: Readonly<Record<string, number>>;
   readonly crafted: number;
+  readonly collected: number;
+  readonly tastes: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>>;
   readonly exhibits: readonly string[];
   readonly reactions: Readonly<Record<string, string>>;
 }
@@ -27,7 +31,7 @@ export type WorldCollectionAction =
   | { kind: "upgrade"; id: string; level: WorldPropLevel }
   | { kind: "color"; id: string; color: number }
   | { kind: "exhibit"; ids: readonly string[] }
-  | { kind: "reaction"; commodoreId: string; id: string | null };
+  | { kind: "reaction"; commodoreId: string; id: string | null; baseId?: number | undefined; pending?: string | undefined };
 
 export interface WorldCollectionCost {
   readonly items: readonly { id: string; count: number }[];
@@ -52,9 +56,14 @@ export function getWorldPropLevel(id: string, collection?: WorldCollection): Wor
   return collection?.levels[id] ?? 1;
 }
 
+export const WORLD_WORKSHOP = {
+  rank2: 10, rank3: 55, upgrades: 10,
+  fragments: 3, substituteDust: 1, upgradeDust: [1, 2],
+} as const;
+
 export function getWorldWorkshopRank(collection?: WorldCollection): WorldPropLevel {
-  if (!collection?.crafted) return 1;
-  return collection.crafted >= 3 && Object.keys(collection.levels).length > 0 ? 3 : 2;
+  if (!collection || collection.collected < WORLD_WORKSHOP.rank2) return 1;
+  return collection.collected >= WORLD_WORKSHOP.rank3 && Object.keys(collection.levels).length >= WORLD_WORKSHOP.upgrades ? 3 : 2;
 }
 
 export function getWorldOpenSets(_owned: readonly string[]): readonly string[] {
