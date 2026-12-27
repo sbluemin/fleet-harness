@@ -1354,8 +1354,16 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
       controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
       const lateDrawnSeq = targets.at(-1)!.hop!.seq;
-      vi.advanceTimersByTime(1_800);
+      // The last close hid a fully drawn chat. Neither the composer, the time limit, nor an earlier opening may reveal it.
+      const veil = controller.getChatTarget().veil!;
+      controller.chatReady();
+      controller.chatReady({ drawn: veil - 1 });
       controller.chatHop({ phase: "drawn", seq: lateDrawnSeq });
+      vi.advanceTimersByTime(1_800);
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
+      expect(controller.getState().chatAvatarHeld).toBe(false);
+      controller.chatReady({ drawn: veil });
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
       expect(controller.getState().chatAvatarHeld).toBe(true);
       vi.advanceTimersByTime(500);
       expect(targets.at(-1)!.hop?.phase).toBe("open");
@@ -1364,6 +1372,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!.hop?.phase).toBe("idle");
       expect(lastShape()?.[0]?.width).toBeLessThan(1920);
       controller.talk({ event: { type: "close" } });
+      vi.advanceTimersByTime(300);
       controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
       vi.advanceTimersByTime(100);
 

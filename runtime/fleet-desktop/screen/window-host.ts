@@ -4,6 +4,7 @@ import type { CompanionChatHandle, CompanionChatTheme, ConnectionSlot, ScreenWin
 import type {
   CompanionChatHopInput,
   CompanionChatHopTarget,
+  CompanionChatReadyInput,
   CompanionChatTarget,
   CompanionDeckInput,
   CompanionDeckTarget,
@@ -33,7 +34,7 @@ export interface DesktopWindowBridge {
     readonly enlargeChat?: (args: CompanionEnlargeChatInput) => Promise<unknown>;
     readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
-    readonly chatReady?: () => Promise<unknown>;
+    readonly chatReady?: (args?: CompanionChatReadyInput) => Promise<unknown>;
     readonly reportFlowOpen?: (args: { readonly open: boolean }) => Promise<unknown>;
   };
   readonly on: {
@@ -86,6 +87,7 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(hop ? { hop } : {}),
     ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
     ...(flowRequest ? { flowRequest } : {}),
+    ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
   };
 }
 
@@ -196,6 +198,9 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => chatHop(hop).catch(() => undefined) } : {}),
     onReady: () => {
       void companion.chatReady?.().catch(() => undefined);
+    },
+    onDrawn: (drawn) => {
+      void companion.chatReady?.({ drawn }).catch(() => undefined);
     },
     ...(reportFlowOpen ? {
       onFlowOpenChange: (open: boolean) => { void reportFlowOpen({ open }).catch(() => undefined); },
