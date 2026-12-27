@@ -984,12 +984,7 @@ describe("mountScreen in a floating window", () => {
       });
     });
     const go = async (connectionId: string) => {
-      const chip = () => root.querySelector<HTMLElement>(`[data-companion-server="${connectionId}"]`);
-      await vi.waitFor(async () => {
-        await flushUi(20);
-        expect(chip()).toBeTruthy();
-      });
-      act(() => { chip()!.click(); });
+      act(() => tell({ type: "chat" }, connectionId));
       await vi.waitFor(async () => {
         await flushUi(20);
         expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
@@ -999,7 +994,7 @@ describe("mountScreen in a floating window", () => {
     const button = () => root.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]');
     const send = () => {
       act(() => { button()!.click(); });
-      // A planning line opens the deck. The servers are listed in the chat.
+      // A planning line opens the deck. Return to the chat before switching servers.
       if (target.talk.form === "deck") act(() => tell({ type: "toggle-chat" }));
     };
 

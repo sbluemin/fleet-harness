@@ -425,69 +425,8 @@
   max-height: max(var(--decision-cap, calc(40 * var(--admiral-chat-vh, 1vh))), calc(100 * var(--admiral-chat-vh, 1vh) - 238px));
 }
 
-/* 여러 서버가 연결돼도 창 위쪽 가운데는 잡을 수 있도록 서버 단추를 아래에 둔다. */
-.companion-admiral:has(.companion-server-switch) { --conversation-overlay-top: 56px; }
-.companion-chat-handle:has(.companion-server-switch) {
-  box-sizing: border-box;
-  align-items: flex-end;
-  padding-bottom: 6px;
-  /* 스크롤된 대화가 반투명한 서버 단추와 그 사이로 비치지 않게 한다. */
-  background: var(--canvas-abyss);
-}
-
-/* 이름표가 있으면 그 아래에 선다. 끄는 자리는 그대로 윗줄이다. */
-.companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 132px; }
-.companion-admiral.has-partner > .companion-chat-handle:has(.companion-server-switch) { background: none; }
-.companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { position: absolute; top: 102px; left: 50%; transform: translateX(-50%); }
-@container companion-chat (max-height: 560px) {
-  .companion-admiral.has-partner:has(.companion-server-switch) { --conversation-overlay-top: 108px; }
-  .companion-admiral.has-partner > .companion-chat-handle > .companion-server-switch { top: 82px; }
-}
-
-.companion-server-switch {
-  display: flex;
-  gap: 4px;
-  /* 좁은 창에서도 양쪽에 손잡이를 남기고 넘치는 서버는 옆으로 민다. */
-  max-width: calc(100% - 112px);
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-app-region: no-drag;
-}
-
-/* 대화가 단추 뒤로 지나가므로 이름표처럼 자기 면으로 글자를 읽히게 한다. */
-.companion-server-chip {
-  --server-chip-face: var(--surface-capsule);
-  --server-chip-rim: var(--surface-capsule-rim);
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 132px;
-  height: 22px;
-  padding: 0 9px;
-  border: 1px solid var(--server-chip-rim);
-  border-radius: var(--radius-pill);
-  background: var(--server-chip-face);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-:root[data-theme="light"] .companion-server-chip {
-  --server-chip-face: var(--surface-round-control);
-  --server-chip-rim: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
-}
-
-.companion-server-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-primary) 14%, var(--server-chip-face)); color: var(--text-primary); cursor: default; }
-.companion-server-chip[aria-pressed="false"]:hover { background: color-mix(in srgb, var(--text-primary) 6%, var(--server-chip-face)); color: var(--text-primary); }
-.companion-server-chip:focus-visible { outline: none; box-shadow: var(--focus-face); }
-.companion-server-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companion-server-chip-count { flex: none; font-variant-numeric: tabular-nums; }
-
 @container companion-chat (max-height: 560px) {
   .companion-admiral .objectives-commodore-foot .commodore-decision-shell .commodore-decision-line { min-height: 32px; padding-block: 0; }
-  .companion-server-chip { max-width: 92px; }
   .companion-notice-cards { max-height: calc(100% - var(--companion-dock-height, 0px)); }
   .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
     max-height: max(96px, calc(100 * var(--admiral-chat-vh, 1vh) - 210px));
