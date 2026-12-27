@@ -27,6 +27,9 @@ import {
 } from "../features/workspace/client/command-board/command-board-store.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "../core/client/src/app/flow-world-return.js";
 import { enterTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
+import { setActiveObjective } from "../core/client/src/integration/store.js";
+import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
+import { publishConversationSubject } from "../features/workspace/client/conversation/conversation-slots.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -104,6 +107,14 @@ describe("Flow in the chat window", () => {
     expect(toggleCommandBoard(server)).toBe(false);
     await act(async () => connection.status.set("open"));
     expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
+
+    // 목표를 보다가 창을 눌러 활성 목표가 풀린 채 끊겨도 같은 화면이다.
+    act(() => { setActiveObjective("obj-seen"); publishConversationSubject({ id: "obj-seen" } as ObjectiveRecord); });
+    cleanups.push(() => publishConversationSubject(null));
+    act(() => { setActiveObjective(null); connection.status.set("closed"); });
+    act(() => setActiveObjective("obj-seen"));
+    await act(async () => connection.status.set("open"));
+    expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
   });
 
   it("stays away after a reconnect when the person moved to another screen", async () => {
@@ -122,6 +133,23 @@ describe("Flow in the chat window", () => {
     returnToWorldFromFlow();
     expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
 
+    // 창을 누르면 활성 목표가 잠깐 풀렸다 돌아온다. 가운데 칸은 그대로라 옮긴 것이 아니다.
+    publishConversationSubject({ id: "obj-seen" } as ObjectiveRecord);
+    cleanups.push(() => publishConversationSubject(null));
+    setActiveObjective("obj-seen");
+    leaveWorldForFlow();
+    setActiveObjective(null);
+    setActiveObjective("obj-seen");
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+    leaveWorldForFlow();
+    publishConversationSubject({ id: "obj-moved" } as ObjectiveRecord);
+    publishConversationSubject({ id: "obj-seen" } as ObjectiveRecord);
+    returnToWorldFromFlow();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+
+    enterTheWorld({ reducedMotion: true });
     leaveWorldForFlow();
     openConversationSurface("commodore", { commodoreId: "c-moved" }, server);
     returnToWorldFromFlow();

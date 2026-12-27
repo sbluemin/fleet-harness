@@ -1,14 +1,18 @@
 import { useSyncExternalStore } from "react";
 
 import { enterTheWorld, getWorldStoreSnapshot, subscribeWorldStore, suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
+import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { getActiveStageViewId, subscribeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "../integration/store.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 
-/** 지금 가운데에 선 화면. 사람이 그사이 다른 곳으로 옮겼는지 견준다. */
+/**
+ * 지금 가운데에 선 화면. 사람이 그사이 다른 곳으로 옮겼는지 견준다.
+ * 대화창이나 빈 곳을 누르면 활성 목표가 잠깐 풀렸다 돌아오므로, 목표는 활성이 아니라 가운데 칸에 선 것을 본다.
+ */
 export const readCenterScreen = (): string => JSON.stringify([
-  location.pathname, getActiveStageViewId(), getConversationSurface(), getState().activeObjectiveId,
+  location.pathname, getActiveStageViewId(), getConversationSurface(), getConversationSubject()?.id ?? getState().activeObjectiveId,
 ]);
 
 interface WorldReturn {
@@ -55,7 +59,7 @@ export function leaveWorldForFlow(): void {
   const watch = (): void => {
     if (readCenterScreen() !== screen || getWorldStoreSnapshot().lifecycle !== "suspended") drop(bucket);
   };
-  const stops = [subscribeConversationSurface(watch), subscribeStageView(watch), subscribe(watch), subscribeWorldStore(watch)];
+  const stops = [subscribeConversationSurface(watch), subscribeStageView(watch), subscribeConversationSubject(watch), subscribe(watch), subscribeWorldStore(watch)];
   window.addEventListener("popstate", watch);
   bucket.stop = () => {
     window.removeEventListener("popstate", watch);
