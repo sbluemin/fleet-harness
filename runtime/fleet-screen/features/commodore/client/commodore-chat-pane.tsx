@@ -82,7 +82,6 @@ export interface CommodoreChatPaneProps {
   readonly inlineWorking?: AgentConversationProps["inlineWorking"];
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 대화만. */
   readonly composerTopEntries?: boolean | undefined;
-  readonly beforeComposer?: ReactNode;
   /** 입력창 위 줄 왼쪽 끝에 이 사령관의 설정 칩(사령관 모델·지휘관 모델·작전 구역)을 세운다 — 진행 줄은 그 줄 가운데로 간다. 쓰기 가능한 데스크톱 사령관 대화만. */
   readonly composerSettings?: boolean | undefined;
   /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
@@ -129,7 +128,6 @@ export function CommodoreChatPane({
   openUIOpen,
   inlineWorking = false,
   composerTopEntries = false,
-  beforeComposer,
   composerSettings = false,
   chatWidth,
   composerActions = false,
@@ -314,7 +312,6 @@ export function CommodoreChatPane({
   const firstMessage = !readOnly && transcriptLoaded && !transcriptError && !hasMore && entries.length === 0 && items.length === 0 && hasAuthoritativeName;
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
-      {beforeComposer}
       {activeFailure ? <p className="objectives-commodore-failure" role="alert">{activeFailure}</p> : null}
       {readOnly
         ? <button type="button" className="objectives-commodore-conversation-back" onClick={onBack}>{t("commodore.conversation.back")}</button>

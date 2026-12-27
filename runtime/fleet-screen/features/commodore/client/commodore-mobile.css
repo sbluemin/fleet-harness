@@ -82,9 +82,7 @@
 .objectives-cm-dock { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px calc(12px + var(--m-safe-bottom, 0px)); }
 /* 대화에서는 바깥 그룹 독이 홈 막대·내비 몫(--m-safe-bottom)을 한 번만 맡는다.
    유휴 빈 위 줄은 접고 마지막 말풍선과 입력창(또는 진행·결정 줄) 사이를 8px로 맞춘다.
-   아래 흐림은 독 윗선 위 8px에서 시작하는 얕은 그라데이션으로 한 자리에 고정한다 — 맨 끝에서는 마지막 말풍선에
-   닿지 않고, 60px 스크롤 임계 전후로도 위치가 바뀌지 않는다. 사령관 작업 칩은 위로 읽는 동안 입력창 위 가로 중앙으로
-   부드럽게 옮기고, 맨 아래로 돌아오면 왼쪽 자리로 복귀한다. */
+   사령관·제독 작업 칩은 위로 읽는 동안 입력창 위 가로 중앙으로 옮기고, 맨 아래로 돌아오면 왼쪽 자리로 복귀한다. */
 .objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding: 0 16px 10px; }
 @media (orientation: landscape) and (max-height: 520px) {
   .objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding: 0 16px 6px; }
@@ -118,9 +116,18 @@
     transition: transform var(--duration-base) var(--ease-glide);
   }
 }
+/* 흐림은 입력창(또는 결정 줄) 위 8px에서 시작한다. 작업 칩 아래 여백이 8px이므로 칩이 있으면
+   캔버스 높이만큼만 내린다. 60px 경계와 입력 초점에 따라 흐림의 위치가 바뀌지 않는다. */
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock:has(> .conversation-composer-top > .group-chat-working.is-capsule) {
+  --cm-fade-top: var(--group-working-capsule-height, 40px);
+}
+:root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat-working-canvas {
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 1px var(--m-hairline-strong);
+}
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock::before,
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat[data-reading] > .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before {
-  inset: -8px 0 0 0;
+  inset: var(--cm-fade-top, -8px) 0 0 0;
   background: linear-gradient(
     to bottom,
     transparent 0,
