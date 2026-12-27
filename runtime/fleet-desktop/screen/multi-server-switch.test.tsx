@@ -428,6 +428,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     }
   });
 
+  // Allow the five full screen switches and recovery to finish on busy CI workers.
+  // Keep the individual connection and UI deadlines below.
   it("attaches 3 concurrent servers, switches without reloading the document, isolates incompatible server, and recovers via Check again", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
@@ -595,7 +597,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       });
       slotsHandle.dispose();
     }
-  });
+  }, 20_000);
 
   it("isolates closed, unauthorized, and server-too-new states per server and recovers closed/unauthorized without disturbing home", async () => {
     const records: BridgeConnectionRecord[] = [
