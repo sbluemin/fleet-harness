@@ -15,7 +15,7 @@ export default {
   name: { ko: "온천과 농장", en: "Hot Springs & Farm" },
   props: [
     {
-      id: "spa-farm-lamb-towel", slot: "head", rarity: "common", model: "lamb-towel.glb", offset: [0, 0.05, 0],
+      id: "spa-farm-lamb-towel", slot: "head", rarity: "common", model: "lamb-towel.glb",
       name: { ko: "양머리 수건", en: "Lamb towel" },
       description: { ko: "파란 줄무늬 수건을 돌돌 말아 양 뿔 두 개를 만들었어요.", en: "A blue-striped towel rolled into two little horns." },
       hint: { ko: "온천탕에 한 번 앉아 보세요.", en: "Take a dip in any hot spring." },
@@ -29,7 +29,7 @@ export default {
       unlock: { kind: "record", id: BATH_SALT_USES_RECORD_ID },
     },
     {
-      id: "spa-farm-sunflower", slot: "head", rarity: "common", model: "sunflower.glb", offset: [0, 0.04, 0],
+      id: "spa-farm-sunflower", slot: "head", rarity: "common", model: "sunflower.glb",
       name: { ko: "해바라기 모자", en: "Sunflower bonnet" },
       description: { ko: "꽃밭에 숨을 때는 노란 꽃잎을 눈썹까지 푹 눌러 써요.", en: "A petal brim for hiding in plain sight." },
       hint: { ko: "해바라기밭 숨바꼭질에서 몽글이를 한 번 찾으세요.", en: "Find a Mongle in sunflower hide-and-seek." },
@@ -57,7 +57,7 @@ export default {
       unlock: { kind: "discover", x: farm.x + millDoor.x, z: farm.z + millDoor.z, radius: 3.5 },
     },
     {
-      id: "spa-farm-straw-hat", slot: "head", rarity: "rare", model: "straw-hat.glb", offset: [0, 0.04, 0],
+      id: "spa-farm-straw-hat", slot: "head", rarity: "rare", model: "straw-hat.glb",
       name: { ko: "농부 밀짚모자", en: "Farmer’s straw hat" },
       description: { ko: "넓은 챙에 앉은 들꽃 한 송이가 빨간 띠를 붙잡고 있어요.", en: "A single daisy pins the red band to the wide brim." },
       hint: { ko: "해바라기밭 숨바꼭질에서 몽글이를 다섯 번 찾으세요.", en: "Find a Mongle five times in sunflower hide-and-seek." },
