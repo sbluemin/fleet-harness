@@ -13,8 +13,10 @@ export interface DesktopLifecycleOptions {
   readonly onBeforeQuit?: () => void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 정리했던 부가 창을 복원할 수 있다. */
   readonly onQuitPreparationFailed?: () => void | Promise<void>;
-  /** 종료 준비가 아닌 일반 창 닫기(close→hide) 직후 호출한다(예: 컴패니언 자동 진입). */
-  readonly onMainWindowHiddenByClose?: () => void;
+  /** Dock·트레이·링크가 숨은 창을 꺼내기 전에 채팅을 준비한다. */
+  readonly onReveal?: () => void;
+  /** 채팅의 접기 동작이 창까지 숨기는 경우 true를 돌려준다. */
+  readonly onClose?: () => boolean;
 }
 
 export interface DesktopLifecycle {
@@ -41,17 +43,11 @@ export function createDesktopLifecycle(
     window = created;
     if (closeGuardAttached.has(created)) return;
     closeGuardAttached.add(created);
-    // macOS의 빨간 단추도 프로세스를 끝내지 않는다. 종료 준비가 아니면 창만 숨겨 호스트가 남게 하고, Cmd+Q가 준비를 시작한 뒤에만 닫힌다.
+    // 창을 닫아도 같은 문서에서 연결과 쓰던 글을 유지한다.
     created.base.on("close", (event) => {
-      if (!quitPreparation) {
-        event.preventDefault();
-        created.hide();
-        try {
-          options.onMainWindowHiddenByClose?.();
-        } catch {
-          // 부가 창 진입 실패가 메인 창 숨김을 방해하지 않게 한다.
-        }
-      }
+      if (quitPreparation) return;
+      event.preventDefault();
+      if (!options.onClose?.()) created.hide();
     });
   };
 
@@ -66,12 +62,13 @@ export function createDesktopLifecycle(
     return windowCreation;
   };
   const show = async (): Promise<DesktopShellWindow> => {
-    if (window && !window.isDestroyed()) {
-      revealWindow(window);
-      return window;
+    const activeWindow = window && !window.isDestroyed() ? window : await ensureWindow();
+    if (!quitPreparation) {
+      if (activeWindow.isMinimized?.()) activeWindow.restore();
+      options.onReveal?.();
+      activeWindow.show();
+      activeWindow.focus();
     }
-    const activeWindow = await ensureWindow();
-    revealWindow(activeWindow);
     return activeWindow;
   };
   const prepareToQuit = (): Promise<void> => {
@@ -114,10 +111,4 @@ export function createDesktopLifecycle(
     await ensureWindow();
   };
   return { attachWindow, start, show, prepareToQuit, quit, isQuitting };
-}
-
-function revealWindow(window: DesktopShellWindow): void {
-  if (window.isMinimized?.()) window.restore();
-  window.show();
-  window.focus();
 }

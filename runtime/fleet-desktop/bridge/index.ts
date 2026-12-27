@@ -18,7 +18,6 @@ import {
 import {
   COMPANION_BRIDGE_ACTIONS,
   COMPANION_BRIDGE_EVENTS,
-  type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
 } from "./companion.js";
 import {
@@ -132,6 +131,7 @@ export interface DesktopBootstrapData {
     readonly enabled: boolean;
     readonly state: BridgeAppUpdateState;
   };
+  readonly companionChat: import("./companion.js").CompanionChatTarget;
   readonly companion: {
     readonly enabled: boolean;
     /** 새 데스크톱 앱은 콘솔이 열려 있을 때도 컴패니언 제독을 상시 띄운다. 옛 앱에서는 비어 있다. */
@@ -152,8 +152,7 @@ export interface DesktopBootstrapData {
 export type AnyDesktopBootstrapData =
   | DesktopBootstrapData
   | DetachedWindowBootstrapData
-  | CompanionOverlayBootstrapData
-  | CompanionChatBootstrapData;
+  | CompanionOverlayBootstrapData;
 
 /** 떼어낸 브라우저 창 문서(`fleet-desktop://app/browser-window.html`) 전용 최소 부트스트랩. */
 export interface DetachedWindowBootstrapData {
@@ -284,35 +283,20 @@ type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : ne
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
 type NonMainActionName =
-  | "connections.socketSendPresence"
   | "companion.setPointerPassthrough"
-  | "companion.openExternal"
-  | "companion.talk"
-  | "companion.setQuickSize"
-  | "companion.setDeck"
-  | "companion.pickImages"
   | "companion.pointerPressed"
   | "companion.wordsShown"
-  | "companion.resizeChat"
-  | "companion.moveChat"
-  | "companion.enlargeChat"
-  | "companion.chatHop"
   | "companion.savePosition"
-  | "companion.chatReady"
   | "companion.setSnoozed"
   | "companion.resetPosition"
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
   | "companion.stood"
   | "companion.displayDrawn"
-  | "companion.reportAnchor"
-  | "companion.reportFlowOpen";
+  | "companion.reportAnchor";
 type NonMainEventTopic =
   | "chrome.presenceEvent"
   | "companion.displayChanged"
-  | "companion.chatTargetChanged"
-  | "companion.themeChanged"
-  | "companion.localeChanged"
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"
   | "companion.summonRequested"
@@ -337,6 +321,7 @@ type EventSubscriptionMap = {
 
 /** preload가 메인 화면 문서(`index.html`)의 `window.fleetDesktop`에 노출하는 고정 표면. */
 export type DesktopPreloadApi = {
+  readonly getZoomFactor?: () => number;
   readonly bootstrap: DesktopBootstrapData;
   readonly on: EventSubscriptionMap;
 } & {

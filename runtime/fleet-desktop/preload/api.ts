@@ -12,7 +12,6 @@ import { CHROME_BRIDGE_ACTIONS, CHROME_BRIDGE_TOPICS } from "../bridge/chrome.js
 import {
   COMPANION_BRIDGE_ACTIONS,
   COMPANION_BRIDGE_EVENTS,
-  type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
 } from "../bridge/companion.js";
 import { CONNECTIONS_BRIDGE_ACTIONS, CONNECTIONS_BRIDGE_EVENTS } from "../bridge/connections.js";
@@ -62,14 +61,6 @@ function isCompanionOverlayBootstrap(value: unknown): value is CompanionOverlayB
   );
 }
 
-function isCompanionChatBootstrap(value: unknown): value is CompanionChatBootstrapData {
-  return (
-    typeof value === "object"
-    && value !== null
-    && (value as { readonly document?: unknown }).document === "companion-chat"
-  );
-}
-
 const DETACHED_WINDOW_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
   { topic: CHROME_BRIDGE_TOPICS.snapshot, method: "chromeSnapshot" },
   { topic: CHROME_BRIDGE_TOPICS.presenceEvent, method: "chromePresenceEvent" },
@@ -91,15 +82,6 @@ const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly
   { topic: COMPANION_BRIDGE_EVENTS["companion.positionReset"].topic, method: COMPANION_BRIDGE_EVENTS["companion.positionReset"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].topic, method: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].subscribeMethod },
-  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].subscribeMethod },
-  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].subscribeMethod },
-];
-
-const COMPANION_CHAT_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
-  { topic: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].subscribeMethod },
-  { topic: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].subscribeMethod },
-  { topic: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].subscribeMethod },
-  { topic: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].subscribeMethod },
   { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].subscribeMethod },
   { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].subscribeMethod },
 ];
@@ -143,7 +125,7 @@ function createEventRouter(
   return Object.freeze(onObject);
 }
 
-export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi {
+export function createScreenPreloadApi(ipc: PreloadIpcClient, getZoomFactor?: () => number): DesktopPreloadApi {
   const rawBootstrap = ipc.sendSync(BRIDGE_BOOTSTRAP_CHANNEL);
   const bootstrap = deepFreeze(rawBootstrap);
 
@@ -206,32 +188,9 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
     return Object.freeze(overlayApi) as unknown as DesktopPreloadApi;
   }
 
-  // 컴패니언 대화 창 문서(`companion-chat.html`)에는 대화 창 허용 companion 동작·구독과
-  // 이벤트 수신과 검증된 협업 신호 송신만 노출한다.
-  if (isCompanionChatBootstrap(bootstrap)) {
-    const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
-    for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {
-      if (!spec.allowedRoles?.includes("companion-chat")) continue;
-      const fixedActionName = spec.name;
-      companionObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
-    }
-    const connectionsObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
-    for (const [methodName, spec] of Object.entries(CONNECTIONS_BRIDGE_ACTIONS)) {
-      if (!spec.allowedRoles?.includes("companion-chat")) continue;
-      const fixedActionName = spec.name;
-      connectionsObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
-    }
-    const chatApi = {
-      bootstrap,
-      companion: Object.freeze(companionObj),
-      connections: Object.freeze(connectionsObj),
-      on: createEventRouter(ipc, COMPANION_CHAT_TOPICS),
-    };
-    return Object.freeze(chatApi) as unknown as DesktopPreloadApi;
-  }
-
   // 도메인별 고정 동작 함수 묶음 조립. 메인 문서에 허용된 등록 동작만 노출한다.
   const exposed: Record<string, unknown> = { bootstrap: bootstrap as DesktopBootstrapData };
+  if (getZoomFactor) exposed.getZoomFactor = getZoomFactor;
   for (const [domainName, catalog] of Object.entries(DESKTOP_BRIDGE_DOMAINS)) {
     const domainObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(catalog)) {

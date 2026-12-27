@@ -1,5 +1,4 @@
-import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebContentsView } from "electron";
-import { createWindowVisibility, type WindowHideReleaseOptions, type WindowVisibility } from "./window-hide-release.js";
+import type { BaseWindow, Rectangle, WebContents, WebContentsView } from "electron";
 import { CONVERSATION_TOP_ROW } from "./window-policy.js";
 
 /**
@@ -20,6 +19,7 @@ export interface DesktopViewStack {
   readonly consoleView: WebContentsView;
   /** Console 이 전체 콘텐츠 영역을 불투명하게 덮도록 bounds 를 맞춘다. */
   layoutConsole(): Rectangle;
+  moveTo(window: BaseWindow): void;
   /**
    * `--own-screen` 팝업 층 뷰 풀(고정 4칸)의 주차·활성 뷰 목록을 스택에 반영한다.
    * - `parked`: 불투명한 `consoleView` 뒤에 두어 컴포지터를 따뜻하게 유지한다(0ms 빈 프레임 방지).
@@ -48,7 +48,13 @@ export interface DesktopViewStack {
   removeVeil(view: WebContentsView): void;
 }
 
-export interface DesktopShellWindow extends WindowVisibility {
+export interface DesktopShellWindow {
+  show(inactive?: boolean): void;
+  hide(): void;
+  isVisible(): boolean;
+  getBounds(): Rectangle;
+  getContentBounds(): Rectangle;
+  onVisibilityChange(listener: (visible: boolean) => void): void;
   readonly base: BaseWindow;
   readonly consoleView: WebContentsView;
   /** Console 렌더러 — secure policy·capture 가 붙는 명시적 의존성. */
@@ -64,8 +70,6 @@ export interface DesktopShellWindow extends WindowVisibility {
   isFullScreen(): boolean;
   loadURL(url: string): Promise<void>;
   loadFile(path: string): Promise<void>;
-  setWindowButtonPosition(position: { x: number; y: number } | null): void;
-  setTitleBarOverlay(options: TitleBarOverlayOptions): void;
 }
 
 export function createDesktopViewStack(base: BaseWindow, consoleView: WebContentsView): DesktopViewStack {
@@ -155,6 +159,12 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   return {
     consoleView,
     layoutConsole,
+    moveTo(window) {
+      if (window === base) return;
+      base = window;
+      relayout();
+      layoutConsole();
+    },
     setPopupPool(next) {
       const previous = popupPool;
       const nextViews = new Set<WebContentsView>();
@@ -207,11 +217,18 @@ export function createDesktopShellWindow(
   base: BaseWindow,
   consoleView: WebContentsView,
   stack: DesktopViewStack,
-  hideRelease?: WindowHideReleaseOptions,
 ): DesktopShellWindow {
   const consoleContents = consoleView.webContents;
   return {
-    ...createWindowVisibility(base, hideRelease),
+    show: (inactive) => inactive ? base.showInactive() : base.show(),
+    hide: () => base.hide(),
+    isVisible: () => base.isVisible(),
+    getBounds: () => base.getBounds(),
+    getContentBounds: () => base.getContentBounds(),
+    onVisibilityChange(listener) {
+      base.on("show", () => listener(true));
+      base.on("hide", () => listener(false));
+    },
     base,
     consoleView,
     consoleContents,
@@ -225,8 +242,6 @@ export function createDesktopShellWindow(
     isFullScreen: () => base.isFullScreen(),
     loadURL: (url) => consoleContents.loadURL(url),
     loadFile: (path) => consoleContents.loadFile(path),
-    setWindowButtonPosition: (position) => base.setWindowButtonPosition(position),
-    setTitleBarOverlay: (options) => base.setTitleBarOverlay(options),
   };
 }
 

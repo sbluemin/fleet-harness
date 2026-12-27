@@ -1,3 +1,4 @@
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -135,6 +136,7 @@ function makeStubBootstrap(): DesktopBootstrapData {
     pages: { viewport: null, presentations: [] },
     fonts: { scale: 1 },
     updates: { enabled: false, state: { phase: "idle" } },
+    companionChat: { talk: ADMIRAL_TALK_AWAY, connectionId: null, card: { x: 0, y: 0, width: 0, height: 0 } },
     companion: { enabled: false },
     popupLayer: { mode: "same-document" },
   };
@@ -188,7 +190,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.cancelRelay": () => ({ ok: true }),
     "connections.socketOpen": () => ({ ok: false, kind: "unreachable", code: "unavailable" }),
     "connections.socketSend": () => ({ ok: false }),
-    "connections.socketSendPresence": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
     "pages.setBounds": () => ({ ok: true }),
@@ -238,7 +239,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.wordsShown": () => ({ ok: true }),
     "companion.chatReady": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
-    "companion.openExternal": () => ({ ok: true }),
     "companion.savePosition": () => ({ ok: true }),
     "companion.setShortcut": () => ({
       enabled: false,
@@ -572,17 +572,27 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.companion).sort()).toEqual([
+      "chatHop",
+      "chatReady",
       "closeFlow",
+      "enlargeChat",
       "enter",
       "getState",
+      "moveChat",
       "openChat",
       "openFlow",
       "openMainWindow",
+      "pickImages",
+      "reportFlowOpen",
+      "resizeChat",
+      "setDeck",
       "setEnabled",
       "setPreferences",
+      "setQuickSize",
       "setShortcut",
       "setWorldVisible",
       "summonChat",
+      "talk",
     ]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });

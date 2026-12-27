@@ -8,13 +8,6 @@
  * - 서버 출처·호스트·포트·인증서 지문·쿠키·1회용 티켓은 어떤 인자·결과·이벤트에도 싣지 않는다.
  */
 
-import { encodeConsoleEventFrame, EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES } from "@fleet-console/protocol/foundation/events/contract";
-import {
-  PRESENCE_EVENTS,
-  parsePresenceActivityClientPayload,
-  parsePresenceClickClientPayload,
-  parsePresenceCursorClientPayload,
-} from "@fleet-console/protocol/foundation/presence/contract";
 import {
   utf8ByteLength,
   type BridgeEventAudience,
@@ -322,26 +315,6 @@ function validateSocketSendArgs(raw: unknown): BridgeSocketSendInput | null {
   return null;
 }
 
-// 대화 창은 일반 송신 권한이 없다. 메인에서 검증한 협업 데이터만 다시 직렬화한다.
-function validatePresenceSend(raw: unknown): BridgeSocketSendInput | null {
-  if (!isPlainRecord(raw) || !isSafeOpaqueToken(raw.socketId, MAX_SOCKET_ID_LENGTH)) return null;
-  if (typeof raw.data !== "string" || utf8ByteLength(raw.data) > EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES) return null;
-  let frame: unknown;
-  try {
-    frame = JSON.parse(raw.data);
-  } catch {
-    return null;
-  }
-  if (!isPlainRecord(frame) || Object.keys(frame).length !== 2) return null;
-  const { event, data } = frame;
-  const parsed = event === PRESENCE_EVENTS.activity ? parsePresenceActivityClientPayload(data)
-    : event === PRESENCE_EVENTS.cursor ? parsePresenceCursorClientPayload(data)
-    : event === PRESENCE_EVENTS.click ? parsePresenceClickClientPayload(data)
-    : null;
-  if (parsed?.status !== "apply" || typeof event !== "string") return null;
-  return { socketId: raw.socketId, data: encodeConsoleEventFrame(event, parsed.data) };
-}
-
 function validateSocketAckArgs(raw: unknown): BridgeSocketAckInput | null {
   if (!isPlainRecord(raw) || !isSafeOpaqueToken(raw.socketId, MAX_SOCKET_ID_LENGTH)) return null;
   const { bytes } = raw;
@@ -447,7 +420,7 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     name: "connections.socketOpen",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
-    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateSocketOpenArgs,
   }),
   socketSend: defineAction<"connections.socketSend", BridgeSocketSendInput, { readonly ok: boolean }>({
@@ -456,25 +429,18 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateSocketSendArgs,
   }),
-  socketSendPresence: defineAction<"connections.socketSendPresence", BridgeSocketSendInput, { readonly ok: boolean }>({
-    name: "connections.socketSendPresence",
-    budget: { capacity: 40, refillPerSecond: 24 },
-    detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
-    validate: validatePresenceSend,
-  }),
   socketAck: defineAction<"connections.socketAck", BridgeSocketAckInput, { readonly ok: true }>({
     name: "connections.socketAck",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
-    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateSocketAckArgs,
   }),
   socketClose: defineAction<"connections.socketClose", BridgeSocketCloseInput, { readonly ok: true }>({
     name: "connections.socketClose",
     budget: { capacity: 30, refillPerSecond: 10 },
     detachedAllowed: false,
-    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateSocketCloseArgs,
   }),
 } as const;
@@ -500,13 +466,13 @@ export const CONNECTIONS_BRIDGE_EVENTS = {
     "connectionsSocketMessage",
     BridgeSocketMessageEvent
   >("connections.socketMessage", "connectionsSocketMessage", {
-    audience: ["main", "companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   }),
   "connections.socketClosed": defineConnectionsEvent<
     "connections.socketClosed",
     "connectionsSocketClosed",
     BridgeSocketClosedEvent
   >("connections.socketClosed", "connectionsSocketClosed", {
-    audience: ["main", "companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   }),
 } as const;

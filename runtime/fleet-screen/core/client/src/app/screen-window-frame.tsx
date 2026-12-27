@@ -22,7 +22,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
 import { avatarSpotIn, CompanionChatHop, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
-import { useCardMoves, useWidened } from "./companion-chat-card.js";
+import { useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
@@ -58,34 +58,9 @@ const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-ro
 
 const actualSize = (): number => 1;
 
-/** macOS는 창의 바깥 폭을 크기 알림보다 60ms쯤 늦게 바꾸고, 바꿨다고 알리지 않는다. */
-const OUTER_WIDTH_LATE_MS = 200;
-
 function subscribeWindowSize(notify: () => void): () => void {
-  let late = 0;
-  const onResize = (): void => {
-    notify();
-    window.clearTimeout(late);
-    late = window.setTimeout(notify, OUTER_WIDTH_LATE_MS);
-  };
-  window.addEventListener("resize", onResize);
-  return () => {
-    window.clearTimeout(late);
-    window.removeEventListener("resize", onResize);
-  };
-}
-
-/** 콘솔 줌. 갑판의 창은 폭을 알고 있으니, 바깥 폭이 아직 옛것이면 그 폭으로 다시 잰다. */
-function useZoomFactor(measure: () => number, windowWidth: number | null): number {
-  const measured = useSyncExternalStore(subscribeWindowSize, measure);
-  const settled = useRef(measured);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { settled.current = measured; }, OUTER_WIDTH_LATE_MS * 2);
-    return () => window.clearTimeout(timer);
-  }, [measured]);
-  if (windowWidth === null || window.outerWidth <= 0) return measured;
-  const filled = measured * windowWidth / window.outerWidth;
-  return Math.abs(filled - settled.current) < Math.abs(measured - settled.current) ? filled : measured;
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
 }
 
 function useQuickOverflow(
@@ -395,11 +370,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   // 퀵 입력과 갑판에서는 대화 본문이 숨는다. 팝업과 좌표 기준은 항상 실제 창의 카드다.
-  useLayoutEffect(() => {
-    const unbindArea = bindConsoleAreaElement(shellRef.current);
-    const unbindPopup = bindConsoleAreaPopupRoot(popupRootRef.current);
-    return () => { unbindPopup(); unbindArea(); };
-  }, []);
+  useLayoutEffect(() => bindConsoleAreaPopupRoot(popupRootRef.current), []);
+  // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
+  useLayoutEffect(() => bindConsoleAreaElement(shellRef.current), [ui.form]);
   const standRef = useRef<ChatHopStand | null>(null);
   const quick = ui.form === "quick";
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
@@ -479,13 +452,23 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
-  const zoom = useZoomFactor(getZoomFactor, deckPlace?.place.area.width ?? hopPlace?.area.width ?? null);
+  const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
   const heightDip = Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
-  // 갑판일 때는 껍데기가 창 전체다. 그 자리로, 또는 그 자리에서 미끄러지면 갑판과 카드가 화면 밖에서 날아온다.
-  const moves = useCardMoves(placed && deckPlace === null, zoom);
   const widened = useWidened(ui.form);
+  // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
+  const [placing, setPlacing] = useState(true);
+  useLayoutEffect(() => {
+    if (ui.form !== "chat") {
+      setPlacing(true);
+      return;
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPlacing(false));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ui.form]);
   const [resizing, setResizing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
@@ -556,7 +539,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
         move({ x: latestX, y: latestY, phase: "end" });
       }
     };
-    try { shell.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
+    // 카드 전체로 포인터를 넘기면 두 번 누른 대상도 카드로 바뀌어 머리와 단추를 구별할 수 없다.
+    try { if (event.target instanceof Element) event.target.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
     shell.addEventListener("pointermove", onPointerMove);
     shell.addEventListener("pointerup", onPointerUp);
     shell.addEventListener("pointercancel", onPointerUp);
@@ -659,7 +643,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;
-  const shownCard = closingChat && heldChat ? heldChat.card : holdingQuick && heldQuick ? heldQuick.card : ui.card;
+  // 돌아가는 제독을 담으려고 창이 넓어지면 같은 화면 자리도 창 안의 좌표는 달라진다.
+  const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
   const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
   const hopRequest = useMemo(() => ({
     phase: hopPlace?.phase ?? "idle" as const,
@@ -681,9 +666,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
             height: shownCard.height / zoom,
           }}
           data-placed={(placed || closingChat || holdingQuick) || undefined}
-          data-moves={(moves && !closingChat && !holdingQuick) || undefined}
           data-quick-closing={closingQuick ? "true" : undefined}
           data-widened={widened}
+          data-placing={(placing && ui.form === "chat") || undefined}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
           data-pointer-move={onMove ? "true" : undefined}
           inert={(closingChat || holdingQuick) || undefined}
@@ -694,6 +679,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           data-form={shownForm}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
           onPointerDown={handleShellPointerDown}
+          onDoubleClick={(event) => {
+            if (ui.form === "chat" && shell.window && startsChatMove(event)) shell.window.toggleMaximize();
+          }}
           onClick={handleShellClick}
         >
           <WindowChatContext.Provider value={{

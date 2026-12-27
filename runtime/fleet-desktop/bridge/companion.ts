@@ -2,8 +2,7 @@
  * `companion` 도메인 브리지 동작·푸시 주제 목록과 순수 인자 검증.
  *
  * - Node·DOM·Electron을 가져오지 않는다.
- * - `companion-overlay`(3D 캐릭터 오버레이)와 `companion-chat`(별도 대화 창) 문서는
- *   최소 권한 역할(`allowedRoles`·`audience`)로 잠긴다.
+ * - 제독 오버레이의 권한은 대화와 콘솔을 표시하는 화면보다 좁다.
  * - 제독의 상태와 대화는 기존 `/s/<connectionId>/api/v1/...` 중계 경로를 그대로 쓰며,
  *   서버 출처·호스트·포트·쿠키·토큰은 절대 이 DTO에 싣지 않는다.
  */
@@ -23,10 +22,8 @@ import {
 
 import { isValidConnectionId } from "./connections.js";
 import {
-  isAllowedExternalUrl,
   type BridgeActionSpec,
   type BridgeEventSpec,
-  type BridgeOpenExternalResult,
 } from "./shell.js";
 
 export {
@@ -379,27 +376,6 @@ export interface CompanionOverlayBootstrapData {
   readonly shortcut?: CompanionShortcutState;
 }
 
-/** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
-export interface CompanionChatBootstrapData {
-  readonly schemaVersion: 1;
-  readonly document: "companion-chat";
-  readonly platform: "darwin" | "win32" | "unknown";
-  readonly locale: string;
-  readonly theme: "dark" | "light";
-  readonly enabled: boolean;
-  readonly mainWindowVisible: boolean;
-  readonly homeConnectionId: string | null;
-  readonly connections?: readonly CompanionConnectionDescriptor[];
-  readonly talk: AdmiralTalk;
-  readonly connectionId: string | null;
-  readonly card: CompanionBounds;
-  readonly quickBounds?: CompanionBounds;
-  readonly quickOccupied?: CompanionBounds;
-  readonly quickSide?: "left" | "right" | "center";
-  readonly quickClosing?: true;
-  readonly flowRequest?: CompanionFlowRequest;
-}
-
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 export const COMPANION_OBJECTIVE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 const COMPANION_SHORTCUT_MODIFIERS = new Set([
@@ -747,12 +723,6 @@ function validateSavePositionArgs(raw: unknown): CompanionDropInput | null {
   };
 }
 
-function validateCompanionOpenExternalArgs(raw: unknown): { readonly url: string } | null {
-  if (!isPlainRecord(raw) || typeof raw.url !== "string") return null;
-  if (!isAllowedExternalUrl(raw.url)) return null;
-  return { url: raw.url };
-}
-
 function validateSetShortcutArgs(raw: unknown): CompanionSetShortcutInput | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
@@ -846,7 +816,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.getState",
     budget: { capacity: 20, refillPerSecond: 10 },
     detachedAllowed: false,
-    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateEmptyObject,
   }),
   enter: defineCompanionAction<"companion.enter", Record<string, never>, { readonly ok: true }>({
@@ -879,7 +849,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.talk",
     budget: { capacity: 40, refillPerSecond: 10 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay", "companion-chat"],
+    allowedRoles: ["main", "companion-overlay"],
     validate: validateTalkArgs,
   }),
   /** 퀵 입력에 담긴 것의 높이가 바뀌었다. 창의 크기와 자리는 메인 프로세스가 정한다. */
@@ -887,7 +857,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.setQuickSize",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateQuickSizeArgs,
   }),
   /** 갑판의 모양이 바뀌었다. 나머지 투명한 자리는 뒤 앱의 것이다. */
@@ -895,7 +865,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.setDeck",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateDeckArgs,
   }),
   /** 채팅의 변이나 모서리를 끌고 있다. */
@@ -903,7 +873,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.resizeChat",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateResizeChatArgs,
   }),
   /** 채팅 카드를 끌어 옮기고 있다. */
@@ -911,7 +881,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.moveChat",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateMoveChatArgs,
   }),
   /** 채팅 카드를 잠시 크게 펼치거나 되돌린다. */
@@ -919,7 +889,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.enlargeChat",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateEnlargeChatArgs,
   }),
   /** 채팅 여닫기 아바타 이동의 단계(떠날 채비·그림·도착·복귀 완료)를 알린다. */
@@ -927,7 +897,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.chatHop",
     budget: { capacity: 120, refillPerSecond: 60 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateChatHopArgs,
   }),
   /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
@@ -951,7 +921,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.pickImages",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
   /** 채팅을 처음 불러온 뒤 글을 받을 준비가 됐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
@@ -959,7 +929,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.chatReady",
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
   openMainWindow: defineCompanionAction<
@@ -970,19 +940,8 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.openMainWindow",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
-    allowedRoles: ["companion-overlay", "companion-chat", "main"],
+    allowedRoles: ["companion-overlay", "main"],
     validate: validateOpenMainWindowArgs,
-  }),
-  openExternal: defineCompanionAction<
-    "companion.openExternal",
-    { readonly url: string },
-    BridgeOpenExternalResult
-  >({
-    name: "companion.openExternal",
-    budget: { capacity: 5, refillPerSecond: 2 },
-    detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
-    validate: validateCompanionOpenExternalArgs,
   }),
   savePosition: defineCompanionAction<"companion.savePosition", CompanionDropInput, { readonly ok: true }>({
     name: "companion.savePosition",
@@ -1046,7 +1005,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     name: "companion.reportFlowOpen",
     budget: { capacity: 40, refillPerSecond: 15 },
     detachedAllowed: false,
-    allowedRoles: ["companion-chat"],
+    allowedRoles: ["main"],
     validate: validateReportFlowOpenArgs,
   }),
   setSnoozed: defineCompanionAction<"companion.setSnoozed", { readonly snoozed: boolean }, CompanionStateSnapshot>({
@@ -1128,7 +1087,7 @@ export const COMPANION_BRIDGE_EVENTS = {
   "companion.stateChanged": {
     topic: "companion.stateChanged",
     subscribeMethod: "companionStateChanged",
-    audience: ["main", "companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   } as BridgeEventSpec<"companion.stateChanged", "companionStateChanged", CompanionStateSnapshot>,
   "companion.displayChanged": {
     topic: "companion.displayChanged",
@@ -1142,17 +1101,17 @@ export const COMPANION_BRIDGE_EVENTS = {
   "companion.chatTargetChanged": {
     topic: "companion.chatTargetChanged",
     subscribeMethod: "companionChatTargetChanged",
-    audience: ["companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   } as BridgeEventSpec<"companion.chatTargetChanged", "companionChatTargetChanged", CompanionChatTarget>,
   "companion.themeChanged": {
     topic: "companion.themeChanged",
     subscribeMethod: "companionThemeChanged",
-    audience: ["companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   } as BridgeEventSpec<"companion.themeChanged", "companionThemeChanged", { readonly theme: "dark" | "light" }>,
   "companion.localeChanged": {
     topic: "companion.localeChanged",
     subscribeMethod: "companionLocaleChanged",
-    audience: ["companion-overlay", "companion-chat"],
+    audience: ["main", "companion-overlay"],
   } as BridgeEventSpec<"companion.localeChanged", "companionLocaleChanged", { readonly locale: string }>,
   "companion.appearanceInvalidated": {
     topic: "companion.appearanceInvalidated",

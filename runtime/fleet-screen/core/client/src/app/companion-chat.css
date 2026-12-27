@@ -544,40 +544,27 @@
   pointer-events: none;
 }
 
-/* 움직임을 줄이면 전역 규칙이 모든 전환을 한 장짜리로 남긴다. 그러면 처음 서는 카드의 높이가 한두 장 늦는다. */
+/* 퀵 입력과 채팅의 좌표계가 다르다. 채팅은 첫 장부터 최종 폭으로 배치하고 제독은 따로 이동한다. */
 .companion-chat-shell.companion-chat-card { transition: none; }
+.companion-chat-shell.companion-chat-card[data-form="quick"] { justify-content: flex-end; }
 
-.companion-chat-shell.companion-chat-card[data-moves]:not([data-gesture]) {
-  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring), border-radius 240ms var(--ease-soft);
-}
-
-/* 퀵 입력의 높이는 안쪽이 스스로 펴지며 바뀐다. 카드가 따로 뒤따르면 그동안 입력창이 카드 밖에 놓인다. */
-.companion-chat-shell.companion-chat-card[data-form="quick"][data-moves]:not([data-gesture]) {
-  justify-content: flex-end;
+.companion-chat-card[data-placing] :is(.objective-records-side-bar, .conversation-stage, .conversation-band) {
   transition: none;
 }
+.companion-chat-card[data-placing][data-widened] > .screen-root-frame { opacity: 0; }
 
-/* 퀵 입력에서 넓어질 때 머리와 대화는 카드가 자란 뒤에 나온다. 먼저 나오면 아직 작은 카드에서 입력창과 겹친다. */
-.companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: companion-chat-unfold 340ms ease-out; }
-/* 대화의 여백이 아직 작은 카드에서 입력창을 아래로 밀어내지 않게 한다. 넘치는 것은 위로 간다. */
-.companion-chat-card[data-widened] .group-chat { justify-content: flex-end; }
-@keyframes companion-chat-unfold {
-  0%, 45% { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened]:not([data-placing]) > .screen-root-frame {
+    animation: companion-chat-unfold 140ms ease-out;
+  }
 }
-:root[data-reduce-motion="on"] .companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .companion-chat-card[data-widened] :is(.companion-chat-handle, .companion-partner-host, .group-chat-log) { animation: none; }
+@keyframes companion-chat-unfold {
+  from { opacity: 0; }
 }
 
 /* 높이를 재기 전의 모습은 보이지 않는다. */
 /* 접히는 갑판은 스스로 내려간다. */
 .companion-chat-card:not([data-placed], [data-form="deck"]) { opacity: 0; }
-
-:root[data-reduce-motion="on"] .companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .companion-chat-shell.companion-chat-card[data-moves]:not([data-gesture]) { transition: none; }
-}
 
 .companion-chat-close {
   position: absolute;
@@ -593,8 +580,7 @@
   padding: 0;
   border: 0;
   border-radius: 8px;
-  /* 대화가 머리 아래로 지나가도 단추가 글과 겹쳐 보이지 않는다. */
-  background: var(--canvas-abyss);
+  background: var(--surface-round-control);
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -605,7 +591,7 @@
 }
 
 .companion-chat-close:hover {
-  background: linear-gradient(var(--wash-hover), var(--wash-hover)) var(--canvas-abyss);
+  background: color-mix(in oklch, var(--text-primary) 10%, var(--surface-round-control));
   color: var(--text-primary);
 }
 

@@ -17,7 +17,7 @@ export interface BridgeRateBudget {
   readonly refillPerSecond: number;
 }
 
-export type BridgeDocumentRole = "main" | "detached" | "companion-overlay" | "companion-chat";
+export type BridgeDocumentRole = "main" | "detached" | "companion-overlay";
 
 export interface BridgeActionSpec<
   TName extends string = string,

@@ -12,6 +12,8 @@ import "@fontsource/nanum-gothic-coding/korean-700.css";
 // remain authoritative for `html`, `body`, and `#app`.
 import "./base.css";
 
+import "./companion-chat.css";
+import { createDesktopWindowHost } from "./window-host.js";
 import { mountScreen } from "@fleet-console/screen";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -48,6 +50,7 @@ function bootDesktopScreen(): void {
 
   const isDiagnosticMode = new URLSearchParams(window.location.search).get("diagnostic") === "1";
   let screenHandle: ScreenHandle | null = null;
+  let unbind: (() => void) | undefined;
   let tornDown = false;
 
   if (isDiagnosticMode) {
@@ -56,12 +59,27 @@ function bootDesktopScreen(): void {
       screenHandle = createDiagnosticMountScreen(resolved)(rootEl, slotsHandle.slots);
     });
   } else {
-    screenHandle = mountScreen(rootEl, slotsHandle.slots);
+    const { bootstrap, companion, on } = resolved.bridge;
+    const { host, bind } = createDesktopWindowHost({
+      bootstrap: {
+        ...bootstrap.companionChat,
+        platform: bootstrap.platform,
+        locale: bootstrap.locale,
+        theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+      },
+      companion,
+      on,
+      ...(resolved.bridge.getZoomFactor ? { getZoomFactor: resolved.bridge.getZoomFactor } : {}),
+    }, slotsHandle.slots.connections);
+    const handle = mountScreen(rootEl, slotsHandle.slots, host);
+    screenHandle = handle;
+    unbind = bind(handle);
   }
 
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
+    unbind?.();
     screenHandle?.unmount();
     screenHandle = null;
     runtimeUiRoot.unmount();

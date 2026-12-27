@@ -17,7 +17,6 @@ import type {
 import { HARNESS_HOME_CONNECTION_ID } from "./transport";
 
 export interface HarnessBridgeSnapshot {
-  readonly lastConsoleTarget: { readonly connectionId?: string; readonly surface?: "admiral" } | null;
   readonly talks: readonly Parameters<CompanionOverlayBridgeApi["companion"]["talk"]>[0][];
   readonly talk: AdmiralTalk;
   readonly pointerPassthrough: boolean;
@@ -78,7 +77,6 @@ export function createHarnessBridge(options: {
     { id: 2, label: "Display 2 (External)", active: false },
   ];
   let snapshot: HarnessBridgeSnapshot = {
-    lastConsoleTarget: null,
     talks: [],
     talk: ADMIRAL_TALK_AWAY,
     pointerPassthrough: true,
@@ -117,9 +115,6 @@ export function createHarnessBridge(options: {
       companion: {
         async setPointerPassthrough({ passthrough }) {
           if (snapshot.pointerPassthrough !== passthrough) update({ pointerPassthrough: passthrough });
-        },
-        async openMainWindow(args) {
-          update({ lastConsoleTarget: args ?? {} });
         },
         async talk(input) {
           update({ talks: [...snapshot.talks, input], talk: stepAdmiralTalk(snapshot.talk, input.event) });

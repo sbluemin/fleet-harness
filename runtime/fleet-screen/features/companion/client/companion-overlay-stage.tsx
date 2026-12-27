@@ -1479,10 +1479,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             const at = anchorRef.current;
             if (connectionId && at) callbacks.onOpenFlow?.({ connectionId, anchor: at });
           }))}
-          onConsole={callbacks?.onOpenConsoleWindow && (() => chooseWay(() => {
-            tell({ type: "console" });
-            callbacks.onOpenConsoleWindow?.();
-          }))}
           onLeave={leaveWays}
         />
       </div>
@@ -1502,10 +1498,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             {menuItem("open-chat", t("companion.menu.openChat"), () => runtimeRef.current?.openChat("chat"),
               chatShortcut ? formatCompanionShortcutLabel(chatShortcut, usesAppleCommandKey()) : undefined)}
             {menuItem("open-plan", t("companion.menu.openPlan"), () => runtimeRef.current?.openChat("plan"))}
-            {callbacks?.onOpenConsole && menuItem("open-console", t("companion.menu.openConsole"), () => {
-              const connectionId = sourceRef.current?.getAdmiral()?.connectionId;
-              if (connectionId) callbacks.onOpenConsole?.(connectionId);
-            })}
             <div className="companion-overlay-menu-sep" role="separator" />
             <div className="companion-overlay-menu-group">
               <div className="companion-overlay-menu-label-row">

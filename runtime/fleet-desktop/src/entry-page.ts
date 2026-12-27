@@ -253,6 +253,7 @@ export async function waitForEntryAction(contents: EntryPageWebContents | WebCon
 }
 
 export interface StartupConsoleChoiceOptions {
+  readonly switching?: boolean;
   readonly lang: "ko" | "en";
   /** 사람이 등록한 WSL 배포판 이름. 반환 인덱스는 이 배열 기준이다. */
   readonly distros: readonly string[];
@@ -266,6 +267,8 @@ export const STARTUP_CHOICE_THIS_COMPUTER = -1;
 const STARTUP_CHOICE_COPY = {
   ko: {
     title: "어디에서 시작할까요?",
+    switchTitle: "어느 Console로 전환할까요?",
+    cancel: "취소",
     local: "이 컴퓨터",
     localHint: "Windows에서 바로 시작합니다",
     wsl: "WSL",
@@ -277,6 +280,8 @@ const STARTUP_CHOICE_COPY = {
   },
   en: {
     title: "Where should Fleet start?",
+    switchTitle: "Which Console should open?",
+    cancel: "Cancel",
     local: "This computer",
     localHint: "Starts directly on Windows",
     wsl: "WSL",
@@ -316,6 +321,11 @@ const STARTUP_CHOICE_RENDERER = String.raw`new Promise((resolve) => {
   window.__fleetStartupChoiceSettle = settle;
   const buttons = () => Array.from(list.querySelectorAll("button"));
   const onKey = (event) => {
+    if (data.cancel && event.key === "Escape") {
+      event.preventDefault();
+      settle(null);
+      return;
+    }
     const all = buttons();
     const at = all.indexOf(document.activeElement);
     const next = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1
@@ -344,7 +354,8 @@ const STARTUP_CHOICE_RENDERER = String.raw`new Promise((resolve) => {
     const sub = document.createElement("span");
     sub.className = "startup-choice-hint";
     sub.textContent = hint;
-    button.append(head, sub);
+    button.append(head);
+    if (hint) button.append(sub);
     button.addEventListener("click", () => {
       for (const other of buttons()) other.disabled = true;
       settle(value);
@@ -358,6 +369,7 @@ const STARTUP_CHOICE_RENDERER = String.raw`new Promise((resolve) => {
   note.textContent = data.note;
   list.setAttribute("aria-label", data.listLabel);
   list.replaceChildren(option(-1, data.local, "", data.localHint), ...data.distros.map((distro) => option(distro.index, distro.name, data.wsl, data.wslHint)));
+  if (data.cancel) list.append(option(null, data.cancel, "", ""));
   list.addEventListener("keydown", onKey);
   root.classList.add("is-choosing");
   panel.hidden = false;
@@ -381,7 +393,8 @@ export async function chooseStartupConsole(
     .filter((distro) => distro.name.length > 0);
   const data = {
     lang: options.lang === "ko" ? "ko" : "en",
-    title: copy.title,
+    title: options.switching ? copy.switchTitle : copy.title,
+    cancel: options.switching ? copy.cancel : null,
     reason: options.reason === "missing" ? copy.missing : options.reason === "failed" ? copy.failed : "",
     note: copy.note,
     listLabel: copy.listLabel,
@@ -451,4 +464,24 @@ export function clampProgress(progress: number): number {
 
 function serializeSnapshot(snapshot: unknown): string {
   return JSON.stringify(snapshot).replace(/[<>&\u2028\u2029]/g, (character) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" })[character] ?? character);
+}
+
+/** 진입 문서에는 브리지를 붙이지 않는다. 이 문서가 살아 있는 동안 한 번의 닫기만 받는다. */
+export async function waitForEntryClose(contents: WebContents, lang: string): Promise<boolean> {
+  try {
+    return await contents.executeJavaScript(`new Promise(resolve => {
+      let close = document.getElementById("entry-close");
+      if (!close) {
+        close = document.createElement("button");
+        close.id = "entry-close";
+        close.type = "button";
+        close.append(document.getElementById("entry-close-icon").content.cloneNode(true));
+        document.body.prepend(close);
+      }
+      close.setAttribute("aria-label", ${lang === "ko" ? '"닫기"' : '"Close"'});
+      close.addEventListener("click", () => resolve(true), { once: true });
+    })`) === true;
+  } catch {
+    return false;
+  }
 }
