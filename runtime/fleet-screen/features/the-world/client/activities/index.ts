@@ -5,6 +5,9 @@ import { bathSaltsActivity } from "./bath-salts/index.js";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { constellationActivity } from "./constellation/index.js";
+import { galleryAt } from "./gallery/index.js";
+import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
+import { GALLERY_SITE } from "./gallery/site.js";
 import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
 import { mushroomCodexActivity } from "./mushroom-codex/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
@@ -44,6 +47,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   rainbowEndActivity,
   snowmanActivity,
   constellationActivity,
+  ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE)] : []),
   bubblePlayActivity,
   stoneSkipActivity,
 ];
