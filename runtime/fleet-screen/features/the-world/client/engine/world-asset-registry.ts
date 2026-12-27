@@ -99,6 +99,7 @@ export type WorldModelSlot =
   | "trophy-statue"
   | "parade-bell"
   | "mailbox"
+  | "supply-crate"
   | "starlight-pond-rim"
   | "campfire"
   | "plaza-pergola"
@@ -152,6 +153,7 @@ export interface MountSlotOptions {
   /** `true`면 첫 장면 열기 전 준비 대상(가까운 건물·광장 핵심 랜드마크)으로 우선 로드·집계한다. */
   readonly requiredForInitialReveal?: boolean | undefined;
   readonly onMounted?: ((instance: WorldModelInstance) => void) | undefined;
+  readonly onUnavailable?: (() => void) | undefined;
 }
 
 export interface MountInstancedSlotOptions {
@@ -2521,6 +2523,7 @@ export function createWorldAssetRegistry(
       receiveShadow = true,
       requiredForInitialReveal = false,
       onMounted,
+      onUnavailable,
     }) {
       const cloneOptions = { slot, targetHeight, scale, roofTintHex, castShadow, receiveShadow };
       const show = (instance: WorldModelInstance): void => {
@@ -2546,13 +2549,21 @@ export function createWorldAssetRegistry(
       mountFallback(fallbackGroup);
       container.add(fallbackGroup);
 
-      if (!SLOT_URL_MAP.has(slot)) return;
+      if (!SLOT_URL_MAP.has(slot)) {
+        onUnavailable?.();
+        return;
+      }
 
       const markInitialDone = requiredForInitialReveal ? registerInitialRequiredTask() : null;
       const mountPriority = requiredForInitialReveal ? 0 : undefined;
 
       void loadTemplate(slot, requiredForInitialReveal).then((template) => {
-        if (disposed || !template || !isContainerAttached(container)) {
+        if (disposed || !isContainerAttached(container)) {
+          markInitialDone?.();
+          return;
+        }
+        if (!template) {
+          onUnavailable?.();
           markInitialDone?.();
           return;
         }

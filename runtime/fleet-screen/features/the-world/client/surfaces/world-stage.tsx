@@ -278,6 +278,7 @@ import {
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { renderOutfits } from "../../shared/prop-outfit.js";
 import type { PropTarget, WorldProp } from "../props/contract.js";
+import { WorldSupplyBox } from "./world-supply-box.js";
 import { WorldPropUnlock } from "./world-outfit.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
@@ -678,6 +679,9 @@ function useFallbackAdmiralLive(): WorldAdmiralLiveState {
 
 export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps }) {
   const store = useWorldStore();
+  const [supplyOpen, setSupplyOpen] = useState(false);
+  const supplyLabelRef = useRef<HTMLButtonElement>(null);
+  const supplyCount = store.collection?.boxes ?? 0;
   const isSuspended = store.lifecycle === "suspended";
   const isForeground = isWorldForegroundLifecycle(store.lifecycle);
   const currentZone = useCurrentZone();
@@ -850,6 +854,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const prevFloatingApprovalItemsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const [outfitTarget, setOutfitTarget] = useState<PropTarget>("admiral");
+  const [initialPropId, setInitialPropId] = useState<string>();
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -1104,6 +1109,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);
+    const supplyLabel = supplyLabelRef.current;
+    if (supplyLabel) {
+      const { x, y, visible } = positions.supplyCrate;
+      if (supplyLabel.hidden === visible) supplyLabel.hidden = !visible;
+      if (visible) supplyLabel.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -100%)`;
+    }
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
 
     const px = positions.playerWorldX;
@@ -1426,6 +1437,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeSkyQuickMenu();
     closeQuestBoard();
     closeWarRoom();
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     closeMailbox();
     closeGazette();
@@ -2110,6 +2122,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime = createWorldRuntime({
         canvas,
         getFuzz: deps.getAvatarFuzz,
+        supplyPlacement: { x: 2.45, z: -1.45, lift: 0.04, yaw: -0.43 },
         isReducedMotion: deps.isReducedMotion,
         isLowerUnfocusedFrameRate: deps.isLowerUnfocusedFrameRate,
         // 열린 좌측 드로어가 루트 인라인 스타일에 싣는 오른쪽 경계(px)를 매 프레임 계산 없이 그대로 읽는다.
@@ -2264,6 +2277,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtime.setCompanionActors(initial.companionActorIds);
     runtime.setAuroraEnabled(initial.auroraEnabled);
     runtime.syncPondFish(initial.releasedFishIds);
+    runtime.setSupplyBoxCount(initial.collection?.boxes ?? 0);
     runtime.setMailboxUnread(unreadNewsMailCountRef.current > 0);
     const flag = operationFlagRef.current;
     if (flag) {
@@ -2406,7 +2420,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps, isForeground, snapshot]);
 
   // 전환/시간/카메라/상호작용/오버레이 잠금 상태 동기화
-  const overlayInputLocked = store.questBoardOpen
+  useEffect(() => {
+    runtimeRef.current?.setSupplyBoxCount(supplyCount);
+    if (!store.collection || store.lifecycle !== "open") setSupplyOpen(false);
+  }, [supplyCount, store.collection, store.lifecycle]);
+
+  const overlayInputLocked = supplyOpen || store.questBoardOpen
     || store.mailboxOpen
     || store.warRoomOpen
     || store.admiralCustomizerOpen
@@ -4147,7 +4166,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
-    enabled: isForeground,
+    enabled: isForeground && !supplyOpen,
     rootRef,
     controlsGuideOpenRef,
     pondViewOpenRef,
@@ -4277,6 +4296,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeSkyQuickMenu();
     closeQuestBoard();
     closeWarRoom();
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     closeMailbox();
     closeGazette();
@@ -4706,6 +4726,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (runtimeRef.current?.pickNoticeBoardAt(e.clientX, e.clientY)) {
       playDistrictSelect();
       openQuestBoard();
+      return;
+    }
+
+    if (supplyLabelRef.current && runtimeRef.current?.pickSupplyCrateAt(e.clientX, e.clientY)) {
+      setSupplyOpen(true);
       return;
     }
 
@@ -5297,8 +5322,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [triggerStamp]);
 
   const handleCloseStampBook = useCallback(() => {
+    setInitialPropId(undefined);
     setStampBookOpen(false);
     setStampBookInitialTab("stamps");
+  }, []);
+
+  const openWorkshop = useCallback((propId: string) => {
+    setSupplyOpen(false);
+    setInitialPropId(propId);
+    setStampBookInitialTab("workshop");
+    setStampBookOpen(true);
   }, []);
 
   const handleOpenFishBook = useCallback(() => {
@@ -6136,7 +6169,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     [labelMetas, suppressNearPlayerLabels],
   );
 
-  const anyModalOpen = store.questBoardOpen
+  const anyModalOpen = supplyOpen || store.questBoardOpen
     || store.mailboxOpen
     || store.warRoomOpen
     || store.admiralCustomizerOpen
@@ -6745,6 +6778,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         );
       })()}
 
+      {supplyCount > 0 && store.lifecycle === "open" && !overlayInputLocked && !store.photoMode
+        && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen
+        && store.fishingPhase === "idle" && !store.overviewMode ? (
+        <button
+          ref={supplyLabelRef}
+          type="button"
+          hidden
+          className="the-world-notice-sign the-world-supply-label"
+          onClick={() => setSupplyOpen(true)}
+        >
+          <WorldIcon name="crate" size={16} tone="amber" />
+          {t("theWorld.supply.title")} × {supplyCount}
+        </button>
+      ) : null}
       {!isSuspended ? (
         <WorldLabelsOverlay
           ref={labelsOverlayRef}
@@ -7886,11 +7933,22 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenDialogue={handleOpenDistrictDialogue}
             />
           ) : null}
+          {supplyOpen && store.collection ? (
+            <WorldSupplyBox
+              locale={locale}
+              collection={store.collection}
+              owned={store.wardrobe.owned}
+              reducedMotion={reducedMotion}
+              onClose={() => setSupplyOpen(false)}
+              onWorkshop={openWorkshop}
+            />
+          ) : null}
           <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
             <WorldStampBook
               collection={{
                 villages: snapshot.villages,
+                initialPropId,
                 onWear: wearNewProp,
                 onVisit: id => {
                   const region = WORLD_REGION_SITES.find(site => site.id === id);

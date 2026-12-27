@@ -24,6 +24,7 @@ import "./world-collection.css";
 
 export type CollectionPage = "catalog" | "workshop";
 export interface CollectionActions {
+  initialPropId?: string | undefined;
   villages: readonly WorldVillageSpec[];
   onWear: (prop: WorldProp) => void;
   onVisit: (region: WorldRegionId | "plaza") => void;

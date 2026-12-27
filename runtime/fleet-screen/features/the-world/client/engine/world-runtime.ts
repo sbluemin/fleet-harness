@@ -142,6 +142,7 @@ import {
 import { createChristmasDecorations } from "./christmas-decorations.js";
 import { type ContactTilt, createContactTilt, updateContactTilt } from "./contact-tilt.js";
 import { acquireUnitGeometries, releaseUnitGeometries } from "./instanced-buckets.js";
+import { createSupplyCrate, type SupplyCratePlacement } from "./supply-crate.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import {
   acquireSharedMongleRigResources,
@@ -303,6 +304,7 @@ export interface WorldFrameOverlayPositions {
   readonly villageCount: number;
   readonly hoveredDistrict: WorldFramePointPosition;
   readonly hoveredTrophyStatue: WorldFramePointPosition;
+  readonly supplyCrate: WorldFramePointPosition;
   readonly noticeBoard: WorldFramePointPosition;
   readonly guildHall: WorldFramePointPosition;
   readonly roundtable: WorldFramePointPosition;
@@ -339,6 +341,7 @@ export interface WorldRuntimeBootProgress {
 }
 
 export interface WorldRuntimeConfig {
+  readonly supplyPlacement: SupplyCratePlacement;
   readonly canvas: HTMLCanvasElement;
   readonly getFuzz: () => number;
   readonly isReducedMotion: () => boolean;
@@ -479,6 +482,8 @@ export interface WorldRuntimeHandle {
     arcs: readonly SharedTheaterArcInput[],
     nodes?: readonly SharedTheaterNodeInput[],
   ): void;
+  setSupplyBoxCount(count: number): void;
+  pickSupplyCrateAt(clientX: number, clientY: number): boolean;
   setMailboxUnread(hasUnread: boolean): void;
   pickMailboxAt(clientX: number, clientY: number): boolean;
   setPondView(open: boolean): void;
@@ -1086,6 +1091,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     isBootReady: () => prewarmCompleted,
     isReducedMotion: config.isReducedMotion,
   }) as MeadowSceneS8;
+  const supplyCrate = createSupplyCrate(meadow, config.supplyPlacement);
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
@@ -1890,6 +1896,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villageCount: number;
     hoveredDistrict: WorldFramePointPosition;
     hoveredTrophyStatue: WorldFramePointPosition;
+    supplyCrate: WorldFramePointPosition;
     noticeBoard: WorldFramePointPosition;
     guildHall: WorldFramePointPosition;
     roundtable: WorldFramePointPosition;
@@ -1908,6 +1915,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villageCount: 0,
     hoveredDistrict: { x: 0, y: 0, visible: false },
     hoveredTrophyStatue: { x: 0, y: 0, visible: false },
+    supplyCrate: { x: 0, y: 0, visible: false },
     noticeBoard: { x: 0, y: 0, visible: false },
     guildHall: { x: 0, y: 0, visible: false },
     roundtable: { x: 0, y: 0, visible: false },
@@ -3652,6 +3660,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     livingWorkflowCamScratch.x = camera.position.x;
     livingWorkflowCamScratch.z = camera.position.z;
     livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
+    supplyCrate.update(dt, reduceMotionNow);
     meadow.update(
       dt,
       elapsed,
@@ -4887,6 +4896,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     } else {
       framePositions.hoveredTrophyStatue.visible = false;
+    }
+
+    const crateLabel = framePositions.supplyCrate;
+    crateLabel.visible = false;
+    if (isOpen && currentInteractionMode === "closed" && supplyCrate.inRange(p)) {
+      tempPos.copy(supplyCrate.root.position);
+      tempPos.y += supplyCrate.labelHeight;
+      if (projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+        && projTop.y >= TOP_SIGN_SAFE_Y && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)) {
+        crateLabel.x = projTop.x;
+        crateLabel.y = projTop.y;
+        crateLabel.visible = true;
+      }
     }
 
     // 중앙 광장 3D 길드 퀘스트 게시판 푯말 투영 (Direct-DOM 0Hz — 근접 시 또는 비행 조망 시 표시해 평상시 광장 시야 정돈)
@@ -6257,6 +6279,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     setSharedTheaterArcs(arcs, nodes) {
       livingWorkflowFx.setSharedTheaterArcs(arcs, nodes);
+    },
+    setSupplyBoxCount: supplyCrate.setCount,
+    pickSupplyCrateAt(clientX, clientY) {
+      if (!supplyCrate.inRange(playerCtrl.player)) return false;
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      pickNdc.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height);
+      raycaster.setFromCamera(pickNdc, camera);
+      return raycaster.intersectObject(supplyCrate.root, true).length > 0;
     },
     setMailboxUnread(hasUnread) {
       meadow.setMailboxUnread(hasUnread);
