@@ -80,7 +80,15 @@ function WorkshopRank({ collection, en }: { collection: CollectionState; en: boo
   );
 }
 
-export function WorldCollection({ locale, page, changePage, villages, onWear, onVisit }: CollectionProps) {
+export function WorldCollection(props: CollectionProps) {
+  return <CollectionBook key={props.initialPropId} {...props} />;
+}
+
+function revealSelection(button: HTMLButtonElement | null) {
+  button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, initialPropId }: CollectionProps) {
   const t = getWorldT(locale);
   const state = useWorldStore();
   const { collection, activityItems, wardrobe } = state;
@@ -88,7 +96,7 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
   const [bag, setBag] = useState(false);
   const [material, setMaterial] = useState("");
   const { owned } = wardrobe;
-  const [selected, select] = useState<string>();
+  const [selected, select] = useState(initialPropId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const workshop = page === "workshop";
@@ -189,7 +197,7 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
       ) : <>
       <div className="the-world-collection-sets" role="group" aria-label={t("theWorld.collection.group")}>
         {sets.map(({ set: group, pieces: items, progress: { count, total, complete } }) => (
-          <button type="button" key={group.id} aria-pressed={group === set} disabled={pending}
+          <button type="button" key={group.id} ref={group === set ? revealSelection : undefined} aria-pressed={group === set} disabled={pending}
             onClick={() => choose(firstPiece(items))}>
             <strong>{pickActivityText(group.name, locale)}</strong>
             <span>{complete && <WorldIcon name="trophy" size={13} tone="amber" />}{count} / {total}</span>
@@ -202,13 +210,15 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
           <strong>{pickActivityText(set.name, locale)}</strong>
           <span>{t("theWorld.collection.progress", { count: progress.count, total: progress.total })}</span>
         </header>
+        {workshop && selected && selected === initialPropId && selected !== prop.id &&
+          <p role="status">{en ? "This accessory isn't in the workshop. Check the catalog." : "공방에 없는 소품이에요. 소품 도감을 확인해 주세요."}</p>}
         <div className="the-world-collection-grid" data-solo={pieces.length === 1} data-workshop={workshop}>
           {pieces.map((item, index) => {
             const found = status(item) === "owned";
             const plan = blueprint(item);
             const title = pickActivityText(item.name, locale);
             return (
-              <button type="button" key={item.id} aria-pressed={prop === item} disabled={pending}
+              <button type="button" key={item.id} ref={prop === item ? revealSelection : undefined} aria-pressed={prop === item} disabled={pending}
                 data-rarity={item.rarity} aria-label={`${title} · ${t(`theWorld.collection.${item.rarity}`)} · ${t(found ? "theWorld.collection.earned" : "theWorld.collection.missing")}`}
                 onClick={() => choose(item)}>
                 <PropArt prop={item} hidden={!found} />
