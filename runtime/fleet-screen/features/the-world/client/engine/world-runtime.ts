@@ -1,4 +1,4 @@
-import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -113,7 +113,6 @@ import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
 import { createAdmiralMeteor } from "./duty-meteor.js";
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import { updateNavalOperations } from "./regions/naval-base/operations.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
