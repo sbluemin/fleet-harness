@@ -922,10 +922,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // Windows는 창 원점을 옮길 때 지난 그림을 한 장 더 보일 수 있다. 끄는 동안은 모자라는 쪽만 넓히고,
       // 놓은 뒤에도 초점을 잃을 때까지 그대로 둔다. 창 모양은 카드와 그림자만 남긴다.
       if (roomHeld && placedRoom) {
+        const needed = room;
         if (resizeStart) room = clipBounds(unionBounds(placedRoom, room), area);
         else if (card.width === cardInRoom.width && card.height === cardInRoom.height) {
           room = clipBounds(unionBounds({ ...placedRoom, x: card.x - cardInRoom.x, y: card.y - cardInRoom.y }, room), area);
         } else roomHeld = false;
+        // 작업 영역과 똑같은 투명 창은 최대화로 판정된다. 카드가 쓰지 않는 쪽을 1px 비워 둔다.
+        if (room.width === width && room.height === height) {
+          if (needed.x + needed.width < x + width) room = { ...room, width: width - 1 };
+          else if (needed.y + needed.height < y + height) room = { ...room, height: height - 1 };
+          else if (needed.x > x) room = { ...room, x: x + 1, width: width - 1 };
+          else if (needed.y > y) room = { ...room, y: y + 1, height: height - 1 };
+        }
       }
     } else roomHeld = false;
     const current = chatWindow.getBounds();
