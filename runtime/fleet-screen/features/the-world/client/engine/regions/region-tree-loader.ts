@@ -93,6 +93,14 @@ export function treeMaterials(ctx: RegionStageContext) {
   crown.customProgramCacheKey = () => source.customProgramCacheKey() + (alpine ? "-spruce" : "-region");
   crown.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
+    if (alpine) {
+      // 눈이 쌓인 가지에는 잎 무늬가 비치지 않게 한다.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.88 * smoothstep(0.25, 0.65, vColor.r));`,
+      );
+    }
     // 잎을 통과한 따뜻한 반사광. 밤과 적설은 기존 수관 셰이더를 따른다.
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <emissivemap_fragment>",

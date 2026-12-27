@@ -1,5 +1,6 @@
 import { Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, type Matrix4, type Object3D } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadNavalModel } from "./naval-base/load-model.js";
 import type { RegionStageContext } from "./region-contract.js";
 
 const urls = import.meta.glob<string>("../../assets/models/landmarks/*.glb", {
@@ -22,7 +23,7 @@ function load(ctx: RegionStageContext): Group | Promise<Group> {
   const id = ctx.placement.id;
   const url = urls[`../../assets/models/landmarks/${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
-  const pending = loader.loadAsync(url).then(({ scene }) => {
+  const pending = (id === "alpine" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
     models.set(ctx, scene);
     return scene;
   }).catch((error: unknown) => {
@@ -34,7 +35,7 @@ function load(ctx: RegionStageContext): Group | Promise<Group> {
 }
 
 // The palette lives in COLOR_0. Reuse the world's snow and night uniforms.
-function painted(ctx: RegionStageContext): MeshStandardMaterial {
+export function paintedLandmark(ctx: RegionStageContext): MeshStandardMaterial {
   const source = ctx.materials.roof;
   const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
   m.customProgramCacheKey = () => "the-world-landmark";
@@ -49,7 +50,7 @@ function painted(ctx: RegionStageContext): MeshStandardMaterial {
   return m;
 }
 
-type Part = "Bath" | "BathFar" | "Lotus" | "LotusFar" | "Belfry" | "BelfryFar" | "Lodge"
+type Part = "Bath" | "BathFar" | "Lotus" | "LotusFar" | "BelfryFar"
   | "Hall" | "HallFar" | "Panes" | "Dome" | "DomeFar" | "Compass"
   | "Keep" | "KeepFar" | "Gate" | "Guardian" | "Column" | "Tablet";
 
@@ -64,7 +65,7 @@ export function landmark(
       console.warn(`[the-world] Missing landmark mesh: ${name}`);
       return;
     }
-    const material = name === "Panes" ? ctx.materials.window : painted(ctx);
+    const material = name === "Panes" ? ctx.materials.window : paintedLandmark(ctx);
     const mesh = placements
       ? new InstancedMesh(part.geometry, material, placements.length)
       : new Mesh(part.geometry, material);
@@ -76,6 +77,13 @@ export function landmark(
     mesh.receiveShadow = true;
     root.add(mesh);
   };
+  mountLandmarkModel(ctx, root, mount, far);
+  return root;
+}
+
+export function mountLandmarkModel(
+  ctx: RegionStageContext, root: Group, mount: (model: Group) => void, far = false,
+): void {
   const model = load(ctx);
   if (model instanceof Group) {
     mount(model);
@@ -84,12 +92,11 @@ export function landmark(
       let parent: Object3D | null = root;
       while (parent && !(parent instanceof Scene)) parent = parent.parent;
       if (parent) mount(loaded);
-    }).catch((error: unknown) => console.warn(`[the-world] Failed to load ${name}`, error));
+    }).catch((error: unknown) => console.warn(`[the-world] Failed to load ${root.name}`, error));
     if (!far) {
       const pending = pendingLandmarkMounts(ctx);
       pending.push(task);
       mounts.set(ctx, pending);
     }
   }
-  return root;
 }
