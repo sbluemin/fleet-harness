@@ -119,7 +119,7 @@
 /* 흐림은 입력창(또는 결정 줄) 위 8px에서 시작한다. 작업 칩 아래 여백이 8px이므로 칩이 있으면
    캔버스 높이만큼만 내린다. 60px 경계와 입력 초점에 따라 흐림의 위치가 바뀌지 않는다. */
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock:has(> .conversation-composer-top > .group-chat-working.is-capsule) {
-  --cm-fade-top: var(--group-working-capsule-height);
+  --cm-fade-top: var(--group-working-capsule-height, 40px);
 }
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat-working-canvas {
   border-radius: var(--radius-pill);
