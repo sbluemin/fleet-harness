@@ -6,7 +6,6 @@ import { taskforceT } from "./i18n.js";
 
 export interface PastedMember {
   readonly name: string;
-  readonly ids: readonly string[];
   readonly selected: string | null;
   readonly plain: boolean;
 }
@@ -27,7 +26,7 @@ function exactToken(text: string, name: string): number {
 }
 
 // 이름 일부나 이메일, 여러 @가 섞인 문장은 수신자를 추측하지 않는다.
-export function pastedMember(text: string, before: string, after: string, members: readonly string[]): PastedMember | null {
+export function pastedMember(text: string, before: string, after: string, members: readonly string[]): (PastedMember & { readonly ids: readonly string[] }) | null {
   const at = text.indexOf("@");
   if (at < 0 || at !== text.lastIndexOf("@")) return null;
   const full = before + text + after;

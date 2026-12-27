@@ -386,7 +386,13 @@ function createCommodoreDraft(server: ServerStore | null, theaterId: string, por
   }, limits);
   const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
   const key = "commodore:" + theaterId;
-  let current: CommodoreComposerDraft = { ...readConversationDraft(server, key), textRevision: 0, sending: false, budgetNotice: null };
+  // 동명이인 선택 대기만 복구한다. 후보는 저장된 명단 대신 방의 현재 멤버에서 다시 찾는다.
+  const { pendingRecipient, text, references } = readConversationDraft(server, key);
+  const pending = pendingRecipient ? { name: pendingRecipient, selected: null, plain: false } : null;
+  let current: CommodoreComposerDraft = {
+    text, references, textRevision: 0, sending: false, budgetNotice: null,
+    pasted: pending && hasPastedMember({ text, references }, pending) ? pending : null,
+  };
   const listeners = new Set<() => void>();
   const unsubscribe = server?.conversations?.onReset(() => {
     selectionMemory.current = null;
@@ -407,7 +413,14 @@ function createCommodoreDraft(server: ServerStore | null, theaterId: string, por
       if (current.pasted && patch.text !== undefined && !hasPastedMember(current, current.pasted)) {
         current = { ...current, pasted: null };
       }
-      if (patch.text !== undefined || patch.references !== undefined) saveConversationDraft(server, key, current);
+      if (patch.text !== undefined || patch.references !== undefined || patch.pasted !== undefined) {
+        const paste = current.pasted;
+        const pending = paste && !paste.selected && !paste.plain && hasPastedMember(current, paste);
+        saveConversationDraft(server, key, {
+          text: current.text, references: current.references,
+          ...(pending ? { pendingRecipient: paste.name } : {}),
+        });
+      }
       for (const listener of listeners) listener();
     },
   };
