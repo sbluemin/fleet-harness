@@ -9,7 +9,7 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
-import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
 import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatAvatarHopRequest } from "./companion-chat-hop.js";
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import {
@@ -989,9 +989,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
     const onKeyDown = (event: KeyboardEvent): void => {
       const focused = document.activeElement;
       if (focused !== null && focused !== document.body && !layerRef.current?.contains(focused)) return;
-      if (!admiralChatShouldClose(event, layerRef.current, getConsoleAreaPopupRoot())) return;
-      event.preventDefault();
-      close();
+      handleAdmiralChatEscape(event, layerRef.current, getConsoleAreaPopupRoot(), close);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

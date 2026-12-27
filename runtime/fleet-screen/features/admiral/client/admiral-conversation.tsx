@@ -805,6 +805,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     loaded: snap.loaded,
     directAsks,
     language,
+    quick: composerOnly,
     requestedAsk: snap.requestedAsk,
     onEnded: (message) => setAdmiralError(message),
   });
@@ -1228,6 +1229,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         </div>
       ) : null}
       <AdmiralComposer
+        hidden={composerOnly && decisionShell && decisionDock?.expandedAskKey != null}
         compact={compact}
         composer={composer}
         language={language}

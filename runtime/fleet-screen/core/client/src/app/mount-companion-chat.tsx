@@ -53,7 +53,7 @@ import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { CompanionObjectiveMenu } from "./companion-objective-menu.js";
-import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
@@ -1177,10 +1177,8 @@ function CompanionChatApp({
         if (!event.repeat) toggleCommandBoard();
         return;
       }
-      if (!admiralChatShouldClose(event, shellRef.current, popupRootRef.current)) return;
-      event.preventDefault();
       // 두 갈래만 접히고 입력창은 남을 수 있다. 초점은 정말 닫힌 뒤에 거둔다.
-      uiStore.send({ type: "close" });
+      handleAdmiralChatEscape(event, shellRef.current, popupRootRef.current, () => uiStore.send({ type: "close" }));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

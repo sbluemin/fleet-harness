@@ -34,7 +34,7 @@ import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
-import { admiralChatShouldClose } from "./companion-chat-escape.js";
+import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 import { useReturnsToWorld } from "./flow-world-return.js";
@@ -282,10 +282,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, onQ
       if (!(event.target instanceof Element) || !shell?.contains(event.target)) return;
       // 대화 안에서 펼친 창은 스스로 닫는다.
       if (shell.contains(event.target.closest("[role='dialog']"))) return;
-      if (!admiralChatShouldClose(event, shell, getConsoleAreaPopupRoot())) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
+      handleAdmiralChatEscape(event, shell, getConsoleAreaPopupRoot(), onClose);
     };
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);

@@ -156,6 +156,14 @@ function openTarget(connectionId: string, event: AdmiralTalkEvent = { type: "cha
   return nextTarget({ talk: ADMIRAL_TALK_AWAY, connectionId, card: { x: 28, y: 22, width: 460, height: 620 } }, event);
 }
 
+function typeAnswer(input: HTMLInputElement, text: string): void {
+  act(() => {
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 async function flushUi(ms = 40): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
@@ -269,11 +277,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const choices = [...root.querySelectorAll('[data-testid="admiral-decision-shell"] button')];
     expect(choices.filter((button) => button.textContent?.endsWith("Yes"))).toHaveLength(1);
     click(".group-card-choice-pick");
-    const condition = root.querySelector<HTMLInputElement>(".group-card-own")!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(condition, "Only for the preview");
-      condition.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    typeAnswer(root.querySelector<HTMLInputElement>(".group-card-own")!, "Only for the preview");
     expect(answers).toEqual([]);
     click(".group-card-send");
     await flushUi();
@@ -1017,14 +1021,15 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     let stateGate: Promise<void> = Promise.resolve();
     const remote = createFakeServerConnection({
       id: "lab", kind: "remote", label: "Lab", status: "open", access: "full",
-      onRequest: async (path) => {
+      onRequest: async (path, init) => {
         if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
         if (path === "/api/v1/admiral/state") {
           await stateGate;
           return jsonResponse(admiralState);
         }
         if (path === "/api/v1/admiral/answer-ask") {
-          admiralState = state();
+          const { askId } = JSON.parse(String(init?.body));
+          admiralState = state(...admiralState.delegations[0]!.openAsks.map((ask) => ask.id).filter((id) => id !== askId));
           return jsonResponse(admiralState);
         }
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
@@ -1086,14 +1091,59 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     await expandCard();
     expect(picked()).toEqual([false, false]);
 
-    // Answered here: asking again starts empty too.
+    // In quick input, answering advances to the next question without choosing an answer.
+    await push("first", "second");
+    act(() => tell({ type: "close" }));
+    await flushUi();
+    act(() => tell({ type: "press" }));
+    await flushUi();
+    const composer = () => root.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')!;
+    act(() => readAdmiralDraft().set({ text: "Unsent message", references: [] }));
+    await expandCard();
+    expect(composer().closest("[hidden]")).toBeTruthy();
     pickFirst();
+    act(() => { root.querySelector<HTMLElement>(".group-card-send:not(.is-quiet)")!.click(); });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      const firstChoice = root.querySelector('[data-admiral-ask-id="second"] .group-card-choice-pick');
+      expect(firstChoice).toBe(document.activeElement);
+    });
+    expect(picked()).toEqual([false, false]);
+    expect(composer().closest("[hidden]")).toBeTruthy();
+
+    // Escape returns to the message first. Closing and reopening keeps both parts of the answer.
+    const own = () => root.querySelector<HTMLInputElement>(".group-card-own")!;
+    const escape = (options: KeyboardEventInit = {}) => act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...options }));
+    });
+    pickFirst();
+    typeAnswer(own(), "Only for the preview");
+    escape({ isComposing: true });
+    expect(composer().closest("[hidden]")).toBeTruthy();
+    escape();
+    escape({ repeat: true });
+    await flushUi();
+    expect(target.talk.form).toBe("quick");
+    expect(composer().closest("[hidden]")).toBeNull();
+    expect(composer().textContent).toContain("Unsent message");
+    escape();
+    expect(target.talk.form).toBe("away");
+    await flushUi();
+    act(() => tell({ type: "press" }));
+    await expandCard();
+    expect(picked()).toEqual([true, false]);
+    expect(own().value).toBe("Only for the preview");
+
+    // Answered here: asking again starts empty too.
     act(() => { root.querySelector<HTMLElement>(".group-card-send:not(.is-quiet)")!.click(); });
     await flushUi();
     expect(root.querySelector(".group-card-choice")).toBeNull();
-    await push("first");
+    expect(composer().closest("[hidden]")).toBeNull();
+    expect(composer().textContent).toContain("Unsent message");
+    await push("second");
     await expandCard();
     expect(picked()).toEqual([false, false]);
+    expect(own().value).toBe("");
   });
 
   it("gathers approvals and questions from the Admiral and the Commodores, and answers each where it was asked", async () => {

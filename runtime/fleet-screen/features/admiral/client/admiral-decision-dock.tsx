@@ -158,13 +158,14 @@ async function answerAsk(item: AdmiralAskItem, answers: AdmiralAskAnswer["answer
 }
 
 /** 제독이 맡긴 일의 질문에 답하는 칸. 답을 보내는 길은 여기 하나다. */
-export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, open }: {
+export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, open, submit = answerAsk }: {
   readonly item: AdmiralAskItem;
   readonly draft: DecisionDraft;
   readonly language: AdmiralLanguage;
   readonly onEnded: (error: unknown) => void;
   readonly onAnswered: (key: string) => void;
   readonly open?: (() => void) | undefined;
+  readonly submit?: typeof answerAsk;
 }) {
   const ct = getCommodoreT(language);
   const Card = commodoreDecisionCardRenderer();
@@ -203,7 +204,7 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
     ...(open ? { open } : {}),
     answer: async (answers) => {
       try {
-        await answerAsk(item, answers);
+        await submit(item, answers);
       } catch (error) {
         const code = error instanceof Error ? error.message : "";
         if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
@@ -213,7 +214,7 @@ export function AdmiralAskForm({ item, draft, language, onEnded, onAnswered, ope
         throw error;
       }
     },
-  }), [draft, item, ct, reason, open, onEnded]);
+  }), [draft, item, ct, reason, open, onEnded, submit]);
 
   if (!Card) return null;
   return (
@@ -232,6 +233,8 @@ function AdmiralAskDecisionCard({
   draft,
   language,
   focusNonce,
+  focusChoice,
+  submit,
   onEnded,
   onAnswered,
 }: {
@@ -239,6 +242,8 @@ function AdmiralAskDecisionCard({
   readonly draft: DecisionDraft;
   readonly language: AdmiralLanguage;
   readonly focusNonce: number | null;
+  readonly focusChoice: boolean;
+  readonly submit: typeof answerAsk;
   readonly onEnded: (error: unknown) => void;
   readonly onAnswered: (key: string) => void;
 }) {
@@ -271,6 +276,14 @@ function AdmiralAskDecisionCard({
     observer.observe(card);
     return () => observer.disconnect();
   }, [item.key, syncFade]);
+
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!focusChoice || !card) return;
+    const target = card.querySelector<HTMLElement>(".group-card-choice-pick")
+      ?? card.querySelector<HTMLElement>(".group-card-own");
+    target?.focus({ preventScroll: true });
+  }, [focusChoice]);
 
   useEffect(() => {
     if (focusNonce === null || appliedFocusNonceRef.current === focusNonce) return;
@@ -341,6 +354,7 @@ function AdmiralAskDecisionCard({
         item={item}
         draft={draft}
         language={language}
+        submit={submit}
         onEnded={onEnded}
         onAnswered={onAnswered}
         open={item.objectiveId ? openObjective : isTaskforce ? openRoom : undefined}
@@ -357,6 +371,7 @@ export function useAdmiralDecisionDock({
   loaded,
   directAsks,
   language,
+  quick = false,
   requestedAsk = null,
   onEnded,
 }: {
@@ -365,6 +380,7 @@ export function useAdmiralDecisionDock({
   readonly loaded: boolean;
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
+  readonly quick?: boolean;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
   readonly onEnded?: (message: string) => void;
 }): AdmiralDecisionDock | null {
@@ -372,6 +388,12 @@ export function useAdmiralDecisionDock({
   const ct = getCommodoreT(language);
   const nav = useAdmiralNavigation();
   const drafts = askDrafts.useActive();
+  const [pending, setPending] = useState<{
+    item: AdmiralAskItem;
+    index: number;
+    drafts: typeof drafts;
+    succeeded: boolean;
+  } | null>(null);
   const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
   const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -383,11 +405,22 @@ export function useAdmiralDecisionDock({
     () => mergeAdmiralAskItems(collectAdmiralAskItems(delegations), loaded ? directAsks?.items ?? [] : []),
     [delegations, directAsks, loaded],
   );
-  const items = useMemo(
+  const remaining = useMemo(
     // 제독에게 답한 질문이 사령관 쪽 목록에서 늦게 빠지는 동안 직접 시킨 일로 다시 보이지 않게 한다.
     () => allItems.filter((item) => !answeredKeys.some((key) => key === item.key || (item.answerDirectly && key.endsWith(`:${item.ask.id}`)))),
     [allItems, answeredKeys],
   );
+
+  // 응답보다 먼저 서버 목록에서 빠져도 전송 중인 질문은 그대로 둔다.
+  // 접거나 다른 질문으로 이동하면 늦게 온 응답이 초점을 가져가지 않는다.
+  const active = quick && pending?.drafts === drafts && pending.item.key === openKey ? pending : null;
+  const advancing = active?.succeeded === true && answeredKeys.includes(active.item.key);
+  const items = useMemo(() => {
+    if (!active || answeredKeys.includes(active.item.key) || remaining.some(item => item.key === active.item.key)) return remaining;
+    const pinned = remaining.filter(item => item.ask.id !== active.item.ask.id);
+    pinned.splice(active.index, 0, active.item);
+    return pinned;
+  }, [remaining, active, answeredKeys]);
 
   // 서버 상태가 질문 제거를 반영하면 로컬 answeredKeys에서 정리해 재질문 시 누락되지 않게 한다.
   useEffect(() => {
@@ -403,10 +436,11 @@ export function useAdmiralDecisionDock({
     // 직접 시킨 일의 답은 그 목록까지 받은 뒤에만 정리한다.
     const settled = (key: string): boolean => loaded && (!key.startsWith(DIRECT_PREFIX) || directAsks?.loaded === true);
     const liveKeys = new Set(allItems.map((item) => item.key));
+    if (active) liveKeys.add(active.item.key);
     for (const key of drafts.keys()) {
       if (!liveKeys.has(key) && settled(key)) drafts.delete(key);
     }
-  }, [allItems, directAsks?.loaded, drafts, loaded]);
+  }, [allItems, directAsks?.loaded, drafts, loaded, active]);
 
   const requestedKey = requestedAsk ? `${requestedAsk.delegationId}:${requestedAsk.askId}` : null;
   const requestedIndex = requestedKey !== null ? items.findIndex((item) => item.key === requestedKey) : -1;
@@ -419,12 +453,13 @@ export function useAdmiralDecisionDock({
       ? 0
       : found >= 0
         ? found
-        : Math.min(focus.index, items.length - 1);
+        : advancing ? focus.index % items.length : Math.min(focus.index, items.length - 1);
   const current = items[index] ?? null;
   const currentKey = current?.key ?? null;
-  const open = applyingRequest || (currentKey !== null && openKey === currentKey);
+  const open = applyingRequest || (currentKey !== null && (advancing || openKey === currentKey));
 
   useEffect(() => {
+    if (pending && (applyingRequest || advancing || !active)) setPending(null);
     if (applyingRequest && currentKey !== null && requestedAsk) {
       setFocus({ key: currentKey, index });
       setOpenKey(currentKey);
@@ -436,10 +471,13 @@ export function useAdmiralDecisionDock({
     if (currentKey !== null && (focus.key !== currentKey || focus.index !== index)) {
       setFocus({ key: currentKey, index });
     }
-    if (openKey !== null && openKey !== currentKey) {
+    if (advancing) {
+      setOpenKey(currentKey);
+      setCardFocusRequest(null);
+    } else if (openKey !== null && openKey !== currentKey) {
       setOpenKey(null);
     }
-  }, [applyingRequest, currentKey, index, requestedAsk, focus.key, focus.index, openKey]);
+  }, [applyingRequest, currentKey, index, requestedAsk, focus.key, focus.index, openKey, pending, active, advancing]);
 
   const [shownKey, setShownKey] = useState<string | null>(null);
   useEffect(() => {
@@ -467,6 +505,19 @@ export function useAdmiralDecisionDock({
     setAnsweredKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
   }, [drafts]);
 
+  const submitQuick = useCallback(async (item: AdmiralAskItem, answers: AdmiralAskAnswer["answers"]) => {
+    const request = { item, index, drafts, succeeded: false };
+    setPending(request);
+    try {
+      await answerAsk(item, answers);
+      setPending(current => current === request ? { ...request, succeeded: true } : current);
+    } catch (error) {
+      // 종료된 질문도 카드에서 제거되지만, 내가 답을 보낸 경우에만 다음 질문을 연다.
+      setPending(current => current === request ? null : current);
+      throw error;
+    }
+  }, [index, drafts]);
+
   if (!current) return null;
 
   const draft = admiralAskDraft(current.key);
@@ -476,11 +527,13 @@ export function useAdmiralDecisionDock({
     const nextIndex = (index + step + items.length) % items.length;
     const next = items[nextIndex];
     if (!next) return;
+    setPending(null);
     setFocus({ key: next.key, index: nextIndex });
     setOpenKey(open ? next.key : null);
   };
 
   const toggleDetail = () => {
+    setPending(null);
     setFocus({ key: current.key, index });
     setOpenKey(open ? null : current.key);
   };
@@ -547,7 +600,9 @@ export function useAdmiralDecisionDock({
             item={current}
             draft={draft}
             language={language}
-            focusNonce={open && cardFocusRequest?.key === current.key ? cardFocusRequest.nonce : null}
+            submit={quick ? submitQuick : answerAsk}
+            focusChoice={advancing && !applyingRequest}
+            focusNonce={open && !advancing && cardFocusRequest?.key === current.key ? cardFocusRequest.nonce : null}
             onEnded={handleEnded}
             onAnswered={markAnswered}
           />
