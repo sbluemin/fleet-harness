@@ -21,6 +21,7 @@ import {
 } from "./trophy-monument-ornament.js";
 import { createVillageAuraController } from "./village-aura-controller.js";
 import { resolveVillageAuraState } from "../village-aura-state.js";
+import { PLAZA } from "./plaza-layout.js";
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { createWorldNavGrid } from "./world-nav-grid.js";
 
@@ -593,8 +594,9 @@ describe("the-world engine resource cleanup", () => {
       wetland: "반딧불 습지",
       springs: "온천 버섯숲",
     };
-    const z1 = resolvePlayerCurrentZone(0, 0, [], "광장", "초원", regionLabels);
-    const z2 = resolvePlayerCurrentZone(0.5, 0.5, [], "광장", "초원", regionLabels);
+    const z1 = resolvePlayerCurrentZone(PLAZA.warp.x, PLAZA.warp.z, [], "광장", "초원", regionLabels);
+    const z2 = resolvePlayerCurrentZone(PLAZA.warp.x + 0.5, PLAZA.warp.z + 0.5, [], "광장", "초원", regionLabels);
+    expect(z1.kind).toBe("plaza");
     expect(z2).toBe(z1);
     const z3 = resolvePlayerCurrentZone(80, 80, [], "광장", "초원", regionLabels);
     expect(z3).not.toBe(z1);

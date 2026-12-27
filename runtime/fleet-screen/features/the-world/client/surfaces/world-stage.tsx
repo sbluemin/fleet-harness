@@ -1,4 +1,4 @@
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
+import { isNavalExtension, NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
 import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -520,6 +520,7 @@ function resolveWorldPlaceLabel(
   }
   if (bestVillage) return bestVillage.label;
   if (Math.hypot(x - PLAZA.flightCenter.x, z - PLAZA.flightCenter.z) <= 22.0) return t("theWorld.flight.placePlaza");
+  if (isNavalExtension(x, z)) return t("theWorld.region.harbor");
   const region = WORLD_REGION_SITES.find((site) => Math.hypot(x - site.x, z - site.z) < site.radius);
   if (region) return t(`theWorld.region.${region.id}`);
   return t("theWorld.flight.placeMeadow");
@@ -5916,7 +5917,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       case "warp": {
         if (NAVAL_BASE_ENABLED) {
           const alias = q.replace(/\s+/g, "");
-          if (["해군기지", "기지", "함대사령부", "사령부", "해군기지광장", "항구", "navalbase", "navalbaseplaza", "base", "harbor", "headquarters"].includes(alias)) {
+          if (["해군기지", "기지", "함대사령부", "사령부", "해군기지광장", "항구", "등대항구", "lighthouseharbor", "navalbase", "navalbaseplaza", "base", "harbor", "headquarters"].includes(alias)) {
             handleWarpToPlaza();
             return true;
           }

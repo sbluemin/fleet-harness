@@ -362,10 +362,10 @@ export const SNACK_RECIPES: readonly SnackSpec[] = [
     flavor: "ocean",
     name: { ko: "등대 해물꼬치", en: "Harbor Seafood Skewer" },
     description: {
-      ko: "등대 항구에서 건진 보물 두 가지를 한 꼬치에 모은 모둠 구이.",
-      en: "Two different harbor finds roasted together on one festive skewer.",
+      ko: "회수 경사로에서 주운 두 가지 재료를 한 꼬치에 모은 모둠 구이.",
+      en: "Two different slipway finds roasted together on one festive skewer.",
     },
-    hint: { ko: "서로 다른 조개·표류물 2종을 함께 굽기", en: "Combine two different beach finds" },
+    hint: { ko: "서로 다른 조개·표류물 2종을 함께 굽기", en: "Combine two different slipway finds" },
   },
   {
     id: "snack:driftwood_smoked",
@@ -409,7 +409,7 @@ export const SNACK_RECIPES: readonly SnackSpec[] = [
       ko: "항구의 조개와 숲의 버섯이 어우러진 최고의 고소한 조합.",
       en: "Harbor bounty meets woodland harvest in one rich, savory skewer.",
     },
-    hint: { ko: "조개·표류물 1개 + 버섯 1개를 함께 굽기", en: "Pair any beach find with any mushroom" },
+    hint: { ko: "조개·표류물 1개 + 버섯 1개를 함께 굽기", en: "Pair any slipway find with any mushroom" },
   },
   {
     id: "snack:charred_crunch",

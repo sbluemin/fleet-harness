@@ -61,10 +61,10 @@ export const SOUND_BOTTLES: readonly SoundBottleSpec[] = [
     bottleHex: 0x3ec6e8,
     bottleColorCss: "#3ec6e8",
     name: { ko: "항구 파도 소리", en: "Harbor Waves" },
-    regionName: { ko: "등대 항구 해변", en: "Harbor Beach" },
+    regionName: { ko: "해군기지 회수 경사로", en: "Naval Base Slipway" },
     description: {
-      ko: "모래사장에 잔잔히 밀려왔다 물러나는 파도 소리.",
-      en: "Gentle surf rolling onto the sandy harbor cove.",
+      ko: "회수 경사로 아래로 잔잔히 밀려왔다 물러나는 파도 소리.",
+      en: "Gentle waves washing against the slipway.",
     },
   },
   {
@@ -78,7 +78,7 @@ export const SOUND_BOTTLES: readonly SoundBottleSpec[] = [
     bottleHex: 0x8cd9ff,
     bottleColorCss: "#8cd9ff",
     name: { ko: "부두 갈매기 소리", en: "Pier Seagulls" },
-    regionName: { ko: "등대 항구 부두", en: "Harbor Pier" },
+    regionName: { ko: "해군기지 주 부두", en: "Naval Base Pier" },
     description: {
       ko: "바닷바람 사이로 멀리 울리는 갈매기 울음과 물결 소리.",
       en: "Sea breeze with distant gulls circling over the pier.",

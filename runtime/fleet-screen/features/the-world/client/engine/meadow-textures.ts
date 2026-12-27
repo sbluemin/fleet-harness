@@ -1377,7 +1377,7 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
   const plazaSignRightMap = createDirectionalSignTexture(isEn ? "Guild Plaza" : "길드 광장", "right", 0xd97706);
   const plazaSignLeftMap = createDirectionalSignTexture(isEn ? "Brook Fishing" : "시냇가 낚시", "left", 0x0284c7);
   const roadSignRightMap = createDirectionalSignTexture(isEn ? "Village Road" : "마을 길", "right", 0x16a34a);
-  const roadSignLeftMap = createDirectionalSignTexture(isEn ? "Central Plaza" : "중앙 광장", "left", 0xd97706);
+  const roadSignLeftMap = createDirectionalSignTexture(isEn ? "Meadow Crossing" : "초원 갈림길", "left", 0xd97706);
 
   const pack = {
     terrainMap,

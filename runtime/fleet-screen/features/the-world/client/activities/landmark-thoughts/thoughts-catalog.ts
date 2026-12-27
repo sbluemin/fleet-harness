@@ -113,8 +113,8 @@ export const LANDMARK_THOUGHTS: Readonly<Record<WorldRegionId, LandmarkThoughtSp
         emote: "clap",
         emoteDurationSec: 2.1,
         text: {
-          ko: "등대 불빛이 닿는 수평선 너머엔 또 어떤 바다가 있을까?",
-          en: "I wonder what seas lie past the horizon the lighthouse reaches.",
+          ko: "신호탑 불빛이 닿는 수평선 너머엔 또 어떤 바다가 있을까?",
+          en: "I wonder what seas lie past the horizon the signal light reaches.",
         },
       },
       {
@@ -140,8 +140,8 @@ export const LANDMARK_THOUGHTS: Readonly<Record<WorldRegionId, LandmarkThoughtSp
         emote: "star_hop",
         emoteDurationSec: 1.9,
         text: {
-          ko: "어디서 출항하든 돌아올 등대가 있다는 게 제일 든든해.",
-          en: "No matter how far we sail, having a lighthouse home means everything.",
+          ko: "어디서 출항하든 돌아올 기지가 있다는 게 제일 든든해.",
+          en: "No matter how far we sail, having a home port means everything.",
         },
       },
     ],

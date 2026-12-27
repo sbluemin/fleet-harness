@@ -17,7 +17,7 @@ import { PropArt } from "./world-prop-art.js";
 
 const groups = {
   mushroom: { ko: "버섯", en: "Mushrooms", icon: "leaf" },
-  beach: { ko: "조개와 표류물", en: "Beach finds", icon: "compass" },
+  beach: { ko: "조개와 표류물", en: "Shore finds", icon: "compass" },
   bath: { ko: "입욕제와 용액", en: "Salts & bubbles", icon: "rain" },
   season: { ko: "계절과 날씨", en: "Seasons & sky", icon: "sakura" },
   snack: { ko: "완성 간식", en: "Snacks", icon: "fire" },
@@ -56,7 +56,7 @@ const contents: Record<keyof typeof groups, Material[]> = {
   beach: BEACH_FINDS.map(f => {
     const roast = campfire(f.id);
     return {
-      id: f.id, name: f.name, region: destinationFor(f.id) ?? "harbor", source: { ko: "해변 모래밭", en: "On the sand" },
+      id: f.id, name: f.name, region: destinationFor(f.id) ?? "harbor", source: { ko: "해군기지 회수 경사로", en: "Naval base slipway" },
       use: { ko: `눈사람 꾸미기 · ${roast.ko}`, en: `Decorate a snowman · ${roast.en}` },
     };
   }),
