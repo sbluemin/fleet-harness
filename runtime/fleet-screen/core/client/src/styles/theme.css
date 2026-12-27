@@ -1526,6 +1526,21 @@
   --composer-ref-teal: oklch(73.2% 0.095 202);
   --composer-ref-rose: oklch(71.2% 0.145 356);
   --composer-ref-indigo: oklch(67.2% 0.165 274);
+  --identity-admiral-star-ink: var(--identity-admiral-star);
+  --admiral-composer-strong: rgb(246 249 251);
+  --admiral-composer-mid: rgb(174 188 198);
+  --admiral-composer-deck-bg: rgb(11 18 25);
+  --admiral-composer-deck-auto-bg: rgb(16 13 9);
+  --admiral-composer-deck-rim: rgb(186 206 220 / 16%);
+  --admiral-composer-deck-inner-rim: rgb(28 40 50);
+  --admiral-composer-deck-auto-rim: rgb(44 36 23);
+  --admiral-composer-deck-shadow: 0 18px 50px rgb(0 0 0 / 55%), inset 0 1px 0 rgb(220 235 245 / 7%);
+  --admiral-composer-deck-wash: rgb(214 230 240 / 7%);
+  --admiral-composer-gold: rgb(216 185 116);
+  --admiral-composer-line: var(--admiral-line-night);
+  --admiral-composer-line-lit: var(--admiral-line-night-lit);
+  --admiral-composer-plan-chip-bg: rgb(214 223 229);
+  --admiral-composer-plan-chip-ink: rgb(11 18 25);
 }
 
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] {
@@ -1609,6 +1624,21 @@
   --composer-ref-teal: oklch(53.5% 0.105 204);
   --composer-ref-rose: oklch(52.8% 0.175 356);
   --composer-ref-indigo: oklch(50.2% 0.195 272);
+  --identity-admiral-star-ink: oklch(45% 0.09 85);
+  --admiral-composer-strong: rgb(11 24 34);
+  --admiral-composer-mid: rgb(63 80 92);
+  --admiral-composer-deck-bg: rgb(251 253 254);
+  --admiral-composer-deck-auto-bg: rgb(255 253 247);
+  --admiral-composer-deck-rim: rgb(18 42 58 / 26%);
+  --admiral-composer-deck-inner-rim: rgb(213 223 229);
+  --admiral-composer-deck-auto-rim: rgb(232 220 194);
+  --admiral-composer-deck-shadow: 0 16px 38px rgb(20 44 60 / 26%), 0 2px 5px rgb(20 44 60 / 12%), inset 0 1px 0 oklch(100% 0 0);
+  --admiral-composer-deck-wash: rgb(18 42 58 / 7%);
+  --admiral-composer-gold: rgb(214 178 104);
+  --admiral-composer-line: var(--admiral-line-day);
+  --admiral-composer-line-lit: var(--admiral-line-day-lit);
+  --admiral-composer-plan-chip-bg: rgb(22 48 63);
+  --admiral-composer-plan-chip-ink: rgb(244 248 250);
 }
 
 :root[data-view-mode="mobile"][data-mobile-scheme][data-mobile-font-scale="small"] {
