@@ -381,6 +381,15 @@ export function applyExternalExperiments(
   return experiments;
 }
 
+/** 창에서 받은 테마는 기기 표시 설정에만 반영한다. 서버에 다시 저장하지 않는다. */
+export function applyExternalTheme(theme: GlobalSettingsState["theme"]): void {
+  const { bucket, server } = resolveBucket(getDisplaySettingsOwnerServer());
+  const current = bucket.snapshot.state;
+  if (bucket.disposed || !current || bucket.savingFields.has("theme") || current.theme === theme) return;
+  bucket.loadGeneration += 1;
+  setBucketSnapshot(bucket, server, { state: { ...current, theme }, loading: false });
+}
+
 /**
  * 외부(다른 창·다른 탭·API)에서 저장된 모션 표시 설정 변경을 즉시 반영한다.
  * 저장 중인 필드는 덮어쓰지 않고, 이 소식보다 먼저 출발한 `loadGlobalSettings` 응답은 세대 증가로 걸러낸다.

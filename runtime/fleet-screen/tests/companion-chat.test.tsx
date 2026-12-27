@@ -2764,7 +2764,7 @@ describe("Desktop window and The World", () => {
     expect(talkEvents.filter((event) => event.type === "close")).toHaveLength(1);
   });
 
-  it("syncs settings:motion from the home server live even while viewing a remote server, and ignores remote settings:motion", async () => {
+  it("keeps the host theme while syncing only home motion settings on a remote server", async () => {
     const homeConn = createFakeServerConnection({
       id: "home",
       kind: "home",
@@ -2813,6 +2813,9 @@ describe("Desktop window and The World", () => {
       expect(document.documentElement.dataset.reduceMotion).toBe("on");
     });
 
+    act(() => chatHandle!.setTheme("light"));
+    expect(document.documentElement.dataset.theme).toBe("light");
+
     // Remote server emitting settings:motion must not alter local display motion settings.
     act(() => {
       remoteConn.emitEvent("settings:motion", JSON.stringify({ lightMotion: false, lowerUnfocusedFrameRate: true }));
@@ -2828,5 +2831,9 @@ describe("Desktop window and The World", () => {
       await flushUi(20);
       expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
     });
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(getState().activeTheme).toBe("light");
+    expect([...homeConn.requests, ...remoteConn.requests].filter(({ path, init }) =>
+      path === "/api/v1/settings/global" && init?.method === "PUT")).toEqual([]);
   });
 });

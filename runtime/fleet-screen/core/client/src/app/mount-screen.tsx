@@ -12,6 +12,7 @@ import "../../../../features/settings/client/settings-pane.css";
 import type { CompanionChatHandle, ScreenHandle, ScreenSlots, ScreenWindowHost, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import {
+  applyExternalTheme,
   failGlobalSettingsLoad,
   hydrateGlobalSettings,
   useDeviceDisplaySettingsStore,
@@ -891,7 +892,11 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
       if (!disposed) setDeviceLocale(locale.toLowerCase().startsWith("ko") ? "ko" : "en", storage);
     },
     setTheme(theme) {
-      if (!disposed) setActiveTheme(theme);
+      if (disposed) return;
+      // 창이 이미 적용한 테마를 다시 저장하지 않고, 부팅 중에도 화면에 즉시 반영한다.
+      document.documentElement.dataset.theme = theme;
+      setState({ activeTheme: theme });
+      applyExternalTheme(theme);
     },
     unmount() {
       if (disposed) return;
