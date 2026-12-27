@@ -423,15 +423,15 @@
   flex-wrap: wrap;
   gap: 8px 20px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--world-read-border);
+  border-bottom: 1px solid var(--world-read-border, var(--surface-rim));
 }
 .the-world-workshop-bar button {
   padding: 8px 12px;
   font-weight: var(--weight-bold);
 }
 .the-world-workshop-bar button[aria-pressed=true] {
-  color: var(--world-ink-teal);
-  background: color-mix(in oklab, var(--world-ink-teal) 13%, var(--world-read-card));
+  color: var(--world-ink-teal, var(--positive));
+  background: color-mix(in oklab, var(--world-ink-teal, var(--positive)) 13%, var(--world-read-card, var(--surface-glass)));
 }
 .the-world-workshop-rank {
   flex: 1;
@@ -439,9 +439,9 @@
   gap: 4px 12px;
   font-variant-numeric: tabular-nums;
 }
-.the-world-workshop-rank b:first-of-type { margin-left: auto; color: var(--world-ink-cerulean); }
-.the-world-workshop-rank b:last-child { color: var(--world-ink-amber); }
-.the-world-workshop-rank span { font-size: var(--t-sm); color: var(--world-hud-ink-muted); }
+.the-world-workshop-rank b:first-of-type { margin-left: auto; color: var(--world-ink-cerulean, var(--aurora)); }
+.the-world-workshop-rank b:last-child { color: var(--world-ink-amber, var(--warn)); }
+.the-world-workshop-rank span { font-size: var(--t-sm); color: var(--world-hud-ink-muted, var(--text-secondary)); }
 .the-world-collection[data-workshop=true] .the-world-collection-detail > .the-world-prop-art { width: 80px; }
 .the-world-collection[data-workshop=true] .the-world-recipe { margin-top: 8px; padding: 8px 0 0; }
 .the-world-recipe div > button {
@@ -467,11 +467,11 @@
   gap: 6px;
 }
 .the-world-bag-list button { min-height: 49px; padding-block: 8px; }
-.the-world-material-recipe small { display: block; color: var(--world-ink-teal); }
-.the-world-bag-list button:nth-child(even) { background: var(--world-read-card); }
+.the-world-material-recipe small { display: block; color: var(--world-ink-teal, var(--positive)); }
+.the-world-bag-list button:nth-child(even) { background: var(--world-read-card, var(--surface-glass)); }
 .the-world-bag-list button[aria-pressed=true] {
-  background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
-  color: var(--world-ink-teal);
+  background: color-mix(in oklab, var(--world-ink-teal, var(--positive)) 14%, var(--world-read-card, var(--surface-glass)));
+  color: var(--world-ink-teal, var(--positive));
 }
 .the-world-bag-list strong {
   display: flex;
@@ -481,19 +481,19 @@
 .the-world-bag-list svg { flex: none; }
 .the-world-bag-list :is(button, header) > :last-child { text-align: end; }
 .the-world-bag-list button > span {
-  color: var(--world-hud-ink-muted);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
   font-size: var(--t-sm);
 }
 .the-world-bag-list b, .the-world-material-detail b { font-variant-numeric: tabular-nums; }
 .the-world-material-detail {
-  --prop-ink: var(--world-ink-teal);
+  --prop-ink: var(--world-ink-teal, var(--positive));
   text-align: start;
   padding: 16px;
 }
 .the-world-material-detail h3 { display: flex; justify-content: space-between; gap: 6px; }
-.the-world-material-detail h3 b { color: var(--world-ink-teal); white-space: nowrap; }
+.the-world-material-detail h3 b { color: var(--world-ink-teal, var(--positive)); white-space: nowrap; }
 .the-world-material-detail h4 {
-  border-top: 1px solid var(--world-read-border);
+  border-top: 1px solid var(--world-read-border, var(--surface-rim));
   margin: 14px 0 4px;
   padding-top: 12px;
 }
@@ -506,7 +506,7 @@
   text-align: start;
   margin-top: 6px;
   padding: 4px 8px;
-  background: var(--world-read-chip);
+  background: var(--world-read-chip, var(--surface-glass));
 }
 @container voyage-book (max-width: 800px) {
   .the-world-collection[data-workshop=true] {
