@@ -7053,6 +7053,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (hidden) {
         playerHitVisible = false;
       }
+      // 이미 그린 캔버스가 다음 프레임까지 남지 않게, 예약된 한 장을 지금 그린다.
+      // 오라와 이름표도 본체와 동시에 바뀌어야 하므로 일반 프레임 경로를 쓴다.
+      if (rafId !== 0 && shouldRunLoop()) {
+        cancelAnimationFrame(rafId);
+        lastRenderNow = -1_000;
+        tick(performance.now());
+      }
     },
     pickActorAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();

@@ -1,12 +1,15 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { waitPaintedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
+import { subscribeRingTone } from "../../../../features/admiral/client/ring/ring-theme.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import { openWholeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { useConsoleState } from "../hooks/use-store.js";
+import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useConsoleLocale } from "../i18n/index.js";
 import { ConversationPresenceSurface, useOptionalActiveServerStore, useServerRegistry } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -56,7 +59,7 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });
   }, [form, send, windowChat]);
 
-  if (pageTalk.form === "deck") return <PageDeck send={page.send} theme={theme} language={language} />;
+  if (pageTalk.form === "deck") return <PageDeck server={server} send={page.send} theme={theme} language={language} />;
   if (!talk || form === "away") return null;
   const chat = (
     <ConversationPresenceSurface.Provider value={visible && windowChat ? "companion" : visible ? "flow" : null}>
@@ -81,12 +84,43 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
   return chat;
 }
 
-function PageDeck({ send, theme, language }: {
+function worldDeckTone(): "light" | "dark" | null {
+  const { theWorldOpen, theWorldSkyPhase } = document.documentElement.dataset;
+  if (theWorldOpen !== "true") return null;
+  return theWorldSkyPhase === "day" ? "light" : "dark";
+}
+
+function PageDeck({ server, send, theme, language }: {
+  readonly server: ServerStore;
   readonly send: (event: AdmiralTalkEvent) => void;
   readonly theme: "light" | "dark";
   readonly language: "ko" | "en";
 }) {
   const { width, height } = useConsoleAreaRect();
+  const world = useProvidedFeatureRegistry()?.theWorld;
+  const worldTone = useSyncExternalStore(subscribeRingTone, worldDeckTone);
+  const inWorld = worldTone !== null;
+  const deckRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!inWorld || !world) return;
+    const star = deckRef.current?.querySelector<HTMLElement>(".admiral-deck-star");
+    if (!star) return;
+    // 갑판의 첫 그림이 준비된 장에서 두 캔버스를 맞바꾼다. 그 전에 접으면 월드는 그대로 둔다.
+    star.style.opacity = "0";
+    let taken = false;
+    const cancel = waitPaintedThen(() => star, ({ painted }) => {
+      if (!painted) return;
+      world.setAdmiralHandoffHidden(true, server);
+      taken = true;
+      star.style.removeProperty("opacity");
+    }, { settleFrames: 0 });
+    return () => {
+      cancel();
+      star.style.removeProperty("opacity");
+      if (taken) world.setAdmiralHandoffHidden(false, server);
+    };
+  }, [inWorld, server, world]);
+
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) send({ type: "close" });
@@ -96,13 +130,13 @@ function PageDeck({ send, theme, language }: {
   }, [send]);
   return (
     <PopupPortal mode="modal">
-      <div className="companion-deck" data-world-overlay="">
+      <div ref={deckRef} className="companion-deck" data-world-overlay="">
         <AdmiralDeck
           open
           area={{ width, height }}
           anchor={null}
           language={language}
-          tone={theme}
+          tone={worldTone ?? theme}
           onTalk={send}
           onGone={() => send({ type: "chat" })}
           onOpenFlow={() => {
