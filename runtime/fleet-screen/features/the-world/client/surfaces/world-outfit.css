@@ -3,7 +3,7 @@
   grid-template-columns: auto 1fr;
   align-items: baseline;
   gap: 5px 10px;
-  color: var(--world-hud-ink-strong);
+  color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -18,13 +18,13 @@
 
 .the-world-outfit-wait {
   grid-column: 1 / -1;
-  color: var(--world-hud-ink-muted);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
 }
 
 .the-world-root .the-world-outfit-speech,
 .the-world-outfit-retry {
   position: absolute;
-  left: var(--world-outfit-center);
+  left: var(--world-outfit-center, 50%);
   top: max(76px, 15%);
   transform: translateX(-50%);
   z-index: 7;
