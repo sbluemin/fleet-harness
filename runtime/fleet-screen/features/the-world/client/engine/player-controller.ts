@@ -3904,7 +3904,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const wasOnGround = player.onGround;
         player.vy -= 17.8 * opts.dt;
         player.y += player.vy * opts.dt;
-        if (player.y <= effectiveFloorY) {
+        // 보행 중 내리막 한 걸음은 바닥을 따른다. 점프는 이 지점에 오기 전에 접지가 풀린다.
+        const stepDown = NAVAL_BASE_ENABLED && wasOnGround && !activeSeat &&
+          player.y > effectiveFloorY && player.y - effectiveFloorY <= 0.7 &&
+          isNavalWalkway(player.x, player.z);
+        if (player.y <= effectiveFloorY || stepDown) {
           player.y = effectiveFloorY;
           player.vy = 0;
           player.onGround = true;
