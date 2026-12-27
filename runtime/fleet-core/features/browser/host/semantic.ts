@@ -226,7 +226,8 @@ export async function actOnBrowser(
     state = await service.elementState(objectiveId, ref, [], input.tabId);
     if (!state.connected) throw error;
   }
-  const verifyTarget = input.target.within?.role === "row" && Array.isArray(input.target.within.cells) && input.target.within.cells.length > 0
+  const verifyTarget = (input.action === "click" && input.target.within?.selector) ||
+    (input.target.within?.role === "row" && Array.isArray(input.target.within.cells) && input.target.within.cells.length > 0)
     ? input.target
     : undefined;
   const reverifyTarget = async () => {

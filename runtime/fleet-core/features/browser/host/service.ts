@@ -6541,18 +6541,18 @@ export class BrowserService {
     if (!live.found || tab.refMeta.get(ref) !== meta) {
       throw new BrowserPolicyError("browser_ref_unknown", `${ref} could not be verified. No input was sent. Observe again.`, { ref, dispatched: false });
     }
-    this.assertRowUnchanged(ref, meta, live.rowSummary);
+    this.assertRowUnchanged(ref, meta, live.rowSummary, live.ambiguous);
     if (meta.buttonContainer !== undefined && (live.containerId !== meta.buttonContainer || live.buttonName !== meta.name)) {
       throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer identifies the same button. No input was sent. Observe again.`, { ref, dispatched: false });
     }
   }
 
-  private assertRowUnchanged(ref: string, meta: BrowserRefMeta, actualRow: string): void {
-    if (!meta.rowSummary) return;
-    if (rowIdentity(actualRow) !== rowIdentity(meta.rowSummary)) {
+  private assertRowUnchanged(ref: string, meta: BrowserRefMeta, actualRow: string, ambiguous = false): void {
+    if (!meta.rowSummary || actualRow === meta.rowSummary) return;
+    if (meta.ambiguousRow || ambiguous || rowIdentity(actualRow) !== rowIdentity(meta.rowSummary)) {
       throw new BrowserPolicyError(
         "browser_ref_row_changed",
-        `${ref} row context changed before dispatch (no input was sent): expected "${meta.rowSummary}", actual "${actualRow || "(none)"}". Re-observe with observe({ since: "${meta.observationId}" }) before retrying.`,
+        `${ref} row context changed before dispatch (no input was sent): expected "${meta.rowSummary}", actual "${actualRow || "(none)"}". Re-observe with observe({ since: "${meta.observationId}" }) before retrying. If the item keeps updating, confirm its identity. Use act with the control's role and name and scope it by within.selector using a verified stable item ID, or by within.role="row" and within.cells using unique fixed cell texts. Never guess an ID or use the row position.`,
         {
           ref,
           expectedRow: meta.rowSummary,
@@ -6579,9 +6579,9 @@ export class BrowserService {
     const button = uniqueItemButton(container, byId, meta.name);
     if (button?.backendDOMNodeId === undefined) return null;
     // 원래 항목의 경계를 벗어나거나 다른 영역에 묶인 버튼은 고르지 않는다.
-    const item = buttonItem(button, byId);
+    const item = indexButtonItems(byId, meta.name).get(button);
     if (!item || item.containerId !== meta.buttonContainer) return null;
-    this.assertRowUnchanged(ref, meta, item.summary);
+    this.assertRowUnchanged(ref, meta, item.summary, item.ambiguous);
     // 새 참조도 클릭 직전에 원래 관찰과 대조한다.
     const fresh = `ref_o${++this.observationSerial}_1`;
     this.rememberRef(tab, fresh, button.backendDOMNodeId, meta);
@@ -6646,6 +6646,7 @@ export class BrowserService {
     tab.lastObservedUrl = tab.url;
     const observationId = `o${++this.observationSerial}`;
     const byId = indexAxNodes(tree.nodes);
+    const items = indexButtonItems(byId);
     const filterMode: "interactive" | "all" = options.filter === "interactive" ? "interactive" : "all";
     const interactive = filterMode === "interactive";
     const maxDepth = options.maxDepth ?? 100;
@@ -6766,7 +6767,7 @@ export class BrowserService {
       }
 
       if (emit || emitInteractive) {
-        const item = role === "button" ? buttonItem(node, byId) : undefined;
+        const item = items.get(node);
         const summary = rowCtx || item?.summary.slice(0, 80);
         let ref: string | null = null;
         let backendNodeId: number | null = null;
@@ -6780,6 +6781,7 @@ export class BrowserService {
             role,
             name: trimmedName,
             ...(item?.containerId !== undefined ? { buttonContainer: item.containerId } : {}),
+            ...(item?.ambiguous ? { ambiguousRow: true } : {}),
             ...(summary ? { rowSummary: item?.summary ?? summary } : {}),
           };
         }
@@ -8621,6 +8623,7 @@ interface BrowserRefMeta {
   readonly role: string;
   readonly name: string;
   readonly buttonContainer?: number;
+  readonly ambiguousRow?: boolean;
   readonly rowSummary?: string;
 }
 
@@ -8651,6 +8654,15 @@ const INTERACTIVE_ROLES = new Set(["button", "link", "textbox", "searchbox", "ch
 const ROW_FORM_CONTROL_ROLES = new Set(["button", "checkbox", "radio", "switch", "menuitem", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox", "combobox", "listbox", "option", "spinbutton", "slider", "textarea"]);
 const ROW_CELL_ROLES = new Set(["LayoutTableCell", "cell", "gridcell", "rowheader", "columnheader"]);
 
+function isAxEditor(node: AxNode): boolean {
+  return node.role?.value === "textbox" || node.role?.value === "textarea" ||
+    node.properties?.some(prop => prop.name === "editable" && (prop.value?.value === "richtext" || prop.value?.value === "plaintext")) === true;
+}
+
+function isAxIndicator(role: string): boolean {
+  return role === "timer" || role === "progressbar";
+}
+
 function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode>): boolean {
   const stack: string[] = [...(node.childIds ?? [])];
   while (stack.length > 0) {
@@ -8658,7 +8670,7 @@ function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode
     const child = byId.get(cid);
     if (!child) continue;
     const r = child.role?.value ?? "";
-    if (ROW_FORM_CONTROL_ROLES.has(r)) return true;
+    if (ROW_FORM_CONTROL_ROLES.has(r) || isAxEditor(child) || isAxIndicator(r)) return true;
     if (child.childIds?.length) {
       for (const nextId of child.childIds) stack.push(nextId);
     }
@@ -8669,6 +8681,7 @@ function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode
 /** A1: readPage와 재검증이 공유하는 행/리스트아이템 요약 지문 — 폼 컨트롤 값 변화에 흔들리지 않게 정적 텍스트·제목·링크·비입력 셀만 수집한다. */
 function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode>, full = false): string {
   const chunks: string[] = [];
+  let hasEditor = false;
   const seen = new Set<string>();
   const pushChunk = (raw: string) => {
     const cleaned = raw.replace(/\s+/g, " ").trim();
@@ -8683,7 +8696,8 @@ function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode
     if (!full && chunks.length >= 4) return;
     const r = cur.role?.value ?? "";
     if (r === "InlineTextBox") return;
-    if (cur !== container && ROW_FORM_CONTROL_ROLES.has(r)) return;
+    if (isAxEditor(cur)) { hasEditor = true; return; }
+    if (isAxIndicator(r) || (cur !== container && ROW_FORM_CONTROL_ROLES.has(r))) return;
     const n = (cur.name?.value ?? "").trim();
     if (!cur.ignored && ROW_CELL_ROLES.has(r)) {
       const before = chunks.length;
@@ -8706,7 +8720,9 @@ function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode
     }
   };
   collect(container);
-  return full ? chunks.join(" · ") : chunks.join(" · ").slice(0, 80);
+  // 편집기가 없는 항목에서 12/280은 문서 번호일 수도 있다.
+  const text = (hasEditor ? chunks.filter(chunk => !/^\d+\s*\/\s*\d+$/.test(chunk)) : chunks).join(" · ");
+  return full ? text : text.slice(0, 80);
 }
 
 function isAxRow(role: string): boolean {
@@ -8739,6 +8755,7 @@ function uniqueItemButton(container: AxNode, byId: ReadonlyMap<string, AxNode>, 
     const node = pending[i]!;
     const role = node.role?.value ?? "";
     if (node !== container && isAxRow(role)) return;
+    if (isAxEditor(node) || isAxIndicator(role)) continue;
     if (ROW_FORM_CONTROL_ROLES.has(role)) {
       if (role !== "button") return;
       if (!node.ignored && (node.name?.value ?? "").trim() === name) {
@@ -8783,7 +8800,9 @@ function buttonItem(target: AxNode, byId: ReadonlyMap<string, AxNode>) {
     const role = parent.role?.value ?? "";
     if (role === "RootWebArea" || INTERACTIVE_ROLES.has(role)) break;
     if (row || role === "generic" || role === "group" || role === "article" || role === "none") {
-      if (item && parent.ignored && parent.parentId && byId.get(parent.parentId)?.role?.value === "RootWebArea") break;
+      const outer = parent.parentId ? byId.get(parent.parentId) : undefined;
+      // 문서의 body까지 넓혀 페이지 제목이나 다른 영역의 상태를 항목에 섞지 않는다.
+      if (item && outer?.ignored && outer.parentId && byId.get(outer.parentId)?.role?.value === "RootWebArea") break;
       if (uniqueItemButton(parent, byId, name) !== target) break;
       const summary = computeAxRowSummary(parent, byId, true);
       if (summary && summary !== item?.summary) {
@@ -8797,12 +8816,35 @@ function buttonItem(target: AxNode, byId: ReadonlyMap<string, AxNode>) {
   return item;
 }
 
+// 수량이나 시각을 빼면 구별할 수 없는 동명 항목에서는 그 값까지 비교한다.
+function indexButtonItems(byId: ReadonlyMap<string, AxNode>, onlyName?: string) {
+  type Item = NonNullable<ReturnType<typeof buttonItem>> & { ambiguous?: boolean };
+  const items = new Map<AxNode, Item>();
+  const seen = new Map<string, Item>();
+  for (const node of byId.values()) {
+    if (node.ignored || node.role?.value !== "button") continue;
+    const name = node.name?.value?.trim() ?? "";
+    if (onlyName !== undefined && name !== onlyName) continue;
+    const item: Item | undefined = buttonItem(node, byId);
+    if (!item) continue;
+    items.set(node, item);
+    const key = JSON.stringify([name, rowIdentity(item.summary)]);
+    const previous = seen.get(key);
+    if (previous) {
+      previous.ambiguous = true;
+      item.ambiguous = true;
+    } else seen.set(key, item);
+  }
+  return items;
+}
+
 function findAxRowSummaryForBackendNode(nodes: readonly AxNode[], backendNodeId: number) {
   const target = nodes.find(node => node.backendDOMNodeId === backendNodeId);
   if (!target) return { found: false, rowSummary: "" };
   const byId = indexAxNodes(nodes);
-  const item = target.role?.value === "button" ? buttonItem(target, byId) : undefined;
-  if (item) return { found: true, rowSummary: item.summary, buttonName: target.name?.value?.trim() ?? "", containerId: item.containerId };
+  const buttonName = target.name?.value?.trim() ?? "";
+  const item = target.role?.value === "button" ? indexButtonItems(byId, buttonName).get(target) : undefined;
+  if (item) return { found: true, rowSummary: item.summary, buttonName, containerId: item.containerId, ambiguous: item.ambiguous };
   const row = closestAxRow(target, byId);
   return { found: true, rowSummary: row ? computeAxRowSummary(row, byId) : "" };
 }
