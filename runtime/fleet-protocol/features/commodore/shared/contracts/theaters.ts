@@ -20,6 +20,12 @@ export interface CommodoreLastMessage {
   readonly text: string;
   readonly from: "person" | "commodore";
 }
+/** Retained, person-visible replies only. The first sequence changes when the log is compacted. */
+export interface CommodoreReplySummary {
+  readonly firstSeq: number;
+  readonly lastSeq: number;
+  readonly count: number;
+}
 export interface ConsoleCommodoreSummary {
   readonly commodoreId: string;
   readonly alias?: string;
@@ -30,6 +36,7 @@ export interface ConsoleCommodoreSummary {
   readonly last?: CommodoreLastMessage;
   /** Latest commodore reply, independent of the person’s most recent message. */
   readonly lastResponse?: CommodoreLastMessage;
+  readonly replies?: CommodoreReplySummary;
   /** Shared The World appearance state (e.g., gifted hat; Santa hat is never persisted). */
   readonly world?: CommodoreWorldState;
 }

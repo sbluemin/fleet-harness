@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent, CommodoreStateChange } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -412,7 +412,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     // 대화의 마지막 말은 목록을 다시 읽지 않고 그 행만 갈아 끼운다 — 기록 줄은 턴마다 여럿 온다.
     if (event?.op === "state" && event.change === "clear") commodoreReads.current(server).clear(event.commodoreId);
     if (event?.op === "transcript") {
-      commodoreReads.current(server).record(event.commodoreId, [event.entry]);
+      if (isCountableCommodoreReply(event.entry)) commodoreReads.current(server).record(event.commodoreId, event.entry.seq);
       noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
     }
   });
