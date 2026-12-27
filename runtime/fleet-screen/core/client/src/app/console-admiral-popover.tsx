@@ -8,6 +8,7 @@ import {
   COMPANION_CHAT_DEFAULT_HEIGHT,
   COMPANION_CHAT_DEFAULT_WIDTH,
   COMPANION_CHAT_MIN_HEIGHT,
+  carryCompanionHome,
   computeAdmiralQuickBounds,
   computeCompanionChatBounds,
   enlargeCompanionBounds,
@@ -31,16 +32,14 @@ import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
+import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import type { CompanionChatEvents } from "./companion-notice-cards.js";
 import type { ConsoleAdmiralMemory } from "./console-admiral-memory.js";
 import { useReturnsToWorld } from "./flow-world-return.js";
 
-/** 대화창의 머리. 비어 있는 곳을 끌면 창이 움직인다. */
-const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
 const NARROW_MARGIN_PX = 14;
-const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 
 /** 사람이 놓은 자리는 보이는 한 그대로 둔다. 화면을 벗어날 때만 안으로 들인다. */
 function keepVisible(area: CompanionWorkArea, bounds: CompanionBounds): CompanionBounds {
@@ -121,7 +120,13 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   /** 플로우를 보는 동안만 크다. 사람이 놓은 자리와 크기는 그대로 두고 저장하지 않는다. */
   const [enlarged, setEnlarged] = useState(false);
   if (enlarged && !flowOpen && !closing) setEnlarged(false);
-  const largeBounds = useMemo(() => enlargeCompanionBounds({ ...area, x: 0, y: 0 }, chatBounds), [area, chatBounds]);
+  /** 크게 펼친 창을 사람이 옮긴 자리. 다시 펼치면 새로 잡는다. */
+  const [largeAt, setLargeAt] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  if (largeAt && !enlarged) setLargeAt(null);
+  const largeBounds = useMemo(() => {
+    const placed = enlargeCompanionBounds({ ...area, x: 0, y: 0 }, chatBounds);
+    return placed && largeAt ? { ...placed, ...largeAt } : placed;
+  }, [area, chatBounds, largeAt]);
   const large = enlarged && largeBounds !== null;
   const flowNavigation = useMemo(() => ({
     openObjective: openCommanderConversation,
@@ -134,6 +139,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   useLayoutEffect(() => {
     if (placedArea.current === area) return;
     placedArea.current = area;
+    setLargeAt(null);
     setBounds((current) => keepVisible(area, { ...current, ...(positionRef.current ?? homeRef.current), ...sizeRef.current }));
   }, [area]);
 
@@ -181,11 +187,13 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
 
   const startMove = (event: PointerEvent<HTMLElement>): void => {
     const shell = shellRef.current;
-    if (event.button !== 0 || !shell || quick || large) return;
-    event.preventDefault();
+    if (event.button !== 0 || !shell || quick || !startsChatMove(event)) return;
     const { pointerId, clientX, clientY } = event;
     const start = bounds;
+    const home = chatBounds;
     let latest = start;
+    /** 크게 펼친 창은 원래 크기로 돌아갈 자리도 함께 옮긴다. */
+    const settled = (): CompanionBounds => large ? carryCompanionHome({ ...area, x: 0, y: 0 }, home, start, latest) : latest;
     const move = (next: globalThis.PointerEvent): void => {
       if (next.pointerId !== pointerId) return;
       // 단추를 뗀 것을 놓쳤으면 여기서 끝낸다. 남겨 두면 다음 끌기와 겹친다.
@@ -200,7 +208,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
         x: Math.max(0, Math.min(area.width - start.width, start.x + dx)),
         y: Math.max(0, Math.min(area.height - start.height, start.y + dy)),
       };
-      setBounds(latest);
+      if (large) setLargeAt({ x: latest.x, y: latest.y });
+      setBounds(settled());
     };
     const end = (next: globalThis.PointerEvent): void => {
       if (next.pointerId !== pointerId) return;
@@ -208,7 +217,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       shell.removeEventListener("pointerup", end);
       shell.removeEventListener("pointercancel", end);
       shell.removeEventListener("lostpointercapture", end);
-      settle(start, latest, false);
+      settle(home, settled(), false);
     };
     shell.setPointerCapture(pointerId);
     shell.addEventListener("pointermove", move);
@@ -216,12 +225,6 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     shell.addEventListener("pointercancel", end);
     shell.addEventListener("lostpointercapture", end);
     setGesture("move");
-  };
-
-  const onPointerDown = (event: PointerEvent<HTMLElement>): void => {
-    const target = event.target;
-    if (!(target instanceof Element) || target.closest(CONTROL_SELECTOR)) return;
-    if (target.closest(HANDLE_SELECTOR)) startMove(event);
   };
 
   // 뒤에 열린 월드 지휘실이나 콘솔 패널도 문서에서 Esc를 듣는다. 대화창에서 누른 Esc는 그보다 먼저 받아 대화창만 닫는다.
@@ -271,7 +274,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
         height: bounds.height,
         "--console-vw": `${bounds.width / 100}px`,
       } as CSSProperties}
-      onPointerDown={onPointerDown}
+      onPointerDown={startMove}
       onKeyDown={onKeyDown}
     >
       <ContextRailZone.Provider value="admiral">

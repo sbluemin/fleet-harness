@@ -410,6 +410,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     });
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     const onClose = vi.fn();
+    const onMove = vi.fn();
     const planningCalls: boolean[] = [];
     act(() => {
       target = openTarget("home");
@@ -420,6 +421,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
           if (event.type === "close") onClose();
           else tell(event);
         },
+        onMove,
         onOpenMainWindow: vi.fn(),
       });
     });
@@ -451,6 +453,19 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     boardKey();
     await flushUi();
     expect(flow()).not.toBeNull();
+    // The empty part of Flow's top row moves the window; what is pressed inside it does not.
+    const bar = flow()!.querySelector<HTMLElement>(".command-board-shell-bar")!;
+    const drag = (from: Element) => {
+      onMove.mockClear();
+      const send = (type: string, x: number, buttons: number) => from.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons, clientX: x, clientY: 20 }));
+      act(() => { send("pointerdown", 100, 1); send("pointermove", 160, 1); send("pointerup", 160, 0); });
+      return onMove.mock.calls.map(([move]) => move.phase);
+    };
+    expect(drag(bar)).toEqual(["start", "move", "end"]);
+    const panel = bar.appendChild(document.createElement("div"));
+    panel.setAttribute("role", "dialog");
+    expect(drag(panel)).toEqual([]);
+    panel.remove();
     boardKey();
     await flushUi();
     expect(flow()).toBeNull();
