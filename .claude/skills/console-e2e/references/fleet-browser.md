@@ -6,7 +6,7 @@ Observe the starting state, perform the action and verify its effect. Close only
 
 If Fleet Browser is unavailable, retry when available or report the gap. A failed check or missing observation alone never justifies switching. Use [agent-browser](agent-browser.md) only for the four operations Fleet Browser cannot perform.
 
-**Copy needed captures out immediately.** Each Objective has its own folder shared by the Commander and all members across tabs. The Commodore receives images inline. The folder keeps the latest 12 files, deleting the oldest on the 13th save (`KEEP_PER_OBJECTIVE` in `runtime/fleet-core/features/browser/host/screenshot-store.ts`).
+**Copy needed captures out immediately.** Each Objective has its own folder shared by the Commander and all members across tabs. The Commodore receives images inline. The file capture result shows the current limit. Each save removes the oldest files above that limit, which defaults to `BROWSER_SCREENSHOT_KEEP_LIMIT` in `runtime/fleet-core/features/browser/host/screenshot-store.ts`.
 
 For a cross-origin iframe, locate the link or field with `capture`. Use `computer` to click its viewport CSS coordinates, then type if needed. Capture again to verify the destination or entered text.
 
