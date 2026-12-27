@@ -15,7 +15,7 @@ import {
 
 import { foldedPaper, mailboxSignal, turnedProfile } from "../facility-geometry.js";
 import { type InstancedBucketBuilder, markSharedGeometry } from "../instanced-buckets.js";
-import { PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../plaza-layout.js";
+import { NOTICE_BOARD_YAW, PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../plaza-layout.js";
 import { registerFlame } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
 import { bindWellWater, ownMat } from "./scene-materials.js";
@@ -555,7 +555,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   const nbz = WORLD_NOTICE_BOARD_POS.z;
   const nby = getTerrainBaseHeight(ctx, nbx, nbz);
   ctx.plaza.questBoardBaseY = nby;
-  const nbYaw = Math.atan2(0 - nbx, -1.5 - nbz);
+  const nbYaw = NOTICE_BOARD_YAW;
   if (assetRegistry.hasCustomModel("quest-board")) {
     const boardGroup = new Group();
     boardGroup.position.set(nbx, nby, nbz);
@@ -691,7 +691,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   const mbx = MAILBOX_POS.x;
   const mbz = MAILBOX_POS.z;
   const mby = getTerrainBaseHeight(ctx, mbx, mbz);
-  const mbYaw = Math.atan2(0.4 - mbx, 2.2 - mbz);
+  const mbYaw = Math.atan2(PLAZA.spawn.x - mbx, PLAZA.spawn.z - mbz);
   if (assetRegistry.hasCustomModel("mailbox")) {
     const mailboxGlbGroup = new Group();
     mailboxGlbGroup.position.set(mbx, mby, mbz);

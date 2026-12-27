@@ -1,5 +1,5 @@
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
-import { PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
+import { NOTICE_BOARD_YAW, PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -1007,7 +1007,7 @@ export function createChristmasDecorations(
       const nbx = WORLD_NOTICE_BOARD_POS.x;
       const nbz = WORLD_NOTICE_BOARD_POS.z;
       const nby = getGroundHeight(nbx, nbz);
-      const nbYaw = Math.atan2(0 - nbx, -1.5 - nbz);
+      const nbYaw = NOTICE_BOARD_YAW;
       b.withFrame(nbx, nby, nbz, nbYaw, 1, () => {
         addWreath(0, 2.06, 0.48, 0.66, 0xd9303e);
         addStringLightSpan(-1.04, 2.00, 0.48, 1.04, 2.00, 0.48, 7, 0.08, 0.07, 71);

@@ -95,6 +95,9 @@ export const PLAZA = NAVAL_BASE_ENABLED ? {
 };
 
 export const HALL_FRONT = NAVAL_BASE_ENABLED ? base.headquarters.door : MEADOW_PROPS.guildHall;
+export const NOTICE_BOARD_YAW = NAVAL_BASE_ENABLED
+  ? 0
+  : Math.atan2(PLAZA.warp.x - PLAZA.noticeBoard.x, PLAZA.warp.z - PLAZA.noticeBoard.z);
 export const WORLD_NOTICE_BOARD_POS = { ...PLAZA.noticeBoard, radius: 1.95 };
 export const WORLD_GUILD_HALL_POS = { ...PLAZA.entrance, radius: 3.4 };
 export const WORLD_CAMPFIRE_BENCH_POS = {

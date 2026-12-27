@@ -124,6 +124,16 @@ const SW_B = polar(172, 144);
 
 const crossroads: WorldPoint = { x: 0, z: 0 };
 const { gate, gateApproach } = NAVAL_BASE_LAYOUT;
+// 기존 마을의 정문 방향을 결정하는 마지막 굽이까지는 이전 곡선을 그대로 쓴다.
+const lastBend = { x: 212, z: -34 };
+const harborRoad = sampleRoad([{ x: 18, z: -5 }, EAST_LANE, EAST_CUT, EAST_CROSS, lastBend, gate]);
+const harborApproach = NAVAL_BASE_ENABLED ? [
+  ...harborRoad.filter((point) => point.x <= lastBend.x),
+  { x: lastBend.x + 6, z: lastBend.z },
+  { x: gateApproach.startX, z: gate.z },
+  gate,
+] : harborRoad;
+
 const meadowJunction: readonly WorldMainRoad[] = NAVAL_BASE_ENABLED ? [
   { id: "fork-north", width: TRUNK_WIDTH, points: [crossroads, { x: 0, z: -19 }] },
   { id: "fork-west", width: TRUNK_WIDTH, points: [crossroads, { x: -18, z: -5 }] },
@@ -133,7 +143,7 @@ const meadowJunction: readonly WorldMainRoad[] = NAVAL_BASE_ENABLED ? [
 export const WORLD_MAIN_ROADS: readonly WorldMainRoad[] = [
   // 광장에서 네 지역 입구로 곧게 뻗는 큰 길
   { id: "trunk-forest", width: TRUNK_WIDTH, points: sampleRoad([{ x: 0, z: -19 }, { x: -7, z: -54 }, NORTH_LANE, { x: 9, z: -128 }, NORTH_CROSS, { x: -5, z: -208 }, { x: 0, z: -244 }]) },
-  { id: "trunk-harbor", width: TRUNK_WIDTH, points: sampleRoad([{ x: 18, z: -5 }, EAST_LANE, EAST_CUT, EAST_CROSS, { x: 212, z: -34 }, ...(NAVAL_BASE_ENABLED ? [{ x: gateApproach.startX, z: gate.z }] : []), gate]) },
+  { id: "trunk-harbor", width: TRUNK_WIDTH, points: harborApproach },
   { id: "trunk-alpine", width: TRUNK_WIDTH, points: sampleRoad([{ x: -18, z: -5 }, WEST_LANE, WEST_CUT, WEST_CROSS, { x: -212, z: -34 }, { x: -246, z: -30 }]) },
   { id: "trunk-canyon-east", width: TRUNK_WIDTH, points: sampleRoad([bridgeEnd("east-central", 1), { x: 6, z: 36 }, SOUTH_FORK]) },
   { id: "trunk-canyon-west", width: TRUNK_WIDTH, points: sampleRoad([bridgeEnd("west-central", 1), { x: -8, z: 38 }, SOUTH_FORK]) },

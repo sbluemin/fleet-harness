@@ -1722,6 +1722,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return allocated;
   }
 
+  function bringDistantCommodores(members: readonly LiveActorMotion[], centerX: number, centerZ: number): void {
+    // 외곽 38m 초과 사령관은 먼저 광장 외곽 열린 셀로 합류시킨 뒤 방위각 기반 배타 슬롯을 매칭한다.
+    for (const m of members) {
+      const distToPlaza = Math.hypot(m.x - centerX, m.z - centerZ);
+      if (distToPlaza > 38.0) {
+        const dirX = (m.x - centerX) / distToPlaza;
+        const dirZ = (m.z - centerZ) / distToPlaza;
+        const warpDest = navGrid
+          ? navGrid.snapToOpen(centerX + dirX * 15.0, centerZ + dirZ * 15.0, true)
+          : { x: centerX + dirX * 15.0, z: centerZ + dirZ * 15.0 };
+        m.x = warpDest.x;
+        m.z = warpDest.z;
+        spawnBurst(m.x, 1.4, m.z, 0xfde047, 8);
+      }
+    }
+  }
+
   function rallyAllToPlaza(): void {
     standupDismissals.clear();
     const commodores = motionList.filter((m) => m.spec.role === "commodore" && !m.dutyPhase);
@@ -1729,6 +1746,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     const count = commodores.length;
     const { x: centerX, z: centerZ } = PLAZA.emergency;
+    if (NAVAL_BASE_ENABLED) bringDistantCommodores(commodores, centerX, centerZ);
     const arcRadius = Math.min(5.0, 3.3 + count * 0.22);
     const slotMap = allocateExclusiveRallySlots(commodores, centerX, centerZ, arcRadius, 0.84, 0.24);
 
@@ -1805,21 +1823,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     spawnBurst(bellX, 2.35, bellZ, 0xfde047, 26);
 
-    // 외곽 38m 초과 사령관은 먼저 광장 외곽 열린 셀로 합류시킨 뒤 방위각 기반 배타 슬롯을 매칭한다.
-    for (let i = 0; i < count; i += 1) {
-      const m = idleCommodores[i]!;
-      const distToPlaza = Math.hypot(m.x - centerX, m.z - centerZ);
-      if (distToPlaza > 38.0) {
-        const dirX = (m.x - centerX) / distToPlaza;
-        const dirZ = (m.z - centerZ) / distToPlaza;
-        const warpDest = navGrid
-          ? navGrid.snapToOpen(centerX + dirX * 15.0, centerZ + dirZ * 15.0, true)
-          : { x: centerX + dirX * 15.0, z: centerZ + dirZ * 15.0 };
-        m.x = warpDest.x;
-        m.z = warpDest.z;
-        spawnBurst(m.x, 1.4, m.z, 0xfde047, 8);
-      }
-    }
+    bringDistantCommodores(idleCommodores, centerX, centerZ);
 
     // 가까운 상위 3명만 다채로운 환호 대사 담당(중복 말풍선 방지), 슬롯은 방위각 순 비교차 배정
     idleCommodores.sort(
