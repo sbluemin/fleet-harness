@@ -38,6 +38,8 @@ uniform highp sampler2D historyMap;
 uniform int last;
 uniform int count;
 uniform float now;
+uniform float night;
+out float daylight;
 const int capacity = ${HISTORY_SIZE};
 vec4 readPoint(int back) {
   int index = (last + capacity - clamp(back, 0, count - 1)) % capacity;
@@ -58,14 +60,28 @@ const float flight = ${FLIGHT_SECONDS.toFixed(1)};
 
 void main() {
   #ifdef ADMIRAL
-  int back = int(round((1. - position.z) * float(capacity - 1)));
-  vec4 samplePoint = readPoint(back);
+  daylight = 1. - night;
+  // 균일 3차 B-스플라인. 양 끝을 반복해 현재 몸과 착지점에 붙이고,
+  // 저프레임에서도 저장점 사이의 접선이 끊기지 않게 한다.
+  float cursor = (1. - position.z) * float(capacity + 1) - 1.;
+  float back = min(cursor, float(count));
+  int i = int(floor(back));
+  float u = fract(back);
+  vec4 a = readPoint(i - 1);
+  vec4 b = readPoint(i);
+  vec4 c = readPoint(i + 1);
+  vec4 e = readPoint(i + 2);
+  vec4 c0 = (a + 4. * b + c) / 6.;
+  vec4 c1 = (c - a) * 0.5;
+  vec4 c2 = (a - 2. * b + c) * 0.5;
+  vec4 c3 = (e - a + 3. * (b - c)) / 6.;
+  vec4 samplePoint = c0 + u * (c1 + u * (c2 + u * c3));
   vec3 point = samplePoint.xyz;
   age = max(0., now - samplePoint.w);
   float t = samplePoint.w / flight;
   float arc = 1.;
-  float seed = floor(samplePoint.w * 100.) * 1.317;
-  if (kind > 0.5 && (back >= count || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
+  float seed = floor(b.w * 100.) * 1.317;
+  if (kind > 0.5 && (cursor >= float(count) || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
     gl_Position = vec4(2., 2., 2., 1.);
     return;
   }
@@ -95,14 +111,16 @@ void main() {
   visibility = smoothstep(2., 7., d);
   #ifdef ADMIRAL
   // 추격 카메라로 다가오는 궤적은 몸과 조작 시야를 비워 둔다.
-  visibility = smoothstep(0.9, 2.6, -mv.z) * mix(0.82, 1., smoothstep(9., 36., d));
+  visibility = smoothstep(1.1, 3.9, -mv.z) * mix(0.53 + 0.32 * daylight, 1., smoothstep(8., 32., d));
   #endif
   part = kind;
   coord = position.xy;
   ribbonWidth = 1.;
   if (kind < 0.5) {
     #ifdef ADMIRAL
-    vec3 velocity = readPoint(back - 1).xyz - readPoint(back + 1).xyz;
+    vec3 velocity = -(c1.xyz + u * (2. * c2.xyz + u * 3. * c3.xyz));
+    if (back <= -0.99) velocity = readPoint(0).xyz - readPoint(1).xyz;
+    if (back >= float(count) - 0.01) velocity = readPoint(count - 2).xyz - readPoint(count - 1).xyz;
     #else
     float speed = 6. * u * (1. - u) / (1. - 2. * lift.w);
     vec3 velocity = path * speed;
@@ -114,7 +132,8 @@ void main() {
     vec2 normal = normalize(vec2(-axis.y, axis.x) + vec2(0.00001));
     float width = min(d * 0.06, (1.2 + 10.6 * rise) * (unit + 0.54));
     #ifdef ADMIRAL
-    width = min(width, 0.18 + 0.028 * d);
+    width = min(width, d * mix(0.015, 0.051, smoothstep(1., 8., d)));
+    width *= 1. - 0.86 * smoothstep(0.35, 9.5, age);
     visibility *= smoothstep(0.015, 0.095, age) * smoothstep(0., 0.18, now - readPoint(count - 1).w);
     #else
     visibility *= smoothstep(0., 0.032, min(t, 1. - t));
@@ -128,8 +147,9 @@ void main() {
     float size = fract(seed * 31.72);
     float spread = (0.6 + 8.8 * rise) * (unit + 0.65) * (0.35 + min(age, 4.) * 0.36);
     #ifdef ADMIRAL
-    spread *= smoothstep(0., 40., d);
-    unit = min(unit, d * 0.011);
+    spread *= smoothstep(0., 30., d);
+    unit = min(unit, d * (0.010 + 0.007 * daylight));
+    visibility *= 1. + 0.55 * daylight;
     #endif
     mv.xy += vec2(sin(seed), cos(seed * 1.7)) * spread;
     mv.y -= age * age * 0.19;
@@ -150,6 +170,9 @@ void main() {
 `;
 
 const fragmentShader = /* glsl */ `
+#ifdef ADMIRAL
+in float daylight;
+#endif
 in vec2 coord;
 in float ribbonWidth;
 in float age;
@@ -174,7 +197,12 @@ void main() {
     float band = exp(-abs(x) * 3.1);
     color = mix(iris, ice, smoothstep(-0.21, 0.18, x));
     color = mix(color, gold, clamp(heat * 0.72 + silk, 0., 1.));
+    #ifdef ADMIRAL
+    color = mix(color, vec3(3.8, 0.65, 0.015), heat * daylight * 0.86);
+    color += core * mix(vec3(4.5, 3.0, 1.65), vec3(4.6, 1.4, 0.03), heat * daylight);
+    #else
     color += core * vec3(4.5, 3.0, 1.65);
+    #endif
     alpha = (1.09 * band + core + 0.73 * silk) * (0.80 + heat * 0.4);
     alpha *= 1. - smoothstep(0.68, 1., abs(x));
   } else {
@@ -283,16 +311,16 @@ export function createDutyMeteors(scene: Scene) {
 // 마지막 한 점은 매 프레임 갱신해서 짧은 바로 가기와 급선회도 몸에서 떨어지지 않는다.
 export function createAdmiralMeteor(scene: Scene) {
   const geometry = new BufferGeometry();
-  fillMeteorGeometry(geometry, HISTORY_SIZE - 1, HISTORY_SIZE - 1);
+  fillMeteorGeometry(geometry, (HISTORY_SIZE + 1) * 5, HISTORY_SIZE + 1);
   const data = new Float32Array(HISTORY_SIZE * 4);
   const history = new DataTexture(data, HISTORY_SIZE, 1, RGBAFormat, FloatType);
-  const uniforms = { historyMap: { value: history }, last: { value: 0 }, count: { value: 0 }, now: { value: 0 } };
+  const uniforms = { historyMap: { value: history }, last: { value: 0 }, count: { value: 0 }, now: { value: 0 }, night: { value: 0 } };
   const { mesh, material } = mountMeteor(scene, geometry, uniforms);
   let active = false;
   let nextSample = 0;
   let lastMove = -Infinity;
   return {
-    update(now: number, flying: boolean, enabled: boolean, x: number, y: number, z: number) {
+    update(now: number, flying: boolean, enabled: boolean, night: number, x: number, y: number, z: number) {
       if (!enabled) {
         active = mesh.visible = false;
         uniforms.count.value = 0;
@@ -307,7 +335,10 @@ export function createAdmiralMeteor(scene: Scene) {
         const prev = uniforms.last.value * 4;
         const moved = Math.hypot(x - data[prev]!, y - data[prev + 1]!, z - data[prev + 2]!);
         if (!active || moved > 0.015 || !flying) {
-          if (now >= nextSample) {
+          // 호버의 미세한 상하 움직임이 이륙과 전진 사이에 한 점으로 뭉치지 않게 한다.
+          const anchor = ((uniforms.last.value + HISTORY_SIZE - 1) % HISTORY_SIZE) * 4;
+          const distance = Math.hypot(x - data[anchor]!, y - data[anchor + 1]!, z - data[anchor + 2]!);
+          if (uniforms.count.value < 2 || (now >= nextSample && distance > 2.6)) {
             uniforms.last.value = (uniforms.last.value + 1) % HISTORY_SIZE;
             uniforms.count.value = Math.min(HISTORY_SIZE, uniforms.count.value + 1);
             nextSample = now + 0.05;
@@ -323,6 +354,7 @@ export function createAdmiralMeteor(scene: Scene) {
       }
       active = flying;
       uniforms.now.value = now;
+      uniforms.night.value = night;
       mesh.visible = uniforms.count.value > 1 && now - lastMove < AFTERGLOW_SECONDS;
     },
     dispose() {

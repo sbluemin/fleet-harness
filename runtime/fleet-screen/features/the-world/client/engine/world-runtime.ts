@@ -3761,7 +3761,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 🌠 3D 쌍발 윙팁 별빛 리본 갱신 (좌/우 28세그먼트 0-GC 링버퍼, 에이스 추격 시점 눈부심 방지 · 정지 호버 감쇠)
     const ribbonActive = currentLifecycle === "open" && (p.diving || (p.flying && p.takeoffPhase !== "charge"));
-    admiralMeteor.update(elapsed, ribbonActive, !reduceMotionNow && currentAdmiralTrail !== "none",
+    const meteorEnabled = !reduceMotionNow && currentAdmiralTrail !== "none";
+    admiralMeteor.update(elapsed, ribbonActive, meteorEnabled, skyLighting.nightFactor,
       p.x, pGround + pTotalLift, p.z);
     ribbonFade = ribbonActive
       ? Math.min(1, ribbonFade + dt * 6.5)
@@ -3867,7 +3868,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         camZ,
       );
       ribbonMat.uniforms["uTime"]!.value = elapsed;
-      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
+      // 주 궤적과 겹치는 윙팁은 옅게 남겨 기존 꾸미기 색만 비치게 한다.
+      const wingIntensity = meteorEnabled ? 0.14 : 1;
+      ribbonMat.uniforms["uAlpha"]!.value = wingIntensity * ribbonFade * hoverSpeedFade * (p.diving ? 0.78 : isAscending ? 0.54 : 0.62);
       ribbonMat.uniforms["uBoost"]!.value = boostAmt;
       ribbonMat.uniforms["uNight"]!.value = skyLighting.nightFactor;
       ribbonMat.uniforms["uSnow"]!.value = snowWeatherLevel;
