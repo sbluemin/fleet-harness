@@ -1,30 +1,48 @@
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, type MeshStandardMaterial } from "three";
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, type MeshStandardMaterial } from "three";
 import { navalGroundHeight } from "./ground.js";
 import { NAVAL_BASE_LAYOUT as base, NAVAL_COAST } from "./layout.js";
 import type { NavalMaterials } from "./materials.js";
 
 const { center, pier, slipway } = base;
 type Vertex = readonly [x: number, y: number, z: number];
-type Face = (a: Vertex, b: Vertex, c: Vertex, d: Vertex) => void;
+type Face = (a: Vertex, b: Vertex, c: Vertex, d: Vertex, tint?: number) => void;
 
 /** 구역이 늘어도 석재·포장·테두리당 한 묶음. 각 면의 UV를 월드 좌표에 맞춘다. */
 function faces(parent: Group, material: MeshStandardMaterial, build: (face: Face) => void): void {
   const positions: number[] = [];
   const uv: number[] = [];
   const indices: number[] = [];
-  build((a, b, c, d) => {
+  const colors: number[] = [];
+  const color = new Color();
+  const paving = material.name === "paving";
+  build((a, b, c, d, tint) => {
     const offset = positions.length / 3;
     const alongX = a[2] === b[2] && b[2] === c[2];
     const alongZ = a[0] === b[0] && b[0] === c[0];
+    const midZ = (a[2] + c[2]) * 0.5;
+    const yard = Math.abs(midZ) >= 130;
+    const service = Math.abs(midZ) > 100;
+    const crosswise = yard || midZ > 26;
+    const tile = yard ? 5.8 : crosswise ? 3.2 : 4;
+    if (paving) color.setHex(tint ?? (yard ? 0xc1cace : service ? 0xd6d3c9 : 0xffffff));
     for (const [x, y, z] of [a, b, c, d]) {
       positions.push(x - center.x, y, z - center.z);
-      uv.push((alongZ ? z : x) / 4, (alongX || alongZ ? y : -z) / 4);
+      if (paving) {
+        colors.push(color.r, color.g, color.b);
+        uv.push((crosswise ? z : x) / tile, (crosswise ? x : -z) / tile);
+      } else {
+        uv.push((alongZ ? z : x) / 4, (alongX || alongZ ? y : -z) / 4);
+      }
     }
     indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
   });
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
   geometry.setAttribute("uv", new BufferAttribute(new Float32Array(uv), 2));
+  if (paving) {
+    material.vertexColors = true;
+    geometry.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  }
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   const mesh = new Mesh(geometry, material);
@@ -124,12 +142,52 @@ function stairs(face: Face): void {
   }
 }
 
+/** 차량 통로·배수 홈·계류 위치·조선소 레일. 수평 구역의 포장과 같은 버퍼에 담는다. */
+function apron(face: Face): void {
+  const paint = 0xffbf53, drain = 0x505e68, lane = 0x929fa5;
+  function stripe(x: number, z: number, w: number, h: number, color: number, lift = 0.033) {
+    const y = navalGroundHeight(x, z) + lift;
+    face([x, y, z], [x, y, z + h], [x + w, y, z + h], [x + w, y, z], color);
+  }
+  for (const [x, start, end] of [
+    [404, -250, -130], [381, -65, 26], [404, 130, 250],
+    [430, -286, -250], [430, 250, 286],
+  ] as const) {
+    const span = end - start;
+    stripe(x - 3.4, start, 6.8, span, lane, 0.024);
+    for (const side of [-1, 1]) {
+      stripe(x + side * 3.15, start, 0.13, span, 0xfff3d3);
+      stripe(x + side * 3.65, start, 0.28, span, drain);
+    }
+    for (let z: number = start + 1; z < end - 3; z += 6) {
+      stripe(x, z, 0.16, 2.8, paint);
+    }
+  }
+  for (const x of [base.shipyard.x - 6, base.shipyard.x + 6]) {
+    stripe(x - 0.39, -186, 0.78, 52, drain);
+    stripe(x - 0.11, -186, 0.22, 52, 0xd9dfde, 0.045);
+    for (let z = -185; z < -134; z += 1.6) stripe(x - 0.52, z, 1.04, 0.18, 0x695946, 0.04);
+  }
+  for (const q of NAVAL_COAST) {
+    if (Math.abs(q.z0 + q.z1) < 260 || Math.abs(q.z0 + q.z1) > 540) continue;
+    const start = Math.max(q.z0, -287), end = Math.min(q.z1, 287);
+    stripe(q.x1 - 1.8, start, 0.25, end - start, drain);
+    for (let z = start + 1; z < end - 2; z += 3) {
+      stripe(q.x1 - 1.35, z, 0.84, 1.65, paint);
+    }
+  }
+  for (const z of [-236, 235]) {
+    for (let x = 396; x < 455; x += 2) stripe(x, z, 1.3, 0.8, paint);
+  }
+}
+
 export function buildRevetment(materials: NavalMaterials): Group {
   const root = new Group();
   root.name = "naval-quays";
   const { deck, lookout } = pier;
   faces(root, materials.paving.clone(), face => {
     for (const q of NAVAL_COAST) pad(face, Math.max(center.x, q.x0), q.x1, q.z0, q.z1);
+    apron(face);
     pad(face, deck.x0, deck.x1, deck.z0, deck.z1, pier.y);
     pad(face, lookout.x0, lookout.x1, deck.z1, lookout.z1, pier.y);
   });

@@ -125,3 +125,8 @@ export const NAVAL_COAST = [
   { x0: 351, x1: 438, z0: 130, z1: 190 },
   ...outer,
 ] as const;
+
+/** 등주와 수면 반사 기준을 공유한다. 북쪽이 -1, 남쪽이 +1이다. */
+export const NAVAL_PIER_LIGHTS = [393, 405, 423, 441, 453, 471, 483, 501].map((x, i) => ({
+  x, side: i % 2 === 0 ? -1 : 1,
+}));

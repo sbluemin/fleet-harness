@@ -4,7 +4,7 @@ import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-sh
 import { WORLD_CAMERA_FAR, WORLD_TERRAIN_SIZE, worldGlslFloat } from "../../world-scale.js";
 import type { RegionFrame, RegionSharedUniforms } from "../region-contract.js";
 import { REGION_PLACEMENTS, WORLD_WATER_Y } from "../region-layout.js";
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../naval-base/layout.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT, NAVAL_PIER_LIGHTS } from "../naval-base/layout.js";
 import { navalSeaDistance } from "../naval-base/ground.js";
 import { LAMP_POSTS, LIGHTHOUSE, shoreDistance, smooth } from "./harbor-ground.js";
 
@@ -230,8 +230,8 @@ export interface SeaSurface {
 export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
   const pier = NAVAL_BASE_LAYOUT.pier;
   const lights = NAVAL_BASE_ENABLED ? [
-    ...[393, 405, 423, 441, 453, 471, 483, 501].map((x, i) =>
-      new Vector4(x, pier.z + (i % 2 ? 2.73 : -2.73), 7, 0.78)),
+    ...NAVAL_PIER_LIGHTS.map(({ x, side }) =>
+      new Vector4(x, pier.z + side * 2.73, 7, 0.78)),
     new Vector4(NAVAL_BASE_LAYOUT.signalTower.x + 29, NAVAL_BASE_LAYOUT.signalTower.z, 30, 0.95),
   ] : [
     ...LAMP_POSTS.slice(4, 4 + LIGHT_COUNT - 1).map((l) => new Vector4(PLACE.x + l.x, PLACE.z + l.z, 5.5, 1)),

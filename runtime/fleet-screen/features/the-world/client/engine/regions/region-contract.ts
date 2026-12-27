@@ -146,6 +146,7 @@ export interface RegionFrame {
   readonly quality: WorldGraphicsQuality;
   /** 지역 기준 카메라 위치. */
   readonly cameraX: number;
+  readonly cameraY?: number;
   readonly cameraZ: number;
   /** 카메라에서 지역 가장자리까지의 거리. 안에 있으면 0. */
   readonly edgeDistance: number;

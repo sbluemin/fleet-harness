@@ -50,10 +50,15 @@ export function coastAt(z: number) {
 
 function berthFloor(lx: number, lz: number, original: number): number {
   const floor = harborSeaFloor(lx, lz, original);
-  if (lx < 0) return floor;
+  if (lx < -45) return floor;
   const q = coastAt(lz);
   if (!q) return floor;
   const x = lx + center.x;
+  // 배후 녹지와 석축의 높이 차이는 풀밭으로 잇는다. 접안면 뒤에서만 완만해진다.
+  if (Math.abs(lz) >= 130 && x < q.x0) {
+    const blend = ramp(q.x0 - 16, q.x0, x) * ramp(350, 330, Math.abs(lz));
+    return floor + (navalGroundHeight(q.x0, lz) - floor) * blend * blend * (3 - 2 * blend);
+  }
   // 안벽 아래까지 바닥을 내리고, 외항과 산이 만나는 마지막 24m는 원래 지형에 잇는다.
   const end = ramp(base.coast.z1, base.coast.z1 - 24, Math.abs(lz));
   const cut = ramp(q.x1 - 5, q.x1, x) * end;
@@ -120,11 +125,12 @@ export function navalGroundHeight(x: number, z: number): number {
 const grass = new Color(0x91bc5b);
 
 function lawn(x: number, z: number): number {
-  if (x >= 362 || (x < 299 && z >= -35 && z <= -25)) return 0;
+  if (x >= center.x || (x < 299 && z >= -35 && z <= -25)) return 0;
+  if (z >= 26 || z <= -110) return 1;
   if (x >= 299 && z >= -60 && z <= -6) return 0;
   if (z >= -97 && z < -60 && x > 278) return 0;
   const edge = Math.max(0, Math.max(-60 - z, z + 6, 299 - x));
-  return ramp(362, 332, x) * ramp(0, 4, edge);
+  return ramp(0, 4, edge) * Math.max(ramp(362, 332, x), ramp(8, 26, z), ramp(-97, -110, z));
 }
 
 export const navalGround: RegionGround = {
@@ -147,7 +153,7 @@ export const navalGround: RegionGround = {
   },
   deckHeight,
   waterLevel: () => WORLD_WATER_Y,
-  surface: () => "stone",
+  surface: (lx, lz) => lawn(lx + center.x, lz) > 0.5 ? "grass" : "stone",
   blocked(lx, lz) {
     const x = lx + center.x;
     if (onPier(x, lz)) {
