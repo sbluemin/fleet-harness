@@ -4541,7 +4541,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
         slot.actorId = m.spec.id;
 
-        tempPos.set(m.x, gy + totalLift + 1.62 * roleScale, m.z);
+        tempPos.set(m.x, gy + totalLift + Math.max(1.62, entry.rig.propLabelHeight) * roleScale, m.z);
         const topOk = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop);
         tempPos.set(m.x, gy + totalLift + 0.62 * roleScale, m.z);
         const bodyProjOk = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projBody);

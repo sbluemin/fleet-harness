@@ -114,6 +114,7 @@ uniform float uMoveSpeed;
 uniform float uJumpVel;
 uniform float uBlush;
 uniform float uRainUmbrella;
+uniform vec2 uHeadClearance;
 uniform float uSnowWeather;
 uniform float uNightGlow;
 uniform float uSceneNight;
@@ -719,6 +720,9 @@ vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float h
   if (uRainUmbrella <= 0.02 || uWorldAnim == 16 || uWorldAnim == 17 || uWorldAnim == 21) return res;
   float pop = smoothstep(0.0, 1.0, clamp(uRainUmbrella, 0.0, 1.0));
   float sway = sin(t * 2.5 + 0.6) * 0.055;
+  float extension = max(0.0, uHeadClearance.x - topY);
+  topY += extension;
+  stemClearX = max(stemClearX, uHeadClearance.y);
   bool hasHatClearance = stemClearX > 0.01;
   float liftY = hasHatClearance ? 0.14 : 0.12;
   vec3 up = q - vec3(0.0, topY + liftY + hb * 0.42, -0.03);
@@ -741,7 +745,7 @@ vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float h
   float stem;
   if (hasHatClearance) {
     vec3 elbow = vec3(stemClearX, 0.14, -0.02);
-    vec3 grip = vec3(stemClearX + 0.04, -0.44, 0.04);
+    vec3 grip = vec3(stemClearX + 0.04, -0.44 - extension, 0.04);
     float stemUpper = sdCapsule(ls, vec3(0.0, 0.33, 0.0), elbow, 0.023);
     float stemLower = sdCapsule(ls, elbow, grip, 0.023);
     stem = smin(stemUpper, stemLower, 0.055);
@@ -1952,6 +1956,7 @@ export interface MongleActorRigParams {
 }
 
 export interface MongleActorRig {
+  readonly propLabelHeight: number;
   setOutfit(outfit: WorldOutfit | undefined): void;
   readonly group: Group;
   /** 제독 아바타 바디 톤 · 모자 · 망토를 실시간 변경한다. */
@@ -3132,6 +3137,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uJumpVel: { value: 0 },
       uBlush: { value: 0 },
       uRainUmbrella: { value: 0 },
+      uHeadClearance: { value: new Vector2() },
       uSnowWeather: { value: 0 },
       uNightGlow: { value: 0 },
       uSceneNight: { value: 0 },
@@ -3253,8 +3259,10 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let baseGiftHat = -1;
   let baseCape = 0;
   let props: PropAttachments | undefined;
+  let propLabelHeight = 0;
   return {
     group,
+    get propLabelHeight() { return propLabelHeight; },
     setOutfit(outfit) {
       if (!outfit || !Object.keys(outfit).length) {
         props?.dispose();
@@ -3264,7 +3272,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       // mapScene과 shapeCrownY의 모자 원점을 캐릭터별로 맞춘다.
       const crown = isStarlight || isQuaker ? .49
         : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
-      props ??= new PropAttachments(group, params.scale, crown);
+      props ??= new PropAttachments(group, params.scale, crown, isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape);
       props.set(outfit);
     },
     setAdmiralStyle(tone, hat, cape) {
@@ -3580,7 +3588,19 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       wingFwd.set(rigCurr.wingFwdL, rigCurr.wingFwdR);
       rig4.set(rigCurr.fightPose, rigCurr.legStride, rigCurr.auraBoost, rigCurr.blushAdd);
 
-      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY);
+      const umbrella = (opts.rainUmbrella ?? mat.uniforms["uRainUmbrella"]!.value) > .02
+        && nextWorldAnimCode !== 16 && nextWorldAnimCode !== 17 && nextWorldAnimCode !== 21;
+      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella);
+      const top = props?.headTop ?? 0;
+      const radius = props?.headRadius ?? 0;
+      const clearance = top > 0 && umbrella ? top - .10 + Math.max(0, rig3.z) : 0;
+      (mat.uniforms["uHeadClearance"]!.value as Vector2).set(clearance, radius > 0 ? radius + .09 : 0);
+      // 키가 큰 모자 위로 우산을 올릴 때만 레이마칭 범위를 늘린다.
+      const bound = clearance > 0 ? Math.max(boundRad, clearance + .82) : boundRad;
+      mat.uniforms["uBoundRad"]!.value = bound;
+      volumeMesh.scale.setScalar(bound * params.scale);
+      const accessoryTop = umbrella ? (top ? Math.max(.74, clearance) + .62 : 0) : Math.max(top, props?.haloTop ?? 0);
+      propLabelHeight = accessoryTop > 0 ? .62 + rig0.y + (accessoryTop + Math.max(0, rig3.z)) * rig1.y + .26 : 0;
       const head = props?.has("head");
       mat.uniforms["uHat"]!.value = head ? 6 : baseHat;
       mat.uniforms["uGiftHat"]!.value = head ? 6 : baseGiftHat;
