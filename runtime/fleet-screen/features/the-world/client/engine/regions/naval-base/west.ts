@@ -29,10 +29,11 @@ function finish(name: string, materials: NavalMaterials, night: { value: number 
   // The shared maps already supply the albedo. Only custom finishes need vertex paint.
   mat.vertexColors = !source;
   if (name === "paint") mat.side = DoubleSide;
-  if (name === "glow" || name === "glass" || name === "guide") {
-    mat.emissive.setHex(name === "glass" ? 0xff9b45 : name === "guide" ? 0x7edaff : 0xffb656);
+  const windowLight = name === "glass" || name === "windows";
+  if (name === "glow" || windowLight || name === "guide") {
+    mat.emissive.setHex(windowLight ? 0xff9b45 : name === "guide" ? 0x7edaff : 0xffb656);
     mat.onBeforeRender = () => {
-      mat.emissiveIntensity = name === "glass" ? night.value * 1.45 : 0.36 + night.value * 2.1;
+      mat.emissiveIntensity = windowLight ? night.value * 1.45 : 0.36 + night.value * 2.1;
     };
   }
   return mat;
@@ -61,18 +62,18 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
   lod.addLevel(far, 172, 0.1);
   root.add(lod);
   function attach(parent: Group, mesh: Mesh, name: string) {
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = parent !== far;
     mesh.castShadow = parent !== far && !["guide", "glow", "paving", "paint"].includes(name);
     parent.add(mesh);
   }
 
   // Batch local static geometry by finish. The moving rotor keeps its own pivot.
   function batch(parent: Group, sites: readonly {
-    model: string; x: number; z: number; yaw?: number; scale?: number;
+    model: string; x: number; z: number; yaw?: number; scale?: number; width?: number;
   }[]) {
     const groups = new Map<string, BufferGeometry[]>();
-    for (const { model: id, x, z, yaw = 0, scale = 1 } of sites) {
-      const matrix = new Matrix4().makeRotationY(yaw).scale(new Vector3(scale, scale, scale))
+    for (const { model: id, x, z, yaw = 0, scale = 1, width } of sites) {
+      const matrix = new Matrix4().makeRotationY(yaw).scale(new Vector3(scale, scale, width === undefined ? scale : width / 9))
         .setPosition(x - gate.x, 0, z - gate.z);
       for (const part of parts.get(id) ?? []) {
         const name: string = part.material.name;
@@ -88,17 +89,22 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
     }
   }
   batch(near, [{ ...gate, model: "Gate" }, { ...gate, model: "Walk" }, ...barracks, ...avenue, ...furniture, ...fixtures]);
-  batch(far, [{ ...gate, model: "Horizon" }, ...barracks.map(b => ({ ...b, model: "Sky" + b.model }))]);
+  // The skyline and wall share two vertex-painted batches. Only windows emit at night.
+  batch(far, [
+    { ...gate, model: "Horizon" },
+    ...barracks.map(b => ({ ...b, model: "Sky" + b.model })),
+    ...curtain.map(span => ({ ...span, model: "SkyWall" })),
+  ]);
 
   for (const part of parts.get("Curtain") ?? []) {
     const name: string = part.material.name;
     const mesh = new InstancedMesh(part.geometry.clone(), palette.get(name), curtain.length);
     curtain.forEach(({ x, z, yaw, width }, i) => {
       mesh.setMatrixAt(i, new Matrix4().makeRotationY(yaw).scale(new Vector3(1, 1, width / 9))
-        .setPosition(x, plazaY, z));
+        .setPosition(x - gate.x, 0, z - gate.z));
     });
     mesh.computeBoundingSphere();
-    attach(root, mesh, name);
+    attach(near, mesh, name);
   }
   const rotor = new Group();
   rotor.position.set(windmill.x - gate.x, 5.63, windmill.z - gate.z + 2.28);
