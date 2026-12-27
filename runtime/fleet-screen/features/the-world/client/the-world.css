@@ -353,7 +353,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-nametag,
   .the-world-village-sign,
   .the-world-sky-pin,
-  .the-world-notice-sign,
+  .the-world-place-sign,
   .the-world-district-card,
   .the-world-quick-menu
 ) {
@@ -6203,7 +6203,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 /* ── 중앙 광장 3D 퀘스트 게시판 푯말 & 「제독 퀘스트 게시판」 모달 ────────────── */
 
-.the-world-notice-sign {
+.the-world-place-sign {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -6222,17 +6222,12 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
 }
 
-.the-world-notice-sign:hover {
+.the-world-place-sign:hover {
   background: oklch(16% 0.014 255 / 94%);
   border-color: var(--world-ink-amber);
 }
 
-.the-world-notice-sign.is-urgent {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 80%, transparent);
-  box-shadow: 0 0 14px color-mix(in oklab, var(--world-ink-amber) 34%, transparent), var(--shadow-soft);
-}
-
-.the-world-notice-sign:focus-visible,
+.the-world-place-sign:focus-visible,
 .the-world-qb-active-tab:focus-visible,
 .the-world-district-biome-pill:focus-visible,
 .the-world-quick-menu-item:focus-visible,
@@ -7400,8 +7395,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-district-note-btn:focus-visible,
-.the-world-guild-sign:focus-visible,
-.the-world-campfire-sign:focus-visible,
 .the-world-campfire-banner:focus-visible,
 .the-world-urgent-beacon:focus-visible,
 .the-world-cinema-spotlight-btn:focus-visible,
@@ -7424,33 +7417,6 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-companion-roster-join:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
-}
-
-/* 3D 길드 회관 상황실 & 모닥불 불멍 푯말 (고정 시설: 따뜻한 다크 우드/브라스 명패) */
-.the-world-guild-sign,
-.the-world-campfire-sign {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 52%, oklch(100% 0 none / 18%));
-  border-radius: var(--radius-md);
-  background: linear-gradient(180deg, oklch(19% 0.018 55 / 92%), oklch(12% 0.016 48 / 92%));
-  color: oklch(97% 0.008 85);
-  box-shadow: var(--shadow-soft), inset 0 1px 0 color-mix(in oklab, var(--world-ink-amber) 34%, transparent);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-guild-sign:hover,
-.the-world-campfire-sign:hover {
-  background: oklch(16% 0.014 255 / 94%);
-  border-color: var(--world-ink-amber);
 }
 
 .the-world-campfire-banner {
@@ -12112,9 +12078,7 @@ html[data-window-drag="true"] .the-world-root :is(
   select:not(:disabled),
   .the-world-village-sign,
   .the-world-sky-pin,
-  .the-world-notice-sign,
-  .the-world-guild-sign,
-  .the-world-campfire-sign,
+  .the-world-place-sign,
   .the-world-nametag,
   .the-world-player-anchor,
   .the-world-interact-prompt,
@@ -12257,9 +12221,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .the-world-customizer-tab:focus-visible,
   .the-world-gift-pill:focus-visible,
   .the-world-village-sign:focus-visible,
-  .the-world-notice-sign:focus-visible,
-  .the-world-guild-sign:focus-visible,
-  .the-world-campfire-sign:focus-visible,
+  .the-world-place-sign:focus-visible,
   .the-world-interact-prompt:focus-visible,
   .the-world-radial-aperture:focus-visible,
   .the-world-radial-petal:focus-visible,
@@ -12726,7 +12688,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-collapse-btn:focus-visible,
 .the-world-minimap-pill:focus-visible,
-.the-world-roundtable-sign:focus-visible,
 .the-world-theme-preset-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
@@ -13337,38 +13298,6 @@ html[data-window-drag="true"] .the-world-root :is(
   background: oklch(100% 0 none / 10%);
   font-family: var(--font-code);
   color: color-mix(in oklab, var(--world-ink-amber) 72%, oklch(92% 0.01 85));
-}
-
-/* ── 합동 작전 원탁 3D 표지판 (고정 시설 명패 통일) ── */
-.the-world-roundtable-sign {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 52%, color-mix(in oklab, var(--world-ink-amber) 32%, oklch(100% 0 none / 16%)));
-  background: linear-gradient(180deg, oklch(19% 0.02 248 / 92%), oklch(13% 0.018 248 / 92%));
-  color: oklch(97% 0.008 85);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: var(--shadow-soft), inset 0 1px 0 color-mix(in oklab, var(--world-ink-cerulean) 36%, transparent);
-  pointer-events: auto;
-}
-
-.the-world-roundtable-sign.is-active {
-  border-color: color-mix(in oklab, var(--world-ink-cerulean) 68%, oklch(100% 0 none / 24%));
-}
-
-.the-world-roundtable-count {
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-cerulean) 28%, oklch(14% 0.02 248));
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  color: oklch(98% 0.01 230);
 }
 
 /* ── 퀘스트 게시판 ↔ 콘솔 목표 보드 실시간 연동 바 ── */
@@ -18150,10 +18079,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 하늘 핀(.the-world-sky-pin)은 원형 알약 이름표(.the-world-nametag)와 분리된 전용 장소 표식 토큰을 사용한다. */
 .the-world-root .the-world-nametag,
 .the-world-root .the-world-village-sign,
-.the-world-root .the-world-guild-sign,
-.the-world-root .the-world-campfire-sign,
-.the-world-root .the-world-roundtable-sign,
-.the-world-root .the-world-notice-sign {
+.the-world-root .the-world-place-sign {
   background: var(--world-hud-glass);
   backdrop-filter: var(--world-glass-blur-chip);
   -webkit-backdrop-filter: var(--world-glass-blur-chip);
@@ -18172,10 +18098,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-nametag.is-player:hover,
 .the-world-root .the-world-player-anchor:hover .the-world-nametag.is-player,
 .the-world-root .the-world-village-sign:hover,
-.the-world-root .the-world-guild-sign:hover,
-.the-world-root .the-world-campfire-sign:hover,
-.the-world-root .the-world-roundtable-sign:hover,
-.the-world-root .the-world-notice-sign:hover {
+.the-world-root .the-world-place-sign:hover {
   background: var(--world-hud-glass-hover);
   border-color: var(--world-glass-chip-active-border);
   color: var(--world-hud-ink-strong);
@@ -18206,19 +18129,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: oklch(34% 0.016 250);
 }
 
-.the-world-root .the-world-guild-sign,
-.the-world-root .the-world-campfire-sign,
-.the-world-root .the-world-notice-sign {
+.the-world-root .the-world-place-sign {
   border-color: var(--world-hud-border);
-}
-
-.the-world-root .the-world-roundtable-sign {
-  border-color: color-mix(in oklab, var(--world-ink-cerulean) 44%, var(--world-hud-border));
-}
-
-.the-world-root .the-world-roundtable-count {
-  background: color-mix(in oklab, var(--world-ink-cerulean) 20%, var(--world-read-card));
-  color: var(--world-ink-cerulean);
 }
 
 .the-world-root .the-world-standup-pill {
@@ -26062,10 +25974,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .the-world-work-ticker,
   .the-world-interact-prompt,
   .the-world-village-sign,
-  .the-world-guild-sign,
-  .the-world-notice-sign,
-  .the-world-campfire-sign,
-  .the-world-roundtable-sign,
+  .the-world-place-sign,
   .the-world-sky-pin,
   .the-world-standup-pill,
   .the-world-standup-card,
@@ -26963,4 +26872,33 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-chat-admiral-continue {
   margin-left: auto;
   font-size: var(--t-xs);
+}
+
+/* 같은 유리 표지판에서 거리만으로 이름을 펴고 접는다. */
+.the-world-root .the-world-place-sign {
+  justify-content: center;
+  height: 34px;
+  min-width: 34px;
+  max-width: 234px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border-color: color-mix(in oklab, var(--world-hud-ink-strong) 38%, var(--world-hud-border));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 28%), inset 0 1px 0 var(--world-hud-border-highlight);
+  font-size: var(--t-sm);
+}
+.the-world-root .the-world-place-sign:focus-visible { box-shadow: var(--focus-face); }
+.the-world-place:not(.is-expanded) .the-world-place-sign {
+  position: relative;
+  width: 34px;
+  padding: 0;
+}
+.the-world-place-sign > svg { flex: none; }
+.the-world-place-title { overflow: hidden; text-overflow: ellipsis; }
+.the-world-place:not(.is-expanded) .the-world-place-title,
+.the-world-place.is-salts .the-world-place-title,
+.the-world-place:not(.is-salts) .the-world-place-salts { display: none; }
+.the-world-place:not(.is-expanded) .the-world-notice-sign-badge {
+  position: absolute;
+  left: 70%;
+  top: -4px;
 }

@@ -1,3 +1,4 @@
+import { createPlaceOcclusionTest, type PlaceAnchor, type PlaceProjection } from "./place-projection.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
 import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import type { WorldWardrobe } from "../props/contract.js";
@@ -305,11 +306,7 @@ export interface WorldFrameOverlayPositions {
   readonly villageCount: number;
   readonly hoveredDistrict: WorldFramePointPosition;
   readonly hoveredTrophyStatue: WorldFramePointPosition;
-  readonly supplyCrate: WorldFramePointPosition;
-  readonly noticeBoard: WorldFramePointPosition;
-  readonly guildHall: WorldFramePointPosition;
-  readonly roundtable: WorldFramePointPosition;
-  readonly campfireBench: WorldFramePointPosition;
+  projectPlace(anchor: PlaceAnchor, out: PlaceProjection): boolean;
   readonly ringGuide: WorldFrameRingGuide;
 }
 
@@ -567,18 +564,12 @@ export interface WorldRuntimeHandle {
   dispose(): void;
 }
 
-interface ProjectedScratch {
-  x: number;
-  y: number;
-  w: number;
-}
-
 function projectPointInto(
   worldPos: Vector3,
   viewProj: Matrix4,
   cssW: number,
   cssH: number,
-  out: ProjectedScratch,
+  out: PlaceProjection,
 ): boolean {
   const e = viewProj.elements;
   const x = worldPos.x;
@@ -1516,9 +1507,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let playerHitVisible = false;
   let lastPlayerFootY = 0;
   let hasPlayerFootY = false;
-  const projPlayerBody: ProjectedScratch = { x: 0, y: 0, w: 1 };
-  const projPlayerFoot: ProjectedScratch = { x: 0, y: 0, w: 1 };
-  const projPlayerCrown: ProjectedScratch = { x: 0, y: 0, w: 1 };
+  const projPlayerBody: PlaceProjection = { x: 0, y: 0, w: 1 };
+  const projPlayerFoot: PlaceProjection = { x: 0, y: 0, w: 1 };
+  const projPlayerCrown: PlaceProjection = { x: 0, y: 0, w: 1 };
   const emitAdmiralTrickStatus = (): void => {
     const st = admiralTrickScheduler.getStatus();
     config.onAdmiralTrickStatusChange?.({
@@ -1839,8 +1830,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const playerContactTilt = createContactTilt();
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
   const commanderPositions: Vector3[] = [];
-  const projTop: ProjectedScratch = { x: 0, y: 0, w: 0 };
-  const projBody: ProjectedScratch = { x: 0, y: 0, w: 0 };
+  const projTop: PlaceProjection = { x: 0, y: 0, w: 0 };
+  const projBody: PlaceProjection = { x: 0, y: 0, w: 0 };
   const raycaster = new Raycaster();
   const pickNdc = new Vector2();
 
@@ -1905,6 +1896,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let companionAnglersSyncedNonEmpty = false;
   const nearestRingOut: SkyRingPositionOut = { x: 0, y: 0, z: 0, distM: 0 };
   const ringCamScratch = new Vector3();
+  const placeOccluded = createPlaceOcclusionTest(meadow);
   const framePositions: {
     actors: WorldFrameActorPosition[];
     actorCount: number;
@@ -1918,11 +1910,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villageCount: number;
     hoveredDistrict: WorldFramePointPosition;
     hoveredTrophyStatue: WorldFramePointPosition;
-    supplyCrate: WorldFramePointPosition;
-    noticeBoard: WorldFramePointPosition;
-    guildHall: WorldFramePointPosition;
-    roundtable: WorldFramePointPosition;
-    campfireBench: WorldFramePointPosition;
+    projectPlace: WorldFrameOverlayPositions["projectPlace"];
     ringGuide: WorldFrameRingGuide;
   } = {
     actors: actorPosPool,
@@ -1937,11 +1925,44 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     villageCount: 0,
     hoveredDistrict: { x: 0, y: 0, visible: false },
     hoveredTrophyStatue: { x: 0, y: 0, visible: false },
-    supplyCrate: { x: 0, y: 0, visible: false },
-    noticeBoard: { x: 0, y: 0, visible: false },
-    guildHall: { x: 0, y: 0, visible: false },
-    roundtable: { x: 0, y: 0, visible: false },
-    campfireBench: { x: 0, y: 0, visible: false },
+    projectPlace(anchor, out) {
+      if (currentLifecycle !== "open" || currentInteractionMode !== "closed") return false;
+      const eye = camera.position;
+      const building = anchor.building;
+      if (anchor.supply) {
+        if (!supplyCrate.root.visible) return false;
+        tempPos.copy(supplyCrate.root.position);
+        tempPos.y += supplyCrate.labelHeight;
+      } else if (anchor.fishing) {
+        if (!prevNearFishingWater) return false;
+        const x = playerCtrl.player.x;
+        const profile = brookProfile(x);
+        tempPos.set(x, 1.1, profile.centerZ);
+      } else {
+        const mounted = anchor.trophyVillageId ? meadow.getVillageTrophyStatuePos(anchor.trophyVillageId) : null;
+        let x = mounted?.x ?? anchor.x;
+        let z = mounted?.z ?? anchor.z;
+        let height = anchor.height;
+        // 문이 시야 반대편이면 건물 윗부분으로 옮긴다. 자기 벽으로 표지판을 가리지 않는다.
+        if (building && (eye.x - x) * (x - building.x) + (eye.z - z) * (z - building.z) < 0) {
+          x = building.x;
+          z = building.z;
+          height = Math.min(7, building.radius);
+        }
+        tempPos.set(x, (mounted?.y ?? meadow.getGroundHeight(x, z)) + height, z);
+      }
+      if (!projectPointInto(tempPos, viewProj, cssWidth, cssHeight, out)
+        || out.x < 0 || out.x > cssWidth || out.y > cssHeight) return false;
+      // 가까운 건물은 지붕이 프레임을 벗어나도 화면 안쪽 외벽에 표시한다.
+      if (out.y < 124) {
+        const top = tempPos.y;
+        tempPos.y = meadow.getGroundHeight(tempPos.x, tempPos.z);
+        if (!projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projBody) || projBody.y < 0) return false;
+        tempPos.y = top;
+        out.y = 124;
+      }
+      return playerCtrl.isOverviewMode() || !placeOccluded(eye, tempPos, building);
+    },
     ringGuide: { visible: false, xPx: 0, yPx: 0, xPct: 50, yPct: 50, angleRad: 0, distM: 0, deltaY: 0 },
   };
 
@@ -4947,110 +4968,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       framePositions.hoveredTrophyStatue.visible = false;
     }
 
-    const crateLabel = framePositions.supplyCrate;
-    crateLabel.visible = false;
-    if (isOpen && currentInteractionMode === "closed" && supplyCrate.inRange(p)) {
-      tempPos.copy(supplyCrate.root.position);
-      tempPos.y += supplyCrate.labelHeight;
-      if (projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-        && projTop.y >= TOP_SIGN_SAFE_Y && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)) {
-        crateLabel.x = projTop.x;
-        crateLabel.y = projTop.y;
-        crateLabel.visible = true;
-      }
-    }
-
-    // 중앙 광장 3D 길드 퀘스트 게시판 푯말 투영 (Direct-DOM 0Hz — 근접 시 또는 비행 조망 시 표시해 평상시 광장 시야 정돈)
-    if (isOpen && currentInteractionMode === "closed") {
-      const nbX = WORLD_NOTICE_BOARD_POS.x;
-      const nbZ = WORLD_NOTICE_BOARD_POS.z;
-      const distToNotice = Math.hypot(p.x - nbX, p.z - nbZ);
-      const nbY = meadow.getGroundHeight(nbX, nbZ) + 2.75;
-      tempPos.set(nbX, nbY, nbZ);
-      if (
-        (inOverview || distToNotice < 7.8)
-        && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-        && projTop.w < (inOverview ? 260 : 54)
-        && projTop.y >= TOP_SIGN_SAFE_Y
-        && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
-      ) {
-        framePositions.noticeBoard.x = projTop.x;
-        framePositions.noticeBoard.y = projTop.y;
-        framePositions.noticeBoard.visible = true;
-      } else {
-        framePositions.noticeBoard.visible = false;
-      }
-
-      // 중앙 길드 회관 「함대 상황실」 푯말 투영 (Direct-DOM 0Hz — 근접 또는 비행 조망 시 표시)
-      const ghX = WORLD_GUILD_HALL_POS.x;
-      const ghZ = WORLD_GUILD_HALL_POS.z;
-      const distToGuild = Math.hypot(p.x - ghX, p.z - ghZ);
-      // 기지는 건물 중앙이 아닌 계단 아래에서 E 안내와 상황실 표식을 함께 볼 수 있어야 한다.
-      const ghY = meadow.getGroundHeight(ghX, ghZ) + (NAVAL_BASE_ENABLED ? 2.85 : 5.75);
-      tempPos.set(ghX, ghY, ghZ);
-      if (
-        (inOverview || distToGuild < 10.5)
-        && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-        && projTop.w < (inOverview ? 260 : 62)
-        && projTop.y >= TOP_SIGN_SAFE_Y
-        && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
-      ) {
-        framePositions.guildHall.x = projTop.x;
-        framePositions.guildHall.y = projTop.y;
-        framePositions.guildHall.visible = true;
-      } else {
-        framePositions.guildHall.visible = false;
-      }
-
-      // 중앙 광장 서북쪽 「합동 작전 원탁 파빌리온」 푯말 투영 (Direct-DOM 0Hz — 근접 또는 비행 조망 시 표시)
-      const rtX = WORLD_ROUNDTABLE_POS.x;
-      const rtZ = WORLD_ROUNDTABLE_POS.z;
-      const distToRoundtable = Math.hypot(p.x - rtX, p.z - rtZ);
-      const rtY = meadow.getGroundHeight(rtX, rtZ) + 3.45;
-      tempPos.set(rtX, rtY, rtZ);
-      if (
-        (inOverview || distToRoundtable < 11.5)
-        && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-        && projTop.w < (inOverview ? 260 : 60)
-        && projTop.y >= TOP_SIGN_SAFE_Y
-        && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
-      ) {
-        framePositions.roundtable.x = projTop.x;
-        framePositions.roundtable.y = projTop.y;
-        framePositions.roundtable.visible = true;
-      } else {
-        framePositions.roundtable.visible = false;
-      }
-
-      // 광장 모닥불 벤치 불멍 힌트 투영 (Direct-DOM 0Hz, 불멍 중이 아닐 때 바로 앞 근접 시에만 표시)
-      const cbX = WORLD_CAMPFIRE_BENCH_POS.x;
-      const cbZ = WORLD_CAMPFIRE_BENCH_POS.z;
-      const distToBench = Math.hypot(p.x - cbX, p.z - cbZ);
-      if (!inOverview && !playerCtrl.isSittingAtCampfire() && distToBench < 4.6) {
-        const cbY = meadow.getGroundHeight(cbX, cbZ) + 1.35;
-        tempPos.set(cbX, cbY, cbZ);
-        if (
-          projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-          && projTop.w < 26
-          && projTop.y >= TOP_SIGN_SAFE_Y
-          && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
-        ) {
-          framePositions.campfireBench.x = projTop.x;
-          framePositions.campfireBench.y = projTop.y;
-          framePositions.campfireBench.visible = true;
-        } else {
-          framePositions.campfireBench.visible = false;
-        }
-      } else {
-        framePositions.campfireBench.visible = false;
-      }
-    } else {
-      framePositions.noticeBoard.visible = false;
-      framePositions.guildHall.visible = false;
-      framePositions.roundtable.visible = false;
-      framePositions.campfireBench.visible = false;
-    }
-
     // 비행 중 가장 가까운 다음 하늘 순찰 링 오프스크린 방향 가이드 (0-GC Direct-DOM, 화면 정면 안이면 자동 숨김)
     const rg = framePositions.ringGuide;
     if (
@@ -5976,6 +5893,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       scheduleNextBootTick(buildActorBatch);
     });
   });
+
+  // 캔버스에서 기존 네 시설 본체를 누를 때만 넓은 근접 판정 영역을 다시 구한다.
+  function hitsFacility(mx: number, my: number, pos: { x: number; z: number }, height: number,
+    range: number, offset: number, radius: number) {
+    const player = playerCtrl.player;
+    const overview = playerCtrl.isOverviewMode();
+    if (currentLifecycle !== "open" || currentInteractionMode !== "closed"
+      || (!overview && (player.x - pos.x) ** 2 + (player.z - pos.z) ** 2 >= range ** 2)) return false;
+    tempPos.set(pos.x, meadow.getGroundHeight(pos.x, pos.z) + height, pos.z);
+    return projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
+      && projTop.y >= TOP_SIGN_SAFE_Y && projTop.w < (overview ? 260 : 62)
+      && Math.hypot(mx - projTop.x, my - projTop.y - offset) <= radius;
+  }
 
   return {
     applySnapshot(snapshot) {
@@ -7325,11 +7255,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const my = clientY - rect.top;
 
       // 1. 3D 게시판 상단 푯말/본체 화면 투영 근접 피킹
-      if (framePositions.noticeBoard.visible) {
-        if (Math.hypot(mx - framePositions.noticeBoard.x, my - (framePositions.noticeBoard.y + 34)) <= 56) {
-          return true;
-        }
-      }
+      if (hitsFacility(mx, my, WORLD_NOTICE_BOARD_POS, 2.75, 7.8, 34, 56)) return true;
 
       // 2. Zero-Mesh 지면 평면 교차 피킹
       pickNdc.set(
@@ -7353,11 +7279,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
 
-      if (framePositions.guildHall.visible) {
-        if (Math.hypot(mx - framePositions.guildHall.x, my - (framePositions.guildHall.y + 42)) <= 64) {
-          return true;
-        }
-      }
+      if (hitsFacility(mx, my, WORLD_GUILD_HALL_POS, NAVAL_BASE_ENABLED ? 2.85 : 5.75, 10.5, 42, 64)) return true;
 
       pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
       raycaster.setFromCamera(pickNdc, camera);
@@ -7376,11 +7298,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
 
-      if (framePositions.roundtable.visible) {
-        if (Math.hypot(mx - framePositions.roundtable.x, my - (framePositions.roundtable.y + 34)) <= 56) {
-          return true;
-        }
-      }
+      if (hitsFacility(mx, my, WORLD_ROUNDTABLE_POS, 3.45, 11.5, 34, 56)) return true;
 
       pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
       raycaster.setFromCamera(pickNdc, camera);
@@ -7476,11 +7394,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
 
-      if (framePositions.campfireBench.visible) {
-        if (Math.hypot(mx - framePositions.campfireBench.x, my - framePositions.campfireBench.y) <= 52) {
-          return true;
-        }
-      }
+      if (!playerCtrl.isOverviewMode() && !playerCtrl.isSittingAtCampfire() && hitsFacility(mx, my, WORLD_CAMPFIRE_BENCH_POS, 1.35, 4.6, 0, 52)) return true;
 
       pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
       raycaster.setFromCamera(pickNdc, camera);

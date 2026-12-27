@@ -1,11 +1,3 @@
-.the-world-supply-label {
-  position: absolute;
-  inset: 0 auto auto 0;
-  z-index: 4;
-  border-radius: var(--radius-pill);
-  padding: 6px 11px;
-}
-.the-world-supply-label[hidden] { display: none; }
 .the-world-root .the-world-panel.the-world-supply {
   width: 728px;
   max-height: 100%;

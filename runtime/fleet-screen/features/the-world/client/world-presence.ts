@@ -25,7 +25,7 @@ const WORLD_ANCHOR_WRAPPER_SELECTOR =
   ".the-world-actor-anchor, .the-world-trophy-plaque-anchor";
 
 const WORLD_SIGNPOST_BUTTON_SELECTOR =
-  ".the-world-guild-sign, .the-world-roundtable-sign, .the-world-campfire-sign, .the-world-notice-sign, .the-world-village-sign, .the-world-sky-pin, .the-world-trophy-plaque, .the-world-standup-card, .the-world-standup-pill, .the-world-nametag:not(.is-player)";
+  ".the-world-place-sign, .the-world-village-sign, .the-world-sky-pin, .the-world-trophy-plaque, .the-world-standup-card, .the-world-standup-pill, .the-world-nametag:not(.is-player)";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",
