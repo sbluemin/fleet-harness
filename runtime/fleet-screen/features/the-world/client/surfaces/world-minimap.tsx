@@ -153,7 +153,8 @@ export interface WorldMinimapProps {
   readonly locale: ConsoleLocale | undefined;
   readonly clue?: CollectionClue | null;
   readonly onFollowClue?: (x: number, z: number, label: string) => void;
-  readonly onClueBook?: (page: "catalog" | "workshop") => void;
+  readonly onClueBook?: (page: "catalog") => void;
+  readonly onOpenWorkshop?: (propId: string) => void;
   readonly onChangeMode: (mode: WorldMinimapMode) => void;
   readonly onWarpToPlaza: () => void;
   readonly onWarpToVillage: (village: WorldVillageSpec) => void;
@@ -178,6 +179,7 @@ export const WorldMinimap = memo(
       clue,
       onFollowClue,
       onClueBook,
+      onOpenWorkshop,
       onChangeMode,
       onWarpToPlaza,
       onWarpToVillage,
@@ -801,7 +803,7 @@ export const WorldMinimap = memo(
           onClick={() => {
             if (expanded) onChangeMode("compact");
             if (target) onFollowClue?.(target.x, target.z, place);
-            else onClueBook?.("workshop");
+            else onOpenWorkshop?.(clue.prop.id);
           }}>
           <strong>
             <WorldIcon name={target ? "sparkle" : "tool"} size={14} tone="amber" />
