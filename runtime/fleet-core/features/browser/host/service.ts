@@ -726,6 +726,8 @@ interface ObjectiveBrowser {
   nextTabNumber: number;
   /** 사람 화면에 띄운 탭(표시 탭). 사람의 선택과 `tabs_select(show)` 만 바꾼다. 셸이 탭 없는 스페이스를 띄우면 null 이다. */
   activeTabId: string | null;
+  /** 탭 생성 중 사람이 탭이나 빈 스페이스를 다시 골랐는지 구분한다. */
+  userSelectionGeneration: number;
   spaces: Map<string, Space>;
   /** 참가자(호출한 세션) → 작업 탭. 자기 스페이스의 탭만 들어가고, 그 탭이 닫히면 빠진다. */
   currentTabs: Map<string, string>;
@@ -1557,7 +1559,7 @@ export class BrowserService {
     if (!op) {
       // 전역 브라우저는 사람이 정해 둔 기본 세션으로 시작한다 — 모르는 이름이면 임시로 떨어진다.
       const preferred = this.deps.defaultProfile.read();
-      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], nextTabNumber: 0, activeTabId: null, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
+      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], nextTabNumber: 0, activeTabId: null, userSelectionGeneration: 0, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
       this.objectiveRecords.set(objectiveId, op);
     }
     return op;
@@ -2064,6 +2066,7 @@ export class BrowserService {
    */
   deselectTab(objectiveId: string): void {
     const op = this.objectiveRecord(objectiveId);
+    op.userSelectionGeneration += 1;
     if (op.activeTabId === null) return;
     op.activeTabId = null;
     this.deps.desktop.deactivate(op.objectiveId);
@@ -3813,6 +3816,7 @@ export class BrowserService {
     // 마지막 완성 탭이 닫혀도 진행 중 생성의 컨텍스트는 거두지 않는다.
     op.pendingTabs += 1;
     op.pendingSpaces.set(spaceId, pendingInSpace + 1);
+    const selectionGeneration = op.userSelectionGeneration;
     const generation = op.resetGeneration;
     const spaceGeneration = op.spaceGenerations.get(spaceId) ?? 0;
     const ownerGeneration = ownerId === null ? 0 : op.ownerGenerations.get(ownerId) ?? 0;
@@ -3873,7 +3877,8 @@ export class BrowserService {
       }
     }
     // 에이전트의 탭은 사람 화면을 빼앗지 않는다. 사람이 그 스페이스의 빈 화면을 보고 있었다면 셸이 이 탭을 띄워 달라고 요청한다.
-    if (actor === "user" || options.show) await this.selectTab(objectiveId, tab.id);
+    // 준비하는 동안 사람이 다른 탭이나 스페이스를 골랐다면 새 탭은 배경에 남긴다.
+    if ((actor === "user" || options.show) && selectionGeneration === op.userSelectionGeneration) await this.selectTab(objectiveId, tab.id);
     else this.emitState(op);
     if (target) await this.navigateTab(op, tab, target.href);
     return this.tabState(op,this.tab(op, tab.id));
@@ -4146,6 +4151,7 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const previousTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
+    if (gesture) op.userSelectionGeneration += 1;
     if (gesture && previousTab && previousTab.id !== tab.id) this.forgetOpenersOnTabSwitch(op, previousTab, tab);
     const previous = previousTab?.spaceId ?? null;
     op.activeTabId = tab.id;
