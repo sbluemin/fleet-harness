@@ -57,7 +57,7 @@ import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
-import { createDutyFlights } from "./duty-flights.js";
+import { createDutyFlights, type DutyFlightLayout } from "./duty-flights.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
@@ -446,11 +446,11 @@ export interface ChoreographyDirector {
 const flatGround = () => 0;
 const MAX_PARTICLES = 384;
 
-export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
+export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayout): ChoreographyDirector {
   const fxGroup = new Group();
   scene.add(fxGroup);
 
-  const dutyFlights = createDutyFlights(scene, spawnBurst);
+  const dutyFlights = createDutyFlights(scene, spawnBurst, layout);
   const motions = new Map<string, LiveActorMotion>();
   let motionList: LiveActorMotion[] = [];
   const villagePatrolPlans = new Map<string, VillagePatrolPlan>();

@@ -113,6 +113,7 @@ import {
 import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
+import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -342,6 +343,7 @@ export interface WorldRuntimeBootProgress {
 
 export interface WorldRuntimeConfig {
   readonly supplyPlacement: SupplyCratePlacement;
+  readonly dutyFlightLayout?: DutyFlightLayout;
   readonly canvas: HTMLCanvasElement;
   readonly getFuzz: () => number;
   readonly isReducedMotion: () => boolean;
@@ -1094,7 +1096,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const supplyCrate = createSupplyCrate(meadow, config.supplyPlacement);
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
-  const director = createChoreographyDirector(scene);
+  const director = createChoreographyDirector(scene, config.dutyFlightLayout);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
   const liveActorPosScratch = { x: 0, z: 0 };
   const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {

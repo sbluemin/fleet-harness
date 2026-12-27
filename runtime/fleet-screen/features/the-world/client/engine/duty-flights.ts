@@ -1,8 +1,24 @@
 import { type Scene, Vector3 } from "three";
 import { mapActorWorkToAnim } from "./actor-presentation-policy.js";
 import type { LiveActorMotion } from "./choreography-director.js";
-import { createDutyMeteors, dutyArc, DUTY_LANDING, FLIGHT_SECONDS, sampleDutyArc, type DutyArc } from "./duty-meteor.js";
+import { createDutyMeteors, dutyArc, FLIGHT_SECONDS, sampleDutyArc, type DutyArc } from "./duty-meteor.js";
 import type { WorldNavGrid } from "./world-nav-grid.js";
+
+export interface DutyFlightLayout {
+  readonly landing: { readonly x: number; readonly z: number };
+  readonly pier: { readonly x: number; readonly z: number };
+  /** 착륙장 기준 진입 고도와 구조물 위로 더 띄우는 높이(m). */
+  readonly approachHeight: number;
+  readonly clearance: number;
+}
+
+// 기지 배치가 주입되기 전에는 기존 등대 항구의 빈 안벽과 주 부두를 쓴다.
+const HARBOR_LAYOUT: DutyFlightLayout = {
+  landing: { x: 356, z: -36 },
+  pier: { x: 366, z: -30 },
+  approachHeight: 100,
+  clearance: 20,
+};
 
 const CHARGE = 0.72;
 const LAND = 0.56;
@@ -15,10 +31,10 @@ interface Deployment {
 }
 
 // 착륙장 동쪽, 주 부두 입구 양옆. 중앙 통로와 북쪽 가로등을 비운다.
-function berth(slot: number) {
+function berth(slot: number, pier: DutyFlightLayout["pier"]) {
   return {
-    x: DUTY_LANDING.x + 10 - (slot % 4) * 1.65,
-    z: DUTY_LANDING.z + 6 + (Math.floor(slot / 4) % 2 ? 1 : -1) * (1.62 + Math.floor(slot / 8) * 1.52),
+    x: pier.x - (slot % 4) * 1.65,
+    z: pier.z + (Math.floor(slot / 4) % 2 ? 1 : -1) * (1.62 + Math.floor(slot / 8) * 1.52),
   };
 }
 
@@ -34,6 +50,7 @@ function settle(m: LiveActorMotion, x: number, z: number) {
 export function createDutyFlights(
   scene: Scene,
   burst: (x: number, y: number, z: number, color: number, count: number) => void,
+  layout: DutyFlightLayout = HARBOR_LAYOUT,
 ) {
   const deployments = new Map<string, Deployment>();
   const meteors = createDutyMeteors(scene);
@@ -52,7 +69,7 @@ export function createDutyFlights(
       duty = { slot, atBase: initial };
       deployments.set(m.spec.id, duty);
       if (initial) {
-        const post = berth(slot);
+        const post = berth(slot, layout.pier);
         settle(m, post.x, post.z);
         m.speech = "";
         m.speechTimer = 0;
@@ -73,10 +90,11 @@ export function createDutyFlights(
 
     if (!duty.trip && active !== duty.atBase && !focused) {
       const home = grid?.snapToOpen(m.spec.homeX, m.spec.homeZ, true) ?? { x: m.spec.homeX, z: m.spec.homeZ };
-      const dest = active ? DUTY_LANDING : home;
+      const dest = active ? layout.landing : home;
       const from = new Vector3(m.x, Math.max(-0.05, ground(m.x, m.z)) + m.flightAlt, m.z);
       const to = new Vector3(dest.x, Math.max(-0.05, ground(dest.x, dest.z)), dest.z);
-      const arc = dutyArc(from, to, [0, 1, -1, 2][duty.slot % 4]!);
+      const lane = [0, 1, -1, 2][duty.slot % 4]!;
+      const arc = dutyArc(from, to, lane, layout.approachHeight + layout.clearance);
       const start = Math.max(now + CHARGE, nextLaunch);
       duty.trip = { arc, start, returning: !active, launched: false, landed: false };
       if (!reduced) nextLaunch = start + GAP;
@@ -146,7 +164,7 @@ export function createDutyFlights(
     }
 
     m.dutyPhase = active ? "stationed" : "returning";
-    const post = berth(duty.slot);
+    const post = berth(duty.slot, layout.pier);
     const dx = post.x - m.x;
     const dz = post.z - m.z;
     const distance = Math.hypot(dx, dz);

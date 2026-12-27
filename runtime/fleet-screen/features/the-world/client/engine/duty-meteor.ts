@@ -4,19 +4,18 @@ import {
 } from "three";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 
-// 해군기지 배치의 착륙장 중심과 수직 진입 높이(m). 60m 사령부 위로 20m를 비운다.
-export const DUTY_LANDING = { x: 356, z: -36, approachHeight: 80 } as const;
 export const FLIGHT_SECONDS = 6;
 export const AFTERGLOW_SECONDS = 10;
 
-export function dutyArc(from: Vector3, to: Vector3, lane: number) {
+export function dutyArc(from: Vector3, to: Vector3, lane: number, approach: number) {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const distance = Math.hypot(dx, dz);
   const bend = (42 + lane * 12) / Math.max(1, distance);
-  const lift = new Vector3(-dz * bend, 142 + Math.min(80, distance * 0.14) + lane * 9, dx * bend);
+  const height = Math.max(approach * 1.35, 142 + Math.min(80, distance * 0.14) + lane * 9);
+  const lift = new Vector3(-dz * bend, height, dx * bend);
   // 4t(1-t) * lift.y가 진입 높이에 도달하는 첫 시각. 귀환 시에도 같은 통로로 이륙한다.
-  const vertical = (1 - Math.sqrt(1 - Math.min(0.8, DUTY_LANDING.approachHeight / lift.y))) / 2;
+  const vertical = (1 - Math.sqrt(1 - approach / height)) / 2;
   return { from, to, lift, vertical };
 }
 
