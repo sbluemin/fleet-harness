@@ -269,8 +269,12 @@
   flex-wrap: wrap;
   row-gap: 2px;
 }
-.command-board-sheet-composer[data-recipient] .command-board-sheet-input {
-  min-width: min(14em, 90%);
+/* 한 줄일 때는 이름을 먼저 줄이고, 글이 남은 자리를 넘으면 전송 줄만 아래로 보낸다. */
+.command-board-sheet-composer[data-recipient="inline"] .command-board-sheet-input {
+  flex-basis: max-content;
+}
+.command-board-sheet-composer[data-recipient="inline"] .command-board-sheet-dispatch {
+  max-width: min(13em, 40%);
 }
 .command-board-sheet-composer[data-recipient="below"] .command-board-sheet-input {
   flex-basis: 100%;
