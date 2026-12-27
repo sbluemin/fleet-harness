@@ -387,6 +387,10 @@ export interface CompanionChatBootstrapData {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly quickBounds?: CompanionBounds;
+  readonly quickOccupied?: CompanionBounds;
+  readonly quickSide?: "left" | "right" | "center";
+  readonly quickClosing?: true;
   readonly flowRequest?: CompanionFlowRequest;
 }
 
