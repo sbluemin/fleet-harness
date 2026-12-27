@@ -2448,8 +2448,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!sessionActive || quitting || disposed) return { ok: true };
     if (event.type === "console") event = { type: "chat" };
     if (talk.form === "chat" && (event.type === "summon" || event.type === "press" || event.type === "toggle-chat")
-      && fillsScreen() && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused()) {
-      // 화면을 채운 채팅은 다른 창 뒤에 있을 수 있다. 닫지 않고 앞으로 꺼낸다.
+      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused() && (fillsScreen() || !chatWindow.isVisible())) {
+      // 화면을 채운 채팅은 다른 창 뒤에 있을 수 있고, Windows에서는 최소화할 수도 있다. 닫지 않고 앞으로 꺼낸다.
       presentChat(captureFrontmostBeforeActivate());
       return { ok: true };
     }
