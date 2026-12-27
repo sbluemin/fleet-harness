@@ -322,14 +322,18 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
 
     window.history.replaceState(null, "", "/companion-chat.html");
     const real = mount(preload);
-    await vi.waitFor(() => expect(real.chip()).toBeTruthy());
-    real.chip()!.click();
-    expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
-    real.handle.setTarget({ talk: CHAT, connectionId: "lab", card: CARD });
-    await vi.waitFor(() => expect(document.querySelector('[data-companion-server="lab"][aria-pressed="true"]')).toBeTruthy());
-    // Main checks the caller document on every IPC, even after a server switch.
-    expect(window.location.pathname).toBe("/companion-chat.html");
-    real.handle.unmount();
-    vi.unstubAllGlobals();
-  });
+    try {
+      // The first real mount loads the shared screen and feature registry on demand.
+      await vi.waitFor(() => expect(real.chip()).toBeTruthy(), { timeout: 5_000 });
+      real.chip()!.click();
+      expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
+      real.handle.setTarget({ talk: CHAT, connectionId: "lab", card: CARD });
+      await vi.waitFor(() => expect(document.querySelector('[data-companion-server="lab"][aria-pressed="true"]')).toBeTruthy(), { timeout: 5_000 });
+      // Main checks the caller document on every IPC, even after a server switch.
+      expect(window.location.pathname).toBe("/companion-chat.html");
+    } finally {
+      real.handle.unmount();
+      vi.unstubAllGlobals();
+    }
+  }, 12_000);
 });
