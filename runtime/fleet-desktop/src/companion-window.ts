@@ -38,7 +38,8 @@ export function companionChatWindow(screen: DesktopShellWindow, Panel?: typeof B
     active = quick ? panel! : base;
     const visible = previous.isVisible() && !previous.isMinimized();
     if (visible) active.setBounds(previous.getBounds());
-    active.setOpacity(visible ? previous.getOpacity() : 1);
+    // 숨긴 화면을 옮길 때도 지난 그림을 가린 채로 넘긴다.
+    active.setOpacity(previous.getOpacity());
     active.setIgnoreMouseEvents(ignoresMouse);
     screen.stack.moveTo(active);
     if (visible) {

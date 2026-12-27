@@ -453,9 +453,12 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
   const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
-  const heightDip = Math.ceil(quickHeight * zoom);
+  const status = useOptionalSlotValue(activeServer?.connection.status ?? null, "closed");
+  const unavailable = !isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized";
+  // 연결 안내에는 높이를 재는 입력창이 없다. 기본 카드로도 그리기 완료를 알려 지난 대화가 드러나지 않게 한다.
+  const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
-  const placed = open && (!quick || (quickHeight > 0 && ui.measured));
+  const placed = open && (!quick || (heightDip > 0 && ui.measured));
   const widened = useWidened(ui.form);
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
   const [placing, setPlacing] = useState(true);
@@ -636,10 +639,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }, [shell]);
 
 
-  const status = useOptionalSlotValue(activeServer?.connection.status ?? null, "closed");
   useEffect(() => {
-    if (open && (!isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized")) onReady?.();
-  }, [isTargetActive, onReady, open, status]);
+    if (open && unavailable) onReady?.();
+  }, [onReady, open, unavailable]);
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;
