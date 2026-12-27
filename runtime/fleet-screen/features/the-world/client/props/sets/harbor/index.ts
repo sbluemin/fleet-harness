@@ -26,6 +26,7 @@ export default {
       description: { ko: "금빛 밧줄을 둘러 물에 젖어도 잡기 쉬워요.", en: "A golden rope gives wet hands something to grip." },
       hint: { ko: "습지 나룻배를 타고 노를 저어요.", en: "Row the wetland ferry on its first trip." },
       model: "ring.glb",
+      offset: [0.10, 0, 0.09],
       unlock: { kind: "record", id: "boat:trips" },
     },
     {
@@ -127,7 +128,7 @@ export default {
     {
       id: "harbor-captain", slot: "head", rarity: "legendary",
       name: { ko: "큰바다 선장 모자", en: "High Seas Captain’s Cap" },
-      description: { ko: "새하얀 모자에 금빛 닻 휘장이 빛나요.", en: "A golden anchor gleams on a crisp white cap." },
+      description: { ko: "금빛 테를 두른 삼각모에 빨간 깃털을 꽂았어요.", en: "A red feather tops a gold-trimmed tricorn." },
       hint: { ko: "낚시 도감 8종을 모두 채워요.", en: "Log all eight species in the fishing guide." },
       model: "captain.glb",
       unlock: { kind: "record", source: "fish", id: "species", min: 8 },
