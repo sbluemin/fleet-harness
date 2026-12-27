@@ -2171,13 +2171,18 @@ async function handleJavaScript(tabId, input) {
   return { value: value === undefined ? null : value };
 }
 
-async function handleResizeWindow(tabId, input) {
+export async function applyViewport(tabId, input, isCurrent) {
+  await assertControl(tabId);
+  if (!isCurrent()) throw new Error("chrome_control_released");
   await ensureDebugger(tabId);
+  await assertControl(tabId);
+  if (!isCurrent()) throw new Error("chrome_control_released");
   let device = null;
   const presets = { mobile: [375, 812], tablet: [768, 1024] };
-  if (input.preset === "desktop" && typeof input.width !== "number" && typeof input.height !== "number") {
+  const hasSize = typeof input.width === "number" || typeof input.height === "number";
+  if (input.preset === "desktop" && !hasSize) {
     await cdpSend(tabId, "Emulation.clearDeviceMetricsOverride");
-  } else {
+  } else if (input.preset || hasSize || !input.colorScheme) {
     const [pw, ph] = presets[input.preset] ?? [1280, 720];
     const width = clampInt(input.width, 200, 4096, pw);
     const height = clampInt(input.height, 200, 4096, ph);
@@ -2189,6 +2194,7 @@ async function handleResizeWindow(tabId, input) {
       mobile: input.preset === "mobile",
     });
   }
+  if (!isCurrent()) throw new Error("chrome_control_released");
   if (input.colorScheme === "light" || input.colorScheme === "dark") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-color-scheme", value: input.colorScheme }],
@@ -2196,6 +2202,11 @@ async function handleResizeWindow(tabId, input) {
   } else if (input.colorScheme === "system") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", { features: [] });
   }
+  return device;
+}
+
+async function handleResizeWindow(tabId, input, isCurrent) {
+  const device = await applyViewport(tabId, input, isCurrent);
   // A page without a mobile viewport may lay out at desktop width even after emulation.
   const page = await runScript(tabId, () => ({
     width: window.innerWidth, height: window.innerHeight,
@@ -2249,7 +2260,7 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
     case "read_console_messages": return handleConsoleMessages(tabId, input);
     case "read_network_requests": return handleNetworkRequests(tabId, input);
     case "javascript_tool": return handleJavaScript(tabId, input);
-    case "resize_window": return handleResizeWindow(tabId, input);
+    case "resize_window": return handleResizeWindow(tabId, input, hooks.isCurrent ?? (() => true));
     case "page_dimensions": return handlePageDimensions(tabId);
     default: throw new Error("chrome_action_invalid");
   }
