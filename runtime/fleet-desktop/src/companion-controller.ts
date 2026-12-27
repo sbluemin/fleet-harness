@@ -600,6 +600,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatPlanning = false;
   /** 크게 펼치기 전의 카드. 화면 좌표이고, 펼치지 않았으면 `null`이다. */
   let chatHome: CompanionBounds | null = null;
+  /** 제목을 두 번 눌러 채운 작업 영역은 Flow가 닫혀도 유지한다. */
+  let workAreaHome: CompanionBounds | null = null;
   /** 줄어드는 중인 카드의 앞 자리. 창 안의 좌표이고, Windows에서 창 모양이 카드보다 먼저 작아져 그림을 자르지 않게 한다. */
   let chatShrinkFrom: CompanionBounds | null = null;
   let chatShrinkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1112,6 +1114,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const setTalk = (next: AdmiralTalk): void => {
     const changesLayer = next.form !== "away" && talk.form !== next.form;
     talk = next;
+    if (next.form !== "chat") workAreaHome = null;
     if (changesLayer) applyChatLayer();
     chatOpen = next.form !== "away";
     // 갑판에는 제독도 함께 선다. 다 내려간 뒤에 바탕화면의 제독이 이어 선다.
@@ -1217,7 +1220,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   });
 
   const chatEnlarge = (): Pick<CompanionChatTarget, "enlarge"> => {
-    if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
+    if (beforeSystemLayout || workAreaHome || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
     if (chatHome !== null) return { enlarge: "on" };
     const card = cardBounds();
     return enlargeCompanionBounds(workAreaAround(card), card) ? { enlarge: "can" } : {};
@@ -1542,6 +1545,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
       workArea = next;
+      workAreaHome = null;
       clearLiveOverlayAnchor();
       if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, prevArea, next);
       placeOverlay();
@@ -2901,6 +2905,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (phase === "start") {
         // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
         chatHome = null;
+        workAreaHome = null;
         resizeStart = cardBounds();
         applyChatHits();
         return { ok: true };
@@ -2923,7 +2928,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     enlargeChat({ on }: CompanionEnlargeChatInput): { readonly ok: true } {
-      if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
+      if (beforeSystemLayout || workAreaHome || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
       const card = cardBounds();
       const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
       if (!next) return { ok: true };
@@ -2946,6 +2951,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
       if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      if (workAreaHome) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
@@ -3267,8 +3273,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return;
       const card = cardBounds();
       const { x, y, width, height } = workAreaAround(card);
-      const restore = chatHome;
-      chatHome = restore ? null : card;
+      const restore = workAreaHome;
+      workAreaHome = restore ? null : chatHome ?? card;
+      chatHome = null;
       endChatShrink();
       placeCard(restore ?? { x, y, width, height });
       emitChatTargetChanged();

@@ -1348,6 +1348,19 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
       vi.advanceTimersByTime(100);
 
+      // Closing Flow must not undo a work-area expansion from the chat header.
+      controller.talk({ event: { type: "chat" }, connectionId: "home" });
+      const beforeExpand = targets.at(-1)!.card;
+      controller.toggleWorkArea();
+      expect(targets.at(-1)!.card.width).toBe(1920);
+      expect(targets.at(-1)!.enlarge).toBeUndefined();
+      controller.enlargeChat({ on: false });
+      expect(targets.at(-1)!.card.width).toBe(1920);
+      controller.toggleWorkArea();
+      expect(targets.at(-1)!.card).toEqual(beforeExpand);
+      controller.talk({ event: { type: "close" } });
+      vi.advanceTimersByTime(2_000);
+
       // Flow opens inside the chat window without waking the Console, and enlarging it never replaces the size the person chose.
       controller.talk({ event: { type: "flow" }, connectionId: "home", anchor: { x: 1200, y: 760, actorSize: 45 } });
       const flow = targets.at(-1)!;
