@@ -58,14 +58,25 @@ function cuts(start: number, end: number, values: number[]): number[] {
 }
 
 // 접합부와 경사로 양끝을 격자 꼭짓점으로 고정한다.
+const slopeEnds = [-336, -288, -121, -103, -78, 34, slipway.lowZ0, slipway.lowZ1, 86, 90, 102, 288, 336];
+
 function pad(face: Face, x0: number, x1: number, z0: number, z1: number, level?: number): void {
   const xs = cuts(x0, x1, [374, 387, 390, 394, 397]);
-  const zs = cuts(z0, z1, [-336, -288, -121, -103, -78, 34, slipway.lowZ0, slipway.lowZ1, 86, 90, 102, 288, 336]);
+  const zs = cuts(z0, z1, slopeEnds);
   const vertex = (x: number, z: number): Vertex => [x, (level ?? navalGroundHeight(x, z)) + 0.018, z];
   for (let i = 1; i < xs.length; i++) {
     for (let j = 1; j < zs.length; j++) {
       const a = xs[i - 1]!, b = xs[i]!, c = zs[j - 1]!, d = zs[j]!;
-      face(vertex(a, c), vertex(a, d), vertex(b, d), vertex(b, c));
+      // 두 경사의 곱은 평면이 아니다. 대각선 중점의 최대 오차가 6mm 이내가 되도록 나눈다.
+      const twist = vertex(a, c)[1] + vertex(b, d)[1] - vertex(a, d)[1] - vertex(b, c)[1];
+      const n = Math.max(1, Math.ceil(Math.sqrt(Math.abs(twist) / (4 * 0.006))));
+      for (let u = 0; u < n; u++) {
+        const left = a + (b - a) * u / n, right = a + (b - a) * (u + 1) / n;
+        for (let v = 0; v < n; v++) {
+          const near = c + (d - c) * v / n, far = c + (d - c) * (v + 1) / n;
+          face(vertex(left, near), vertex(left, far), vertex(right, far), vertex(right, near));
+        }
+      }
     }
   }
 }
@@ -74,6 +85,15 @@ function pad(face: Face, x0: number, x1: number, z0: number, z1: number, level?:
 function seawall(face: Face, x0: number, z0: number, x1: number, z1: number, level?: number): void {
   const length = Math.hypot(x1 - x0, z1 - z0);
   if (!length) return;
+  // 포장이 꺾이는 곳에서 수직면도 함께 꺾어 틈을 막는다.
+  if (z0 !== z1 && level === undefined) {
+    const split = slopeEnds.find(z => z > Math.min(z0, z1) && z < Math.max(z0, z1));
+    if (split !== undefined) {
+      seawall(face, x0, z0, x0, split);
+      seawall(face, x0, split, x1, z1);
+      return;
+    }
+  }
   const nx = (z1 - z0) / length, nz = (x0 - x1) / length;
   const count = Math.ceil(length / 2);
   function vertex(i: number, drop: number, ledge: number): Vertex {
