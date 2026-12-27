@@ -2,7 +2,7 @@
   position: absolute;
   inset: 0 auto auto 0;
   z-index: 4;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 6px 11px;
 }
 .the-world-supply-label[hidden] { display: none; }
@@ -24,15 +24,15 @@
   flex-shrink: 0;
   padding: 14px 22px;
 }
-.the-world-supply header { border-bottom: 1px solid var(--world-read-divider); }
-.the-world-supply h2 { flex: 1; font-size: 18px; }
+.the-world-supply header { border-bottom: 1px solid var(--world-read-divider, var(--surface-rim)); }
+.the-world-supply h2 { flex: 1; font-size: var(--t-lg); }
 .the-world-supply button {
   border: none;
   color: inherit;
   background: transparent;
   font: inherit;
   font-weight: var(--weight-bold);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 8px;
   cursor: pointer;
 }
@@ -51,8 +51,8 @@
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  background: radial-gradient(ellipse at center, color-mix(in oklab, var(--world-ink-amber) 17%, transparent), transparent 68%),
-    var(--world-read-glass-sub);
+  background: radial-gradient(ellipse at center, color-mix(in oklab, var(--world-ink-amber, var(--warn)) 17%, transparent), transparent 68%),
+    var(--world-read-glass-sub, var(--surface-glass));
   padding: 18px 10px 36px;
   text-align: center;
 }
@@ -65,9 +65,9 @@
   filter: drop-shadow(0 10px 6px rgb(0 0 0 / 16%));
 }
 .the-world-supply-art[data-open=true] { background-position: right center; }
-.the-world-supply-hero strong { font-size: 17px; }
+.the-world-supply-hero strong { font-size: var(--t-lg); }
 .the-world-supply-hero span, .the-world-supply small,
-.the-world-supply p { color: var(--world-hud-ink-muted); font-size: var(--t-sm); }
+.the-world-supply p { color: var(--world-hud-ink-muted, var(--text-secondary)); font-size: var(--t-sm); }
 .the-world-supply-list {
   padding: 22px 24px;
   align-self: safe center;
@@ -87,31 +87,31 @@
   text-align: start;
   text-decoration: underline;
   text-underline-offset: 3px;
-  color: var(--world-ink-teal);
+  color: var(--world-ink-teal, var(--positive));
 }
-.the-world-supply li b { white-space: nowrap; margin-left: auto; color: var(--world-ink-teal); }
+.the-world-supply li b { white-space: nowrap; margin-left: auto; color: var(--world-ink-teal, var(--positive)); }
 .the-world-supply li .the-world-prop-art { width: 34px; flex-shrink: 0; }
 .the-world-supply ul + :is(h3, p) {
   padding-top: 12px;
-  border-top: 1px solid var(--world-read-divider);
+  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
 }
 .the-world-supply-dust {
   margin-top: 6px;
   border-radius: var(--radius-md);
   padding: 12px 14px;
-  background: color-mix(in oklab, var(--world-ink-amber) 10%, transparent);
+  background: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 10%, transparent);
 }
-.the-world-supply-dust h3 { color: var(--world-ink-amber); }
+.the-world-supply-dust h3 { color: var(--world-ink-amber, var(--warn)); }
 .the-world-supply-dust p { margin-top: 5px; }
-.the-world-supply-dust b { margin-right: 6px; color: var(--world-hud-ink-strong); }
-.the-world-supply p[role=alert] { padding: 10px 22px; color: var(--world-ink-crimson); }
+.the-world-supply-dust b { margin-right: 6px; color: var(--world-hud-ink-strong, var(--text-primary)); }
+.the-world-supply p[role=alert] { padding: 10px 22px; color: var(--world-ink-crimson, var(--coral)); }
 .the-world-supply footer {
-  border-top: 1px solid var(--world-read-divider);
+  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.the-world-supply footer button { padding: 10px 22px; background: var(--world-read-chip); }
-.the-world-supply footer .is-primary { color: var(--world-ink-teal); background: var(--world-read-bubble-mine-bg); }
+.the-world-supply footer button { padding: 10px 22px; background: var(--world-read-chip, var(--surface-glass)); }
+.the-world-supply footer .is-primary { color: var(--world-ink-teal, var(--positive)); background: var(--world-read-bubble-mine-bg, var(--wash-selected)); }
 @keyframes world-supply-lift {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
