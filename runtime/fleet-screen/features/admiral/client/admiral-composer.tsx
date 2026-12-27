@@ -161,7 +161,9 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
       <DeliveryNotice delivery={delivery} editor={admiralEditor(draft)} language={language} hasDraft={!!value.text || !!value.report} />
       {error ? (
         <p className="objectives-commodore-failure" role="alert">
-          {error === "attachment_budget_exceeded"
+          {error === "desktop_transport_unreachable" || error === "desktop_transport_unreachable:unreachable"
+            ? t("admiral.conversation.reconnecting")
+            : error === "attachment_budget_exceeded"
             ? compT("composer.attach.commodoreBudget")
             : error === "unknown_report"
               ? t("admiral.reports.missing")

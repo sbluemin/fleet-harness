@@ -3,6 +3,7 @@ import { publishBrowserPluginAttach } from "../../../../features/browser/client/
 import { readAdmiralDraft } from "../../../../features/admiral/client/admiral-draft.js";
 import { attachToCommodoreComposer } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { browserServices } from "../../../../features/execution/client/agent/index.js";
+import { useSlotValue } from "../runtime/screen-context.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { publishChatPartner } from "../../../../features/workspace/client/conversation/conversation-slots.js";
@@ -211,6 +212,7 @@ function CompanionAdmiralStageContent({
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
+  const reconnecting = useSlotValue(server.connection.status) === "reconnecting" && settings.loadStatus !== "ready";
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
   /** 지금 말하는 사령관이나 태스크포스. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -513,7 +515,7 @@ function CompanionAdmiralStageContent({
     }
   }, [askNonce, composerNonce, planNonce, ready]);
 
-  const settled = flowOpen || ready || (!enabled && settings.loadStatus !== "pending");
+  const settled = flowOpen || ready || reconnecting || (!enabled && settings.loadStatus !== "pending");
   useEffect(() => {
     // 말을 걸려고 열었으면 입력창이 초점을 가진 뒤에 알린다. 위에서 부른 초점은 다음 그리기에 옮겨진다.
     if (!settled) return;
@@ -733,6 +735,10 @@ function CompanionAdmiralStageContent({
                       : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} openSingleReview={behind?.fromQuestion === true} language={language} navigation={links} />}
                   {goal !== null ? <GoalComposer key={goal} commodoreId={goal} server={server} onClose={leaveGoal} /> : null}
                 </>
+              ) : reconnecting ? (
+                <p className="companion-chat-empty" role="status" data-companion-admiral-state="reconnecting">
+                  {t("admiral.conversation.reconnecting")}
+                </p>
               ) : settings.loadStatus === "pending" ? (
                 <p className="companion-chat-empty" role="status">
                   {t("admiral.rail.loadingMore")}
