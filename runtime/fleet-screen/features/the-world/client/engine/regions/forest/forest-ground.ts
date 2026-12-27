@@ -53,16 +53,17 @@ function linearRgb(hex: number): readonly [number, number, number] {
   };
   return [channel(16), channel(8), channel(0)];
 }
-const MOSS_SHADE = linearRgb(0x2c4a1c);
-const MOSS_DEEP = linearRgb(0x33682a);
-const MOSS_SUN = linearRgb(0x7fbf4e);
+const MOSS_SHADE = linearRgb(0x295224);
+const MOSS_DEEP = linearRgb(0x367834);
+const MOSS_SUN = linearRgb(0x7ed054);
 const LEAF_LITTER = linearRgb(0x8a5222);
 
 /** 이끼 바닥색을 out에 쓰고 초원 색과 섞는 비율을 돌려준다. 가장자리는 틀이 초원과 섞는다. */
 export function forestTint(lx: number, lz: number, _y: number, out: Color): number {
   const glade = 1 - smoothstep(GLADE.r * 0.55, GLADE.r * 1.3, Math.hypot(lx - GLADE.x, lz - GLADE.z));
   const patch = Math.sin(lx * 0.21 + Math.cos(lz * 0.17) * 1.8) * 0.5 + 0.5;
-  const sun = Math.min(1, patch * 0.42 + glade);
+  const dapple = Math.cos(lx * 0.13 - lz * 0.19 + Math.sin(lz * 0.09) * 1.3) * 0.5 + 0.5;
+  const sun = Math.min(1, patch * 0.34 + dapple * 0.20 + glade);
   // 낙엽은 크기가 다른 두 얼룩이 겹치는 곳에 짙게 쌓인다.
   const drift = Math.sin(lz * 0.19 - lx * 0.11 + Math.sin(lx * 0.31)) * 0.5 + 0.5;
   const fleck = Math.sin(lx * 0.47 + Math.sin(lz * 0.39) * 1.4) * Math.cos(lz * 0.43 - lx * 0.16) * 0.5 + 0.5;

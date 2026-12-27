@@ -75,7 +75,12 @@ export const marshGround: RegionGround = {
   tint(x, z, y, out) {
     if (y < WATER) out.setHex(0x168f98);
     else if (y < WATER + 0.46) out.setHex(0xd9bd77);
-    else out.setHex(Math.sin(0.14 * x + 0.08 * z) > 0 ? 0x94c951 : 0x65bd68);
+    else {
+      const wave = Math.sin(0.11 * x + 0.07 * z + Math.cos(0.08 * z) * 1.4) * 0.65
+        + Math.cos(0.17 * x - 0.13 * z) * 0.35;
+      const t = smooth(wave * 0.5 + 0.5);
+      out.setRGB(0.065 + 0.158 * t, 0.462 + 0.210 * t, 0.109 - 0.016 * t);
+    }
     return y < WATER + 0.46 ? 0.92 : 0.58;
   },
 };

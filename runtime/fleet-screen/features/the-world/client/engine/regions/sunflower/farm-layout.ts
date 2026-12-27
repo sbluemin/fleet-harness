@@ -131,8 +131,12 @@ export const ground: RegionGround = {
     const v = -(x + z) * Math.SQRT1_2;
     const furrow = Math.cos((v - bend(u)) * Math.PI / ROW_GAP);
     if (u > 3 && u < 38 && v < 13 && v > -14) out.setHex(0xe4b365);
-    else if (!inField(u, v, 0)) out.setHex(0x99ca48);
-    else out.setRGB(0.43 + 0.21 * furrow, 0.44 - 0.04 * furrow, 0.048);
+    else if (!inField(u, v, 0)) {
+      const sun = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.cos(z * 0.09) * 1.5);
+      const shade = 0.5 + 0.5 * Math.cos((x - z) * 0.08 + Math.sin(z * 0.05) * 1.2);
+      const t = sun * 0.68 + (1 - shade) * 0.32;
+      out.setRGB(0.068 + 0.172 * t, 0.440 + 0.275 * t, 0.080 + 0.018 * t);
+    } else out.setRGB(0.43 + 0.21 * furrow, 0.44 - 0.04 * furrow, 0.048);
     // Contact shade at the foot of the buildings also works without shadow maps.
     const edge = Math.min(
       Math.hypot(u - MILL.u, v - MILL.v) - 5.7,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { expectObjectivePanelReturn } from "./objective-panel.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1358,7 +1359,10 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       expect(listed()).toEqual([`${prefix}-running`, `${prefix}-done`]);
       click(`[data-objective-panel-item="${prefix}-running"] [role="button"], [data-objective-panel-item="${prefix}-running"] button`);
       await flushUi();
-      expect(root.querySelector(`[data-command-board-sheet="${prefix}-running"]`)?.textContent).toContain(title);
+      const sheet = root.querySelector<HTMLElement>(`[data-command-board-sheet="${prefix}-running"]`)!;
+      expect(sheet.textContent).toContain(title);
+      // Switch away from Alpha with its detail still open. Exercise the return path on Beta.
+      if (prefix === "b") expectObjectivePanelReturn(sheet, '[data-objective-panel-item="b-running"] .side-bar-cluster-row-main');
     }
   });
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { expectObjectivePanelReturn } from "../../../tests/objective-panel.js";
 import { readAnswerFlow, staleAnswerSeqs } from "../client/admiral-answers.js";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -773,6 +774,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
   });
 
   it("slides into reused objective detail without chat jump links and restores accordion and scroll on panel back", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    cleanups.push(() => vi.unstubAllGlobals());
     const testStorage = bindTestStorage();
     cleanups.push(() => { testStorage.unbind(); });
 
@@ -901,14 +904,15 @@ describe("admiral client state, ask answering, proactive report, and @-reference
 
     // Panel back button returns to list while preserving collapsed accordion & scrollTop
     const backBtn = sheet!.querySelector<HTMLButtonElement>('button[aria-label="작전 목록으로 돌아가기"]')!;
-    act(() => { backBtn.click(); });
+    expect(backBtn).not.toBeNull();
+    expectObjectivePanelReturn(sheet!, '[data-admiral-objective-item="obj-slide"] .side-bar-cluster-row-main');
 
     expect(panel.getAttribute("data-panel-mode")).toBe("list");
     expect(host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(listEl.scrollTop).toBe(180);
 
-    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(panel.getAttribute("data-panel-mode")).toBe("list");
+    const restoredTask = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-slide-active"] [data-testid="admiral-task-row"]');
+    expect(restoredTask?.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("syncs shared Admiral style across The World and Console avatars, migrates legacy localStorage once, and respects explicit overrides", async () => {
