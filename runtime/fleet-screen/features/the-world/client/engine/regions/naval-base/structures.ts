@@ -1,4 +1,5 @@
 import { headquarters } from "./headquarters.js";
+import { west } from "./west.js";
 import type { Group } from "three";
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { SceneContext } from "../../scene/scene-context.js";
@@ -20,4 +21,7 @@ export interface NavalBaseStructure {
 }
 
 // 각 시설은 이 목록에 한 번만 추가한다. 모델·재질은 모듈 평가 때가 아닌 build 안에서 요청한다.
-export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [headquarters];
+export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [
+  headquarters,
+  west,
+];
