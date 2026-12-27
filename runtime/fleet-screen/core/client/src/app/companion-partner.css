@@ -152,12 +152,17 @@
 .companion-partner-flight > canvas { display: block; width: 100%; height: 100%; }
 
 /* ── 상대 목록 ── */
+.companion-partner-host:has(.companion-partner-avatar [data-clearance]) .companion-partner-list {
+  top: calc(74px + var(--companion-headroom, 0px));
+  height: calc(100cqh - 86px - var(--companion-headroom, 0px));
+}
+
 .companion-partner-list {
   position: absolute;
-  top: calc(66px + var(--companion-headroom, 0px));
+  top: 66px;
   left: 50%;
   width: min(334px, calc(100% - 24px));
-  height: calc(100cqh - 78px - var(--companion-headroom, 0px));
+  height: calc(100cqh - 78px);
   transform: translateX(-50%);
   filter: drop-shadow(0 0 0.6px var(--text-tertiary)) drop-shadow(0 12px 22px rgb(0 0 0 / 0.3));
   pointer-events: none;
@@ -292,8 +297,10 @@
   .companion-partner-side :is(.mongle-avatar, .admiral-avatar) { transform: scale(0.84); }
   .companion-partner-more { min-width: 20px; padding: 0 3px; }
   .companion-partner-host[data-list] .companion-partner > .avatar-context-trigger { opacity: 1; pointer-events: auto; }
-  .companion-partner-list { top: calc(64px + var(--companion-headroom, 0px)); }
-  .companion-partner > .avatar-context-surface { top: calc(64px + var(--companion-headroom, 0px)); }
+  .companion-partner-list { top: 64px; }
+  /* 이 팝오버의 기준은 이미 위 여백 아래에 있는 머리 줄이다. */
+  .companion-partner > .avatar-context-surface { top: 64px; }
+  .companion-partner:has(.companion-partner-avatar [data-clearance]) > .avatar-context-surface { top: 74px; }
   .companion-partner > .avatar-context-surface .anchored-popover-content { padding-top: 10px; }
   .companion-partner-find { height: 30px; margin-top: 14px; }
   .companion-partner-row { height: 38px; }

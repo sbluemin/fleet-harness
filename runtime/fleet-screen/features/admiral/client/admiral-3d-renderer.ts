@@ -416,12 +416,11 @@ function syncProps(entry: MountedAdmiral, engine: SharedEngine): void {
   if (entry.props?.outfit === outfit && (!entry.props || entry.props.engine === engine)) return;
   releaseProps(entry);
   if (!outfit) return;
-  const pending: NonNullable<MountedAdmiral["props"]> = { outfit, engine, deadline: nowMs() + 1200 };
+  const pending: NonNullable<MountedAdmiral["props"]> = { outfit, engine, deadline: nowMs() + 2500 };
   entry.props = pending;
   const load = async () => {
-    const { createPropPainter } = await import("./admiral-prop-painter.js");
-    if (entry.props !== pending) return;
     let slot = ensureProgram(engine, "equipped");
+    const { createPropPainter } = await import("./admiral-prop-painter.js");
     while (slot?.status === "linking" && entry.props === pending) {
       await new Promise(requestAnimationFrame);
       slot = ensureProgram(engine, "equipped");
@@ -990,6 +989,7 @@ function advanceSheetWork(activeEngine: SharedEngine): void {
 
 /** 쉬는 바퀴 위에 끼워 틀 재주 가운데 아직 없는 것을 찾거나 만들기 시작한다. */
 function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: number, fps: number): void {
+  if (params.equipped) fps = Math.min(fps, 60);
   const base = entry.wantedSheet;
   if (base === null || sheetWork) return;
   for (const trick of ADMIRAL_IDLE_TRICKS) {
@@ -1013,7 +1013,8 @@ function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: num
       entry,
       trick,
       builder: buildSheet({
-        key, res, frames, durationMs, surfaceMax: ATLAS_MAX_SIZE, maxProbes: params.equipped ? 24 : undefined,
+        key, res, frames, durationMs, surfaceMax: ATLAS_MAX_SIZE, maxBatch: params.equipped ? 2 : undefined,
+        maxProbes: params.equipped ? 24 : undefined,
         draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
       }),
     };
@@ -1023,6 +1024,7 @@ function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: num
 
 /** 같은 모습이 이어지는 제독의 시트를 찾거나 만들기 시작한다. */
 function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, fps: number, now: number): number {
+  if (params.equipped) fps = Math.min(fps, 60);
   const { state, attentionTone } = entry.spec;
   const key = [
     "admiral", params.equipped?.key ?? "", fps, res, state, attentionTone, params.hat, params.cape, params.mini, params.lightBg, params.fuzz, params.color.join(","),
@@ -1054,7 +1056,8 @@ function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, f
     entry,
     trick: null,
     builder: buildSheet({
-      key, res, frames, durationMs: params.loop * 1000, surfaceMax: ATLAS_MAX_SIZE, maxProbes: params.equipped ? 16 : undefined,
+      key, res, frames, durationMs: params.loop * 1000, surfaceMax: ATLAS_MAX_SIZE, maxBatch: params.equipped ? 2 : undefined,
+      maxProbes: params.equipped ? 16 : undefined,
       draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
     }),
   };
