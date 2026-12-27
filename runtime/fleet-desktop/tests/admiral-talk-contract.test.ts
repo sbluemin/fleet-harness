@@ -86,7 +86,6 @@ function desktopHost() {
     isShown: chat.isVisible,
     /** 접히는 갑판은 다 내려간 뒤에 창을 돌려준다. 접히는 중이 아니면 아무 일도 없다. */
     deckGone: () => { if (!controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },
-    consoleShown: () => controller.setMainWindowVisible(true),
     dispose: () => controller.dispose(),
   };
 }
@@ -103,12 +102,10 @@ describe("Admiral talk contract on the desktop", () => {
         vi.advanceTimersByTime(300);
         return { does, view: admiralTalkContractView(host.talk()), window: host.isShown() };
       });
-      // 콘솔을 열 때는 카드만 비운다. 창까지 숨기면 콘솔 창이 늦게 떠서, 투명한 창은 콘솔이 보일 때까지 남는다.
-      expect(seen).toEqual(steps.map(({ does, ...view }) => ({ does, view, window: view.shows !== "away" || does.type === "console" })));
-      if (steps.at(-1)?.does.type === "console") {
-        host.consoleShown();
-        expect(host.isShown()).toBe(false);
-      }
+      // 데스크톱의 콘솔은 같은 채팅 카드에서 열린다.
+      expect(seen).toEqual(steps.map(({ does, ...view }) => does.type === "console"
+        ? { does, view: { shows: "chat" }, window: true }
+        : { does, view, window: view.shows !== "away" }));
     } finally {
       host.dispose();
       vi.useRealTimers();

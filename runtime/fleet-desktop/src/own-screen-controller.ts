@@ -236,6 +236,7 @@ export type OwnScreenCompanionPort = Pick<
   | "getState"
   | "getShortcut"
   | "getOverlayBootstrapData"
+  | "getChatTarget"
   | "getChatBootstrapData"
   | "enter"
   | "setEnabled"
@@ -870,7 +871,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.openMainWindow": (args, caller) => {
-      if (args.askId && caller.role !== "companion-chat") throw bridgeRejectionError("unauthorized_frame");
+      if (args.askId && caller.role !== "main" && caller.role !== "companion-chat") throw bridgeRejectionError("unauthorized_frame");
       if (deps.companion) return deps.companion.openMainWindow(args);
       return { ok: true as const };
     },
@@ -1072,6 +1073,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         updates: {
           enabled: deps.updatesEnabled === true,
           state: deps.updates?.state() ?? { phase: "idle" },
+        },
+        companionChat: deps.companion?.getChatTarget() ?? {
+          talk: ADMIRAL_TALK_AWAY,
+          connectionId: registry?.homeId() ?? null,
+          card: { x: 0, y: 0, width: 0, height: 0 },
         },
         companion: (() => {
           const state = deps.companion?.getState() ?? null;

@@ -105,8 +105,6 @@ const CHAT_READY_TIMEOUT_MS = 1_500;
 const CHAT_PASSTHROUGH_POLL_MS = 16;
 /** 미리 만든 채팅 창을 이만큼 쓰지 않으면 거둔다. */
 const CHAT_IDLE_MS = 20_000;
-/** 콘솔 창이 끝내 뜨지 않으면 비워 둔 채팅 창을 거둔다. */
-const CONSOLE_HANDOFF_MS = 2_000;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
 /** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 2장 합성(DRAWN_MS)에 여유를 더한다. */
@@ -283,6 +281,7 @@ export interface CompanionController {
   getPreferences(): CompanionBehaviorPreferences;
   setPreferences(patch: CompanionBehaviorPreferencesPatch): CompanionStateSnapshot;
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
+  getChatTarget(): CompanionChatTarget;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
   toggleEnabled(): CompanionStateSnapshot;
@@ -301,7 +300,7 @@ export interface CompanionController {
   closeFlow(): { readonly ok: true };
   /** 컴패니언 대화 창이 현재 플로우를 표시 중인지 기록한다. */
   reportFlowOpen(open: boolean): { readonly ok: true };
-  /** 콘솔 창의 더 월드(3D 제독)가 화면에 보이는 동안 바탕화면 제독과 채팅창을 내린다. */
+  /** 더 월드에 제독이 보이는 동안 바탕화면 제독만 내린다. */
   setWorldVisible(visible: boolean, active?: boolean): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true };
@@ -610,7 +609,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let windowsDisplaySettleTimers: ReturnType<typeof setTimeout>[] = [];
   let chatPassthrough = false;
   let chatPassthroughTimer: ReturnType<typeof setInterval> | null = null;
-  let consoleHandoffTimer: ReturnType<typeof setTimeout> | null = null;
   let chatPlanning = false;
   /** 크게 펼치기 전의 카드. 화면 좌표이고, 펼치지 않았으면 `null`이다. */
   let chatHome: CompanionBounds | null = null;
@@ -885,16 +883,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  /**
-   * 대화 창은 전체 화면 앱을 포함해 어디서나 맨 앞에 뜬다.
-   * 프로세스 종류를 바꾸면 Dock 아이콘이 사라져 콘솔로 돌아갈 길이 끊기므로 그대로 둔다.
-   */
+  /** 퀵 입력만 쓰던 앱 위로 온다. 채팅과 더 월드는 다른 창 뒤로 갈 수 있다. */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    if (nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
-    else chatWindow.setAlwaysOnTop(true, "floating");
-    if (platform !== "darwin") return;
-    chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    const quick = talk.form === "quick";
+    if (quick && nativeDialogGuardDepth === 0) chatWindow.setAlwaysOnTop(true, "floating");
+    else chatWindow.setAlwaysOnTop(false);
+    if (platform === "darwin") {
+      chatWindow.setVisibleOnAllWorkspaces?.(quick, { visibleOnFullScreen: quick, skipTransformProcessType: true });
+    }
   };
 
   /** 화면에서 잰 카드의 자리. */
@@ -1107,7 +1104,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     : computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
 
   const setTalk = (next: AdmiralTalk): void => {
+    const changesLayer = (talk.form === "quick") !== (next.form === "quick");
     talk = next;
+    if (changesLayer) applyChatLayer();
     chatOpen = next.form !== "away";
     // 갑판에는 제독도 함께 선다. 다 내려간 뒤에 바탕화면의 제독이 이어 선다.
     if (next.form === "deck") chatPlanning = true;
@@ -1859,7 +1858,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         try {
           chatWindow.blur();
         } finally {
-          chatWindow.setAlwaysOnTop(true, "floating");
+          applyChatLayer();
         }
       }
     } catch {
@@ -2416,6 +2415,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     } = {},
   ): { readonly ok: true } => {
     if (!sessionActive || quitting || disposed) return { ok: true };
+    if (event.type === "console") event = { type: "chat" };
+    if (talk.form === "chat" && (event.type === "summon" || event.type === "press" || event.type === "toggle-chat")
+      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused()) {
+      presentChat(captureFrontmostBeforeActivate());
+      return { ok: true };
+    }
     const before = talk;
     const wasOpen = hasOpenChat();
     const movesServer = chatConnectionId !== null && connectionId !== chatConnectionId;
@@ -2424,26 +2429,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     }
     if (next.form === "away") {
-      if (event.type === "console" && before.form !== "away") {
-        if (mainWindowVisible) {
-          closeChatInternal(true, false, next);
-          return { ok: true };
-        }
-        // 여기서 창을 숨기면 콘솔 창이 늦게 뜬다. 안쪽만 비우고, 창은 콘솔이 보인 뒤에 거둔다.
-        const prevConn = chatConnectionId;
-        endChatHop();
-        resetChatSelection(next);
-        applyChatHits();
-        emitChatTargetChanged();
-        emitStateChanged();
-        notifyFlowClosed(prevConn);
-        if (consoleHandoffTimer !== null) clearTimeout(consoleHandoffTimer);
-        consoleHandoffTimer = setTimeout(() => {
-          consoleHandoffTimer = null;
-          if (talk.form === "away") hideChatWindow();
-        }, CONSOLE_HANDOFF_MS);
-        return { ok: true };
-      }
       if (before.form !== "away") {
         closeChatInternal(true, admiralTalkReturnsFocus(event) || holdsFocus, next);
         return { ok: true };
@@ -2516,14 +2501,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     hiddenByWorld = nextWorldHidden;
     if (hiddenByWorld) {
       clearLiveOverlayAnchor();
-      if (chatOpen) closeChatInternal(true, false);
-      else if (quickFoldTimer !== null) {
-        stopQuickFold();
-        quickBubbles = [];
-        quickBubbleVisuals = [];
-        hideChatWindow();
-        emitChatTargetChanged();
-      }
       stopOverlayPointerSync();
       stopFullScreenMonitor(false);
       if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -2734,6 +2711,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       };
     },
 
+    getChatTarget: currentChatTarget,
+
     getChatBootstrapData(): CompanionChatBootstrapData {
       return {
         schemaVersion: 1,
@@ -2768,7 +2747,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       savePrefs();
       if (snoozed) {
         clearLiveOverlayAnchor();
-        closeChatInternal(false, true);
+        if (talk.form === "quick") closeChatInternal(true, true);
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
         if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -3348,11 +3327,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     setMainWindowVisible(visible: boolean): void {
       const next = visible === true;
-      if (next && consoleHandoffTimer !== null) {
-        clearTimeout(consoleHandoffTimer);
-        consoleHandoffTimer = null;
-        if (talk.form === "away") hideChatWindow();
-      }
       if (mainWindowVisible === next) return;
       mainWindowVisible = next;
       if (!next) mainWindowMinimized = false;
@@ -3497,7 +3471,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         nativeDialogGuardDepth = Math.max(0, nativeDialogGuardDepth - 1);
         if (nativeDialogGuardDepth === 0 && !quitting && !disposed && chatWindow && !chatWindow.isDestroyed()) {
           try {
-            chatWindow.setAlwaysOnTop(true, "floating");
+            applyChatLayer();
           } catch {
             // 무시
           }

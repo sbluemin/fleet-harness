@@ -132,6 +132,7 @@ export interface DesktopBootstrapData {
     readonly enabled: boolean;
     readonly state: BridgeAppUpdateState;
   };
+  readonly companionChat: import("./companion.js").CompanionChatTarget;
   readonly companion: {
     readonly enabled: boolean;
     /** 새 데스크톱 앱은 콘솔이 열려 있을 때도 컴패니언 제독을 상시 띄운다. 옛 앱에서는 비어 있다. */
@@ -286,33 +287,19 @@ type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : 
 type NonMainActionName =
   | "connections.socketSendPresence"
   | "companion.setPointerPassthrough"
-  | "companion.openExternal"
-  | "companion.talk"
-  | "companion.setQuickSize"
-  | "companion.setDeck"
-  | "companion.pickImages"
   | "companion.pointerPressed"
   | "companion.wordsShown"
-  | "companion.resizeChat"
-  | "companion.moveChat"
-  | "companion.enlargeChat"
-  | "companion.chatHop"
   | "companion.savePosition"
-  | "companion.chatReady"
   | "companion.setSnoozed"
   | "companion.resetPosition"
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
   | "companion.stood"
   | "companion.displayDrawn"
-  | "companion.reportAnchor"
-  | "companion.reportFlowOpen";
+  | "companion.reportAnchor";
 type NonMainEventTopic =
   | "chrome.presenceEvent"
   | "companion.displayChanged"
-  | "companion.chatTargetChanged"
-  | "companion.themeChanged"
-  | "companion.localeChanged"
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"
   | "companion.summonRequested"

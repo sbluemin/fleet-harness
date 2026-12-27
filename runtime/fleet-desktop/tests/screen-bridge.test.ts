@@ -1,3 +1,4 @@
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -135,6 +136,7 @@ function makeStubBootstrap(): DesktopBootstrapData {
     pages: { viewport: null, presentations: [] },
     fonts: { scale: 1 },
     updates: { enabled: false, state: { phase: "idle" } },
+    companionChat: { talk: ADMIRAL_TALK_AWAY, connectionId: null, card: { x: 0, y: 0, width: 0, height: 0 } },
     companion: { enabled: false },
     popupLayer: { mode: "same-document" },
   };

@@ -502,7 +502,10 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(controller.getState().overlayVisible).toBe(true);
 
     // Entering The World hides the desktop Admiral; minimizing or hiding Console or exiting World restores it.
+    controller.openChat();
     controller.setWorldVisible(true);
+    expect(controller.getState().chatOpen).toBe(true);
+    expect(chats[0]!.win.isVisible()).toBe(true);
     expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
     expect(controller.getOverlayBootstrapData().overlayVisible).toBe(false);
     controller.setMainWindowMinimized(true);
@@ -2035,7 +2038,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       onStateChanged: stateChangeSpy,
     });
 
-    // D1: close-to-hide auto-enters companion on the monitor where main window lived (P3).
+    // The overlay remains available on the chosen display when the window closes.
+    controller.start();
     let closeHandler: ((event: { preventDefault(): void }) => void) | undefined;
     const mainWin = {
       base: { on: vi.fn((ev: string, fn: typeof closeHandler) => { if (ev === "close") closeHandler = fn; }) },
@@ -2048,7 +2052,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       { on: vi.fn(), quit: vi.fn() } as never,
       async () => mainWin as never,
       async () => undefined,
-      { onMainWindowHiddenByClose: () => { if (controller.isEnabled()) controller.enter(); } },
+      { onReveal: () => { controller.openChat(); } },
     );
     lifecycle.attachWindow(mainWin as never);
     closeHandler?.({ preventDefault: vi.fn() });
@@ -2568,8 +2572,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       controller.setPreferences({ hideOnFullScreen: false });
-      // The setting is about the Admiral. The chat a person opened still shows over a full-screen app.
-      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      // Chat follows ordinary windows while quick input can cross Spaces.
+      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(false, { visibleOnFullScreen: false, skipTransformProcessType: true });
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
@@ -2613,7 +2617,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       await controller.withNativeDialogFocusGuard(async () => {
         expect(setAlwaysOnTopSpy).toHaveBeenCalledWith(false);
       });
-      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
+      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(false);
 
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });
