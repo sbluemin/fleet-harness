@@ -18,12 +18,13 @@ function station(index: number): Station {
   const x = pier.deck.x0 + 5 + row * 10 + (row >= 3 ? 20 : 0);
   if (x + 7 < pier.end.x && index % 3 === 0) return { x, z: pier.deck.z0 + 0.72, y: pier.y, role: "cargo" };
   if (x + 7 < pier.end.x && index % 3 === 2) return { ...signal, x: x + 5 };
-  // 유도원은 활주로·함교·주기 위치를 피해 갑판 양쪽에 선다.
+  // 유도원은 활주로·함교·주기 위치를 피해 갑판 북쪽에 선다.
   const slot = row < 8 ? row : index - 19;
   return { ...guide, x: guide.x + 4 + (slot % 21) * 4, z: flagship.z - 6 - Math.floor(slot / 21) * 2 };
 }
 
 interface Watch {
+  slot: number;
   post: Station;
   since: number;
   crossing?: { x: number; y: number; z: number; elapsed: number };
@@ -32,9 +33,18 @@ interface Watch {
 // 실제 지휘관을 재사용한다. 단독 당직일 때만 부두와 갑판을 오가고 증원 시에는 동시에 맡는다.
 export function createNavalWatch() {
   const crew = new Map<string, Watch>();
-  let changed = false;
+  const order: Watch[] = [];
   function remove(id: string) {
-    if (crew.delete(id)) changed = true;
+    const leaving = crew.get(id);
+    if (!leaving) return;
+    crew.delete(id);
+    // 빈 자리는 맨 뒤 한 명만 채운다. 나머지 지휘관의 동작과 위치는 유지한다.
+    const last = order.pop()!;
+    if (last !== leaving) {
+      last.slot = leaving.slot;
+      order[last.slot] = last;
+      assign(last, station(last.slot));
+    }
   }
   function sync(m: LiveActorMotion) {
     if (!m.spec.onDuty) {
@@ -49,9 +59,17 @@ export function createNavalWatch() {
       return;
     }
     if (crew.has(m.spec.id)) return;
-    const post = station(crew.size);
-    crew.set(m.spec.id, { post, since: 0 });
-    changed = true;
+    // 혼자 갑판을 지키는 동안 증원이 오면 새 지휘관이 곧바로 부두를 맡는다.
+    let slot = crew.size;
+    if (slot === 1 && order[0]?.post === guide) {
+      order[0].slot = 1;
+      order.push(order[0]);
+      slot = 0;
+    }
+    const post = station(slot);
+    const entry = { slot, post, since: 0 };
+    order[slot] = entry;
+    crew.set(m.spec.id, entry);
     m.dutyPhase = "stationed";
     m.x = m.tx = post.x;
     m.z = m.tz = post.z;
@@ -60,15 +78,9 @@ export function createNavalWatch() {
 
   function assign(watch: Watch, next: Station) {
     if (watch.post.x === next.x && watch.post.z === next.z) return;
+    delete watch.crossing;
     watch.post = next;
     watch.since = 0;
-  }
-
-  function tick() {
-    if (!changed) return;
-    let index = 0;
-    for (const watch of crew.values()) assign(watch, station(index++));
-    changed = false;
   }
 
   function update(m: LiveActorMotion, dt: number, focused: boolean, reduced: boolean, ground: (x: number, z: number) => number) {
@@ -78,6 +90,7 @@ export function createNavalWatch() {
       assign(watch, watch.post === signal ? guide : signal);
     }
     const { post } = watch;
+    m.gazeTargetX = m.gazeTargetZ = null;
     m.carrying = m.moving = false;
     m.hopBoost = m.seatYOffset = m.moveSpeed = m.flightPitch = m.flightRoll = 0;
     m.expression = "focused";
@@ -91,7 +104,8 @@ export function createNavalWatch() {
     m.tx = post.x;
     m.tz = post.z;
     const from = watch.crossing;
-    if (from && !reduced && (from.elapsed += dt) < 3.2) {
+    if (from) from.elapsed += dt;
+    if (from && !reduced && from.elapsed < 3.2) {
       // 함교 위로 먼저 올라가고 도착점에서 수직으로 내려온다.
       const t = from.elapsed / 3.2;
       const u = Math.max(0, Math.min(1, (t - 0.24) / 0.52));
@@ -134,5 +148,8 @@ export function createNavalWatch() {
     }
   }
 
-  return { sync, remove, tick, update, clear: () => crew.clear() };
+  return {
+    sync, remove, update,
+    clear() { order.length = 0; crew.clear(); },
+  };
 }

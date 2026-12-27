@@ -139,7 +139,7 @@ function createSignals(parent: Group) {
       // 수신호를 보내는 실제 지휘관 곁에서만 두 유도봉이 교차한다.
       if (active && !reduced) {
         for (const actor of crew.values()) {
-          if (actor.spec.role !== "commander" || !actor.spec.onDuty || lamps.count + 2 > lamps.instanceMatrix.count) continue;
+          if (actor.spec.role !== "commander" || actor.dutyPhase !== "stationed" || lamps.count + 2 > lamps.instanceMatrix.count) continue;
           if (actor.worldAnim !== "wave" && actor.worldAnim !== "cheer") continue;
           const y = actor.flightAlt > 0 ? deckY : pier.y;
           const angle = actor.worldAnim === "cheer" ? 0.18 : 0.85 + 0.48 * Math.sin(actor.animPhase * 5);

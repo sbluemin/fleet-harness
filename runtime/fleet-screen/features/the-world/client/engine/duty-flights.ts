@@ -208,7 +208,6 @@ export function createDutyFlights(
     sync, update,
     remove(id: string) { deployments.delete(id); watch?.remove(id); },
     tick(now: number, reduced: boolean) {
-      watch?.tick();
       if (reduced) nextLaunch = 0;
       meteors.update(now, reduced);
     },
