@@ -1025,6 +1025,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatWindow.setIgnoreMouseEvents(passes, { forward: true });
   };
 
+  const finishChatResize = (card: CompanionBounds): void => {
+    if (resizeStart === null) return;
+    const changed = card.width !== resizeStart.width || card.height !== resizeStart.height;
+    resizeStart = null;
+    if (chatPlaced !== null) chatPlaced = { x: card.x, y: card.y };
+    if (changed) {
+      preferredSize = { width: card.width, height: card.height };
+      saveScreen(card);
+    }
+    placeCard(card);
+    emitChatTargetChanged();
+  };
+
   const endChatShrink = (): void => {
     if (chatShrinkTimer !== null) clearTimeout(chatShrinkTimer);
     chatShrinkTimer = null;
@@ -2220,6 +2233,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     });
     created.on("blur", () => {
       if (created !== chatWindow || !chatOpen || quitting || disposed || created.isDestroyed()) return;
+      // Windows에서 끌다가 다른 앱으로 넘어가면 놓은 것을 화면이 모른다. 넓혀 둔 창을 카드에 맞추고 끝낸다.
+      if (platform === "win32") finishChatResize(cardBounds());
       if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
       // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
       runTalk({ type: "outside" });
@@ -2976,13 +2991,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (resizeStart === null) return { ok: true };
       const next = resizeCompanionBounds(resizeStart, edge, dx, dy, workAreaAround(resizeStart));
       if (phase === "end") {
-        const changed = next.width !== resizeStart.width || next.height !== resizeStart.height;
-        resizeStart = null;
-        if (chatPlaced !== null) chatPlaced = { x: next.x, y: next.y };
-        if (changed) {
-          preferredSize = { width: next.width, height: next.height };
-          saveScreen(next);
-        }
+        finishChatResize(next);
+        return { ok: true };
       }
       placeCard(next);
       emitChatTargetChanged();
