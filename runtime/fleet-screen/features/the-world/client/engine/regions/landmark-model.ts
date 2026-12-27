@@ -60,7 +60,10 @@ export function landmark(
   root.name = name;
   const mount = (model: Group): void => {
     const part = model.getObjectByName(name);
-    if (!(part instanceof Mesh)) throw new Error(`Missing landmark mesh: ${name}`);
+    if (!(part instanceof Mesh)) {
+      console.warn(`[the-world] Missing landmark mesh: ${name}`);
+      return;
+    }
     const material = name === "Panes" ? ctx.materials.window : painted(ctx);
     const mesh = placements
       ? new InstancedMesh(part.geometry, material, placements.length)
