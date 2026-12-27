@@ -505,7 +505,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
       onRequest: async (path) => {
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
-        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ theme: "dark", experiments: { admiral: true } }));
         if (path === "/api/v1/admiral/state") {
           return jsonResponse({
             enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
@@ -520,7 +520,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       id: "empty", kind: "remote", label: "Empty", status: "open", access: "full",
       onRequest: async (path) => {
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
-        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ theme: "dark", experiments: { admiral: true } }));
         if (path === "/api/v1/admiral/state") {
           return jsonResponse({
             enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
@@ -537,12 +537,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       target = {
         talk: { ...stepAdmiralTalk(ADMIRAL_TALK_AWAY, { type: "press" }), words: { phase: "reply", seen: true } },
         connectionId: "home",
-        card: { x: 28, y: 22, width: 352, height: 100 },
+        card: { x: 28, y: 600, width: 352, height: 100 },
         measured: true,
       };
       handle = mountCompanionChat(root, slots, {
         initialTarget: target,
-        initialTheme: "dark",
+        initialTheme: "light",
         initialLocale: "ko",
         onTalk: tell,
         onOpenMainWindow: vi.fn(),
@@ -554,7 +554,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       expect(root.querySelectorAll('[data-testid="companion-quick-bubble"]').length).toBe(3);
     }, { timeout: 5000 });
 
-    const bubbles = [...root.querySelectorAll('[data-testid="companion-quick-bubble"]')];
+    const bubbles = [...root.querySelectorAll<HTMLElement>('[data-testid="companion-quick-bubble"]')];
     expect(bubbles.map((el) => el.textContent)).toEqual([
       "제독두 번째 제독 말",
       "세 번째 제독 말",
@@ -562,9 +562,17 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     ]);
     // Reply text is shown in the floating bubble, never duplicated inside the card.
     expect(root.querySelector('[data-testid="companion-quick-words"]')).toBeNull();
-    // Wrapper carries data-admiral-tone so deck color tokens resolve cleanly.
+    // Companion window theme overrides server dark setting and tracks runtime theme switches.
+    expect(root.querySelector('[data-testid="companion-quick-bubbles"]')?.getAttribute("data-admiral-tone")).toBe("light");
+    act(() => { handle!.setTheme("dark"); });
+    await flushUi(20);
     expect(root.querySelector('[data-testid="companion-quick-bubbles"]')?.getAttribute("data-admiral-tone")).toBe("dark");
-    // Composer focus remains intact.
+    // Plain click on a bubble keeps composer focus so typing can continue immediately.
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      bubbles[0]!.click();
+    });
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
 
     // Switching to a server with an empty transcript renders zero bubbles and no empty stack container.
@@ -576,6 +584,52 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="companion-quick-bubbles"]')).toBeNull();
     }, { timeout: 5000 });
+
+    // Growing 1→2→3 and shrinking 3→2→1 under tight space must keep surviving bubble DOM nodes mounted.
+    const cardEl = root.querySelector<HTMLElement>(".companion-chat-card")!;
+    let cardTop = 600;
+    const areaHeight = 900;
+    Object.defineProperty(root, "clientHeight", { configurable: true, get: () => areaHeight });
+    Object.defineProperty(cardEl, "offsetParent", { configurable: true, get: () => root });
+    Object.defineProperty(cardEl, "offsetTop", { configurable: true, get: () => cardTop });
+    Object.defineProperty(cardEl, "offsetHeight", { configurable: true, get: () => 120 });
+
+    const emitAdmiral = (seq: number, text: string) => {
+      act(() => {
+        emptyServer.emitEvent("admiral", JSON.stringify({
+          op: "transcript",
+          entry: { seq, at: seq, kind: "text", text },
+        }));
+      });
+    };
+    const bubbleNodes = () => [...root.querySelectorAll<HTMLElement>('[data-testid="companion-quick-bubble"]')];
+
+    emitAdmiral(10, "첫 번째 도착 말");
+    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(1); }, { timeout: 5000 });
+    const node1 = bubbleNodes()[0]!;
+
+    emitAdmiral(11, "두 번째 도착 말");
+    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(2); }, { timeout: 5000 });
+    expect(bubbleNodes()[0]).toBe(node1);
+    const node2 = bubbleNodes()[1]!;
+
+    emitAdmiral(12, "세 번째 도착 말");
+    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(3); }, { timeout: 5000 });
+    expect(bubbleNodes()[0]).toBe(node1);
+    expect(bubbleNodes()[1]).toBe(node2);
+    const node3 = bubbleNodes()[2]!;
+
+    // Shrink vertical room above card so oldest bubble evicts while surviving bubbles stay mounted.
+    cardTop = 136; // availableAbove = 110px → fits 2 bubbles (38 + 6 + 38 = 82 <= 110 < 126)
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(2); }, { timeout: 5000 });
+    expect(bubbleNodes()[0]).toBe(node2);
+    expect(bubbleNodes()[1]).toBe(node3);
+
+    cardTop = 104; // availableAbove = 78px → fits 1 bubble (38 <= 78 < 82)
+    act(() => { window.dispatchEvent(new Event("resize")); });
+    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(1); }, { timeout: 5000 });
+    expect(bubbleNodes()[0]).toBe(node3);
   });
 
   it("never emits sent when the planning deck folds before the first planning message request settles", async () => {

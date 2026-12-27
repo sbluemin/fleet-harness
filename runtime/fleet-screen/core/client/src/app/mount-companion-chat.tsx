@@ -1303,6 +1303,7 @@ function CompanionChatApp({
             {((open && !decking) || closingChat || holdingQuick) && (closingChat && heldChat ? (
               <CompanionServerBody
                 store={heldChat.server}
+                theme={ui.theme}
                 locale={locale}
                 talk={heldChat.talk}
                 onTalk={uiStore.send}
@@ -1317,6 +1318,7 @@ function CompanionChatApp({
             ) : holdingQuick && heldQuick ? (
               <CompanionServerBody
                 store={heldQuick.server}
+                theme={ui.theme}
                 locale={locale}
                 talk={heldQuick.talk}
                 onTalk={uiStore.send}
@@ -1333,6 +1335,7 @@ function CompanionChatApp({
             ) : isTargetActive ? (
               <CompanionServerBody
                 store={activeServer}
+                theme={ui.theme}
                 locale={locale}
                 talk={ui}
                 flowRequest={ui.flowRequest}
@@ -1438,6 +1441,7 @@ function CompanionChatNotice({ state, onQuickHeight, children }: {
 
 function CompanionServerBody({
   store,
+  theme,
   locale,
   talk,
   flowRequest,
@@ -1453,6 +1457,7 @@ function CompanionServerBody({
   quickClosing,
 }: {
   readonly store: ServerStore;
+  readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly talk: AdmiralTalk;
   readonly flowRequest?: CompanionFlowRequestTarget | null;
@@ -1532,7 +1537,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" admiralSide={admiralSide} quickClosing={quickClosing} />;
+  return <CompanionAdmiralChat key={store.id} language={locale} theme={theme} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" admiralSide={admiralSide} quickClosing={quickClosing} />;
 }
 
 /**

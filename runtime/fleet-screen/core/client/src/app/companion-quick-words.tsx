@@ -17,19 +17,22 @@ import { useConsoleState } from "../hooks/use-store.js";
 export function CompanionQuickBubbles({
   reportId,
   language,
+  theme,
   side = "left",
   closing = false,
   onChat,
 }: {
   readonly reportId: string | null;
   readonly language: AdmiralLanguage;
+  /** 컴패니언 별도 창처럼 창 테마가 따로 주어지면 서버 설정보다 창 테마를 따른다. */
+  readonly theme?: "dark" | "light" | undefined;
   readonly side?: "left" | "right" | "center";
   readonly closing?: boolean;
   readonly onChat: () => void;
 }) {
   const { transcript, live } = useAdmiralSnapshot();
   const consoleTheme = useConsoleState().activeTheme;
-  const tone: "dark" | "light" = consoleTheme === "light" ? "light" : "dark";
+  const tone: "dark" | "light" = (theme ?? consoleTheme) === "light" ? "light" : "dark";
   const selection = useMemo(
     () => selectQuickAdmiralMessages(transcript, live, {
       maxCount: QUICK_ADMIRAL_BUBBLE_MAX,

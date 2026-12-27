@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 
 import { getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -63,12 +63,18 @@ function useReducedMotion(): boolean {
   return light || system;
 }
 
+interface StackGeometry {
+  readonly cardTop: number;
+  readonly cardBottom: number;
+  readonly areaHeight: number;
+}
+
 function estimateBubbleHeight(message: QuickAdmiralBubbleMessage, maxLines: number): number {
   const text = message.text.trim();
-  const explicitLines = text ? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 26)), 0) : 0;
+  const explicitLines = text ? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 28)), 0) : 0;
   const lines = Math.max(1, Math.min(maxLines, explicitLines || 1));
   const extra = message.hasCard || explicitLines > maxLines ? 24 : 0;
-  return lines * 21 + 18 + extra;
+  return lines * 20 + 18 + extra;
 }
 
 function QuickBubbleItem({
@@ -115,6 +121,15 @@ function QuickBubbleItem({
   const isLast = index === total - 1;
   const showMore = item.hasCard || truncated;
 
+  const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, a")) return;
+    const selection = typeof window !== "undefined" ? window.getSelection() : null;
+    if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
+    const card = bubbleRef.current?.closest<HTMLElement>(".companion-chat-card");
+    card?.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')?.focus({ preventScroll: true });
+  };
+
   return (
     <div
       ref={bubbleRef}
@@ -125,6 +140,7 @@ function QuickBubbleItem({
       data-first={isFirst || undefined}
       data-last={isLast || undefined}
       data-streaming={item.streaming || undefined}
+      onClick={handleClick}
       style={{
         "--bubble-delay": `${initialDelayRef.current}ms`,
         "--quick-bubble-lines": maxLines,
@@ -188,12 +204,7 @@ export function QuickAdmiralBubbleStack({
   const exitSeqRef = useRef(0);
   const [exiting, setExiting] = useState<readonly ExitingBubble[]>([]);
   const [measureVersion, setMeasureVersion] = useState(0);
-  const [layout, setLayout] = useState<QuickBubbleLayout>(() => ({
-    placement: "above",
-    visibleCount: messages.length,
-    maxStackHeight: 360,
-    compact: false,
-  }));
+  const [geometry, setGeometry] = useState<StackGeometry | null>(null);
 
   useEffect(() => () => {
     for (const timer of exitTimersRef.current.values()) window.clearTimeout(timer);
@@ -214,64 +225,73 @@ export function QuickAdmiralBubbleStack({
     [],
   );
 
-  // 카드와 작업 영역의 크기에 맞춰 말풍선 개수·방향을 그리기 전에 맞춘다.
+  // 카드와 작업 영역의 좌표만 관측하고, 개수·방향은 렌더 중 동기 계산해
+  // 새 말이 늘어날 때(1→2→3) 기존 말풍선이 한 프레임 사라졌다 다시 마운트되지 않게 한다.
+  const hasMessages = messages.length > 0;
   useLayoutEffect(() => {
+    if (!hasMessages) return undefined;
     const root = rootRef.current;
     if (!root) return undefined;
     const card = root.closest<HTMLElement>(".companion-chat-card") ?? root.parentElement;
     const area = card?.offsetParent instanceof HTMLElement ? card.offsetParent : null;
 
-    const compute = (): void => {
-      if (messages.length === 0) {
-        setLayout((prev) => prev.visibleCount === 0 ? prev : { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false });
-        return;
-      }
+    const measureGeometry = (): void => {
       const areaHeight = area?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 0);
       if (!card || areaHeight <= 0) {
-        setLayout((prev) =>
-          prev.placement === "above" && prev.visibleCount === messages.length && !prev.compact
-            ? prev
-            : { placement: "above", visibleCount: messages.length, maxStackHeight: 360, compact: false },
-        );
+        setGeometry((prev) => (prev === null ? prev : null));
         return;
       }
-      const heights = messages.map((msg, idx) => {
-        const isNewest = idx === messages.length - 1;
-        if (isNewest) {
-          return expandedHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 4);
-        }
-        return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 2);
-      });
-      const next = resolveQuickBubbleLayout({
+      const next: StackGeometry = {
         cardTop: card.offsetTop,
         cardBottom: card.offsetTop + card.offsetHeight,
         areaHeight,
-        heights,
-      });
-      setLayout((prev) =>
-        prev.placement === next.placement
-        && prev.visibleCount === next.visibleCount
-        && prev.compact === next.compact
-        && Math.abs(prev.maxStackHeight - next.maxStackHeight) < 2
+      };
+      setGeometry((prev) =>
+        prev !== null
+        && prev.cardTop === next.cardTop
+        && prev.cardBottom === next.cardBottom
+        && prev.areaHeight === next.areaHeight
           ? prev
           : next,
       );
     };
 
-    compute();
+    measureGeometry();
     if (!card || typeof ResizeObserver === "undefined") return undefined;
-    const resizeObserver = new ResizeObserver(compute);
+    const resizeObserver = new ResizeObserver(measureGeometry);
     resizeObserver.observe(card);
     if (area) resizeObserver.observe(area);
-    const attrObserver = new MutationObserver(compute);
+    const attrObserver = new MutationObserver(measureGeometry);
     attrObserver.observe(card, { attributes: true, attributeFilter: ["style", "data-placed"] });
-    window.addEventListener("resize", compute);
+    window.addEventListener("resize", measureGeometry);
     return () => {
       resizeObserver.disconnect();
       attrObserver.disconnect();
-      window.removeEventListener("resize", compute);
+      window.removeEventListener("resize", measureGeometry);
     };
-  }, [messages, measureVersion]);
+  }, [hasMessages]);
+
+  const layout = useMemo<QuickBubbleLayout>(() => {
+    if (messages.length === 0) {
+      return { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false };
+    }
+    if (!geometry || geometry.areaHeight <= 0) {
+      return { placement: "above", visibleCount: messages.length, maxStackHeight: 360, compact: false };
+    }
+    const heights = messages.map((msg, idx) => {
+      const isNewest = idx === messages.length - 1;
+      if (isNewest) {
+        return expandedHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 4);
+      }
+      return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 2);
+    });
+    return resolveQuickBubbleLayout({
+      cardTop: geometry.cardTop,
+      cardBottom: geometry.cardBottom,
+      areaHeight: geometry.areaHeight,
+      heights,
+    });
+  }, [geometry, measureVersion, messages]);
 
   const visible = useMemo(() => {
     if (messages.length === 0 || layout.visibleCount <= 0) return [];

@@ -108,6 +108,8 @@ export interface CompanionAdmiralChatProps {
   readonly onOpenConsole?: (() => void) | undefined;
   /** 바탕화면의 별도 창인가, 콘솔 안의 팝오버인가. 목표를 여는 곳의 안내만 달라진다. */
   readonly host: "desktop" | "console";
+  /** 별도 창의 테마. 주어지면 말풍선이 서버 설정이 아닌 이 창의 테마를 따른다. */
+  readonly theme?: "dark" | "light" | undefined;
   /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
   readonly admiralSide?: "left" | "right" | "center" | undefined;
   /** 퀵 입력이 닫히는 중인가. 말풍선이 함께 부드럽게 물러난다. */
@@ -160,6 +162,7 @@ function CompanionAdmiralStageContent({
   onSelectServer,
   onOpenConsole,
   host,
+  theme,
   admiralSide,
   quickClosing,
 }: Omit<CompanionAdmiralChatProps, "onQuickHeight"> & { readonly enabled: boolean; readonly stage: HTMLElement | null; readonly flowHost: HTMLElement | null; readonly flowScene: FlowSceneState; readonly onWayBack: (back: WayBack) => void }) {
@@ -530,6 +533,7 @@ function CompanionAdmiralStageContent({
                     <CompanionQuickBubbles
                       reportId={reportId}
                       language={language}
+                      theme={theme}
                       side={admiralSide}
                       closing={quickClosing}
                       onChat={onChat}
