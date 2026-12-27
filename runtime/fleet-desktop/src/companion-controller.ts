@@ -940,13 +940,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     });
   };
 
+  /** Windows에서 작업 영역 전체나 그림자 여유(DECK_RIM)까지 덮는 동안, 빈 곳 클릭을 아래 앱으로 넘기기 위해 커서를 살핀다. */
+  const winNeedsHitPoll = (): boolean => chatOpen && (chatHopPhase === "open" || (talk.form === "quick" && quickBubbles.length > 0));
+
   /** 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     if (platform === "win32") {
-      // 열기 비행 동안 창 모양은 작업 영역 전체라, 카드 밖 클릭은 아래 앱으로 넘긴다.
-      const cursor = chatOpen && chatHopPhase === "open" ? deps.displays.getCursorScreenPoint?.() : undefined;
-      if (chatOpen && chatHopPhase === "open" && cursor) {
+      // 열기 비행이나 퀵 말풍선이 떠 있는 동안에는 그림자 여유·말풍선 사이 빈 곳 클릭을 아래 앱으로 넘긴다.
+      const pollHits = winNeedsHitPoll();
+      const cursor = pollHits ? deps.displays.getCursorScreenPoint?.() : undefined;
+      if (pollHits && cursor) {
         const passes = resizeStart === null && moveStart === null && !isPointInChatHit(cursor.x, cursor.y);
         if (passes !== chatPassthrough) {
           chatPassthrough = passes;
@@ -1010,8 +1014,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const startChatHits = (): void => {
     applyChatHits();
-    const needsPoll = platform === "darwin" || (platform === "win32" && chatOpen && chatHopPhase === "open");
-    if (!needsPoll || chatPassthroughTimer !== null) return;
+    const needsPoll = platform === "darwin" || (platform === "win32" && winNeedsHitPoll());
+    if (!needsPoll) {
+      if (platform === "win32") stopChatHits();
+      return;
+    }
+    if (chatPassthroughTimer !== null) return;
     chatPassthroughTimer = setInterval(applyChatHits, CHAT_PASSTHROUGH_POLL_MS);
   };
 
@@ -2489,6 +2497,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     hiddenByWorld = nextWorldHidden;
     if (hiddenByWorld) {
       if (chatOpen) closeChatInternal(true, false);
+      else if (quickFoldTimer !== null) {
+        stopQuickFold();
+        quickBubbles = [];
+        quickBubbleVisuals = [];
+        hideChatWindow();
+        emitChatTargetChanged();
+      }
       stopOverlayPointerSync();
       stopFullScreenMonitor(false);
       if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -2961,9 +2976,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 보이기 전에 높이가 바뀌었으면 그 높이로 그려질 때까지 다시 기다린다.
         showQuickAfter(QUICK_DRAWN_TIMEOUT_MS);
         placeCard(quickBounds());
+        if (platform === "win32") startChatHits();
         emitChatTargetChanged();
       } else if (bubblesChanged) {
-        applyChatHits();
+        if (platform === "win32") startChatHits();
+        else applyChatHits();
         emitChatTargetChanged();
       } else if (visualsChanged) {
         applyChatHits();

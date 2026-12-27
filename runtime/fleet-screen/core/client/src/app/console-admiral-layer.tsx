@@ -1035,7 +1035,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = fal
     !ui.hidden
     && !filming
     && (handoffPhase === "console" || (handoffPhase === "to-world" && worldHopHoldingFloating));
-  const showPopover = !planning && ((shown && !wantsWorld) || closingChat || fadingChat || closingQuick);
+  const showPopover = !planning && (((shown || closingQuick) && !wantsWorld) || closingChat || fadingChat);
   const popoverTalk = closingChat || fadingChat ? lastChatTalkRef.current : closingQuick ? lastQuickTalkRef.current : ui;
   const still = !floatingVisible || decked || chatAvatarHeld ? null : (
     <StillAdmiral
