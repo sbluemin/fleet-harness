@@ -10,6 +10,8 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import {
   ADMIRAL_QUICK_WIDTH,
+  COMPANION_CHAT_DEFAULT_HEIGHT,
+  COMPANION_CHAT_DEFAULT_WIDTH,
   ADMIRAL_WAYS_SIZE,
   carryCompanionHome,
   computeAdmiralQuickBounds,
@@ -65,7 +67,7 @@ import {
 } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
-import type { CompanionStateStore, WindowStateStore } from "./desktop-state.js";
+import type { CompanionStateStore } from "./desktop-state.js";
 import { chatHitBounds, clipBounds, containsBounds, NO_CHAT_OVERFLOW, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
@@ -106,8 +108,6 @@ const WORDS_HANDOFF_MS = 200;
 const CHAT_SHRINK_MS = 500;
 /** 퀵 입력이 닫히며 물러나는 움직임(240ms)이 끝날 때까지 창을 붙드는 시간. */
 const QUICK_CLOSE_MS = 260;
-/** 왼쪽 사이드바와 대화를 함께 놓는 데스크톱 화면 크기. 퀵 입력의 너비는 별개다. */
-const DEFAULT_SCREEN_SIZE = { width: 1080, height: 760 };
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
 const QUICK_DEFAULT_HEIGHT = 92;
 /** 모니터를 넘긴 창이 그려졌다는 소식을 기다리는 한도. */
@@ -153,7 +153,6 @@ export interface CompanionOverlayWindowLike {
 }
 
 export interface CompanionChatWindowLike {
-  useQuickPanel?(quick: boolean): void;
   setViewport(bounds: CompanionBounds | null): void;
   deferFullScreenClose?(close: () => void): boolean;
   readonly webContents: CompanionWebContentsLike;
@@ -200,7 +199,6 @@ export interface CompanionDisplaySource {
 export interface CompanionControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly store: CompanionStateStore;
-  readonly screenBounds?: WindowStateStore;
   readonly initialLocale: string;
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
@@ -421,15 +419,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sessionActive = false;
   // 숨김은 저장해 앱을 다시 켜거나 업데이트 재시작 뒤에도 유지한다.
   let snoozed = prefs.snoozed === true;
-  const savedScreen = deps.screenBounds?.load();
-  let preferredSize = savedScreen ? { width: savedScreen.width, height: savedScreen.height } : DEFAULT_SCREEN_SIZE;
-  let preferredPosition = savedScreen ? { x: savedScreen.x, y: savedScreen.y } : null;
-  const saveScreen = (bounds: Pick<CompanionBounds, "x" | "y">): void => {
-    preferredPosition = { x: bounds.x, y: bounds.y };
-    deps.screenBounds?.save({ ...preferredPosition, ...preferredSize, maximized: false });
-  };
+  /** 사람이 변이나 모서리를 끌어 고른 크기. */
+  let chosenSize = prefs.chatSize;
+  let preferredSize = chosenSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
   let pinnedDisplayId: number | undefined = prefs.displayId;
-  let activeDisplayId: number | undefined = prefs.displayId ?? (savedScreen ? deps.displays.getDisplayMatching?.(savedScreen)?.id : undefined);
+  let activeDisplayId: number | undefined = prefs.displayId;
   let position: CompanionSavedPosition | undefined = prefs.position;
   let shortcutEnabled = prefs.shortcut?.enabled ?? true;
   let shortcutAccelerator =
@@ -446,6 +440,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deps.store.save({
       enabled,
       ...(snoozed ? { snoozed: true } : {}),
+      ...(chosenSize ? { chatSize: chosenSize } : {}),
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
@@ -891,17 +886,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  /** 퀵 입력만 쓰던 앱 위로 온다. 채팅과 더 월드는 다른 창 뒤로 갈 수 있다. */
+  /** 화면을 채운 채팅은 보통 창처럼 다른 창 뒤로 갈 수 있다. */
+  const fillsScreen = (): boolean => talk.form === "chat" && (workAreaHome !== null || beforeSystemLayout !== null);
+
+  /** 제독의 창은 퀵 입력도 채팅도 쓰던 앱 위에 선다. 전체 화면 앱 위에도 뜬다. */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    const quick = talk.form === "quick";
-    chatWindow.useQuickPanel?.(quick);
-    if (quick && nativeDialogGuardDepth === 0) chatWindow.setAlwaysOnTop(true, "floating");
-    else chatWindow.setAlwaysOnTop(false);
-    if (platform === "darwin") {
-      // 일반 창의 높이는 유지하되 퀵 입력에서 돌아올 때 이전 Space로 이동하지 않는다.
-      chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: quick, skipTransformProcessType: true });
-    }
+    const fills = fillsScreen();
+    if (fills || nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
+    else chatWindow.setAlwaysOnTop(true, "floating");
+    if (platform !== "darwin") return;
+    chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: !fills, skipTransformProcessType: true });
   };
 
   /** 화면에서 잰 카드의 자리. */
@@ -1063,8 +1058,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     resizeStart = null;
     if (chatPlaced !== null) chatPlaced = { x: card.x, y: card.y };
     if (changed) {
-      preferredSize = { width: card.width, height: card.height };
-      saveScreen(card);
+      chosenSize = preferredSize = { width: card.width, height: card.height };
+      savePrefs();
     }
     placeCard(card);
     if (roomHeld && !chatWindow?.isFocused()) settleChatRoom();
@@ -1166,25 +1161,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const card = quickBounds();
     return { side, x: workArea.x + x - card.x + cardInRoom.x, y: workArea.y + y - card.y + cardInRoom.y };
   };
-  const chatBounds = (): CompanionBounds => {
-    if (talk.form === "quick") return quickBounds();
-    if (preferredPosition && containsBounds(workArea, { ...preferredPosition, width: 1, height: 1 })) {
-      return fitCompanionBounds(workArea, { ...preferredPosition, ...preferredSize });
-    }
-    const near = computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
-    // 제독이 카드로 들어가므로 그 옆 자리가 좁아도 사이드바나 사람이 고른 폭을 줄이지 않는다.
-    if (chatAnchor && near.width >= preferredSize.width) return near;
-    return fitCompanionBounds(workArea, {
-      x: workArea.x + (workArea.width - preferredSize.width) / 2,
-      y: workArea.y + (workArea.height - preferredSize.height) / 2,
-      ...preferredSize,
-    });
-  };
+  /** 바탕화면에 아직 서지 않은 제독이 돌아갈 자리. 앱을 켜며 연 채팅도 그 곁에 선다. */
+  const restingAnchor = (): CompanionAnchor | null => position && !snoozed
+    ? { x: Math.round(position.xRatio * workArea.width), y: Math.round(position.yRatio * workArea.height) }
+    : null;
+  const chatBounds = (): CompanionBounds => talk.form === "quick"
+    ? quickBounds()
+    : computeCompanionChatBounds(workArea, chatAnchor ?? restingAnchor(), preferredSize);
 
   const setTalk = (next: AdmiralTalk): void => {
     const changesLayer = next.form !== "away" && talk.form !== next.form;
     const enteringQuick = changesLayer && next.form === "quick";
-    const wideningQuick = platform === "darwin" && talk.form === "quick" && next.form === "chat";
     talk = next;
     if (next.form !== "chat") workAreaHome = null;
     if (changesLayer || next.form === "away") cancelQuickShow();
@@ -1192,9 +1179,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       quickStage = "waiting";
       quickMeasured = false;
     }
-    // 닫는 도중 퀵 입력을 다시 열면 지난 화면이, macOS에서 넓히면 사라지는 패널에 새 채팅이 비친다.
-    // 창을 옮기기 전에 가려 두 창이 투명한 상태로 인계하고, 새 화면의 준비 신호로 드러낸다.
-    if ((enteringQuick || wideningQuick) && !deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) {
+    // 닫는 도중 퀵 입력을 다시 열면 지난 화면이 비친다. 새 화면의 준비 신호로 드러낸다.
+    if (enteringQuick && !deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) {
       veilChat(chatWindow);
     }
     if (changesLayer) applyChatLayer();
@@ -1627,7 +1613,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const displaysListChanged = nextDisplaysSig !== lastDisplaysSignature;
     if (changed) {
       workArea = next;
-      workAreaHome = null;
+      if (workAreaHome !== null) {
+        workAreaHome = null;
+        applyChatLayer();
+      }
       clearLiveOverlayAnchor();
       if (chatAnchor) chatAnchor = scaleAnchorToWorkArea(chatAnchor, prevArea, next);
       placeOverlay();
@@ -2459,7 +2448,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!sessionActive || quitting || disposed) return { ok: true };
     if (event.type === "console") event = { type: "chat" };
     if (talk.form === "chat" && (event.type === "summon" || event.type === "press" || event.type === "toggle-chat")
-      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused()) {
+      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused() && (fillsScreen() || !chatWindow.isVisible())) {
+      // 화면을 채운 채팅은 다른 창 뒤에 있을 수 있고, Windows에서는 최소화할 수도 있다. 닫지 않고 앞으로 꺼낸다.
       presentChat(captureFrontmostBeforeActivate());
       return { ok: true };
     }
@@ -3052,7 +3042,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (phase === "start") {
         // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
         chatHome = null;
-        workAreaHome = null;
+        if (workAreaHome !== null) {
+          workAreaHome = null;
+          applyChatLayer();
+        }
         resizeStart = cardBounds();
         roomHeld = platform === "win32";
         applyChatHits();
@@ -3132,7 +3125,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatPlaced = { x: placed.x, y: placed.y };
       placeCard({ x: nextX, y: nextY, width, height }, crossed);
       if (phase === "end") {
-        saveScreen(placed);
         if (pinnedDisplayId !== prefs.displayId) savePrefs();
         moveStart = null;
         moveHome = null;
@@ -3429,6 +3421,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       endChatShrink();
       // 아래쪽 테두리까지 창 안에 그린다.
       placeCard(restore ?? chatRoomBounds({ x, y, width, height }));
+      applyChatLayer();
       emitChatTargetChanged();
     },
 
@@ -3452,6 +3445,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           beforeSystemLayout = null;
           placeCard(fitCompanionBounds(workArea, card), true);
         } else if (platform === "win32") return;
+        applyChatLayer();
         emitChatTargetChanged();
       }
       if (platform === "darwin") syncFullScreenMonitor();

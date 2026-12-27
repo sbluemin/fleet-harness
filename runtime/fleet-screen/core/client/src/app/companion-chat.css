@@ -544,23 +544,54 @@
   pointer-events: none;
 }
 
-/* 퀵 입력과 채팅의 좌표계가 다르다. 채팅은 첫 장부터 최종 폭으로 배치하고 제독은 따로 이동한다. */
 .companion-chat-shell.companion-chat-card { transition: none; }
 .companion-chat-shell.companion-chat-card[data-form="quick"] { justify-content: flex-end; }
+
+/* 플로우를 크게 펼치거나 되돌릴 때만 카드의 변이 이어서 움직인다. */
+.companion-chat-shell.companion-chat-card[data-enlarging]:not([data-gesture]) {
+  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring);
+}
+
+/* 퀵 입력에서 채팅까지 이어서 자라는 카드의 면. 본문은 최종 폭으로 놓인 채 그 위에 떠오른다. */
+.companion-chat-shell.companion-chat-growth {
+  /* 퀵 입력 카드의 자리. 카드마다 인라인으로 준다. */
+  --grow-left: 0px;
+  --grow-top: 0px;
+  --grow-width: 0px;
+  --grow-height: 0px;
+  position: absolute;
+  border-radius: 14px;
+  pointer-events: none;
+  animation: companion-chat-grow 340ms var(--ease-spring);
+}
+@keyframes companion-chat-grow {
+  from {
+    left: var(--grow-left);
+    top: var(--grow-top);
+    width: var(--grow-width);
+    height: var(--grow-height);
+    background: var(--popover-face);
+  }
+}
+.companion-chat-shell.companion-chat-card[data-growing] { background: none; box-shadow: none; }
+.companion-chat-card[data-growing]::after { box-shadow: none; }
 
 .companion-chat-card[data-placing] :is(.objective-records-side-bar, .conversation-stage, .conversation-band) {
   transition: none;
 }
-/* 배치 중에는 배경과 닫기 단추도 본문과 함께 가린다. 비행 층은 카드 밖에서 계속 움직인다. */
+/* 배치 중에는 닫기 단추도 본문과 함께 가린다. 비행 층은 카드 밖에서 계속 움직인다. */
 .companion-chat-card[data-placing][data-widened] { opacity: 0; }
 
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened]:not([data-placing], [data-hop-closing]) {
-    animation: companion-chat-unfold 140ms ease-out;
-  }
-}
+.companion-chat-card[data-growing]:not([data-placing], [data-hop-closing]) { animation: companion-chat-unfold 240ms ease-out; }
 @keyframes companion-chat-unfold {
-  from { opacity: 0; }
+  0%, 15% { opacity: 0; }
+}
+
+:root[data-reduce-motion="on"] .companion-chat-shell:is(.companion-chat-growth, .companion-chat-card[data-growing]) { animation: none; }
+:root[data-reduce-motion="on"] .companion-chat-shell.companion-chat-card[data-enlarging] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-shell.companion-chat-growth, .companion-chat-card[data-growing]:not([data-placing], [data-hop-closing]) { animation: none; }
+  .companion-chat-shell.companion-chat-card[data-enlarging] { transition: none; }
 }
 
 /* 높이를 재기 전의 모습은 보이지 않는다. */

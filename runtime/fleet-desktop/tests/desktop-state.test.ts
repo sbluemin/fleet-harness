@@ -15,24 +15,20 @@ describe("desktop state", () => {
   };
   afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 
-  it("keeps zoom, window, and browser strip together in one file and survives a corrupt part", () => {
+  it("keeps zoom and browser strip together in one file and survives a corrupt part", () => {
     const file = statePath();
     const state = createDesktopState(file);
     state.zoom.save(1.5);
-    state.window.save({ x: 10, y: 20, width: 1200, height: 800, maximized: true });
     state.browserStrip.save({ pinned: true, orientation: "horizontal", autoExpand: false });
     state.zoom.save(-1);
     expect(createDesktopState(file).zoom.load()).toBe(-1);
-    expect(createDesktopState(file).window.load()).toEqual({ x: 10, y: 20, width: 1200, height: 800, maximized: true });
     expect(createDesktopState(file).browserStrip.load()).toEqual({ pinned: true, orientation: "horizontal", autoExpand: false });
 
-    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, window: { x: "left", width: 1 }, browserStrip: { pinned: true, orientation: "diagonal", autoExpand: true } }));
+    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, browserStrip: { pinned: true, orientation: "diagonal", autoExpand: true } }));
     expect(state.zoom.load()).toBe(2);
-    expect(state.window.load()).toBeNull();
     expect(state.browserStrip.load()).toBeNull();
     fs.writeFileSync(file, "{broken");
     expect(state.zoom.load()).toBe(0);
-    expect(state.window.load()).toBeNull();
     expect(state.browserStrip.load()).toBeNull();
   });
 
@@ -40,8 +36,8 @@ describe("desktop state", () => {
     const blocker = statePath();
     fs.writeFileSync(blocker, "file");
     const state = createDesktopState(path.join(blocker, "nested", "desktop-state.json"));
-    expect(() => state.window.save({ x: 0, y: 0, width: 1000, height: 700, maximized: false })).not.toThrow();
-    expect(state.window.load()).toBeNull();
+    expect(() => state.zoom.save(1)).not.toThrow();
+    expect(state.zoom.load()).toBe(0);
   });
 
   it("defaults companion setting to always-on, persists snoozed state, and preserves sibling fields", () => {
@@ -50,7 +46,7 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual({ enabled: true });
 
     state.zoom.save(1);
-    const prefs = { enabled: true, snoozed: true };
+    const prefs = { enabled: true, snoozed: true, chatSize: { width: 576, height: 480 } };
     state.companion.save(prefs);
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);

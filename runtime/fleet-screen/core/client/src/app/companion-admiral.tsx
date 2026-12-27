@@ -27,6 +27,7 @@ import {
   enterAdmiralPlanning,
   focusAdmiralAsk,
   focusAdmiralComposer,
+  hasVisibleAdmiralTranscript,
   isAdmiralRailVisible,
   loadAdmiralState,
   openAdmiralDelegationInRail,
@@ -67,7 +68,7 @@ import {
   useCompanionReviews,
   type CompanionNoticeFocus,
 } from "./companion-notice-cards.js";
-import type { ChatAdmiralWays } from "./companion-chat-ways.js";
+import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { useReviewFold } from "./companion-review-fold.js";
 import { commanderIdOf, commanderKey, CompanionPartnerHeader, type CompanionReturn } from "./companion-partner-header.js";
@@ -388,7 +389,7 @@ function CompanionAdmiralStageContent({
   }, [stage]);
   if (behind !== null && partnerId === null && partners.length > 0) setPicked(null);
   // 제독과 아직 나눈 말이 없는 첫 화면은 가운데 제독이 대신한다. 사령관과의 대화는 비어 있어도 돌아갈 길을 남긴다.
-  const headed = chatting;
+  const headed = chatting && (picked !== null || hasVisibleAdmiralTranscript(snap));
   const focused = useRef(0);
   const branches = snap.state?.delegations;
 
@@ -485,8 +486,8 @@ function CompanionAdmiralStageContent({
   const planNavigation = useMemo<AdmiralNavigationOverrides>(() => ({
     ...links,
     openPlanning: () => onTalk({ type: "planning", on: true }),
-    avatarInHeader: true,
-  }), [links, onTalk]);
+    welcomeSeat: (avatar) => <WelcomeWaysSeat ways={chatWays} language={language} name={admiralName}>{avatar}</WelcomeWaysSeat>,
+  }), [admiralName, chatWays, language, links, onTalk]);
 
   const planned = useRef(0);
   const ready = visible && enabled && snap.installed;

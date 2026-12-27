@@ -21,7 +21,6 @@ export interface DesktopViewStack {
   layoutConsole(): Rectangle;
   /** 창 안의 문서 좌표계. null이면 창과 일치한다. */
   setViewport(bounds: Rectangle | null): void;
-  moveTo(window: BaseWindow): void;
   /**
    * `--own-screen` 팝업 층 뷰 풀(고정 4칸)의 주차·활성 뷰 목록을 스택에 반영한다.
    * - `parked`: 불투명한 `consoleView` 뒤에 두어 컴포지터를 따뜻하게 유지한다(0ms 빈 프레임 방지).
@@ -165,14 +164,6 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
     layoutConsole,
     setViewport(bounds) {
       pinned = bounds;
-      layoutConsole();
-    },
-    moveTo(window) {
-      if (window === base) return;
-      base = window;
-      pinned = null;
-      if (viewport) base.contentView.addChildView(viewport);
-      relayout();
       layoutConsole();
     },
     setPopupPool(next) {

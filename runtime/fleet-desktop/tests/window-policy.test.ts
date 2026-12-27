@@ -34,9 +34,8 @@ describe("secure window policy", () => {
       screenPreloadPath: "/preload.cjs",
     });
     expect(baseCtor).toHaveBeenCalledWith(expect.objectContaining({
-      frame: false, transparent: true, skipTaskbar: false, minimizable: true, fullscreenable: true,
+      type: "panel", alwaysOnTop: true, frame: false, transparent: true, fullscreenable: true, skipTaskbar: false,
     }));
-    expect(baseCtor).not.toHaveBeenCalledWith(expect.objectContaining({ type: "panel" }));
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       backgroundThrottling: true, session, preload: "/preload.cjs",
