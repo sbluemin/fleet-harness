@@ -147,7 +147,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
           }));
         }}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.nativeEvent.isComposing || event.repeat) return;
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat) return;
           event.preventDefault();
           void submit();
         }}

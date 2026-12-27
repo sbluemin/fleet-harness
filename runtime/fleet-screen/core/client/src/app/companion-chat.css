@@ -616,8 +616,17 @@
   container-type: normal;
 }
 
+/* 창이 새 높이를 돌려주기 전에도 카드의 면과 말풍선은 같은 위쪽 모서리를 따른다. */
+.companion-chat-shell.companion-chat-card[data-form="quick"]:has(> .companion-admiral-stage) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .companion-chat-card .companion-admiral-stage[data-form="quick"] {
   position: relative;
+  border-radius: inherit;
+  background: var(--popover-face);
+  box-shadow: var(--companion-chat-rim), var(--companion-chat-drop);
   display: flex;
   flex: none;
   flex-direction: column;
@@ -720,6 +729,11 @@
   background: none;
   box-shadow: none;
 }
+
+/* 독 전체가 실제 높이 사이를 움직인다. 답란을 별도로 접으면 두 칸의 높이가 한꺼번에 잡혀 말풍선까지 튄다. */
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot { justify-content: flex-end; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .commodore-decision-detail { transition: none; }
+.companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-composer-with-modes[hidden] { display: none; }
 
 /* 금색 선과 눈금이 카드 전체를 두르므로, 질문 줄과 입력창 사이를 벌리지 않는다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .objectives-commodore-foot > .commodore-decision-shell + .admiral-composer-with-modes:has(> .admiral-composer-ring) {

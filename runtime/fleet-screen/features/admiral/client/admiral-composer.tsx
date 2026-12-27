@@ -65,6 +65,8 @@ interface AdmiralComposerSharedProps {
 }
 
 interface AdmiralComposerProps extends AdmiralComposerSharedProps {
+  /** 질문에 답하는 동안에도 초안과 선택 범위를 가진 입력칸을 유지한다. */
+  readonly hidden?: boolean;
   readonly compact?: boolean;
   /** 작전 입안을 골랐다. 고른 모드를 켜거나 다른 자리로 넘기는 것은 부르는 쪽이 정한다. */
   readonly onPlanPick: () => void;
@@ -179,7 +181,7 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
 }
 
 /** 모드 캡슐까지 갖춘 입력창. */
-export function AdmiralComposer({ compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
+export function AdmiralComposer({ hidden, compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const { draft, value } = useAdmiralDraft();
@@ -280,6 +282,7 @@ export function AdmiralComposer({ compact, composer, language, actions, slashCom
   return (
     <div
       ref={capsuleRef}
+      hidden={hidden}
       className={`fc-composer-capsule objectives-commodore-composer admiral-composer-with-modes${attachments.items.length ? " has-attachments" : ""}${mode === "full" ? " is-admiral-mode-full" : mode === "plan" ? " is-admiral-mode-plan" : ""}`}
       data-admiral-mode={mode}
       onClick={(event) => {
