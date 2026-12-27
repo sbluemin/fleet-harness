@@ -1,7 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   compareTasksNewestFirst,
@@ -16,11 +15,8 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
-import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
 import { linkAdmiralReport } from "./admiral-report-reply.js";
 import { useLiveObjectiveRows } from "../../commodore/client/use-live-objective-rows.js";
-import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
-import { movePanelTitle, PanelFadeSwitch, panelSheetTitle } from "../../commodore/client/panel-fade.js";
 import {
   findAnyObjective,
   findFinishedObjective,
@@ -30,22 +26,15 @@ import {
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../workspace/client/avatars.js";
 import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
-import {
-  ClusterRowProgressRing,
-  CompactObjectiveStatusChip,
-  SideBarClusterRow,
-  type SideBarRowItem,
-} from "../../workspace/client/sidebar/side-bar-cluster-row.js";
-import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
-import { SidebarToolUseTitle } from "../../workspace/client/sidebar/tool-use-title.js";
+import { ActivityObjectiveRow } from "../../commodore/client/activity-objective-row.js";
+import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
 import { useTaskforces } from "../../commodore/client/taskforce/state.js";
 import {
-  CloseGlyph,
-  FilterGlyph,
+  ObjectivePanelBody,
   ObjectivePanelShell,
-  SearchGlyph,
+  useObjectivePanelList,
 } from "../../commodore/client/commodore-objective-panel.js";
 import { prefersReducedMotion } from "../../commodore/client/motion.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../../../core/client/src/runtime/screen-storage.js";
@@ -461,95 +450,6 @@ function branchMongleState(branch: TaskCommodoreBranch): MongleState {
   return "idle";
 }
 
-/**
- * 제독 활동 트리·상세 시트의 목표 한 줄.
- * 좌측 사이드바 컴팩트 목표 행(`SideBarClusterRow`, `compactObjective`, `showCommanderAvatar={false}`)과
- * 같은 형식(상태 칩 · 제목/도구 사용 표시 · 우측 분수 + 원형 진행 링)을 유지하며,
- * 라이브 클러스터가 없는 완료·보관·과거 기록 목표에서도 같은 부품과 레이아웃으로 표현한다.
- */
-function AdmiralCompactObjectiveRow({
-  objective,
-  liveItem,
-  language,
-  onOpen,
-}: {
-  readonly objective: ResolvedTaskObjective;
-  readonly liveItem: SideBarRowItem | null;
-  readonly language: AdmiralLanguage;
-  readonly onOpen: () => void;
-}) {
-  const admiralT = getAdmiralT(language);
-  const consoleT = getConsoleT(language);
-  const handleFocus = useCallback(() => {
-    onOpen();
-  }, [onOpen]);
-
-  if (liveItem) {
-    return (
-      <ol className="admiral-objective-row-list side-bar-group-chips">
-        <SideBarClusterRow
-          item={liveItem}
-          selected={false}
-          showCommanderAvatar={false}
-          compactObjective
-          onFocus={handleFocus}
-        />
-      </ol>
-    );
-  }
-
-  const title = objective.title || admiralT("admiral.rail.action.openObjective");
-  const tone = objectiveSummaryChipTone(objective);
-  const chipLabel = consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
-  const progress = objective.missionsTotal > 0
-    ? { done: objective.missionsDone, total: objective.missionsTotal }
-    : null;
-  const ariaLabel = [
-    title,
-    chipLabel,
-    progress ? `${progress.done}/${progress.total}` : "",
-  ].filter(Boolean).join(", ");
-
-  return (
-    <ol className="admiral-objective-row-list side-bar-group-chips">
-      <li
-        className="side-bar-cluster-row side-bar-cluster-row--conversation side-bar-cluster-row--compact-objective"
-        data-cluster-row-id={objective.objectiveId}
-        data-compact-tone={tone}
-        onClick={(event) => {
-          if ((event.target as Element).closest("button, input, a")) return;
-          onOpen();
-        }}
-      >
-        <button
-          type="button"
-          className="side-bar-cluster-row-main"
-          aria-label={ariaLabel}
-          onClick={onOpen}
-        >
-          <span className="side-bar-cluster-row-head">
-            <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
-            <span className="side-bar-cluster-row-title-slot">
-              <SidebarToolUseTitle
-                text={<><SwarmGlyph mode={objective.executionMode} />{title}</>}
-                toolUsing={false}
-                titleClassName="side-bar-cluster-row-title"
-              />
-            </span>
-          </span>
-        </button>
-        <span className="side-bar-cluster-row-aside" aria-hidden="true">
-          {progress ? (
-            <span className="side-bar-cluster-row-progress-static">
-              <ClusterRowProgressRing progress={progress} />
-            </span>
-          ) : null}
-        </span>
-      </li>
-    </ol>
-  );
-}
-
 const ActivityTabGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M2 8.5h2.7l1.6-4.2 2.4 7.4 1.7-3.2H14" />
@@ -567,13 +467,6 @@ const ChatGlyph = () => (
     <path d="M2.5 3.5h11V11H8l-3 2.5V11H2.5z" />
   </svg>
 );
-
-function objectiveRowTitle(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
-  for (const item of listEl?.querySelectorAll<HTMLElement>("[data-admiral-objective-item]") ?? []) {
-    if (item.dataset.admiralObjectiveItem === objectiveId) return item.querySelector<HTMLElement>(".side-bar-cluster-row-head");
-  }
-  return null;
-}
 
 /** 작전의 가장 최근 보고. 전문은 채팅에만 두고 여기서는 그 자리와 첫 줄만 쓴다. */
 interface TaskReport {
@@ -689,10 +582,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [isDrawerViewport]);
 
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const listCloseRef = useRef<HTMLButtonElement | null>(null);
-  const sheetCloseRef = useRef<HTMLButtonElement | null>(null);
-  const embeddedSurfaceRef = useRef<HTMLDivElement | null>(null);
-  const shownObjectiveRef = useRef<string | null>(null);
   const sectionIdBase = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -706,7 +595,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const searchSeqRef = useRef(0);
   const prevConnectionEpochRef = useRef(snap.connectionEpoch);
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
-  const listContainerRef = useRef<HTMLDivElement | null>(null);
   /** 펼친 작전은 하나뿐이다. */
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const stopFollowRef = useRef<(() => void) | null>(null);
@@ -716,8 +604,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
   const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const [recallFailedTaskId, setRecallFailedTaskId] = useState<string | null>(null);
-  const listScrollTopRef = useRef(0);
   const lastObjectiveRowRef = useRef<string | null>(null);
+
+  const panel = useObjectivePanelList(
+    String(snap.connectionEpoch), expandedObjectiveId, railVisible, lastObjectiveRowRef, "data-admiral-objective-item", "origin",
+  );
+  const { listRef: listContainerRef, stageRef: embeddedSurfaceRef } = panel;
 
   // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
   const tasks = state?.tasks ?? [];
@@ -756,8 +648,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setOpenTaskId(null);
     setRevealedTaskId(null);
     setExpandedObjectiveId(null);
-    listScrollTopRef.current = 0;
-    lastObjectiveRowRef.current = null;
   }, [snap.connectionEpoch]);
 
   useEffect(() => { setRevealedPast(null); }, [snap.connectionEpoch, clearedThrough]);
@@ -1090,6 +980,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [uncoverChat]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
+    stopFollowRef.current?.();
     lastObjectiveRowRef.current = objectiveId;
     setExpandedObjectiveId(objectiveId);
   }, []);
@@ -1102,50 +993,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setExpandedObjectiveId(targetId);
     return true;
   }, []);
-
-  const detailOpen = expandedObjectiveId !== null;
-
-  const [detailAutoFocus, setDetailAutoFocus] = useState<{
-    readonly expandedId: string | null;
-    readonly active: boolean;
-  }>(() => ({ expandedId: expandedObjectiveId, active: false }));
-  if (
-    detailAutoFocus.expandedId !== expandedObjectiveId
-    || (!railVisible && detailAutoFocus.active)
-  ) {
-    setDetailAutoFocus({
-      expandedId: expandedObjectiveId,
-      active: railVisible && expandedObjectiveId !== null,
-    });
-  }
-
-  // 목록으로 돌아올 때 직전 스크롤 위치와 클릭한 목표 행 초점을 복원한다.
-  useLayoutEffect(() => {
-    const list = listContainerRef.current;
-    if (expandedObjectiveId) {
-      shownObjectiveRef.current = expandedObjectiveId;
-      if (list) listScrollTopRef.current = list.scrollTop;
-      if (lastObjectiveRowRef.current === expandedObjectiveId) {
-        movePanelTitle(objectiveRowTitle(list, expandedObjectiveId), panelSheetTitle(embeddedSurfaceRef.current, false));
-      }
-      return;
-    }
-    if (list) list.scrollTop = listScrollTopRef.current;
-    if (lastObjectiveRowRef.current) {
-      const targetId = lastObjectiveRowRef.current;
-      lastObjectiveRowRef.current = null;
-      if (targetId === shownObjectiveRef.current) {
-        movePanelTitle(panelSheetTitle(embeddedSurfaceRef.current, true), objectiveRowTitle(list, targetId));
-      }
-      const items = list?.querySelectorAll<HTMLElement>("[data-admiral-objective-item]") ?? [];
-      for (const item of items) {
-        if (item.dataset.admiralObjectiveItem === targetId) {
-          (item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item).focus({ preventScroll: true });
-          break;
-        }
-      }
-    }
-  }, [expandedObjectiveId]);
 
   const handleClose = useCallback(() => {
     if (isEmbedded) {
@@ -1456,12 +1303,19 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                             className="admiral-task-objective-item"
                             data-admiral-objective-item={objective.objectiveId}
                           >
-                            <AdmiralCompactObjectiveRow
-                              objective={objective}
-                              liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
-                              language={language}
-                              onOpen={() => handleOpenObjective(objective.objectiveId)}
-                            />
+                            <ol className="admiral-objective-row-list side-bar-group-chips">
+                              <ActivityObjectiveRow
+                                liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
+                                objectiveId={objective.objectiveId}
+                                title={objective.title || t("admiral.rail.action.openObjective")}
+                                executionMode={objective.executionMode}
+                                tone={objectiveSummaryChipTone(objective)}
+                                missionsDone={objective.missionsDone}
+                                missionsTotal={objective.missionsTotal}
+                                language={language}
+                                onOpen={() => handleOpenObjective(objective.objectiveId)}
+                              />
+                            </ol>
                           </li>
                         ))}
                       </ul>
@@ -1517,24 +1371,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     );
   };
 
-  // 목록과 상세의 닫기 버튼은 함께 교차하므로 각자 두고, 패널 셸에는 지금 보이는 쪽을 알린다.
-  useLayoutEffect(() => {
-    closeButtonRef.current = detailOpen ? sheetCloseRef.current : listCloseRef.current;
-  });
-  const closeButton = (ref: RefObject<HTMLButtonElement | null>) => (
-    <button
-      ref={ref}
-      type="button"
-      className="commodore-objective-panel-close-btn"
-      data-objective-panel-close=""
-      aria-label={t("admiral.rail.closeAria")}
-      title={t("admiral.rail.closeAria")}
-      onClick={handleClose}
-    >
-      <CloseGlyph />
-    </button>
-  );
-
   const handleOpenSheetCommodore = () => {
     const owner = expandedObjectiveId && findAnyObjective(expandedObjectiveId)?.commodoreId;
     if (!owner) return;
@@ -1551,7 +1387,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       areaWidth={areaWidth}
       language={language}
       accent={admiralAccent}
-      panelMode={detailOpen ? "detail" : "list"}
+      panelMode={panel.detailOpen ? "detail" : "list"}
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleClose}
       onEscape={handleEscape}
@@ -1565,172 +1401,122 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       widthKey={ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY}
       testId="admiral-activity-panel"
       renderBody={() => (
-        <div ref={embeddedSurfaceRef} className="commodore-objective-panel-stage admiral-activity-stage">
-          <div className="commodore-objective-panel-search-wrap admiral-activity-search panel-fade" inert={detailOpen} data-hidden={detailOpen}>
-            <div className="commodore-objective-panel-top-row">
-                <div className="commodore-objective-panel-search">
-                  <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-                  <input
-                    type="search"
-                    className="commodore-objective-panel-search-input"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder={t("admiral.rail.searchPlaceholder")}
-                    aria-label={t("admiral.rail.searchPlaceholder")}
-                    data-testid="admiral-activity-search"
-                  />
+        <ObjectivePanelBody
+          panel={panel}
+          coverSearch={{ stageClass: "admiral-activity-stage", listClass: "admiral-pane" }}
+          search={{
+            state: { searchQuery: query, filter, filterOpen },
+            options: ["all", "attention", "active", "recent"],
+            filterLabel,
+            summary: (label) => t("admiral.rail.activeFilterSummary", { filter: label, shown: visibleCount, total: baseTotalCount }),
+            placeholder: t("admiral.rail.searchPlaceholder"),
+            filterAria: t("admiral.rail.filterAria"),
+            clearLabel: t("admiral.rail.clearFilter"),
+            closeLabel: t("admiral.rail.closeAria"),
+            closeButtonRef,
+            onSearch: setQuery,
+            onFilter: setFilter,
+            onToggle: () => setFilterOpen((prev) => !prev),
+            onClose: handleClose,
+            className: "admiral-activity-search",
+            testId: "admiral-activity-search",
+          }}
+          sheet={() => ({
+            accent: admiralAccent,
+            language,
+            hideWorldShortcut: isEmbedded,
+            backLabel: t("admiral.rail.backAria"),
+            onClose: handleBackToList,
+            resolveTimeline: !nav,
+            onOpenCommodore: nav ? undefined : handleOpenSheetCommodore,
+            onOpenObjective: nav ? null : undefined,
+            onSelectObjective: handleSelectRelatedObjective,
+          })}
+          renderList={() => (
+            <>
+              {visibleCount === 0 ? (
+                <div className="admiral-panel-empty-wrap">
+                  <p className="commodore-objective-panel-empty">
+                    {isSearching && historyLoading
+                      ? t("admiral.rail.searchingHistory")
+                      : isSearching || filter !== "all"
+                        ? t("admiral.rail.emptyFiltered")
+                        : t("admiral.rail.empty")}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {showAttention && attentionRows.length > 0 ? (
+                    <ObjectiveStatusSection
+                      section="attention"
+                      idBase={sectionIdBase}
+                      label={`${t("admiral.rail.section.attention")} (${attentionRows.length})`}
+                      open={isSectionOpen("attention")}
+                      onToggle={() => toggleSection("attention")}
+                    >
+                      {attentionRows.map(renderTaskItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+
+                  {showActive && activeRows.length > 0 ? (
+                    <ObjectiveStatusSection
+                      section="active"
+                      idBase={sectionIdBase}
+                      label={`${t("admiral.rail.section.active")} (${activeRows.length})`}
+                      open={isSectionOpen("active")}
+                      onToggle={() => toggleSection("active")}
+                    >
+                      {activeRows.map(renderTaskItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+
+                  {showRecent && recentRows.length > 0 ? (
+                    <ObjectiveStatusSection
+                      section="recent"
+                      idBase={sectionIdBase}
+                      label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
+                      action={!isSearching && isSectionOpen("recent") && state && hasUnacknowledgedTasks(state) ? (
+                        <button
+                          type="button"
+                          className="admiral-task-acknowledge"
+                          onClick={() => void acknowledgeAdmiral()}
+                        >
+                          {t("admiral.rail.acknowledgeAll")}
+                        </button>
+                      ) : null}
+                      open={isSectionOpen("recent")}
+                      onToggle={() => toggleSection("recent")}
+                    >
+                      {recentRows.map(renderTaskItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+                </>
+              )}
+
+              {isSearching && historyNextOffset !== undefined ? (
+                <div className="admiral-older-footer" data-testid="admiral-history-more-footer">
                   <button
                     type="button"
-                    className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-                    data-filter-active={filter !== "all" ? filter : undefined}
-                    aria-label={t("admiral.rail.filterAria")}
-                    aria-pressed={filterOpen || filter !== "all"}
-                    title={t("admiral.rail.filterAria")}
-                    onClick={() => setFilterOpen((prev) => !prev)}
+                    className="admiral-history-search-btn"
+                    data-testid="admiral-history-load-more"
+                    disabled={historyLoadingMore}
+                    onClick={handleLoadMoreHistory}
                   >
-                    <FilterGlyph />
-                    {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
+                    {historyLoadingMore ? t("admiral.rail.loadingMore") : t("admiral.rail.loadMore")}
                   </button>
                 </div>
-              {closeButton(listCloseRef)}
-            </div>
-            {filterOpen ? (
-              <div className="commodore-objective-panel-filters" role="group" aria-label={t("admiral.rail.filterAria")}>
-                {(["all", "attention", "active", "recent"] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
-                    aria-pressed={filter === option}
-                    onClick={() => setFilter(option)}
-                  >
-                    {filterLabel(option)}
-                  </button>
-                ))}
-              </div>
-            ) : filter !== "all" ? (
-              <div className="commodore-objective-panel-active-filter">
-                <button
-                  type="button"
-                  className="commodore-objective-panel-active-filter-chip"
-                  data-active-filter-chip={filter}
-                  aria-label={`${filterLabel(filter)} · ${t("admiral.rail.clearFilter")}`}
-                  onClick={() => setFilter("all")}
-                >
-                  <span>{t("admiral.rail.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: baseTotalCount })}</span>
-                  <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+              ) : null}
 
-          <div className="commodore-objective-panel-stage panel-fade" data-hidden={detailOpen}>
-            <div ref={listContainerRef} className="commodore-objective-panel-list admiral-pane" inert={detailOpen}>
-              <div className="commodore-objective-panel-list-content">
-                {visibleCount === 0 ? (
-                  <div className="admiral-panel-empty-wrap">
-                    <p className="commodore-objective-panel-empty">
-                      {isSearching && historyLoading
-                        ? t("admiral.rail.searchingHistory")
-                        : isSearching || filter !== "all"
-                          ? t("admiral.rail.emptyFiltered")
-                          : t("admiral.rail.empty")}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    {showAttention && attentionRows.length > 0 ? (
-                      <ObjectiveStatusSection
-                        section="attention"
-                        idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.attention")} (${attentionRows.length})`}
-                        open={isSectionOpen("attention")}
-                        onToggle={() => toggleSection("attention")}
-                      >
-                        {attentionRows.map(renderTaskItem)}
-                      </ObjectiveStatusSection>
-                    ) : null}
-
-                    {showActive && activeRows.length > 0 ? (
-                      <ObjectiveStatusSection
-                        section="active"
-                        idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.active")} (${activeRows.length})`}
-                        open={isSectionOpen("active")}
-                        onToggle={() => toggleSection("active")}
-                      >
-                        {activeRows.map(renderTaskItem)}
-                      </ObjectiveStatusSection>
-                    ) : null}
-
-                    {showRecent && recentRows.length > 0 ? (
-                      <ObjectiveStatusSection
-                        section="recent"
-                        idBase={sectionIdBase}
-                        label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
-                        action={!isSearching && isSectionOpen("recent") && state && hasUnacknowledgedTasks(state) ? (
-                          <button
-                            type="button"
-                            className="admiral-task-acknowledge"
-                            onClick={() => void acknowledgeAdmiral()}
-                          >
-                            {t("admiral.rail.acknowledgeAll")}
-                          </button>
-                        ) : null}
-                        open={isSectionOpen("recent")}
-                        onToggle={() => toggleSection("recent")}
-                      >
-                        {recentRows.map(renderTaskItem)}
-                      </ObjectiveStatusSection>
-                    ) : null}
-                  </>
-                )}
-
-                {isSearching && historyNextOffset !== undefined ? (
-                  <div className="admiral-older-footer" data-testid="admiral-history-more-footer">
-                    <button
-                      type="button"
-                      className="admiral-history-search-btn"
-                      data-testid="admiral-history-load-more"
-                      disabled={historyLoadingMore}
-                      onClick={handleLoadMoreHistory}
-                    >
-                      {historyLoadingMore ? t("admiral.rail.loadingMore") : t("admiral.rail.loadMore")}
-                    </button>
-                  </div>
-                ) : null}
-
-                {!isSearching && hiddenArchiveCount > 0 ? (
-                  <div className="admiral-older-footer" data-testid="admiral-older-footer">
-                    <span className="admiral-older-footer-note">
-                      {t("admiral.rail.olderHint", { n: hiddenArchiveCount })}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
-          <PanelFadeSwitch key={snap.connectionEpoch} className="commodore-objective-panel-detail">
-            {expandedObjectiveId ? (
-              <CommandBoardCardSheet
-                key={expandedObjectiveId}
-                objectiveId={expandedObjectiveId}
-                accent={admiralAccent}
-                closing={!railVisible}
-                language={language}
-                hideWorldShortcut={isEmbedded}
-                backLabel={t("admiral.rail.backAria")}
-                autoFocusClose={detailAutoFocus.active}
-                onClose={handleBackToList}
-                headerAction={closeButton(sheetCloseRef)}
-                resolveTimeline={!nav}
-                onOpenCommodore={nav ? undefined : handleOpenSheetCommodore}
-                onOpenObjective={nav ? null : undefined}
-                onSelectObjective={handleSelectRelatedObjective}
-              />
-            ) : null}
-          </PanelFadeSwitch>
-        </div>
+              {!isSearching && hiddenArchiveCount > 0 ? (
+                <div className="admiral-older-footer" data-testid="admiral-older-footer">
+                  <span className="admiral-older-footer-note">
+                    {t("admiral.rail.olderHint", { n: hiddenArchiveCount })}
+                  </span>
+                </div>
+              ) : null}
+            </>
+          )}
+        />
       )}
     />
   );
