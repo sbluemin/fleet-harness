@@ -26,6 +26,7 @@ export default {
       description: { ko: "금빛 밧줄을 둘러 물에 젖어도 잡기 쉬워요.", en: "A golden rope gives wet hands something to grip." },
       hint: { ko: "습지 나룻배를 타고 노를 저어요.", en: "Row the wetland ferry on its first trip." },
       model: "ring.glb",
+      scale: 0.82, offset: [0.085, 0, 0.105],
       unlock: { kind: "record", id: "boat:trips" },
     },
     {
@@ -50,6 +51,7 @@ export default {
       description: { ko: "항구를 비추던 빨간 지붕 등대가 한 손에 쏙 들어와요.", en: "The harbor’s red-roofed beacon fits in one hand." },
       hint: { ko: "항구 북쪽 언덕의 등대 앞으로 가요.", en: "Walk up to the lighthouse north of the harbor." },
       model: "lantern.glb",
+      offset: [0.04, 0, 0.045],
       unlock: { kind: "discover", x: 411.5, z: -86, radius: 5 },
     },
     {
@@ -58,6 +60,7 @@ export default {
       description: { ko: "산호빛 가리비를 작은 구슬 사이에 달았어요.", en: "A coral-colored scallop hangs between tiny beads." },
       hint: { ko: "부채가리비와 소라 고둥을 엮어요.", en: "String a Fan Scallop and a Spiral Conch together." },
       model: "scallop.glb",
+      offset: [0, 0.025, 0],
       unlock: { kind: "craft", costs: [{ id: "shell:scallop", count: 1 }, { id: "shell:conch", count: 1 }] },
     },
     {
@@ -66,6 +69,7 @@ export default {
       description: { ko: "마개를 꼭 닫아 작은 파도 한 줄을 가뒀어요.", en: "A tight cork keeps a single wave inside." },
       hint: { ko: "항구 해변에서 파도 소리를 병에 담아요.", en: "Bottle the sound of waves on the harbor beach." },
       model: "bottle.glb",
+      offset: [0, 0.035, -0.012],
       unlock: { kind: "record", id: "sound:waves" },
     },
     {
