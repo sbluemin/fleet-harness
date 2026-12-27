@@ -1349,6 +1349,25 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.talk({ event: { type: "flow" } });
       expect(targets.at(-1)!).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can" });
       expect(showMainWindow).not.toHaveBeenCalled();
+      // A card the person sized by its edge fits the smaller display too, and gets its chosen size back on the larger one.
+      areas[0] = { ...firstArea!, width: 1024, height: 700 };
+      const carry = (from: CompanionAnchor, to: CompanionAnchor, x: number) => {
+        cursor = from;
+        controller.moveChat({ x: 0, y: 0, phase: "start" });
+        cursor = to;
+        controller.moveChat({ x, y: 40, phase: "move", dragging: true });
+        controller.moveChat({ x, y: 40, phase: "end" });
+        return targets.at(-1)!.card;
+      };
+      carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40);
+      controller.resizeChat({ edge: "se", dx: 0, dy: 0, phase: "start" });
+      controller.resizeChat({ edge: "se", dx: 900, dy: 400, phase: "end" });
+      const chosen = { width: targets.at(-1)!.card.width, height: targets.at(-1)!.card.height };
+      expect(chosen.width).toBeGreaterThan(1024);
+      expect(chosen.height).toBeGreaterThan(700);
+      expect(carry({ x: 1600, y: 200 }, { x: 900, y: 200 }, -300)).toEqual(expect.toSatisfy(inside));
+      expect(saved.chatSize).toEqual(chosen);
+      expect(carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40)).toMatchObject(chosen);
       controller.dispose();
     } finally {
       vi.useRealTimers();
