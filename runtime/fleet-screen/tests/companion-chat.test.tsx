@@ -745,13 +745,19 @@ describe("mountScreen in a floating window", () => {
       handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const card = () => root.querySelector("[data-notice-id]");
-    await vi.waitFor(async () => {
-      await flushUi(20);
-      expect(card()).toBeTruthy();
-    });
-    const giveBack = () => [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click();
-    act(giveBack);
-    act(giveBack);
+    // The card can paint before its actions. Confirmation replaces the first button.
+    const giveBack = async () => {
+      const button = await vi.waitFor(async () => {
+        await flushUi(20);
+        const action = [...root.querySelectorAll<HTMLButtonElement>("[data-notice-id] button")]
+          .find((candidate) => candidate.textContent === "Return to the Commodore");
+        expect(action?.disabled).toBe(false);
+        return action!;
+      }, { timeout: 5000 });
+      act(() => button.click());
+    };
+    await giveBack();
+    await giveBack();
     await vi.waitFor(() => expect(requested).toHaveBeenCalledWith("lab"));
     act(() => tell({ type: "chat" }, "home"));
     await vi.waitFor(async () => {
