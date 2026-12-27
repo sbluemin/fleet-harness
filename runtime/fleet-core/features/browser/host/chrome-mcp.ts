@@ -738,10 +738,13 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const inShared = sharedGroup.holds(caller.participant);
       // Restricted for everyone, so an agent cannot move a user tab where other commodores reach it.
       const group = commandGroup(caller, inShared);
-      const result = await runWithTabReuse((action, input) => {
+      let preserved = false;
+      const result = await runWithTabReuse(async (action, input) => {
         combinedSignal.throwIfAborted();
-        return deps.chrome.run({ action, input, participant: caller.participant, ...group },
+        const reply = await deps.chrome.run({ action, input, participant: caller.participant, ...group },
           combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
+        if ("recordingPreserved" in reply && reply.recordingPreserved === true) preserved = true;
+        return reply;
       }, spec.id, sanitizedInput);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);
       if (call.signal.aborted || signal?.aborted) {
@@ -750,17 +753,26 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           isError: true,
         };
       }
+      const notice = language() === "ko"
+        ? "이전 탭의 녹화를 전환 직전까지 보존했습니다. 녹화 종료 후 2분 안에 stop으로 파일을 받으세요. 돌아가도 녹화가 재개되지 않습니다."
+        : "Recording of the previous tab was preserved up to this switch. Call stop within two minutes of capture ending to save it. Returning will not resume recording.";
       if (result.error) {
         const refusal = refusalForError(result.error);
-        if (refusal) return refuse(refusal, language());
+        if (refusal) {
+          const denied = refuse(refusal, language());
+          if (preserved) denied.content.push({ type: "text", text: notice });
+          return denied;
+        }
         return {
-          content: [{ type: "text", text: JSON.stringify({ error: result.error, retryable: false }) }],
+          content: [{ type: "text", text: JSON.stringify({ error: result.error, retryable: false, ...(preserved ? { recording: notice } : {}) }) }],
           isError: true,
         };
       }
       const value = inShared && spec.id === "tabs_context" && result.value && typeof result.value === "object"
         ? { ...result.value, shared: true } : result.value;
-      return formatChromeValue(deps, spec.id, caller.owner, value, screenshotDelivery, combinedSignal);
+      const formatted = formatChromeValue(deps, spec.id, caller.owner, value, screenshotDelivery, combinedSignal);
+      if (preserved) formatted.content.push({ type: "text", text: notice });
+      return formatted;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (DISCONNECT_CODES.has(message)) return refuse("chrome_disconnected", language());
