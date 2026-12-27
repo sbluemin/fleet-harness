@@ -1,5 +1,6 @@
+import { useEffect, useRef } from "react";
 import type { WorldProp } from "../props/contract.js";
-import { WORLD_PROP_SETS } from "../props/index.js";
+import { getWorldPropModelUrl, WORLD_PROP_SETS } from "../props/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
 const images = import.meta.glob<string>("../props/sets/*/*.webp", {
@@ -19,10 +20,54 @@ const slotIcons: Record<WorldProp["slot"], WorldIconName> = {
   hand: "baton", buddy: "cheer", halo: "sun", trail: "rainbow",
 };
 
-export function PropArt({ prop, hidden = false }: { prop: WorldProp; hidden?: boolean }) {
+// Keep one painted image per recent choice so revisiting a set needs no WebGL work.
+const previews = new Map<string, HTMLCanvasElement>();
+
+function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const target = ref.current;
+    if (!target || !getWorldPropModelUrl(prop.id)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const key = prop.id + ":" + color;
+    async function draw(canvas: HTMLCanvasElement) {
+      let image = previews.get(key);
+      if (!image) {
+        const { paintPropThumbnail } = await import("../props/paint-choices.js");
+        image = document.createElement("canvas");
+        image.width = image.height = canvas.width;
+        await paintPropThumbnail(prop, color, image, signal);
+        if (signal.aborted) return;
+        if (previews.size >= 20) previews.delete(previews.keys().next().value!);
+        previews.set(key, image);
+      }
+      const context = canvas.getContext("2d");
+      if (!context || signal.aborted) return;
+      context.drawImage(image, 0, 0);
+      canvas.dataset.painted = "true";
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting) || signal.aborted) return;
+      observer.disconnect();
+      void draw(target).catch(() => { /* Keep the original thumbnail if rendering fails. */ });
+    });
+    observer.observe(target);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+    };
+  }, [prop, color]);
+  return <canvas ref={ref} width={192} height={192} />;
+}
+
+export function PropArt({ prop, hidden = false, color = 0 }: {
+  prop: WorldProp; hidden?: boolean; color?: number | undefined;
+}) {
   const src = thumbnails.get(prop.id);
   return (
     <span aria-hidden="true" className={`the-world-prop-art${hidden ? " is-secret" : ""}`}>
+      {!hidden && color > 0 && <PaintedThumbnail key={prop.id + color} prop={prop} color={color} />}
       {src ? <img src={src} alt="" draggable={false} /> : <WorldIcon name={slotIcons[prop.slot]} size={32} />}
     </span>
   );

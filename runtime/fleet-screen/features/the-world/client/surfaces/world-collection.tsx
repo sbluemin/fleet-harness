@@ -228,7 +228,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
               <button type="button" key={item.id} ref={prop === item ? revealSelection : undefined} aria-pressed={prop === item} disabled={pending}
                 data-rarity={item.rarity} aria-label={`${title} · ${t(`theWorld.collection.${item.rarity}`)} · ${t(found ? "theWorld.collection.earned" : "theWorld.collection.missing")}`}
                 onClick={() => choose(item)}>
-                <PropArt prop={item} hidden={!found && !workshop} />
+                <PropArt prop={item} color={collection?.colors[item.id]} hidden={!found && !workshop} />
                 <span>{found || workshop ? title : `№ ${String(index + 1).padStart(2, "0")}`}</span>
                 {workshop ? (
                   <small>{found && collection
@@ -247,12 +247,12 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
             <WorldIcon name="trophy" size={18} tone="amber" />
             <span>{t(progress.complete ? "theWorld.collection.complete" : "theWorld.collection.reward")}</span>
             <strong>{pickActivityText(item.name, locale)}</strong>
-            <PropArt prop={item} hidden={status(item) !== "owned"} />
+            <PropArt prop={item} color={collection?.colors[item.id]} hidden={status(item) !== "owned"} />
           </button>
         ))}
       </div>
       <section className="the-world-collection-detail" key={prop.id} data-rarity={prop.rarity} aria-label={name}>
-        <PropArt prop={prop} hidden={!collected && !workshop} />
+        <PropArt prop={prop} color={collection?.colors[prop.id]} hidden={!collected && !workshop} />
         <span className="the-world-prop-meta">
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>
