@@ -5489,12 +5489,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const lookY = cameraTarget.y;
       const lookZ = cameraTarget.z + lateralShiftZ;
       let desiredArmRatio = 1;
+      let followingQuaySlope = false;
       if (opts.lifecycle === "open" && opts.cameraMode === "follow") {
         // 기지 경사에서는 저각 전용 시야 보정량을 미리 빼지 않는다.
         // 실제로 다리와 카메라 사이에 지형이 솟을 때만 추적 거리가 줄어든다.
         const quay = NAVAL_BASE_ENABLED && player.onGround && !activeSeat &&
           !overviewMode && !cinemaFraming && !customizerFraming && !districtFraming &&
           isNavalWalkway(player.x, player.z);
+        followingQuaySlope = quay && player.walking;
         desiredArmRatio = computeTerrainArmRatio(
           lookX,
           quay ? Math.min(lookY, player.y + 0.36) : lookY,
@@ -5506,12 +5508,15 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           quay ? 0 : MAX_TERRAIN_SIGHT_LIFT,
         );
       }
-      // 벽이 다가올 때는 바로 당기고, 트이면 천천히 되돌린다.
-      if (snapTerrainSightLift || desiredArmRatio < terrainArmRatio) {
+      // 기지 경사에서 시선이 처음 지면에 닿는 순간에는 지지대가 한 프레임에 수 m씩 접히지 않게 한다.
+      // 카메라 바로 아래의 지면 높이 제한은 계속 즉시 적용한다.
+      const shortening = desiredArmRatio < terrainArmRatio;
+      if (snapTerrainSightLift || (shortening && !followingQuaySlope)) {
         terrainArmRatio = desiredArmRatio;
       } else {
-        terrainArmRatio += (desiredArmRatio - terrainArmRatio) * (1 - Math.exp(-opts.dt * 3.5));
-        if (desiredArmRatio - terrainArmRatio < 1e-3) terrainArmRatio = desiredArmRatio;
+        const rate = shortening ? 9 : 3.5;
+        terrainArmRatio += (desiredArmRatio - terrainArmRatio) * (1 - Math.exp(-opts.dt * rate));
+        if (Math.abs(desiredArmRatio - terrainArmRatio) < 1e-3) terrainArmRatio = desiredArmRatio;
       }
       const armDist = Math.min(finalDist, Math.max(TERRAIN_ARM_MIN_DIST, finalDist * terrainArmRatio));
       const cxPos = lookX + Math.sin(effYaw) * Math.cos(effPitch) * armDist;
