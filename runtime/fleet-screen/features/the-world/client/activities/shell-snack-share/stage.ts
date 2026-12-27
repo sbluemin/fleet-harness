@@ -8,6 +8,7 @@
  *   반응 종료·일 시작(`onRevoked`)·해제 시 즉시 반납한다.
  */
 
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../../engine/regions/naval-base/layout.js";
 import {
   BoxGeometry,
   Color,
@@ -165,8 +166,8 @@ export function createShellSnackStage(
   root.add(beachGroup);
 
   const harbor = ctx.getRegionPlacement("harbor");
-  const beachCenterX = harbor.x - 4;
-  const beachCenterZ = harbor.z + 60;
+  const beachCenterX = NAVAL_BASE_ENABLED ? NAVAL_BASE_LAYOUT.slipway.x : harbor.x - 4;
+  const beachCenterZ = NAVAL_BASE_ENABLED ? NAVAL_BASE_LAYOUT.slipway.z : harbor.z + 60;
 
   // 공용 저폴리 지오메트리 및 재질 (해제 시 일괄 dispose)
   const ownedGeometries: BufferGeometry[] = [];
@@ -336,7 +337,7 @@ export function createShellSnackStage(
       }
       const wx = harbor.x + spawn.slot.lx;
       const wz = harbor.z + spawn.slot.lz;
-      const wy = ctx.getGroundHeight(wx, wz);
+      const wy = ctx.getGroundHeight(wx, wz) + (NAVAL_BASE_ENABLED ? 0.048 : 0);
       visual.wx = wx;
       visual.wy = wy;
       visual.wz = wz;

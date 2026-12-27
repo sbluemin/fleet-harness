@@ -6,6 +6,7 @@
  * - 항구를 벗어났다가 다시 돌아오면 `visitSeed`가 바뀌어 매번 다른 위치·조합이 뜬다.
  */
 
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT, toHarborLocal } from "../../engine/regions/naval-base/layout.js";
 import { BEACH_FINDS, type BeachFindSpec } from "./catalog.js";
 
 export interface BeachSlotAnchor {
@@ -24,7 +25,7 @@ export interface BeachSlotAnchor {
  * `harbor-ground.ts`의 `shoreDistance`(-3.1..-10.6) 및 보트·파라솔·모래성·유목·그물 충돌을
  * 모두 회피한 순수 모래사장 후보 자리 14곳.
  */
-export const HARBOR_BEACH_SLOTS: readonly BeachSlotAnchor[] = [
+const sandSlots: readonly BeachSlotAnchor[] = [
   { slotId: "beach-n1", lx: 0.5, lz: 36.5, yaw: 0.4 },
   { slotId: "beach-n2", lx: -0.5, lz: 43.0, yaw: 1.9 },
   { slotId: "beach-n3", lx: -3.2, lz: 46.5, yaw: 2.7 },
@@ -40,6 +41,15 @@ export const HARBOR_BEACH_SLOTS: readonly BeachSlotAnchor[] = [
   { slotId: "beach-s3", lx: -3.8, lz: 85.0, yaw: 1.5 },
   { slotId: "beach-s4", lx: 1.2, lz: 83.5, yaw: 5.7 },
 ];
+
+// 방문 시드가 고르는 순번과 기록 키는 고정하고 위치만 전환한다.
+export const HARBOR_BEACH_SLOTS: readonly BeachSlotAnchor[] = NAVAL_BASE_ENABLED
+  ? sandSlots.map((slot, index) => {
+      const point = NAVAL_BASE_LAYOUT.slipway.slots[index]!;
+      const { x, z } = toHarborLocal(point);
+      return { ...slot, lx: x, lz: z };
+    })
+  : sandSlots;
 
 /** 항구 첫 접근 부하를 줄이기 위해 한 방문당 6개만 띄운다. */
 export const BEACH_SPAWN_COUNT = 6;

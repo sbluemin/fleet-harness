@@ -1,3 +1,4 @@
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT, toHarborLocal } from "../../engine/regions/naval-base/layout.js";
 import { ALPINE_OVERLOOK } from "../../engine/regions/alpine/alpine-terrain.js";
 import { LANDMARKS as CANYON_LANDMARKS } from "../../engine/regions/canyon/canyon-layout.js";
 import { hill as mapleHill } from "../../engine/regions/maple/maple-layout.js";
@@ -36,6 +37,9 @@ export interface SoundBottleSpec {
   readonly description: SoundBottleLocalizedText;
 }
 
+const HARBOR_WAVES = NAVAL_BASE_ENABLED
+  ? toHarborLocal(NAVAL_BASE_LAYOUT.slipway.waves)
+  : { x: -7.5, z: 58.5 };
 const CANYON_FALLS = CANYON_LANDMARKS.find((l) => l.id === "falls") ?? { x: -34, z: 4 };
 const MAPLE_LOOKOUT_SPOT = mapleHill(-8.5, 7.5);
 const FARM_LOOKOUT_SPOT = farmPoint(-6, -42.5);
@@ -52,8 +56,8 @@ export const SOUND_BOTTLES: readonly SoundBottleSpec[] = [
     soundId: "sound:waves",
     spotId: "sound-bottle-waves",
     regionId: "harbor",
-    lx: -7.5,
-    lz: 58.5,
+    lx: HARBOR_WAVES.x,
+    lz: HARBOR_WAVES.z,
     bottleHex: 0x3ec6e8,
     bottleColorCss: "#3ec6e8",
     name: { ko: "항구 파도 소리", en: "Harbor Waves" },
