@@ -15,9 +15,9 @@ import {
 } from "./alpine-terrain.js";
 
 const snowLight = new Color(0xf4faff);
-const snowBlue = new Color(0xc2dbf8);
-const rockLight = new Color(0xa6bade);
-const rockDark = new Color(0x6c82b2);
+const snowBlue = new Color(0xc7e2ff);
+const rockLight = new Color(0xa0b3ca);
+const rockDark = new Color(0x566d92);
 const glacier = new Color(0x6fc8f2);
 /** 발길에 다져져 흙빛이 비치는 눈길. */
 const packed = new Color(0xdac7ae);
@@ -55,7 +55,11 @@ export const alpineRegion: WorldRegionDefinition = {
       const dz = alpineGroundHeight(lx, lz + e, 0.56) - alpineGroundHeight(lx, lz - e, 0.56);
       const slope = Math.hypot(dx, dz) / (e * 2);
       const drift = alpineNoise(lx * 0.09 + 50, lz * 0.09 + 12);
-      const steep = smoothstep(0.72, 1.35, slope + (drift - 0.5) * 0.5);
+      const trail = queryAlpineTrail(lx, lz, trailHit);
+      // 산장 뒤 암벽이 파묻힌 비탈까지 눈을 이어, 눈턱 아래 맨바위가 틈처럼 보이지 않게 한다.
+      const bank = (1 - smoothstep(20, 32, Math.abs(trail.s - ALPINE_SHELTER_S)))
+        * smoothstep(0, 0.65, y - trail.y) * (1 - smoothstep(5, 8, y - trail.y));
+      const steep = smoothstep(0.83, 1.52, slope + (drift - 0.5) * 0.78) * (1 - bank);
       out.copy(snowBlue).lerp(snowLight, smoothstep(0.25, 0.7, drift));
       const strata = Math.sin(y * 0.34 + drift * 4) * 0.5 + 0.5;
       const rockR = rockDark.r + (rockLight.r - rockDark.r) * strata;
@@ -63,7 +67,6 @@ export const alpineRegion: WorldRegionDefinition = {
       const rockB = rockDark.b + (rockLight.b - rockDark.b) * strata;
       out.setRGB(out.r + (rockR - out.r) * steep, out.g + (rockG - out.g) * steep, out.b + (rockB - out.b) * steep);
       out.lerp(glacier, glacierAmount(lx, lz) * (0.62 + drift * 0.3));
-      const trail = queryAlpineTrail(lx, lz, trailHit);
       // 눈길의 결은 근경 메쉬가 그린다. 멀리서 길이 이어져 보일 만큼만 땅에 옅게 남긴다.
       out.lerp(packed, (1 - smoothstep(0.7, 1.9, trail.distance)) * (0.42 + drift * 0.3));
       // 산기슭은 풀밭에 눈이 얼룩지다가 위로 갈수록 온통 눈이 된다.

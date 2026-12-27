@@ -3,9 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
-  IcosahedronGeometry,
   Matrix4,
   Quaternion,
   Euler,
@@ -116,48 +114,4 @@ export function paintSnowRock(x: number, y: number, z: number, _nx: number, ny: 
   }
   const strata = Math.sin(y * 5.2 + alpineNoise(x * 1.7 + 9, z * 1.7 + 3) * 3) * 0.5 + 0.5;
   out.copy(cRockDark).lerp(cRockLight, strata * 0.6 + Math.max(0, ny) * 0.5);
-}
-
-/** 반지름 약 1인 바위. 공을 여러 평면으로 깎아 면 크기가 고르지 않다. */
-export function buildRockGeometry(variant: number): BufferGeometry {
-  const geo = new IcosahedronGeometry(1, 1);
-  const pos = geo.getAttribute("position");
-  const v = new Vector3();
-  const cut = new Vector3();
-  for (let i = 0; i < pos.count; i += 1) {
-    v.fromBufferAttribute(pos, i);
-    for (let k = 0; k < 8; k += 1) {
-      const a = k * 2.4 + variant * 1.7;
-      cut.set(Math.cos(a), (k % 4) * 0.42 - 0.3, Math.sin(a)).normalize();
-      const past = v.dot(cut) - (0.56 + alpineNoise(k * 3.7 + 0.5, variant * 5.3 + 0.5) * 0.36);
-      if (past > 0) v.addScaledVector(cut, -past);
-    }
-    pos.setXYZ(i, v.x * 1.2, v.y * 1.05, v.z);
-  }
-  return geo;
-}
-
-/** 봉우리 뿔: 밑면 반지름 1, 높이 1인 각진 첨봉. 골을 따라 눈이 흘러내린다. */
-export function buildHornGeometry(seed: number): BufferGeometry {
-  const sides = 9;
-  const geo = new ConeGeometry(1, 1, sides, 5, true);
-  const pos = geo.getAttribute("position");
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const y = pos.getY(i) + 0.5;
-    const z = pos.getZ(i);
-    if (y > 0.99) {
-      pos.setXYZ(i, 0.05, y, 0.04);
-      continue;
-    }
-    const ang = Math.round(((Math.atan2(z, x) + Math.PI * 2) % (Math.PI * 2)) / ((Math.PI * 2) / sides)) % sides;
-    const edge = ang % 2 === 0 ? 1.12 : 0.76;
-    const k = edge + (alpineNoise(ang * 3.1 + seed * 7, y * 6 + seed) - 0.5) * 0.42;
-    pos.setXYZ(i, x * k + y * 0.05, y + (alpineNoise(ang * 5.3, y * 9 + seed * 3) - 0.5) * 0.08 * (y > 0.01 ? 1 : 0), z * k + y * 0.04);
-  }
-  return new PaintedMeshBuilder().add(geo, null, (_x, y, _z, nx, _ny, nz, out) => {
-    const lit = nx * 0.5 + nz * 0.7 + (y - 0.4) * 0.8;
-    out.copy(cRockDark).lerp(cRockLight, Math.sin(y * 26) * 0.3 + 0.4);
-    if (lit > 0.12) out.lerp(cSnow, Math.min(0.95, (lit - 0.12) * 4));
-  }).build();
 }
