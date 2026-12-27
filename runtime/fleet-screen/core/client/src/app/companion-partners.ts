@@ -109,9 +109,9 @@ const initialOf = (char: string): string => isSyllable(char) ? INITIALS[Math.flo
 /** 받침을 뺀 글자. '한'을 치려고 '하'까지 친 동안에도 이름이 사라지지 않게 한다. */
 const openOf = (char: string): string => isSyllable(char) ? String.fromCharCode(char.charCodeAt(0) - (char.charCodeAt(0) - SYLLABLES) % 28) : char;
 
-/** 이름의 일부나 첫소리(ㅎㄱ)로 찾는다. 마지막 글자는 조합하는 중일 수 있어 너그럽게 견준다. */
-export function matchesPartnerName(name: string, query: string): boolean {
-  const target = [...name.toLowerCase().replace(/\s/gu, "")];
+/** 이름이나 마지막 말의 일부나 첫소리(ㅎㄱ)로 찾는다. 마지막 글자는 조합하는 중일 수 있어 너그럽게 견준다. */
+export function matchesPartnerText(text: string, query: string): boolean {
+  const target = [...text.toLowerCase().replace(/\s/gu, "")];
   const wanted = [...query.toLowerCase().replace(/\s/gu, "")];
   if (wanted.length === 0) return true;
   return target.some((_, start) => wanted.every((char, index) => {

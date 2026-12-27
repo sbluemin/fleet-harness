@@ -356,8 +356,13 @@
   mask-image: linear-gradient(to top, transparent 0, #000 var(--companion-list-fade, 0px));
 }
 
+/* 사령관 대화에서 위로 읽을 때만 입력창 위에 최신 글로 돌아가는 단추를 띄운다. */
+.companion-admiral-stage[data-form="chat"] .objectives-commodore-conversation:not(.admiral-conversation-shell) .group-chat[data-reading] > .group-chat-latest {
+  display: inline-flex;
+}
+
 /* 대화가 읽을 만큼 남지 않으면 카드와 입력창 사이에 끝자락만 비치지 않게 한다. 여백이 입력창을 창 밖으로 밀지도 않는다. */
-.companion-notice-cards[data-open="cards"][data-squeezed] ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) .group-chat-log { padding-block: 0; visibility: hidden; }
+.companion-notice-cards[data-open="cards"][data-squeezed] ~ :is(.admiral-conversation-shell, .objectives-commodore-conversation) :is(.group-chat-log, .group-chat-latest) { padding-block: 0; visibility: hidden; }
 
 .companion-notice-cards-list .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .companion-notice-cards-list .group-card-route { flex: 1 1 140px; }

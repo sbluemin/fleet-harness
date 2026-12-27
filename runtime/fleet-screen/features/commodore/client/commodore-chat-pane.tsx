@@ -71,6 +71,7 @@ export interface CommodoreChatPaneProps {
   readonly onBack?: (() => void) | undefined;
   readonly reveal?: CommodoreReveal | null | undefined;
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
+  readonly openSingleReview?: boolean;
   /** 목표 보드에서 지정해 들어온 사령관 질문 — 데스크톱 메인 대화에서만 요청 nonce당 한 번 결정 줄을 펼친다. */
   readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
   readonly onOpenReportObjective?: AgentConversationProps["onOpenReportObjective"];
@@ -121,6 +122,7 @@ export function CommodoreChatPane({
   reveal = null,
   onConsumeReveal,
   boardAsk = null,
+  openSingleReview = false,
   onOpenReportObjective,
   openBoardAction = null,
   openUIOpen,
@@ -295,6 +297,7 @@ export function CommodoreChatPane({
     language,
     compactOpen: true,
     requestedAsk: !readOnly ? request : null,
+    openSingleReview: !readOnly && openSingleReview,
     onEnded: fail,
   });
   const dock = readOnly ? null : decision;

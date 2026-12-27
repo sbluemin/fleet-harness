@@ -57,6 +57,7 @@ import {
 } from "./companion-notice-cards.js";
 import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
+import { useReviewFold } from "./companion-review-fold.js";
 import { CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { CompanionServerSwitch } from "./companion-server-switch.js";
@@ -169,15 +170,15 @@ function CompanionAdmiralStageContent({
   const t = getAdmiralT(language);
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
   /** 지금 말하는 사령관이나 태스크포스. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ id: string; fromQuestion: boolean } | null>(null);
   const chatting = enabled && snap.installed && talk.form === "chat";
   if (picked !== null && !chatting) setPicked(null);
   const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const cancelFocus = useRef<() => void>(() => undefined);
   useEffect(() => () => cancelFocus.current(), []);
-  const turnTo = useCallback((id: string | null): void => {
+  const turnTo = useCallback((id: string | null, fromQuestion = false): void => {
     cancelFocus.current();
-    setPicked(id);
+    setPicked(id === null ? null : { id, fromQuestion });
     setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
   }, [stage]);
@@ -221,8 +222,8 @@ function CompanionAdmiralStageContent({
     closeCommandBoard();
     turnTo(id);
   }, [turnTo]);
-  const partners = useCompanionPartners(picked);
-  const partner = partners.find(({ id }) => id === picked);
+  const partners = useCompanionPartners(picked?.id ?? null);
+  const partner = partners.find(({ id }) => id === picked?.id);
   const partnerId = partner?.id ?? null;
   const taskforceId = partner?.members ? partner.id : null;
   const commodoreId = partner?.members ? null : partnerId;
@@ -269,6 +270,7 @@ function CompanionAdmiralStageContent({
   const { answered, ...approvals } = useCompanionApprovals(server, events);
   const directAsks = useCompanionDirectAsks();
   const reviews = useCompanionReviews();
+  const reviewFold = useReviewFold(server, reviews.items, approvals.items);
 
   useEffect(() => {
     if (!enabled || !askNonce || askNonce === focused.current || !branches) return;
@@ -434,11 +436,11 @@ function CompanionAdmiralStageContent({
     event.preventDefault();
     event.stopPropagation();
   };
-  const pickPartner = (id: string | null, byKey: boolean, apply: () => void): void => {
+  const pickPartner = (id: string | null, byKey: boolean, apply: () => void, fromQuestion: boolean): void => {
     heldEnter.current = byKey;
     afterComposition(() => {
       apply();
-      turnTo(id);
+      turnTo(id, fromQuestion);
     });
   };
 
@@ -527,8 +529,9 @@ function CompanionAdmiralStageContent({
                     onApprovalAnswered={answered}
                     launches={partnerId === null ? launches.length : 0}
                     reviews={partnerId === null ? reviews.items : []}
+                    onReviewFold={chatting && partnerId === null ? reviewFold.setFolded : undefined}
                     focus={noticeFocus}
-                    folded={quick}
+                    folded={quick || (chatting && partnerId === null && reviewFold.folded)}
                     language={language}
                     host={host}
                     openObjective={(objective) => navigation.openObjective?.(objective.id, objective.commodoreId)}
@@ -537,7 +540,7 @@ function CompanionAdmiralStageContent({
                     ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
                     : taskforceId !== null
                       ? <CompanionTaskforceBody key={taskforceId} taskforceId={taskforceId} language={language} navigation={navigation} />
-                      : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
+                      : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} openSingleReview={picked?.fromQuestion === true} language={language} navigation={navigation} />}
                   {goal !== null ? <GoalComposer key={goal} commodoreId={goal} server={server} onClose={leaveGoal} /> : null}
                 </>
               ) : settings.loadStatus === "pending" ? (

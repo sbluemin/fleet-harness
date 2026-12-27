@@ -80,7 +80,7 @@ const decisionReturn = createServerBucket<{ target: { scope: string; id: string 
 
 const EMPTY_IDS: readonly string[] = [];
 
-export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, compactOpen = true, requestedAsk = null, onEnded }: {
+export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, compactOpen = true, requestedAsk = null, openSingleReview = false, onEnded }: {
   readonly theaterId: string;
   readonly contextTheaterId?: string;
   readonly language: "en" | "ko";
@@ -88,6 +88,8 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   readonly compactOpen?: boolean;
   /** 메인 대화에서 보드가 지정한 질문을 요청 nonce당 한 번 펼친다. */
   readonly requestedAsk?: CommodoreDecisionAskRequest | null | undefined;
+  /** 컴패니언 물음표로 들어왔을 때만 처음 한 번, 대기 중인 검토가 하나면 펼친다. */
+  readonly openSingleReview?: boolean;
   readonly onEnded?: (error: unknown) => void;
 }): CommodoreDecisionDock | null {
   const t = getT(language);
@@ -108,15 +110,11 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const [missing, setMissing] = useState<string | null>(null);
   const [answeredState, setAnsweredState] = useState<{ readonly scope: string; readonly ids: readonly string[] }>({ scope: scopeKey, ids: EMPTY_IDS });
   const answered = answeredState.scope === scopeKey ? answeredState.ids : EMPTY_IDS;
-  // 기본은 한 줄 바(접힘)다. 제목을 누를 때(또는 명시적 질문 요청 nonce당 1회)만 펼쳐지고, 새 결정이 도착해도 저절로 펼쳐지지 않는다.
-  const [focus, setFocus] = useState<{ readonly scope: string; readonly id: string | null; readonly index: number }>({ scope: scopeKey, id: returningId, index: 0 });
-  const [openKey, setOpenKey] = useState<string | null>(returningId ? `${scopeKey}\0${returningId}` : null);
   // 현재 요청 키 하나만 기억한다: applied는 1회 펼침 적용, manual은 수동 탐색·선택으로 요청 제어를 넘긴 상태.
   const [appliedRequest, setAppliedRequest] = useState<string | null>(null);
   const [manualRequest, setManualRequest] = useState<string | null>(null);
   const [cardFocusRequest, setCardFocusRequest] = useState<{ readonly key: string; readonly nonce: number } | null>(null);
   const endedNoticeRequestRef = useRef<string | null>(null);
-  const activeFocus = focus.scope === scopeKey ? focus : { scope: scopeKey, id: null, index: 0 };
 
   const objectives = useMemo(() => {
     const seen = new Set(board.objectives.map((objective) => objective.id));
@@ -148,6 +146,14 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     rows.sort((a, b) => a.at - b.at || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return rows;
   }, [objectives, asks, answered, name, contextTheaterId, view?.asks.objectives]);
+
+  // 상대를 연 순간에만 고른다. 나중에 여러 검토가 하나로 줄거나 직접 접어도 다시 펴지 않는다.
+  const [focus, setFocus] = useState(() => {
+    const reviews = openSingleReview ? items.filter((item) => item.kind === "review") : [];
+    return { scope: scopeKey, id: reviews.length === 1 ? reviews[0]!.id : returningId, index: 0 };
+  });
+  const [openKey, setOpenKey] = useState(() => focus.id ? `${scopeKey}\0${focus.id}` : null);
+  const activeFocus = focus.scope === scopeKey ? focus : { scope: scopeKey, id: null, index: 0 };
 
   const requestKey = requestedAsk?.askId ? `${scopeKey}\0${requestedAsk.nonce}\0${requestedAsk.askId}` : null;
   const requestedItemId = requestedAsk?.askId ? `ask:${requestedAsk.askId}` : null;

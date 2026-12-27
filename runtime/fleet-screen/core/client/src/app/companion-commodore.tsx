@@ -26,7 +26,8 @@ import { ShareStackHost } from "../../../../foundation/share-card/index.js";
  * 제독 대화창에서 고른 사령관의 대화. 가운데 화면과 같은 `CommodoreChatPane`이고,
  * 목표와 다른 사령관을 여는 길만 이 창이 놓인 곳을 따른다.
  */
-export function CompanionCommodoreBody({ commodoreId, language, navigation }: {
+export function CompanionCommodoreBody({ commodoreId, openSingleReview, language, navigation }: {
+  readonly openSingleReview: boolean;
   readonly commodoreId: string;
   readonly language: "en" | "ko";
   readonly navigation: AdmiralNavigationOverrides;
@@ -57,6 +58,7 @@ export function CompanionCommodoreBody({ commodoreId, language, navigation }: {
     <CommodoreChatPane
       commodoreId={commodoreId}
       language={language}
+      openSingleReview={openSingleReview}
       onOpenReportObjective={openReportObjective}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
