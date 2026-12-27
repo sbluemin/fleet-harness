@@ -1668,6 +1668,10 @@
   overflow: hidden;
 }
 
+.command-board-sheet-brief-clip.is-clipped .brief-markdown ol {
+  padding-inline-start: 2em;
+}
+
 .command-board-sheet-brief-clip.is-clipped:not(.is-open) {
   max-height: var(--brief-clip);
   mask-image: linear-gradient(black calc(100% - var(--brief-fade)), transparent);

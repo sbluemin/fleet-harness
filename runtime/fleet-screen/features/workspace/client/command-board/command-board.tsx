@@ -2780,15 +2780,7 @@ export function MobileCommandBoard({
   const store = useCommandBoardState();
   const board = useCommandBoardData(true);
   const toneOf = useAvatarToneOf();
-  const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
-  const activeTabIndex = Math.max(0, COMMAND_BOARD_COLUMNS.findIndex((col) => col.id === activeTab));
-  const prevTabRef = useRef({ id: activeTab, index: activeTabIndex });
-  const tabDirectionRef = useRef<"idle" | "forward" | "backward">("idle");
-  if (prevTabRef.current.id !== activeTab) {
-    tabDirectionRef.current = activeTabIndex >= prevTabRef.current.index ? "forward" : "backward";
-    prevTabRef.current = { id: activeTab, index: activeTabIndex };
-  }
-  const tabDirection = tabDirectionRef.current;
+  const [tab, setTab] = useState<{ id: CommandBoardColumnId; manual: boolean } | null>(null);
   const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
@@ -2831,6 +2823,20 @@ export function MobileCommandBoard({
     }
     return grouped;
   }, [visible]);
+  // 필터마다 처음 목표가 들어온 칸을 한 번만 고른다. 이후 실시간 갱신으로 탭을 옮기지 않는다.
+  const firstAvailable = COMMAND_BOARD_COLUMNS.find((col) => itemsByColumn.get(col.id)?.length)?.id;
+  const activeTab = tab?.id ?? firstAvailable ?? "fresh";
+  useLayoutEffect(() => {
+    if (!tab && firstAvailable) setTab({ id: firstAvailable, manual: false });
+  }, [tab, firstAvailable]);
+  const activeTabIndex = Math.max(0, COMMAND_BOARD_COLUMNS.findIndex((col) => col.id === activeTab));
+  const prevTabRef = useRef({ id: activeTab, index: activeTabIndex });
+  const tabDirectionRef = useRef<"idle" | "forward" | "backward">("idle");
+  if (prevTabRef.current.id !== activeTab) {
+    tabDirectionRef.current = activeTabIndex >= prevTabRef.current.index ? "forward" : "backward";
+    prevTabRef.current = { id: activeTab, index: activeTabIndex };
+  }
+  const tabDirection = tabDirectionRef.current;
   const tabCountsKey = COMMAND_BOARD_COLUMNS.map((col) => itemsByColumn.get(col.id)?.length ?? 0).join(",");
   const activeCard = selectedCardId ? board.items.find((item) => item.id === selectedCardId) ?? null : null;
   const activeCardCommodore = activeCard ? commodoreMap.get(activeCard.commodoreId) ?? null : null;
@@ -2944,6 +2950,7 @@ export function MobileCommandBoard({
     }
     pendingFilterTopsRef.current = tops;
     pendingFilterChangeRef.current = true;
+    setTab((current) => current?.manual ? current : null);
     setSelectedCommodore(nextId);
   }, [activeTab, selectedCommodore]);
 
@@ -3059,7 +3066,7 @@ export function MobileCommandBoard({
     const nextIndex = (index + delta + COMMAND_BOARD_COLUMNS.length) % COMMAND_BOARD_COLUMNS.length;
     const nextCol = COMMAND_BOARD_COLUMNS[nextIndex];
     if (!nextCol) return;
-    setActiveTab(nextCol.id);
+    setTab({ id: nextCol.id, manual: true });
     tabButtonRefs.current.get(nextCol.id)?.focus();
   }, []);
 
@@ -3128,7 +3135,7 @@ export function MobileCommandBoard({
               aria-controls={`command-board-mobile-panel-${col.id}`}
               tabIndex={active ? 0 : -1}
               className={`command-board-mobile-tab${active ? " is-active" : ""}`}
-              onClick={() => setActiveTab(col.id)}
+              onClick={() => setTab({ id: col.id, manual: true })}
               onKeyDown={(event) => handleTabKeyDown(event, idx)}
             >
               <span
