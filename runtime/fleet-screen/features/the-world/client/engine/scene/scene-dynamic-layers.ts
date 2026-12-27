@@ -205,12 +205,44 @@ function buildOutpostEntry(
     }
     // 가로보 양 끝이 경사진 기와를 뚫지 않도록 보 윗면을 박공 시작점 아래에 둔다.
     b.addBox(matTimber, [0, 1.90, 0], [2.81, 0.15, 2.38]);
-    b.addBox(matWood, [-0.48, 0.94, 1.10], [1.42, 0.81, 0.15], [0, 0, Math.PI / 2]);
-    b.addSphere(matBrass, [-0.21, 0.88, 1.19], [0.11, 0.11, 0.11]);
+    // 문 앞의 발판과 조작 공간을 남기고 아치와 널판을 벽에 붙인다.
+    const round = [Math.PI / 2, 0, 0] as const;
+    b.addCylinder(matWood, [-0.48, 1.24, 1.10], [0.94, 0.15, 0.94], round);
+    b.addBox(matWood, [-0.48, 0.74, 1.11], [0.94, 1.02, 0.15]);
+    b.addCylinder(matAccentBase, [-0.48, 1.24, 1.17], [0.75, 0.10, 0.75], round, { color: 0xce7131 });
+    for (let i = -2; i <= 2; i++) {
+      b.addBox(matAccentBase, [-0.48 + i * 0.15, 0.74, 1.20], [0.144, 1, 0.08], undefined, {
+        color: i % 2 ? 0xb45527 : 0xcb6829,
+      });
+    }
+    b.addSphere(matBrass, [-0.21, 0.88, 1.26], [0.11, 0.11, 0.11]);
     b.addBox(matStoneDark, [-0.48, 0.08, 1.32], [1.04, 0.16, 0.49]);
     addFramedWindow(ctx, b, 0.56, 1.16, 1.10);
-    addHouseRoof(ctx, b, matPlaster, { y: 1.98, width: 2.68, depth: 2.18, rise: 1.31, eave: 0.36, color: toneHex });
-    b.addBox(matStoneDark, [0.85, 2.64, -0.45], [0.40, 1.46, 0.40], undefined, { castShadow: true });
+    for (const side of [-1, 1]) {
+      addFramedWindow(ctx, b, side * 1.34, 1.12, 0, side * Math.PI / 2, 0.86, false);
+      b.addBox(matAccentBase, [0.56 + side * 0.47, 1.16, 1.13], [0.16, 0.80, 0.10], undefined, { color: toneHex });
+      for (let i = -2; i <= 2; i++) {
+        b.addBox(matAccentBase, [side * 1.33, 0.36, i * 0.43], [0.17, 0.23, 0.41], undefined, {
+          color: i % 2 ? 0xd39871 : 0xf1c594,
+        });
+      }
+    }
+    addHouseRoof(ctx, b, matPlaster, { y: 1.98, width: 2.68, depth: 2.18, rise: 1.31, eave: 0.26, color: toneHex });
+    b.addCylinder(matWood, [0, 2.42, 1.16], [0.67, 0.12, 0.67], round);
+    b.addCylinder(matLanternGlass, [0, 2.42, 1.23], [0.50, 0.08, 0.50], round);
+    for (const angle of [0, Math.PI / 2]) {
+      b.addBox(matWood, [0, 2.42, 1.28], [0.06, 0.53, 0.05], [0, 0, angle]);
+    }
+    for (const side of [-1, 1]) {
+      // 박공은 기존 물매를 따르고 마지막 기와 줄만 완만하게 뻗는다.
+      b.addBox(matWood, [side * 0.80, 2.46, 1.37], [2.31, 0.16, 0.12], [0, 0, -side * 0.774]);
+      for (let i = -4; i <= 4; i++) {
+        b.addBox(matAccentBase, [side * 1.59, 1.81, i * 0.30], [0.48, 0.16, 0.296],
+          [0, 0, -side * 0.42], { color: toneHex, castShadow: true });
+      }
+    }
+    b.addBox(matAccentBase, [0.85, 2.78, -0.45], [0.40, 1.08, 0.40], undefined, { color: 0xb15b36, castShadow: true });
+    b.addBox(matStone, [0.85, 3.32, -0.45], [0.53, 0.14, 0.53]);
   });
   addContactShadow(ctx, b, cx, cz, 2.05, 1.85);
   addLocalClear(cx, cz, 2.25);
