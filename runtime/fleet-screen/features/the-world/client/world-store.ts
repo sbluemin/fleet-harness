@@ -2911,6 +2911,12 @@ export function useAdmiralOutfit() {
   return useWorldSelector(selectAdmiralOutfit);
 }
 
+const selectCollection = (snap: WorldStoreSnapshot) => snap.collection;
+
+export function useWorldCollection() {
+  return useWorldSelector(selectCollection);
+}
+
 export function useWorldStore(): WorldStoreSnapshot {
   return useWorldSelector(selectSnapshot);
 }
