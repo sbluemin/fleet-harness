@@ -22,8 +22,9 @@ export function createCompanionScreen(
     hasShadow: false,
     roundedCorners: false,
     acceptFirstMouse: true,
-    // 크기를 바꾸는 손잡이는 화면 안에 있다. 투명 창의 OS 테두리 확대는 쓰지 않는다.
-    resizable: false,
+    // Windows의 키보드 창 배치에는 크기 조절이 가능한 일반 창이 필요하다.
+    resizable: options.platform === "win32",
+    maximizable: true,
     minimizable: true,
     fullscreenable: true,
     skipTaskbar: false,

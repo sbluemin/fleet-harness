@@ -341,6 +341,7 @@ export interface CompanionController {
   setMainWindowMinimized(minimized: boolean): void;
   notifyMainWindowFocused(): void;
   notifyMainWindowFullScreenChanged(fullscreen?: boolean): void;
+  toggleWorkArea(): void;
   clearCapturedFrontmostApp(): void;
   setHomeConnectionId(connectionId: string | null): void;
   /** 시작 서버를 바꾼다. 제독, 소식, 채팅이 모두 이 서버를 따른다. `null`이면 집 서버다. */
@@ -606,7 +607,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 창 왼쪽 위에서 잰 카드의 자리. 창을 끌면 카드도 함께 간다. */
   let roomSize = { width: 0, height: 0 };
   let placedRoom: CompanionBounds | null = null;
-  let beforeFullScreen: CompanionBounds | null = null;
+  let beforeSystemLayout: CompanionBounds | null = null;
   let moveOffset = { x: 0, y: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
@@ -911,7 +912,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 이동 연출과 퀵 입력은 작업 영역이 필요하다. 평소에는 작업 전환기에 카드와 그림자만 보인다. */
   const placeCard = (card: CompanionBounds, fresh = false): void => {
-    if (!chatWindow || chatWindow.isDestroyed() || beforeFullScreen) return;
+    if (!chatWindow || chatWindow.isDestroyed() || beforeSystemLayout) return;
     const { x, y, width, height } = workAreaAround(card);
     const area = { x, y, width, height };
     const compact = talk.form === "chat" && chatHopPhase === "idle";
@@ -1116,7 +1117,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
   const chatBounds = (): CompanionBounds => {
     if (talk.form === "quick") return quickBounds();
-    if (!chatAnchor && preferredPosition) {
+    if (preferredPosition && containsBounds(workArea, { ...preferredPosition, width: 1, height: 1 })) {
       return fitCompanionBounds(workArea, { ...preferredPosition, ...preferredSize });
     }
     const near = computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
@@ -1237,7 +1238,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   });
 
   const chatEnlarge = (): Pick<CompanionChatTarget, "enlarge"> => {
-    if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
+    if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
     if (chatHome !== null) return { enlarge: "on" };
     const card = cardBounds();
     return enlargeCompanionBounds(workAreaAround(card), card) ? { enlarge: "can" } : {};
@@ -1506,7 +1507,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         fillWorkArea(overlayWindow);
       }
     }
-    if (chatOpen && chatWindow && !chatWindow.isDestroyed() && placedRoom && !beforeFullScreen) {
+    if (chatOpen && chatWindow && !chatWindow.isDestroyed() && placedRoom && !beforeSystemLayout) {
       const placed = chatWindow.getBounds();
       if (placed.x !== placedRoom.x || placed.y !== placedRoom.y || placed.width !== placedRoom.width || placed.height !== placedRoom.height) {
         applyWindowBounds(chatWindow, placedRoom);
@@ -1688,7 +1689,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const resetChatSelection = (next: AdmiralTalk = ADMIRAL_TALK_AWAY): void => {
     setTalk(next);
-    beforeFullScreen = null;
+    beforeSystemLayout = null;
     chatConnectionId = null;
     chatAnchor = null;
     resizeStart = null;
@@ -3021,7 +3022,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     resizeChat({ edge, dx, dy, phase }: CompanionResizeChatInput): { readonly ok: true } {
-      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       if (phase === "start") {
         // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
         chatHome = null;
@@ -3047,7 +3048,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     enlargeChat({ on }: CompanionEnlargeChatInput): { readonly ok: true } {
-      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
+      if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
       const card = cardBounds();
       const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
       if (!next) return { ok: true };
@@ -3069,7 +3070,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
-      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
@@ -3109,6 +3110,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       placeCard({ x: nextX, y: nextY, width, height }, crossed);
       if (phase === "end") {
         saveScreen(placed);
+        if (pinnedDisplayId !== prefs.displayId) savePrefs();
         moveStart = null;
         moveHome = null;
         applyChatHits();
@@ -3390,20 +3392,31 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     },
 
+    toggleWorkArea(): void {
+      if (beforeSystemLayout || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return;
+      const card = cardBounds();
+      const { x, y, width, height } = workAreaAround(card);
+      const restore = chatHome;
+      chatHome = restore ? null : card;
+      endChatShrink();
+      placeCard(restore ?? { x, y, width, height });
+      emitChatTargetChanged();
+    },
+
     notifyMainWindowFullScreenChanged(fullscreen = false): void {
       if (chatWindow && !chatWindow.isDestroyed() && talk.form === "chat") {
-        if (fullscreen && !beforeFullScreen) {
+        if (fullscreen) {
           const { width, height } = chatWindow.getBounds();
           const room = placedRoom ?? workArea;
-          beforeFullScreen = { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
+          beforeSystemLayout ??= { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
           roomSize = { width, height };
           cardInRoom = { x: 0, y: 0, width, height };
           applyChatHits();
-        } else if (!fullscreen && beforeFullScreen) {
-          const card = beforeFullScreen;
-          beforeFullScreen = null;
+        } else if (beforeSystemLayout) {
+          const card = beforeSystemLayout;
+          beforeSystemLayout = null;
           placeCard(fitCompanionBounds(workArea, card), true);
-        }
+        } else if (platform === "win32") return;
         emitChatTargetChanged();
       }
       if (platform === "darwin") syncFullScreenMonitor();

@@ -237,6 +237,7 @@ export type OwnScreenCompanionPort = Pick<
   | "getShortcut"
   | "getOverlayBootstrapData"
   | "getChatTarget"
+  | "toggleWorkArea"
   | "getChatBootstrapData"
   | "enter"
   | "setEnabled"
