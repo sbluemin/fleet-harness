@@ -1,3 +1,4 @@
+import { mobileObjectiveMode } from "./mobile-objective-label.js";
 import { memo, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
@@ -21,12 +22,13 @@ import { commodoreSidebarBuckets, useCommodoreSidebarCommands } from "../../../.
 import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
+import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
 import { isNotStartedRow } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
 import type { ObjectiveCluster } from "../../../../../features/objectives/shared/objective-clusters.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
-import { useT } from "../../i18n/index.js";
+import { modeLabel, SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
+import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { focusObjective } from "../../integration/store.js";
@@ -43,7 +45,7 @@ import { resolveServerMark } from "../../runtime/server-store.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
-import { useConversationTime } from "./mobile-conversation-row.js";
+import { conversationStateWord, useConversationTime } from "./mobile-conversation-row.js";
 import { attentionMovesFirst, entryIconOf, type MobileAttentionRow } from "./mobile-destinations.js";
 import { MobileFolderSheet } from "./mobile-folder-sheet.js";
 import { MobileIcon } from "./mobile-icons.js";
@@ -118,6 +120,21 @@ function liveCommodoreState(chips: readonly HomeObjectiveChip[]): MongleState {
   return "idle";
 }
 
+function HomeObjectiveMark({ mode, tone, summary = false }: {
+  readonly mode: ObjectiveCluster["executionMode"];
+  readonly tone: ChipTone;
+  readonly summary?: boolean;
+}) {
+  const label = modeLabel(mode, useConsoleLocale());
+  const state = conversationStateWord(tone, useT());
+  const base = summary ? "mobile-home-summary-badge" : "mobile-home-objective-mark";
+  return (
+    <span className={`${base} is-${tone}`} role="img" aria-label={label ? `${label} · ${state}` : state}>
+      {label ? <SwarmGlyph mode={mode} /> : <span className="mobile-home-objective-dot" />}
+    </span>
+  );
+}
+
 function attentionRowTitle(row: MobileAttentionRow): string {
   if (row.kind === "objectiveRecord") return row.objectiveRecord.title;
   if (row.kind === "approval") return row.title;
@@ -138,7 +155,12 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   const sections = useCommodoreSidebarCommands();
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
-  const clusters = useObjectiveClusters();
+  const clusterIndex = useClusterIndex();
+  const { clusters } = clusterIndex;
+  const attentionMode = (row: MobileAttentionRow) => {
+    if (row.kind === "objectiveRecord") return mobileObjectiveMode(clusterIndex, row.objectiveRecord.id);
+    return row.kind === "plugin" && row.clusterId ? clusterIndex.layouts.get(row.clusterId)?.cluster.executionMode : undefined;
+  };
   const attentionRows = useMobileAttentionRows();
   const bindings = useRailEntries();
 
@@ -332,9 +354,13 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     summaryCard = (
       <div className={`mobile-home-summary-wrap${attentionRows.length > 1 ? " has-stack" : ""}`}>
         <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openAttentionRow(topAttention)}>
-          <span className="mobile-home-summary-badge is-awaiting" aria-hidden="true">
-            {topAttention.kind === "plugin" ? entryIconOf(bindings, topAttention.entryId) : <MobileIcon name="target" size={20} />}
-          </span>
+          {topAttention.kind === "objectiveRecord" || (topAttention.kind === "plugin" && topAttention.clusterId) ? (
+            <HomeObjectiveMark mode={attentionMode(topAttention)} tone="awaiting" summary />
+          ) : (
+            <span className="mobile-home-summary-badge is-awaiting" aria-hidden="true">
+              {topAttention.kind === "plugin" ? entryIconOf(bindings, topAttention.entryId) : <MobileIcon name="target" size={20} />}
+            </span>
+          )}
           <span className="mobile-home-summary-copy">
             <span className="mobile-home-summary-title">{attentionRowTitle(topAttention)}</span>
             <span className="mobile-home-summary-sub"><AttentionReason row={topAttention} /></span>
@@ -350,9 +376,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     summaryCard = (
       <div className={`mobile-home-summary-wrap${allActiveChips.length > 1 ? " has-stack" : ""}`}>
         <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openObjectiveChip(topActiveChip, true)}>
-          <span className={`mobile-home-summary-badge is-${topActiveChip.tone}`} aria-hidden="true">
-            <MobileIcon name="target" size={20} />
-          </span>
+          <HomeObjectiveMark mode={topActiveChip.cluster.executionMode} tone={topActiveChip.tone} summary />
           <span className="mobile-home-summary-copy">
             <span className="mobile-home-summary-title">{topActiveChip.cluster.title}</span>
             <span className="mobile-home-summary-sub">{subParts}</span>
@@ -443,15 +467,15 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
                 <div className="mobile-home-split-list">
                   {visibleAttention.map((row) => (
                     <button key={row.key} type="button" data-press="r1" className="mobile-home-split-row" onClick={() => openAttentionRow(row)}>
-                      <span className="mobile-home-split-icon is-awaiting" aria-hidden="true">
-                        {row.kind === "plugin"
-                          ? (entryIconOf(bindings, row.entryId) ?? <MobileIcon name="help" size={18} />)
-                          : row.kind === "approval"
-                            ? <MobileIcon name="spark" size={18} />
-                            : <MobileIcon name="target" size={18} />}
-                      </span>
+                      {row.kind !== "objectiveRecord" ? (
+                        <span className="mobile-home-split-icon is-awaiting" aria-hidden="true">
+                          {row.kind === "plugin"
+                            ? (entryIconOf(bindings, row.entryId) ?? <MobileIcon name="help" size={18} />)
+                            : <MobileIcon name="spark" size={18} />}
+                        </span>
+                      ) : null}
                       <span className="mobile-home-split-copy">
-                        <span className="mobile-home-split-row-title">{attentionRowTitle(row)}</span>
+                        <span className="mobile-home-split-row-title"><SwarmGlyph mode={attentionMode(row)} />{attentionRowTitle(row)}</span>
                         <span className="mobile-home-split-row-sub is-awaiting"><AttentionReason row={row} /></span>
                       </span>
                       <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
@@ -492,7 +516,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
                       className="mobile-home-split-row"
                       onClick={() => openObjectiveChip(chip, true)}
                     >
-                      <span className={`mobile-home-objective-dot is-${chip.tone}`} aria-hidden="true" />
+                      <HomeObjectiveMark mode={chip.cluster.executionMode} tone={chip.tone} />
                       <span className="mobile-home-split-copy">
                         <span className="mobile-home-split-row-title">{chip.cluster.title}</span>
                         <span className="mobile-home-split-row-sub">{commodoreNameById(chip.cluster.commodoreId)}</span>
@@ -664,7 +688,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
                     <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
                   ) : null}
                   <span className="mobile-conv-row-copy">
-                    <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{attentionRowTitle(row)}</span></span>
+                    <span className="mobile-conv-row-top"><span className="mobile-conv-row-title"><SwarmGlyph mode={attentionMode(row)} />{attentionRowTitle(row)}</span></span>
                     <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
                   </span>
                   <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
@@ -809,7 +833,7 @@ function HomeCommodoreRow({
         <div className="mobile-home-objectives">
           {chips.map((chip) => (
             <button key={chip.cluster.id} type="button" data-press="r1" className="mobile-home-objective-chip" onClick={() => onOpenObjective(chip)}>
-              <span className={`mobile-home-objective-dot is-${chip.tone}`} aria-hidden="true" />
+              <HomeObjectiveMark mode={chip.cluster.executionMode} tone={chip.tone} />
               <span className="mobile-home-objective-title">{chip.cluster.title}</span>
               {chip.progress ? <span className="mobile-home-objective-progress">{chip.progress}</span> : null}
               <MobileIcon name="right" size={14} className="mobile-home-chip-caret" />

@@ -1,3 +1,4 @@
+import { SwarmGlyph } from "./swarm-glyph.js";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -620,7 +621,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
         <div className="objectives-m-profile">
           <div className="objectives-m-hero">
             <ObjectiveAvatar objectiveId={objective.id} role="commander" state={commanderMongleState(objective, activityOf(objectiveRecords, objective.id))} size={104} />
-            <h2 className="objectives-m-hero-name">{objective.title}</h2>
+            <h2 className="objectives-m-hero-name"><SwarmGlyph mode={objective.executionMode} />{objective.title}</h2>
             {heroSubtitle ? <p className="objectives-m-hero-status">{heroSubtitle}</p> : null}
             {tidy && settingsHost?.openInput ? <button type="button" data-press="r3" className="objectives-m-edit" aria-label={t("objectives.mobile.editAria", { name: objective.title })} onClick={rename}>{t("objectives.mobile.edit")}</button> : null}
           </div>

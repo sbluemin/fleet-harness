@@ -1,3 +1,4 @@
+import { modeLabel, SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
@@ -174,12 +175,14 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   const stateWord = conversationStateWord(conversation.face, t);
   const summaryParts = [stateWord, subtitleParts || harnessLabel || null].filter(Boolean).join(" · ");
   const minisKey = conversation.minis.map((entry) => `${entry.objectiveRecord.id}:${entry.mark}`).join(",");
+  const mode = modeLabel(conversation.executionMode, locale);
   const portraitLabel = summaryParts
     ? `${t("mobile.conv.infoAria", { title: bodyOwner.title })} · ${summaryParts}`
     : t("mobile.conv.infoAria", { title: bodyOwner.title });
   useClaimMobileBar(covered ? null : pillTakeover ? {
     variant: "conversation",
     title: bodyOwner.title,
+    objectiveMode: conversation.executionMode,
     leading: "back",
     // 본문이 pill 을 바꾼 동안(전언 대화 화면) ‹ 는 그 화면부터 닫고, 원장(구성원·지휘관)을 보는 동안에는 그룹 대화로 돌아간다.
     onBack: () => { if (!closeTopBackLayer()) stepBack(); },
@@ -192,7 +195,7 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
         <>
           <span className="mobile-conv-pill-av"><ConversationAvatar conversation={conversation} size={36} /></span>
           <span className="mobile-conv-pill-copy">
-            <strong>{bodyOwner.title}</strong>
+            <strong><SwarmGlyph mode={conversation.executionMode} />{bodyOwner.title}</strong>
             <small><span className={`mobile-conv-state is-${conversation.face}`}>{stateWord}</span>{subtitleParts ? ` · ${subtitleParts}` : harnessLabel ? ` · ${harnessLabel}` : ""}</small>
           </span>
           {hasUnreadCrew ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
@@ -212,11 +215,12 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   } : {
     variant: "portrait",
     title: bodyOwner.title,
+    objectiveMode: conversation.executionMode,
     leading: inLedger ? "back" : "menu",
     onBack: stepBack,
     portrait: {
       key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${minisKey}\u0001${summaryParts}\u0001${hasUnreadCrew ? 1 : 0}`,
-      label: portraitLabel,
+      label: mode ? `${mode} · ${portraitLabel}` : portraitLabel,
       avatar: <ConversationAvatar conversation={conversation} size={72} />,
       unread: hasUnreadCrew,
       compactLandscape: true,
