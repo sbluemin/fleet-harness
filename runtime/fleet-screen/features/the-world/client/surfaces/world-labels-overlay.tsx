@@ -1,3 +1,5 @@
+import { currentActivity, distanceSquared, type WorldPlace } from "./world-places.js";
+import { pickActivityText, type WorldActivityQueryContext } from "../activities/activity-contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import {
@@ -78,8 +80,6 @@ const SKY_PIN_BOX_HEIGHT_PX = 40;
 const SKY_PIN_MAX_SHIFT_PX = 104;
 const SKY_PIN_RING3_WORLD_R_M = 62;
 const SKY_PIN_COMPACT_DISTANCE_M = 48;
-const LANDMARK_BOX_WIDTH_PX = 148;
-const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
 const COLLIDE_MAX_SHIFT_PX = 76;
 const COLLIDE_FAR_DISTANCE_M = 18;
 const COLLIDE_FADED_OPACITY = 0.5;
@@ -363,18 +363,19 @@ export type WorldActiveInteractTarget =
   | null;
 
 export interface WorldLabelsOverlayHandle {
-  applyFramePositions(positions: WorldFrameOverlayPositions): void;
+  applyFramePositions(positions: WorldFrameOverlayPositions, query: WorldActivityQueryContext): void;
   getLastPlayerScreenPoint(): { readonly x: number; readonly y: number; readonly visible: boolean };
 }
 
 export interface WorldLabelsOverlayProps {
+  readonly places: readonly WorldPlace[];
+  readonly onPlaceClick: (place: WorldPlace) => void;
   readonly lifecycle: WorldLifecycleState;
   readonly cameraMode: WorldCameraMode;
   readonly interactionMode: WorldInteractionMode;
   readonly anyModalOpen: boolean;
   readonly photoMode: boolean;
   readonly cinemaMode?: boolean | undefined;
-  readonly sittingAtCampfire: boolean;
   readonly playerLabelRevealed: boolean;
   readonly villages: readonly WorldVillageSpec[];
   readonly labelMetas: readonly WorldActorLabelMeta[];
@@ -383,8 +384,6 @@ export interface WorldLabelsOverlayProps {
   readonly onOpenTrophyStatue?: ((village: WorldVillageSpec) => void) | undefined;
   readonly selectedDistrictId: string | null;
   readonly dragTargetVillageId: string | null;
-  readonly totalUrgentCount: number;
-  readonly taskforceCount?: number | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly onOpenAdmiralCustomizer: () => void;
   readonly onVillageSignPointerDown: (
@@ -392,10 +391,6 @@ export interface WorldLabelsOverlayProps {
     event: React.PointerEvent<HTMLButtonElement>,
   ) => void;
   readonly onVillageSignClick: (village: WorldVillageSpec) => void;
-  readonly onOpenWarRoom: () => void;
-  readonly onOpenRoundtable?: (() => void) | undefined;
-  readonly onSitAtCampfire: () => void;
-  readonly onOpenQuestBoard: () => void;
   readonly onInteractActor: (actorId: string) => void;
   readonly onOpenUrgentActor?: ((actorId: string) => void) | undefined;
   readonly onHoverActor?: ((actorId: string | null) => void) | undefined;
@@ -492,16 +487,40 @@ function observeOverlayBounds(
   };
 }
 
+function PlaceSign({ place, register, onClick, locale }: {
+  place: WorldPlace;
+  register: (key: string, el: HTMLDivElement | null) => void;
+  onClick: (place: WorldPlace) => void;
+  locale: ConsoleLocale | undefined;
+}) {
+  const ref = useCallback((el: HTMLDivElement | null) => register(place.key, el), [register, place.key]);
+  const count = place.count ?? 0;
+  const countText = place.kind === "supply" ? "× " + count : String(count);
+  return (
+    <div ref={ref} className="the-world-actor-anchor the-world-place" data-place={place.key}>
+      <button type="button" className="the-world-place-sign"
+        aria-label={count ? place.title + " " + countText : place.title}
+        onClick={() => onClick(place)}>
+        <WorldIcon name={place.icon} size={18} tone={place.tone ?? "amber"} />
+        <span className="the-world-place-title">{place.title}</span>
+        {place.salts && <span className="the-world-place-salts">{pickActivityText(place.salts.spot.prompt, locale)}</span>}
+        {count > 0 && <span className="the-world-notice-sign-badge">{countText}</span>}
+      </button>
+    </div>
+  );
+}
+
 export const WorldLabelsOverlay = memo(
   forwardRef<WorldLabelsOverlayHandle, WorldLabelsOverlayProps>(function WorldLabelsOverlay(
     {
+      places,
+      onPlaceClick,
       lifecycle,
       cameraMode,
       interactionMode,
       anyModalOpen,
       photoMode,
       cinemaMode = false,
-      sittingAtCampfire,
       playerLabelRevealed,
       villages,
       labelMetas,
@@ -510,16 +529,10 @@ export const WorldLabelsOverlay = memo(
       onOpenTrophyStatue,
       selectedDistrictId,
       dragTargetVillageId,
-      totalUrgentCount,
-      taskforceCount = 0,
       locale,
       onOpenAdmiralCustomizer,
       onVillageSignPointerDown,
       onVillageSignClick,
-      onOpenWarRoom,
-      onOpenRoundtable,
-      onSitAtCampfire,
-      onOpenQuestBoard,
       onInteractActor,
       onOpenUrgentActor,
       onHoverActor,
@@ -837,8 +850,8 @@ export const WorldLabelsOverlay = memo(
       width: initialArea.width || 1280,
       height: initialArea.height || 800,
     });
-    const totalUrgentCountRef = useRef(totalUrgentCount);
-    totalUrgentCountRef.current = totalUrgentCount;
+    const placeRefs = useRef(new Map<string, HTMLDivElement>());
+    const placePoint = useRef({ x: 0, y: 0, w: 0 });
     const actorAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const standupBodyHitRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
     const standupBodyHitRefCallbacks = useRef<Map<string, (el: HTMLButtonElement | null) => void>>(new Map());
@@ -849,10 +862,6 @@ export const WorldLabelsOverlay = memo(
     const playerAnchorRef = useRef<HTMLDivElement | null>(null);
     const districtTooltipRef = useRef<HTMLDivElement | null>(null);
     const trophyPlaqueRef = useRef<HTMLDivElement | null>(null);
-    const noticeBoardAnchorRef = useRef<HTMLDivElement | null>(null);
-    const guildHallAnchorRef = useRef<HTMLDivElement | null>(null);
-    const roundtableAnchorRef = useRef<HTMLDivElement | null>(null);
-    const campfireBenchAnchorRef = useRef<HTMLDivElement | null>(null);
     const appliedPosCacheRef = useRef<Map<string, AppliedAnchorState>>(new Map());
     const actorRefCallbacks = useRef<Map<string, (el: HTMLDivElement | null) => void>>(new Map());
     const villageRefCallbacks = useRef<Map<string, (el: HTMLDivElement | null) => void>>(new Map());
@@ -1061,10 +1070,7 @@ export const WorldLabelsOverlay = memo(
         const prev = cache.get(key);
         syncPresenceAnchor(key, el, Boolean(prev?.visible));
       };
-      syncKey("guild-hall", guildHallAnchorRef.current);
-      syncKey("roundtable", roundtableAnchorRef.current);
-      syncKey("campfire-bench", campfireBenchAnchorRef.current);
-      syncKey("notice-board", noticeBoardAnchorRef.current);
+      for (const [key, el] of placeRefs.current) syncKey(key, el);
       syncKey("trophy-plaque", trophyPlaqueRef.current);
       for (const [villageId, el] of villageAnchorRefs.current) {
         syncKey(`village:${villageId}`, el);
@@ -1284,67 +1290,15 @@ export const WorldLabelsOverlay = memo(
       }
     }, [unregisterPresenceAnchor]);
 
-    const setNoticeBoardAnchorRef = useCallback((el: HTMLDivElement | null) => {
+    const setPlaceAnchor = useCallback((key: string, el: HTMLDivElement | null) => {
+      appliedPosCacheRef.current.delete(key);
+      unregisterPresenceAnchor(key);
       if (el) {
-        if (noticeBoardAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
-          el.dataset.anchorHidden = "true";
-          noticeBoardAnchorRef.current = el;
-          appliedPosCacheRef.current.delete("notice-board");
-          unregisterPresenceAnchor("notice-board");
-        }
+        el.style.visibility = "hidden";
+        el.dataset.anchorHidden = "true";
+        placeRefs.current.set(key, el);
       } else {
-        noticeBoardAnchorRef.current = null;
-        appliedPosCacheRef.current.delete("notice-board");
-        unregisterPresenceAnchor("notice-board");
-      }
-    }, [unregisterPresenceAnchor]);
-
-    const setGuildHallAnchorRef = useCallback((el: HTMLDivElement | null) => {
-      if (el) {
-        if (guildHallAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
-          el.dataset.anchorHidden = "true";
-          guildHallAnchorRef.current = el;
-          appliedPosCacheRef.current.delete("guild-hall");
-          unregisterPresenceAnchor("guild-hall");
-        }
-      } else {
-        guildHallAnchorRef.current = null;
-        appliedPosCacheRef.current.delete("guild-hall");
-        unregisterPresenceAnchor("guild-hall");
-      }
-    }, [unregisterPresenceAnchor]);
-
-    const setRoundtableAnchorRef = useCallback((el: HTMLDivElement | null) => {
-      if (el) {
-        if (roundtableAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
-          el.dataset.anchorHidden = "true";
-          roundtableAnchorRef.current = el;
-          appliedPosCacheRef.current.delete("roundtable");
-          unregisterPresenceAnchor("roundtable");
-        }
-      } else {
-        roundtableAnchorRef.current = null;
-        appliedPosCacheRef.current.delete("roundtable");
-        unregisterPresenceAnchor("roundtable");
-      }
-    }, [unregisterPresenceAnchor]);
-
-    const setCampfireBenchAnchorRef = useCallback((el: HTMLDivElement | null) => {
-      if (el) {
-        if (campfireBenchAnchorRef.current !== el) {
-          el.style.visibility = "hidden";
-          el.dataset.anchorHidden = "true";
-          campfireBenchAnchorRef.current = el;
-          appliedPosCacheRef.current.delete("campfire-bench");
-          unregisterPresenceAnchor("campfire-bench");
-        }
-      } else {
-        campfireBenchAnchorRef.current = null;
-        appliedPosCacheRef.current.delete("campfire-bench");
-        unregisterPresenceAnchor("campfire-bench");
+        placeRefs.current.delete(key);
       }
     }, [unregisterPresenceAnchor]);
 
@@ -1469,7 +1423,7 @@ export const WorldLabelsOverlay = memo(
     }, [syncPresenceAnchor, unregisterPresenceAnchor]);
 
     useImperativeHandle(ref, () => ({
-      applyFramePositions(positions: WorldFrameOverlayPositions) {
+      applyFramePositions(positions: WorldFrameOverlayPositions, query: WorldActivityQueryContext) {
         const pool = declutterPoolRef.current;
         const distMap = lastActorDistanceRef.current;
         const selectedActors = selectedActorIdsRef.current;
@@ -2037,37 +1991,43 @@ export const WorldLabelsOverlay = memo(
           positions.hoveredTrophyStatue.visible,
         );
 
-        const landmarks: readonly [string, HTMLDivElement | null, number, number, boolean][] = [
-          ["notice-board", noticeBoardAnchorRef.current, positions.noticeBoard.x, positions.noticeBoard.y, positions.noticeBoard.visible],
-          ["guild-hall", guildHallAnchorRef.current, positions.guildHall.x, positions.guildHall.y, positions.guildHall.visible],
-          ["roundtable", roundtableAnchorRef.current, positions.roundtable.x, positions.roundtable.y, positions.roundtable.visible],
-          ["campfire-bench", campfireBenchAnchorRef.current, positions.campfireBench.x, positions.campfireBench.y, positions.campfireBench.visible],
-        ];
-        for (let i = 0; i < landmarks.length; i += 1) {
-          const lm = landmarks[i]!;
-          if (!lm[4] || !lm[1]) {
-            applyAnchorPosition(lm[0], lm[1], lm[2], lm[3], false);
-          } else {
-            const isWideSign =
-              lm[0] === "roundtable"
-              || (lm[0] === "notice-board" && totalUrgentCountRef.current > 0);
-            pushSlot(
-              lm[0],
-              lm[1],
-              lm[2],
-              lm[3],
-              isWideSign ? LANDMARK_WIDE_BOX_WIDTH_PX : LANDMARK_BOX_WIDTH_PX,
-              COLLIDE_Y_THRESHOLD_PX,
-              COLLIDE_MAX_SHIFT_PX,
-              4,
-              12 + i,
-              false,
-              false,
-              1,
-              1,
-              0,
-            );
+        const point = placePoint.current;
+        for (const place of places) {
+          const el = placeRefs.current.get(place.key);
+          if (!el) continue;
+          const activity = currentActivity(place, query);
+          const anchor = place.dynamic && activity
+            ? { x: activity.worldX, z: activity.worldZ, height: place.anchor.height }
+            : place.anchor;
+          const d2 = activity ? distanceSquared(activity, query) : anchor.fishing ? 0
+            : (query.playerX - anchor.x) ** 2 + (query.playerZ - anchor.z) ** 2;
+          const range = isFlying ? 260 : place.range;
+          if ((isFlying && !place.flight) || d2 > range * range
+            || (place.dynamic && !activity)
+            || (activity?.spot.isAvailable && !activity.spot.isAvailable(query))
+            || (place.kind === "monument" && hoveredTrophyVillageRef.current === place.village)
+            || (place.kind === "district" && hoveredDistrict?.id === place.key)
+            || !positions.projectPlace(anchor, point) || point.w > range + 25) {
+            if (appliedPosCacheRef.current.get(place.key)?.visible) applyAnchorPosition(place.key, el, 0, 0, false);
+            continue;
           }
+          const building = anchor.building;
+          const besideGallery = building && activity?.activityId === "gallery" && query.playerZ > anchor.z
+            && (query.playerX - building.x) ** 2 + (query.playerZ - building.z) ** 2 < 15 ** 2;
+          const expanded = isFlying || !!besideGallery || d2 <= (activity?.spot.radius ?? place.near) ** 2;
+          const salts = !!activity && activity === place.salts;
+          if (place.salts && el.classList.contains("is-salts") !== salts) {
+            el.classList.toggle("is-salts", salts);
+            el.firstElementChild?.setAttribute("aria-label", salts ? pickActivityText(place.salts.spot.prompt, locale) : place.title);
+          }
+          if (el.classList.contains("is-expanded") !== expanded) el.classList.toggle("is-expanded", expanded);
+          const width = expanded ? Math.min(240, 56 + place.title.length * 13 + (place.count ? 32 : 0))
+            : place.count ? 56 : 40;
+          const x = point.x;
+          const y = Math.min(point.y, positions.player.visible && Math.abs(x - positions.player.x) < width / 2 + 56
+            ? positions.player.y - 14 : vh);
+          pushSlot(place.key, el, x, y, width, 36, COLLIDE_MAX_SHIFT_PX,
+            expanded ? 1 : 4, Math.sqrt(d2), false, false, 1, 1, 0);
         }
 
         if (isStandup && slotCount > 0) {
@@ -2653,7 +2613,7 @@ export const WorldLabelsOverlay = memo(
               } else if (!canPushUp && canPushDown) {
                 targetY = downY;
               } else if (canPushUp && canPushDown) {
-                targetY = curr.y <= other.y || Math.abs(upY - curr.y) <= Math.abs(downY - curr.y) + 10
+                targetY = placeRefs.current.has(curr.key) || curr.y <= other.y || Math.abs(upY - curr.y) <= Math.abs(downY - curr.y) + 10
                   ? upY
                   : downY;
               } else {
@@ -2693,7 +2653,7 @@ export const WorldLabelsOverlay = memo(
               if (curr.priority >= 0) {
                 curr.opacity = 0;
               }
-            } else if (curr.key.startsWith("village:")) {
+            } else if (curr.key.startsWith("village:") || placeRefs.current.has(curr.key)) {
               // 수직 스태거 한도를 넘어서까지 앞선 마을 표지와 겹치는 원경 마을 표지는 뭉개지지 않도록 깔끔히 숨김
               curr.opacity = 0;
             } else if (curr.key.startsWith("actor:") && curr.priority >= 1) {
@@ -2850,6 +2810,10 @@ export const WorldLabelsOverlay = memo(
             }
           }
 
+          if (placeRefs.current.has(slot.key) && slot.x + halfW > vw - 264 && slot.y > vh - 244) {
+            slot.opacity = 0;
+          }
+
           // 우하단 원형 레이더 미니맵 및 확장 `[M]` 전술 지도 영역과 겹치는 3D 라벨 페이드
           if (tacticalMapOpenRef.current) {
             const mapRect = tacticalMapRectRef.current;
@@ -2982,7 +2946,7 @@ export const WorldLabelsOverlay = memo(
       getLastPlayerScreenPoint() {
         return lastPlayerScreenRef.current;
       },
-    }), [applyAnchorPosition, applyStandupBodyHit]);
+    }), [applyAnchorPosition, applyStandupBodyHit, places, hoveredDistrict, locale]);
 
     const showWorldSigns =
       lifecycle === "open"
@@ -3208,85 +3172,9 @@ export const WorldLabelsOverlay = memo(
           })
           : null}
 
-        {showWorldSigns ? (
-          <div
-            ref={setGuildHallAnchorRef}
-            className="the-world-actor-anchor"
-          >
-            <button
-              type="button"
-              className="the-world-guild-sign"
-              aria-label={t("theWorld.guildHall.signAria")}
-              onClick={onOpenWarRoom}
-            >
-              <WorldIcon name="warRoom" size={13} tone="amber" />
-              <span>{t("theWorld.guildHall.signLabel")}</span>
-            </button>
-          </div>
-        ) : null}
-
-        {showWorldSigns && onOpenRoundtable ? (
-          <div
-            ref={setRoundtableAnchorRef}
-            className="the-world-actor-anchor"
-          >
-            <button
-              type="button"
-              className={`the-world-roundtable-sign${taskforceCount > 0 ? " is-active" : ""}`}
-              aria-label={t("theWorld.roundtable.aria")}
-              onClick={onOpenRoundtable}
-            >
-              <WorldIcon name="crew" size={13} tone={taskforceCount > 0 ? "cerulean" : "amber"} />
-              <span>{t("theWorld.roundtable.label")}</span>
-              {taskforceCount > 0 ? (
-                <span className="the-world-roundtable-count">{taskforceCount}</span>
-              ) : null}
-            </button>
-          </div>
-        ) : null}
-
-        {showWorldSigns && !sittingAtCampfire && activeInteractTarget !== "campfire" ? (
-          <div
-            ref={setCampfireBenchAnchorRef}
-            className="the-world-actor-anchor"
-          >
-            <button
-              type="button"
-              className="the-world-campfire-sign"
-              aria-label={t("theWorld.campfire.sitAria")}
-              onClick={onSitAtCampfire}
-            >
-              <WorldIcon name="fire" size={13} tone="amber" />
-              <span>{t("theWorld.campfire.sitHint")}</span>
-            </button>
-          </div>
-        ) : null}
-
-        {showWorldSigns ? (
-          <div
-            ref={setNoticeBoardAnchorRef}
-            className="the-world-actor-anchor"
-          >
-            <button
-              type="button"
-              className={`the-world-notice-sign${totalUrgentCount > 0 ? " is-urgent" : ""}`}
-              aria-label={t("theWorld.noticeBoard.aria")}
-              onClick={onOpenQuestBoard}
-            >
-              <WorldIcon
-                name={totalUrgentCount > 0 ? "bell" : "questBoard"}
-                size={13}
-                tone={totalUrgentCount > 0 ? "amber" : "cerulean"}
-              />
-              <span>{t("theWorld.noticeBoard.label")}</span>
-              {totalUrgentCount > 0 ? (
-                <span className="the-world-notice-sign-badge">
-                  {t("theWorld.noticeBoard.urgentBadge", { count: totalUrgentCount })}
-                </span>
-              ) : null}
-            </button>
-          </div>
-        ) : null}
+        {showWorldSigns && !photoMode && places.map(place => (
+          <PlaceSign key={place.key} place={place} register={setPlaceAnchor} onClick={onPlaceClick} locale={locale} />
+        ))}
 
         {showDistrictTooltip && hoveredDistrict ? (
           <div

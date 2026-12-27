@@ -1,3 +1,4 @@
+import { buildWorldPlaces, currentActivity, distanceSquared, type WorldPlace } from "./world-places.js";
 import { isNavalExtension, NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
 import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -684,7 +685,7 @@ function useFallbackAdmiralLive(): WorldAdmiralLiveState {
 export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps }) {
   const store = useWorldStore();
   const [supplyOpen, setSupplyOpen] = useState(false);
-  const supplyLabelRef = useRef<HTMLButtonElement>(null);
+  const supplyEnabledRef = useRef(false);
   const supplyCount = store.collection?.boxes ?? 0;
   const isSuspended = store.lifecycle === "suspended";
   const isForeground = isWorldForegroundLifecycle(store.lifecycle);
@@ -1113,13 +1114,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const { sample: sampleClueConditions, control: clueControl, clue, invitation } = useCollectionClue(store);
   const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
-    labelsOverlayRef.current?.applyFramePositions(positions);
-    const supplyLabel = supplyLabelRef.current;
-    if (supplyLabel) {
-      const { x, y, visible } = positions.supplyCrate;
-      if (supplyLabel.hidden === visible) supplyLabel.hidden = !visible;
-      if (visible) supplyLabel.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -100%)`;
-    }
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
 
     const px = positions.playerWorldX;
@@ -1222,6 +1216,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         snapNow.activityNotes,
       ),
     };
+    labelsOverlayRef.current?.applyFramePositions(positions, activityQueryCtx);
     const nearestActivityMatch = WORLD_ACTIVITY_REGISTRY.findNearestSpot(px, pz, activityQueryCtx);
     nearActivityDistRef.current = nearestActivityMatch?.dist ?? Number.POSITIVE_INFINITY;
     const nextActivitySpot = nearestActivityMatch?.spot ?? null;
@@ -4739,7 +4734,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    if (supplyLabelRef.current && runtimeRef.current?.pickSupplyCrateAt(e.clientX, e.clientY)) {
+    if (supplyEnabledRef.current && runtimeRef.current?.pickSupplyCrateAt(e.clientX, e.clientY)) {
       setSupplyOpen(true);
       return;
     }
@@ -6729,6 +6724,52 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && store.entryStage === "revealing";
   const reducedMotion = deps.isReducedMotion();
 
+  const places = useMemo(() => buildWorldPlaces(locale, snapshot.villages, supplyCount,
+    questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length),
+  [locale, snapshot.villages, supplyCount, questBoardData.totalUrgentCount, unreadNewsMailCount, taskforces.length]);
+  const placesEnabled = store.lifecycle === "open" && !overlayInputLocked && !store.photoMode
+    && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen
+    && store.fishingPhase === "idle" && !effectiveSeat && !activeActivityRideId;
+  supplyEnabledRef.current = placesEnabled && supplyCount > 0 && !store.overviewMode;
+
+  const handlePlaceClick = (place: WorldPlace) => {
+    if (!placesEnabled || (store.overviewMode && !place.flight)) return;
+    const approach = () => {
+      if (place.activity?.activityId === "gallery") {
+        pushToast(locale === "en" ? "Props Gallery · Approach the entrance on the north side." : "소품 전시관 · 건물 북쪽 입구로 다가가세요.");
+        return;
+      }
+      pushToast(locale === "en"
+      ? `Move closer to ${place.title}.` : `${place.title} · 조금 더 가까이 다가가세요.`);
+    };
+    switch (place.kind) {
+      case "notice-board": return handleOpenQuestBoardFromSign();
+      case "guild-hall": return handleOpenWarRoom();
+      case "roundtable": return handleOpenRoundtable();
+      case "mailbox": return handleOpenMailbox();
+      case "bell": return handleRingParadeBell();
+      case "supply":
+        if (Math.hypot(playerWorldPosRef.current.x - place.anchor.x, playerWorldPosRef.current.z - place.anchor.z) >= place.near) return approach();
+        return setSupplyOpen(true);
+      case "campfire-bench": return nearCampfireRef.current ? handleSitAtCampfireFromSign() : approach();
+      case "pond": return handleTogglePondView();
+      case "fishing": return handleStartFishing();
+      case "windmill": return handleOpenWindmillRoutineBoard(place.village);
+      case "monument": return handleOpenTrophyStatue(place.village);
+      case "district":
+        playDistrictSelect();
+        return selectDistrict(place.key);
+      case "activity": {
+        const ctx = buildActivityActionContext(place.activity?.activityId ?? place.dynamic!, place.activity?.spot.id ?? place.key);
+        const target = currentActivity(place, ctx);
+        if (!target || (target.spot.isAvailable && !target.spot.isAvailable(ctx))) return;
+        if (distanceSquared(target, ctx) > target.spot.radius ** 2) return approach();
+        const action = target === place.activity ? ctx : buildActivityActionContext(target.activityId, target.spot.id);
+        WORLD_ACTIVITY_REGISTRY.byId.get(target.activityId)?.onInteract(target, action);
+      }
+    }
+  };
+
   return (
     <div
       ref={rootRef}
@@ -6825,30 +6866,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         );
       })()}
 
-      {supplyCount > 0 && store.lifecycle === "open" && !overlayInputLocked && !store.photoMode
-        && !store.cinemaMode && !store.standupOpen && !worldDrawerOpen && !tacticalMapOpen
-        && store.fishingPhase === "idle" && !store.overviewMode ? (
-        <button
-          ref={supplyLabelRef}
-          type="button"
-          hidden
-          className="the-world-notice-sign the-world-supply-label"
-          onClick={() => setSupplyOpen(true)}
-        >
-          <WorldIcon name="crate" size={16} tone="amber" />
-          {t("theWorld.supply.title")} × {supplyCount}
-        </button>
-      ) : null}
       {!isSuspended ? (
         <WorldLabelsOverlay
           ref={labelsOverlayRef}
+          places={placesEnabled ? places : []}
+          onPlaceClick={handlePlaceClick}
           lifecycle={store.lifecycle}
           cameraMode={store.cameraMode}
           interactionMode={store.interactionMode}
           anyModalOpen={anyModalOpen}
           photoMode={store.photoMode}
           cinemaMode={store.cinemaMode}
-          sittingAtCampfire={store.sittingAtCampfire || store.overviewMode}
           suppressInteractPrompts={store.fishingPhase !== "idle" || activeInteractTarget !== "actor" || roundtableMeetingOpen}
           activeInteractTarget={activeInteractTarget}
           suppressAllLabels={store.admiralCustomizerOpen || pondViewOpen}
@@ -6879,18 +6907,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           onOpenTrophyStatue={handleOpenTrophyStatue}
           selectedDistrictId={store.selectedDistrictId}
           dragTargetVillageId={overviewDragLink?.targetVillage?.id ?? null}
-          totalUrgentCount={questBoardData.totalUrgentCount}
-          taskforceCount={taskforces.length}
           locale={locale}
           admiralLiveState={admiralLive}
           onOpenAdmiralCommandRoom={admiralLive.enabled ? handleOpenAdmiralCommandRoom : undefined}
           onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}
           onVillageSignPointerDown={handleVillageSignPointerDown}
           onVillageSignClick={handleVillageSignClick}
-          onOpenWarRoom={handleOpenWarRoom}
-          onOpenRoundtable={roundtableMeetingOpen ? undefined : handleOpenRoundtable}
-          onSitAtCampfire={handleSitAtCampfireFromSign}
-          onOpenQuestBoard={handleOpenQuestBoardFromSign}
           onInteractActor={handleInteractActorFromLabel}
           onOpenUrgentActor={handleOpenUrgentActor}
           onHoverActor={syncHoveredActor}
