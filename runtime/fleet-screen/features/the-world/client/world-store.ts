@@ -892,7 +892,7 @@ export interface WorldStoreSnapshot {
   readonly pendingDetailReturnFocus: WorldDetailReturnFocus | null;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
-  readonly admiralCustomizerTab: "self" | "gifts";
+  readonly admiralCustomizerTab: "self" | "gifts" | "props";
   readonly admiralCustomizerFocusCommodoreId: string | null;
   readonly gazetteOpen: boolean;
   readonly stampBookOpen: boolean;
@@ -4485,7 +4485,7 @@ export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | nul
   }
 }
 
-export function setAdmiralCustomizerTab(tab: "self" | "gifts"): void {
+export function setAdmiralCustomizerTab(tab: "self" | "gifts" | "props"): void {
   if (storeRef.state.admiralCustomizerTab === tab) return;
   storeRef.state = {
     ...storeRef.state,
@@ -4506,7 +4506,7 @@ export function setAdmiralCustomizerFocusCommodoreId(commodoreId: string | null)
 }
 
 export function openAdmiralCustomizer(options?: {
-  readonly tab?: "self" | "gifts";
+  readonly tab?: "self" | "gifts" | "props";
   readonly focusCommodoreId?: string | null;
 }): void {
   const nextTab = options?.tab ?? "self";

@@ -173,7 +173,7 @@ export interface PlayerAndCameraController {
     readonly sightPartnerPos?: { readonly x: number; readonly z: number } | null | undefined;
     readonly focusFraming?: CameraFocusFraming | undefined;
     /**
-     * 드로어 대화 2샷이 놓일 화면 가로 중심(NDC, -1=왼쪽 끝 · 0=가운데 · 1=오른쪽 끝).
+     * 대화와 꾸미기 대상이 놓일 화면 가로 중심(NDC, -1=왼쪽 끝 · 0=가운데 · 1=오른쪽 끝).
      * 좌측 드로어가 열리면 드로어 오른쪽 가시 월드 영역의 가운데(양수)를 넘겨 제독·사령관이 드로어에 가리지 않게 한다.
      */
     readonly focusScreenCenterX?: number | undefined;
@@ -289,7 +289,9 @@ export interface PlayerAndCameraController {
   /** 광장 「별빛 연못 구경하기」 감성 클로즈업 카메라 모드 (`null` 전달 시 원래 지상 카메라로 부드럽게 복귀). */
   setPondFraming(target: PondCameraTarget | null): void;
   isPondFraming(): boolean;
-  /** 내 제독 커스터마이저에서 망토("back", 150도) / 모자·톤("front", 정면) 자동 회전. */
+  /** 미리보기에서만 쓰는 사령관·지휘관 방향. 이동 경로와 실제 행동은 유지한다. */
+  getCustomizerPoseYaw(): number;
+  /** 망토("back", 150도) / 모자·톤("front", 정면) 자동 회전. */
   setCustomizerTurnView(view: "front" | "back"): void;
   /** 포토 모드 수동 FOV 오버라이드 (`null` 전달 시 기본 동적 FOV로 복원). */
   setPhotoFov(fov: number | null): void;
@@ -732,6 +734,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const DRAWER_FIT_RADII = new Float64Array(4);
   let customizerFaceTargetYaw: number | null = null;
   let prevCustomizerTargetId: string | null = null;
+  let customizerPoseYaw = 0;
   let photoFovOverride: number | null = null;
   let focusManualOrbitTimer = 0;
   let panelCamSnapshot: {
@@ -3136,11 +3139,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     isPondFraming() {
       return pondFocus !== null;
     },
+    getCustomizerPoseYaw() {
+      return customizerPoseYaw;
+    },
     setCustomizerTurnView(view) {
-      if (prevFocusFraming !== "customizer" || prevCustomizerTargetId !== null) return;
+      if (prevFocusFraming !== "customizer") return;
       const baseCamYaw = autoDialogueYaw ?? camYaw;
       const offset = view === "back" ? (150 * Math.PI) / 180 : 0;
-      customizerFaceTargetYaw = normalizeAngle(baseCamYaw - 0.14 + offset);
+      const yaw = normalizeAngle(baseCamYaw - 0.14 + offset);
+      if (prevCustomizerTargetId !== null) customizerPoseYaw = yaw;
+      else customizerFaceTargetYaw = yaw;
       focusManualOrbitTimer = 0;
     },
     setPhotoFov(fov) {
@@ -4213,6 +4221,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             true,
           );
           autoDialogueYaw = resolvedYaw;
+          customizerPoseYaw = normalizeAngle(resolvedYaw - 0.14);
           customizerFaceTargetYaw = null;
           focusManualOrbitTimer = 0;
           autoWarpCam = null;
@@ -4522,16 +4531,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const isRidingNow = activeRide !== null && activeRidePose !== null;
       const campfireWithCompanions = sittingAtCampfire && !opts.inputLocked && (opts.companionCount ?? 0) > 0;
       if (customizerFraming) {
-        // 실시간 3D 제독 드레스업 / 사령관 선물 클로즈업: 타깃을 카메라 우측 벡터(+cos(camYaw)*0.82, -sin(camYaw)*0.82)로 밀고
-        // 시야 높이와 거리를 미세 보정해 좌측 우물·소품이 파고들지 않게 깔끔한 클로즈업 유지
+        // 사이드바와 꾸미기 시트 사이의 가시 영역 중심에 착용 대상을 맞춘다.
+        const shift = drawerLateralShift(3.85);
         const subjectX = opts.customizerTarget ? opts.customizerTarget.x : player.x;
         const subjectY = opts.customizerTarget
           ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z))
           : player.y;
         const subjectZ = opts.customizerTarget ? opts.customizerTarget.z : player.z;
-        desiredTargetX = subjectX + Math.cos(camYaw) * 0.82;
+        desiredTargetX = subjectX + Math.cos(camYaw) * shift;
         desiredTargetY = subjectY + 0.80;
-        desiredTargetZ = subjectZ - Math.sin(camYaw) * 0.82;
+        desiredTargetZ = subjectZ - Math.sin(camYaw) * shift;
       } else if (takeoffCharging) {
         // 1단계 이륙 충전(`0~0.52s`): 제독 정면 클로즈업으로 귀여운 화이팅 자세를 1:1 중심 고정 포착
         desiredTargetX = player.x;

@@ -42,6 +42,7 @@ type WorldSelectProps = {
   readonly ariaLabel: string;
   readonly onChange: (value: string) => void;
 } & (
+  | { readonly kind: "outfit"; readonly disabled: boolean }
   | { readonly kind: "quest"; readonly testId: string; readonly triggerLabel?: string | undefined }
   | { readonly kind: "trophy"; readonly dataAttr: "commodore" | "theater" }
   | {
@@ -53,6 +54,7 @@ type WorldSelectProps = {
 );
 
 const SELECT_CLASS = {
+  outfit: "the-world-qb-select",
   quest: "the-world-qb-select",
   trophy: "the-world-th-select",
   routine: "the-world-rh-select",
@@ -60,10 +62,10 @@ const SELECT_CLASS = {
 
 export function WorldPanelSelect(props: WorldSelectProps) {
   const { kind, value, options, ariaLabel, onChange } = props;
-  const disabled = kind === "routine" ? props.disabled ?? false : undefined;
+  const disabled = kind === "routine" || kind === "outfit" ? props.disabled ?? false : undefined;
   const className = kind === "routine" ? props.className ?? "" : "";
   const dataAttr = kind === "trophy" ? props.dataAttr : undefined;
-  const testId = kind === "trophy" ? undefined : props.testId;
+  const testId = kind === "trophy" || kind === "outfit" ? undefined : props.testId;
   const prefix = SELECT_CLASS[kind];
   const select = useSelect({
     value,

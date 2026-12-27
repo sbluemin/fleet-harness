@@ -456,7 +456,7 @@ export interface WorldRuntimeHandle {
   /** 콘솔·갑판 전환 중 3D 월드 제독(및 오라·피킹)을 일시 숨긴다. */
   setAdmiralHandoffHidden(hidden: boolean): void;
   setCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void;
-  setCustomizerMode(open: boolean, focusActorId?: string | null): void;
+  setCustomizerMode(open: boolean, focusActorId?: string | null, centerX?: number): void;
   triggerCustomizerPreviewBounce(view?: "front" | "back"): void;
   setPhotoFov(fov: number | null): void;
   setCampfireSit(sitting: boolean): void;
@@ -2227,6 +2227,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let rainUmbrellaLevel = 0;
   let snowWeatherLevel = 0;
   let customizerOpen = false;
+  let customizerCenterX = 0;
+  let pendingCustomizerView: "front" | "back" | undefined;
   let customizerFocusActorId: string | null = null;
   const customizerTargetScratch = { id: "", x: 0, z: 0, yaw: 0 };
   let cinemaMode = false;
@@ -3096,7 +3098,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         ? Math.max(0, Math.min(cssWidth, config.getDrawerEdgePx?.() ?? 0))
         : 0;
     const drawerScreenCenterNdc = cssWidth > 0 ? drawerEdgePx / cssWidth : 0;
-    playerUpdateScratch.focusScreenCenterX = focusFraming === "drawer" ? drawerScreenCenterNdc : 0;
+    playerUpdateScratch.focusScreenCenterX = focusFraming === "drawer" ? drawerScreenCenterNdc
+      : focusFraming === "customizer" ? customizerCenterX : 0;
     if (focusFraming === "drawer" && focusedMotion) {
       playerUpdateScratch.drawerAvatarOccluders = drawerAvatarOccPool;
       playerUpdateScratch.drawerAvatarOccluderCount = populateDrawerAvatarOccluders(
@@ -3111,6 +3114,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.cinemaTarget = activeCinemaTarget;
     playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
     playerCtrl.update(playerUpdateScratch);
+    // 수첩에서 바로 착용하면 첫 프레임에 시트와 카메라가 함께 열린다.
+    if (pendingCustomizerView && focusFraming === "customizer") {
+      playerCtrl.setCustomizerTurnView(pendingCustomizerView);
+      pendingCustomizerView = undefined;
+    }
 
     // 합동 작전 원탁 회의 카메라 프레이밍: 좌측 원탁 드로어에 가리지 않도록 타깃을 왼쪽으로 보정해 정자를 드로어 오른쪽 가시 영역 가운데에 배치
     const reduceMotionNow = config.isReducedMotion();
@@ -4469,7 +4477,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.groundY = gy;
           poseScratch.liftY = totalLift;
           poseScratch.z = m.z;
-          poseScratch.yaw = m.yaw + (director.celebratingTimer > 0 ? elapsed * 4.5 : 0);
+          poseScratch.yaw = m === customizerFocusMotion
+            ? playerCtrl.getCustomizerPoseYaw()
+            : m.yaw + (director.celebratingTimer > 0 ? elapsed * 4.5 : 0);
           poseScratch.state = m.spec.state;
           poseScratch.activity = m.spec.activity;
           poseScratch.carrying = m.carrying;
@@ -6143,13 +6153,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
     },
-    setCustomizerMode(open, focusActorId = null) {
+    setCustomizerMode(open, focusActorId = null, centerX = 0) {
+      if (!open) pendingCustomizerView = undefined;
+      customizerCenterX = centerX;
       customizerOpen = open;
       customizerFocusActorId = open ? focusActorId : null;
       syncPlayerVisibility();
     },
     triggerCustomizerPreviewBounce(view) {
-      if (view) playerCtrl.setCustomizerTurnView(view);
+      pendingCustomizerView = view;
+      if (customizerFocusActorId) return;
       // 색상·모자·망토·궤적 변경 시 0.95초간 기분 좋은 cheer 바운스 + happy 표정 + 볼터치 + 모자 2차 스프링 튕김 + 테마 스파클 연출
       playerEmoteKind = "cheer";
       playerEmoteTimer = 0.95;
