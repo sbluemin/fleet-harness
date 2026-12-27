@@ -114,7 +114,7 @@ export class PropAttachments {
       node.position.fromArray(anchors[slot]);
       if (slot === "head" || slot === "halo") node.position.y += this.crown - .45;
       const [face, neck, back, hx, hy, hz, bx] = fit[this.body];
-      if (slot === "face") node.position.set(0, eyeLine[this.body] ?? .01, face + .018);
+      if (slot === "face") node.position.set(0, eyeLine[this.body] ?? .01, face + (this.body === "tteok" ? .038 : .018));
       if (slot === "neck") node.position.z = neck + .018;
       if (slot === "back") node.position.z = back - .018;
       if (slot === "hand") node.position.set(hx, hy, hz);
