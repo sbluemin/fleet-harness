@@ -266,7 +266,7 @@ function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Documen
 }
 
 /** 월드 위에 뜨는 콘솔 대화창. 바깥 요소에 `data-world-overlay`를 붙인다. */
-const WORLD_OVERLAY_SELECTOR = "[data-world-overlay], .console-admiral-layer";
+const WORLD_OVERLAY_SELECTOR = "[data-world-overlay]";
 
 /**
  * 월드 뒤에서 막을 요소를 고른다. 안에 월드 위 대화창이 있으면 통째로 막지 않고 대화창이 없는 가지만 고른다.

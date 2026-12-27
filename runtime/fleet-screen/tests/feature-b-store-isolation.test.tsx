@@ -184,6 +184,7 @@ import {
   markMailboxRead,
   recordFishCatch,
   recordFocusSessionComplete,
+  registerWorldAdmiralHandoffBridge,
   resetWorldProgressData,
   setAdmiralStyle,
   setAmbientChatCollapsed,
@@ -200,6 +201,7 @@ import {
   setVillageEmblem,
   setVillageLandmark,
   setWeatherMode,
+  setWorldAdmiralHandoffHidden,
   setWorldDisplayContrast,
   setWorldDisplayScale,
   togglePinnedDestination,
@@ -1166,6 +1168,8 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(testStorage!.storage.device.get("fleet.theWorld.displayContrast.v1")).toBe("high");
     expect(testStorage!.storage.device.get("fleet.theWorld.soundMuted.v1")).toBe("1");
 
+    // A deck can unmount after another server becomes active. Restore only its own scene.
+    setWorldAdmiralHandoffHidden(true);
     // Switch A -> B while A's dive timer is still pending
     act(() => {
       switchTo(storeB);
@@ -1197,6 +1201,15 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.displayScale).toBe("large");
     expect(probe.current().snap.displayContrast).toBe("high");
 
+    const readSpot = () => ({ spot: null, sceneHidden: false });
+    const hiddenB = vi.fn();
+    const detachB = registerWorldAdmiralHandoffBridge({ readSpot, setHidden: hiddenB });
+    expect(hiddenB).toHaveBeenLastCalledWith(false);
+    setWorldAdmiralHandoffHidden(true);
+    setWorldAdmiralHandoffHidden(false, storeA);
+    expect(hiddenB).toHaveBeenLastCalledWith(true);
+    detachB();
+
     // A's pending dive timer settles while B is active: updates ONLY A's bucket, never opens B
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
@@ -1223,6 +1236,10 @@ describe("feature-b (다) store multi-server isolation", () => {
       switchTo(storeA);
     });
     expect(probe.current().snap.lifecycle).toBe("open");
+    const hiddenA = vi.fn();
+    const detachA = registerWorldAdmiralHandoffBridge({ readSpot, setHidden: hiddenA });
+    expect(hiddenA).toHaveBeenLastCalledWith(false);
+    detachA();
     expect(probe.current().snap.villageBiomes).toEqual({ "comm-a": "sakura" });
     expect(probe.current().snap.villageLandmarks).toEqual({ "comm-a": "fountain" });
     expect(probe.current().snap.villageEmblems).toEqual({ "comm-a": "crown" });

@@ -455,7 +455,7 @@ export interface TheWorldClient {
   readonly openAdmiralCommandRoom: () => void;
   readonly readAdmiralScreenSpot: () => WorldAdmiralSpotReading;
   readonly getLastAdmiralScreenSpot: () => WorldAdmiralScreenSpot | null;
-  readonly setAdmiralHandoffHidden: (hidden: boolean) => void;
+  readonly setAdmiralHandoffHidden: typeof setWorldAdmiralHandoffHidden;
   readonly toggleShortcut: () => boolean;
 }
 

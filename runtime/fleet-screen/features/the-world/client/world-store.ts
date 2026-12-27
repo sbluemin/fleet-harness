@@ -3635,8 +3635,8 @@ export function getLastWorldAdmiralScreenSpot(): WorldAdmiralScreenSpot | null {
   return bucket.lastAdmiralScreenSpot;
 }
 
-export function setWorldAdmiralHandoffHidden(hidden: boolean): void {
-  const { bucket } = resolveBucket();
+export function setWorldAdmiralHandoffHidden(hidden: boolean, server?: ServerStore): void {
+  const { bucket } = resolveBucket(server);
   if (bucket.disposed) return;
   bucket.admiralHandoffHidden = hidden;
   bucket.admiralHandoffBridge?.setHidden(hidden);
