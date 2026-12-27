@@ -1,9 +1,10 @@
-/** 산길 바닥: 다져진 눈길과 눈 턱, 발자국, 박힌 돌, 얼음 조각. */
+/** 산길 바닥: 다져진 눈길과 눈더미, 발자국, 살얼음. */
 
-import { BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, Matrix4 } from "three";
+import { BufferAttribute, BufferGeometry, Color, type MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader } from "three";
 import type { RegionStageContext } from "../region-contract.js";
-import { PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
-import { alpineHash } from "./alpine-layout.js";
+import { ALPINE_GALLERY, ALPINE_ICE_ARCH_FEET } from "./alpine-layout.js";
+import { bank } from "./blue-ice.json";
+import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { ALPINE_BRIDGE_HALF_LENGTH, ALPINE_BRIDGE_S, ALPINE_TRAIL_LENGTH, alpineNoise, alpineTread, sampleAlpineTrail } from "./alpine-terrain.js";
 
 /** 눈이 덮이기 시작하는 곳부터 전망대 돌바닥 앞까지. 다리는 비운다. */
@@ -11,18 +12,52 @@ const SPANS: readonly (readonly [number, number])[] = [
   [54, ALPINE_BRIDGE_S - ALPINE_BRIDGE_HALF_LENGTH - 0.3],
   [ALPINE_BRIDGE_S + ALPINE_BRIDGE_HALF_LENGTH + 0.3, ALPINE_TRAIL_LENGTH - 6.2],
 ];
-const ROW = 0.7;
+const ROW = 0.54;
 const COLS = 20;
+const BANK_COLS = 6;
 /** 다져진 골은 걷는 높이에 붙인다. 더 뜨면 발이 잠기고 발밑 그림자가 묻힌다. */
 const FLOOR = 0.012;
 
-const cPacked = new Color(0xd9c4a6);
-const cPackedDark = new Color(0xb79f86);
+const cPacked = new Color(0xf6faff);
+const cPackedDark = new Color(0xcadff8);
 const cSnow = new Color(0xf6fbff);
-const cShade = new Color(0xa3c6f2);
-const cPrint = new Color(0x9d8a7c);
-const cPrintSnow = new Color(0x9dbce4);
+const cShade = new Color(0xa2c4ec);
 const scratch = new Color();
+
+/** 공용 눈결은 월드 좌표로, 블렌더에서 구운 발자국과 살얼음은 등산로 방향으로 입힌다. */
+export function createTrailMaterial(): MeshStandardMaterial {
+  const material = createAlpineSurfaceMaterial("snow");
+  const loader = new TextureLoader();
+  const track = loader.load(new URL("./trail-snow.webp", import.meta.url).href);
+  const normal = loader.load(new URL("./trail-normal.webp", import.meta.url).href);
+  const roughness = loader.load(new URL("./trail-roughness.webp", import.meta.url).href);
+  for (const texture of [track, normal, roughness]) {
+    texture.channel = 1;
+    texture.wrapT = RepeatWrapping;
+    texture.anisotropy = 4;
+  }
+  track.colorSpace = SRGBColorSpace;
+  material.normalMap = normal;
+  material.normalScale.setScalar(0.75);
+  material.roughness = 1;
+  material.roughnessMap = roughness;
+  material.customProgramCacheKey = () => "alpine-trail";
+  // 눌려 올라온 발자국 테두리가 눈밭보다 밝아지도록 구울 때 남겨 둔 밝기를 복원한다.
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms["uTrack"] = { value: track };
+    shader.fragmentShader = `uniform sampler2D uTrack;\n${shader.fragmentShader}`.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+       diffuseColor.rgb *= texture2D(uTrack, vNormalMapUv).rgb * 1.15;`,
+    );
+  };
+  material.addEventListener("dispose", () => {
+    track.dispose();
+    normal.dispose();
+    roughness.dispose();
+  });
+  return material;
+}
 
 function smoothstep(a: number, b: number, v: number): number {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -41,8 +76,10 @@ function snowLift(s: number, v: number, halfWidth: number, ends: number): number
   const tread = alpineTread(s);
   const beside = Math.abs(v - tread.center) - tread.half;
   const wave = alpineNoise(s * 0.42 + v * 0.3, v * 0.5 + 19);
-  const lip = (0.12 + wave * 0.24) * Math.exp(-((beside - 0.42) ** 2) / 0.1);
-  const field = 0.02 + wave * 0.1;
+  // 바람이 쌓은 둥근 눈더미는 다져진 골 밖에서만 솟는다.
+  const drift = smoothstep(0.25, 0.9, alpineNoise(s * 0.23, v * 0.7 + 78));
+  const lip = (0.09 + wave * 0.13 + drift * 0.29) * Math.exp(-((beside - 0.35 - wave * 0.32) ** 2) / (0.12 + drift * 0.28));
+  const field = 0.02 + wave * 0.08;
   const worn = (alpineNoise(s * 1.1 + 5, v * 1.3 + 61) - 0.5) * 0.012;
   const lift = FLOOR + worn + (field + lip) * smoothstep(0, 0.4, beside);
   // 길섶과 양 끝은 땅속으로 내려 이음매를 감춘다.
@@ -98,6 +135,8 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  const snowUv: number[] = [];
+  const trackUv: number[] = [];
   for (const [from, to] of SPANS) {
     const rows = Math.round((to - from) / ROW);
     for (let i = 0; i <= rows; i += 1) {
@@ -105,10 +144,19 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
       const halfWidth = snowHalfWidth(s, sampleAlpineTrail(s).halfWidth);
       const tread = alpineTread(s);
       for (let c = 0; c <= COLS; c += 1) {
-        const v = ((c / COLS) * 2 - 1) * halfWidth;
+        // 길이 넓어져도 골 경계에 정점 한 줄을 두어 눈더미가 안으로 번지지 않게 한다.
+        const side = c < COLS / 2 ? -1 : 1;
+        const col = Math.min(c, COLS - c);
+        const border = tread.center + side * tread.half;
+        const v = col < BANK_COLS
+          ? border + (side * halfWidth - border) * ((BANK_COLS - col) / BANK_COLS) ** 1.35
+          : tread.center + ((2 * c - COLS) / (COLS - 2 * BANK_COLS)) * tread.half;
         const { x, z } = pointAt(s, v);
         const lift = snowLift(s, v, halfWidth, endFade(s, v, from, to));
         positions.push(x, base(x, z) + lift, z);
+        snowUv.push(x / ALPINE_TILE_METRES.snow, z / ALPINE_TILE_METRES.snow);
+        // 5.6 × 22.4m 한 장. 가로는 눈밭까지 늘이지 않고 세로로만 반복한다.
+        trackUv.push(0.5 - (v - tread.center) / 5.6, s / 22.4);
         const beside = Math.abs(v - tread.center) - tread.half;
         const drift = alpineNoise(x * 0.35 + 8, z * 0.35 + 2);
         const grit = alpineNoise(x * 1.6 + 3, z * 1.6 + 44);
@@ -132,121 +180,28 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
       }
     }
   }
+  // 문과 회랑 끝에 쌓인 눈은 발자국이 없는 UV 가장자리를 쓴다. 반경 1.23m로 발 충돌체(1.25m) 안에 둔다.
+  for (const foot of [...ALPINE_ICE_ARCH_FEET, ALPINE_GALLERY[0]!, ALPINE_GALLERY[ALPINE_GALLERY.length - 1]!]) {
+    const start = positions.length / 3;
+    for (let i = 0; i < bank.position.length; i += 3) {
+      const x = foot.x + bank.position[i]! * 0.001;
+      const z = foot.z + bank.position[i + 2]! * 0.001;
+      const rise = bank.position[i + 1]! * 0.001;
+      positions.push(x, base(x, z) + rise, z);
+      snowUv.push(x / ALPINE_TILE_METRES.snow, z / ALPINE_TILE_METRES.snow);
+      trackUv.push(0.05 + (x - foot.x) * 0.03, z / 22.4);
+      scratch.copy(cShade).lerp(cSnow, smoothstep(-0.15, 0.39, rise));
+      colors.push(scratch.r, scratch.g, scratch.b);
+    }
+    for (const index of bank.index) indices.push(start + index);
+  }
   const surface = new BufferGeometry();
   surface.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
   surface.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  surface.setAttribute("uv", new BufferAttribute(new Float32Array(snowUv), 2));
+  surface.setAttribute("uv1", new BufferAttribute(new Float32Array(trackUv), 2));
   surface.setIndex(indices);
   surface.computeVertexNormals();
-  const b = new PaintedMeshBuilder().add(surface, null, null, true);
-  addFootprints(b, base);
-  addSetStones(b, base);
-  addIcePlates(b, base);
-  return b.build();
-}
-
-/** 산길 바닥 위에 물체를 눕히는 자리. 오르막 기울기를 따라 앞뒤로 기운다. */
-function laidOnTrail(base: BaseHeight, s: number, v: number, up: number, turn: number): Matrix4 {
-  const { x, z } = pointAt(s, v);
-  const p = sampleAlpineTrail(s);
-  const rise = (sampleAlpineTrail(s + 1).y - sampleAlpineTrail(s - 1).y) / 2;
-  const y = base(x, z) + snowLift(s, v, snowHalfWidth(s, p.halfWidth), 1) + up;
-  return transformOf(x, y, z, Math.atan2(p.dirX, p.dirZ), 1, 1, 1, -Math.atan(rise)).multiply(transformOf(0, 0, 0, turn));
-}
-
-/** 납작한 타원 하나. 길이 방향은 +z. */
-function oval(width: number, length: number): BufferGeometry {
-  return new ConeGeometry(1, 0.012, 8, 1, true).scale(width, 1, length);
-}
-
-/** 오르내린 몽글들의 발자국. 두 줄이 만났다 갈라지고, 가끔 눈밭으로 샌다. */
-function addFootprints(b: PaintedMeshBuilder, base: BaseHeight): void {
-  const walkers = [
-    { stride: 0.62, phase: 0, sway: 0.42, size: 1 },
-    { stride: 0.8, phase: 37, sway: 0.62, size: 1.22 },
-  ];
-  for (const walker of walkers) {
-    let step = 0;
-    for (let s = SPANS[0]![0] + 6; s < ALPINE_TRAIL_LENGTH - 7.5; s += walker.stride) {
-      step += 1;
-      if (Math.abs(s - ALPINE_BRIDGE_S) < ALPINE_BRIDGE_HALF_LENGTH + 1.2) continue;
-      const fade = alpineNoise(s * 0.16 + walker.phase, walker.phase + 3.5);
-      if (fade < (walker.phase ? 0.44 : 0.3)) continue;
-      const tread = alpineTread(s);
-      const halfWidth = snowHalfWidth(s, sampleAlpineTrail(s).halfWidth);
-      const wander = (alpineNoise(s * 0.075 + walker.phase * 3, walker.phase + 8.5) - 0.5) * 2;
-      const path = tread.center + wander * (tread.half * 0.7 + walker.sway * (halfWidth - tread.half) * 0.8);
-      const side = step % 2 ? 1 : -1;
-      const v = Math.max(-halfWidth + 0.7, Math.min(halfWidth - 0.7, path + side * 0.19 * walker.size));
-      const onSnow = Math.abs(v - tread.center) > tread.half;
-      const color = scratch.copy(onSnow ? cPrintSnow : cPrint).getHex();
-      b.add(oval(0.125 * walker.size, 0.2 * walker.size), laidOnTrail(base, s, v, 0.012, side * 0.16), color);
-    }
-  }
-}
-
-/** 눈길에 반쯤 박힌 납작돌. 가파른 곳에서는 디딤돌 줄이 된다. */
-function addSetStones(b: PaintedMeshBuilder, base: BaseHeight): void {
-  for (let k = 0; ; k += 1) {
-    const s = SPANS[0]![0] + 6 + k * 1.15;
-    if (s > ALPINE_TRAIL_LENGTH - 8) break;
-    if (Math.abs(s - ALPINE_BRIDGE_S) < ALPINE_BRIDGE_HALF_LENGTH + 1) continue;
-    const cluster = alpineNoise(s * 0.11 + 21, 4.5);
-    if (alpineHash(k, 1, 51) > smoothstep(0.32, 0.72, cluster)) continue;
-    const tread = alpineTread(s);
-    const count = 1 + Math.floor(alpineHash(k, 2, 51) * 2.6);
-    for (let i = 0; i < count; i += 1) {
-      const r = 0.16 + alpineHash(k, i, 52) ** 2 * 0.4;
-      const v = tread.center + (alpineHash(k, i, 53) * 2 - 1) * (tread.half + 0.35);
-      const m = laidOnTrail(base, s + alpineHash(k, i, 54) * 0.8, v, -0.042, alpineHash(k, i, 55) * 6.28);
-      b.add(new CylinderGeometry(r * 0.72, r, 0.12, 6, 1, false).scale(1, 1, 0.7 + alpineHash(k, i, 56) * 0.5), m, paintSetStone);
-    }
-  }
-}
-
-const cStone = new Color(0x93a7cd);
-const cStoneDark = new Color(0x6f84b0);
-
-function paintSetStone(x: number, _y: number, z: number, _nx: number, ny: number, _nz: number, out: Color): void {
-  out.copy(cStoneDark).lerp(cStone, Math.max(0, ny) * (0.55 + alpineNoise(x * 0.9, z * 0.9 + 7) * 0.6));
-}
-
-/** 바닥에 얇게 언 자리. */
-function addIcePlates(b: PaintedMeshBuilder, base: BaseHeight): void {
-  const deep = new Color(0x7fc9f0);
-  const pale = new Color(0xd2efff);
-  for (let k = 0; ; k += 1) {
-    const s = 96 + k * 2.1;
-    if (s > ALPINE_TRAIL_LENGTH - 16) break;
-    if (alpineNoise(s * 0.07 + 90, 2.5) < 0.46 || alpineHash(k, 0, 61) > 0.4) continue;
-    const tread = alpineTread(s);
-    const r = 0.35 + alpineHash(k, 1, 61) * 0.5;
-    const plate = new CylinderGeometry(r * 0.94, r, 0.03, 7).scale(1, 1, 1.5);
-    b.add(plate, laidOnTrail(base, s, tread.center + (alpineHash(k, 2, 61) - 0.5) * tread.half * 1.6, 0, alpineHash(k, 3, 61) - 0.5), (x, _y, z, _nx, _ny, _nz, out) => {
-      out.copy(deep).lerp(pale, alpineNoise(x * 2.2, z * 2.2));
-    });
-  }
-}
-
-/** 산 쪽 길섶에 떨어진 얼음 조각. 얼음 재질 메쉬에 넣는다. */
-export function addTrailIce(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const base = createBaseHeight(ctx);
-  const deep = new Color(0x55bff0);
-  const pale = new Color(0xe2f8ff);
-  for (let k = 0; ; k += 1) {
-    const s = 96 + k * 2.1;
-    if (s > ALPINE_TRAIL_LENGTH - 16) break;
-    if (alpineNoise(s * 0.07 + 90, 2.5) < 0.46) continue;
-    const { halfWidth, dirX, dirZ, x: px, z: pz } = sampleAlpineTrail(s);
-    // 가로 +가 산 쪽이 되도록 뒤집는다.
-    const inward = Math.hypot(px + dirZ, pz - dirX) < Math.hypot(px, pz) ? 1 : -1;
-    for (let i = 0; i < 3; i += 1) {
-      const h = 0.16 + alpineHash(k, i, 62) * 0.34;
-      const v = inward * (halfWidth - 0.1 - alpineHash(k, i, 63) * 0.7);
-      const m = laidOnTrail(base, s + (alpineHash(k, i, 64) - 0.5) * 1.6, v, 0.02, alpineHash(k, i, 65) * 6.28);
-      m.multiply(transformOf(0, h * 0.3, 0, 0, 1, 1, 1, 0.5 + alpineHash(k, i, 66), 0));
-      b.add(new ConeGeometry(h * 0.42, h * 1.5, 5), m, (_x, _y, _z, _nx, ny, _nz, out) => {
-        out.copy(deep).lerp(pale, 0.35 + Math.max(0, ny) * 0.6);
-      });
-    }
-  }
+  surface.computeBoundingSphere();
+  return surface;
 }
