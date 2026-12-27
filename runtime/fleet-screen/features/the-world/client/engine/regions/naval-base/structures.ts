@@ -1,5 +1,6 @@
 import { headquarters } from "./headquarters.js";
 import { west } from "./west.js";
+import { ships } from "./ships.js";
 import type { Group } from "three";
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { SceneContext } from "../../scene/scene-context.js";
@@ -24,4 +25,5 @@ export interface NavalBaseStructure {
 export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [
   headquarters,
   west,
+  ships,
 ];
