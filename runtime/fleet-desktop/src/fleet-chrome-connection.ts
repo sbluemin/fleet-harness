@@ -70,7 +70,7 @@ export function connectFleetChrome(host: FleetChromeHost) {
         } else if (command.action === "release") active.delete(participant);
         else if (command.action !== "setup" && command.action !== "copy") active.set(participant, owner);
         const request = { ...command, owner, participant };
-        void (command.action === "record" ? recorder.run(request) : host.run(request))
+        void recorder.run(request)
           .catch((): FleetChromeResult => ({ error: "chrome_command_failed" }))
           .then(async (result) => { await report(); await post({ id, result }); });
       }

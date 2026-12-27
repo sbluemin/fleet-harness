@@ -8,7 +8,11 @@ import type { FleetChromeHost } from "./host.js";
 // retrieve its predecessor's recordings, even on the same Chrome profile.
 export function createChromeRecorder(host: FleetChromeHost) {
   // Leave room for the relay envelope, metadata and base64 expansion across all segments.
-  const recorder = createRecorder({ splitOnResize: true, maxBytes: (FLEET_CHROME_LIMIT - 16384) / 4 * 3 });
+  const sessions = new Map<string, { request: FleetChromeCommand; moved: boolean }>();
+  const recorder = createRecorder({
+    splitOnResize: true, maxBytes: (FLEET_CHROME_LIMIT - 16384) / 4 * 3,
+    onDiscard: (id) => sessions.delete(id),
+  });
   const renders = new Map<string, () => Promise<void>>();
 
   // Older extensions may interpret unknown actions as requests to take control.
@@ -17,7 +21,47 @@ export function createChromeRecorder(host: FleetChromeHost) {
     return major > 0 || minor > 1 || (minor === 1 && patch >= minPatch);
   }
 
+  // The extension releases the current control lease even for a read of
+  // another tab. Drain the last authorized frame before forwarding that read.
+  async function forward(next: FleetChromeCommand): Promise<FleetChromeResult> {
+    let preserved = false;
+    for (const [id, job] of sessions) {
+      const { request } = job;
+      if (request.owner !== next.owner) continue;
+      if (next.action === "cleanup" || (next.action === "release" && next.participant === request.participant)) {
+        await recorder.run({ action: "cancel", id });
+        continue;
+      }
+      if (job.moved || next.participant !== request.participant || next.groupKey !== request.groupKey) continue;
+      const steps = next.action === "browser_batch" && Array.isArray(next.input.actions)
+        ? next.input.actions as { name: string; input: Record<string, unknown> }[]
+        : [{ name: next.action, input: next.input }];
+      const targets = steps.filter(step => !["preview", "tabs_context", "tabs_close", "compare_tabs"].includes(step.name));
+      if (!targets.some(step => step.name === "tabs_create" || typeof step.input.tabId === "string")) continue;
+      let current = request.input.tabId;
+      if (!current) {
+        // Older extensions do not return the opaque tab id with a frame.
+        const context = await host.run({ ...request, action: "tabs_context", input: {} });
+        current = (context.value as { currentTabId?: unknown } | undefined)?.currentTabId;
+      }
+      if (!targets.some(step => step.name === "tabs_create" || (step.input.tabId && step.input.tabId !== current))) continue;
+      try {
+        await recorder.finishCapture(id);
+        await renders.get(id)?.();
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : "record_capture_failed" };
+      }
+      if (!sessions.has(id)) return { error: "record_cancelled" };
+      job.moved = true;
+      preserved = true;
+    }
+    const result = await host.run(next);
+    const response = preserved ? { ...result, recordingPreserved: true } : result;
+    return response;
+  }
+
   async function run(request: FleetChromeCommand): Promise<FleetChromeResult> {
+    if (request.action !== "record") return forward(request);
     const { command, tabId } = request.input;
     if (!isDesktopRecordCommand(command)) return { error: "record_arguments_invalid" };
     const crop = command.action === "start" ? command.region : undefined;
@@ -52,9 +96,13 @@ export function createChromeRecorder(host: FleetChromeHost) {
       return Buffer.from(frame.data, "base64");
     };
     try {
+      if (command.action === "start" && !recorder.busyError?.(command.id)) {
+        sessions.set(command.id, { request, moved: false });
+      }
+      const session = sessions.get(command.id);
       // Chrome crops in viewport CSS coordinates before transfer to Desktop.
       const value = await recorder.run(command.action === "start" ? { action: "start", id: command.id } : command, capture, finish);
-      return { value };
+      return { value: session?.moved && value.status === "stopped" ? { ...value, beforeTabChange: true } : value };
     } catch (error) {
       return { error: error instanceof Error ? error.message : "record_capture_failed" };
     } finally {
