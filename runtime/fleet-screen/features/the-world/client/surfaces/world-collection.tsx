@@ -200,7 +200,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
       </div>}
       {workshop && bag ? (
         <WorldMaterialBag locale={locale} state={state} costs={costs} selected={material} select={setMaterial}
-          visit={onVisit} showRecipe={choose} />
+          visit={onVisit} showRecipe={choose} reveal={revealSelection} />
       ) : <>
       <div className="the-world-collection-sets" role="group" aria-label={t("theWorld.collection.group")}>
         {sets.map(({ set: group, pieces: items, progress: { count, total, complete } }) => (

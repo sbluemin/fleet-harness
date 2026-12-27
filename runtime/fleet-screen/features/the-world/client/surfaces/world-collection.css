@@ -513,6 +513,7 @@
     grid-template-columns: minmax(0, 1fr) 235px;
     grid-template-rows: auto auto minmax(0, 1fr);
   }
+  .the-world-workshop-rank span { order: 1; flex-basis: 100%; }
   .the-world-bag-groups button:last-child { margin-top: 0; }
   .the-world-bag-list :is(header, button) { padding-inline: 4px; }
 }

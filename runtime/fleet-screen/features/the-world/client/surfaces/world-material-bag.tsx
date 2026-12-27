@@ -30,6 +30,7 @@ interface Material {
   source: PropText;
   use: PropText;
   condition?: SeasonMaterial["condition"];
+  growth?: 2 | 3 | undefined;
 }
 
 const campfire = (id: string) => {
@@ -49,6 +50,7 @@ function snackSource(snack: typeof ALL_SNACK_SPECS[number]): PropText {
 const contents: Record<keyof typeof groups, Material[]> = {
   mushroom: MUSHROOM_SPECIES.map(m => ({
     id: m.itemId, name: m.name, region: "springs", source: m.habitat, use: campfire(m.itemId),
+    growth: m.slug === "violet" ? 2 : m.slug === "moonlight" || m.slug === "starlight" ? 3 : undefined,
     ...(m.nightOnly && { condition: { kind: "night" as const } }),
   })),
   beach: BEACH_FINDS.map(f => {
@@ -65,7 +67,7 @@ const contents: Record<keyof typeof groups, Material[]> = {
       use: { ko: "온천 물들이기와 색 섞기", en: "Tint the baths or mix colors" },
     })),
     {
-      id: BUBBLE_ITEM_ID, name: BUBBLE_PLAY_COPY.solutionLabel, region: BUBBLE_PLAY_REGION_ID,
+      id: BUBBLE_ITEM_ID, name: BUBBLE_PLAY_COPY.solutionLabel, region: BUBBLE_PLAY_REGION_ID, growth: 2,
       source: { ko: "헛간 옆 비눗방울 병", en: "Bottle by the barn" },
       use: { ko: "비눗방울 불기", en: "Blow bubbles" },
     },
@@ -96,9 +98,10 @@ interface BagProps {
   select: (id: string) => void;
   visit: (region: Destination) => void;
   showRecipe: (prop: WorldProp) => void;
+  reveal: (button: HTMLButtonElement | null) => void;
 }
 
-export function WorldMaterialBag({ locale, state, costs, selected, select, visit, showRecipe }: BagProps) {
+export function WorldMaterialBag({ locale, state, costs, selected, select, visit, showRecipe, reveal }: BagProps) {
   const t = getWorldT(locale);
   const label = (text: PropText) => pickActivityText(text, locale);
   const en = locale === "en";
@@ -131,7 +134,7 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
   return <>
     <div className="the-world-collection-sets the-world-bag-groups" role="group" aria-label={en ? "Contents" : "가방 분류"}>
       {groupNames.map(key => (
-        <button key={key} type="button" aria-pressed={group === key} onClick={() => select(contents[key][0]!.id)}>
+        <button key={key} type="button" ref={group === key ? reveal : undefined} aria-pressed={group === key} onClick={() => select(contents[key][0]!.id)}>
           <WorldIcon name={groups[key].icon} size={17} tone={key === "snack" ? "amber" : "teal"} />
           <strong>{label(groups[key])}</strong>
           <span>{contents[key].filter(m => count(m) > 0).length} / {contents[key].length}</span>
@@ -141,7 +144,7 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
     <div className="the-world-collection-page the-world-bag-list" key={group}>
       <header><strong>{label(groups[group])}</strong><span>{en ? "Where to find" : "얻는 곳"}</span><span>{en ? "Held" : "보유"}</span></header>
       {rows.map(m => (
-        <button type="button" key={m.id} aria-pressed={m === item} onClick={() => select(m.id)}>
+        <button type="button" key={m.id} ref={m === item ? reveal : undefined} aria-pressed={m === item} onClick={() => select(m.id)}>
           <strong><WorldMaterialArt id={m.id} />{label(m.name)}</strong>
           <span>{place(m)}{condition(m) && ` · ${condition(m)}`}</span>
           <b>{count(m)}</b>
@@ -158,6 +161,8 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
       </button>
       <h4>{en ? "Uses" : "쓰는 곳"}</h4>
       <p>{label(item.use)}</p>
+      {state.collection && item.growth && !recipes.some(r => r.level) &&
+        <p>{en ? `Upgrade accessories to level ${item.growth}` : `소품을 ${item.growth}단계로 올릴 때 써요.`}</p>}
       {recipes.map(r => (
         <button type="button" className="the-world-material-recipe" key={r.prop.id} onClick={() => showRecipe(r.prop)}>
           <PropArt prop={r.prop} />
