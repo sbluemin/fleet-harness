@@ -63,12 +63,13 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
   TREES.forEach((tree, i) => {
     const slot: WorldModelSlot = tree.kind;
     const list = bySlot.get(slot) ?? [];
+    const scale = 0.85 + hash(i, 73) * 0.4;
     list.push({
       x: tree.x,
-      y: ctx.groundHeight(tree.x, tree.z) - 0.08,
+      y: ctx.groundHeight(tree.x, tree.z) - (slot === "bush" ? 0.08 : 0.16 * scale),
       z: tree.z,
       rotationY: hash(i, 71) * Math.PI * 2,
-      scale: 0.85 + hash(i, 73) * 0.4,
+      scale,
     });
     bySlot.set(slot, list);
   });

@@ -725,15 +725,18 @@ export function addTree(
   const crownTiltX = (hash2(tx * 0.73, tz * 1.13) - 0.5) * 0.08;
   const crownTiltZ = (hash2(tz * 0.89, tx * 1.41) - 0.5) * 0.08;
 
+  // 경사면에 뿌리가 드러나지 않도록 근경과 원경의 밑동을 함께 내린다.
+  const rootY = gy - 0.11 * scale;
   // 위치 시드로 생장 방향과 수관 폭을 따로 정해 같은 숲 안에서도 윤곽이 겹치지 않게 한다.
   queueMeadowTree(ctx, parent, kind, FAR_TREE_LOOKS[kind].height, {
-    x: tx, y: gy - 0.055 * scale, z: tz, rotationY: rotY, scale,
+    x: tx, y: rootY, z: tz, rotationY: rotY, scale,
     fullness: 0.92 + 0.16 * hash2(tz + 4.1, tx - 8.8),
     tiltX: crownTiltX, tiltZ: crownTiltZ, toneSeed,
   });
-  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: gy, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
+  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: rootY, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
 
-  addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale);
+  // 높은 그림자 평면이 돌출된 뿌리를 가로질러 검게 자르지 않도록 지면에 붙인다.
+  addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale, 0, 0.004);
   addGrassClearZone(ctx, tx, tz, 1.22 * scale);
   // 줄기 + 실측 다층 수관(하단 수관 치마~상단 왕관) 전체를 차폐 대상으로 등록해 카메라 수관 침범 원천 차단
   addCameraOccluder(ctx, tx, tz, 0.44 * scale, 1.65 * scale, 0, "tree");

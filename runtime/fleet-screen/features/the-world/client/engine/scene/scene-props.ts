@@ -27,6 +27,7 @@ export function addContactShadow(
   radiusX: number,
   radiusZ = radiusX,
   rotY = 0,
+  groundOffset = 0.038,
 ): void {
   const { contactShadowMat } = ctx.materials;
   const gy = getTerrainBaseHeight(ctx, x, z);
@@ -35,7 +36,7 @@ export function addContactShadow(
   shadowEuler.setFromQuaternion(shadowTilt);
   b.withRange("detail", () => b.addPlane(
     contactShadowMat,
-    [x, gy + 0.038, z],
+    [x, gy + groundOffset, z],
     [radiusX * 2, 1, radiusZ * 2],
     [shadowEuler.x, shadowEuler.y, shadowEuler.z],
     { renderOrder: 1 },
