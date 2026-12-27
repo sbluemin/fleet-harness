@@ -51,6 +51,7 @@ import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatHopSt
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
+import { CompanionObjectiveMenu } from "./companion-objective-menu.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
 import { createAdmiralTalkStore, type AdmiralTalkStore } from "./companion-chat-target.js";
 import { COMMODORE_SURFACE_ID, connectCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
@@ -93,6 +94,7 @@ import {
   readBoard,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { objectivesClusterSource } from "../../../../features/objectives/client/clusters.js";
+import { installLaunchRoster } from "../../../../features/objectives/client/launch-control.js";
 import { registerObjectiveDetailOpener } from "../../../../features/objectives/client/unified-detail-nav.js";
 import type { CommodoreBoardClient } from "../../../../features/objectives/shared/commodore-board-client.js";
 import {
@@ -1204,6 +1206,16 @@ function CompanionChatApp({
               />
             </ConversationPresenceSurface.Provider>
           ) : null}
+          {activeServer ? (
+            // 보관이 끝나기 전에 서버를 바꾸면 그 되돌리기가 새 서버에 서지 않게 서버마다 따로 세운다.
+            <CompanionObjectiveMenu
+              key={activeServer.id}
+              server={activeServer}
+              open={ui.form === "chat" && isTargetActive}
+              onOpenObjective={(commodoreId, objectiveId) => onOpenMainWindow({ connectionId: activeServer.id, commodoreId, objectiveId })}
+              onOpenArchive={() => onOpenMainWindow({ connectionId: activeServer.id, screen: { surface: "archive" } })}
+            />
+          ) : null}
           <QuotaSignInHost />
           <CommodoreCreateModal />
           <UnifiedMediaViewerHost language={locale} />
@@ -1766,6 +1778,7 @@ export function mountCompanionChat(
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
   cleanups.push(installCommodoreHost(commodoreHost));
   cleanups.push(installObjectiveState(objectivesDeps, commodoreHost));
+  cleanups.push(installLaunchRoster(companionModels));
   // 목표가 일하는지, 답을 기다리는지는 세션 소식이 말한다. 콘솔과 같은 연결이 활성 서버 하나만 듣는다. 알림은 제독 곁의 말이 맡아 여기서 내지 않는다.
   setObjectiveRuntimeHydration("pending");
   cleanups.push(startAgentConnection({

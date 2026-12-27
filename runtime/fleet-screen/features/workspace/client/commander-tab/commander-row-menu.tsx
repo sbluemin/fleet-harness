@@ -19,8 +19,11 @@ import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
  */
 export function CommanderRowMenuLayer({
   onArchiveObjective,
+  onOpenObjective,
 }: {
   readonly onArchiveObjective: (objectiveId: string) => void;
+  /** 지휘관 대화가 이 창에 설 자리가 없을 때 여는 곳. 없으면 가운데 화면에서 연다. */
+  readonly onOpenObjective?: (commodoreId: string, objectiveId: string) => void;
 }) {
   const request = useCommanderRowMenuRequest();
   const state = useConsoleState();
@@ -59,7 +62,7 @@ export function CommanderRowMenuLayer({
         objectiveRecord={objective}
         anchor={request.anchor}
         actions={{
-          onOpen: () => openRow(request.item, objective),
+          onOpen: () => openRow(request.item, objective, onOpenObjective),
           ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(objective.id, "rename") } : {}),
           onCloseObjective: () => onArchiveObjective(objective.id),
         }}
@@ -83,9 +86,9 @@ export function CommanderRowMenuLayer({
   );
 }
 
-function openRow(item: SideBarRowItem, objective: ObjectiveRecord): void {
+function openRow(item: SideBarRowItem, objective: ObjectiveRecord, open: (commodoreId: string, objectiveId: string) => void = openCommanderConversation): void {
   const objectiveId = commanderObjectiveId(item.layout.cluster) ?? objective.id;
   const commodoreId = objective.commodoreId ?? item.layout.cluster.commodoreId;
-  if (commodoreId) openCommanderConversation(commodoreId, objectiveId);
+  if (commodoreId) open(commodoreId, objectiveId);
   else item.layout.cluster.open?.();
 }

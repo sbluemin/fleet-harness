@@ -4,20 +4,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
-import { fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
+import { fetchObjectiveRecords } from "../integration/api.js";
 import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
 import { KeyboardShortcutsDialog, isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../integration/shortcut-bindings.js";
 import { ObjectiveSearch } from "../chrome/components/objective-search.js";
 import { ReconnectButton } from "../chrome/components/reconnect-button.js";
-import { Toast, ToastHost } from "../chrome/components/toast.js";
+import { ToastHost } from "../chrome/components/toast.js";
 import { UpdateCurtain } from "../../../../features/updates/client/update-curtain.js";
-import { appendPendingUndo, archiveUndo, deletionUndo, latestPendingUndo, undoCountdownSeconds, type PendingUndo } from "../integration/deletion-undo.js";
+import { UndoNoticeToast, UndoToast, useUndoLastClose, useUndoTitle } from "./undo-last-close.js";
 import { openConsoleArchive, useSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { openCommandBoard, toggleCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import type { ArchiveOutcome } from "../integration/objective-actions.js";
-import { ApiError, undoObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
 import { WhatsNewModal } from "../../../../features/updates/client/whatsnew-modal.js";
 import { FleetAtAGlanceHost } from "../../../../features/onboarding/client/fleet-at-a-glance.js";
 import { FeatureCardsHost } from "../../../../features/onboarding/client/feature-cards.js";
@@ -75,7 +73,7 @@ import { MobileActionToast, recallArchivedTitle } from "../chrome/mobile/mobile-
 import { MOBILE_QUIET_MS, MobileConnectionBand, useActiveSince, useHeldFor, useTappedSince } from "../chrome/mobile/mobile-connection-band.js";
 import { MobileSettingsPage } from "../chrome/mobile/mobile-settings-page.js";
 import { getViewModeSnapshot, useViewMode } from "../integration/view-mode-store.js";
-import { useConsoleLocale, useT, type CoreMessageKey } from "../i18n/index.js";
+import { useConsoleLocale, useT } from "../i18n/index.js";
 import { resolveReleaseNotesLocale } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
@@ -92,8 +90,6 @@ import { isServerBootAuthorized } from "../runtime/server-boot.js";
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
 // 빠르면 GNB 배지가 누락될 수 있다. 짧은 지연 후 status를 1회만 재조회해 cold-start를 보정한다(폴링 아님).
 const UPDATE_STATUS_RECHECK_DELAY_MS = 6_000;
-const UNDO_WINDOW_MS = 8_000;
-const UNDO_NOTICE_AUTO_DISMISS_MS = 8_000;
 
 /**
  * 공용 화면이 `shell.routeBase` 아래에서 여는 모든 라우트 경로(계약 6절).
@@ -293,25 +289,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       companionServerStore ?? undefined,
     ).then(finish, () => finish(false));
   }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, companionFollowsHome, companionServerId, companionServerStore]);
-  const [undoServerKey, setUndoServerKey] = useState(activeServerKey);
-  const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
-  const [undoClock, setUndoClock] = useState(Date.now());
-  // 보관·되돌리기가 거절됐을 때의 짧은 안내 — 조용히 삼키지 않는다.
-  const [undoNotice, setUndoNotice] = useState<{ readonly key: CoreMessageKey; readonly nonce: number } | null>(null);
-  const pendingUndosRef = useRef(pendingUndos);
-  const undoInFlightRef = useRef(false);
-  if (undoServerKey !== activeServerKey) {
-    setUndoServerKey(activeServerKey);
-    if (pendingUndos.length > 0) setPendingUndos([]);
-    if (undoNotice !== null) setUndoNotice(null);
-    pendingUndosRef.current = [];
-    undoInFlightRef.current = false;
-  } else {
-    pendingUndosRef.current = pendingUndos;
-  }
-  const sameUndoServer = undoServerKey === activeServerKey;
-  const activeUndo = sameUndoServer ? latestPendingUndo(pendingUndos, undoClock) : null;
-  const visibleUndoNotice = sameUndoServer ? undoNotice : null;
+  const undoLast = useUndoLastClose(activeServer);
+  const { active: activeUndo, enqueueArchive, undo: undoLastClose, canUndo: canUndoLastClose, lastKind: lastUndoKind } = undoLast;
   const t = useT();
   const consoleLocale = useConsoleLocale();
   const releaseNotesLocale = resolveReleaseNotesLocale(displaySettings.state?.language ?? "auto");
@@ -522,108 +501,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     if (target?.isConnected) target.focus();
   }, [state.keyboardShortcutsOpen]);
 
-  useEffect(() => {
-    if (pendingUndos.length === 0) return;
-    const updateClock = () => {
-      const nextNow = Date.now();
-      setUndoClock(nextNow);
-      setPendingUndos((current) => {
-        const next = current.filter((entry) => entry.expiresAt > nextNow);
-        pendingUndosRef.current = next;
-        return next;
-      });
-    };
-    updateClock();
-    const timer = window.setInterval(updateClock, 100);
-    return () => window.clearInterval(timer);
-  }, [pendingUndos.length]);
-
-  useEffect(() => {
-    if (!undoNotice) return;
-    const timer = window.setTimeout(() => setUndoNotice(null), UNDO_NOTICE_AUTO_DISMISS_MS);
-    return () => window.clearTimeout(timer);
-  }, [undoNotice]);
-
-  const enqueueUndo = useCallback((entry: PendingUndo) => {
-    if (entry.expiresAt <= Date.now()) return;
-    setUndoClock(Date.now());
-    setPendingUndos((current) => {
-      const next = appendPendingUndo(current, entry);
-      pendingUndosRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const dropUndo = useCallback((key: string) => {
-    setPendingUndos((current) => {
-      const next = current.filter((item) => item.key !== key);
-      pendingUndosRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const enqueueDeletion = useCallback((deletion: DeferredDeletionReceipt | null) => {
-    if (deletion) enqueueUndo(deletionUndo(deletion));
-  }, [enqueueUndo]);
-
-  // 보관은 한 번에 끝난다 — 되돌리기 창은 토스트가 보이는 동안만이고, 그 뒤 복원은 보관함에서 한다.
-  const enqueueArchive = useCallback((outcome: ArchiveOutcome) => {
-    if (outcome.ok) enqueueUndo(archiveUndo(outcome.receipt, Date.now() + UNDO_WINDOW_MS));
-    else setUndoNotice({ key: "chrome.toast.archiveFailed", nonce: Date.now() });
-  }, [enqueueUndo]);
-
-  const undoLastClose = useCallback(() => {
-    if (undoInFlightRef.current) return;
-    const entry = latestPendingUndo(pendingUndosRef.current, Date.now());
-    if (!entry) return;
-    undoInFlightRef.current = true;
-    const originServer = activeServerRef.current;
-    const request = entry.kind === "archive"
-      ? undoObjectiveArchive({ targetId: entry.receipt.targetId, archiveId: entry.receipt.archiveId })
-        .then(() => Promise.allSettled([fetchObjectiveRecords(null, undefined, originServer).then((records) => {
-          if (originServer) hydrateServerObjectiveRecords(originServer, records);
-          else hydrateObjectiveRecords(records);
-        })]))
-      : restoreDeletion(entry.deletion.deletionId, undefined, originServer)
-        .then(() => Promise.allSettled([
-          fetchObjectiveRecords(null, undefined, originServer).then((records) => {
-            if (originServer) hydrateServerObjectiveRecords(originServer, records);
-            else hydrateObjectiveRecords(records);
-          }),
-        ]));
-    void request
-      .then(() => {
-        if (originServer && activeServerRef.current !== originServer) return;
-        dropUndo(entry.key);
-      })
-      .catch((error: unknown) => {
-        if (originServer && activeServerRef.current !== originServer) return;
-        if (entry.kind === "archive") {
-          // 다른 창에서 이미 복원·재보관·삭제됐다면 이 되돌리기는 더 이상 가리킬 것이 없다 — 사실대로 알리고 내린다.
-          dropUndo(entry.key);
-          const code = error instanceof ApiError ? error.message : "";
-          setUndoNotice({ key: code === "archive_undo_conflict" || code === "unknown_objectiveRecord" ? "chrome.toast.archiveUndoStale" : "chrome.toast.archiveUndoFailed", nonce: Date.now() });
-          return;
-        }
-        if (entry.expiresAt <= Date.now()) dropUndo(entry.key);
-      })
-      .finally(() => {
-        if (!originServer || activeServerRef.current === originServer) {
-          undoInFlightRef.current = false;
-        }
-      });
-  }, [dropUndo]);
-
-  const canUndoLastClose = useCallback(
-    () => pendingUndosRef.current.some((entry) => entry.expiresAt > Date.now()),
-    [],
-  );
-
-  const lastUndoKind = useCallback(
-    () => latestPendingUndo(pendingUndosRef.current, Date.now())?.kind ?? null,
-    [],
-  );
-
   const resolvePanelShortcut = useCallback(() => resolvePanelShortcutOutcome({
     panelSurfacesReachable: getViewModeSnapshot().effective !== "mobile",
     objectiveRecordsViewVisible: objectiveRecordsViewVisibleRef.current,
@@ -698,17 +575,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [mobileLayout, registry.theWorld]);
 
-  const undoTitle = activeUndo === null
-    ? ""
-    : activeUndo.kind === "deletion"
-      ? activeUndo.deletion.kind === "theater"
-        ? (activeUndo.deletion.archivedObjectiveCount ?? 0) > 0
-          ? t("chrome.toast.theaterForgottenWithArchived", { count: activeUndo.deletion.archivedObjectiveCount ?? 0 })
-          : t("chrome.toast.theaterForgotten")
-        : t("chrome.toast.objectiveRecordClosed")
-      : activeUndo.receipt.objectiveIds.length > 1
-        ? t("chrome.toast.objectiveRecordsArchived", { count: activeUndo.receipt.objectiveIds.length })
-        : t("chrome.toast.objectiveRecordArchived");
+  const undoTitle = useUndoTitle(activeUndo);
   const mobileUndoText = activeUndo === null ? "" : activeUndo.kind === "archive" && activeUndo.receipt.objectiveIds.length <= 1
     ? (() => { const title = recallArchivedTitle(activeUndo.receipt.targetId); return title ? t("mobile.toast.archived", { title }) : undoTitle; })()
     : undoTitle;
@@ -724,19 +591,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           ]}
         />
       ) : (
-        <Toast
-          open={activeUndo !== null}
-          tone="undo"
-          title={undoTitle}
-          message={activeUndo ? t("chrome.toast.secondsRemaining", { count: undoCountdownSeconds(activeUndo, undoClock) }) : undefined}
-          actionLabel={activeUndo?.kind === "archive" ? t("chrome.toast.archiveUndo") : t("chrome.toast.undo")}
-          onAction={undoLastClose}
-          secondaryActionLabel={activeUndo?.kind === "archive" ? t("chrome.toast.openArchive") : undefined}
-          onSecondaryAction={activeUndo?.kind === "archive" ? openConsoleArchive : undefined}
-          progress={activeUndo ? (activeUndo.expiresAt - undoClock) / UNDO_WINDOW_MS : undefined}
-        />
+        <UndoToast undo={undoLast} onOpenArchive={openConsoleArchive} />
       )}
-      <Toast open={visibleUndoNotice !== null} tone="warn" title={visibleUndoNotice ? t(visibleUndoNotice.key) : ""} onDismiss={() => setUndoNotice(null)} />
+      <UndoNoticeToast undo={undoLast} />
     </>
   );
 
