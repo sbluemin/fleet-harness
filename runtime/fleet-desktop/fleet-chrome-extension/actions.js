@@ -492,7 +492,7 @@ function domBuildSnapshot(opts) {
   // Reuse a ref only while the exact element is still alive in this document.
   const byElement = window.__fleetChromeElements ??= new WeakMap();
   // Virtual lists recycle connected nodes. Keep identity in the isolated world,
-  // never in page attributes or in errors (row text may include private data).
+  // never in page attributes. Report control names without copying whole rows.
   const identities = window.__fleetChromeIdentities ??= new WeakMap();
   function identity(el, role, name) {
     const row = el.closest("tr, [role=row], li, [role=listitem], article");
@@ -502,8 +502,15 @@ function domBuildSnapshot(opts) {
     for (let t = target; t; t = t.within) {
       if (!t.ref) continue;
       const el = window.__fleetChromeRefs.get(t.ref);
-      if (!el?.isConnected || identities.get(el) !== identity(el, inferRole(el), accessibleName(el))) {
-        return "chrome_ref_row_changed: Target or row changed. Observe again and confirm the intended item.";
+      if (!el?.isConnected) return "chrome_target_not_found";
+      const expected = identities.get(el);
+      const name = accessibleName(el);
+      if (!expected) return "chrome_target_not_found";
+      if (expected !== identity(el, inferRole(el), name)) {
+        const [role, previous] = JSON.parse(expected);
+        const context = role === "button" && inferRole(el) === "button" && previous !== name
+          ? " Expected " + JSON.stringify(previous) + ", found " + JSON.stringify(name) + "." : "";
+        return "chrome_ref_row_changed: Target or row changed. Action blocked." + context + " Observe again before retrying.";
       }
     }
   };
@@ -1291,13 +1298,15 @@ async function handleAct(tabId, input, hooks) {
       const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
       const { nodeIds } = await cdpSend(tabId, "DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector });
       if (nodeIds?.length !== 1) throw new Error("chrome_target_not_found");
-      const valid = await runScript(tabId, (token, selector) => {
+      const valid = await runScript(tabId, (token, selector, target) => {
         const el = window.__fleetUploadTargets?.get(token);
         return !!el && el === document.querySelector(selector) && el.type === "file" &&
+          !window.__fleetCheckRef?.(target) &&
           !el.matches(":disabled") && !el.closest('[inert],[aria-disabled="true"]') && !window.__fleetHandoff?.check(el);
-      }, [token, selector]);
+      }, [token, selector, target]);
       if (!valid) throw new Error("chrome_upload_failed: File input changed. Observe again.");
       await assertControl(tabId);
+      if (hooks.isCurrent && !hooks.isCurrent()) throw new Error("chrome_control_released");
       await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: nodeIds[0], files });
       attached = true;
       return { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
@@ -1598,7 +1607,7 @@ function waitForCapturePaint() {
 }
 
 async function handleCapture(tabId, input) {
-  if (input.hideOverlay !== true) return capturePage(tabId, input);
+  if (input.hideOverlay === false) return capturePage(tabId, input);
   // Keep the live control and cursor intact. User-origin CSS also covers a
   // replacement overlay installed by onUpdated while the screenshot runs.
   const style = {

@@ -138,7 +138,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "act",
-    description: "Same as fleet-browser act on Chrome tab. upload requires Chrome file-URL access if local.",
+    description: "Same as fleet-browser act on Chrome tab. Re-observe changed rows. Enter in a textarea inserts a line break on Fleet Chrome 0.1.13+. Use fill with submit_key for explicit submission. Local upload requires Chrome file-URL access.",
     parameters: closedObject({
       action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] },
       target: COMPACT_TARGET,
@@ -165,7 +165,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "capture",
-    description: `JPEG screenshot (optional [x,y,w,h] region in viewport CSS pixels). hideOverlay:true omits Fleet controls. For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
+    description: `JPEG screenshot (optional [x,y,w,h] region in viewport CSS pixels). Fleet Chrome 0.1.13+ hides the cursor and controls by default. Set hideOverlay:false to include them, or true to hide them on 0.1.10-12. For missing background content, render:true briefly emulates focus without activating the tab. The page can receive visibilitychange, focus and blur events. File captures retain the latest ${BROWSER_SCREENSHOT_KEEP_LIMIT} files per objective and remove older ones.`,
     parameters: closedObject({
       tabId: TAB_ID,
       render: { type: "boolean" },
@@ -184,7 +184,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "computer",
-    description: "Same as fleet-browser computer on Chrome tab via CDP.",
+    description: "Same as fleet-browser computer on Chrome tab via CDP. Scroll defaults to the viewport center. deltaX/Y are requested pixels, actual reports observed movement when available.",
     parameters: closedObject({
       action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
       coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
@@ -264,7 +264,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "resize_window",
-    description: "Emulate viewport/colorScheme on one Chrome tab via CDP. Compare device width/height with page CSS dimensions. Chrome recordings split when captured pixel dimensions change.",
+    description: "Emulate viewport/colorScheme on one Chrome tab via CDP. Fleet Chrome 0.1.13+ restores settings on returning to that tab in the same turn. Compare device width/height with page CSS dimensions. Chrome recordings split when captured pixel dimensions change.",
     parameters: closedObject({
       preset: { type: "string", enum: ["mobile", "tablet", "desktop"] },
       width: { type: "number" },
@@ -743,7 +743,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         combinedSignal.throwIfAborted();
         const reply = await deps.chrome.run({ action, input, participant: caller.participant, ...group },
           combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
-        if ("recordingPreserved" in reply && reply.recordingPreserved === true) preserved = true;
+        if (reply.recordingPreserved === true) preserved = true;
         return reply;
       }, spec.id, sanitizedInput);
       if (!combinedSignal.aborted) sharedGroup.renew(caller.participant);

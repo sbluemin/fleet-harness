@@ -288,7 +288,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
     return tracker;
   };
   // Neither the target nor the opaque Desktop id can be supplied to stop by another caller.
-  const sessions = new WeakMap<AbortSignal, { stop: (signal: AbortSignal) => Promise<DesktopRecordReply>; cancel: () => Promise<void> }>();
+  const sessions = new WeakMap<AbortSignal, { target: RecordTarget; stop: (signal: AbortSignal) => Promise<DesktopRecordReply>; cancel: () => Promise<void> }>();
   async function begin(input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
     const args = start.parse(input);
     const send = resolveTarget(deps, ctx, args);
@@ -309,6 +309,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
     };
     const abort = () => { void job.cancel().catch(() => {}); };
     const job = {
+      target: args.target,
       async cancel() {
         const shouldRemoteCancel = needsRemoteCancel;
         const cancelId = currentId;
@@ -419,7 +420,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
         if (!job) throw new Error("record_not_started");
         const result = await job.stop(ctx.signal);
         if (ctx.session.aborted || ctx.lifetime.aborted || ctx.signal.aborted) throw new Error("record_cancelled");
-        const notice = "beforeTabChange" in result && result.beforeTabChange === true
+        const notice = job.target === "chrome" && result.status === "stopped" && result.beforeTabChange === true
           ? { recording: "Only frames from before the tab change were saved. Returning to the original tab did not resume recording." }
           : {};
         if (result.status !== "stopped" || !result.previousSegments) return { ...await save(deps, ctx, result), ...notice };

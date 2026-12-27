@@ -56,8 +56,7 @@ export function createChromeRecorder(host: FleetChromeHost) {
       preserved = true;
     }
     const result = await host.run(next);
-    const response = preserved ? { ...result, recordingPreserved: true } : result;
-    return response;
+    return preserved ? { ...result, recordingPreserved: true } : result;
   }
 
   async function run(request: FleetChromeCommand): Promise<FleetChromeResult> {
