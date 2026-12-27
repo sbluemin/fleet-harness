@@ -489,6 +489,7 @@ export const WorldHud = memo(function WorldHud({
   };
 
   const handleOpenCustomizer = () => {
+    if (!store.admiralCustomizerOpen && !guardDrawerDraftBeforeSwitch()) return;
     playDistrictSelect();
     closeAllPopovers();
     if (onOpenCustomizer) onOpenCustomizer();
@@ -504,9 +505,7 @@ export const WorldHud = memo(function WorldHud({
     store.photoMode
     || store.cinemaMode
     || store.emoteWheelOpen
-    || store.admiralCustomizerOpen
-    || store.focusTimerOpen
-    || store.stampBookOpen;
+    || store.focusTimerOpen;
 
   return (
     <>
@@ -856,7 +855,7 @@ export const WorldHud = memo(function WorldHud({
           </div>
         </div>
 
-        {/* 통합 도구 3그룹 드롭다운 팝오버 (업무·의식 / 분위기·연출 / 환경·설정) */}
+        {/* 통합 도구 드롭다운 팝오버 */}
         {toolsOpen ? (
           <section
             className="the-world-debug-popover the-world-tools-popover"
@@ -882,6 +881,38 @@ export const WorldHud = memo(function WorldHud({
             </header>
 
             <div className="the-world-tools-groups">
+              <div className="the-world-tools-group" data-tools-group="collection">
+                <div className="the-world-tools-grid">
+                  <button
+                    type="button"
+                    className={`the-world-tools-item${store.stampBookOpen ? " is-active" : ""}`}
+                    aria-label={t("theWorld.stamps.hudAria")}
+                    onClick={() => {
+                      if (!store.stampBookOpen && !guardDrawerDraftBeforeSwitch()) return;
+                      closeAllPopovers();
+                      playDistrictSelect();
+                      toggleStampBook();
+                    }}
+                  >
+                    <WorldIcon name="trophy" size={14} tone="amber" />
+                    <span className="the-world-tools-item-label">{t("theWorld.stamps.hudLabel")}</span>
+                    <span className="the-world-tools-meta">
+                      {store.unlockedStamps.length}/{WORLD_STAMP_IDS.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`the-world-tools-item${store.admiralCustomizerOpen ? " is-active" : ""}`}
+                    aria-label={t("theWorld.hud.lookAria")}
+                    aria-pressed={store.admiralCustomizerOpen}
+                    onClick={handleOpenCustomizer}
+                  >
+                    <WorldIcon name="hat" size={14} tone="amber" />
+                    <span className="the-world-tools-item-label">{t("theWorld.hud.lookLabel")}</span>
+                  </button>
+                </div>
+              </div>
+
               {/* 그룹 1: 업무 · 의식 */}
               <div className="the-world-tools-group" data-tools-group="ops">
                 <span className="the-world-tools-group-title">{t("theWorld.tools.groupOps")}</span>
@@ -1187,17 +1218,6 @@ export const WorldHud = memo(function WorldHud({
 
                     <button
                       type="button"
-                      className={`the-world-tools-item${store.admiralCustomizerOpen ? " is-active" : ""}`}
-                      aria-label={t("theWorld.hud.lookAria")}
-                      aria-pressed={store.admiralCustomizerOpen}
-                      onClick={handleOpenCustomizer}
-                    >
-                      <WorldIcon name="hat" size={14} tone="amber" />
-                      <span className="the-world-tools-item-label">{t("theWorld.hud.lookLabel")}</span>
-                    </button>
-
-                    <button
-                      type="button"
                       className="the-world-tools-item"
                       aria-label={t("theWorld.lanternFestival.aria")}
                       onClick={() => {
@@ -1228,24 +1248,6 @@ export const WorldHud = memo(function WorldHud({
                           {t("theWorld.focusTimer.todayCount", { count: store.focusTodaySessions })}
                         </span>
                       ) : null}
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`the-world-tools-item is-full-row${store.stampBookOpen ? " is-active" : ""}`}
-                      aria-label={t("theWorld.stamps.hudAria")}
-                      onClick={() => {
-                        if (!store.stampBookOpen && !guardDrawerDraftBeforeSwitch()) return;
-                        closeAllPopovers();
-                        playDistrictSelect();
-                        toggleStampBook();
-                      }}
-                    >
-                      <WorldIcon name="trophy" size={14} tone="amber" />
-                      <span className="the-world-tools-item-label">{t("theWorld.stamps.hudLabel")}</span>
-                      <span className="the-world-tools-meta">
-                        {store.unlockedStamps.length}/{WORLD_STAMP_IDS.length}
-                      </span>
                     </button>
                   </div>
                 ) : null}
