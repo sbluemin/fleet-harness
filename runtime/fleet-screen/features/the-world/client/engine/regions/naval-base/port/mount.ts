@@ -1,4 +1,4 @@
-import { Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from "three";
+import { DoubleSide, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from "three";
 import { loadNavalModel } from "../load-model.js";
 import { createLighthouseBeam } from "../../harbor/harbor-lighthouse.js";
 import { disposeObjectTree } from "../../../instanced-buckets.js";
@@ -30,6 +30,7 @@ function applySurfaces(model: Group, materials: NavalMaterials, night: { value: 
     }
     if (key === "kelp") {
       source.color.setHex(0x4f7755);
+      source.side = DoubleSide;
       return;
     }
     const surface = key === "guide" ? "glass" : key;
@@ -82,6 +83,7 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
     tide: decal(new URL("./stain.webp", import.meta.url)),
     wet: decal(new URL("./pools.webp", import.meta.url)),
   };
+  const southern = { ...decals, marks: decal(new URL("./southern.webp", import.meta.url)) };
   const contact = loader.load(new URL("./contact.webp", import.meta.url).href);
   contact.colorSpace = SRGBColorSpace;
   const { meadowNightUniform: night, windTimeUniform: time } = ctx.core;
@@ -91,7 +93,8 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
         disposeObjectTree(scene);
         return;
       }
-      applySurfaces(scene, shared.materials, night, decals);
+      const cargo = name === "supply" || name === "depot-apron" || name === "repair-apron" || name === "transfer-station";
+      applySurfaces(scene, shared.materials, night, cargo ? southern : decals);
       if (name === "shipyard-crane") {
         rigHoist(scene);
         const shade = new Mesh(new PlaneGeometry(24, 36), new MeshBasicMaterial({
@@ -155,6 +158,7 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
   return () => {
     disposed = true;
     for (const map of Object.values(decals)) map.dispose();
+    southern.marks.dispose();
     contact.dispose();
     shared.release();
   };

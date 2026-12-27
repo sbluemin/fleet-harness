@@ -35,8 +35,8 @@ const cargo = [
     [-2, -25, 3, 2], [20, -46, 2, 3], [7, -70, 4, 2],
   ]),
   ...freight(depot, [
-    [-29, -30, 2, 2], [-5, -44, 4, 2], [-36, -17, 3, 4], [-3, -68, 3, 2],
-    [16, 18, 4, 2], [17, 37, 3, 3], [-13, 41, 5, 2],
+    [-29, -30, 2, 2], [-1, -44, 4, 2], [-36, -17, 3, 4], [-3, -68, 3, 2],
+    [16, 18, 4, 2], [17, 37, 3, 3], [-26, 41, 3, 2],
   ]),
   ...freight(ramp, [[28, 48, 3, 2], [5, 60, 3, 2], [-13, 54, 2, 2], [22, 63, 2, 2]]),
 ];
@@ -44,7 +44,7 @@ const stores = [
   { x0: yard.x - 19.3, x1: yard.x - 0.4, z0: yard.z - 58.4, z1: yard.z - 40.6 },
   { x0: ramp.x + 5.7, x1: ramp.x + 20.3, z0: ramp.z + 43.7, z1: ramp.z + 56.3 },
   { x0: ramp.x + 19.1, x1: ramp.x + 33.1, z0: ramp.z + 37.2, z1: ramp.z + 44.8 },
-  { x0: depot.x - 24.5, x1: depot.x - 13.5, z0: depot.z + 16.8, z1: depot.z + 34.3 },
+  { x0: depot.x - 30.2, x1: depot.x - 21.5, z0: depot.z + 16.8, z1: depot.z + 34.3 },
 ];
 function yardBox(dx: number, dz: number, width: number, depth: number) {
   const x = yard.x + dx;
@@ -59,6 +59,8 @@ export const portFacilities: NavalBaseStructure = {
   ],
   footprints: [
     ...signalHouses, ...handrails, ...cargo, ...stores,
+    { x0: layout.submarinePier.x - 9.8, x1: layout.submarinePier.x - 9.4,
+      z0: layout.submarinePier.z - 1.83, z1: layout.submarinePier.z + 1.83 },
     { x0: watch.x + 7, x1: watch.x + 11, z0: watch.z - 14.3, z1: watch.z - 11.2 },
     { x0: depot.x - 45, x1: depot.x - 34.1, z0: depot.z - 34.3, z1: depot.z - 31.2 },
     { x0: depot.x - 6, x1: depot.x - 2.1, z0: depot.z - 34.3, z1: depot.z - 31.2 },
