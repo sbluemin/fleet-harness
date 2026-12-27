@@ -707,6 +707,17 @@ function useQuickOverflow(
           bubbleVisuals.push(rect);
         }
       }
+      // Windows는 창 모양 밖의 그림도 자른다. 질문을 펴고 접는 중에는 말풍선이 지나갈
+      // 범위를 미리 확보하되, 클릭은 지금 보이는 말풍선에서만 받는다.
+      const travel = Number(shell.querySelector<HTMLElement>("[data-quick-question-travel]")?.dataset.quickQuestionTravel);
+      if (travel > 0 && stackRect && bubbles.length > 0) {
+        const sweep = toDipRect(card.left, Math.min(card.top, stackRect.top) - travel,
+          card.right, Math.max(card.bottom, stackRect.bottom) + travel);
+        if (sweep) {
+          hasTransientVisual = true;
+          bubbleVisuals.push(sweep);
+        }
+      }
       const size: CompanionQuickSize = {
         height,
         top: Math.ceil(top * zoom),
@@ -736,7 +747,7 @@ function useQuickOverflow(
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side"],
+      attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side", "data-quick-question-travel"],
     });
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
     sizes?.observe(shell);

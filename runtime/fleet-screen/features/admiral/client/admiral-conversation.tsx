@@ -769,7 +769,15 @@ function useQuickQuestionMotion(dock: RefObject<HTMLElement | null>, quick: bool
       [from, to].map(px => ({ height: `${px}px`, overflow: "clip" })),
       { duration: 260, easing: "cubic-bezier(.22, .65, .3, 1)" },
     );
-    return () => motion.cancel();
+    // 창이 표시 영역을 바꿀 때 아직 화면에 남아 있는 직전 프레임까지 보이게 한다.
+    node.dataset.quickQuestionTravel = String(Math.abs(to - from));
+    const clear = () => { delete node.dataset.quickQuestionTravel; };
+    motion.onfinish = clear;
+    return () => {
+      motion.onfinish = null;
+      motion.cancel();
+      clear();
+    };
   }, [dock, quick, expandedKey]);
 }
 
