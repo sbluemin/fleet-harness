@@ -19,6 +19,7 @@ export interface DesktopViewStack {
   readonly consoleView: WebContentsView;
   /** Console 이 전체 콘텐츠 영역을 불투명하게 덮도록 bounds 를 맞춘다. */
   layoutConsole(): Rectangle;
+  moveTo(window: BaseWindow): void;
   /**
    * `--own-screen` 팝업 층 뷰 풀(고정 4칸)의 주차·활성 뷰 목록을 스택에 반영한다.
    * - `parked`: 불투명한 `consoleView` 뒤에 두어 컴포지터를 따뜻하게 유지한다(0ms 빈 프레임 방지).
@@ -158,6 +159,12 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   return {
     consoleView,
     layoutConsole,
+    moveTo(window) {
+      if (window === base) return;
+      base = window;
+      relayout();
+      layoutConsole();
+    },
     setPopupPool(next) {
       const previous = popupPool;
       const nextViews = new Set<WebContentsView>();

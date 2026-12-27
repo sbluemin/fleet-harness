@@ -154,6 +154,7 @@ export interface CompanionOverlayWindowLike {
 }
 
 export interface CompanionChatWindowLike {
+  useQuickPanel?(quick: boolean): void;
   readonly webContents: CompanionWebContentsLike;
   isDestroyed(): boolean;
   isVisible(): boolean;
@@ -874,6 +875,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
     const quick = talk.form === "quick";
+    chatWindow.useQuickPanel?.(quick);
     if (quick && nativeDialogGuardDepth === 0) chatWindow.setAlwaysOnTop(true, "floating");
     else chatWindow.setAlwaysOnTop(false);
     if (platform === "darwin") {

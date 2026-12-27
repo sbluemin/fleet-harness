@@ -2152,7 +2152,7 @@ async function boot(): Promise<void> {
       },
       getChatWindow: () => {
         if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
-        return companionChatWindow(window);
+        return companionChatWindow(window, process.platform === "darwin" ? BaseWindow : undefined);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2578,10 +2578,18 @@ async function boot(): Promise<void> {
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
         createdWindow.consoleContents.on("render-process-gone", (_event, details) => {
           if (quitting || createdWindow.isDestroyed() || createdWindow !== window || details.reason === "clean-exit") return;
-          companionController.setWorldVisible(false, false);
-          if (createdWindow.isVisible()) companionController.prepareScreen();
-          void createdWindow.loadURL(DESKTOP_SCREEN_ENTRY_URL).catch((error) => {
-            logger.error('screen reload failed: ' + describeError(error));
+          // 같은 이벤트에서 진행 중인 입력·이동을 먼저 정리하고 다음 차례에 복구한다.
+          const visible = createdWindow.isVisible();
+          setImmediate(() => {
+            if (quitting || createdWindow.isDestroyed() || createdWindow !== window) return;
+            companionController.setWorldVisible(false, false);
+            if (visible) {
+              companionController.prepareScreen();
+              createdWindow.show();
+            }
+            void createdWindow.loadURL(DESKTOP_SCREEN_ENTRY_URL).catch((error) => {
+              logger.error("screen reload failed: " + describeError(error));
+            });
           });
         });
         createdWindow.consoleContents.on("did-navigate", (_event, url) => {
