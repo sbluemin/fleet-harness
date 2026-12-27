@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
+import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
@@ -122,13 +122,15 @@ export function useObjectivePanelList(
   expandedId: string | null,
   visible: boolean,
   lastRowRef: RefObject<string | null>,
-  itemAttribute: "data-objective-panel-item" | "data-taskforce-activity-item",
+  itemAttribute: "data-objective-panel-item" | "data-taskforce-activity-item" | "data-admiral-objective-item",
+  relatedFocus: "reset" | "origin" = "reset",
 ) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const detailOpen = expandedId !== null;
   const showList = usePanelListBody(owner, detailOpen, listRef);
   const scroll = useRef({ owner, top: 0 });
+  const previousId = useRef(expandedId);
   const [focus, setFocus] = useState(() => ({ owner, expandedId, active: false }));
   if (focus.owner !== owner || focus.expandedId !== expandedId || (!visible && focus.active)) {
     setFocus({ owner, expandedId, active: visible && focus.owner === owner && detailOpen });
@@ -140,8 +142,10 @@ export function useObjectivePanelList(
       scroll.current = { owner, top: 0 };
       lastRowRef.current = null;
     }
+    const previous = previousId.current;
+    previousId.current = expandedId;
     if (expandedId) {
-      if (lastRowRef.current !== expandedId) lastRowRef.current = null;
+      if (relatedFocus === "reset" && lastRowRef.current !== expandedId) lastRowRef.current = null;
       if (list?.firstElementChild) scroll.current.top = list.scrollTop;
     } else if (list) {
       list.scrollTop = scroll.current.top;
@@ -158,16 +162,17 @@ export function useObjectivePanelList(
       }
     }
     const title = row?.querySelector<HTMLElement>(".side-bar-cluster-row-head");
+    // 관련 목표로 넘어갔어도 처음 누른 행으로 돌아갈 수 있다. 제목은 같은 목표끼리만 잇는다.
     if (expandedId) {
-      movePanelTitle(title, panelSheetTitle(stageRef.current, false));
+      if (expandedId === lastRowRef.current) movePanelTitle(title, panelSheetTitle(stageRef.current, false));
     } else {
-      movePanelTitle(panelSheetTitle(stageRef.current, true), title);
+      if (previous === lastRowRef.current) movePanelTitle(panelSheetTitle(stageRef.current, true), title);
       row?.focus({ preventScroll: true });
       lastRowRef.current = null;
     }
-  }, [owner, expandedId, itemAttribute, lastRowRef]);
+  }, [owner, expandedId, itemAttribute, lastRowRef, relatedFocus]);
 
-  return { stageRef, listRef, detailOpen, showList, autoFocusClose: focus.active };
+  return { owner, expandedId, visible, stageRef, listRef, detailOpen, showList, autoFocusClose: focus.active };
 }
 
 const GoalsTabGlyph = () => (
@@ -177,30 +182,26 @@ const GoalsTabGlyph = () => (
   </svg>
 );
 
-export const SearchGlyph = () => (
+const SearchGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="7.2" cy="7.2" r="4.6" />
     <path d="m13.5 13.5-2.6-2.6" />
   </svg>
 );
 
-export const FilterGlyph = () => (
+const FilterGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
     <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
   </svg>
 );
 
-export const CloseGlyph = () => (
+const CloseGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
     <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
   </svg>
 );
 
-export function ObjectivePanelSearch<Filter extends string>({
-  state: { searchQuery, filter, filterOpen }, options, filterLabel, summary,
-  placeholder, filterAria, clearLabel, closeLabel, closeButtonRef,
-  onSearch, onFilter, onToggle, onClose, className, testId,
-}: {
+interface ObjectivePanelSearchProps<Filter extends string> {
   readonly state: { readonly searchQuery: string; readonly filter: Filter; readonly filterOpen: boolean };
   readonly options: readonly Filter[];
   readonly filterLabel: (option: Filter) => string;
@@ -216,10 +217,21 @@ export function ObjectivePanelSearch<Filter extends string>({
   readonly onClose: () => void;
   readonly className?: string;
   readonly testId?: string;
-}) {
+}
+
+function ObjectivePanelSearch<Filter extends string>({
+  state: { searchQuery, filter, filterOpen }, options, filterLabel, summary,
+  placeholder, filterAria, clearLabel, closeLabel, closeButtonRef,
+  onSearch, onFilter, onToggle, onClose, className, testId,
+  hidden,
+}: ObjectivePanelSearchProps<Filter> & { readonly hidden?: boolean }) {
   const active = filter !== "all";
   return (
-    <div className={`commodore-objective-panel-search-wrap${className ? ` ${className}` : ""}`}>
+    <div
+      className={`commodore-objective-panel-search-wrap${className ? ` ${className}` : ""}${hidden === undefined ? "" : " panel-fade"}`}
+      inert={hidden}
+      data-hidden={hidden}
+    >
       <div className="commodore-objective-panel-top-row">
         <div className="commodore-objective-panel-search">
           <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
@@ -245,17 +257,7 @@ export function ObjectivePanelSearch<Filter extends string>({
             {active ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
           </button>
         </div>
-        <button
-          ref={closeButtonRef}
-          type="button"
-          className="commodore-objective-panel-close-btn"
-          data-objective-panel-close=""
-          aria-label={closeLabel}
-          title={closeLabel}
-          onClick={onClose}
-        >
-          <CloseGlyph />
-        </button>
+        <ObjectivePanelClose buttonRef={closeButtonRef} label={closeLabel} onClose={onClose} />
       </div>
       {filterOpen ? (
         <div className="commodore-objective-panel-filters" role="group" aria-label={filterAria}>
@@ -286,6 +288,90 @@ export function ObjectivePanelSearch<Filter extends string>({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function ObjectivePanelClose({ buttonRef, label, onClose }: {
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly label: string;
+  readonly onClose: () => void;
+}) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      className="commodore-objective-panel-close-btn"
+      data-objective-panel-close=""
+      aria-label={label}
+      title={label}
+      onClick={onClose}
+    >
+      <CloseGlyph />
+    </button>
+  );
+}
+
+/** 검색을 남겨 두거나 상세로 덮는다. 목록과 상세의 수명, 입력 차단, 전환은 두 배치가 공유한다. */
+export function ObjectivePanelBody<Filter extends string>({
+  panel, search, sheet, coverSearch, renderList,
+}: {
+  readonly panel: ReturnType<typeof useObjectivePanelList>;
+  readonly search: ObjectivePanelSearchProps<Filter>;
+  readonly sheet: (objectiveId: string) => Omit<CommandBoardCardSheetProps, "objectiveId" | "closing" | "headerAction">;
+  readonly coverSearch?: { readonly stageClass: string; readonly listClass: string };
+  readonly renderList: () => ReactNode;
+}) {
+  const { owner, expandedId, visible, stageRef, listRef, detailOpen, showList, autoFocusClose } = panel;
+  const detail = expandedId ? sheet(expandedId) : null;
+  const listClose = useRef<HTMLButtonElement | null>(null);
+  const sheetClose = useRef<HTMLButtonElement | null>(null);
+  // 교차하는 동안에는 두 닫기 버튼 중 보이는 쪽만 서랍의 초점 대상이다.
+  useLayoutEffect(() => {
+    if (coverSearch) search.closeButtonRef.current = detailOpen ? sheetClose.current : listClose.current;
+  });
+  const header = (
+    <ObjectivePanelSearch
+      {...search}
+      closeButtonRef={coverSearch ? listClose : search.closeButtonRef}
+      hidden={coverSearch ? detailOpen : undefined}
+    />
+  );
+  const list = (
+    <div
+      ref={listRef}
+      className={`commodore-objective-panel-list panel-fade${coverSearch ? ` ${coverSearch.listClass}` : ""}`}
+      inert={detailOpen}
+      data-hidden={detailOpen}
+    >
+      {showList ? <div className="commodore-objective-panel-list-content">{renderList()}</div> : null}
+    </div>
+  );
+  return (
+    <>
+      {coverSearch ? null : header}
+      <div key={owner} ref={stageRef} className={`commodore-objective-panel-stage${coverSearch ? ` ${coverSearch.stageClass}` : ""}`}>
+        {coverSearch ? (
+          <>
+            {header}
+            <div className="commodore-objective-panel-stage">{list}</div>
+          </>
+        ) : list}
+        <PanelFadeSwitch className="commodore-objective-panel-detail">
+          {expandedId && detail ? (
+            <CommandBoardCardSheet
+              {...detail}
+              key={expandedId}
+              objectiveId={expandedId}
+              closing={!visible}
+              autoFocusClose={autoFocusClose || detail.autoFocusClose === true}
+              headerAction={coverSearch ? (
+                <ObjectivePanelClose buttonRef={sheetClose} label={search.closeLabel} onClose={search.onClose} />
+              ) : undefined}
+            />
+          ) : null}
+        </PanelFadeSwitch>
+      </div>
+    </>
   );
 }
 
@@ -981,17 +1067,7 @@ export function CommanderObjectivePanel({
           onOpenObjective={null}
           onOpenCommodore={resolvedCommodoreId ? handleOpenCommodore : undefined}
           headerAction={(
-            <button
-              ref={closeButtonRef}
-              type="button"
-              className="commodore-objective-panel-close-btn"
-              data-objective-panel-close=""
-              aria-label={t("commodore.panel.closeToggle")}
-              title={t("commodore.panel.closeToggle")}
-              onClick={handleClosePanel}
-            >
-              <CloseGlyph />
-            </button>
+            <ObjectivePanelClose buttonRef={closeButtonRef} label={t("commodore.panel.closeToggle")} onClose={handleClosePanel} />
           )}
         />
       )}
@@ -1170,7 +1246,7 @@ export function CommodoreObjectivePanel({
   const errands = view?.state.errands ?? [];
   // 상세 진입 페이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
   // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
-  const { stageRef, listRef, detailOpen, showList, autoFocusClose } = useObjectivePanelList(
+  const panel = useObjectivePanelList(
     commodoreId, expandedId, visible, lastRowRef, "data-objective-panel-item",
   );
 
@@ -1247,138 +1323,125 @@ export function CommodoreObjectivePanel({
       areaWidth={areaWidth}
       language={language}
       accent={accent ?? undefined}
-      panelMode={expandedId ? "detail" : "list"}
+      panelMode={panel.detailOpen ? "detail" : "list"}
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleCloseDrawer}
       onEscape={handleEscape}
       widthKey={host?.widthKey}
       renderBody={() => (
-        <>
-          <ObjectivePanelSearch
-            state={{ ...panelUi, searchQuery: query }}
-            options={["all", "active", "waiting"]}
-            filterLabel={filterLabel}
-            summary={(label) => t("commodore.panel.activeFilterSummary", { filter: label, shown: visibleCount, total: totalCount })}
-            placeholder={t("commodore.panel.searchPlaceholder")}
-            filterAria={t("commodore.panel.filterAria")}
-            clearLabel={t("commodore.panel.clearFilter")}
-            closeLabel={t("commodore.panel.closeToggle")}
-            closeButtonRef={closeButtonRef}
-            onSearch={(value) => setObjectivePanelSearchQuery(commodoreId, value)}
-            onFilter={setObjectivePanelFilter}
-            onToggle={toggleObjectivePanelFilterOpen}
-            onClose={handleClosePanel}
-          />
-          <div key={commodoreId} ref={stageRef} className="commodore-objective-panel-stage">
-            <div
-              ref={listRef}
-              className="commodore-objective-panel-list panel-fade"
-              inert={detailOpen}
-              data-hidden={detailOpen}
-            >
-              {showList ? (
-                <div className="commodore-objective-panel-list-content">
-                  <button
-                    type="button"
-                    className="commodore-edge-board-link"
-                    onClick={() => {
-                      uncoverChat();
-                      if (host?.openFlow) host.openFlow(query);
-                      else openCommandBoard({ commodoreId, searchQuery: query });
-                    }}
-                  >
-                    <span className="commodore-edge-board-link-main">
-                      <CommandBoardGlyph />
-                      <span>{t("commodore.panel.openFlow", { name })}</span>
-                    </span>
-                    <span className="commodore-edge-board-link-meta" aria-hidden="true">→</span>
-                  </button>
-                  {!hasAnyRows ? (
-                    <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
-                  ) : !hasVisibleRows ? (
-                    <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
-                  ) : (
-                    <>
-                      {visibleActive.map(renderObjectiveItem)}
-                      {visibleFresh.length > 0 ? (
-                        <ObjectiveStatusSection
-                          key="not-started"
-                          section="not-started"
-                          idBase={sectionIdBase}
-                          label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
-                          open={isSectionOpen("not-started")}
-                          onToggle={() => handleToggleSection("not-started")}
-                        >
-                          {visibleFresh.map(renderObjectiveItem)}
-                        </ObjectiveStatusSection>
-                      ) : null}
-                      {visibleCompleted.length > 0 ? (
-                        <ObjectiveStatusSection
-                          key="completed"
-                          section="completed"
-                          idBase={sectionIdBase}
-                          label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
-                          open={isSectionOpen("completed")}
-                          onToggle={() => handleToggleSection("completed")}
-                        >
-                          {visibleCompleted.map(renderObjectiveItem)}
-                        </ObjectiveStatusSection>
-                      ) : null}
-                    </>
-                  )}
-                  {errands.length > 0 ? (
-                    <section className="commodore-objective-panel-errands" aria-label={t("commodore.panel.errands")}>
-                      <h3 className="commodore-objective-panel-errands-title">{t("commodore.panel.errands")}</h3>
-                      <ul>
-                        {errands.map((errand) => {
-                          const line = (
-                            <>
-                              <span className="commodore-objective-panel-errand-title">{errand.title}</span>
-                              <span className="commodore-objective-panel-errand-next">{errand.next}</span>
-                            </>
-                          );
-                          const full = `${errand.title}\n${errand.next}`;
-                          return (
-                            <li key={errand.id}>
-                              {errand.link
-                                ? <a className="commodore-objective-panel-errand" href={errand.link} target="_blank" rel="noopener noreferrer" title={full}>{line}<span className="commodore-objective-panel-errand-link" aria-hidden="true">↗</span></a>
-                                : <div className="commodore-objective-panel-errand" title={full}>{line}</div>}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            <PanelFadeSwitch className="commodore-objective-panel-detail">
-              {expandedId ? <CommandBoardCardSheet
-                key={expandedId}
-                objectiveId={expandedId}
-                closing={!visible}
-                language={language}
-                timeline={split.byObjective.get(expandedId)}
-                focusMissionId={panelState.detailFocus?.missionId}
-                section={panelState.detailFocus?.section}
-                decisionTarget={panelState.detailFocus?.decisionTarget}
-                focusNonce={panelState.detailFocus?.nonce}
-                autoFocusClose={autoFocusClose || panelState.detailFocus?.autoFocus === true}
-                onClose={() => {
-                  setExpandedObjective(commodoreId, null);
-                  if (consumeObjectiveDetailReturn(expandedId)) {
-                    lastRowRef.current = null;
-                  }
-                }}
-                onOpenCommodore={() => {
-                  clearObjectiveDetailReturn();
+        <ObjectivePanelBody
+          panel={panel}
+          search={{
+            state: { ...panelUi, searchQuery: query },
+            options: ["all", "active", "waiting"],
+            filterLabel,
+            summary: (label) => t("commodore.panel.activeFilterSummary", { filter: label, shown: visibleCount, total: totalCount }),
+            placeholder: t("commodore.panel.searchPlaceholder"),
+            filterAria: t("commodore.panel.filterAria"),
+            clearLabel: t("commodore.panel.clearFilter"),
+            closeLabel: t("commodore.panel.closeToggle"),
+            closeButtonRef,
+            onSearch: (value) => setObjectivePanelSearchQuery(commodoreId, value),
+            onFilter: setObjectivePanelFilter,
+            onToggle: toggleObjectivePanelFilterOpen,
+            onClose: handleClosePanel,
+          }}
+          sheet={(expandedId) => ({
+            language,
+            timeline: expandedTimeline,
+            focusMissionId: panelState.detailFocus?.missionId,
+            section: panelState.detailFocus?.section,
+            decisionTarget: panelState.detailFocus?.decisionTarget,
+            focusNonce: panelState.detailFocus?.nonce,
+            autoFocusClose: panelState.detailFocus?.autoFocus,
+            onClose: () => {
+              setExpandedObjective(commodoreId, null);
+              if (consumeObjectiveDetailReturn(expandedId)) {
+                lastRowRef.current = null;
+              }
+            },
+            onOpenCommodore: () => {
+              clearObjectiveDetailReturn();
+              uncoverChat();
+            },
+            onOpenObjective: () => handleOpenObjective(expandedId),
+          })}
+          renderList={() => (
+            <>
+              <button
+                type="button"
+                className="commodore-edge-board-link"
+                onClick={() => {
                   uncoverChat();
+                  if (host?.openFlow) host.openFlow(query);
+                  else openCommandBoard({ commodoreId, searchQuery: query });
                 }}
-                onOpenObjective={() => handleOpenObjective(expandedId)}
-              /> : null}
-            </PanelFadeSwitch>
-          </div>
-        </>
+              >
+                <span className="commodore-edge-board-link-main">
+                  <CommandBoardGlyph />
+                  <span>{t("commodore.panel.openFlow", { name })}</span>
+                </span>
+                <span className="commodore-edge-board-link-meta" aria-hidden="true">→</span>
+              </button>
+              {!hasAnyRows ? (
+                <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
+              ) : !hasVisibleRows ? (
+                <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
+              ) : (
+                <>
+                  {visibleActive.map(renderObjectiveItem)}
+                  {visibleFresh.length > 0 ? (
+                    <ObjectiveStatusSection
+                      key="not-started"
+                      section="not-started"
+                      idBase={sectionIdBase}
+                      label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
+                      open={isSectionOpen("not-started")}
+                      onToggle={() => handleToggleSection("not-started")}
+                    >
+                      {visibleFresh.map(renderObjectiveItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+                  {visibleCompleted.length > 0 ? (
+                    <ObjectiveStatusSection
+                      key="completed"
+                      section="completed"
+                      idBase={sectionIdBase}
+                      label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
+                      open={isSectionOpen("completed")}
+                      onToggle={() => handleToggleSection("completed")}
+                    >
+                      {visibleCompleted.map(renderObjectiveItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+                </>
+              )}
+              {errands.length > 0 ? (
+                <section className="commodore-objective-panel-errands" aria-label={t("commodore.panel.errands")}>
+                  <h3 className="commodore-objective-panel-errands-title">{t("commodore.panel.errands")}</h3>
+                  <ul>
+                    {errands.map((errand) => {
+                      const line = (
+                        <>
+                          <span className="commodore-objective-panel-errand-title">{errand.title}</span>
+                          <span className="commodore-objective-panel-errand-next">{errand.next}</span>
+                        </>
+                      );
+                      const full = `${errand.title}\n${errand.next}`;
+                      return (
+                        <li key={errand.id}>
+                          {errand.link
+                            ? <a className="commodore-objective-panel-errand" href={errand.link} target="_blank" rel="noopener noreferrer" title={full}>{line}<span className="commodore-objective-panel-errand-link" aria-hidden="true">↗</span></a>
+                            : <div className="commodore-objective-panel-errand" title={full}>{line}</div>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          )}
+        />
       )}
     />
   );
