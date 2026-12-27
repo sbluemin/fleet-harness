@@ -37,6 +37,11 @@ function blockingObjective(rows: readonly AdmiralObjectiveDetail[]): AdmiralObje
     ?? (rows.some((row) => row.status === "open" && !halted(row)) ? undefined : rows.find((row) => row.attention === "stopped"));
 }
 
+/** 방금 멈춘 목표가 있는가. 위임을 막지 않아도 알리고, 이미 멈춰 있던 목표 때문에 다른 변화를 다시 알리지는 않는다. */
+function newlyStopped(before: readonly AdmiralCommodoreObjectiveSummary[], rows: readonly AdmiralObjectiveDetail[]): boolean {
+  return rows.some((row) => row.attention === "stopped" && !before.some((old) => old.objectiveId === row.objectiveId && old.attention === "stopped"));
+}
+
 /** 앞서 본 것과 멈춤·실패·보관이 달라진 목표. 검토처럼 사람이 정할 일이 섞였으면 비운다. */
 function shiftedObjectives(before: readonly AdmiralCommodoreObjectiveSummary[], rows: readonly AdmiralObjectiveDetail[]): readonly string[] {
   const standing = (row: AdmiralCommodoreObjectiveSummary) => abandonedByArchive(row) ? "archived" : row.attention;
@@ -320,7 +325,7 @@ export function createDelegationMonitor(deps: {
         || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
     const terminal = status === "completed" && item.status !== status;
     const recovered = item.needsAttention && !needsAttention;
-    const trigger: AdmiralReportLevel | undefined = ((needsAttention || objectives.some((row) => row.attention === "stopped")) && attentionChanged) || (terminal && freesStranded(item)) ? "attention_only"
+    const trigger: AdmiralReportLevel | undefined = ((needsAttention || newlyStopped(item.objectives ?? [], objectives)) && attentionChanged) || (terminal && freesStranded(item)) ? "attention_only"
       : terminal || newlyDone ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
@@ -598,7 +603,7 @@ export function createDelegationMonitor(deps: {
     const recovered = item.needsAttention && !needsAttention;
     // 취소로 다음 진이 멈추거나, 멈춘 배가 기다리던 결과가 나오면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
     const needsPerson = terminal && (status === "cancelled" ? !!store.waves(item.taskId) : freesStranded(item));
-    const trigger: AdmiralReportLevel | undefined = ((needsAttention || objectives.some((row) => row.attention === "stopped")) && attentionChanged) || needsPerson ? "attention_only"
+    const trigger: AdmiralReportLevel | undefined = ((needsAttention || newlyStopped(item.objectives ?? [], objectives)) && attentionChanged) || needsPerson ? "attention_only"
       : terminal || (newlyDone && !allDone && awaitingClosingUntil === undefined) ? "outcomes"
       : settledAsk || allDone ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
