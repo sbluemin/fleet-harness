@@ -11,6 +11,8 @@ import {
   type WorldStampId,
   type WorldUnlockableCosmeticKind,
 } from "../world-store.js";
+import { WORLD_PROP_SETS } from "../props/index.js";
+import { WorldCollection, type CollectionActions, type CollectionPage } from "./world-collection.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";
 
@@ -29,9 +31,10 @@ export type WorldFishId = (typeof WORLD_FISH_IDS)[number];
 
 export type WorldFishRarity = "common" | "rare" | "legendary";
 
-export type WorldStampBookTab = "stamps" | "fish";
+export type WorldStampBookTab = "stamps" | "fish" | CollectionPage;
 
 export interface WorldStampBookProps {
+  readonly collection: CollectionActions;
   readonly open: boolean;
   readonly unlockedStamps: readonly WorldStampId[];
   readonly caughtFishCounts?: Readonly<Record<string, number>> | undefined;
@@ -208,13 +211,8 @@ const REWARD_MILESTONES: readonly {
   },
 ];
 
-/**
- * 「별빛 항해 수첩」 2탭 모달 (`항해 스탬프` | `초원 어류 도감`).
- *
- * - 탭 1: 스탬프 진행도 바(`N / 8`) · 3단계 외형 보상 로드맵 · 2×4 스탬프 그리드
- * - 탭 2: 초원 어류 도감 진행도 바(`M / 8`) · 2×4 어류 카드(희귀도 배지 · 마리 수 · 미발견 실루엣)
- */
 export const WorldStampBook = memo(function WorldStampBook({
+  collection,
   open,
   unlockedStamps,
   caughtFishCounts = {},
@@ -242,6 +240,7 @@ export const WorldStampBook = memo(function WorldStampBook({
 
   if (!open) return null;
 
+  const showProps = activeTab === "catalog" || activeTab === "workshop";
   const unlockedSet = new Set<WorldStampId>(unlockedStamps);
   const totalStamps = WORLD_STAMP_IDS.length;
   const collectedStamps = unlockedSet.size;
@@ -265,7 +264,7 @@ export const WorldStampBook = memo(function WorldStampBook({
     >
       <section
         ref={panelRef}
-        className="the-world-panel the-world-stamp-book"
+        className={`the-world-panel the-world-stamp-book${WORLD_PROP_SETS.length ? " has-props" : ""}${showProps ? " is-collection" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={t("theWorld.stamps.aria")}
@@ -277,11 +276,11 @@ export const WorldStampBook = memo(function WorldStampBook({
         <header className="the-world-panel-head">
           <div className="the-world-dialogue-speaker">
             <span className="the-world-qb-emblem" aria-hidden="true">
-              <WorldIcon name={activeTab === "fish" ? "sparkle" : "trophy"} size={18} tone="amber" />
+              <WorldIcon name={activeTab === "fish" ? "sparkle" : activeTab === "catalog" ? "hat" : activeTab === "workshop" ? "tool" : "trophy"} size={18} tone="amber" />
             </span>
             <div>
               <h2 className="the-world-dialogue-name">{t("theWorld.stamps.title")}</h2>
-              <p className="the-world-dialogue-role">{t("theWorld.stamps.subtitle")}</p>
+              <p className="the-world-dialogue-role">{t(activeTab === "catalog" ? "theWorld.collection.subtitle" : activeTab === "workshop" ? "theWorld.collection.instructions" : "theWorld.stamps.subtitle")}</p>
             </div>
           </div>
 
@@ -295,7 +294,6 @@ export const WorldStampBook = memo(function WorldStampBook({
           </button>
         </header>
 
-        {/* 상단 세그먼트 탭: 항해 스탬프 | 초원 어류 도감 */}
         <div className="the-world-stamp-tabs" role="tablist" aria-label={t("theWorld.fishing.tabsAria")}>
           <button
             type="button"
@@ -323,9 +321,19 @@ export const WorldStampBook = memo(function WorldStampBook({
             <WorldIcon name="sparkle" size={13} tone={activeTab === "fish" ? "amber" : "teal"} />
             <span>{t("theWorld.fishing.tabFish", { count: discoveredFish, total: totalFish })}</span>
           </button>
+          {WORLD_PROP_SETS.length > 0 && (["catalog", "workshop"] as const).map(page => (
+            <button type="button" role="tab" key={page} aria-selected={page === activeTab}
+              className={`the-world-stamp-tab${activeTab === page ? " is-active" : ""}`}
+              onClick={() => { playDistrictHover(); setActiveTab(page); }}>
+              <WorldIcon name={page === "catalog" ? "hat" : "tool"} size={14} tone={page === activeTab ? "amber" : "moss"} />
+              <span>{t(`theWorld.collection.${page}`)}</span>
+            </button>
+          ))}
         </div>
 
-        {activeTab === "stamps" ? (
+        {showProps ? (
+          <WorldCollection {...collection} locale={locale} page={activeTab} changePage={setActiveTab} />
+        ) : activeTab === "stamps" ? (
           <div className="the-world-panel-body the-world-stamp-body">
             {/* 상단 진행도 바 */}
             <div className="the-world-stamp-progress">

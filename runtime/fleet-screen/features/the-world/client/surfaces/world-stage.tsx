@@ -197,6 +197,7 @@ import {
   useCurrentZone,
   useMailboxReadKeys,
   useReleasedFishIds,
+  equipWorldProp,
   useWorldStore,
   resolveWorldActorEffectiveHat,
   type WorldOperationFlag,
@@ -275,6 +276,8 @@ import {
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
+import type { PropTarget, WorldProp } from "../props/contract.js";
+import { WorldPropUnlock } from "./world-outfit.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
@@ -845,6 +848,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const prevOverviewModeRef = useRef(store.overviewMode);
   const prevFloatingApprovalItemsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
+  const [outfitTarget, setOutfitTarget] = useState<PropTarget>("admiral");
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -2620,6 +2624,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.sittingAtCampfire]);
 
   const customizerFocusActorId = useMemo(() => {
+    if (store.admiralCustomizerOpen && store.admiralCustomizerTab === "props") {
+      return snapshot.actors.find(a => (a.role === "commodore" && outfitTarget === `commodore:${a.commodoreId}`)
+        || (a.role === "commander" && outfitTarget === `commanders:${a.commodoreId}`))?.id ?? null;
+    }
     if (!store.admiralCustomizerOpen || store.admiralCustomizerTab !== "gifts" || !store.admiralCustomizerFocusCommodoreId) {
       return null;
     }
@@ -2627,10 +2635,28 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       (actor) => actor.role === "commodore" && actor.commodoreId === store.admiralCustomizerFocusCommodoreId,
     );
     return target?.id ?? null;
-  }, [snapshot.actors, store.admiralCustomizerFocusCommodoreId, store.admiralCustomizerOpen, store.admiralCustomizerTab]);
+  }, [outfitTarget, snapshot.actors, store.admiralCustomizerFocusCommodoreId, store.admiralCustomizerOpen, store.admiralCustomizerTab]);
 
-  useEffect(() => {
-    runtimeRef.current?.setCustomizerMode?.(store.admiralCustomizerOpen, customizerFocusActorId);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const sheet = root?.querySelector<HTMLElement>(".the-world-customizer-sheet");
+    if (!store.admiralCustomizerOpen || !root || !sheet) {
+      runtimeRef.current?.setCustomizerMode?.(false);
+      return;
+    }
+    const host = root.closest<HTMLElement>(".the-world-stage-host");
+    const frame = () => {
+      const left = Number.parseFloat(getComputedStyle(root).getPropertyValue("--world-sidebar-inset")) || 0;
+      const centerX = (left + sheet.offsetLeft) / Math.max(1, root.clientWidth) - 1;
+      runtimeRef.current?.setCustomizerMode?.(true, customizerFocusActorId, centerX);
+    };
+    frame();
+    const resize = new ResizeObserver(frame);
+    resize.observe(root);
+    resize.observe(sheet);
+    const insets = new MutationObserver(frame);
+    if (host) insets.observe(host, { attributes: true, attributeFilter: ["style"] });
+    return () => { resize.disconnect(); insets.disconnect(); };
   }, [customizerFocusActorId, store.admiralCustomizerOpen]);
 
   const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveWorldHudSkyPhase(store.timeMode));
@@ -5286,9 +5312,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleOpenFishBook();
   }, [handleOpenFishBook]);
 
-  const handleOpenStampBookFromCustomizer = useCallback(() => {
+  const handleOpenStampBookFromCustomizer = useCallback((page: WorldStampBookTab = "stamps") => {
     closeAdmiralCustomizer();
-    setStampBookInitialTab("stamps");
+    setStampBookInitialTab(page);
     setStampBookOpen(true);
   }, []);
 
@@ -5782,6 +5808,28 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handlePreviewAdmiralChange = useCallback((view?: "front" | "back") => {
     runtimeRef.current?.triggerCustomizerPreviewBounce?.(view);
   }, []);
+
+  const previewProp = (prop: WorldProp, actor?: WorldActorSpec) => {
+    handlePreviewAdmiralChange(prop.slot === "back" ? "back" : "front");
+    if (actor && actor.state !== "running") {
+      runtimeRef.current?.playEmote(actor.id, "cheer");
+      pushToast(t("theWorld.collection.thanks", { name: actor.name }));
+    }
+  };
+
+  const wearNewProp = async (prop: WorldProp) => {
+    if (!guardDrawerDraft(rootRef.current, pushToast, t)) return;
+    const root = rootRef.current;
+    const applied = await equipWorldProp("admiral", prop.slot, prop.id).catch(() => false);
+    if (!root || root !== rootRef.current || getWorldStoreSnapshot().lifecycle !== "open") return;
+    if (!applied) {
+      pushToast(t("theWorld.collection.failed"));
+      return;
+    }
+    setOutfitTarget("admiral");
+    openAdmiralCustomizer({ tab: "props" });
+    previewProp(prop);
+  };
 
   const handleOpenGazette = useCallback(() => {
     playDistrictSelect();
@@ -7834,8 +7882,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenDialogue={handleOpenDistrictDialogue}
             />
           ) : null}
+          <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
             <WorldStampBook
+              collection={{
+                villages: snapshot.villages,
+                onWear: wearNewProp,
+                onVisit: id => {
+                  const region = WORLD_REGION_SITES.find(site => site.id === id);
+                  handleCloseStampBook();
+                  if (region) handleWarpToRegion(region);
+                  else handleWarpToPlaza();
+                },
+              }}
               open
               unlockedStamps={store.unlockedStamps}
               caughtFishCounts={store.caughtFishCounts}
@@ -7848,6 +7907,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           {store.admiralCustomizerOpen ? (
             <WorldAdmiralCustomizer
+              outfit={{
+                actors: snapshot.actors,
+                target: outfitTarget,
+                onTarget: setOutfitTarget,
+                onPreview: previewProp,
+                onBook: handleOpenStampBookFromCustomizer,
+              }}
               style={store.admiralStyle}
               locale={locale}
               commodores={commodoreActors}

@@ -21,9 +21,12 @@ import {
   setStampBookOpen,
   useWorldStore,
 } from "../world-store.js";
+import { WORLD_PROP_SETS } from "../props/index.js";
+import { WorldOutfit, type OutfitActions } from "./world-outfit.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 export interface WorldAdmiralCustomizerProps {
+  readonly outfit?: OutfitActions | undefined;
   readonly style: WorldAdmiralStyle;
   readonly locale: ConsoleLocale | undefined;
   readonly onChangeStyle: (patch: Partial<WorldAdmiralStyle>) => void;
@@ -41,7 +44,6 @@ export interface WorldAdmiralCustomizerProps {
   readonly onOpenStampBook?: (() => void) | undefined;
 }
 
-type CustomizerTab = "self" | "gifts";
 
 const ADMIRAL_TONES: readonly IdentityTone[] = [
   "crimson",
@@ -126,13 +128,9 @@ const GIFT_HAT_OPTIONS: readonly {
   { id: null, key: "theWorld.admiral.giftDefault", icon: "close", tone: "inherit" },
 ];
 
-/**
- * 우측 플로팅 글래스 「제독 몽글이 3D 드레스업 시즌 2」 시트.
- *
- * - 내 제독 탭: 8색 아이덴티티 톤 · 모자 4종 · 망토 4종 · 발걸음 궤적 4종 실시간 적용
- * - 사령관 선물 탭: 사령관별 3D 모자(황금 왕관 · 탐험가 모자 · 제독 모자 · 기본) 선물
- */
+/** 제독 외형과 사령관 선물, 수집한 소품을 한 자리에서 미리 본다. */
 export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
+  outfit,
   style,
   locale,
   onChangeStyle,
@@ -145,7 +143,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
   onOpenStampBook,
 }: WorldAdmiralCustomizerProps) {
   const store = useWorldStore();
-  const tab: CustomizerTab = store.admiralCustomizerTab;
+  const tab = store.admiralCustomizerTab;
   const focusedCommodoreId = store.admiralCustomizerFocusCommodoreId;
   const focusedGiftCardRef = useRef<HTMLDivElement | null>(null);
   const t = getWorldT(locale);
@@ -273,8 +271,8 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
             <WorldIcon name={tab === "gifts" ? "gift" : "hat"} size={17} tone="amber" />
           </span>
           <div>
-            <h2 className="the-world-dialogue-name">{t("theWorld.admiral.title")}</h2>
-            <p className="the-world-dialogue-role">{t("theWorld.admiral.subtitle")}</p>
+            <h2 className="the-world-dialogue-name">{t(tab === "props" ? "theWorld.collection.customTitle" : "theWorld.admiral.title")}</h2>
+            <p className="the-world-dialogue-role">{t(tab === "props" ? "theWorld.collection.outfitHint" : "theWorld.admiral.subtitle")}</p>
           </div>
         </div>
 
@@ -288,7 +286,6 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
         </button>
       </header>
 
-      {/* 시즌2 2탭 전환: 내 제독 / 사령관 선물 */}
       <div className="the-world-customizer-tabs" role="tablist" aria-label={t("theWorld.admiral.tabsAria")}>
         <button
           type="button"
@@ -319,9 +316,18 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
             <span className="the-world-customizer-tab-count">{giftableCommodores.length}</span>
           ) : null}
         </button>
+        {outfit && WORLD_PROP_SETS.length > 0 && (
+          <button type="button" role="tab" aria-selected={tab === "props"}
+            className={`the-world-customizer-tab${tab === "props" ? " is-active" : ""}`}
+            onClick={() => { playDistrictHover(); setAdmiralCustomizerTab("props"); }}>
+            <WorldIcon name="crate" size={13} tone="teal" />{t("theWorld.collection.wardrobe")}
+          </button>
+        )}
       </div>
 
-      {tab === "self" ? (
+      {tab === "props" && outfit ? (
+        <WorldOutfit {...outfit} locale={locale} />
+      ) : tab === "self" ? (
         <div className="the-world-customizer-body">
           {/* 실시간 3D 제독 회전 안내 칩 */}
           <div className="the-world-customizer-hint">
