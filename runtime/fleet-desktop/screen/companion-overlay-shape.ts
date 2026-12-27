@@ -6,6 +6,7 @@ interface ActorHit {
   readonly hitY: number;
   readonly hitRadius: number;
   readonly topY?: number | undefined;
+  readonly propRects?: readonly { left: number; top: number; right: number; bottom: number }[] | undefined;
 }
 
 /**
@@ -46,6 +47,7 @@ export function watchOverlayShape(
       // 터치 원 너머로 모자와 구슬, 발밑 그림자가 보인다.
       const edge = r * 1.3;
       add(x - edge, Math.min(y - edge, topY ?? y), x + edge, y + edge);
+      for (const rect of actor.propRects ?? []) add(rect.left, rect.top, rect.right, rect.bottom);
       const sx = width / window.innerWidth;
       const sy = height / window.innerHeight;
       for (const el of root.querySelectorAll(

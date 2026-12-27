@@ -10,7 +10,12 @@
 :where(.admiral-avatar) {
   position: relative;
 }
-.admiral-avatar > canvas {
+.admiral-avatar-ink {
+  position: relative;
+  pointer-events: none;
+}
+.admiral-avatar-ink,
+.admiral-avatar-ink > canvas {
   display: block;
   width: 100%;
   height: 100%;

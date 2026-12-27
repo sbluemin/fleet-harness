@@ -118,6 +118,7 @@ export interface CompanionActorProjection {
   readonly hitY: number;
   readonly hitRadius: number;
   readonly topY?: number | undefined;
+  readonly propRects?: readonly { left: number; top: number; right: number; bottom: number }[] | undefined;
   /** 뛰어오른 높이를 뺀 `hitY`. */
   readonly restY?: number | undefined;
 }
@@ -269,6 +270,7 @@ interface RigEntry {
   readonly scaleKey: number;
   readonly rig: MongleActorRig;
   style: CompanionAdmiralSpec["admiralStyle"];
+  outfit?: CompanionAdmiralSpec["outfit"];
 }
 
 interface TapeFrame {
@@ -317,6 +319,7 @@ function installAdmiralToneCurve(): void {
 function createThreeCompanionRendererAdapter(
   canvas: HTMLCanvasElement,
   initialArea: CompanionWorkArea,
+  onPropsReady?: () => void,
 ): CompanionSceneRendererAdapter {
   const renderer = new WebGLRenderer({
     canvas,
@@ -399,6 +402,7 @@ function createThreeCompanionRendererAdapter(
         quaker: spec.quaker,
         starlight: true,
         consoleAura: true,
+        onPropsReady,
         role: "commodore",
         scale: actorScale,
       });
@@ -408,6 +412,10 @@ function createThreeCompanionRendererAdapter(
     } else if (!areAdmiralStylesEqual(current.style, spec.admiralStyle)) {
       current.rig.setAdmiralStyle(spec.admiralStyle.tone, spec.admiralStyle.hat, spec.admiralStyle.cape);
       current.style = spec.admiralStyle;
+    }
+    if (current.outfit !== spec.outfit) {
+      current.outfit = spec.outfit;
+      current.rig.setOutfit(spec.outfit);
     }
     return current.rig;
   };
@@ -436,10 +444,11 @@ function createThreeCompanionRendererAdapter(
     actorSizePx: number,
   ): TapeRect => {
     const snap = (value: number): number => Math.round(value * displayDpr) / displayDpr;
-    const width = snap(actorSizePx * ACTOR_FRAME.width);
-    const height = snap(actorSizePx * (ACTOR_FRAME.above + ACTOR_FRAME.below));
+    const frame = current?.outfit ? { width: 4, above: 2, below: 2 } : ACTOR_FRAME;
+    const width = snap(actorSizePx * frame.width);
+    const height = snap(actorSizePx * (frame.above + frame.below));
     const left = snap(centerX - width / 2);
-    const top = snap(centerY - actorSizePx * ACTOR_FRAME.above);
+    const top = snap(centerY - actorSizePx * frame.above);
     const pixelW = Math.floor(width * renderer.getPixelRatio());
     const pixelH = Math.floor(height * renderer.getPixelRatio());
     if (canvas.width !== pixelW || canvas.height !== pixelH) renderer.setSize(width, height, false);
@@ -585,6 +594,8 @@ function createThreeCompanionRendererAdapter(
         rig.updatePose({
           x: 0,
           groundY: 0,
+          footX: pose.x * actorScale * 1.45 / pose.actorSizePx,
+          footY: pose.y * actorScale * 1.45 / pose.actorSizePx,
           liftY: scaledLiftY,
           z: 0,
           yaw: pose.yaw,
@@ -621,12 +632,24 @@ function createThreeCompanionRendererAdapter(
         // 주의를 끄는 동안에는 머리 위에 빛나는 구슬이 뜬다. 배지가 구슬을 가리지 않는 높이다.
         const topHeightFactor = pose.spec.admiralStarState === "attention" ? 1.94 : pose.spec.hat === "none" ? 1.38 : 1.62;
         centerScratch.set(0, scaledLiftY + 0.62 * actorScale, 0).project(camera);
-        topScratch.set(0, scaledLiftY + topHeightFactor * actorScale, 0).project(camera);
+        topScratch.set(0, scaledLiftY + Math.max(topHeightFactor, rig.propLabelHeight) * actorScale, 0).project(camera);
         const hitX = pose.x;
         const hitY = pose.y - centerScratch.y * 0.5 * height;
         const topY = pose.y - topScratch.y * 0.5 * height;
         const restY = pose.y - topScratch.set(0, 0.62 * actorScale, 0).project(camera).y * 0.5 * height;
+        const propRects: { left: number; top: number; right: number; bottom: number }[] = [];
+        if (pose.spec.outfit) rig.projectPropBounds(viewProj, ({ min, max }) => {
+          const left = Math.floor(pose.x + min.x * width / 2) - 2;
+          const right = Math.ceil(pose.x + max.x * width / 2) + 2;
+          const top = Math.floor(pose.y - max.y * height / 2) - 2;
+          const bottom = Math.ceil(pose.y - min.y * height / 2) + 2;
+          const edge = pose.hitRadius * 1.3;
+          if (left < hitX - edge || right > hitX + edge || top < Math.min(hitY - edge, topY) || bottom > hitY + edge) {
+            propRects.push({ left, right, top, bottom });
+          }
+        });
         projection = {
+          propRects: propRects.length ? propRects : undefined,
           hitX,
           hitY,
           hitRadius: pose.hitRadius,
@@ -677,10 +700,12 @@ export function createCompanion3dRuntime(
         : {}),
     },
   );
-  const rendererAdapter = (options.createRendererAdapter ?? createThreeCompanionRendererAdapter)(
-    options.canvas,
-    simulation.workArea,
-  );
+  const rendererAdapter = options.createRendererAdapter?.(options.canvas, simulation.workArea)
+    ?? createThreeCompanionRendererAdapter(options.canvas, simulation.workArea, () => {
+      if (disposed) return;
+      dirty = true;
+      ensureFrameScheduled();
+    });
 
   const initialRoamDelayMs = Math.max(0, options.initialRoamDelayMs ?? INITIAL_ROAM_DELAY_MS);
   let theme: "dark" | "light" = options.theme ?? "dark";
@@ -1038,6 +1063,7 @@ export function createCompanion3dRuntime(
     const next = isEffectivelyVisible() && simulation.getPose() ? projectedHit : null;
     if (
       next?.hitX === emittedHit?.hitX && next?.hitY === emittedHit?.hitY && next?.hitRadius === emittedHit?.hitRadius
+      && next?.topY === emittedHit?.topY && next?.propRects === emittedHit?.propRects
     ) return;
     emittedHit = next;
     options.onActorHitChange?.(next);

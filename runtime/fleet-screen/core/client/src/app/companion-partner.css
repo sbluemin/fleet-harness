@@ -11,7 +11,11 @@
 
 .companion-partner-host :is(button, label, .companion-partner-list-face, .avatar-context-surface) { -webkit-app-region: no-drag; }
 
-.companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 108px; }
+/* 기본 제독의 자리는 유지하고, 모자나 후광이 머리 줄을 넘는 경우에만 위쪽 공간을 확보한다. */
+.companion-admiral.has-partner:has(.companion-partner-avatar [data-clearance="medium"]) { --companion-headroom: 12px; }
+.companion-admiral.has-partner:has(.companion-partner-avatar [data-clearance="high"]) { --companion-headroom: 24px; }
+.companion-partner-host { padding-top: var(--companion-headroom, 0px); }
+.companion-admiral.conversation-column.has-partner { --conversation-overlay-top: calc(108px + var(--companion-headroom, 0px)); }
 
 .companion-partner { flex: none; }
 
@@ -150,10 +154,10 @@
 /* ── 상대 목록 ── */
 .companion-partner-list {
   position: absolute;
-  top: 66px;
+  top: calc(66px + var(--companion-headroom, 0px));
   left: 50%;
   width: min(334px, calc(100% - 24px));
-  height: calc(100cqh - 78px);
+  height: calc(100cqh - 78px - var(--companion-headroom, 0px));
   transform: translateX(-50%);
   filter: drop-shadow(0 0 0.6px var(--text-tertiary)) drop-shadow(0 12px 22px rgb(0 0 0 / 0.3));
   pointer-events: none;
@@ -275,8 +279,8 @@
 
 /* ── 낮은 창 ── 이름표가 아바타 옆에 서고, 기다리는 사령관은 그 아래로 내려온다. 오른쪽 80px은 레일의 몫이다. */
 @container companion-chat (max-height: 560px) {
-  .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: 84px; }
-  .companion-partner-host { padding: 0 78px 0 40px; }
+  .companion-admiral.conversation-column.has-partner { --conversation-overlay-top: calc(84px + var(--companion-headroom, 0px)); }
+  .companion-partner-host { padding: var(--companion-headroom, 0px) 78px 0 40px; }
   .companion-partner.conversation-avatar-header { flex: 0 1 auto; flex-direction: row; align-items: flex-start; }
   .companion-partner > .conversation-pill.avatar-context-trigger { --context-pill-cap: 180px; flex: 0 1 auto; margin: 9px 0 0 -6px; padding-left: 11px; }
   /* 몇 명인지는 받는 사람 줄이 늘 알린다. 좁은 이름표는 이름에 쓴다. */
@@ -288,8 +292,8 @@
   .companion-partner-side :is(.mongle-avatar, .admiral-avatar) { transform: scale(0.84); }
   .companion-partner-more { min-width: 20px; padding: 0 3px; }
   .companion-partner-host[data-list] .companion-partner > .avatar-context-trigger { opacity: 1; pointer-events: auto; }
-  .companion-partner-list { top: 64px; }
-  .companion-partner > .avatar-context-surface { top: 64px; }
+  .companion-partner-list { top: calc(64px + var(--companion-headroom, 0px)); }
+  .companion-partner > .avatar-context-surface { top: calc(64px + var(--companion-headroom, 0px)); }
   .companion-partner > .avatar-context-surface .anchored-popover-content { padding-top: 10px; }
   .companion-partner-find { height: 30px; margin-top: 14px; }
   .companion-partner-row { height: 38px; }

@@ -766,7 +766,7 @@ vec3 mapScene(vec3 p, AnimRig rig) {
     vec3 m2 = vec3(cos(uTime * 2.2 + 3.14159) * 0.25, -sin(uTime * 2.7) * 0.042 - 0.02, sin(uTime * 2.2 + 3.14159) * 0.25);
     float motes = min(sdSphere(mp - m1, 0.033), sdSphere(mp - m2, 0.024));
     res = opU(res, vec2(motes * sMin, 10.0));
-  } else {
+  } else if (uHat != 6) {
     float hatY = (uHat == 4) ? 0.46 : ((uHat == 1) ? 0.52 : 0.49);
     res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
   }
@@ -786,6 +786,9 @@ ${ADMIRAL_STATE_AURA_GLSL}
 
 void main() {
   vec2 uv = (vUv - 0.5) * 2.0;
+#ifdef ADMIRAL_PROP_DEPTH
+  uv /= .625;
+#endif
 
   float camDist = 3.38;
   vec3 ro = vec3(0.0, 0.0, camDist);
@@ -829,6 +832,9 @@ void main() {
   float c = dot(oc, oc) - 1.62 * 1.62;
   float disc = b * b - c;
   if (disc < 0.0) {
+#ifdef ADMIRAL_PROP_DEPTH
+    gl_FragDepth = 1.0;
+#endif
     fragColor = vec4(floorCol, floorAlpha);
     return;
   }
@@ -1246,6 +1252,11 @@ void main() {
   vec3 outRgb = (outA > 0.001) ? (outPre / outA) : vec3(0.0);
   outRgb = pow(admiralToneCurve(outRgb), vec3(1.0 / 2.2));
 
+#ifdef ADMIRAL_PROP_DEPTH
+  // 같은 원근 카메라(near=1, far=8)의 깊이로 변환한다. 후광과 바닥은 소품을 가리지 않는다.
+  float viewZ = (hitMat >= 0.0 ? tHit : minPlushT) * 2.55 / length(vec3(uv * 0.96, 2.55));
+  gl_FragDepth = bodyA > 0.08 ? (8.0 / 7.0) * (1.0 - 1.0 / max(1.0, viewZ)) : 1.0;
+#endif
   fragColor = vec4(outRgb, clamp(outA, 0.0, 1.0));
 }
 `;

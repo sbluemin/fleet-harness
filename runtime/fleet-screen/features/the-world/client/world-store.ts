@@ -77,7 +77,6 @@ import {
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { PropSlot, PropTarget, WorldWardrobe } from "./props/contract.js";
-import { earnedWorldProps, getWorldProp } from "./props/index.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   subscribeServerConsoleChannel,
@@ -942,6 +941,7 @@ export interface WorldStoreSnapshot {
   readonly releasedFishIds: readonly WorldFishId[];
   readonly mailboxReadKeys: readonly string[];
   readonly pinnedDestinations: readonly string[];
+  readonly wardrobeRead?: boolean;
   readonly wardrobe: WorldWardrobe;
   readonly activityItems: Readonly<Record<string, number>>;
   readonly activityRecords: Readonly<Record<string, number>>;
@@ -1175,6 +1175,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     releasedFishIds: readInitialReleasedFishIds(serverStore),
     mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
+    wardrobeRead: !server,
     wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},
@@ -1776,6 +1777,10 @@ function applyTheWorldFieldsToBucket(
         break;
       }
       case "wardrobe": {
+        if (!cur.wardrobeRead) {
+          next.wardrobeRead = true;
+          changed = true;
+        }
         bucket.supportsWardrobe = serverState.wardrobe !== undefined;
         const val = sanitizeWorldWardrobe(serverState.wardrobe);
         if (JSON.stringify(cur.wardrobe) !== JSON.stringify(val)) {
@@ -2788,6 +2793,7 @@ function notifyPropUnlocks(server: ServerStore, ids: readonly string[], initial:
 
 export async function craftWorldPropResult(id: string): Promise<"crafted" | "insufficient_items" | "already_owned" | "request_failed"> {
   const { server } = resolveBucket();
+  const { getWorldProp } = await import("./props/index.js");
   const recipe = getWorldProp(id)?.unlock;
   if (!server || recipe?.kind !== "craft") return "request_failed";
   const result = await mutateWorldActivityState({
@@ -2806,8 +2812,10 @@ export async function craftWorldProp(id: string): Promise<boolean> {
 }
 
 export async function equipWorldProp(target: PropTarget, slot: PropSlot, id: string | null): Promise<boolean> {
-  if (id !== null && getWorldProp(id)?.slot !== slot) return false;
-  return (await mutateWorldActivityState({ wardrobe: { target, slot, id } })).applied;
+  const { server } = resolveBucket();
+  const { getWorldProp } = await import("./props/index.js");
+  if (!server || (id !== null && getWorldProp(id)?.slot !== slot)) return false;
+  return (await mutateWorldActivityState({ wardrobe: { target, slot, id } }, server)).applied;
 }
 
 // 첫 접속의 기존 기록과 방금 도착한 장소의 발견은 따로 알린다.
@@ -2819,6 +2827,8 @@ export async function checkWorldProps(villages: readonly WorldVillageSpec[], x: 
   const generation = bucket.activityClearGen;
   bucket.propCheckPending = true;
   try {
+    const { earnedWorldProps } = await import("./props/index.js");
+    if (bucket.disposed || generation !== bucket.activityClearGen) return;
     const initial = !bucket.checkedInitialProps;
     const { records, discoveries, rewards } = earnedWorldProps(bucket.state, villages, x, z);
     const acquire = async (ids: string[], fromHistory: boolean) => {
@@ -2881,6 +2891,13 @@ const selectMailboxReadKeys = (snap: WorldStoreSnapshot): readonly string[] => s
 const selectPinnedDestinations = (snap: WorldStoreSnapshot): readonly string[] => snap.pinnedDestinations;
 const selectOperationFlag = (snap: WorldStoreSnapshot): WorldOperationFlag | null => snap.operationFlag;
 const selectCurrentZone = (snap: WorldStoreSnapshot): WorldCurrentZoneInfo | null => snap.currentZone;
+
+const selectAdmiralOutfit = (snap: WorldStoreSnapshot) =>
+  snap.wardrobeRead === false ? null : snap.wardrobe.outfits.admiral;
+
+export function useAdmiralOutfit() {
+  return useWorldSelector(selectAdmiralOutfit);
+}
 
 export function useWorldStore(): WorldStoreSnapshot {
   return useWorldSelector(selectSnapshot);

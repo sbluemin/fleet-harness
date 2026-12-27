@@ -1,3 +1,4 @@
+import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   areAdmiralStylesEqual,
   DEFAULT_ADMIRAL_STYLE,
@@ -124,7 +125,7 @@ const STAR_STATES: Record<AdmiralStarState, MongleState> = {
   idle: "idle", working: "running", complete: "done", attention: "decision",
 };
 
-export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot) {
+export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot, outfit?: WorldOutfit) {
   let count = 0;
   for (const item of snapshot.questions.values()) count += item.count;
   const star = count > 0 ? "attention" : snapshot.star;
@@ -138,6 +139,7 @@ export function projectWorldAdmiralActor(snapshot: WorldAdmiralSnapshot) {
     tone: snapshot.style.tone,
     hat: snapshot.style.hat,
     admiralStyle: snapshot.style,
+    ...(outfit ? { outfit } : {}),
     admiralStarState: star,
     state: STAR_STATES[star],
     activity,

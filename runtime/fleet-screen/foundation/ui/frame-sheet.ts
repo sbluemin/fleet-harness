@@ -275,6 +275,8 @@ export interface SheetRequest {
   readonly durationMs: number;
   /** 표면이 커질 수 있는 한 변. */
   readonly surfaceMax: number;
+  /** 메시가 많은 그림의 동기 픽셀 읽기 전에 한꺼번에 그릴 표본 상한. */
+  readonly maxProbes?: number | undefined;
   /** 그림에 함께 담을 그림자. CSS `filter`로 얹으면 시트가 넘어갈 때마다 화면을 GPU로 다시 합성한다. */
   readonly shadow?: SheetShadow | null;
   /** `frames`번째 프레임들을 `res` 크기로 그리고 `crop`만 남긴다. 지금 그릴 수 없으면 null 이다. */
@@ -349,7 +351,8 @@ export function buildSheet(request: SheetRequest): SheetBuilder {
 
 /** 한 바퀴 동안 그림이 닿는 자리. 작은 크기로 드문드문 그려 알파를 읽는다. */
 function findCrop(request: SheetRequest): SheetCrop | null {
-  const frames = Array.from({ length: Math.ceil(request.frames / PROBE_STEP) }, (_, index) => index * PROBE_STEP);
+  const step = request.maxProbes ? Math.max(PROBE_STEP, Math.ceil(request.frames / request.maxProbes)) : PROBE_STEP;
+  const frames = Array.from({ length: Math.ceil(request.frames / step) }, (_, index) => index * step);
   const columns = Math.floor(request.surfaceMax / PROBE_RES);
   const drawn = request.draw(frames, PROBE_RES, { x: 0, y: 0, width: PROBE_RES, height: PROBE_RES }, columns);
   if (!drawn) return null;
