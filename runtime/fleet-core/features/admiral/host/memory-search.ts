@@ -226,6 +226,12 @@ function entryHit(entry: AdmiralTranscriptEntry): {
       return { role: "person", text: entry.text, speaker: { role: "person", kind: "message" }, ...(entry.images?.preview ? { attachmentIds: entry.images.attachmentIds } : {}) };
     case "text":
       return { role: "self", text: entry.text, speaker: { role: "self", kind: "text" } };
+    case "question":
+      return {
+        role: "system",
+        text: `[question -> ${entry.commodoreAlias}: ${entry.question}]`,
+        speaker: { role: "system", kind: "question", commodoreId: entry.commodoreId, commodoreAlias: entry.commodoreAlias },
+      };
     case "delegation":
       return {
         role: "system",

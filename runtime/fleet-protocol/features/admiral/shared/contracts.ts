@@ -138,6 +138,7 @@ export const ADMIRAL_API_PATHS = {
   planUndo: "/api/v1/admiral/plan-undo",
   planLaunch: "/api/v1/admiral/plan-launch",
   planClose: "/api/v1/admiral/plan-close",
+  retryQuestion: "/api/v1/admiral/retry-question",
   advance: "/api/v1/admiral/advance",
   recall: "/api/v1/admiral/recall",
 } as const;
@@ -661,9 +662,43 @@ export interface AdmiralUndelivered {
   readonly retrying?: true;
 }
 
+/** 제독이 앞서 사람에게 한 말 가운데 틀린 것과 맞는 말. */
+export interface AdmiralAnswerFix {
+  readonly before: string;
+  readonly after: string;
+}
+
+/**
+ * 사령관의 답을 받아 제독이 합쳐 쓴 답. 어느 말의 어느 질문에 답하는지는 서버가 채운다.
+ * `failedIds`는 답을 받지 못한 질문이다. 모두 여기에 있으면 첫 답을 대신하지 못한다.
+ */
+export interface AdmiralAnswer {
+  readonly questionIds: readonly string[];
+  readonly failedIds?: readonly string[];
+  /** 이 답이 풀어 주는 사람의 말. 그 말을 아직 불러오지 않은 화면도 인용할 수 있게 앞부분을 함께 둔다. */
+  readonly asked: readonly { readonly seq: number; readonly text: string }[];
+  /** 같은 말에 앞서 쓴 합친 답의 번호. */
+  readonly replaces?: number;
+  readonly fixes?: readonly AdmiralAnswerFix[];
+}
+
+/** 제독이 사람의 말 때문에 사령관에게 물은 질문. */
+export interface AdmiralQuestionEntry {
+  readonly questionId: string;
+  readonly commodoreId: string;
+  readonly commodoreAlias: string;
+  readonly question: string;
+  readonly messageSeq: number;
+  /** 새로 묻지 않고 앞서 보낸 질문에 이 말을 이었다. */
+  readonly joined?: true;
+  /** 답을 받지 못해 다시 물은 앞 질문. */
+  readonly retryOf?: string;
+}
+
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | ({ readonly seq: number; readonly at: number; readonly kind: "question"; readonly turnId?: string } & AdmiralQuestionEntry)
+  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -672,7 +707,8 @@ export type AdmiralTranscriptEntry =
 
 export type AdmiralTranscriptInput =
   | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
-  | { readonly kind: "text"; readonly planId?: string; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | ({ readonly kind: "question"; readonly turnId?: string } & AdmiralQuestionEntry)
+  | { readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -686,7 +722,7 @@ export interface AdmiralTranscriptPage {
 }
 
 export type AdmiralLiveEvent =
-  | { readonly kind: "text-delta"; readonly planId?: string; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "text-delta"; readonly planId?: string; readonly answer?: AdmiralAnswer; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking-delta"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool-start"; readonly name: string; readonly toolUseId?: string; readonly detail?: string; readonly turnId?: string }
   | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly toolUseId?: string; readonly turnId?: string };

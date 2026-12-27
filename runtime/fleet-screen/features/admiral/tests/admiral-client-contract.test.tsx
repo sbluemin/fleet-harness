@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readAnswerFlow, staleAnswerSeqs } from "../client/admiral-answers.js";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
   type AdmiralStateView,
   type AdmiralStyle,
   type AdmiralTask,
+  type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import {
@@ -1813,5 +1815,40 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(messages.at(-1)!.receiptKey).not.toBe(messages[2]!.receiptKey);
     expect(draft.read()).toMatchObject({ text: "작성 중", references: [], report: null });
     expect(host.textContent).not.toContain("또 다음");
+  });
+
+  it("links questions to one lasting answer and leaves older records as they were", () => {
+    const at = 0;
+    const text = (seq: number, body: object): AdmiralTranscriptEntry => ({ seq, at, kind: "text", text: `t${seq}`, ...body });
+    const said = (seq: number): AdmiralTranscriptEntry => ({ seq, at, kind: "message", text: `m${seq}` });
+    const asked = (seq: number, questionId: string, messageSeq: number, extra: object = {}): AdmiralTranscriptEntry =>
+      ({ seq, at, kind: "question", questionId, commodoreId: questionId, commodoreAlias: questionId, question: "?", messageSeq, ...extra });
+    const old = [said(1), text(2, { turnId: "t" }), text(3, { turnId: "u" })];
+    const both = [{ seq: 4, text: "m4" }, { seq: 8, text: "m8" }];
+    const waiting = [...old, said(4), asked(5, "mail", 4), asked(6, "page", 4), text(7, { messageSeq: 4 }), said(8), asked(9, "mail", 8, { joined: true }), text(10, { messageSeq: 8 })];
+    expect(readAnswerFlow(waiting).lines.get(7)?.map((line) => line.state)).toEqual(["waiting", "waiting"]);
+    expect(staleAnswerSeqs(waiting).size).toBe(0);
+
+    // 한 명이 답하지 못한 것만으로는 첫 답을 대신하지 않는다.
+    const failed = [...waiting, text(11, { answer: { questionIds: ["page"], failedIds: ["page"], asked: both } })];
+    expect(staleAnswerSeqs(failed).size).toBe(0);
+    expect(readAnswerFlow(failed).unanswered.has(11)).toBe(true);
+
+    // 받은 답은 두 말의 첫 답을 모두 대신하고, 사이에 나눈 말이 없으면 앞 답의 자리를 이어받는다.
+    const answered = [...failed, text(12, { answer: { questionIds: ["mail"], asked: both, replaces: 11 } })];
+    const flow = readAnswerFlow(answered);
+    expect([...staleAnswerSeqs(answered)].sort((a, b) => a - b)).toEqual([7, 10, 11]);
+    expect(flow.hidden.has(11)).toBe(true);
+    expect(flow.lines.get(12)?.map((line) => [line.questionId, line.state])).toEqual([["page", "failed"]]);
+
+    // 다시 물은 뒤 말을 나눴으면 새 답은 끝에 서고 앞 답은 줄로 남는다.
+    const later = [...answered, asked(13, "page2", 4, { retryOf: "page" }), said(14), text(15, { answer: { questionIds: ["page2"], asked: both, replaces: 12 } })];
+    const end = readAnswerFlow(later);
+    expect(end.replacedBy.get(7)?.seq).toBe(15);
+    expect(end.replacedBy.get(12)?.seq).toBe(15);
+    expect(end.hidden.has(12)).toBe(false);
+    expect(end.lines.get(7)?.map((line) => line.state)).toEqual(["answered", "answered"]);
+    expect(end.lines.has(15)).toBe(false);
+    for (const seq of [2, 3]) expect(end.replacedBy.has(seq) || end.lines.has(seq)).toBe(false);
   });
 });

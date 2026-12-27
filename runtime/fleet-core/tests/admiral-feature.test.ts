@@ -2371,6 +2371,7 @@ describe("Admiral feature contract", () => {
           }
           const failed = failNextAnswer && prompt.includes("[Commodore answer");
           if (failed) failNextAnswer = false;
+          else options.onEvent?.({ kind: "text", text: "Noted." });
           options.onEvent?.({ kind: "result", isError: failed, source: "message" });
         }, steer: () => false, cancel: () => undefined, dispose: async () => undefined } as never;
       } },

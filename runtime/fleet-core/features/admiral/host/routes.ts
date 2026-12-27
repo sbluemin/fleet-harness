@@ -110,7 +110,7 @@ function routeErrorStatus(code: string): number {
   if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
   if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
-  if (["unknown_plan", "unknown_ship", "unknown_move", "unknown_approval", "unknown_task", "unknown_operation", "unknown_theater", "unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
+  if (["unknown_question", "unknown_plan", "unknown_ship", "unknown_move", "unknown_approval", "unknown_task", "unknown_operation", "unknown_theater", "unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
   if (["plan_changed", "proposal_expired", "plan_empty", "plan_goal_open", "not_on_deck", "already_on_deck", "nothing_to_undo", "operation_not_held", "ship_not_waiting", "approval_being_revised", "approval_pending", "invalid_retry", "already_retried", "invalid_scope_change", "delegation_limit",
     "attachment_not_available", "commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
   return 500;
@@ -388,6 +388,12 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       "Cancel the operation being planned without launching it.",
       z.object({ planId: idSchema }).strict(),
       ({ planId }) => deps.runtime.closePlan(planId),
+    ),
+    post(
+      ADMIRAL_API_PATHS.retryQuestion,
+      "Ask a Commodore again after a question went unanswered, as the person.",
+      z.object({ questionId: idSchema }).strict(),
+      ({ questionId }) => deps.runtime.retryQuestion(questionId),
     ),
     post(
       ADMIRAL_API_PATHS.advance,
