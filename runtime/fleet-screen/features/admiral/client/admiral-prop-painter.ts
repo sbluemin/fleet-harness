@@ -1,6 +1,6 @@
-import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { RenderOutfit } from "../../the-world/shared/prop-outfit.js";
 import { Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
-import { propLight, propShine, type PropFinish } from "../../the-world/client/props/prop-finish.js";
+import { propLight, propShine } from "../../the-world/client/props/prop-finish.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
 import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "./admiral-3d-glsl.js";
 
@@ -28,10 +28,10 @@ out vec4 pixel;
 void main() { pixel = vec4(propGlow(lit, localPos), 1.); }`;
 
 // Use the avatar atlas itself, so the live frame and cached frames use identical depth and pose.
-export async function createPropPainter(gl: WebGL2RenderingContext, outfit: WorldOutfit, styles?: Readonly<Record<string, PropFinish>>) {
+export async function createPropPainter(gl: WebGL2RenderingContext, outfit: RenderOutfit) {
   const root = new Group();
   const props = new PropAttachments(root, 1, .49, "admiral", 1);
-  await props.set(outfit, styles);
+  await props.set(outfit);
 
   const camera = new PerspectiveCamera(2 * Math.atan(.96 / 2.55) * 180 / Math.PI, 1, 1, 8);
   camera.zoom = .625;

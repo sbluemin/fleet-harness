@@ -1,9 +1,7 @@
 import { DoubleSide, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
+import type { PropFinish } from "../../shared/prop-outfit.js";
 import type { WorldProp, WorldPropLevel } from "./contract.js";
-
 import { getWorldProp } from "./index.js";
-
-export type PropFinish = { level: WorldPropLevel; color: number };
 
 // Hue turns in sixths. Keep the brass, eyes and cream details in their original paint.
 const palettes: Record<string, [number, number, number]> = {

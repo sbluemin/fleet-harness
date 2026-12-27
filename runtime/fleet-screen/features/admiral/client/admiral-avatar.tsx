@@ -12,7 +12,8 @@ import type {
   AdmiralAvatarHat,
   AdmiralStarTrick,
 } from "./admiral-3d-glsl.js";
-import { useAdmiralOutfit } from "../../the-world/client/world-store.js";
+import { renderOutfit } from "../../the-world/shared/prop-outfit.js";
+import { useAdmiralOutfit, useWorldCollection } from "../../the-world/client/world-store.js";
 import { useAdmiralStyle } from "./admiral-state.js";
 import "./admiral-avatar.css";
 
@@ -65,7 +66,9 @@ export function AdmiralAvatar({
   className,
 }: AdmiralAvatarProps) {
   const sharedStyle = useAdmiralStyle();
-  const outfit = useAdmiralOutfit();
+  const worn = useAdmiralOutfit();
+  const collection = useWorldCollection();
+  const outfit = useMemo(() => worn && renderOutfit(worn, collection), [worn, collection]);
   const resolvedHat = hat ?? sharedStyle.hat;
   const resolvedTone = tone ?? sharedStyle.tone;
   const resolvedCape = cape ?? sharedStyle.cape;

@@ -1,8 +1,9 @@
 import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { applyPropFinish, propPhase, type PropFinish } from "./prop-finish.js";
+import type { PropFinish, RenderOutfit } from "../../shared/prop-outfit.js";
+import { applyPropFinish, propPhase } from "./prop-finish.js";
 import type { PropSlot } from "./contract.js";
 import { getWorldProp, getWorldPropModelUrl } from "./index.js";
 
@@ -101,7 +102,8 @@ export class PropAttachments {
     return halo ? halo.top + halo.node.position.y - halo.y : 0;
   }
 
-  set(outfit: WorldOutfit, styles: Readonly<Record<string, PropFinish>> = {}) {
+  set(outfit: RenderOutfit) {
+    const styles = outfit.finishes ?? {};
     const pending: Promise<void>[] = [];
     for (const [slot, prev] of this.slots) {
       const style = styles[prev.id];
@@ -117,7 +119,7 @@ export class PropAttachments {
       prev.node.removeFromParent();
       releaseModel(prev.url);
     }
-    for (const slot of Object.keys(outfit) as PropSlot[]) {
+    for (const slot of WORLD_PROP_SLOTS) {
       const id = outfit[slot];
       if (!id || this.slots.has(slot)) continue;
       const prop = getWorldProp(id);
