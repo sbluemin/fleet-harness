@@ -49,7 +49,18 @@ function placements() {
   }
 
   // 중앙 안벽과 외항 보행 끝. 회수 경사로와 크레인의 작업 구역은 건드리지 않는다.
-  for (const [from, to] of [[base.quays.central.z0, deck.z0], [deck.z1, base.quays.central.z1]] as const) {
+  const turn = base.eastWalk;
+  for (let z = turn.z0 + 3; z < turn.z1; z += 6) {
+    place("Edge", turn.x1, z, outer);
+    place(z === turn.z0 + 9 ? "Light" : "Rail", turn.x1, z, outer);
+  }
+  const half = (turn.x1 - turn.x0) / 2;
+  for (const x of [turn.x0 + half / 2, turn.x1 - half / 2]) {
+    place("Edge", x, turn.z1, 0, half);
+    place("Rail", x, turn.z1, 0, half);
+  }
+  place("Light", turn.x0 + half, turn.z1, 0);
+  for (const [from, to] of [[turn.z1, deck.z0], [deck.z1, base.quays.central.z1]] as const) {
     for (let z = from + 3; z <= to - 3; z += 6) {
       place("Edge", deck.x0, z, outer);
       place(z % 4 === 0 ? "Bollard" : "Rail", deck.x0, z, outer);

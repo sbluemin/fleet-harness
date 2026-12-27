@@ -176,6 +176,8 @@ export const navalGround: RegionGround = {
       return x > pier.deck.x1 - 0.6 || lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
     }
     if (Math.abs(lz) >= base.coast.walkingLimit) return true;
+    const turn = base.eastWalk;
+    if (x >= turn.x0 && lz <= turn.z1 && lz > turn.z1 - 0.6) return true;
     const q = coastAt(lz);
     if (!q || x < q.x1 - 0.6) return false;
     return lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
