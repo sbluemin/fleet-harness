@@ -539,7 +539,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
         move({ x: latestX, y: latestY, phase: "end" });
       }
     };
-    try { shell.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
+    // 카드 전체로 포인터를 넘기면 두 번 누른 대상도 카드로 바뀌어 머리와 단추를 구별할 수 없다.
+    try { if (event.target instanceof Element) event.target.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
     shell.addEventListener("pointermove", onPointerMove);
     shell.addEventListener("pointerup", onPointerUp);
     shell.addEventListener("pointercancel", onPointerUp);
