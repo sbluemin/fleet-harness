@@ -16,7 +16,7 @@ export const TREE_SILHOUETTE_MAX_TRIANGLES = 60;
 type Rgb = readonly [number, number, number];
 type Vec3 = readonly [number, number, number];
 
-const TRUNK: Rgb = [0.153, 0.068, 0.032];
+const TRUNK: Rgb = [0.23, 0.10, 0.051];
 
 class SilhouetteBuilder {
   private readonly positions: number[] = [];
@@ -76,6 +76,26 @@ class SilhouetteBuilder {
     ico.dispose();
   }
 
+  /** 좌우 곁가지의 작은 잎 뭉치. 두 사각 고리를 엇갈려 잇는다(16삼각형). */
+  lobe(x: number, y: number, z: number): void {
+    const bottom = this.vertex([x, y - 0.21, z], [0, -1, 0], [0.55, 0.66, 0.71], 1);
+    for (const sign of [-1, 1]) {
+      for (let i = 0; i < 4; i += 1) {
+        const a = i * Math.PI / 2 + sign * 0.22;
+        const u = Math.cos(a);
+        const v = Math.sin(a);
+        this.vertex([x + u * 0.25, y + sign * 0.09, z + v * 0.26], [u, sign * 0.42, v],
+          sign < 0 ? [0.66, 0.77, 0.78] : [0.98, 1.02, 0.92], 1, sign < 0 ? 0.22 : 0.68);
+      }
+    }
+    const top = this.vertex([x, y + 0.21, z], [0, 1, 0], [1.16, 1.13, 1.0], 1, 1);
+    for (let i = 0; i < 4; i += 1) {
+      const a = bottom + 1 + i;
+      const b = bottom + 1 + (i + 1) % 4;
+      this.indices.push(bottom, a, b, a, a + 4, b, b, a + 4, b + 4, b + 4, a + 4, top);
+    }
+  }
+
   /** 밑면을 막은 침엽수 치마 한 단(12삼각형). */
   skirt(baseY: number, topY: number, radius: number, side: Rgb, under: Rgb, turn: number): void {
     const segs = 7;
@@ -114,24 +134,27 @@ class SilhouetteBuilder {
 export function createTreeSilhouetteGeometry(kind: TreeSilhouetteKind): BufferGeometry {
   const b = new SilhouetteBuilder();
   if (kind === "round") {
-    b.trunk(0.5, 0.062, 0.042, TRUNK);
-    b.puff([0.04, 0.6, 0.01], [0.36, 0.23, 0.34], [0.86, 0.9, 0.84], [0.42, 0.5, 0.46]);
-    b.puff([-0.04, 0.8, -0.02], [0.26, 0.2, 0.24], [1.12, 1.1, 1.0], [0.72, 0.78, 0.7]);
+    b.trunk(0.54, 0.064, 0.036, TRUNK, 0.025);
+    b.lobe(0.18, 0.57, 0.055);
+    b.lobe(-0.18, 0.62, -0.055);
+    b.puff([0.02, 0.76, 0], [0.32, 0.28, 0.33], [1.22, 1.16, 1.02], [0.74, 0.82, 0.8]);
   } else {
-    b.trunk(0.22, 0.045, 0.038, TRUNK);
-    b.skirt(0.16, 0.56, 0.33, [0.34, 0.42, 0.44], [0.16, 0.22, 0.24], 0.0);
-    b.skirt(0.38, 0.79, 0.25, [0.42, 0.49, 0.49], [0.21, 0.28, 0.29], 0.45);
-    b.skirt(0.62, 1.0, 0.17, [0.54, 0.6, 0.57], [0.28, 0.34, 0.34], 0.9);
+    b.trunk(0.25, 0.045, 0.034, TRUNK);
+    b.skirt(0.17, 0.54, 0.30, [0.68, 0.75, 0.79], [0.42, 0.54, 0.61], 0);
+    b.skirt(0.34, 0.72, 0.26, [0.83, 0.87, 0.86], [0.51, 0.62, 0.66], 0.48);
+    b.skirt(0.51, 0.86, 0.21, [0.98, 1.02, 0.92], [0.62, 0.70, 0.70], 0.96);
+    b.skirt(0.68, 1, 0.15, [1.16, 1.14, 1.0], [0.67, 0.76, 0.74], 1.44);
   }
   return b.build();
 }
 
 /** 두 모양이 함께 쓰는 재질. `snowUniform`은 장면의 눈 세기(0..1)다. 눈은 잎 덩어리의 윗부분에만 얹혀 흰 덩어리가 되지 않는다. */
-export function createTreeSilhouetteMaterial(snowUniform: { value: number }): MeshStandardMaterial {
+export function createTreeSilhouetteMaterial(snowUniform: { value: number }, nightUniform: { value: number }): MeshStandardMaterial {
   const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
-  material.customProgramCacheKey = () => "the-world-tree-silhouette-v2";
+  material.customProgramCacheKey = () => "the-world-tree-silhouette-v3";
   material.onBeforeCompile = (shader) => {
     shader.uniforms["uSnow"] = snowUniform;
+    shader.uniforms["uNight"] = nightUniform;
     shader.vertexShader = `attribute float aLeaf;\nattribute float aSnow;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.vertexShader}`.replace(
       "#include <color_vertex>",
       /* glsl */ `
@@ -141,10 +164,11 @@ export function createTreeSilhouetteMaterial(snowUniform: { value: number }): Me
       vSnow = aSnow;
       `,
     );
-    shader.fragmentShader = `uniform float uSnow;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.fragmentShader}`.replace(
+    shader.fragmentShader = `uniform float uSnow; uniform float uNight;\nvarying float vLeaf;\nvarying float vSnow;\n${shader.fragmentShader}`.replace(
       "#include <color_fragment>",
       /* glsl */ `
       #include <color_fragment>
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.79, 0.86, 1.0), uNight);
       float frost = vLeaf * uSnow;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))) * vec3(0.94, 1.0, 1.0), frost * 0.35);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.94, 0.98), smoothstep(0.38, 0.80, vSnow) * frost * 0.90);

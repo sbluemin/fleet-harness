@@ -1,4 +1,5 @@
 import { Group, Mesh } from "three";
+import { createTreeMaterial, mountTreeBatch } from "../../meadow-tree-models.js";
 import type { InstancedSlotTransform, WorldModelSlot } from "../../world-asset-registry.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createFleet } from "./harbor-boats.js";
@@ -78,13 +79,18 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
     rotationY: hash(i, 75) * Math.PI * 2,
     scale: 0.8 + hash(i, 77) * 0.5,
   })));
+  const treeMaterial = createTreeMaterial(ctx.uniforms);
   for (const [slot, transforms] of bySlot) {
+    if (slot === "tree-pine" || slot === "tree-oak") {
+      mountTreeBatch(root, slot === "tree-pine" ? "pine" : "oak", TARGET_HEIGHT[slot]!, transforms, treeMaterial);
+      continue;
+    }
     ctx.assets.mountInstancedSlot({
       slot,
       container: root,
       transforms,
       targetHeight: TARGET_HEIGHT[slot],
-      castShadow: slot.startsWith("tree"),
+      castShadow: false,
       receiveShadow: true,
     });
   }
