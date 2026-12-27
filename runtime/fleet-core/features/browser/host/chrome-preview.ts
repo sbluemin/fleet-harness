@@ -27,7 +27,7 @@ interface Watch {
   participant: string;
   context: ChromePreviewContext;
   lifetime: AbortController;
-  target?: { opaque: string; id: string; activity?: BrowserChatPreview["chromeActivity"]; label?: string };
+  target?: { opaque: string; id: string; paused: boolean; activity?: BrowserChatPreview["chromeActivity"]; label?: string };
   timer?: NodeJS.Timeout;
   calls: number;
   revision: number;
@@ -77,7 +77,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
       // was handled above, so keep the current target for the next frame or probe.
       if (result.error === "chrome_busy" || result.error === "chrome_cancelled" ||
           result.error === "chrome_timeout" || result.error === "timeout") return;
-      const value = result.value as { tabId?: unknown; data?: unknown; activity?: unknown; activityLabel?: unknown } | null;
+      const value = result.value as { tabId?: unknown; data?: unknown; paused?: unknown; activity?: unknown; activityLabel?: unknown } | null;
       const opaque = !result.error && typeof value?.tabId === "string" ? value.tabId : null;
       if (!opaque) {
         if (watch.target) {
@@ -86,23 +86,25 @@ export function createChromePreviews(send: Send, changed?: () => void) {
         }
         return;
       }
-      const raw = value?.activity;
+      const paused = value?.paused === true;
+      const raw = paused ? undefined : value?.activity;
       const activity = raw === "input" || raw === "link" || raw === "button" || raw === "click" ||
         raw === "scroll" || raw === "read" || raw === "capture" ? raw : undefined;
       const name = value?.activityLabel;
       const label = (activity === "input" || activity === "button" || activity === "link") &&
         typeof name === "string" && /^[\p{L}\p{M} '’()-]{1,20}$/u.test(name) ? name.trim() || undefined : undefined;
       if (watch.target?.opaque !== opaque) {
-        watch.target = { opaque, id: randomUUID(), activity, label };
+        watch.target = { opaque, id: randomUUID(), paused, activity, label };
         changed?.();
         return;
       }
-      if (watch.target.activity !== activity || watch.target.label !== label) {
+      if (watch.target.paused !== paused || watch.target.activity !== activity || watch.target.label !== label) {
+        watch.target.paused = paused;
         watch.target.label = label;
         watch.target.activity = activity;
         changed?.();
       }
-      if (frame) return jpeg(value?.data);
+      if (frame && !paused) return jpeg(value?.data);
     } finally {
       watch.busy = false;
       if (!watch.lifetime.signal.aborted) {
@@ -140,7 +142,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
         ownerId: owner, ...context, participantId: participant, tabId: target.id,
         ...(target.activity && { chromeActivity: target.activity }),
         ...(target.label && { chromeActivityLabel: target.label }),
-        source: "chrome", title: "Chrome", url: "", action: null,
+        source: "chrome", title: "Chrome", url: "", action: target.paused ? "handoff" : null,
       });
     }
     return result;
@@ -149,6 +151,7 @@ export function createChromePreviews(send: Send, changed?: () => void) {
   async function previewFrame(tabId: string, options: ChromePreviewOptions = {}): Promise<Buffer | null | undefined> {
     const watch = [...watches.values()].find((item) => item.target?.id === tabId);
     if (!watch) return null;
+    if (watch.target?.paused) return; // Metadata probes keep running until control returns.
     const now = performance.now();
     const settings = frameOptions(options);
     const promote = watch.lastMode === "compact" && settings.mode === "expanded";

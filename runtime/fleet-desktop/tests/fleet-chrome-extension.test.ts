@@ -103,13 +103,21 @@ async function worker() {
 it("protects a person's tab across worker restart until control is returned and edits are reviewed", async () => {
   const w = await worker();
   const { tabId } = await w.create();
-  await w.handoff(1, true);
+  // Takeover must discard a screenshot already in flight, including after a worker restart.
+  w.screenshot.mockImplementationOnce(async () => {
+    await w.handoff(1, true);
+    return { data: "/9j/2Q==" };
+  });
+  expect(await w.preview()).toEqual({ tabId, paused: true });
   await w.reload();
   await w.call("tabs_select", { tabId });
+  expect(await w.preview("expanded")).toEqual({ tabId, paused: true });
+  expect(w.screenshot).toHaveBeenCalledTimes(1);
   const input = { action: "type", text: "unwanted" };
   await expect(w.call("computer", input)).rejects.toThrow("human_in_control");
   await expect(w.call("tabs_close", { tabId })).rejects.toThrow("human_in_control");
   await w.handoff(1, false);
+  expect(await w.preview()).toMatchObject({ tabId, data: "/9j/2Q==" });
   await expect(w.call("computer", input)).rejects.toThrow("handoff_review_required");
   expect(w.sendCommand).not.toHaveBeenCalledWith(expect.anything(), "Input.insertText", expect.anything());
 });

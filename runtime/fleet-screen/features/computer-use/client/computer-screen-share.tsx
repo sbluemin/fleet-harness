@@ -384,7 +384,18 @@ function readBrowserPreviews(value: unknown): BrowserChatPreview[] {
       tabId: record.tabId,
     };
     if (record.source === "chrome") {
-      out.push({ ...actor, source: "chrome", title: "Chrome", url: "", action: null });
+      // External Chrome has no built-in browser return action, reason, URL or deadline.
+      const paused = record.action === "handoff";
+      const activity = paused ? undefined : record.chromeActivity;
+      const name = record.chromeActivityLabel;
+      const named = activity === "input" || activity === "button" || activity === "link";
+      const label = named && typeof name === "string" && /^[\p{L}\p{M} '’()-]{1,20}$/u.test(name) ? name.trim() : "";
+      out.push({
+        ...actor, source: "chrome", title: "Chrome", url: "", action: paused ? "handoff" : null,
+        ...(named || activity === "click" || activity === "scroll" || activity === "read" || activity === "capture"
+          ? { chromeActivity: activity } : {}),
+        ...(label && { chromeActivityLabel: label }),
+      });
       continue;
     }
     const action = typeof record.action === "string" && record.action.trim().length > 0 ? record.action.trim() : null;
