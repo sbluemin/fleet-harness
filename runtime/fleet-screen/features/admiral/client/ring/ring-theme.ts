@@ -1,5 +1,11 @@
 export function isLightThemeDocument(): boolean {
-  return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light";
+  if (typeof document === "undefined") return false;
+  const dataset = document.documentElement?.dataset;
+  if (!dataset) return false;
+  if (dataset.viewMode === "mobile" && (dataset.mobileScheme === "light" || dataset.mobileScheme === "dark")) {
+    return dataset.mobileScheme === "light";
+  }
+  return dataset.theme === "light";
 }
 
 export function subscribeLightTheme(listener: (isLight: boolean) => void): () => void {
@@ -15,18 +21,18 @@ export function subscribeLightTheme(listener: (isLight: boolean) => void): () =>
   });
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: ["data-theme", "data-view-mode", "data-mobile-scheme"],
   });
   return () => observer.disconnect();
 }
 
-/** 선의 색은 테마 말고도 월드의 하늘 시간대를 따른다. 둘 중 하나라도 바뀌면 부른다. */
+/** 선의 색은 테마 말고도 모바일 색상 모드와 월드의 하늘 시간대를 따른다. 어느 하나라도 바뀌면 부른다. */
 export function subscribeRingTone(listener: () => void): () => void {
   if (typeof document === "undefined" || typeof MutationObserver === "undefined") return () => {};
   const observer = new MutationObserver(listener);
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme", "data-the-world-open", "data-the-world-sky-phase"],
+    attributeFilter: ["data-theme", "data-view-mode", "data-mobile-scheme", "data-the-world-open", "data-the-world-sky-phase"],
   });
   return () => observer.disconnect();
 }
