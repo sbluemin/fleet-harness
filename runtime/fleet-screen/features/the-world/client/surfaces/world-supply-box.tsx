@@ -10,6 +10,7 @@ import {
 } from "../props/index.js";
 import { openWorldBoxes } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { WorldMaterialArt } from "./world-material-art.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";
 import { PropArt } from "./world-prop-art.js";
 import "./world-supply-box.css";
@@ -95,7 +96,7 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
           const prop = getWorldProp(id);
           return (
             <li key={id}>
-              {prop ? <PropArt prop={prop} /> : <WorldIcon name="leaf" tone="teal" size={18} />}
+              {prop ? <PropArt prop={prop} /> : <WorldMaterialArt id={id} size={32} />}
               <span>{name(id)}</span>
               {quantity > 0 && <b>×{quantity}{prop && ` · ${fragments[id] ?? 0}/${WORLD_WORKSHOP.fragments}`}</b>}
             </li>
