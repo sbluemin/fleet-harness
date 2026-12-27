@@ -49,7 +49,7 @@ export default {
       name: { ko: "벚꽃 부채", en: "Cherry Blossom Fan" },
       description: { ko: "활짝 펼치면 부챗살마다 벚꽃 한 잎이 피어요.", en: "A cherry blossom petal opens along each rib." },
       hint: { ko: "온천의 벚꽃 입욕제로 가리비를 물들여 보세요.", en: "Dye a fan scallop with sakura bath salt from the springs." },
-      offset: [0.015, 0, 0.085],
+      offset: [0.085, 0.195, -0.045], scale: 0.9,
       unlock: { kind: "craft", costs: [{ id: "bath_salt:sakura", count: 1 }, { id: "shell:scallop", count: 1 }] },
     },
     {
@@ -57,7 +57,7 @@ export default {
       name: { ko: "별빛 랜턴", en: "Starlight Lantern" },
       description: { ko: "밤길에 앞장서는 작은 별 하나를 담았어요.", en: "A single star lights the path home at night." },
       hint: { ko: "항구의 바다 유리조각에 달빛을 담으세요.", en: "Catch moonlight in sea glass from the harbor." },
-      offset: [0, 0.115, 0], scale: 0.85,
+      offset: [0, 0.235, -0.085], scale: 0.85,
       unlock: { kind: "craft", costs: [{ id: "drift:sea_glass", count: 1 }, { id: "bath_salt:moon_mineral", count: 1 }] },
     },
     {
@@ -65,6 +65,7 @@ export default {
       name: { ko: "길잡이 망원경", en: "Navigator’s Telescope" },
       description: { ko: "푸른 렌즈에 낮에도 보이는 별 하나가 맺혀요.", en: "A daytime star glints in the blue lens." },
       hint: { ko: "항해 수첩에 도장 네 개를 모으세요.", en: "Earn four stamps in the voyage log." },
+      offset: [0, 0.235, -0.08],
       unlock: { kind: "record", source: "stamp", id: "total", min: 4 },
     },
     {
@@ -107,7 +108,7 @@ export default {
       name: { ko: "은하수 후광", en: "Milky Way Halo" },
       description: { ko: "두 별길이 만나고 작은 행성이 그 곁을 돌아요.", en: "Two star paths cross beside a tiny ringed planet." },
       hint: { ko: "밤하늘과 날씨 소품 열두 개를 모두 모으세요.", en: "Collect all twelve Night Sky & Weather pieces." },
-      offset: [0, 0.15, 0],
+      offset: [0, 0.24, 0],
       unlock: { kind: "complete" },
     },
   ],
