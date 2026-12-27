@@ -2771,8 +2771,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           }
         }
       }
-      // 크게 펼친 카드는 넘어간 모니터가 작으면 거기에 맞춘다. 넘치면 되돌리는 단추가 화면 밖에 놓인다.
-      const { width, height } = chatHome === null ? cur : { width: Math.min(cur.width, workArea.width), height: Math.min(cur.height, workArea.height) };
+      // 넘어간 모니터가 작으면 거기에 맞춘다. 넘치면 오른쪽 단추와 아래쪽이 화면 밖에 놓인다.
+      // 줄어든 크기는 사람이 고른 것이 아니라서 저장하지 않는다. 넓은 모니터로 돌아오면 고른 크기로 선다.
+      const size = crossed && chatHome === null ? preferredSize : cur;
+      const width = Math.min(size.width, workArea.width);
+      const height = Math.min(size.height, workArea.height);
       const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - width), workArea.x + x));
       const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - height), workArea.y + y));
       // 크게 펼친 카드는 돌아갈 자리도 함께 옮긴다. 사람이 놓은 자리는 돌아갈 자리다.
