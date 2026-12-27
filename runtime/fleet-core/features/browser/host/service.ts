@@ -8774,25 +8774,27 @@ function buttonItem(target: AxNode, byId: ReadonlyMap<string, AxNode>) {
   // 실제 행이 있으면 그 안쪽 버튼 래퍼의 문구로 행 전체를 대신하지 않는다.
   const row = closestAxRow(target, byId);
   let parentId = row?.nodeId ?? target.parentId;
+  let item: { summary: string; containerId?: number } | undefined;
+  // 안쪽 래퍼에 "Actions"처럼 고정된 설명만 있을 수 있다. 같은 이름의 버튼이
+  // 하나인 작은 블록을 따라 올라가되, 다른 항목이나 페이지 전체로 넓히지 않는다.
   for (let depth = 0; parentId && depth < 8; depth++) {
     const parent = byId.get(parentId);
     if (!parent) break;
     const role = parent.role?.value ?? "";
     if (role === "RootWebArea" || INTERACTIVE_ROLES.has(role)) break;
     if (row || role === "generic" || role === "group" || role === "article" || role === "none") {
+      if (item && parent.ignored && parent.parentId && byId.get(parent.parentId)?.role?.value === "RootWebArea") break;
       if (uniqueItemButton(parent, byId, name) !== target) break;
       const summary = computeAxRowSummary(parent, byId, true);
-      // 수량이나 시계만 있는 버튼 래퍼에서 멈추면 그 바깥의 식별자를 놓친다.
-      const stable = rowIdentity(summary.slice(0, 1024)).replace(/<time>|<count>\s*(?:개|건|명|items?|pcs)?|수량|개수|시각|시간|qty|quantity|count|[·:=\s]/gi, "");
-      if (stable) {
+      if (summary && summary !== item?.summary) {
         // 표시용 80자 요약이 같아도 그 뒤의 식별자가 다를 수 있다. 잘린 값으로는 다시 연결하지 않는다.
-        return { summary: summary.slice(0, 1024), containerId: summary.length <= 1024 ? parent.backendDOMNodeId : undefined };
+        item = { summary: summary.slice(0, 1024), containerId: summary.length <= 1024 ? parent.backendDOMNodeId : undefined };
       }
-      if (row) break;
+      if (row || role === "article") break;
     }
     parentId = parent.parentId;
   }
-  return undefined;
+  return item;
 }
 
 function findAxRowSummaryForBackendNode(nodes: readonly AxNode[], backendNodeId: number) {
