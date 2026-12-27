@@ -75,6 +75,22 @@ export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterA
   readonly avatarOverride?: ReactNode;
 }
 
+// 기록 사건이 먼저 오고 다음 렌더에서 말풍선의 노출을 잰다. 그 사이 바로 읽힌 답은
+// 숫자·이름 굵기·접근성 이름에 한 프레임도 올리지 않는다. 이미 보이는 수는 즉시 갱신한다.
+function useVisibleReplyCount(count: number) {
+  const pending = count > 0;
+  const [visible, setVisible] = useState(pending);
+  useEffect(() => {
+    if (!pending) { setVisible(false); return; }
+    if (visible) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setVisible(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pending, visible]);
+  return visible ? count : 0;
+}
+
 export function TheaterSectionHeader({
   accessory,
   taskforce,
@@ -144,7 +160,7 @@ export function TheaterSectionHeader({
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const counts = useCommodoreUnreadCounts();
   const roomCount = useTaskforceUnreadCount(taskforce);
-  const count = localCommodoreId ? counts.get(localCommodoreId) ?? 0 : roomCount;
+  const count = useVisibleReplyCount(localCommodoreId ? counts.get(localCommodoreId) ?? 0 : roomCount);
   const unreadLabel = count ? taskforceT(locale)("taskforce.unreadCount", { count }) : null;
   // 읽자마자 접근성 이름을 갱신하고, 숫자만 사라지는 동안 마지막 값을 유지한다.
   const [lastCount, setLastCount] = useState(count);
