@@ -4,6 +4,40 @@ import {
 import { createRecorder } from "../recorder.js";
 import type { FleetChromeHost } from "./host.js";
 
+type Step = { name: string; input: Record<string, unknown> };
+type Batch = {
+  results: { index: number; name: string; value?: unknown; error?: string }[];
+  completed: number;
+  stoppedAt?: number;
+  error?: string;
+  dialog?: unknown;
+};
+
+function joinBatch(first: Batch, reply: FleetChromeResult, next: Step): FleetChromeResult {
+  const tail = reply.value as Batch | undefined;
+  const offset = first.completed;
+  if (reply.error || !tail) {
+    const error = reply.error ?? "invalid_batch";
+    return { value: { ...first, error, stoppedAt: offset,
+      results: [...first.results, { index: offset, name: next.name, error }] } };
+  }
+  const value = {
+    ...tail,
+    results: [...first.results, ...tail.results.map(step => ({ ...step, index: offset + step.index }))],
+    completed: offset + tail.completed,
+    ...(tail.stoppedAt === undefined ? {} : { stoppedAt: offset + tail.stoppedAt }),
+  };
+  // Two individually valid replies can exceed the relay budget together.
+  if (Buffer.byteLength(JSON.stringify(value)) > FLEET_CHROME_LIMIT) return { error: "response_too_large" };
+  return { value };
+}
+
+function changesTab(step: Step, current?: unknown) {
+  return step.name === "tabs_create"
+    || (!["preview", "tabs_context", "tabs_close", "compare_tabs"].includes(step.name)
+      && typeof step.input.tabId === "string" && step.input.tabId !== current);
+}
+
 // One codec per manager stream. A replacement connection cannot stop or
 // retrieve its predecessor's recordings, even on the same Chrome profile.
 export function createChromeRecorder(host: FleetChromeHost) {
@@ -25,6 +59,11 @@ export function createChromeRecorder(host: FleetChromeHost) {
   // another tab. Drain the last authorized frame before forwarding that read.
   async function forward(next: FleetChromeCommand): Promise<FleetChromeResult> {
     let preserved = false;
+    let prefix: Batch | undefined;
+    const steps = next.action === "browser_batch" && Array.isArray(next.input.actions)
+      ? next.input.actions as Step[]
+      : [{ name: next.action, input: next.input }];
+    const batch = (actions: Step[]) => host.run({ ...next, input: { ...next.input, actions } });
     for (const [id, job] of sessions) {
       const { request } = job;
       if (request.owner !== next.owner) continue;
@@ -33,30 +72,47 @@ export function createChromeRecorder(host: FleetChromeHost) {
         continue;
       }
       if (job.moved || next.participant !== request.participant || next.groupKey !== request.groupKey) continue;
-      const steps = next.action === "browser_batch" && Array.isArray(next.input.actions)
-        ? next.input.actions as { name: string; input: Record<string, unknown> }[]
-        : [{ name: next.action, input: next.input }];
-      const targets = steps.filter(step => !["preview", "tabs_context", "tabs_close", "compare_tabs"].includes(step.name));
-      if (!targets.some(step => step.name === "tabs_create" || typeof step.input.tabId === "string")) continue;
+      if (!steps.some(step => changesTab(step))) continue;
       let current = request.input.tabId;
       if (!current) {
         // Older extensions do not return the opaque tab id with a frame.
         const context = await host.run({ ...request, action: "tabs_context", input: {} });
         current = (context.value as { currentTabId?: unknown } | undefined)?.currentTabId;
       }
-      if (!targets.some(step => step.name === "tabs_create" || (step.input.tabId && step.input.tabId !== current))) continue;
+      if (sessions.get(id) !== job) return { error: "chrome_control_released" };
+      const index = steps.findIndex(step => changesTab(step, current));
+      if (index < 0) continue;
+      // Keep the extension's stop-on-error and dialog handling. Never replay
+      // the prefix, including when a release races its last action.
+      if (index > 0 && !prefix) {
+        const reply = await batch(steps.slice(0, index));
+        const value = reply.value as Batch | undefined;
+        if (reply.error || !value || value.error || value.dialog || value.stoppedAt !== undefined
+          || value.completed !== index || value.results.length !== index) return reply;
+        prefix = value;
+      }
+      const failed = (error: string) => prefix ? joinBatch(prefix, { error }, steps[prefix.completed]!) : { error };
+      if (sessions.get(id) !== job) return failed("chrome_control_released");
       try {
-        await recorder.finishCapture(id);
+        await recorder.finishCapture(id, !!prefix);
         await renders.get(id)?.();
       } catch (error) {
-        return { error: error instanceof Error ? error.message : "record_capture_failed" };
+        return failed(error instanceof Error ? error.message : "record_capture_failed");
       }
-      if (!sessions.has(id)) return { error: "record_cancelled" };
+      if (sessions.get(id) !== job) return failed("chrome_control_released");
       job.moved = true;
       preserved = true;
     }
-    const result = await host.run(next);
-    return preserved ? { ...result, recordingPreserved: true } : result;
+    const result = prefix
+      ? joinBatch(prefix, await batch(steps.slice(prefix.completed)), steps[prefix.completed]!)
+      : await host.run(next);
+    if (!preserved) return result;
+    if (next.action === "browser_batch" && result.value && typeof result.value === "object") {
+      const index = prefix?.completed ?? 0;
+      const recordingStoppedBefore = { index, name: steps[index]!.name };
+      return { ...result, value: { ...result.value, recordingStoppedBefore }, recordingPreserved: true };
+    }
+    return { ...result, recordingPreserved: true };
   }
 
   async function run(request: FleetChromeCommand): Promise<FleetChromeResult> {

@@ -15,6 +15,7 @@ type Job = {
   readonly stop: AbortController;
   result: Promise<Clip | Error>;
   retrieving?: boolean;
+  finishOnNextFrame?: boolean;
   expiry?: NodeJS.Timeout;
 };
 
@@ -28,7 +29,7 @@ export interface DesktopRecorder {
 export function createRecorder({
   splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES, onDiscard,
 }: { splitOnResize?: boolean; maxBytes?: number; onDiscard?: (id: string) => void } = {}): DesktopRecorder & {
-  finishCapture(id: string): Promise<void>;
+  finishCapture(id: string, afterNextFrame?: boolean): Promise<void>;
 } {
   const jobs = new Map<string, Job>();
   let active: Job | undefined;
@@ -167,6 +168,8 @@ export function createRecorder({
           // Bound both frame count and memory. Drop ticks under sustained load, not
           // timestamps: the resulting animation still plays at the original speed.
           if (queued < 8 && pendingBytes < MAX_PENDING_BYTES) {
+            // A frame already in flight can predate the last action of a Chrome batch.
+            const lastFrame = job.finishOnNextFrame;
             let image: Buffer;
             try {
               image = await capture();
@@ -184,6 +187,7 @@ export function createRecorder({
               append(image, Math.max(1, at));
               previous = image;
             }
+            if (lastFrame) break;
           }
           const wait = Math.min(at + DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_MS) - (performance.now() - start);
           if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {});
@@ -234,10 +238,11 @@ export function createRecorder({
     run,
     // End sampling without consuming the result. Normal retention, cancellation
     // and the single authorized stop still govern retrieval.
-    async finishCapture(id) {
+    async finishCapture(id, afterNextFrame = false) {
       const job = jobs.get(id);
       if (!job) throw new Error("record_not_found");
-      job.stop.abort();
+      if (afterNextFrame) job.finishOnNextFrame = true;
+      else job.stop.abort();
       const result = await job.result;
       if (result instanceof Error) throw result;
       if (jobs.get(id) !== job) throw new Error("record_cancelled");
