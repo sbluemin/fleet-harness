@@ -177,6 +177,7 @@ export interface BridgeDeviceFont {
 export type BridgeUnsubscribe = () => void;
 
 export interface DesktopBridgeClient {
+  readonly getZoomFactor?: () => number;
   readonly bootstrap: DesktopBootstrapData;
   readonly connections: {
     add(input: { readonly accessLink: string }): Promise<BridgeAddConnectionResult>;
@@ -730,6 +731,7 @@ export function resolveDesktopBridge(
 
   const bridge: DesktopBridgeClient = {
     bootstrap: realBootstrap,
+    ...(typeof raw.getZoomFactor === "function" ? { getZoomFactor: raw.getZoomFactor as () => number } : {}),
     connections: connectionsResult.adapted as unknown as DesktopBridgeClient["connections"],
     shell: shellResult.adapted as unknown as DesktopBridgeClient["shell"],
     popups: popupsResult.adapted as unknown as DesktopBridgeClient["popups"],

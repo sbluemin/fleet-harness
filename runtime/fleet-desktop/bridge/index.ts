@@ -321,6 +321,7 @@ type EventSubscriptionMap = {
 
 /** preload가 메인 화면 문서(`index.html`)의 `window.fleetDesktop`에 노출하는 고정 표면. */
 export type DesktopPreloadApi = {
+  readonly getZoomFactor?: () => number;
   readonly bootstrap: DesktopBootstrapData;
   readonly on: EventSubscriptionMap;
 } & {

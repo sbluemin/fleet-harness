@@ -22,7 +22,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
 import { avatarSpotIn, CompanionChatHop, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
-import { useCardMoves, useWidened } from "./companion-chat-card.js";
+import { useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
@@ -58,34 +58,9 @@ const OVERFLOWING = `.fc-unified-deck, .fc-composer-menu, .console-area-popup-ro
 
 const actualSize = (): number => 1;
 
-/** macOS는 창의 바깥 폭을 크기 알림보다 60ms쯤 늦게 바꾸고, 바꿨다고 알리지 않는다. */
-const OUTER_WIDTH_LATE_MS = 200;
-
 function subscribeWindowSize(notify: () => void): () => void {
-  let late = 0;
-  const onResize = (): void => {
-    notify();
-    window.clearTimeout(late);
-    late = window.setTimeout(notify, OUTER_WIDTH_LATE_MS);
-  };
-  window.addEventListener("resize", onResize);
-  return () => {
-    window.clearTimeout(late);
-    window.removeEventListener("resize", onResize);
-  };
-}
-
-/** 콘솔 줌. 갑판의 창은 폭을 알고 있으니, 바깥 폭이 아직 옛것이면 그 폭으로 다시 잰다. */
-function useZoomFactor(measure: () => number, windowWidth: number | null): number {
-  const measured = useSyncExternalStore(subscribeWindowSize, measure);
-  const settled = useRef(measured);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { settled.current = measured; }, OUTER_WIDTH_LATE_MS * 2);
-    return () => window.clearTimeout(timer);
-  }, [measured]);
-  if (windowWidth === null || window.outerWidth <= 0) return measured;
-  const filled = measured * windowWidth / window.outerWidth;
-  return Math.abs(filled - settled.current) < Math.abs(measured - settled.current) ? filled : measured;
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
 }
 
 function useQuickOverflow(
@@ -479,12 +454,10 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
   // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
-  const zoom = useZoomFactor(getZoomFactor, deckPlace?.place.area.width ?? hopPlace?.area.width ?? null);
+  const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
   const heightDip = Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
-  // 갑판일 때는 껍데기가 창 전체다. 그 자리로, 또는 그 자리에서 미끄러지면 갑판과 카드가 화면 밖에서 날아온다.
-  const moves = useCardMoves(placed && deckPlace === null, zoom);
   const widened = useWidened(ui.form);
   const [resizing, setResizing] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -682,7 +655,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
             height: shownCard.height / zoom,
           }}
           data-placed={(placed || closingChat || holdingQuick) || undefined}
-          data-moves={(moves && !closingChat && !holdingQuick) || undefined}
           data-quick-closing={closingQuick ? "true" : undefined}
           data-widened={widened}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}

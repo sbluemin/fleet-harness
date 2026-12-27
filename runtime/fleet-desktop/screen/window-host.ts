@@ -18,6 +18,7 @@ import { isValidConnectionId } from "../bridge/connections.js";
 
 /** Window events and geometry are independent of the document's connection and shell permissions. */
 export interface DesktopWindowBridge {
+  readonly getZoomFactor?: () => number;
   readonly bootstrap: CompanionChatTarget & {
     readonly platform: "darwin" | "win32" | "unknown";
     readonly theme: CompanionChatTheme;
@@ -180,12 +181,8 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
   applyCompanionDocumentTheme(bootstrap.theme);
   const host: ScreenWindowHost = {
     initialTarget: toTarget(normalizeTargetPayload(bootstrap)),
-    // 프레임 없는 창의 바깥 폭은 DIP, 같은 폭을 채운 뷰포트는 CSS px다.
-    // devicePixelRatio에는 모니터 배율까지 들어 있어 콘솔 줌만 따로 잰다.
-    getZoomFactor: () => {
-      const width = window.visualViewport?.width;
-      return width && window.outerWidth > 0 ? window.outerWidth / width : 1;
-    },
+    // 창을 옮기거나 줄이는 동안 바깥 폭과 뷰포트는 서로 다른 프레임일 수 있다.
+    getZoomFactor: bridge.getZoomFactor ?? (() => 1),
     initialTheme: bootstrap.theme,
     initialLocale: bootstrap.locale,
     onTalk: (event) => {

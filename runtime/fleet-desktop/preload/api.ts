@@ -125,7 +125,7 @@ function createEventRouter(
   return Object.freeze(onObject);
 }
 
-export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi {
+export function createScreenPreloadApi(ipc: PreloadIpcClient, getZoomFactor?: () => number): DesktopPreloadApi {
   const rawBootstrap = ipc.sendSync(BRIDGE_BOOTSTRAP_CHANNEL);
   const bootstrap = deepFreeze(rawBootstrap);
 
@@ -190,6 +190,7 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
 
   // 도메인별 고정 동작 함수 묶음 조립. 메인 문서에 허용된 등록 동작만 노출한다.
   const exposed: Record<string, unknown> = { bootstrap: bootstrap as DesktopBootstrapData };
+  if (getZoomFactor) exposed.getZoomFactor = getZoomFactor;
   for (const [domainName, catalog] of Object.entries(DESKTOP_BRIDGE_DOMAINS)) {
     const domainObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(catalog)) {

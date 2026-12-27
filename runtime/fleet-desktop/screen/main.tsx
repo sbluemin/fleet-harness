@@ -69,6 +69,7 @@ function bootDesktopScreen(): void {
       },
       companion,
       on,
+      ...(resolved.bridge.getZoomFactor ? { getZoomFactor: resolved.bridge.getZoomFactor } : {}),
     }, slotsHandle.slots.connections);
     const handle = mountScreen(rootEl, slotsHandle.slots, host);
     screenHandle = handle;
