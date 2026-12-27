@@ -5826,6 +5826,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       pushToast(t("theWorld.collection.failed"));
       return;
     }
+    if (activeActivitySession && activeActivitySession === activeActivitySessionRef.current) {
+      handleCloseActivityOverlay();
+    }
     setOutfitTarget("admiral");
     openAdmiralCustomizer({ tab: "props" });
     previewProp(prop);

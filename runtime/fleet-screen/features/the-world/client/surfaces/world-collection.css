@@ -240,6 +240,11 @@
   background: var(--world-read-chip, var(--surface-glass));
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
+.the-world-collection .the-world-prop-link {
+  border: 1px solid var(--world-read-border, var(--surface-rim));
+  background: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 13%, var(--world-read-chip, var(--surface-glass)));
+  color: var(--world-ink-cerulean, var(--aurora-ink));
+}
 .the-world-root button.the-world-prop-primary {
   background: var(--world-hud-ink-strong, var(--text-primary));
   color: oklch(from var(--world-read-glass-strong, var(--surface-panel)) l c h / 1);
@@ -296,6 +301,32 @@
   box-shadow: var(--shadow-floating);
   font-size: var(--t-sm);
   animation: the-world-prop-arrive .38s var(--ease-spring) both;
+}
+/* 오른쪽 활동 패널(최대 376px)과 여백을 제외한 영역 중앙에 놓는다. */
+:is(.the-world-snowman-panel, .the-world-shell-snack-sheet, .the-world-onsen-card, .the-world-scenic-card) ~ .the-world-prop-pop {
+  --activity-space: calc(100% - var(--world-sidebar-inset, 0px));
+  left: calc(var(--world-sidebar-inset, 0px) + (var(--activity-space) - 400px) / 2);
+  width: min(400px, calc(var(--activity-space) - 424px));
+  z-index: 49;
+}
+@container (max-width: 1120px) {
+  /* 나란히 놓을 자리가 좁을 때는 패널 위로 분리한다. */
+  :is(.the-world-snowman-panel, .the-world-shell-snack-sheet, .the-world-onsen-card, .the-world-scenic-card) ~ .the-world-prop-pop {
+    left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+    top: 60px;
+    width: min(400px, calc(var(--activity-space) - 24px));
+    max-height: 96px;
+    padding: 8px;
+    gap: 6px;
+    overflow: auto;
+  }
+  :is(.the-world-snowman-panel, .the-world-shell-snack-sheet):has(~ .the-world-prop-pop) {
+    top: 168px;
+    max-height: calc(100% - 224px);
+  }
+  :is(.the-world-onsen-card, .the-world-scenic-card):has(~ .the-world-prop-pop) {
+    max-height: calc(100% - 332px);
+  }
 }
 .the-world-prop-pop .the-world-prop-art {
   flex: 0 0 22%;
