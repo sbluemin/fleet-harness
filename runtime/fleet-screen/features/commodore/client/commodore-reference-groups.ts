@@ -110,46 +110,49 @@ export function useReferenceGroups(
   currentId: string,
   fallback: string,
   query: string | null,
-  taskforce: boolean,
+  scope: "commodore" | "thread" | "taskforce",
   allowedIds: readonly string[] | undefined,
-): { readonly groups: readonly ReferenceGroup[]; readonly abbreviated: boolean } {
+): { readonly groups: readonly ReferenceGroup[]; readonly abbreviated: boolean; readonly moreCommanders: boolean } {
   const rows = useCommodoreList();
   const searching = !!query;
   const open = query !== null;
-  const { owners, hiddenOwners } = useMemo(() => {
-    if (!open) return { owners: [], hiddenOwners: false };
+  const { boardOwners, namesOnly, hiddenOwners } = useMemo(() => {
+    if (!open) return { boardOwners: [], namesOnly: [], hiddenOwners: false };
     const allowed = new Set(allowedIds);
-    const peers = rows.filter((row) => row.commodoreId !== currentId && (taskforce ? allowed.has(row.commodoreId) : row.active));
-    const list = taskforce ? [] : [ownerOf(currentId, rows.find((row) => row.commodoreId === currentId), fallback)];
-    for (const row of peers) {
-      if (!searching && list.length >= MAX_COMMODORES) return { owners: list, hiddenOwners: true };
-      list.push(ownerOf(row.commodoreId, row, fallback));
-    }
-    return { owners: list, hiddenOwners: false };
-  }, [open, searching, rows, taskforce, allowedIds, currentId, fallback]);
+    const peers = rows.filter((row) => row.commodoreId !== currentId && (scope === "taskforce" ? allowed.has(row.commodoreId) : row.active));
+    const limit = scope === "thread" ? MAX_COMMODORES - 1 : MAX_COMMODORES;
+    const visible = (searching ? peers : peers.slice(0, limit)).map((row) => ownerOf(row.commodoreId, row, fallback));
+    // 사령관 채팅은 자기 보드만 읽는다. 다른 사령관은 검색할 때도 이름만 필요하다.
+    const boardOwners = scope === "taskforce" ? [] : [ownerOf(currentId, rows.find((row) => row.commodoreId === currentId), fallback)];
+    if (scope === "thread") boardOwners.push(...visible);
+    return { boardOwners, namesOnly: scope === "thread" ? [] : visible, hiddenOwners: peers.length > visible.length };
+  }, [open, searching, rows, scope, allowedIds, currentId, fallback]);
 
-  const read = useMemo(() => boardReader(taskforce ? [] : owners), [owners, taskforce]);
+  const read = useMemo(() => boardReader(boardOwners), [boardOwners]);
   const boards = useSyncExternalStore(subscribeBoards, read, read);
   useEffect(() => {
-    if (taskforce) return;
-    for (const owner of owners) {
+    for (const owner of boardOwners) {
       if (!finishedObjectivesLoaded(owner.id)) loadFinishedObjectives(owner.id);
     }
-  }, [owners, taskforce]);
+  }, [boardOwners]);
 
   return useMemo(() => {
-    const sources = taskforce ? owners.map((owner) => ({ owner, live: [], finished: [] })) : boards;
-    if (query) return { groups: searchGroups(sources, query), abbreviated: false };
+    const sources = [...boards, ...namesOnly.map((owner) => ({ owner, live: [], finished: [] }))];
+    if (query) return { groups: searchGroups(sources, query), abbreviated: false, moreCommanders: false };
     let abbreviated = hiddenOwners;
+    let moreCommanders = false;
     const groups = sources.map((board) => {
       const objectives = orderedObjectives(board);
-      if (objectives.length > MAX_COMMANDERS) abbreviated = true;
+      if (objectives.length > MAX_COMMANDERS) {
+        if (scope === "commodore") moreCommanders = true;
+        else abbreviated = true;
+      }
       return {
         owner: board.owner,
         match: null,
         children: objectives.slice(0, MAX_COMMANDERS).map((objective) => ({ objective, match: null })),
       };
     });
-    return { groups, abbreviated };
-  }, [owners, hiddenOwners, boards, query, taskforce]);
+    return { groups, abbreviated, moreCommanders };
+  }, [namesOnly, hiddenOwners, boards, query, scope]);
 }

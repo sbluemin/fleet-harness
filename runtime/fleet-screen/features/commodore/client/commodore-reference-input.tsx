@@ -570,7 +570,10 @@ function CommodoreReferenceDeck({
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
-  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const referenceScope = isTaskforce ? "taskforce" : threadObjectiveId ? "thread" : "commodore";
+  const { groups, abbreviated, moreCommanders } = useReferenceGroups(
+    theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, referenceScope, allowedCommodoreIds,
+  );
   const mentionableCommodores = useMentionableCommodores(t("commodore.name"), atOpen && isAdmiral);
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
@@ -757,15 +760,19 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
+    // 4. 사령관 채팅은 동료 사령관 아래에 자기 지휘관을 따로 표시한다.
     const items: UnifiedDeckItem[] = [];
+    const commanders: UnifiedDeckItem[] = [];
     for (const { owner, match, children } of groups) {
       const current = owner.id === theaterId;
-      items.push(commodoreItem(owner, {
-        matchedIndices: match?.matchedIndices,
-        currentLabel: current ? coreT("chrome.objectiveRecordSearch.current") : "",
-        unmatched: !!query && !match,
-      }));
+      const separate = referenceScope === "commodore" && current;
+      if (!separate) {
+        items.push(commodoreItem(owner, {
+          matchedIndices: match?.matchedIndices,
+          currentLabel: current ? coreT("chrome.objectiveRecordSearch.current") : "",
+          unmatched: !!query && !match,
+        }));
+      }
 
       for (const { objective, match: childMatch } of children) {
         const ref: CommodoreReference = current
@@ -802,12 +809,12 @@ function CommodoreReferenceDeck({
           ? clusterRow.progress
           : missions > 0 ? { done: doneMissions, total: missions } : null;
 
-        items.push({
+        (separate ? commanders : items).push({
           id: key,
           labelPrefix: <SwarmGlyph mode={objective.executionMode} />,
           label: objective.title,
           matchedIndices: childMatch?.matchedIndices,
-          indented: true,
+          indented: !separate,
           desc: isTaken || progress ? chipLabel : undefined,
           tone: "amber",
           icon: <ReferenceMark theaterId={owner.id} objectiveId={objective.id} size={16} />,
@@ -837,6 +844,16 @@ function CommodoreReferenceDeck({
       });
     }
 
+    if (commanders.length > 0) {
+      sections.push({
+        id: "commanders",
+        title: ct("composer.deck.section.commanders"),
+        hint: moreCommanders ? ct("composer.deck.searchAll") : undefined,
+        prefiltered: true,
+        items: commanders,
+      });
+    }
+
     addOperations("past-operations", ct("composer.deck.section.pastOperations"), operationMentions.past);
 
     return sections;
@@ -852,6 +869,8 @@ function CommodoreReferenceDeck({
     taskforces,
     mentionableCommodores,
     abbreviated,
+    moreCommanders,
+    referenceScope,
     query,
     theaterId,
     isAdmiral,
