@@ -1,5 +1,5 @@
 import { LOD, Mesh, MeshStandardMaterial, Vector3, type Camera } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadNavalModel } from "./load-model.js";
 import { NAVAL_BASE_LAYOUT } from "./layout.js";
 import { headquartersBounds } from "./headquarters-bounds.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
@@ -8,13 +8,6 @@ import type { NavalBaseStructure } from "./structures.js";
 const files = import.meta.glob<string>("./admiralty*.glb.gz", {
   eager: true, query: "?url", import: "default",
 });
-
-async function readModel(loader: GLTFLoader, url: string, signal: AbortSignal) {
-  const response = await fetch(url, { signal });
-  if (!response.ok || !response.body) throw new Error(`Headquarters model: HTTP ${response.status}`);
-  const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-  return loader.parseAsync(await new Response(stream).arrayBuffer(), "");
-}
 
 const MID = 165;
 const FAR = 310;
@@ -65,44 +58,42 @@ function finish(part: Mesh, surfaces: NavalMaterials, night: { value: number }, 
 export const headquarters: NavalBaseStructure = {
   ...headquartersBounds,
   build(ctx, _buckets, parent) {
-    const loader = new GLTFLoader();
     const requested = new Set<string>();
     const { materials, release } = acquireNavalMaterials();
-    const controller = new AbortController();
-    const { signal } = controller;
+    let disposed = false;
     const lod = new Admiralty(distance => {
       if (distance < FAR + 65) load("-mid", MID);
       if (distance < MID + 55) load("", 0);
     });
 
     function load(suffix: string, distance: number) {
-      if (signal.aborted || requested.has(suffix)) return;
+      if (disposed || requested.has(suffix)) return;
       const url = files[`./admiralty${suffix}.glb.gz`];
       if (!url) return;
       requested.add(suffix);
-      void readModel(loader, url, signal).then(({ scene }) => {
+      void loadNavalModel(url).then(({ scene }) => {
         scene.traverse(part => {
           if (!(part instanceof Mesh)) return;
-          if (signal.aborted) {
+          if (disposed) {
             part.geometry.dispose();
             part.material.dispose();
             return;
           }
           finish(part, materials, ctx.core.meadowNightUniform, distance === 0);
         });
-        if (signal.aborted) return;
+        if (disposed) return;
         scene.visible = lod.levels.length === 0;
         lod.addLevel(scene, distance, 0.075);
         ctx.core.options?.onAssetMounted?.(scene);
       }).catch((error: unknown) => {
-        if (!signal.aborted) console.warn("[the-world] Failed to load headquarters", error);
+        if (!disposed) console.warn("[the-world] Failed to load headquarters", error);
       });
     }
 
     parent.add(lod);
     load("-far", FAR);
     return () => {
-      controller.abort();
+      disposed = true;
       release();
     };
   },
