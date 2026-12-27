@@ -56,6 +56,17 @@ function verifySingleReactCopy(): Plugin {
       for (const [fileName, output] of Object.entries(bundle)) {
         if (output.type !== "asset" || !fileName.endsWith(".html")) continue;
         const html = typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source);
+        if (fileName === "companion-chat.html") {
+          // Panel overrides also mention the modifier. Require the shared base rule itself.
+          const styles = html.matchAll(/<link\b(?=[^>]*\brel="stylesheet")[^>]*\bhref="\/([^"]+)"/gu);
+          const hasCompactRows = [...styles].some(([, href]) => {
+            const css = href && bundle[href];
+            if (!css || css.type !== "asset") return false;
+            const text = typeof css.source === "string" ? css.source : new TextDecoder().decode(css.source);
+            return /(?:^|\})\s*(?:\.[\w-]+)*\.side-bar-cluster-row--compact-objective\s*\{/u.test(text);
+          });
+          if (!hasCompactRows) this.error("Companion chat is missing the compact objective row stylesheet.");
+        }
         if (/<script(?![^>]*\bsrc=)/iu.test(html) || /<style\b/iu.test(html)) {
           this.error(`Emitted HTML ${fileName} contains an inline <script> or <style> (violates strict CSP).`);
         }

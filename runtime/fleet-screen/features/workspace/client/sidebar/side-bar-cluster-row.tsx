@@ -25,6 +25,7 @@ import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectivesToolUse, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
 import { SidebarToolUseTitle } from "./tool-use-title.js";
+import "./side-bar-cluster-row.css";
 import { COMPACT_STATUS_CHIP_KEY, type CompactObjectiveTone } from "../../../objectives/client/objective-status-chip.js";
 
 /**

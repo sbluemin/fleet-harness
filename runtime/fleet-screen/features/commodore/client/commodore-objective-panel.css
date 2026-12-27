@@ -673,13 +673,6 @@ a.commodore-objective-panel-errand:focus-visible {
   min-width: 0;
   border-radius: var(--radius-lg);
 }
-.commodore-objective-panel-item.is-unread .side-bar-cluster-row--compact-objective .side-bar-tool-title-box {
-  font-weight: var(--weight-medium);
-}
-.commodore-objective-panel-item.is-unread .side-bar-cluster-row--compact-objective .side-bar-cluster-row-title {
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
 .commodore-objective-panel-item .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
   flex-wrap: nowrap;
   white-space: nowrap;
