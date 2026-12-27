@@ -26,7 +26,6 @@ export default {
       description: { ko: "금빛 밧줄을 둘러 물에 젖어도 잡기 쉬워요.", en: "A golden rope gives wet hands something to grip." },
       hint: { ko: "습지 나룻배를 타고 노를 저어요.", en: "Row the wetland ferry on its first trip." },
       model: "ring.glb",
-      offset: [0.10, 0, 0.09],
       unlock: { kind: "record", id: "boat:trips" },
     },
     {
