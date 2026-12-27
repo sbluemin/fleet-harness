@@ -47,9 +47,9 @@ import { subscribeCommodorePruned } from "./commodore-state.js";
  * 목표 패널 UI 상태 저장소:
  * - Console 기기 공통 영속 UI 설정(`dockedOpen`, `sectionCollapsed`, `filter`, `filterOpen`, 너비는 `OBJECTIVE_PANEL_WIDTH_KEY`)은
  *   `storage.device`에 저장·구독되어 사령관 전환·재진입·새로고침·서버 전환 뒤에도 유지된다.
- * - Console 공통 세션 일시 UI 상태(`sessionDockedFallback`, `drawerOpen`, `searchQuery`, `searchSectionOverrides`)는
+ * - Console 공통 세션 일시 UI 상태(`sessionDockedFallback`, `drawerOpen`)는
  *   메모리에서만 공유되며 서버 전환 시 초기화된다.
- * - 사령관·목표별 내용 상태(`expandedObjectiveId`, `readWatermarks`)는 사령관별로 분리 보관되며
+ * - 사령관·목표별 내용 상태(`expandedObjectiveId`, `readWatermarks`, `searchQuery`, `searchSectionOverrides`)는 사령관별로 분리 보관되며
  *   사령관 삭제·서버 전환 시 정리된다.
  */
 
@@ -188,7 +188,10 @@ export interface ObjectivePanelSharedUiState {
   readonly filter: ObjectivePanelFilter;
   /** 영속 필터 바 열림 여부 (`OBJECTIVE_PANEL_FILTER_KEY` 동기화). 기본 `false`. */
   readonly filterOpen: boolean;
-  /** Console 공통 검색어(메모리 전용, 비영속). */
+}
+
+interface ObjectivePanelSearchState {
+  /** 사령관별 검색어(메모리 전용, 비영속). */
   readonly searchQuery: string;
   /** 검색 중 임시 섹션 접힘 오버라이드(메모리 전용, 비영속). 기본 `sectionCollapsed`를 덮어쓰지 않는다. */
   readonly searchSectionOverrides: ObjectivePanelSectionCollapsedMap;
@@ -202,7 +205,7 @@ export interface CommodoreObjectiveDetailFocus {
   readonly nonce: number;
 }
 
-interface CommodoreObjectiveData {
+interface CommodoreObjectiveData extends ObjectivePanelSearchState {
   /** 현재 상세에 표시하는 목표 id. */
   readonly expandedObjectiveId: string | null;
   readonly detailFocus?: CommodoreObjectiveDetailFocus;
@@ -210,7 +213,7 @@ interface CommodoreObjectiveData {
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
 
-export interface CommodoreObjectivePanelSnapshot {
+export interface CommodoreObjectivePanelSnapshot extends ObjectivePanelSearchState {
   /** 사용자가 명시적으로 토글한 도킹 열림 여부(Console 공통). `null`이면 미설정. */
   readonly dockedOpen: boolean | null;
   /** 최초 미설정 세션의 도킹 기본 열림 폴백(Console 공통). */
@@ -256,8 +259,6 @@ const DEFAULT_SHARED_UI_STATE: ObjectivePanelSharedUiState = {
   sectionCollapsed: DEFAULT_SECTION_COLLAPSED,
   filter: DEFAULT_FILTER,
   filterOpen: false,
-  searchQuery: "",
-  searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
 };
 
 const DEFAULT_COMMANDER_PANEL_STATE: CommanderObjectivePanelSnapshot = {
@@ -268,6 +269,8 @@ const DEFAULT_COMMANDER_PANEL_STATE: CommanderObjectivePanelSnapshot = {
 
 const EMPTY_WATERMARKS: ReadonlyMap<string, number> = new Map();
 const EMPTY_COMMODORE_DATA: CommodoreObjectiveData = {
+  searchQuery: "",
+  searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
   expandedObjectiveId: null,
   readWatermarks: EMPTY_WATERMARKS,
 };
@@ -276,8 +279,7 @@ const EMPTY_SNAPSHOT: CommodoreObjectivePanelSnapshot = {
   dockedOpen: null,
   sessionDockedFallback: null,
   drawerOpen: false,
-  expandedObjectiveId: null,
-  readWatermarks: EMPTY_WATERMARKS,
+  ...EMPTY_COMMODORE_DATA,
 };
 
 let sharedUi: ObjectivePanelSharedUiState = DEFAULT_SHARED_UI_STATE;
@@ -474,9 +476,7 @@ function resetServerScopedState(): void {
   const hadData = commodoreData.size > 0;
   const hadEphemeral =
     sharedUi.drawerOpen
-    || sharedUi.sessionDockedFallback !== null
-    || sharedUi.searchQuery !== ""
-    || Object.keys(sharedUi.searchSectionOverrides).length > 0;
+    || sharedUi.sessionDockedFallback !== null;
   const hadCommanderEphemeral =
     commanderUi.drawerOpen || commanderUi.detailFocus !== null;
   if (!hadData && !hadEphemeral && !hadCommanderEphemeral) return;
@@ -487,8 +487,6 @@ function resetServerScopedState(): void {
       ...sharedUi,
       drawerOpen: false,
       sessionDockedFallback: null,
-      searchQuery: "",
-      searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
     };
   }
   if (hadCommanderEphemeral) {
@@ -557,9 +555,7 @@ export function readObjectivePanelState(commodoreId: string | null): CommodoreOb
     dockedOpen: sharedUi.dockedOpen,
     sessionDockedFallback: sharedUi.sessionDockedFallback,
     drawerOpen: sharedUi.drawerOpen,
-    expandedObjectiveId: data.expandedObjectiveId,
-    detailFocus: data.detailFocus,
-    readWatermarks: data.readWatermarks,
+    ...data,
   };
   snapshotCache.set(commodoreId, built);
   return built;
@@ -692,8 +688,8 @@ export function toggleObjectivePanelFilterOpen(): void {
   setObjectivePanelFilterOpen(!sharedUi.filterOpen);
 }
 
-export function setObjectivePanelSearchQuery(query: string): void {
-  updateSharedUi((current) => {
+export function setObjectivePanelSearchQuery(commodoreId: string, query: string): void {
+  updateCommodoreData(commodoreId, (current) => {
     const hasOverrides = Object.keys(current.searchSectionOverrides).length > 0;
     if (current.searchQuery === query && !hasOverrides) return current;
     return {
@@ -704,8 +700,8 @@ export function setObjectivePanelSearchQuery(query: string): void {
   });
 }
 
-export function toggleObjectivePanelSearchSectionOverride(section: ObjectivePanelSectionKey): void {
-  updateSharedUi((current) => ({
+export function toggleObjectivePanelSearchSectionOverride(commodoreId: string, section: ObjectivePanelSectionKey): void {
+  updateCommodoreData(commodoreId, (current) => ({
     ...current,
     searchSectionOverrides: {
       ...current.searchSectionOverrides,

@@ -1181,6 +1181,14 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
   font-size: var(--t-2xs);
   color: var(--text-secondary);
 }
+.group-card-key[data-single] { border-radius: 50%; }
+.group-card.is-decision .group-card-choice.is-on .group-card-key {
+  background: var(--brass);
+  border-color: var(--brass);
+  color: var(--text-on-brass);
+  font-family: inherit;
+  font-size: var(--t-sm);
+}
 .group-card-choice-text { min-width: 0; }
 .group-card-choice-sub { padding-left: calc(18px + var(--space-2)); font-size: var(--t-xs); color: var(--text-tertiary); }
 .group-card-own-row {

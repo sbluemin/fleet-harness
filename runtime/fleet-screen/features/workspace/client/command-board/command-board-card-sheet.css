@@ -1956,7 +1956,13 @@
   font-size: var(--t-sm);
   line-height: 1.5;
 }
-.command-board-sheet-return strong,
+.command-board-sheet-return {
+  padding: var(--space-3);
+  border-left: 2px solid var(--aurora);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in oklab, var(--aurora) 5%, transparent);
+}
+.command-board-sheet-return strong { color: var(--aurora-ink); }
 .command-board-sheet-review strong { color: var(--text-primary); }
 .command-board-sheet-return span,
 .command-board-sheet-review-dialog p { white-space: pre-wrap; }
