@@ -2762,6 +2762,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       save: (next) => { savedPrefs = next; },
     };
 
+    const macChat = createFakeChatWindow();
+    macChat.focusCalls.mockImplementation(() => { order.push("focus"); });
     const macController = createCompanionController({
       platform: "darwin",
       store,
@@ -2770,11 +2772,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
-        fake.focusCalls.mockImplementation(() => { order.push("focus"); });
-        return fake.win;
-      },
+      getChatWindow: () => macChat.win,
       showMainWindow: vi.fn(),
       captureFrontmostApp: () => new Promise<number | null>((resolve) => {
         order.push("captureStart");
@@ -2812,6 +2810,18 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     macController.chatHop({ phase: "gone", seq: lastHopSeq()! });
     await new Promise((r) => setTimeout(r, 90));
     expect(restoredPids).toEqual([4242]);
+
+    // A quick panel can load and draw while the previous app still owns the keyboard.
+    order.length = 0;
+    macController.talk({ event: { type: "press" } });
+    macChat.webContents.emit("did-finish-load");
+    macController.setQuickSize({ height: 80, top: 0, right: 0, bottom: 0, left: 0, drawn: true });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(order).toEqual(["captureStart"]);
+    expect(macChat.win.setOpacity).toHaveBeenLastCalledWith(0);
+    resolveCapture!(4242);
+    await vi.waitFor(() => expect(macChat.win.setOpacity).toHaveBeenLastCalledWith(1));
+    expect(order).toEqual(["captureStart", "focus"]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
     macController.setPreferences({ motionMode: "calm", stillOnBattery: true });

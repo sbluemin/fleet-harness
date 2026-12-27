@@ -223,7 +223,7 @@ export interface CompanionControllerDeps {
   readonly captureFrontmostApp?: () => number | null | Promise<number | null>;
   /** macOS: 채팅 창을 닫은 뒤 기록해 둔 직전 전면 외부 앱으로 OS 포커스를 복원한다. */
   readonly restoreFrontmostApp?: (pid: number) => void;
-  /** Windows: 이 창을 앞에 둔 채 초점만 바로 아래 앱에 넘긴다. 넘겼으면 참이다. */
+  /** Windows: 이 창이 전경이면 바로 아래 앱에 초점을 넘긴다. 넘겼으면 참이다. */
   readonly passFocusBelow?: (chat: CompanionChatWindowLike) => boolean;
   /** macOS: 앱을 활성으로 만든다. 쓰던 앱은 위에서 기록해 두었다가 닫을 때 되살린다. */
   readonly activateApp?: () => void;
@@ -644,6 +644,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
    * 거둔다(`shown`). 둘 다 없는 순간을 만들지 않는다.
    */
   let quickStage: "waiting" | "unveiled" | "shown" = "waiting";
+  /** macOS에서 입력 준비가 직전 앱 조회보다 먼저 끝났다. 초점을 준 뒤 드러낸다. */
+  let quickDrawnPendingShow = false;
   /** 이번에 연 퀵 입력의 높이를 들었다. */
   let quickMeasured = false;
   /** 접은 카드가 아직 남아, 제독 곁의 말이 그 자리에 그려지기를 기다린다. */
@@ -1801,6 +1803,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     quickShownTimer = null;
     if (talk.form !== "quick") return;
     if (quickStage === "waiting") {
+      quickDrawnPendingShow = chatPresentPending;
+      if (quickDrawnPendingShow) return;
       quickStage = "unveiled";
       unveilChat();
       // 답 말풍선을 눌러 열었을 때는 답이 퀵 카드 위 말풍선으로 옮겨가므로, 드러난 즉시 오버레이의 답 말풍선을 내려 겹침을 막는다.
@@ -1818,6 +1822,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const cancelQuickShow = (): void => {
+    quickDrawnPendingShow = false;
     if (quickShownTimer !== null) clearTimeout(quickShownTimer);
     quickShownTimer = null;
   };
@@ -1836,6 +1841,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 이미 숨겨졌을 수 있다.
     }
   };
+
+  // Windows는 숨은 창을 전경에 남기기도 한다. 숨기기 전에 아직 전경일 때만 초점을 넘긴다.
+  const passChatFocusBelow = (): boolean =>
+    platform === "win32" && nativeDialogGuardDepth === 0 && !!chatWindow && !chatWindow.isDestroyed()
+    && deps.passFocusBelow?.(chatWindow) === true;
 
   const releaseChatFocus = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
@@ -1961,7 +1971,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatHideTimer = setTimeout(() => {
       chatHideTimer = null;
       if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null) {
-        const shouldRelease = closeReleases;
+        // 일반 창인 채팅은 초점을 넘기는 순간 다른 앱에 가려진다. 제독이 돌아온 뒤에 넘긴다.
+        const shouldRelease = closeReleases && !passChatFocusBelow();
         closeReleases = false;
         const closedConnectionId = chatConnectionId;
         hideChatWindow();
@@ -2007,10 +2018,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatWindow && !chatWindow.isDestroyed()) {
       const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && overlayVisible;
       const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && !snoozed && !hiddenByWorld;
-      // Windows에서 숨긴 뒤에는 Electron이 초점을 놓아도 숨은 창이 전경에 남을 수 있다.
-      // 아직 전경일 때만 바로 아래 창에 넘긴다. 실패하면 기존 접기 동작에 맞춰 초점을 놓는다.
-      const releases = !deps.showChatInactive && restoreFocus && wasOpen
-        && !(platform === "win32" && nativeDialogGuardDepth === 0 && deps.passFocusBelow?.(chatWindow));
+      const releases = !deps.showChatInactive && restoreFocus && wasOpen && (lowersChat || !passChatFocusBelow());
       foldReleases = folds && releases && platform === "win32";
       quickCloseReleases = lowersQuick && releases && platform === "win32";
       closeReleases = lowersChat && releases;
@@ -2150,12 +2158,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (asked && shown && (shown.x !== asked.x || shown.y !== asked.y || shown.width !== asked.width || shown.height !== asked.height)) chatWindow.setBounds(asked);
         chatWindow.focus();
       }
+      if (quickDrawnPendingShow && talk.form === "quick") showQuick();
       if (chatDrawnPendingShow === chatHopSeq && talk.form === "chat" && !chatHopDrawn && chatWindow.isVisible()) {
         void completeChatHopDrawn(chatHopSeq);
       }
     };
-    if (waitForFrontmostCapture !== null) void waitForFrontmostCapture.finally(present);
-    else present();
+    if (waitForFrontmostCapture !== null) {
+      // macOS는 숨은 패널에서도 drawn을 보낸다. 직전 앱의 초점은 그대로 두고,
+      // 투명한 패널을 먼저 띄워 새 화면이 처음부터 그 패널에 그려지게 한다.
+      if (talk.form === "quick" && chatWindow && !chatWindow.isVisible()) chatWindow.showInactive();
+      void waitForFrontmostCapture.finally(present);
+    } else present();
   };
 
   const bindChat = (): void => {
@@ -2196,7 +2209,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 첫 선택·로드 중 재선택 경합 보완: 부트스트랩 이후 변경된 최신 선택 대상을 즉시 재전달한다.
       emitStateChanged();
       emitChatTargetChanged();
-      if (!deps.showChatInactive && chatOpen && !quitting && !disposed && created.isVisible()) {
+      if (!deps.showChatInactive && !chatPresentPending && chatOpen && !quitting && !disposed && created.isVisible()) {
         created.focus();
       }
     });
@@ -2924,7 +2937,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } else if (visualsChanged) {
         applyChatHits();
       } else applyChatHits();
-      if (drawn && quickStage === "waiting" && quickShownTimer === null) {
+      if (drawn && quickStage === "waiting" && !quickDrawnPendingShow && quickShownTimer === null) {
         quickShownTimer = setTimeout(showQuick, DRAWN_MS / 2);
       }
       return { ok: true };

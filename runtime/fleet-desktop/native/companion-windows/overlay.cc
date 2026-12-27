@@ -47,8 +47,8 @@ napi_value Install(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
-// Hands the keyboard to the app right below while this window stays in front.
-// Electron's blur() lowers it for a moment, and the card on it would flicker.
+// A topmost panel stays above the next app. A normal chat window can be
+// covered immediately, so finish its return animation before handing off.
 napi_value PassFocusBelow(napi_env env, napi_callback_info info) {
   HWND window = ReadWindow(env, info);
   if (window == nullptr) return nullptr;
