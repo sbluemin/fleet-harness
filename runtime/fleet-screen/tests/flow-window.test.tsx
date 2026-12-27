@@ -39,7 +39,7 @@ afterEach(() => {
   storage.unbind();
 });
 
-async function mountHost() {
+async function mountHost(sendInPage?: () => void) {
   const send = vi.fn();
   const registry = partialFeatureRegistry({
     theWorld: {
@@ -47,7 +47,7 @@ async function mountHost() {
     } as never,
   });
   function Host() {
-    useConsoleChatBindings(server, send);
+    useConsoleChatBindings(server, send, "chat", true, sendInPage);
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -99,6 +99,16 @@ describe("Flow in the chat window", () => {
     expect(getCommandBoardState(server).selectedCommodores.has("c-moved")).toBe(true);
     expect(openAdmiralConversation()).toBe(true);
     expect(isCommandBoardOpen(server)).toBe(false);
+  });
+
+  it("opens the planning deck over The World without hiding it or moving the window", async () => {
+    const sendInPage = vi.fn();
+    const send = await mountHost(sendInPage);
+    enterTheWorld({ reducedMotion: true });
+    expect(openAdmiralConversation({ openMode: "deck" })).toBe(true);
+    expect(sendInPage).toHaveBeenCalledWith({ type: "planning", on: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(resolveWorldForegroundContext(getWorldStoreSnapshot().lifecycle)).toBe("world");
   });
 
   it("returns to The World when Flow opened there closes, unless the person moved on", () => {

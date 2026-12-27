@@ -841,7 +841,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
   return (
     <>
-    {!chatVisible && !pendingJump ? (
+    {!worldActive && !chatVisible && !pendingJump ? (
       <button
         className="conversation-chat-action is-back"
         style={{ left: `calc(var(--objective-panel-sidebar-width, ${insets.left}px) + 8px)` }}

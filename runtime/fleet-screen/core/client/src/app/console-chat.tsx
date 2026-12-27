@@ -1,8 +1,10 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
+import { openWholeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useConsoleLocale } from "../i18n/index.js";
@@ -37,7 +39,7 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const registry = useServerRegistry();
   const select = useCallback((id: string) => registry.select(id), [registry]);
-  useConsoleChatBindings(server, send, form, visible);
+  useConsoleChatBindings(server, send, form, visible, page.send);
   const enlarge = windowChat?.enlarge;
   const onEnlarge = windowChat?.host.onEnlarge;
   const flowNavigation = useMemo(() => ({
@@ -54,8 +56,8 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });
   }, [form, send, windowChat]);
 
+  if (pageTalk.form === "deck") return <PageDeck send={page.send} theme={theme} language={language} />;
   if (!talk || form === "away") return null;
-  if (form === "deck") return <PageDeck send={send} theme={theme} language={language} />;
   const chat = (
     <ConversationPresenceSurface.Provider value={visible && windowChat ? "companion" : visible ? "flow" : null}>
       <CompanionAdmiralChat
@@ -93,15 +95,22 @@ function PageDeck({ send, theme, language }: {
     return () => window.removeEventListener("keydown", close);
   }, [send]);
   return (
-    <AdmiralDeck
-      open
-      area={{ width, height }}
-      anchor={null}
-      language={language}
-      tone={theme}
-      onTalk={send}
-      onGone={() => send({ type: "chat" })}
-      onOpenFlow={() => send({ type: "flow" })}
-    />
+    <PopupPortal mode="modal">
+      <div className="companion-deck" data-world-overlay="">
+        <AdmiralDeck
+          open
+          area={{ width, height }}
+          anchor={null}
+          language={language}
+          tone={theme}
+          onTalk={send}
+          onGone={() => send({ type: "chat" })}
+          onOpenFlow={() => {
+            send({ type: "chat" });
+            openWholeCommandBoard();
+          }}
+        />
+      </div>
+    </PopupPortal>
   );
 }

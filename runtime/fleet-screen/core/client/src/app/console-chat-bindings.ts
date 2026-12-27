@@ -32,6 +32,7 @@ export function useConsoleChatBindings(
   send: (event: AdmiralTalkEvent) => void,
   form: AdmiralTalkForm = "chat",
   visible = true,
+  sendInPage = send,
 ): void {
   const floating = useContext(WindowChatContext) !== null;
   const world = useProvidedFeatureRegistry()?.theWorld;
@@ -67,7 +68,12 @@ export function useConsoleChatBindings(
   }, [companion, world]);
 
   useLayoutEffect(() => bindAdmiralChat(({ openMode, notice }) => {
-    if (openMode !== "deck" && world?.getContext() === "world") {
+    if (world?.getContext() === "world") {
+      // 월드와 같은 화면 위에서 입안한다. 창 모양을 바꾸거나 월드를 내리지 않는다.
+      if (openMode === "deck") {
+        sendInPage({ type: "planning", on: true });
+        return;
+      }
       if (openMode === "plan") setAdmiralComposing("plan");
       world.openAdmiralCommandRoom();
       return;
@@ -76,7 +82,7 @@ export function useConsoleChatBindings(
     closeCommandBoard(server);
     if (openMode === "deck") send({ type: "planning", on: true });
     else send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
-  }), [send, server, world]);
+  }), [send, sendInPage, server, world]);
 
   useLayoutEffect(() => bindFlowWindow({
     canShow: () => {
