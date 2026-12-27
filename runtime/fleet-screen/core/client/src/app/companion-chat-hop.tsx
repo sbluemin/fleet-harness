@@ -141,8 +141,6 @@ const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
-/** 숨어 있던 캔버스는 드러낸 뒤에도 몇 장 늦게 화면에 오른다. 그동안 비행 아바타가 같은 자리에 겹쳐 서 있는다. */
-const LANDED_HOLD_MS = 150;
 /** 대형 창 합성이 한 장 멈칫해도 비행 궤적이 건너뛰지 않도록 프레임당 최대 진행 시각을 제한한다. */
 const CHAT_HOP_MAX_STEP_MS = 34;
 const MAX_ACTOR_CANVAS_PX = 112;
@@ -210,8 +208,7 @@ export function CompanionChatHop({
   const calmNow = readReducedMotion(request.reducedMotion);
   const mounted = !calmNow && request.phase !== "idle" && request.anchor !== null;
   const [visible, setVisible] = useState(mounted);
-  if (mounted && !visible) setVisible(true);
-  else if (calmNow && visible) setVisible(false);
+  if (calmNow && visible) setVisible(false);
   const layerVisible = !calmNow && visible;
 
   const callbacksRef = useRef({ onLeaving, onDrawn, onLanded, onGone });
@@ -260,6 +257,16 @@ export function CompanionChatHop({
     standRef.current = null;
   };
 
+  const showLayer = (shown: boolean): void => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    // 앉은 제독을 숨기는 것과 같은 장에 보여야 하므로 다음 그리기를 기다리지 않고 바로 적는다.
+    layer.style.visibility = shown ? "visible" : "hidden";
+    if (shown) delete layer.dataset.avatarOccluded;
+    else layer.dataset.avatarOccluded = "true";
+    setVisible(shown);
+  };
+
   const hideHop = (clearShell = true): void => {
     clearTimers();
     dropStand();
@@ -267,7 +274,7 @@ export function CompanionChatHop({
     setWaitingPaint(false);
     lastTargetRef.current = null;
     if (clearShell) setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
-    setVisible(false);
+    showLayer(false);
   };
 
   const placeActorBase = (spot: AvatarHopSpot): void => {
@@ -300,16 +307,6 @@ export function CompanionChatHop({
     }
     cancelFramesRef.current?.();
     cancelFramesRef.current = waitPresentedThen(actor, done);
-  };
-
-  const showLayer = (shown: boolean): void => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    // 앉은 제독을 숨기는 것과 같은 장에 보여야 하므로 다음 그리기를 기다리지 않고 바로 적는다.
-    layer.style.visibility = shown ? "visible" : "hidden";
-    if (shown) delete layer.dataset.avatarOccluded;
-    else layer.dataset.avatarOccluded = "true";
-    setVisible(shown);
   };
 
   const openRetargetRef = useRef<(() => void) | null>(null);
@@ -423,7 +420,7 @@ export function CompanionChatHop({
         const landing = lastPhaseRef.current === "open" && layer !== null && layer.style.visibility === "visible";
         lastPhaseRef.current = "idle";
         lastSeqRef.current = seq;
-        // 내려앉은 비행 아바타가 아직 겹쳐 서 있다. 스스로 걷힌다.
+        // 창 안에서 다른 자리로 이어 날고 있으면 그 이동이 층을 정리한다.
         if (insideRef.current) return;
         hopRef.current?.cancel();
         const seat = landing ? findShownSeat(shellRef.current, layer) : null;
@@ -431,7 +428,6 @@ export function CompanionChatHop({
           // 창을 가진 쪽이 기다리다 먼저 끝냈지만 앉을 제독이 아직 비어 있다. 그려질 때까지 비행 아바타가 자리를 지킨다.
           clearTimers();
           releaseOpenFlag();
-          setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
           whenPainted(() => findShownSeat(shellRef.current, layer!)?.element ?? null, () => hideHop(), SEAT_PAINT_WAIT_MS);
           return;
         }
@@ -613,18 +609,10 @@ export function CompanionChatHop({
           () => {
             if (lastSeqRef.current !== seq || lastPhaseRef.current !== "open") return;
             notifyDrawnOnce();
-            dropStand();
-            const own = { flight: { to: lastTargetRef.current === "corner" ? "corner" as const : "chat" as const, durationMs: 0, onLeft: () => undefined, onLanded: () => undefined }, flying: true };
-            insideRef.current = own;
-            lastTargetRef.current = null;
-            setShellHopState(shellRef.current, { target: null, opening: false, closing: false });
-            waitTimerRef.current = window.setTimeout(() => {
-              waitTimerRef.current = 0;
-              if (insideRef.current !== own) return;
-              insideRef.current = null;
-              hopRef.current?.cancel();
-              showLayer(false);
-            }, LANDED_HOLD_MS);
+            // 도착을 알리면 창이 카드 크기로 줄어 비행 층의 기준점이 바뀐다.
+            // 그 전에 그려진 제독과 비행 아바타를 같은 장에서 맞바꾼다.
+            hop.cancel();
+            hideHop();
             callbacksRef.current.onLanded?.();
           },
           SEAT_PAINT_WAIT_MS,

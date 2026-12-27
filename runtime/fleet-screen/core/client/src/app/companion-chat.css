@@ -551,10 +551,11 @@
 .companion-chat-card[data-placing] :is(.objective-records-side-bar, .conversation-stage, .conversation-band) {
   transition: none;
 }
-.companion-chat-card[data-placing][data-widened] > .screen-root-frame { opacity: 0; }
+/* 배치 중에는 배경과 닫기 단추도 본문과 함께 가린다. 비행 층은 카드 밖에서 계속 움직인다. */
+.companion-chat-card[data-placing][data-widened] { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened]:not([data-placing]) > .screen-root-frame {
+  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened]:not([data-placing], [data-hop-closing]) {
     animation: companion-chat-unfold 140ms ease-out;
   }
 }
