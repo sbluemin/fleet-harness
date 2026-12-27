@@ -153,10 +153,15 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
         }}
       />
     );
+    const selection = question.options.length > 0
+      ? t(question.multiSelect ? "group.decision.chooseMany" : "group.decision.chooseOne")
+      : null;
     const isLast = at === decision.questions.length - 1;
     return (
       <div key={question.id} className="group-card-question">
-        {question.header ? <span className="group-card-header">{question.header}</span> : null}
+        {question.header || selection ? (
+          <span className="group-card-header">{[question.header, selection].filter(Boolean).join(" · ")}</span>
+        ) : null}
         <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
         {question.evidence ? (
           <div className="group-card-source">
@@ -167,7 +172,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
             })}
           </div>
         ) : null}
-        {question.options.map((option, optionAt) => {
+        {question.options.map((option) => {
           const on = (picks[question.id] ?? []).includes(option.id);
           const subId = `${idBase}-${question.id}-${option.id}`;
           // 줄 전체가 선택지다 — 단추(이름)의 클릭·Enter·Space 도 여기로 올라와 한 번 고른다. 설명 속 조작 요소(링크·코드 복사
@@ -188,7 +193,9 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
                 aria-describedby={option.description ? subId : undefined}
                 disabled={busy}
               >
-                <span className="group-card-key" aria-hidden="true">{String.fromCharCode(65 + optionAt)}</span>
+                <span className="group-card-key" data-single={!question.multiSelect || undefined} aria-hidden="true">
+                  {on ? (question.multiSelect ? "✓" : "●") : null}
+                </span>
                 <span className="group-card-choice-text">{option.label}</span>
               </button>
               {option.description ? <div id={subId} className="group-card-choice-sub"><CardMarkdown text={option.description} language={locale} /></div> : null}

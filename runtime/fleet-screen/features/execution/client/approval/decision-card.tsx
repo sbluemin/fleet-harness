@@ -102,7 +102,7 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
   const openObjective = () => {
     if (objectiveId) openObjectiveFromCluster(board.objectives.find((item) => item.id === objectiveId)?.theaterId, objectiveId);
   };
-  // 목표가 있는 질문도 첫 물음으로 구별한다.
+  // 질문은 사령관 옆에 목표를, 다음 줄에 첫 물음을 보여 준다.
   const question = decision.kind === "ask" ? decision.ask.questions[0]?.text : null;
   let body: ReactNode;
   if (decision.kind === "ask") body = <CommodoreAskCard ask={decision.ask} theaterId={commodoreId} t={ct} language={language} onEnded={onEnded} />;
@@ -110,7 +110,7 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
   else if (decision.kind === "review" && !decision.hold) body = <DirectReviewAction objective={decision.objective} language={language} />;
   else body = renderInboxDetail(decision.objective.id, decision.kind, { language, onEnded });
   return (
-    <DecisionFrame {...fold} decision={decision} subject={question || (title ? <><SwarmGlyph mode={executionMode} />{title}</> : null)} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
+    <DecisionFrame {...fold} decision={decision} askTitle={question ? title : null} subject={question || (title ? <><SwarmGlyph mode={executionMode} />{title}</> : null)} reason={reason} {...(title ? { linkLabel: ct("commodore.inbox.open"), link: openObjective } : {})}>
       {body}
     </DecisionFrame>
   );
@@ -118,8 +118,9 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
 
 interface Fold { readonly open: boolean; readonly onToggle: () => void }
 
-function DecisionFrame({ decision, subject, reason, linkLabel, link, open, onToggle, children }: Fold & {
+function DecisionFrame({ decision, askTitle, subject, reason, linkLabel, link, open, onToggle, children }: Fold & {
   readonly decision: PersonDecision;
+  readonly askTitle?: string | null;
   readonly subject?: ReactNode;
   readonly reason?: string;
   readonly linkLabel?: string;
@@ -135,7 +136,7 @@ function DecisionFrame({ decision, subject, reason, linkLabel, link, open, onTog
         <button type="button" className="approval-fold" aria-expanded={open} onClick={onToggle}>
           <span className="approval-decider"><DeciderAvatar decision={decision} size={28} /></span>
           <span className="approval-card-head" id={titleId}>
-            <span className="approval-card-title">{useDeciderName()(decision)}</span>
+            <span className="approval-card-title" title={askTitle ?? undefined}>{useDeciderName()(decision)}{askTitle && <> · {askTitle}</>}</span>
             <span className="approval-card-from">{decision.kind === "ask" && subject ? subject : <>{what}{subject && <> · {subject}</>}</>}</span>
           </span>
           {open ? null : <ChevronGlyph direction="down" />}

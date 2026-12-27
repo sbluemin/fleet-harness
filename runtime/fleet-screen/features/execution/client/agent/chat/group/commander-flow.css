@@ -1093,6 +1093,12 @@
   overflow-wrap: anywhere;
 }
 
+.commander-flow-stage-body[data-flow-record-body="outcome"]:focus {
+  border-radius: var(--radius-xs);
+  box-shadow: var(--focus-face);
+  background: var(--wash-hover);
+  scroll-margin-block: var(--space-4);
+}
 .commander-flow-stage-body {
   position: relative;
   min-width: 0;
