@@ -110,7 +110,10 @@ function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, ya
   lod.position.set(x, layout.carrier.waterY, z);
   lod.rotation.y = yaw;
   const arrangement = parking[kind];
-  const distances = arrangement ? [0, 149, 302] : [0, 108, 226];
+  // The plaza faces the stern, 108 m nearer than the centre of the ship.
+  // Keep its gallery in the first level even when approaching from the gate.
+  const near = kind === "Center" ? 205 : 149;
+  const distances = arrangement ? [0, near, 302] : [0, 108, 226];
   distances.forEach((distance, level) => {
     const group = new Group();
     function mount(part: string, poses?: Pose[], height = 0) {
