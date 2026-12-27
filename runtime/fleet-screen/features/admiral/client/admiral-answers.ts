@@ -48,17 +48,21 @@ export function readAnswerFlow(transcript: readonly AdmiralTranscriptEntry[]): A
 
   const retry = new Map(questions.flatMap((entry) => entry.retryOf ? [[entry.retryOf, entry.questionId] as const] : []));
   const latest = (id: string): string => { let at = id; for (let next = retry.get(at); next; next = retry.get(at)) at = next; return at; };
-  const settled = new Map(answers.flatMap(({ answer }) => answer.questionIds.map((id) => [id, answer.failedIds?.includes(id) ? "failed" : "answered"] as const)));
+  const next = new Map(answers.flatMap((entry) => entry.answer.replaces !== undefined ? [[entry.answer.replaces, entry] as const] : []));
+  const current = (entry: TextEntry): TextEntry => { let at = entry; for (let by = next.get(at.seq); by; by = next.get(at.seq)) at = by; return at; };
+  const settled = new Map(answers.flatMap((entry) => entry.answer.questionIds.map((id) => [id, { failed: entry.answer.failedIds?.includes(id) === true, by: entry }] as const)));
+  /** 그 말에 온 마지막 글. 아직 못 받은 질문의 줄은 여기에만 단다. */
   const lastFor = new Map(answers.flatMap((entry) => entry.answer.asked.map(({ seq }) => [seq, entry] as const)));
-  const solved = new Set(answers.flatMap(({ answer }) => answeredSome(answer) ? answer.asked.map(({ seq }) => seq) : []));
+  /** 그 말을 풀어 준 답. 전하지 못했다는 알림은 답의 자리를 가로채지 않는다. */
+  const solvedBy = new Map(answers.flatMap((entry) => answeredSome(entry.answer) ? entry.answer.asked.map(({ seq }) => [seq, current(entry)] as const) : []));
 
   const lineOf = (entry: QuestionEntry): AdmiralAskLine => {
     const id = latest(entry.questionId);
-    const answerSeq = lastFor.get(entry.messageSeq)?.seq;
+    const outcome = settled.get(id);
     return {
       questionId: id, commodoreId: entry.commodoreId, alias: entry.commodoreAlias, question: entry.question, joined: entry.joined === true,
-      state: settled.get(id) ?? (id === entry.questionId ? "waiting" : "again"),
-      ...(answerSeq !== undefined ? { answerSeq } : {}),
+      state: outcome ? outcome.failed ? "failed" : "answered" : id === entry.questionId ? "waiting" : "again",
+      ...(outcome && !outcome.failed ? { answerSeq: current(outcome.by).seq } : {}),
     };
   };
   const once = (rows: readonly AdmiralAskLine[]) => [...new Map(rows.map((row) => [row.questionId, row])).values()];
@@ -72,16 +76,15 @@ export function readAnswerFlow(transcript: readonly AdmiralTranscriptEntry[]): A
     const first = transcript.filter((entry): entry is TextEntry => entry.kind === "text" && entry.messageSeq === messageSeq && !entry.answer && !entry.planId);
     const lead = first.at(-1)?.seq ?? own.at(-1)!.seq;
     lines.set(lead, once(own.map(lineOf)));
-    const by = solved.has(messageSeq) ? lastFor.get(messageSeq) : undefined;
+    const by = solvedBy.get(messageSeq);
     if (by) for (const entry of first) { replacedBy.set(entry.seq, by); leadOf.set(entry.seq, lead); }
   }
 
   const hidden = new Set<number>();
   const spent = new Set<number>();
   const unanswered = new Set<number>();
-  const next = new Map(answers.flatMap((entry) => entry.answer.replaces !== undefined ? [[entry.answer.replaces, entry] as const] : []));
   for (const entry of answers) {
-    if (!entry.answer.asked.some(({ seq }) => solved.has(seq))) unanswered.add(entry.seq);
+    if (!entry.answer.asked.some(({ seq }) => solvedBy.has(seq))) unanswered.add(entry.seq);
     const by = next.get(entry.seq);
     if (by && continuesAnswer(transcript, entry.seq, by.seq)) { hidden.add(entry.seq); continue; }
     const seqs = new Set(entry.answer.asked.map(({ seq }) => seq));
@@ -93,9 +96,9 @@ export function readAnswerFlow(transcript: readonly AdmiralTranscriptEntry[]): A
       if (!answeredSome(entry.answer) && told.every((row) => row.state === "answered")) spent.add(entry.seq);
       lines.set(entry.seq, told);
       leadOf.set(entry.seq, entry.seq);
-      replacedBy.set(entry.seq, lastFor.get(entry.answer.asked[0]!.seq) ?? by);
+      replacedBy.set(entry.seq, current(by));
     } else {
-      const open = rows.filter((row) => row.state !== "answered");
+      const open = entry.answer.asked.some(({ seq }) => lastFor.get(seq) === entry) ? rows.filter((row) => row.state !== "answered") : [];
       if (open.length) lines.set(entry.seq, open);
     }
   }

@@ -1841,6 +1841,15 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(flow.hidden.has(11)).toBe(true);
     expect(flow.lines.get(12)?.map((line) => [line.questionId, line.state])).toEqual([["page", "failed"]]);
 
+    // 전하지 못했다는 알림은 이미 받은 답을 가리거나 첫 답의 자리를 가로채지 않는다.
+    const lost = [...answered, asked(13, "page2", 4, { retryOf: "page" }), text(14, { answer: { questionIds: ["page2"], failedIds: ["page2"], asked: both } })];
+    const kept = readAnswerFlow(lost);
+    expect(kept.hidden.has(12) || kept.replacedBy.has(12)).toBe(false);
+    expect(kept.replacedBy.get(7)?.seq).toBe(12);
+    expect(kept.lines.get(7)?.map((line) => [line.state, line.answerSeq])).toEqual([["answered", 12], ["failed", undefined]]);
+    expect(kept.lines.has(12)).toBe(false);
+    expect(kept.lines.get(14)?.map((line) => line.state)).toEqual(["failed"]);
+
     // 다시 물은 뒤 말을 나눴으면 새 답은 끝에 서고 앞 답은 줄로 남는다.
     const later = [...answered, asked(13, "page2", 4, { retryOf: "page" }), said(14), text(15, { answer: { questionIds: ["page2"], asked: both, replaces: 12 } })];
     const end = readAnswerFlow(later);

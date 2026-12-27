@@ -913,13 +913,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       if (seq === undefined || seq <= state.clearedThrough) return null;
       return transcript.find((entry) => entry.kind === "message" && entry.seq === seq) ?? null;
     },
-    /** 질문 원장은 하루 뒤 비우므로 다시 물을 때는 대화 기록에서 찾는다. */
-    askedQuestion(questionId: string) {
-      const rows = transcript.flatMap((entry) => entry.kind === "question" && entry.seq > state.clearedThrough
-        && (entry.questionId === questionId || entry.retryOf === questionId) ? [entry] : []);
-      const own = rows.filter((entry) => entry.questionId === questionId);
-      return own[0] ? { ...own[0], messageSeqs: own.map((entry) => entry.messageSeq), retriedBy: rows.findLast((entry) => entry.retryOf === questionId)?.questionId } : null;
-    },
     lastPersonMessage: (): number | undefined => transcript.findLast((entry) => entry.kind === "message")?.seq,
     /** 합친 답이 풀어 주는 사람의 말과, 같은 말에 앞서 쓴 합친 답. 지운 대화의 말은 싣지 않는다. */
     answerContext(messageSeqs: readonly number[]) {
@@ -929,7 +922,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       for (const entry of live) if (entry.kind === "text" && entry.answer?.asked.some(({ seq }) => wanted.has(seq))) for (const { seq } of entry.answer.asked) wanted.add(seq);
       const asked = live.flatMap((entry) => entry.kind === "message" && wanted.has(entry.seq) ? [{ seq: entry.seq, text: clipText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), MAX_ASKED_TEXT) }] : []);
       const earlier = live.flatMap((entry) => entry.kind === "text" && (entry.messageSeq !== undefined && wanted.has(entry.messageSeq) || entry.answer?.asked.some(({ seq }) => wanted.has(seq))) ? [entry] : []);
-      return { asked, earlier, replaces: earlier.findLast((entry) => entry.answer)?.seq };
+      return { asked, earlier };
     },
     /** 화면에 불러온 범위나 작전 원장의 보존 기간과 무관하게 그때 고른 보고 한 건만 읽는다. */
     reportText({ seq, delegationId }: AdmiralReportRef): string | null {

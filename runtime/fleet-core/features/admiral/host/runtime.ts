@@ -160,7 +160,7 @@ interface PendingTurn {
   readonly sourceMessageSeq?: number;
   readonly images?: AdmiralMessageImages;
   /** 사령관의 답을 전하는 턴이 풀어 줄 질문과 사람의 말. */
-  readonly answer?: () => QuestionOutcome;
+  readonly answer?: { readonly outcome: () => QuestionOutcome; readonly prompt: (remembers: boolean) => string };
   readonly done?: (delivered: boolean) => void;
 }
 
@@ -219,8 +219,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let answerShown = 0;
   /** 합친 답을 적었거나 다시 물었다. 둘 다 아니면 전하지 못한 것이다. */
   let answerSettled = false;
-  /** 물은 세션. 그 뒤 세션이 바뀌었으면 제독은 첫 답을 기억하지 못한다. */
-  const askedIn = new Map<string, AdmiralSession | null>();
+  /** 지금 세션에서 물은 사람의 말. 세션이 바뀌면 비운다. 새 세션에는 지난 대화를 싣지 않는다. */
+  const askedHere = new Set<number>();
   let activeHuman = false;
   let openUIFeedback: string | null = null;
   const turnText: string[] = [];
@@ -899,6 +899,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     session = { ...created, takeSummary: events.takeSummary };
     resident.opened(session, coords);
     needsStartupContext = true;
+    askedHere.clear();
     residentContext.contextWindow = coords.contextWindow;
     residentContext.compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
     deps.store.addRunTotals({ sessions: 1 });
@@ -919,28 +920,28 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return { undelivered: { messageSeq: turn.sourceMessageSeq, ...(willRetry(turn, code) ? { retrying: true as const } : {}) } };
   };
 
-  const answerOf = (outcome: QuestionOutcome | undefined): AdmiralAnswer | undefined => {
+  /** `restates`는 앞서 받은 답까지 담아 다시 쓴 글이라는 뜻이다. 알림이나 새 세션의 답은 이미 받은 답을 대신하지 못한다. */
+  const answerOf = (outcome: QuestionOutcome | undefined, restates: boolean): AdmiralAnswer | undefined => {
     if (!outcome?.messageSeqs.length) return undefined;
-    const { asked, replaces } = deps.store.answerContext(outcome.messageSeqs);
+    const { asked, earlier } = deps.store.answerContext(outcome.messageSeqs);
+    const answers = earlier.filter((entry) => entry.answer);
+    const informed = answers.some(({ answer }) => answer!.questionIds.some((id) => !answer!.failedIds?.includes(id)));
+    const replaces = restates || !informed ? answers.at(-1)?.seq : undefined;
     // 사람이 대화를 지웠으면 이을 말이 없다. 답은 평소 글로 전한다.
     return asked.length ? { questionIds: outcome.questionIds, ...(outcome.failedIds.length ? { failedIds: outcome.failedIds } : {}), asked, ...(replaces !== undefined ? { replaces } : {}) } : undefined;
   };
 
-  /** 어느 요청의 답인지 헷갈릴 때만 사람의 말을, 물은 뒤 세션이 바뀌었으면 앞서 한 답까지 다시 알려 준다. */
+  /** 같은 세션에서 어느 요청의 답인지 헷갈릴 때만 사람의 말을 짚어 준다. */
   const requestNote = (outcome: QuestionOutcome | undefined): string => {
     if (!outcome?.messageSeqs.length) return "";
-    const { asked, earlier } = deps.store.answerContext(outcome.messageSeqs);
-    if (!asked.length) return "";
-    const forgot = outcome.questionIds.some((id) => askedIn.get(id) !== resident.session);
-    const moved = deps.store.lastPersonMessage() !== asked.at(-1)!.seq;
-    return forgot || moved || asked.length > 1
-      ? "This request: " + JSON.stringify({ asked: asked.map((row) => row.text), ...(forgot && earlier.length ? { yourAnswers: earlier.map((entry) => entry.text) } : {}) })
-      : "";
+    const { asked } = deps.store.answerContext(outcome.messageSeqs);
+    if (!asked.length || asked.length === 1 && deps.store.lastPersonMessage() === asked[0]!.seq) return "";
+    return "This request: " + JSON.stringify(asked.map((row) => row.text));
   };
 
   /**
    * 합친 답에서 바로잡은 말을 떼어 낸다. 제독이 정말 한 말만 인용하고, 아니면 맞는 말만 본문에 남긴다.
-   * 앞선 합친 답에서 이미 바로잡은 것은 새 답에도 이어 둔다.
+   * 대신하는 앞 답에서 이미 바로잡은 것은 새 답에도 이어 둔다.
    */
   const settleAnswer = (raw: string, answer: AdmiralAnswer) => {
     const plain = (text: string) => text.replace(/[*_`~]/gu, "").replace(/\s+/gu, " ").trim();
@@ -948,7 +949,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const said = earlier.map((entry) => plain(entry.text));
     const { text, fixes } = parseAnswer(raw);
     const quoted = fixes.filter((fix) => said.some((row) => row.includes(plain(fix.before))));
-    const kept = earlier.flatMap((entry) => entry.answer?.fixes ?? []).filter((fix) => !quoted.some((row) => plain(row.before) === plain(fix.before)));
+    const kept = (answer.replaces === undefined ? [] : earlier).flatMap((entry) => entry.answer?.fixes ?? []).filter((fix) => !quoted.some((row) => plain(row.before) === plain(fix.before)));
     const all = [...new Map([...kept, ...quoted].map((fix) => [plain(fix.before), fix])).values()];
     return {
       text: [text, ...fixes.filter((fix) => !quoted.includes(fix)).map((fix) => fix.after)].filter(Boolean).join("\n\n"),
@@ -969,8 +970,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
     activeReport = batch;
-    const outcome = turn.answer?.();
-    activeAnswer = answerOf(outcome);
+    const outcome = turn.answer?.outcome();
+    activeAnswer = answerOf(outcome, false);
     answerShown = 0;
     answerSettled = false;
     activeHuman = human;
@@ -1050,7 +1051,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const pendingWaves = waiting.length ? wavesNote(waiting, (ship) => ship.commodoreId
         ? deps.commodores.listCommodores().find((row) => row.commodoreId === ship.commodoreId)?.label
         : deps.commodores.listTaskforces?.().find((row) => row.taskforceId === ship.taskforceId)?.name) : "";
-      const prompt = [startupContext, openUIFeedback, context, retries, strandedShips, pendingWaves, pendingApprovals, planNote, crewNote, decisions, human && !staged && questions ? pendingQuestionsNote(questions.list()) : "", turnPrompt(turn), requestNote(outcome), imageIds].filter(Boolean).join("\n\n");
+      // 세션을 연 뒤에야 제독이 앞 답을 기억하는지 안다.
+      const remembers = !!outcome?.messageSeqs.length && outcome.messageSeqs.every((seq) => askedHere.has(seq));
+      if (remembers) activeAnswer = answerOf(outcome, true);
+      const prompt = [startupContext, openUIFeedback, context, retries, strandedShips, pendingWaves, pendingApprovals, planNote, crewNote, decisions, human && !staged && questions ? pendingQuestionsNote(questions.list()) : "", turn.answer ? turn.answer.prompt(remembers) : turnPrompt(turn), remembers ? requestNote(outcome) : "", imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
@@ -1429,14 +1433,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           const text = deps.store.readState().language === "ko"
             ? `제독이 꺼져 있어 ${names} 사령관에게 물어본 답을 전하지 못했어요. 아직 필요하면 다시 물어봐 주세요.`
             : `Admiral was off and couldn’t relay the response from ${names}. Please ask again if you still need it.`;
-          const answer = answerOf(outcome);
+          const answer = answerOf(outcome, false);
           appendTranscript({ kind: "text", turnId, text, ...(answer ? { answer } : {}) });
         },
       } : {}),
-      wake: (prompt, answer, done) => { pendingQueue.push({ prompt, human: false, origin: "answer", answer, done: (delivered) => { if (delivered) answer().questionIds.forEach((id) => askedIn.delete(id)); done(delivered); } }); void drainQueue(); },
+      wake: (prompt, outcome, done) => { pendingQueue.push({ prompt: prompt(false), human: false, origin: "answer", answer: { outcome, prompt }, done }); void drainQueue(); },
       // 끝내 쓰지 못하면 기다리는 줄이 영영 남는다. 받지 못한 것으로 알려 다시 물을 수 있게 한다.
       onUndelivered: (aliases, outcome) => {
-        const answer = answerOf(outcome);
+        const answer = answerOf(outcome, false);
         if (!answer) return;
         const names = maskSensitiveText(aliases.join(", ")).replace(/[`\*_[\]<>\n\r]/gu, " ");
         appendTranscript({ kind: "text", turnId: `adm_${randomUUID()}`, answer, text: deps.store.readState().language === "ko"
@@ -1445,10 +1449,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       },
       source: () => activeAnswer ? activeAnswer.asked.map(({ seq }) => seq) : activeHuman && activeSourceMessageSeq !== undefined ? [activeSourceMessageSeq] : [],
       onAsked: ({ id, commodoreId, commodoreAlias, question, retryOf }, messageSeq, joined) => {
-        if (!joined) askedIn.set(id, resident.session);
+        if (activeHuman && turnActive) askedHere.add(messageSeq);
         if (activeAnswer) answerSettled = true;
         appendTranscript({
-          kind: "question", questionId: id, commodoreId, commodoreAlias, question, messageSeq,
+          kind: "question", questionId: id, commodoreId, commodoreAlias, question: maskSensitiveText(question), messageSeq,
           ...(joined ? { joined: true as const } : retryOf ? { retryOf } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}),
         });
       },
@@ -1720,13 +1724,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       operations.advance(taskId);
       return buildStateView();
     },
-    /** 답을 받지 못한 질문을 사람이 다시 묻는다. 두 번 눌러도 한 번만 묻는다. */
+    /** 답을 받지 못한 질문을 사람이 다시 묻는다. */
     retryQuestion(questionId: string): AdmiralStateView {
-      const asked = deps.store.askedQuestion(questionId);
-      if (!questions || !asked) throw new Error("unknown_question");
-      if (!questions.isPending(questionId) && !asked.retriedBy) {
-        questions.ask(asked.commodoreId, asked.question, { messageSeqs: asked.messageSeqs, retryOf: questionId });
-      }
+      if (!questions) throw new Error("unknown_question");
+      questions.retry(questionId);
       return buildStateView();
     },
     recall: (taskId: string): AdmiralRecallResult => operations.recall(taskId),
