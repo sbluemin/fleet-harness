@@ -60,7 +60,7 @@ The permanent suite is a **minimal product-acceptance suite**, not a catalog of 
 
 - Commits use English Conventional Commits. When editing an existing file, write its comments and generated text in that file's language rather than the session language.
 - `CHANGELOG.md` and `CHANGELOG.ko.md` are compiler-owned outputs; never edit them directly.
-- Author a `.changelog.d/` fragment autonomously only for a product change users perceive as a feature-level delta. Omit otherwise, without a mandatory `no-changelog` declaration. That directory's instructions and the compiler own inclusion details, identity, and bilingual syntax.
+- Author a `.changelog.d/` fragment autonomously for user-facing additions, removals, behavior changes and fixes for problems users could notice in a public release. For internal-only changes and corrections to unreleased features, skip the new fragment without declaring `no-changelog`. That directory's instructions and the compiler own inclusion details, identity, and bilingual syntax.
 
 ## Instruction maintenance
 

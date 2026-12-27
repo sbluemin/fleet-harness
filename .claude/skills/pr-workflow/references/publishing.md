@@ -6,10 +6,10 @@ Check `git status --short --branch` in the topic worktree. Stage the intended pa
 
 For changes to the published Console dependencies, pair the package checks with `pnpm --filter @fleet-console/core exec vitest run tests/published-manifest.test.ts` before pushing. The Console build checks the real manifest. The Core test passes a separate fixture to `scripts/pack-fleet-console-manifest.mjs`, so adding an external such as `undici` to `EXTERNAL_DEP_NAMES` can leave both the fixture input and expected dependencies stale.
 
-For a feature-level product change check `.changelog.d/AGENTS.md`, pending fragments and the released behavior:
+For user-facing changes, including fixes, check `.changelog.d/AGENTS.md` and pending fragments. Compare the change with the last public release.
 
-- New behavior: get the filename with `node scripts/compile-changelog-fragments.mjs --name-for-branch` and commit the fragment with the change.
-- Changing or withdrawing an unreleased feature: amend or remove its existing fragment instead. Apply `changelog-amend` and add one `Changelog-Amend: <file-name>.md` or `Changelog-Remove: <file-name>.md` line per affected file to the PR body.
+- For additions, removals, behavior changes and noticeable fixes, get the filename with `node scripts/compile-changelog-fragments.mjs --name-for-branch` and commit the fragment with the change. For a problem users could encounter in a public release, describe the symptom in one short `Fixed` entry. Combine overlapping notes for the same runtime and release.
+- A correction to an unreleased feature needs no new fragment. Amend its pending note if needed, or remove its branch fragment if the feature is withdrawn. For either edit, apply `changelog-amend` and add one `Changelog-Amend: <file-name>.md` or `Changelog-Remove: <file-name>.md` line per affected file to the PR body.
 - Validate fragments with `node scripts/compile-changelog-fragments.mjs --check`. Documentation and internal-only changes need neither a fragment nor a declaration.
 
 ## Publish the actual diff
