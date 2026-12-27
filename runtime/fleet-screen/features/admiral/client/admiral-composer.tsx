@@ -431,8 +431,9 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
     if (ok !== false) {
       draft.attachments.releaseSent(sent.items.map((item) => item.key));
       if (ok === null) return;
+      // 입안의 말은 갑판에서 답하므로 제독 곁의 보낸 말로 세지 않는다.
       // 보내는 사이 서버를 바꿨으면 지금 제독이 받은 말이 아니다.
-      if (epoch === readAdmiralSnapshot().connectionEpoch) onSent?.();
+      if (!plan && epoch === readAdmiralSnapshot().connectionEpoch) onSent?.();
     } else {
       await draft.compositionSettled();
       if (!draft.read().text && !draft.read().report) {

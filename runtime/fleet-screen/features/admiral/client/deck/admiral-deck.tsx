@@ -281,8 +281,8 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
       return undefined;
     }
     setPane(null);
-    // 접은 뒤의 퀵 입력은 제독과의 보통 대화다.
-    if (kept.current) setAdmiralComposing("chat");
+    // 접은 뒤의 퀵 입력은 제독과의 보통 대화다. 첫 줄 실패로 되돌아갈 때만 입안 모드를 남긴다.
+    if (kept.current || !snap.error) setAdmiralComposing("chat");
     if (!handoverRef.current && homeSpotRef.current()) {
       hopRef.current?.start({ to: () => homeSpotRef.current(), kind: "fold", rest: "hold", reducedMotion: calm });
     }
