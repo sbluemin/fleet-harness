@@ -96,7 +96,7 @@
   display: none;
 }
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .conversation-composer-top:not(:empty) {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   container-type: inline-size;
 }
 :root[data-view-mode="mobile"] .objectives-cm-conversation .group-chat > .group-chat-dock > .commodore-decision-line {

@@ -31,11 +31,15 @@ function advance(springs: Map<WorkingGlyph, Spring>, target: WorkingGlyph, dt: n
   }
 }
 
-/** 캔버스가 놓인 표면의 밝기 극성을 읽는다(더 월드 하늘 위상 → 데스크톱 테마). */
+/** 캔버스가 놓인 표면의 밝기 극성을 읽는다(더 월드 하늘 위상 → 모바일 색상 모드 → 데스크톱 테마). */
 function isLightCapsuleSurface(canvas: HTMLCanvasElement): boolean {
   const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
   if (worldRoot) return worldRoot.getAttribute("data-sky-phase") === "day";
   const root = canvas.ownerDocument.documentElement;
+  if (root.getAttribute("data-view-mode") === "mobile") {
+    const mobileScheme = root.getAttribute("data-mobile-scheme");
+    if (mobileScheme === "light" || mobileScheme === "dark") return mobileScheme === "light";
+  }
   return root.getAttribute("data-theme") === "light";
 }
 
@@ -142,7 +146,7 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
     };
 
     const themeObserver = typeof MutationObserver !== "undefined" ? new MutationObserver(syncTheme) : null;
-    themeObserver?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    themeObserver?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-view-mode", "data-mobile-scheme"] });
     if (worldRoot) themeObserver?.observe(worldRoot, { attributes: true, attributeFilter: ["data-sky-phase"] });
 
     // 비가시(탭 숨김·화면 밖)일 때만 루프를 멈춘다. inert 조상은 가시 전환 중에도 붙을 수 있으므로 정지 조건으로 쓰지 않는다.
