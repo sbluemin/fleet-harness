@@ -1,4 +1,4 @@
-import { Color, DoubleSide, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
+import { ACESFilmicToneMapping, Color, DoubleSide, LinearSRGBColorSpace, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
 import type { PropFinish } from "../../shared/prop-outfit.js";
 import type { WorldProp, WorldPropLevel } from "./contract.js";
 import { propPalette } from "./prop-palette.js";
@@ -83,11 +83,31 @@ vec3 propGlow(vec3 lit, vec3 p) {
   return lit + (1. - lit) * glow * bright * (.03 + .06*pulse + beam*.58);
 }`;
 
+// OutputPass applies Three's ACESFilmicToneMapping and sRGB encoding to the entire bloom
+// target, even for toneMapped:false. Undo the matrices and solve RRTAndODTFit for its
+// positive root. Cap the fit near white (about 2x linear) and keep luminance below bloom.
+const undoWorldOutput = `
+uniform float toneMappingExposure;
+vec3 sceneColor(vec3 display) {
+  vec3 linear = sRGBTransferEOTF(vec4(display, 1.)).rgb;
+  const mat3 outputMatrix = mat3(
+    1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602);
+  const mat3 inputMatrix = mat3(
+    .59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777);
+  vec3 y = clamp(inverse(outputMatrix) * linear, 0., .88);
+  vec3 a = 1. - .983729 * y;
+  vec3 b = .432951 * y - .0245786;
+  vec3 c = .238081 * y + .000090537;
+  vec3 fitted = (b + sqrt(b*b + 4.*a*c)) / (2.*a);
+  vec3 scene = inverse(inputMatrix) * fitted * (.6 / toneMappingExposure);
+  return scene / max(1., luminance(scene));
+}`;
+
 export function propMaterial(prop: WorldProp, style: PropFinish) {
   const palette = propPalette(prop.id);
   const dye = style.color === 1 ? palette.first : style.color === 2 ? palette.second : null;
   const effect = effects[prop.slot];
-  return new ShaderMaterial({
+  const material = new ShaderMaterial({
     vertexColors: true, side: DoubleSide, toneMapped: false,
     uniforms: {
       finish: { value: new Vector4(dye ? palette.hue : -1, masks[prop.id] ?? 0, style.level === 3 ? effect : 0, 0) },
@@ -106,8 +126,14 @@ export function propMaterial(prop: WorldProp, style: PropFinish) {
       varying vec3 lit;
       varying vec3 localPos;
       ${propShine}
-      void main() { gl_FragColor = vec4(propGlow(lit, localPos), 1.); }`,
+      void main() { gl_FragColor = vec4(sceneColor(propGlow(lit, localPos)), 1.); }`,
   });
+  material.onBeforeCompile = (shader, renderer) => {
+    const bloom = shader.outputColorSpace === LinearSRGBColorSpace && renderer.toneMapping === ACESFilmicToneMapping;
+    const output = bloom ? undoWorldOutput : "vec3 sceneColor(vec3 display) { return display; }";
+    shader.fragmentShader = output + shader.fragmentShader;
+  };
+  return material;
 }
 
 const tau = Math.PI * 2;
