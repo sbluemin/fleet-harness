@@ -1,3 +1,4 @@
+import { isNavalWalkway } from "./regions/naval-base/ground.js";
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { PLAZA, WORLD_CAMPFIRE_BENCH_POS } from "./plaza-layout.js";
 import {
@@ -610,13 +611,14 @@ function computeTerrainArmRatio(
   camY: number,
   camZ: number,
   getGroundHeight: (x: number, z: number) => number,
+  liftAllowance: number,
 ): number {
   let clearT = 0;
   let clearExcess = Number.NEGATIVE_INFINITY;
   for (let i = 1; i <= TERRAIN_ARM_SAMPLES; i += 1) {
     const t = i / TERRAIN_ARM_SAMPLES;
     const ground = getGroundHeight(lookX + (camX - lookX) * t, lookZ + (camZ - lookZ) * t);
-    const excess = ground + TERRAIN_SIGHT_CLEARANCE_MARGIN - (lookY + (camY - lookY) * t) - MAX_TERRAIN_SIGHT_LIFT;
+    const excess = ground + TERRAIN_SIGHT_CLEARANCE_MARGIN - (lookY + (camY - lookY) * t) - liftAllowance;
     if (excess > 0) {
       const cross = clearExcess > Number.NEGATIVE_INFINITY ? -clearExcess / (excess - clearExcess) : 0;
       return clearT + cross / TERRAIN_ARM_SAMPLES;
@@ -5484,14 +5486,20 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const lookZ = cameraTarget.z + lateralShiftZ;
       let desiredArmRatio = 1;
       if (opts.lifecycle === "open" && opts.cameraMode === "follow") {
+        // 기지 경사에서는 저각 전용 시야 보정량을 미리 빼지 않는다.
+        // 실제로 다리와 카메라 사이에 지형이 솟을 때만 추적 거리가 줄어든다.
+        const quay = NAVAL_BASE_ENABLED && player.onGround && !activeSeat &&
+          !overviewMode && !cinemaFraming && !customizerFraming && !districtFraming &&
+          isNavalWalkway(player.x, player.z);
         desiredArmRatio = computeTerrainArmRatio(
           lookX,
-          lookY,
+          quay ? Math.min(lookY, player.y + 0.36) : lookY,
           lookZ,
           lookX + Math.sin(effYaw) * Math.cos(effPitch) * finalDist,
           lookY + Math.sin(effPitch) * finalDist,
           lookZ + Math.cos(effYaw) * Math.cos(effPitch) * finalDist,
           opts.getGroundHeight,
+          quay ? 0 : MAX_TERRAIN_SIGHT_LIFT,
         );
       }
       // 벽이 다가올 때는 바로 당기고, 트이면 천천히 되돌린다.
