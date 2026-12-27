@@ -59,7 +59,7 @@ function cuts(start: number, end: number, values: number[]): number[] {
 
 // 접합부와 경사로 양끝을 격자 꼭짓점으로 고정한다.
 function pad(face: Face, x0: number, x1: number, z0: number, z1: number, level?: number): void {
-  const xs = cuts(x0, x1, [374, 390, 391, 394, 397]);
+  const xs = cuts(x0, x1, [374, 387, 390, 394, 397]);
   const zs = cuts(z0, z1, [-336, -288, -121, -103, -78, 34, slipway.lowZ0, slipway.lowZ1, 86, 90, 102, 288, 336]);
   const vertex = (x: number, z: number): Vertex => [x, (level ?? navalGroundHeight(x, z)) + 0.018, z];
   for (let i = 1; i < xs.length; i++) {
@@ -89,6 +89,21 @@ function seawall(face: Face, x0: number, z0: number, x1: number, z1: number, lev
   }
 }
 
+/** 신호 요새 서쪽의 10m 경사를 밟음판으로 덮는다. 이동은 동일한 경사에서 연속으로 처리한다. */
+function stairs(face: Face): void {
+  const count = 36;
+  for (let i = 0; i < count; i++) {
+    const x = 387 + 10 * i / count, end = 387 + 10 * (i + 1) / count;
+    const y = navalGroundHeight(end, -86) + 0.022;
+    const bottom = navalGroundHeight(x, -86) + 0.016;
+    face([x, y, -94], [x, y, -82], [end, y, -82], [end, y, -94]);
+    face([x, bottom, -94], [x, bottom, -82], [x, y, -82], [x, y, -94]);
+    for (const z of [-94, -82]) {
+      face([x, bottom, z], [x, y, z], [end, y, z], [end, y - 0.006, z]);
+    }
+  }
+}
+
 export function buildRevetment(materials: NavalMaterials): Group {
   const root = new Group();
   root.name = "naval-quays";
@@ -99,9 +114,15 @@ export function buildRevetment(materials: NavalMaterials): Group {
     pad(face, lookout.x0, lookout.x1, deck.z1, lookout.z1, pier.y);
   });
   faces(root, weatheredStone(materials.limestone), face => {
+    stairs(face);
     for (const [index, q] of NAVAL_COAST.entries()) {
       const prev = NAVAL_COAST[index - 1];
-      if (prev) seawall(face, prev.x1, q.z0, q.x1, q.z0);
+      const west = Math.max(q.x0, center.x);
+      if (prev) {
+        seawall(face, prev.x1, q.z0, q.x1, q.z0);
+        seawall(face, west, q.z0, Math.max(prev.x0, center.x), q.z0);
+      }
+      if (west > center.x) seawall(face, west, q.z1, west, q.z0);
       if (q === base.quays.central) {
         seawall(face, q.x1, q.z0, q.x1, deck.z0);
         seawall(face, q.x1, deck.z1, q.x1, q.z1);

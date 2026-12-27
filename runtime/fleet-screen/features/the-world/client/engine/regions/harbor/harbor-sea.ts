@@ -20,7 +20,7 @@ const RIVER_SHORE = 1.12;
 /** 시냇물 수면이 끝나는 자리와 겹쳐 서로 옅어지는 구간. */
 const RIVER_START = -124;
 const RIVER_GRID_START = -38;
-const INNER = { x0: RIVER_GRID_START, x1: 134, z: 330 } as const;
+const INNER = { x0: RIVER_GRID_START, x1: NAVAL_BASE_ENABLED ? 204 : 134, z: NAVAL_BASE_ENABLED ? 370 : 330 } as const;
 /** 지형이 끝나는 동쪽 변(지역 기준 x). 그 너머는 해안선과 상관없이 모두 바다다. */
 const LAND_END = WORLD_TERRAIN_SIZE / 2 - PLACE.x;
 /** 카메라에서 이 거리 사이에 바다가 하늘로 녹는다. 끝은 카메라 far 안쪽이라 잘린 단면이 보이지 않는다. */
@@ -288,7 +288,8 @@ function axis(start: number, bands: readonly (readonly [end: number, step: numbe
 
 /** 물가까지의 거리. 지형이 끝나는 변에서는 산줄기 밑에서 미리 깊어져, 그 너머 바다가 물가 없이 이어진다. */
 function seaDistance(x: number, z: number): number {
-  const d = NAVAL_BASE_ENABLED ? Math.min(shoreDistance(x, z), navalSeaDistance(x, z)) : shoreDistance(x, z);
+  if (NAVAL_BASE_ENABLED && Math.abs(z) <= NAVAL_BASE_LAYOUT.coast.z1) return navalSeaDistance(x, z);
+  const d = shoreDistance(x, z);
   const beyond = x - (LAND_END - 34);
   return beyond > 0 ? Math.max(d, Math.min(80, beyond * 3)) : d;
 }
@@ -335,7 +336,7 @@ function createSeaGrid(
     }
   }
 
-  if (riverStep > 0) {
+  if (riverStep > 0 && !NAVAL_BASE_ENABLED) {
     // 상류는 중심선을 따라가는 띠다. 격자가 시작하는 x에서 끝난다.
     const across = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5];
     const count = Math.round((RIVER_GRID_START - RIVER_START) / riverStep);

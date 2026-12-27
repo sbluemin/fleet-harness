@@ -62,8 +62,16 @@ function berthFloor(lx: number, lz: number, original: number): number {
 
 /** 시각 물가용 거리. 안벽 밑으로 수면을 조금 넣어 파도와 타일 사이의 틈을 막는다. */
 export function navalSeaDistance(lx: number, lz: number): number {
+  const x = lx + center.x;
+  // 수면 격자 생성 때만 계산한다. 직각으로 꺾이는 각 모서리에서도 포말 띠가 이어진다.
+  let distance = Infinity;
+  for (const q of NAVAL_COAST) {
+    const dz = Math.max(q.z0 - lz, lz - q.z1, 0);
+    const dx = Math.max(0, x - q.x1);
+    distance = Math.min(distance, Math.hypot(dx, dz));
+  }
   const q = coastAt(lz);
-  return q ? lx + center.x - q.x1 + 1.2 : Infinity;
+  return 1.2 + (q && x < q.x1 ? Math.max(-2, x - q.x1) : distance);
 }
 
 /** 외항을 포함해 부두가 점유하는 평면. 성벽 서쪽은 반원이고 서문 앞만 길과 이음새를 둔다. */
@@ -95,8 +103,8 @@ export function navalGroundHeight(x: number, z: number): number {
   if (Math.abs(z) >= 190) return 3.2 + 2.8 * ramp(288, 336, Math.abs(z));
   if (z <= quays.central.z0) {
     // 사령부 동관은 평탄하게 두고 신호탑 길은 북쪽 조선소와 남쪽 광장에서 올라간다.
-    const north = ramp(-105, -121, z);
-    const east = ramp(391, 397, x);
+    const north = ramp(-110, -121, z);
+    const east = ramp(387, 397, x);
     const rise = Math.min(ramp(-65, -78, z), ramp(-110, -103, z));
     return plazaY + (quays.north.y - plazaY) * north +
       (quays.signal.y - plazaY) * rise * east;
@@ -143,7 +151,9 @@ export const navalGround: RegionGround = {
   blocked(lx, lz) {
     const x = lx + center.x;
     if (onPier(x, lz)) {
-      if (inside(x, lz, pier.lookout)) return lz > pier.lookout.z1 - 0.45;
+      if (inside(x, lz, pier.lookout) && lz > pier.deck.z1 - 0.52) {
+        return lz > pier.lookout.z1 - 0.45 || x < pier.lookout.x0 + 0.45 || x > pier.lookout.x1 - 0.45;
+      }
       return x > pier.deck.x1 - 0.6 || lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
     }
     if (Math.abs(lz) >= 240) return true;
