@@ -2209,7 +2209,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // 첫 선택·로드 중 재선택 경합 보완: 부트스트랩 이후 변경된 최신 선택 대상을 즉시 재전달한다.
       emitStateChanged();
       emitChatTargetChanged();
-      if (!deps.showChatInactive && chatOpen && !quitting && !disposed && created.isVisible()) {
+      if (!deps.showChatInactive && !chatPresentPending && chatOpen && !quitting && !disposed && created.isVisible()) {
         created.focus();
       }
     });
