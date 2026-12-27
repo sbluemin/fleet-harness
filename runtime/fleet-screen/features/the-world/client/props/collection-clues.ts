@@ -15,7 +15,7 @@ import { STELE_CHAPTERS } from "../activities/stele-story/data.js";
 import { STARLIGHT_POND_POS } from "../engine/scene/scene-types.js";
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import type { WorldStoreSnapshot } from "../world-store.js";
-import { destinationFor, destinations, type Destination } from "./collection-destinations.js";
+import { destinationAt, destinationFor, type Destination } from "./collection-destinations.js";
 import type { PropText, WorldProp } from "./contract.js";
 import { getPropRecordProgress, getWorldCollectionCost, getWorldOpenSets, getWorldSetProgress, WORLD_PROP_SETS } from "./index.js";
 import { getSeasonMaterial } from "./season-materials.js";
@@ -59,15 +59,18 @@ function targetFor(id: string, state: ClueState, env: ClueConditions): Target | 
   }
   if (id === "rainbow_end:found") {
     const arc = env.rainbow;
-    return arc && !arc.reached && state.weatherMode === "clear" ? { place: "plaza", x: arc.endX, z: arc.endZ } : null;
+    if (!arc || arc.reached || state.weatherMode !== "clear") return null;
+    const point = { x: arc.endX, z: arc.endZ };
+    return { place: destinationAt(point), ...point };
   }
   const place = destinationFor(id);
   if (!place) return null;
-  if (place === "plaza") {
-    if (id === "snowman:built") return state.weatherMode === "snow" ? { place, ...SNOWMAN_PLAZA_SPOT } : null;
+  if (id === "snowman:built") return state.weatherMode === "snow" ? { place, ...SNOWMAN_PLAZA_SPOT } : null;
+  if (id.startsWith("recipe:") || id === "snack_share:given") {
     if (id === "snack_share:given" && !hasAnyHeldSnack(state.activityItems)) return null;
     return { place, x: CAMPFIRE_SEAT_SPEC.x, z: CAMPFIRE_SEAT_SPEC.z };
   }
+  if (place === "plaza") return null;
   const [kind] = id.replace(/^codex:/, "").split(":");
   const local = (spot?: { lx: number; lz: number }) => spot
     ? { place, ...resolveActivitySpotWorldPos({ regionId: place, lx: spot.lx, lz: spot.lz }) } : null;
@@ -96,8 +99,15 @@ function nextStep(prop: WorldProp, state: ClueState, villages: readonly WorldVil
   if (unlock.kind === "complete") return null;
   const cost = state.collection && getWorldCollectionCost(prop.id, state);
   if (cost?.available) return { prop, target: null, progress: 1 };
+  // 조각과 별가루가 충분하고 지역 재료만 부족한 경우 그 재료 한 곳으로 안내한다.
+  if (cost?.fragments && state.collection && state.collection.dust >= cost.dust && cost.missing.length === 1) {
+    const { id } = cost.missing[0]!;
+    const target = targetFor(id, state, env);
+    const material = resolveRoastIngredient(id)?.name ?? BATH_SALTS.find(s => s.itemId === id)?.name;
+    if (target && material) return { prop, target, material, progress: cost.fragments / (cost.fragments + 1) };
+  }
   if (unlock.kind === "discover") {
-    return { prop, target: { place: destinations(prop)[0]!, x: unlock.x, z: unlock.z }, progress: 0 };
+    return { prop, target: { place: destinationAt(unlock), x: unlock.x, z: unlock.z }, progress: 0 };
   }
   if (unlock.kind === "craft") {
     const missing = unlock.costs.filter(c => (state.activityItems[c.id] ?? 0) < c.count);
@@ -120,7 +130,7 @@ function nextStep(prop: WorldProp, state: ClueState, villages: readonly WorldVil
     const { met, min, value } = getPropRecordProgress(rule, state, villages);
     progress += met ? 1 : Math.min(1, value / Math.max(1, min));
     if (target || met) continue;
-    target = rule.source === "fish" ? { place: "plaza", ...STARLIGHT_POND_POS } : targetFor(rule.id, state, env);
+    target = rule.source === "fish" ? { place: destinationAt(STARLIGHT_POND_POS), ...STARLIGHT_POND_POS } : targetFor(rule.id, state, env);
   }
   return target ? { prop, target, progress: progress / rules.length } : null;
 }

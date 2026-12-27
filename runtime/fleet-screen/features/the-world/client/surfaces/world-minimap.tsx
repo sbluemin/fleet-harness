@@ -152,8 +152,8 @@ export interface WorldMinimapProps {
   readonly operationFlag?: WorldOperationFlag | null | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly clue?: CollectionClue | null;
-  readonly onFollowClue?: (clue: CollectionClue, label: string) => void;
-  readonly onBrowseClues?: () => void;
+  readonly onFollowClue?: (x: number, z: number, label: string) => void;
+  readonly onClueBook?: (page: "catalog" | "workshop") => void;
   readonly onChangeMode: (mode: WorldMinimapMode) => void;
   readonly onWarpToPlaza: () => void;
   readonly onWarpToVillage: (village: WorldVillageSpec) => void;
@@ -177,7 +177,7 @@ export const WorldMinimap = memo(
       locale,
       clue,
       onFollowClue,
-      onBrowseClues,
+      onClueBook,
       onChangeMode,
       onWarpToPlaza,
       onWarpToVillage,
@@ -800,7 +800,8 @@ export const WorldMinimap = memo(
           title={target ? t("theWorld.collection.visit", { place }) : t("theWorld.collection.view")}
           onClick={() => {
             if (expanded) onChangeMode("compact");
-            onFollowClue?.(clue, place);
+            if (target) onFollowClue?.(target.x, target.z, place);
+            else onClueBook?.("workshop");
           }}>
           <strong>
             <WorldIcon name={target ? "sparkle" : "tool"} size={14} tone="amber" />
@@ -811,7 +812,7 @@ export const WorldMinimap = memo(
             ? `${place} · ${pickActivityText(clue.material, locale)}`
             : pickActivityText(clue.prop.hint, locale)}</span>
         </button>
-        <button type="button" onClick={onBrowseClues} title={t("theWorld.collection.catalog")}
+        <button type="button" onClick={() => onClueBook?.("catalog")} title={t("theWorld.collection.catalog")}
           aria-label={pickActivityText({ ko: "도감에서 실마리 바꾸기", en: "Change clue in collection" }, locale)}>
           <WorldIcon name="scroll" size={16} tone="teal" />
         </button>
