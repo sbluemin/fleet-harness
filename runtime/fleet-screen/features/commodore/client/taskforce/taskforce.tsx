@@ -775,7 +775,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   }, []);
   // 새로고침으로 방에 바로 들어오면 첫 읽기가 연결 준비보다 앞설 수 있다.
   const listed = useTaskforces().some((room) => room.id === id);
-  useEffect(() => { void loadTaskforce(id, false, activeServer); }, [id, activeServer, listed]);
+  useEffect(() => { void loadTaskforce(id); }, [id, listed]);
   const bySeq = useMemo(() => new Map(entries.map((entry) => [entry.seq, entry])), [entries]);
   const supersedes = useMemo(() => analyzeTaskforceSupersedes(entries), [entries]);
   const unreadCount = useMemo(
