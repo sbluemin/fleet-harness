@@ -1,9 +1,8 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { pickActivityText } from "../activities/activity-contract.js";
-import { BATH_SALTS } from "../activities/bath-salts/catalog.js";
 import { SLED_ROUTES } from "../activities/alpine-sled/sled-courses.js";
 import { SLED_ROUTE_COPY } from "../activities/alpine-sled/sled-copy.js";
 import { CANYON_ECHO_SPOTS } from "../activities/canyon-echo/data.js";
@@ -15,9 +14,15 @@ import { resolveRoastIngredient } from "../activities/shell-snack-share/catalog.
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import { playDistrictHover } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
-import type { PropRecord, WorldProp } from "../props/contract.js";
-import { getPropRecordProgress, getWorldPropStatus, getWorldSetProgress, WORLD_PROP_SETS } from "../props/index.js";
-import { craftWorldPropResult, useWorldStore } from "../world-store.js";
+import { destinations } from "../props/collection-destinations.js";
+import type { PropRecord, WorldProp, WorldCollection as CollectionState } from "../props/contract.js";
+import {
+  getPropRecordProgress, getWorldCollectionCost, getWorldPropLevel, getWorldPropStatus,
+  getWorldSetProgress, getWorldWorkshopRank, WORLD_PROPS, WORLD_PROP_SETS, WORLD_WORKSHOP,
+} from "../props/index.js";
+import { WorldCollectionClue } from "./world-collection-clue.js";
+import { WorldMaterialBag, materialName } from "./world-material-bag.js";
+import { craftWorldBlueprint, craftWorldPropResult, useWorldStore } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { PropArt } from "./world-prop-art.js";
 import "./world-collection.css";
@@ -35,16 +40,6 @@ interface CollectionProps extends CollectionActions {
   page: CollectionPage;
   changePage: (page: CollectionPage | "stamps" | "fish") => void;
 }
-
-type Destination = WorldRegionId | "plaza";
-
-const locations: Readonly<Record<string, Destination>> = {
-  "codex:mushroom": "springs", "codex:shell": "harbor", "codex:drift": "harbor",
-  mushroom: "springs", bath_salt: "springs", onsen: "springs", shell: "harbor", drift: "harbor",
-  stele: "forest", sled: "alpine", stone_tower: "alpine", echo: "canyon",
-  constellation: "maple", hide_seek: "sunflower", bubble: "sunflower", boat: "wetland", stone_skip: "wetland",
-  recipe: "plaza", snack_share: "plaza", snowman: "plaza",
-};
 
 function conditionLabel(rule: PropRecord, locale: ConsoleLocale | undefined): string {
   const t = getWorldT(locale);
@@ -65,59 +60,76 @@ function conditionLabel(rule: PropRecord, locale: ConsoleLocale | undefined): st
   return label ? pickActivityText(label, locale) : "";
 }
 
-function destinations(prop: WorldProp): Destination[] {
-  const { unlock } = prop;
-  if (unlock.kind === "discover") {
-    const area = WORLD_REGION_SITES.find(site => Math.hypot(unlock.x - site.x, unlock.z - site.z) <= site.radius);
-    return [area?.id ?? "plaza"];
-  }
-  const sources = unlock.kind === "craft" ? unlock.costs : unlock.kind === "all" ? unlock.conditions
-    : unlock.kind === "record" ? [unlock] : [];
-  const places = new Set<Destination>();
-  for (const { id } of sources) {
-    const [kind, sub] = id.split(":");
-    if (kind === "sound") {
-      const sound = SOUND_BOTTLES.find(row => row.recordId === id);
-      if (sound) places.add(sound.regionId);
-    } else if (kind === "scenic" || kind === "thought") {
-      const site = WORLD_REGION_SITES.find(s => s.id === sub);
-      if (site) places.add(site.id);
-    } else if (kind) {
-      const area = locations[kind === "codex" ? `codex:${sub}` : kind];
-      if (area) places.add(area);
-    }
-  }
-  return [...places];
+function WorkshopRank({ collection, en }: { collection: CollectionState; en: boolean }) {
+  const total = Object.values(collection.fragments).reduce((sum, count) => sum + count, 0);
+  const rank = getWorldWorkshopRank(collection);
+  const remaining = Math.max(0, (rank === 1 ? WORLD_WORKSHOP.rank2 : WORLD_WORKSHOP.rank3) - collection.collected);
+  const growth = Math.max(0, WORLD_WORKSHOP.upgrades - Object.keys(collection.levels).length);
+  const next = [
+    remaining > 0 && (en ? `Collect ${remaining} more` : `소품 ${remaining}종 더 모으기`),
+    rank === 2 && growth > 0 && (en ? `Upgrade ${growth} more` : `${growth}종 더 키우기`),
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="the-world-workshop-rank">
+      <strong><WorldIcon name="tool" tone="amber" size={16} />{en ? `Rank ${rank}` : `공방 ${rank}등급`}</strong>
+      <span>{rank === 3 ? (en ? "Light and motion unlocked" : "빛과 움직임까지 열렸어요")
+        : en ? `Rank ${rank + 1} · ${next}` : `${rank + 1}등급까지 ${next}`}</span>
+      <b><WorldIcon name="scroll" tone="cerulean" size={16} />{en ? "Pieces" : "설계도 조각"} {total}</b>
+      <b><WorldIcon name="sparkle" tone="amber" size={16} />{en ? "Stardust" : "별가루"} {collection.dust}</b>
+    </div>
+  );
 }
 
 export function WorldCollection({ locale, page, changePage, villages, onWear, onVisit }: CollectionProps) {
   const t = getWorldT(locale);
   const state = useWorldStore();
-  const { owned } = state.wardrobe;
+  const { collection, activityItems, wardrobe } = state;
+  const en = locale === "en";
+  const [bag, setBag] = useState(false);
+  const [material, setMaterial] = useState("");
+  const { owned } = wardrobe;
   const [selected, select] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const workshop = page === "workshop";
+  const costs = useMemo(() => {
+    const snapshot = { collection, wardrobe, activityItems };
+    return new Map(WORLD_PROPS.map(({ id }) => [
+      id, collection ? getWorldCollectionCost(id, snapshot, wardrobe.owned.includes(id) ? "upgrade" : "craft") : null,
+    ]));
+  }, [collection, wardrobe, activityItems]);
+  const blueprint = (item: WorldProp) => owned.includes(item.id) ? null : costs.get(item.id);
+  const status = (item: WorldProp) => getWorldPropStatus(item.id, state);
+  const ready = (item: WorldProp) => status(item) === "craftable" || blueprint(item)?.available;
+  const hasPieces = (item: WorldProp) => !!collection?.fragments[item.id] && blueprint(item)?.available;
   const sets = WORLD_PROP_SETS.map(set => ({
     set, progress: getWorldSetProgress(set, owned),
-    pieces: set.props.filter(p => workshop ? p.unlock.kind === "craft" : p.unlock.kind !== "complete"),
+    pieces: set.props.filter(p => workshop
+      ? p.unlock.kind === "craft" || blueprint(p) || (collection && owned.includes(p.id))
+      : p.unlock.kind !== "complete"),
   })).filter(s => s.pieces.length > 0);
-  const status = (item: WorldProp) => getWorldPropStatus(item.id, state);
   const current = sets.find(s => s.pieces.some(p => p.id === selected)
     || (!workshop && s.set.props.some(p => p.id === selected)))
-    ?? sets.find(s => s.pieces.some(p => status(p) === "craftable"))
+    ?? (workshop ? sets.find(s => s.pieces.some(hasPieces)) : undefined)
+    ?? sets.find(s => s.pieces.some(ready))
     ?? sets.find(s => !s.progress.complete)
     ?? sets[0];
   if (!current) return <p className="the-world-panel-body">{t("theWorld.collection.noRecipes")}</p>;
   const { set, pieces, progress } = current;
-  const firstPiece = (items: readonly WorldProp[]) => (workshop && items.find(p => status(p) === "craftable"))
+  const firstPiece = (items: readonly WorldProp[]) => (workshop && (items.find(hasPieces) || items.find(ready)))
     || items.find(p => status(p) !== "owned") || items[0]!;
   const prop = (workshop ? pieces : set.props).find(p => p.id === selected) ?? firstPiece(pieces);
   const rewards = set.props.filter(p => p.unlock.kind === "complete");
   const { unlock } = prop;
   const conditions = unlock.kind === "all" ? unlock.conditions : unlock.kind === "record" ? [unlock] : [];
   const collected = status(prop) === "owned";
-  const craftable = status(prop) === "craftable";
+  const cost = blueprint(prop);
+  const seasonal = cost?.fragments === 0;
+  const ordinary = unlock.kind === "craft" && !seasonal;
+  const craftable = ordinary && status(prop) === "craftable";
+  const fragments = collection?.fragments[prop.id] ?? 0;
+  const dust = en ? "Stardust" : "별가루";
+  const fragmentLabel = en ? "Blueprint pieces" : "설계도 조각";
   const name = pickActivityText(prop.name, locale);
   const places = destinations(prop);
   const guide = conditions.some(rule => rule.source === "fish") ? "fish"
@@ -125,15 +137,32 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
   const choose = (item: WorldProp) => {
     playDistrictHover();
     select(item.id);
+    setBag(false);
     setError(undefined);
   };
 
-  async function craft() {
-    if (pending || !craftable) return;
+  function openBag(id: string) {
+    setMaterial(id);
+    setBag(true);
+    changePage("workshop");
+  }
+
+  function ingredient({ id, count }: { id: string; count: number }) {
+    const have = state.activityItems[id] ?? 0;
+    const covered = seasonal && cost.available;
+    return <div key={id} data-met={have >= count || covered}>
+      <button type="button" disabled={pending} onClick={() => openBag(id)}>{materialName(id, locale)}</button>
+      <b>{have} / {count}</b>
+    </div>;
+  }
+
+  async function craft(method: "ordinary" | "blueprint") {
+    if (pending || !(method === "ordinary" ? craftable : cost?.available)) return;
     setPending(true);
     setError(undefined);
     select(prop.id);
-    const result = await craftWorldPropResult(prop.id).catch(() => "request_failed");
+    const result = await (method === "ordinary" ? craftWorldPropResult(prop.id)
+      : craftWorldBlueprint(prop.id).then(r => r.applied ? "crafted" : r.reason)).catch(() => "request_failed");
     setPending(false);
     if (result !== "crafted") {
       setError(t(result === "insufficient_items" ? "theWorld.collection.need"
@@ -142,7 +171,22 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
   }
 
   return (
-    <div className="the-world-panel-body the-world-collection">
+    <div className="the-world-panel-body the-world-collection" data-workshop={workshop}>
+      {workshop && <div className="the-world-workshop-bar">
+        <div role="group" aria-label={t("theWorld.collection.workshop")}>
+          <button type="button" aria-pressed={!bag} disabled={pending} onClick={() => setBag(false)}>
+            <WorldIcon name="hat" size={16} />{en ? "Accessories" : "소품"}
+          </button>
+          <button type="button" aria-pressed={bag} disabled={pending} onClick={() => setBag(true)}>
+            <WorldIcon name="crate" size={16} />{en ? "Material bag" : "재료 가방"}
+          </button>
+        </div>
+        {collection && <WorkshopRank collection={collection} en={en} />}
+      </div>}
+      {workshop && bag ? (
+        <WorldMaterialBag locale={locale} state={state} costs={costs} selected={material} select={setMaterial}
+          visit={onVisit} showRecipe={choose} />
+      ) : <>
       <div className="the-world-collection-sets" role="group" aria-label={t("theWorld.collection.group")}>
         {sets.map(({ set: group, pieces: items, progress: { count, total, complete } }) => (
           <button type="button" key={group.id} aria-pressed={group === set} disabled={pending}
@@ -161,6 +205,7 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
         <div className="the-world-collection-grid" data-solo={pieces.length === 1} data-workshop={workshop}>
           {pieces.map((item, index) => {
             const found = status(item) === "owned";
+            const plan = blueprint(item);
             const title = pickActivityText(item.name, locale);
             return (
               <button type="button" key={item.id} aria-pressed={prop === item} disabled={pending}
@@ -169,9 +214,12 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
                 <PropArt prop={item} hidden={!found} />
                 <span>{found || workshop ? title : `№ ${String(index + 1).padStart(2, "0")}`}</span>
                 {workshop ? (
-                  <small>{t(found ? "theWorld.collection.earned" : status(item) === "craftable"
-                    ? "theWorld.collection.ready" : "theWorld.collection.need")}</small>
-                ) : status(item) === "craftable" && <WorldIcon name="tool" size={13} tone="teal" />}
+                  <small>{found && collection
+                    ? (en ? `Level ${getWorldPropLevel(item.id, collection)}` : `${getWorldPropLevel(item.id, collection)}단계`)
+                    : t(found ? "theWorld.collection.earned" : ready(item) ? "theWorld.collection.ready" : "theWorld.collection.need")}
+                    {!!plan?.fragments && ` · ${fragmentLabel} ${collection?.fragments[item.id] ?? 0} / ${plan.fragments}`}
+                  </small>
+                ) : ready(item) && <WorldIcon name="tool" size={13} tone="teal" />}
               </button>
             );
           })}
@@ -192,8 +240,9 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>
         <h3>{name}</h3>
-        <p>{pickActivityText(collected ? prop.description : prop.hint, locale)}</p>
-        {conditions.length > 0 && !collected && <div className="the-world-prop-conditions">
+        {(!workshop || collected) && <p>{pickActivityText(collected ? prop.description : prop.hint, locale)}</p>}
+        {!collected && <WorldCollectionClue prop={prop} locale={locale} />}
+        {!workshop && conditions.length > 0 && !collected && <div className="the-world-prop-conditions">
           {conditions.map((rule, index) => {
             const { value, min, max, met } = getPropRecordProgress(rule, state, villages);
             const label = conditionLabel(rule, locale);
@@ -203,25 +252,44 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
             </div>;
           })}
         </div>}
-        {unlock.kind === "craft" && (workshop || !collected) && (
+        {!collected && ordinary && (
           <div className="the-world-recipe">
             <strong>{t("theWorld.collection.recipe")}</strong>
-            {unlock.costs.map(({ id, count }) => {
-              const have = state.activityItems[id] ?? 0;
-              const material = resolveRoastIngredient(id) ?? BATH_SALTS.find(salt => salt.itemId === id);
-              return <div key={id} data-met={have >= count}>
-                <span>{material ? pickActivityText(material.name, locale) : id}</span>
-                <b>{have} / {count}</b>
-              </div>;
-            })}
+            {unlock.costs.map(ingredient)}
+            {workshop && <button type="button" className="the-world-prop-primary" disabled={pending || !craftable}
+              onClick={() => craft("ordinary")}>
+              {t(pending ? "theWorld.collection.making" : craftable ? "theWorld.collection.craft" : "theWorld.collection.need")}
+            </button>}
           </div>
         )}
-        {!collected && guide && (
+        {workshop && cost && collection && (
+          <div className="the-world-recipe">
+            <strong>{seasonal ? t("theWorld.collection.recipe") : en ? "Craft from blueprint" : "설계도로 만들기"}</strong>
+            {cost.items.map(ingredient)}
+            {!seasonal && <div>
+              <span>{fragmentLabel}</span><b>{fragments} / {cost.fragments}</b>
+            </div>}
+            {cost.dust > 0 && <>
+              <div data-met={collection.dust >= cost.dust}><span>{dust}</span><b>{collection.dust} / {cost.dust}</b></div>
+              <p>{seasonal
+                ? (en ? "Stardust covers missing seasonal materials." : "모자란 계절 재료는 별가루로 채워요.")
+                : (en ? "Stardust covers missing pieces." : "모자란 조각은 별가루로 채워요.")}</p>
+            </>}
+            <button type="button" className="the-world-prop-primary" disabled={pending || !cost.available}
+              onClick={() => craft("blueprint")}>
+              {pending ? t("theWorld.collection.making") : cost.dust
+                ? en ? `Use ${cost.dust} stardust & craft` : `별가루 ${cost.dust}개 써서 만들기`
+                : en ? "Craft" : seasonal ? "만들기" : "설계도로 만들기"}
+            </button>
+            {!seasonal && <p>{en ? "Supply boxes give pieces. Duplicates become stardust." : "보급 상자에서 조각을 얻고, 겹친 조각은 별가루가 돼요."}</p>}
+          </div>
+        )}
+        {!workshop && !collected && guide && (
           <button type="button" className="the-world-prop-link" onClick={() => changePage(guide)}>
             {t(guide === "fish" ? "theWorld.collection.toFish" : "theWorld.collection.toStamps")}
           </button>
         )}
-        {!collected && places.map(place => (
+        {!collected && (!workshop || !cost) && places.map(place => (
           <button type="button" className="the-world-prop-link" key={place} onClick={() => onVisit(place)}>
             <WorldIcon name="pin" size={14} />
             {t("theWorld.collection.visit", { place: t(place === "plaza" ? "theWorld.projection.plazaLabel" : `theWorld.region.${place}`) })}
@@ -232,16 +300,13 @@ export function WorldCollection({ locale, page, changePage, villages, onWear, on
           <button type="button" className="the-world-prop-primary" onClick={() => onWear(prop)}>
             {t(unlock.kind === "complete" ? "theWorld.collection.apply" : "theWorld.collection.admiralWear")}
           </button>
-        ) : unlock.kind === "craft" && (workshop ? (
-          <button type="button" className="the-world-prop-primary" disabled={pending || !craftable} onClick={craft}>
-            {t(pending ? "theWorld.collection.making" : craftable ? "theWorld.collection.craft" : "theWorld.collection.need")}
-          </button>
-        ) : (
+        ) : !workshop && (ordinary || cost) && (
           <button type="button" className="the-world-prop-primary" onClick={() => { choose(prop); changePage("workshop"); }}>
             <WorldIcon name="tool" size={15} />{t("theWorld.collection.view")}
           </button>
-        ))}
+        )}
       </section>
+      </>}
     </div>
   );
 }

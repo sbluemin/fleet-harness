@@ -406,3 +406,120 @@
 }
 .the-world-collection-grid[data-workshop=true] span + span { align-self: end; font-weight: var(--weight-bold); }
 .the-world-collection-grid[data-workshop=true] small { align-self: start; color: var(--world-hud-ink-muted, var(--text-secondary)); }
+
+.the-world-collection[data-workshop=true] {
+  grid-template-columns: 158px minmax(0, 1fr) 282px;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 12px;
+}
+.the-world-workshop-bar, .the-world-workshop-rank,
+.the-world-workshop-bar :is(button, strong, b), .the-world-workshop-bar [role=group] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.the-world-workshop-bar {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--world-read-border);
+}
+.the-world-workshop-bar button {
+  padding: 8px 12px;
+  font-weight: var(--weight-bold);
+}
+.the-world-workshop-bar button[aria-pressed=true] {
+  color: var(--world-ink-teal);
+  background: color-mix(in oklab, var(--world-ink-teal) 13%, var(--world-read-card));
+}
+.the-world-workshop-rank {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.the-world-workshop-rank b:first-of-type { margin-left: auto; color: var(--world-ink-cerulean); }
+.the-world-workshop-rank b:last-child { color: var(--world-ink-amber); }
+.the-world-workshop-rank span { font-size: var(--t-sm); color: var(--world-hud-ink-muted); }
+.the-world-collection[data-workshop=true] .the-world-collection-detail > .the-world-prop-art { width: 80px; }
+.the-world-collection[data-workshop=true] .the-world-recipe { margin-top: 8px; padding: 8px 0 0; }
+.the-world-recipe div > button {
+  padding: 0;
+  text-align: start;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.the-world-bag-groups button {
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  gap: 3px 5px;
+}
+.the-world-bag-groups span { grid-column: 2; }
+.the-world-bag-groups button:last-child { margin-top: auto; }
+.the-world-bag-list :is(header, button) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(34px, auto);
+  width: 100%;
+  padding: 10px 12px;
+  text-align: start;
+  align-items: center;
+  gap: 6px;
+}
+.the-world-bag-list button { min-height: 49px; padding-block: 8px; }
+.the-world-material-recipe small { display: block; color: var(--world-ink-teal); }
+.the-world-bag-list button:nth-child(even) { background: var(--world-read-card); }
+.the-world-bag-list button[aria-pressed=true] {
+  background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
+  color: var(--world-ink-teal);
+}
+.the-world-bag-list strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.the-world-bag-list svg { flex: none; }
+.the-world-bag-list :is(button, header) > :last-child { text-align: end; }
+.the-world-bag-list button > span {
+  color: var(--world-hud-ink-muted);
+  font-size: var(--t-sm);
+}
+.the-world-bag-list b, .the-world-material-detail b { font-variant-numeric: tabular-nums; }
+.the-world-material-detail {
+  --prop-ink: var(--world-ink-teal);
+  text-align: start;
+  padding: 16px;
+}
+.the-world-material-detail h3 { display: flex; justify-content: space-between; gap: 6px; }
+.the-world-material-detail h3 b { color: var(--world-ink-teal); white-space: nowrap; }
+.the-world-material-detail h4 {
+  border-top: 1px solid var(--world-read-border);
+  margin: 14px 0 4px;
+  padding-top: 12px;
+}
+.the-world-collection .the-world-material-recipe {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+  margin-top: 6px;
+  padding: 4px 8px;
+  background: var(--world-read-chip);
+}
+@container voyage-book (max-width: 800px) {
+  .the-world-collection[data-workshop=true] {
+    grid-template-columns: minmax(0, 1fr) 235px;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .the-world-bag-groups button:last-child { margin-top: 0; }
+  .the-world-bag-list :is(header, button) { padding-inline: 4px; }
+}
+@container voyage-book (max-width: 610px) {
+  .the-world-workshop-bar { margin-bottom: 8px; }
+  .the-world-bag-list { max-height: 230px; }
+  .the-world-bag-list button { min-height: 46px; }
+  .the-world-bag-list strong { gap: 5px; }
+  .the-world-collection[data-workshop=true] .the-world-collection-page { max-height: 230px; }
+}
