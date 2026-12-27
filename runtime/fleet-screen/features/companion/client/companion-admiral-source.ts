@@ -1,4 +1,7 @@
 import {
+  THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type WorldOutfit,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
   delegationHeadline,
@@ -57,7 +60,7 @@ const NOTICE_EVENTS: ReadonlySet<string> = new Set([
   "objective:archived", "objective:purged", "objective:restored",
 ]);
 /** 이 소스가 따르는 실시간 소식. 이미 열린 흐름을 나눠 쓰는 호스트가 골라 건넨다. */
-export const COMPANION_SOURCE_EVENTS: readonly string[] = ["settings:experiments", ...NOTICE_EVENTS];
+export const COMPANION_SOURCE_EVENTS: readonly string[] = ["settings:experiments", THE_WORLD_CHANNEL, ...NOTICE_EVENTS];
 
 export interface CompanionAdmiralSourceOptions {
   readonly homeConnectionId: string | null;
@@ -112,6 +115,8 @@ interface ConnectionBucket {
   working: boolean;
   /** 제독의 최근 턴이 오류로 끝났다. */
   planFailed: boolean;
+  outfit: WorldOutfit | undefined;
+  outfitSeq: number;
   settingsFetchSeq: number;
   eventsSocket: SocketLike | null;
   eventsOpenSeq: number;
@@ -209,7 +214,7 @@ export function createCompanionAdmiralSource(
     const main = mainBucket();
     currentAdmiral = main?.admiral
       ? {
-          ...projectWorldAdmiralActor(main.admiral),
+          ...projectWorldAdmiralActor(main.admiral, main.outfit),
           name: getCompanionT(locale)("companion.admiral"),
           connectionId: main.descriptor.id,
         }
@@ -266,6 +271,27 @@ export function createCompanionAdmiralSource(
     else if (event?.op === "run" && event.run) notePlan(bucket, bucket.plan, event.run.phase === "turn", event.run.phase === "error");
   };
 
+  const applyOutfit = (bucket: ConnectionBucket, data: unknown): void => {
+    if (!data || typeof data !== "object" || !("state" in data)) return;
+    const state = data.state;
+    if (!state || typeof state !== "object" || !("wardrobe" in state)) return;
+    const outfit = sanitizeWorldWardrobe(state.wardrobe).outfits.admiral;
+    if (JSON.stringify(bucket.outfit) === JSON.stringify(outfit)) return;
+    bucket.outfit = outfit;
+    if (bucket === mainBucket()) emitAdmiral();
+  };
+
+  const refreshOutfit = async (bucket: ConnectionBucket): Promise<void> => {
+    if (bucket !== mainBucket()) return;
+    const seq = ++bucket.outfitSeq;
+    try {
+      const response = await transport.request(bucket.descriptor.id, THE_WORLD_STATE_PATH, { method: "GET" });
+      if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+      const data: unknown = await response.json();
+      if (isBucketActive(bucket) && bucket.outfitSeq === seq) applyOutfit(bucket, data);
+    } catch { /* 구 호스트와 연결 복구 중에는 마지막으로 본 복장을 유지한다. */ }
+  };
+
   const syncAdmiral = async (bucket: ConnectionBucket, enabled: boolean): Promise<void> => {
     if (!enabled) {
       bucket.admiralChanges = undefined;
@@ -275,6 +301,7 @@ export function createCompanionAdmiralSource(
       if (hadAdmiral) emitAdmiral();
       return;
     }
+    void refreshOutfit(bucket);
     if (!bucket.admiral) {
       bucket.admiral = readWorldAdmiralSnapshot();
       emitAdmiral();
@@ -362,6 +389,15 @@ export function createCompanionAdmiralSource(
   };
 
   const dispatchEvent = (bucket: ConnectionBucket, name: string, data: string): void => {
+    if (name === THE_WORLD_CHANNEL) {
+      if (bucket !== mainBucket()) return;
+      try {
+        const payload: unknown = JSON.parse(data);
+        bucket.outfitSeq++;
+        applyOutfit(bucket, payload);
+      } catch { /* 잘못된 이벤트는 무시한다. */ }
+      return;
+    }
     if (name === "settings:experiments") {
       try {
         const event = JSON.parse(data) as { experiments?: { admiral?: unknown } };
@@ -459,6 +495,7 @@ export function createCompanionAdmiralSource(
 
   const reconcileConnections = (): void => {
     if (disposed) return;
+    const prev = mainBucket();
     const nextDescriptors = normalizeConnections(homeConnectionId, explicitConnections);
     const nextOrder = nextDescriptors.map((d) => d.id);
 
@@ -518,6 +555,8 @@ export function createCompanionAdmiralSource(
         plan: null,
         working: false,
         planFailed: false,
+        outfit: undefined,
+        outfitSeq: 0,
         settingsFetchSeq: 0,
         eventsSocket: null,
         eventsOpenSeq: 0,
@@ -541,7 +580,9 @@ export function createCompanionAdmiralSource(
       startEvents(bucket);
     }
 
-    if (changed) emitAdmiral();
+    const main = mainBucket();
+    if (main !== prev && main?.admiral) void refreshOutfit(main);
+    if (changed || main !== prev) emitAdmiral();
   };
 
   reconcileConnections();
@@ -576,6 +617,7 @@ export function createCompanionAdmiralSource(
       if (nextId === serverConnectionId) return;
       serverConnectionId = nextId;
       const main = mainBucket();
+      if (main?.admiral) void refreshOutfit(main);
       options.onPlanChanged?.(main?.plan ?? null, main?.working === true, main?.planFailed === true);
       emitAdmiral();
     },

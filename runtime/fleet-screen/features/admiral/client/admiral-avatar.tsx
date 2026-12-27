@@ -12,6 +12,7 @@ import type {
   AdmiralAvatarHat,
   AdmiralStarTrick,
 } from "./admiral-3d-glsl.js";
+import { useAdmiralOutfit } from "../../the-world/client/world-store.js";
 import { useAdmiralStyle } from "./admiral-state.js";
 import "./admiral-avatar.css";
 
@@ -64,6 +65,7 @@ export function AdmiralAvatar({
   className,
 }: AdmiralAvatarProps) {
   const sharedStyle = useAdmiralStyle();
+  const outfit = useAdmiralOutfit();
   const resolvedHat = hat ?? sharedStyle.hat;
   const resolvedTone = tone ?? sharedStyle.tone;
   const resolvedCape = cape ?? sharedStyle.cape;
@@ -77,7 +79,9 @@ export function AdmiralAvatar({
     tone: resolvedTone,
     cape: resolvedCape,
     size,
-  }), [activity, attentionTone, resolvedCape, resolvedHat, resolvedTone, size, state]);
+    outfit: outfit ?? undefined,
+    awaitingWardrobe: outfit === null,
+  }), [outfit, activity, attentionTone, resolvedCape, resolvedHat, resolvedTone, size, state]);
 
   const specRef = useRef(spec);
   specRef.current = spec;
@@ -118,7 +122,7 @@ export function AdmiralAvatar({
       data-star-attention-tone={state === "attention" ? attentionTone : undefined}
       {...a11y}
     >
-      <canvas ref={canvasRef} />
+      <span className="admiral-avatar-ink" data-clearance={outfit?.halo ? "high" : outfit?.head ? "medium" : undefined}><canvas ref={canvasRef} /></span>
     </span>
   );
 }

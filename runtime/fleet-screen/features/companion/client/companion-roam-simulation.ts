@@ -216,14 +216,17 @@ export function computeSafeRoamBounds(
   width: number,
   height: number,
   size: CompanionActorSize = "auto",
+  outfit?: CompanionAdmiralSpec["outfit"],
 ): SafeRoamBounds {
   const w = Math.max(120, Math.round(width));
   const h = Math.max(120, Math.round(height));
   const actorSizePx = resolveCompanionActorSizePx(w, h, size);
   // 작은 몸에서도 누르고 끌기 편한 반경(지름 44px 이상)을 유지한다.
   const hitRadiusPx = Math.max(22, Math.round(actorSizePx * 0.62));
-  const padX = clamp(Math.round(actorSizePx * 0.65), 22, Math.floor(w * 0.35));
-  const padTop = clamp(Math.round(actorSizePx * 1.25), 40, Math.floor(h * 0.35));
+  const side = outfit?.buddy ? 1.12 : outfit?.hand || outfit?.back || outfit?.halo ? .93 : .65;
+  const above = outfit?.halo ? 1.95 : outfit?.head ? 1.65 : 1.25;
+  const padX = clamp(Math.round(actorSizePx * side), 22, Math.floor(w * 0.35));
+  const padTop = clamp(Math.round(actorSizePx * above), 40, Math.floor(h * 0.35));
   const bodyPadBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
   const padBottom = clamp(bodyPadBottom + COMPANION_BOTTOM_SAFE_MARGIN_PX, bodyPadBottom, Math.floor(h * 0.45));
   const minX = padX;
@@ -742,7 +745,7 @@ export function createCompanionRoamSimulation(
       }
       const prev = bounds;
       workArea = next;
-      bounds = computeSafeRoamBounds(next.width, next.height, preferences.actorSize);
+      bounds = computeSafeRoamBounds(next.width, next.height, preferences.actorSize, admiral?.spec.outfit);
       if (!admiral) return true;
       if (dragTo && admiral.dragging) {
         place(admiral, inDragBounds(dragTo.x, dragTo.y));
@@ -772,6 +775,9 @@ export function createCompanionRoamSimulation(
         hovered = false;
         return true;
       }
+      const updated = computeSafeRoamBounds(workArea.width, workArea.height, preferences.actorSize, spec.outfit);
+      const refit = updated.minX !== bounds.minX || updated.minY !== bounds.minY;
+      bounds = updated;
       if (!admiral || admiral.spec.connectionId !== spec.connectionId) {
         const at = restPosition();
         const created: Omit<AdmiralState, "presentation"> = {
@@ -813,6 +819,7 @@ export function createCompanionRoamSimulation(
         && prev.admiralStarState === spec.admiralStarState
         && prev.activity === spec.activity
         && prev.askCount === spec.askCount
+        && prev.outfit === spec.outfit
         && prev.admiralStyle.tone === spec.admiralStyle.tone
         && prev.admiralStyle.hat === spec.admiralStyle.hat
         && prev.admiralStyle.cape === spec.admiralStyle.cape
@@ -824,6 +831,17 @@ export function createCompanionRoamSimulation(
       if (spec.needsAttention) admiral.hoverFrozen = false;
       else if (prev.needsAttention) settle(admiral);
       if (mustStand(admiral)) standStill(admiral);
+      if (refit && !admiral.dragging) {
+        const dest = inBounds(admiral.x, admiral.y);
+        if (admiral.moving) halt(admiral);
+        if (mustStand(admiral) || selected) place(admiral, dest);
+        else if (dest.x !== admiral.x || dest.y !== admiral.y) {
+          admiral.targetX = dest.x;
+          admiral.targetY = dest.y;
+          admiral.walkSpeed = sampleWalkSpeed();
+          admiral.moving = true;
+        }
+      }
       sync(admiral);
       return true;
     },
@@ -904,7 +922,7 @@ export function createCompanionRoamSimulation(
       };
       if (resized) {
         // 발이 닿은 자리에서 그대로 커지고 작아진다.
-        bounds = computeSafeRoamBounds(workArea.width, workArea.height, preferences.actorSize);
+        bounds = computeSafeRoamBounds(workArea.width, workArea.height, preferences.actorSize, admiral?.spec.outfit);
         if (admiral) {
           if (admiral.moving) halt(admiral);
           place(admiral, inBounds(admiral.x, admiral.y));
@@ -1031,7 +1049,7 @@ export function createCompanionRoamSimulation(
         return hop(clearPosition(bounds, all, a));
       }
       // 비켰던 것이 걷히면 원래 자리로 돌아온다.
-      if (a.placedByPerson && savedPosition) {
+      if (!a.moving && a.placedByPerson && savedPosition) {
         const home = restPosition();
         if (!zones.some((zone) => isInZone(zone, home)) && hop(home)) return true;
       } else if (a.firmReturn) {
@@ -1106,9 +1124,10 @@ export function createCompanionRoamSimulation(
         } else {
           const speed = dist < 44 && !nextLeg ? a.walkSpeed * (0.38 + 0.62 * (dist / 44)) : a.walkSpeed;
           const stepDist = Math.min(dist, speed * dt);
-          const next = inBounds(a.x + (dx / dist) * stepDist, a.y + (dy / dist) * stepDist);
-          a.x = next.x;
-          a.y = next.y;
+          // All destinations are bounded. A new outfit can put the starting point
+          // outside the safe area, so walk in instead of snapping there in one tick.
+          a.x += (dx / dist) * stepDist;
+          a.y += (dy / dist) * stepDist;
           a.moveSpeed = Math.min(WORLD_ACTOR_SPRINT_SPEED - 0.5, stepDist / dt / 36);
           // 걷는 방향으로 고개를 돌리되 얼굴이 늘 보이도록 정면 근처에 머문다.
           a.targetYaw = clamp((dx / dist) * 0.92, -0.95, 0.95);

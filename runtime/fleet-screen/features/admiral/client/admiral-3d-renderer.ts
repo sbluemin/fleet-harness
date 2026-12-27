@@ -1,3 +1,5 @@
+import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { createPropPainter } from "./admiral-prop-painter.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
@@ -68,6 +70,8 @@ import {
  */
 
 export interface Admiral3DSpec {
+  readonly outfit?: WorldOutfit | undefined;
+  readonly awaitingWardrobe?: boolean;
   readonly state: AdmiralStarState;
   readonly activity: string | null;
   readonly attentionTone: AdmiralAttentionTone;
@@ -154,11 +158,17 @@ interface SharedEngine {
   gl: WebGL2RenderingContext;
   parallelCompile: ParallelShaderCompileExt | null;
   program: ProgramSlot | null;
+  equipped?: ProgramSlot | null;
   bitmapSnapshot: boolean;
   oversizedSince: number | null;
 }
 
+type PropPainter = Awaited<ReturnType<typeof createPropPainter>>;
+type Equipped = { key: string; painter: PropPainter; slot: Extract<ProgramSlot, { status: "ready" }> };
+const PROP_EXTENT = 1.6;
+
 interface DrawParams {
+  readonly equipped?: Equipped | undefined;
   readonly time: number;
   readonly fuzz: number;
   readonly state: number;
@@ -180,6 +190,8 @@ interface DrawJob {
 }
 
 interface MountedAdmiral {
+  firstAttempt?: number;
+  props?: { outfit: WorldOutfit; deadline: number; engine: SharedEngine; ready?: Equipped } | undefined;
   readonly canvas: HTMLCanvasElement;
   readonly observed: boolean;
   spec: Admiral3DSpec;
@@ -393,6 +405,41 @@ function advanceIdleTrick(entry: MountedAdmiral, now: number, frozen: boolean): 
   return 0;
 }
 
+function releaseProps(entry: MountedAdmiral): void {
+  entry.props?.ready?.painter.dispose();
+  entry.props = undefined;
+}
+
+// Retain the previous frame during a swap. An unavailable asset must never block a handoff.
+function syncProps(entry: MountedAdmiral, engine: SharedEngine): void {
+  const outfit = entry.spec.outfit;
+  if (entry.props?.outfit === outfit && (!entry.props || entry.props.engine === engine)) return;
+  releaseProps(entry);
+  if (!outfit) return;
+  const pending: NonNullable<MountedAdmiral["props"]> = { outfit, engine, deadline: nowMs() + 2500 };
+  entry.props = pending;
+  const load = async () => {
+    let slot = ensureProgram(engine, "equipped");
+    const { createPropPainter } = await import("./admiral-prop-painter.js");
+    while (slot?.status === "linking" && entry.props === pending) {
+      await new Promise(requestAnimationFrame);
+      slot = ensureProgram(engine, "equipped");
+    }
+    if (entry.props !== pending || slot?.status !== "ready") return;
+    const painter = await createPropPainter(engine.gl, outfit);
+    if (entry.props !== pending) {
+      painter.dispose();
+      return;
+    }
+    pending.ready = { key: JSON.stringify(outfit), painter, slot };
+    entry.frozenKey = null;
+    entry.lastDrawKey = null;
+    retireSheet(entry);
+    scheduleLoop();
+  };
+  void load().catch(() => { /* Keep the ordinary avatar if a graphics resource is unavailable. */ });
+}
+
 function releaseCanvasBacking(entry: MountedAdmiral): void {
   leaveSheet(entry);
   entry.wantedSheet = null;
@@ -533,6 +580,7 @@ function finalizeProgramSlot(
   program: WebGLProgram,
   vs: WebGLShader,
   fs: WebGLShader,
+  key: "program" | "equipped",
 ): ProgramSlot | null {
   const { gl } = activeEngine;
   gl.deleteShader(vs);
@@ -540,20 +588,20 @@ function finalizeProgramSlot(
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     gl.deleteProgram(program);
     if (gl.isContextLost?.() === true) {
-      activeEngine.program = null;
+      activeEngine[key] = null;
       return null;
     }
     const failed: ProgramSlot = { status: "failed" };
-    activeEngine.program = failed;
+    activeEngine[key] = failed;
     return failed;
   }
   const ready: ProgramSlot = { status: "ready", program, uniforms: readUniforms(gl, program) };
-  activeEngine.program = ready;
+  activeEngine[key] = ready;
   return ready;
 }
 
-function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
-  const existing = activeEngine.program;
+function ensureProgram(activeEngine: SharedEngine, key: "program" | "equipped" = "program"): ProgramSlot | null {
+  const existing = activeEngine[key];
   const { gl, parallelCompile } = activeEngine;
   if (existing) {
     if (existing.status !== "linking") return existing;
@@ -562,7 +610,7 @@ function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
         return existing;
       }
     }
-    return finalizeProgramSlot(activeEngine, existing.program, existing.vs, existing.fs);
+    return finalizeProgramSlot(activeEngine, existing.program, existing.vs, existing.fs, key);
   }
 
   const vs = gl.createShader(gl.VERTEX_SHADER);
@@ -574,13 +622,14 @@ function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
     if (program) gl.deleteProgram(program);
     if (gl.isContextLost?.() === true) return null;
     const failed: ProgramSlot = { status: "failed" };
-    activeEngine.program = failed;
+    activeEngine[key] = failed;
     return failed;
   }
 
   gl.shaderSource(vs, ADMIRAL_VERT_SRC);
   gl.compileShader(vs);
-  gl.shaderSource(fs, FRAG_SRC_LOOPED);
+  gl.shaderSource(fs, key === "program" ? FRAG_SRC_LOOPED
+    : FRAG_SRC_LOOPED.replace("#version 300 es", "#version 300 es\n#define ADMIRAL_PROP_DEPTH 1"));
   gl.compileShader(fs);
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
@@ -589,12 +638,12 @@ function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
   if (parallelCompile && gl.isContextLost?.() !== true) {
     if (!gl.getProgramParameter(program, parallelCompile.COMPLETION_STATUS_KHR)) {
       const linking: ProgramSlot = { status: "linking", program, vs, fs };
-      activeEngine.program = linking;
+      activeEngine[key] = linking;
       return linking;
     }
   }
 
-  return finalizeProgramSlot(activeEngine, program, vs, fs);
+  return finalizeProgramSlot(activeEngine, program, vs, fs, key);
 }
 
 const GL_ATTRIBUTES = {
@@ -683,9 +732,14 @@ function resolveCanvasResolution(size: number): number {
   return Math.min(Math.max(target, 160), MAX_GL_SIZE);
 }
 
+function portraitResolution(entry: MountedAdmiral): number {
+  const res = resolveCanvasResolution(entry.spec.size);
+  return entry.props?.ready ? Math.ceil(res * PROP_EXTENT) : res;
+}
+
 function drawKey(res: number, p: DrawParams): string {
   const r = p.rig;
-  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.legStride.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
+  return `${p.equipped?.key ?? ""}|${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.legStride.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
 }
 
 function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): void {
@@ -696,8 +750,8 @@ function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): 
   gl.uniform1f(u.uPitch, ADMIRAL_PITCH);
   gl.uniform1i(u.uState, p.state);
   gl.uniform1i(u.uAttentionTone, p.attentionTone);
-  gl.uniform1i(u.uHat, p.hat);
-  gl.uniform1i(u.uCape, p.cape);
+  gl.uniform1i(u.uHat, p.equipped?.painter.head ? 6 : p.hat);
+  gl.uniform1i(u.uCape, p.equipped?.painter.back ? 3 : p.cape);
   gl.uniform1i(u.uMini, p.mini);
   gl.uniform1f(u.uLoop, p.loop);
   gl.uniform1i(u.uLightBg, p.lightBg);
@@ -763,6 +817,31 @@ function copyBatch(
   }
 }
 
+function drawFrame(
+  gl: WebGL2RenderingContext,
+  body: Extract<ProgramSlot, { status: "ready" }>,
+  params: DrawParams,
+  x: number,
+  y: number,
+): void {
+  const equipped = params.equipped;
+  const slot = equipped?.slot ?? body;
+  if (equipped) {
+    gl.useProgram(slot.program);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+  }
+  gl.clear(equipped ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.COLOR_BUFFER_BIT);
+  applyUniforms(gl, slot.uniforms, params);
+  gl.uniform2f(slot.uniforms.uFragOffset, x, y);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (equipped) {
+    equipped.painter.draw(params.rig, params.time);
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(body.program);
+  }
+}
+
 function renderJobs(
   activeEngine: SharedEngine,
   programSlot: Extract<ProgramSlot, { status: "ready" }>,
@@ -781,10 +860,7 @@ function renderJobs(
       const vpY = surfaceHeight - slot.y - job.res;
       gl.viewport(slot.x, vpY, job.res, job.res);
       gl.scissor(slot.x, vpY, job.res, job.res);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      applyUniforms(gl, programSlot.uniforms, job.params);
-      gl.uniform2f(programSlot.uniforms.uFragOffset, -slot.x, MAX_GL_SIZE - job.res - vpY);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      drawFrame(gl, programSlot, job.params, -slot.x, MAX_GL_SIZE - job.res - vpY);
       renderStats.draws += 1;
       renderStats.sharedDraws += job.targets.length - 1;
     }
@@ -875,10 +951,7 @@ function drawSheetFrames(
     const viewportY = surfaceHeight - (y - crop.y) - res;
     gl.viewport(viewportX, viewportY, res, res);
     gl.scissor(x, surfaceHeight - y - crop.height, crop.width, crop.height);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    applyUniforms(gl, slot.uniforms, paramsAt(frame));
-    gl.uniform2f(slot.uniforms.uFragOffset, -viewportX, MAX_GL_SIZE - res - viewportY);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawFrame(gl, slot, paramsAt(frame), -viewportX, MAX_GL_SIZE - res - viewportY);
   });
   return {
     source: () => activeEngine.bitmapSnapshot
@@ -916,6 +989,7 @@ function advanceSheetWork(activeEngine: SharedEngine): void {
 
 /** 쉬는 바퀴 위에 끼워 틀 재주 가운데 아직 없는 것을 찾거나 만들기 시작한다. */
 function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: number, fps: number): void {
+  if (params.equipped) fps = Math.min(fps, 60);
   const base = entry.wantedSheet;
   if (base === null || sheetWork) return;
   for (const trick of ADMIRAL_IDLE_TRICKS) {
@@ -939,7 +1013,8 @@ function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: num
       entry,
       trick,
       builder: buildSheet({
-        key, res, frames, durationMs, surfaceMax: ATLAS_MAX_SIZE,
+        key, res, frames, durationMs, surfaceMax: ATLAS_MAX_SIZE, maxBatch: params.equipped ? 2 : undefined,
+        maxProbes: params.equipped ? 24 : undefined,
         draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
       }),
     };
@@ -949,9 +1024,10 @@ function considerTrickSheets(entry: MountedAdmiral, params: DrawParams, res: num
 
 /** 같은 모습이 이어지는 제독의 시트를 찾거나 만들기 시작한다. */
 function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, fps: number, now: number): number {
+  if (params.equipped) fps = Math.min(fps, 60);
   const { state, attentionTone } = entry.spec;
   const key = [
-    "admiral", fps, res, state, attentionTone, params.hat, params.cape, params.mini, params.lightBg, params.fuzz, params.color.join(","),
+    "admiral", params.equipped?.key ?? "", fps, res, state, attentionTone, params.hat, params.cape, params.mini, params.lightBg, params.fuzz, params.color.join(","),
   ].join("|");
   if (entry.wantedSheet !== key) {
     entry.wantedSheet = key;
@@ -980,7 +1056,8 @@ function considerSheet(entry: MountedAdmiral, params: DrawParams, res: number, f
     entry,
     trick: null,
     builder: buildSheet({
-      key, res, frames, durationMs: params.loop * 1000, surfaceMax: ATLAS_MAX_SIZE,
+      key, res, frames, durationMs: params.loop * 1000, surfaceMax: ATLAS_MAX_SIZE, maxBatch: params.equipped ? 2 : undefined,
+      maxProbes: params.equipped ? 16 : undefined,
       draw: (indices, size, crop, columns) => drawSheetFrames(paramsAt, indices, size, crop, columns),
     }),
   };
@@ -1291,7 +1368,22 @@ function renderEntries(
 
   for (const entry of entries) {
     const { spec, canvas } = entry;
-    const res = resolveCanvasResolution(spec.size);
+    if (activeEngine && !useFallback) syncProps(entry, activeEngine);
+    const equipped = entry.props?.ready;
+    entry.firstAttempt ??= now;
+    // PageDeck and chat both use data-star-frames to retire the outgoing actor.
+    if (!useFallback && ((spec.awaitingWardrobe && now - entry.firstAttempt < 350)
+      || (entry.props && !equipped && now < entry.props.deadline))) {
+      plain.gate = Math.min(plain.gate, LINK_POLL_MS);
+      plain.target = Math.min(plain.target, LINK_POLL_MS);
+      continue;
+    }
+    const res = portraitResolution(entry);
+    const ink = canvas.parentElement;
+    if (ink?.classList.contains("admiral-avatar-ink") && (equipped || ink.style.transform)) {
+      const transform = equipped ? `scale(${PROP_EXTENT})` : "";
+      if (ink.style.transform !== transform) ink.style.transform = transform;
+    }
 
     if (isLinking) {
       syncCanvasDom(entry, "webgl2", motion, now, false);
@@ -1374,6 +1466,7 @@ function renderEntries(
     }
 
     const params: DrawParams = {
+      equipped,
       time: frozen ? 0 : elapsedSec,
       fuzz,
       state: ADMIRAL_STATE_CODE[spec.state],
@@ -1422,6 +1515,7 @@ function renderEntries(
       const { spec } = entry;
       const trickFps = prefersLightMotion() ? 1000 / STEPPED_ACTIVE_PACING.period : SHEET_FULL_FPS;
       considerTrickSheets(entry, {
+        equipped: entry.props?.ready,
         time: 0,
         fuzz,
         state: ADMIRAL_STATE_CODE[spec.state],
@@ -1433,7 +1527,7 @@ function renderEntries(
         loop: admiralLoopSec(spec.state),
         color: resolveAdmiralStarRgb(spec.tone),
         rig: createEmptyAdmiralRig(),
-      }, resolveCanvasResolution(spec.size), trickFps);
+      }, portraitResolution(entry), trickFps);
     }
     if (sheetWork) {
       advanceSheetWork(activeEngine);
@@ -1593,6 +1687,7 @@ export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DS
     visible.delete(entry);
     if (visible.size === 0) stopLoop();
     releaseCanvasBacking(entry);
+    releaseProps(entry);
   };
 }
 
@@ -1614,6 +1709,14 @@ export function updateAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3D
     if (spec.state !== "idle") {
       resetEntryTrick(entry);
     }
+  }
+  if (entry.spec.outfit !== spec.outfit && JSON.stringify(entry.spec.outfit) !== JSON.stringify(spec.outfit)) {
+    releaseProps(entry);
+    const ds = canvas.closest?.<HTMLElement>("[data-admiral-avatar]")?.dataset;
+    if (ds) delete ds.starFrames;
+    entry.renderedFrames = 0;
+  } else if (entry.props && spec.outfit) {
+    entry.props.outfit = spec.outfit;
   }
   entry.spec = spec;
   entry.frozenKey = null;

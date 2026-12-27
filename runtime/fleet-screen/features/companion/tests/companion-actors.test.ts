@@ -387,6 +387,26 @@ describe("desktop companion Admiral", () => {
     source.dispose();
   });
 
+  it("walks in from the corner when a buddy and halo need space without enlarging the hit circle", () => {
+    const sim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1280, height: 800, scaleFactor: 1 },
+      { initialPosition: { xRatio: 0, yRatio: 0 }, walkSpeedPxPerSec: 120 },
+    );
+    const actor = makeAdmiral();
+    sim.syncAdmiral(actor);
+    const prev = sim.getSafeBounds();
+    sim.syncAdmiral({ ...actor, outfit: { buddy: "sky-comet", halo: "sky-galaxy" } });
+    const next = sim.getSafeBounds();
+    expect(next.hitRadiusPx).toBe(prev.hitRadiusPx);
+    expect(next.minX).toBeGreaterThan(next.actorSizePx);
+    expect(next.minY).toBeGreaterThan(next.actorSizePx * 1.7);
+    sim.step(.016);
+    expect(sim.getPose()!.x).toBeGreaterThan(prev.minX);
+    expect(sim.getPose()!.x).toBeLessThan(next.minX);
+    for (let i = 0; i < 120; i++) sim.step(.016);
+    expect(sim.getPose()).toMatchObject({ x: next.minX, y: next.minY, moving: false });
+  });
+
   it("walks inside the safe area on its own only while idle, and keeps its place when the display shrinks", () => {
     const sim = createCompanionRoamSimulation(
       { x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 1 },

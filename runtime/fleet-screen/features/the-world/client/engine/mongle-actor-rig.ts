@@ -1,5 +1,5 @@
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { PropAttachments } from "../props/attachments.js";
+import type { PropAttachments } from "../props/attachments.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   BackSide,
@@ -1953,10 +1953,12 @@ export interface MongleActorRigParams {
   readonly scale: number;
   /** 제독의 후광을 콘솔 아바타와 같은 색과 세기로 그린다. 켜지 않으면 더 월드의 후광 그대로다. */
   readonly consoleAura?: boolean | undefined;
+  readonly onPropsReady?: (() => void) | undefined;
 }
 
 export interface MongleActorRig {
   readonly propLabelHeight: number;
+  projectPropBounds: PropAttachments["projectBounds"];
   setOutfit(outfit: WorldOutfit | undefined): void;
   readonly group: Group;
   /** 제독 아바타 바디 톤 · 모자 · 망토를 실시간 변경한다. */
@@ -1972,6 +1974,8 @@ export interface MongleActorRig {
   updatePose(options: {
     readonly x: number;
     readonly groundY: number;
+    readonly footX?: number;
+    readonly footY?: number;
     readonly liftY: number;
     readonly z: number;
     readonly yaw: number;
@@ -3259,11 +3263,14 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let baseGiftHat = -1;
   let baseCape = 0;
   let props: PropAttachments | undefined;
+  let outfitVersion = 0;
   let propLabelHeight = 0;
   return {
     group,
     get propLabelHeight() { return propLabelHeight; },
+    projectPropBounds(view, add) { props?.projectBounds(view, add); },
     setOutfit(outfit) {
+      const version = ++outfitVersion;
       if (!outfit || !Object.keys(outfit).length) {
         props?.dispose();
         props = undefined;
@@ -3272,8 +3279,12 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       // 떡의 넓은 윗면은 둥근 챙이 묻히지 않도록 중앙 높이(.64) 위에 둔다.
       const crown = isStarlight || isQuaker ? .49 : params.shape === "tteok" ? .68
         : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
-      props ??= new PropAttachments(group, params.scale, crown, isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape);
-      props.set(outfit);
+      void import("../props/attachments.js").then(async ({ PropAttachments }) => {
+        if (version !== outfitVersion) return;
+        props ??= new PropAttachments(group, params.scale, crown, isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape);
+        await props.set(outfit);
+        if (version === outfitVersion) params.onPropsReady?.();
+      }).catch(() => { /* 소품을 읽지 못해도 기본 외형은 남긴다. */ });
     },
     setAdmiralStyle(tone, hat, cape) {
       const baseCol = mat.uniforms["uBaseCol"]!.value as Vector3;
@@ -3590,7 +3601,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       const umbrella = (opts.rainUmbrella ?? mat.uniforms["uRainUmbrella"]!.value) > .02
         && nextWorldAnimCode !== 16 && nextWorldAnimCode !== 17 && nextWorldAnimCode !== 21;
-      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella);
+      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY, umbrella, opts.footX, opts.footY);
       const top = props?.headTop ?? 0;
       const radius = props?.headRadius ?? 0;
       const clearance = top > 0 && umbrella ? top - .10 + Math.max(0, rig3.z) : 0;
@@ -3678,6 +3689,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       return workGain > 0;
     },
     dispose() {
+      outfitVersion++;
       props?.dispose();
       mat.dispose();
       contactMat.dispose();

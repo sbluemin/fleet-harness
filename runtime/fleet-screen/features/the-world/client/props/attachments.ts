@@ -1,4 +1,4 @@
-import { Box3, Group, Mesh, type Vector3, type Vector4 } from "three";
+import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -33,7 +33,7 @@ const fit: Record<Body, Fit> = {
 const eyeLine: Partial<Record<Body, number>> = { admiral: .04, quaker: .065, mul: -.10, mandu: -.04 };
 
 const loader = new GLTFLoader();
-const models = new Map<string, { users: number; scene: Promise<Group> }>();
+const models = new Map<string, { users: number; expiry?: ReturnType<typeof setTimeout>; scene: Promise<Group> }>();
 
 // Instances share geometry and materials until the last wearer leaves, even across async loads.
 function retainModel(url: string) {
@@ -42,6 +42,7 @@ function retainModel(url: string) {
     entry = { users: 0, scene: loader.loadAsync(url).then(gltf => gltf.scene) };
     models.set(url, entry);
   }
+  clearTimeout(entry.expiry);
   entry.users++;
   return entry.scene;
 }
@@ -49,12 +50,15 @@ function retainModel(url: string) {
 function releaseModel(url: string) {
   const entry = models.get(url);
   if (!entry || --entry.users > 0) return;
-  models.delete(url);
-  void entry.scene.then(scene => scene.traverse(child => {
-    if (!(child instanceof Mesh)) return;
-    child.geometry.dispose();
-    for (const material of Array.isArray(child.material) ? child.material : [child.material]) material.dispose();
-  }), () => {});
+  // A window handoff or a rig resize may remount the same model on the next frame.
+  entry.expiry = setTimeout(() => {
+    models.delete(url);
+    void entry.scene.then(scene => scene.traverse(child => {
+      if (!(child instanceof Mesh)) return;
+      child.geometry.dispose();
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) material.dispose();
+    }), () => {});
+  }, 1500);
 }
 
 interface Attachment {
@@ -66,6 +70,7 @@ interface Attachment {
   bottom: number;
   width: number;
   ready: boolean;
+  bounds: Box3;
 }
 
 export class PropAttachments {
@@ -74,8 +79,9 @@ export class PropAttachments {
   private readonly slots = new Map<PropSlot, Attachment>();
   private steps: { node: Group; time: number }[] = [];
   private cursor = 0;
+  private lastFoot: { x: number; y: number } | null = null;
 
-  constructor(parent: Group, scale: number, private readonly crown: number, private readonly body: Body) {
+  constructor(parent: Group, scale: number, private readonly crown: number, private readonly body: Body, private readonly stepCount = 6) {
     parent.add(this.root);
     this.root.scale.setScalar(scale);
     this.root.add(this.pose);
@@ -93,6 +99,7 @@ export class PropAttachments {
   }
 
   set(outfit: WorldOutfit) {
+    const pending: Promise<void>[] = [];
     for (const [slot, prev] of this.slots) {
       if (prev.id === outfit[slot]) continue;
       this.slots.delete(slot);
@@ -100,6 +107,7 @@ export class PropAttachments {
         for (const step of this.steps) step.node.removeFromParent();
         this.steps = [];
         this.cursor = 0;
+        this.lastFoot = null;
       }
       prev.node.removeFromParent();
       releaseModel(prev.url);
@@ -119,22 +127,22 @@ export class PropAttachments {
       if (slot === "back") node.position.z = back - .018;
       if (slot === "hand") node.position.set(hx, hy, hz);
       if (slot === "buddy") node.position.x = bx;
-      const item = { id, url, node, y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
+      const item = { id, url, node, bounds: new Box3(), y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
       this.slots.set(slot, item);
-      void retainModel(url).then(template => {
+      pending.push(retainModel(url).then(template => {
         if (this.slots.get(slot) !== item) return;
         const model = template.clone();
         model.scale.multiplyScalar(prop.scale ?? 1);
         if (prop.offset) model.position.fromArray(prop.offset);
         node.add(model);
+        const bounds = item.bounds.setFromObject(model);
         if (slot === "head" || slot === "halo") {
-          const bounds = new Box3().setFromObject(model);
           item.top = node.position.y + bounds.max.y;
           item.bottom = node.position.y + bounds.min.y;
           item.width = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
         }
         if (slot === "trail") {
-          for (let i = 0; i < 6; i++) {
+          for (let i = 0; i < this.stepCount; i++) {
             const stamp = node.clone();
             stamp.visible = false;
             this.root.parent!.add(stamp);
@@ -144,12 +152,13 @@ export class PropAttachments {
           (slot === "buddy" ? this.root : this.pose).add(node);
         }
         item.ready = true;
-      }, () => { /* Keep the original appearance when the model is unavailable. */ });
+      }, () => { /* Keep the original appearance when the model is unavailable. */ }));
     }
+    return Promise.all(pending);
   }
 
   update(center: Vector3, yaw: number, offset: Vector4, stretch: Vector4, pitch: number, bounce: number,
-    time: number, ground: number, lift: number, umbrella: boolean) {
+    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number) {
     this.root.position.copy(center);
     this.root.rotation.y = yaw;
     // Invert the shader's toLocal transform (yaw, roll, pitch, then stretch).
@@ -167,12 +176,25 @@ export class PropAttachments {
     if (buddy) buddy.node.position.y = buddy.y + .06 * Math.sin(time * 3);
     if (!this.steps.length) return;
     const size = this.root.scale.x;
+    // In the overlay the canvas follows the feet. Keep old steps fixed on the desktop.
+    const desktop = footX !== undefined && footY !== undefined;
+    if (desktop) {
+      if (this.lastFoot) {
+        for (const step of this.steps) {
+          step.node.position.x += this.lastFoot.x - footX;
+          step.node.position.y += footY - this.lastFoot.y;
+        }
+      }
+      this.lastFoot = { x: footX, y: footY };
+    }
     const last = this.steps[(this.cursor + this.steps.length - 1) % this.steps.length]!;
-    if (lift < size * .25 && (!last.node.visible || Math.hypot(center.x - last.node.position.x, center.z - last.node.position.z) > size * .36)) {
+    const distance = desktop ? Math.hypot(last.node.position.x, last.node.position.y - ground - .025 * size)
+      : Math.hypot(center.x - last.node.position.x, center.z - last.node.position.z);
+    if (lift < size * .25 && (distance > size * .36 || last.time === -Infinity)) {
       const step = this.steps[this.cursor]!;
       this.cursor = (this.cursor + 1) % this.steps.length;
-      step.time = time;
-      step.node.position.set(center.x, ground + .025, center.z);
+      step.time = last.time === -Infinity ? time - 2 : time;
+      step.node.position.set(center.x, ground + .025 * size, center.z);
       step.node.rotation.y = yaw;
     }
     for (const { node, time: start } of this.steps) {
@@ -180,6 +202,32 @@ export class PropAttachments {
       node.visible = age >= 0 && age < 1.25;
       if (node.visible) node.scale.setScalar(size * Math.min(1, (1.25 - age) * 2));
     }
+  }
+
+  // Windows clips pixels outside the input region. Project each visible piece separately.
+  private readonly projected = new Box3();
+  private readonly clip = new Matrix4();
+  projectBounds(viewProj: Matrix4, add: (box: Box3) => void) {
+    const project = (node: Group, bounds: Box3) => {
+      if (!node.visible || bounds.isEmpty()) return;
+      node.updateWorldMatrix(true, false);
+      add(this.projected.copy(bounds).applyMatrix4(this.clip.multiplyMatrices(viewProj, node.matrixWorld)));
+    };
+    for (const [slot, item] of this.slots) {
+      if (!item.ready) continue;
+      if (slot === "trail") {
+        for (const step of this.steps) project(step.node, item.bounds);
+      } else project(item.node, item.bounds);
+    }
+  }
+
+  // A portrait stays in one place. Show the same footprint at takeoff and landing.
+  showPortraitStep(height: number) {
+    const first = this.steps[0]?.node;
+    if (!first) return;
+    first.visible = height > .06;
+    first.position.set(0, -.60, 0);
+    first.scale.setScalar(Math.min(1, Math.max(0, (height - .06) * 12)));
   }
 
   dispose() {
