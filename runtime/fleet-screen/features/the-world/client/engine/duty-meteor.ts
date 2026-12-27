@@ -1,5 +1,5 @@
 import {
-  DoubleSide, Float32BufferAttribute, GLSL3, InstancedBufferAttribute,
+  BufferGeometry, DataTexture, DoubleSide, Float32BufferAttribute, FloatType, GLSL3, InstancedBufferAttribute, RGBAFormat,
   InstancedBufferGeometry, Mesh, ShaderMaterial, type Scene, Vector3,
 } from "three";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -31,10 +31,23 @@ export function sampleDutyArc(arc: DutyArc, t: number, out: Vector3) {
 }
 
 // 한 인스턴스에 궤적, 별가루, 선두의 별을 묶는다. 안개의 영향을 받지 않되 지형 깊이는 지킨다.
+const HISTORY_SIZE = 202;
 const vertexShader = /* glsl */ `
+#ifdef ADMIRAL
+uniform highp sampler2D historyMap;
+uniform int last;
+uniform int count;
+uniform float now;
+const int capacity = ${HISTORY_SIZE};
+vec4 readPoint(int back) {
+  int index = (last + capacity - clamp(back, 0, count - 1)) % capacity;
+  return texelFetch(historyMap, ivec2(index, 0), 0);
+}
+#else
 in vec4 originTime;
 in vec3 destination;
 in vec4 lift;
+#endif
 in float kind;
 out vec2 coord;
 out float ribbonWidth;
@@ -44,6 +57,19 @@ flat out float part;
 const float flight = ${FLIGHT_SECONDS.toFixed(1)};
 
 void main() {
+  #ifdef ADMIRAL
+  int back = int(round((1. - position.z) * float(capacity - 1)));
+  vec4 samplePoint = readPoint(back);
+  vec3 point = samplePoint.xyz;
+  age = max(0., now - samplePoint.w);
+  float t = samplePoint.w / flight;
+  float arc = 1.;
+  float seed = floor(samplePoint.w * 100.) * 1.317;
+  if (kind > 0.5 && (back >= count || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
+    gl_Position = vec4(2., 2., 2., 1.);
+    return;
+  }
+  #else
   float clock = originTime.w;
   float head = clamp(clock / flight, 0., 1.);
   float t = min(position.z, head);
@@ -54,43 +80,70 @@ void main() {
   vec3 point = originTime.xyz + path * s;
   point.xz += lift.xz * (4. * s * (1. - s));
   point.y += lift.y * arc;
+  float seed = position.z * 1281.;
+  age = clock - t * flight;
+  if (kind > 0.5 && kind < 1.5 && (position.z > head || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
+    gl_Position = vec4(2., 2., 2., 1.);
+    return;
+  }
+  #endif
   point.y += 0.68;
   vec4 mv = modelViewMatrix * vec4(point, 1.);
   float d = length(mv.xyz);
   float unit = max(0.38, d * 0.0021);
   float rise = smoothstep(0., 0.19, arc);
   visibility = smoothstep(2., 7., d);
+  #ifdef ADMIRAL
+  // 추격 카메라로 다가오는 궤적은 몸과 조작 시야를 비워 둔다.
+  visibility = smoothstep(0.9, 2.6, -mv.z) * mix(0.82, 1., smoothstep(9., 36., d));
+  #endif
   part = kind;
-  age = clock - t * flight;
   coord = position.xy;
   ribbonWidth = 1.;
   if (kind < 0.5) {
+    #ifdef ADMIRAL
+    vec3 velocity = readPoint(back - 1).xyz - readPoint(back + 1).xyz;
+    #else
     float speed = 6. * u * (1. - u) / (1. - 2. * lift.w);
     vec3 velocity = path * speed;
     velocity.xz += lift.xz * (4. - 8. * s) * speed;
     velocity.y += lift.y * (4. - 8. * t);
+    #endif
     vec3 tangent = mat3(modelViewMatrix) * velocity;
     vec2 axis = tangent.xy * (-mv.z) + mv.xy * tangent.z;
     vec2 normal = normalize(vec2(-axis.y, axis.x) + vec2(0.00001));
     float width = min(d * 0.06, (1.2 + 10.6 * rise) * (unit + 0.54));
+    #ifdef ADMIRAL
+    width = min(width, 0.18 + 0.028 * d);
+    visibility *= smoothstep(0.015, 0.095, age) * smoothstep(0., 0.18, now - readPoint(count - 1).w);
+    #else
+    visibility *= smoothstep(0., 0.032, min(t, 1. - t));
+    #endif
     mv.xy += normal * position.x * width;
     // 폭이 급변하는 이륙·착지 구간에서도 삼각형의 대각선을 따라 중심선이 꺾이지 않도록 거리로 보간한다.
     coord.x *= width;
     ribbonWidth = width;
     coord.y = t;
-    visibility *= smoothstep(0., 0.032, min(t, 1. - t));
   } else if (kind < 1.5) {
-    float seed = position.z * 1281.;
     float size = fract(seed * 31.72);
     float spread = (0.6 + 8.8 * rise) * (unit + 0.65) * (0.35 + min(age, 4.) * 0.36);
+    #ifdef ADMIRAL
+    spread *= smoothstep(0., 40., d);
+    unit = min(unit, d * 0.011);
+    #endif
     mv.xy += vec2(sin(seed), cos(seed * 1.7)) * spread;
     mv.y -= age * age * 0.19;
     mv.xy += position.xy * unit * (1.25 + 5.6 * pow(size, 6.));
-    visibility *= step(position.z, head) * (0.58 + 0.42 * sin(seed + age * 4.));
+    visibility *= (0.58 + 0.42 * sin(seed + age * 4.));
   } else {
+    #ifdef ADMIRAL
+    mv.xy += position.xy * min(d * 0.064, (unit + 0.14) * 25.);
+    visibility *= (1. - smoothstep(0., 0.55, age)) * smoothstep(2., 20., d);
+    #else
     float burst = 1. + 0.75 * exp(-abs(clock - flight) * 3.);
     mv.xy += position.xy * min(d * 0.125, (unit + 0.14) * 25. * burst);
     visibility *= smoothstep(0., 0.35, clock) * (1. - smoothstep(0., 1., age));
+    #endif
   }
   gl_Position = projectionMatrix * mv;
 }
@@ -137,25 +190,26 @@ void main() {
       alpha = glow * 1.8 + spark * spark * 1.9;
     }
   }
-  fragColor = vec4(color, min(1., alpha) * visibility * fade);
+  float opacity = min(1., alpha) * visibility * fade;
+  if (opacity < 0.003) discard;
+  fragColor = vec4(color, opacity);
   ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
-export function createDutyMeteors(scene: Scene) {
-  const geometry = new InstancedBufferGeometry();
+function fillMeteorGeometry(geometry: BufferGeometry, segments: number, stars: number) {
   const vertices: number[] = [];
   const indices: number[] = [];
   const parts: number[] = [];
   const quad = (start: number) => indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
-  for (let i = 0; i <= 128; i++) {
-    vertices.push(-1, 0, i / 128, 1, 0, i / 128);
+  for (let i = 0; i <= segments; i++) {
+    vertices.push(-1, 0, i / segments, 1, 0, i / segments);
     parts.push(0, 0);
-    if (i < 128) quad(i * 2);
+    if (i < segments) quad(i * 2);
   }
-  for (let i = 0; i <= 192; i++) {
-    const t = i / 192;
-    const kind = i === 192 ? 2 : 1;
+  for (let i = 0; i <= stars; i++) {
+    const t = i / stars;
+    const kind = i === stars ? 2 : 1;
     quad(parts.length);
     vertices.push(-1, -1, t, 1, -1, t, -1, 1, t, 1, 1, t);
     parts.push(kind, kind, kind, kind);
@@ -163,15 +217,12 @@ export function createDutyMeteors(scene: Scene) {
   geometry.setIndex(indices);
   geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3));
   geometry.setAttribute("kind", new Float32BufferAttribute(parts, 1));
-  const capacity = 64;
-  const origins = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-  const ends = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
-  const lifts = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-  geometry.setAttribute("originTime", origins);
-  geometry.setAttribute("destination", ends);
-  geometry.setAttribute("lift", lifts);
+}
+
+function mountMeteor(scene: Scene, geometry: BufferGeometry, uniforms?: Record<string, { value: unknown }>) {
   const material = new ShaderMaterial({
     glslVersion: GLSL3, vertexShader, fragmentShader,
+    ...(uniforms ? { uniforms, defines: { ADMIRAL: 1 } } : {}),
     transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true,
   });
   const mesh = new Mesh(geometry, material);
@@ -179,6 +230,20 @@ export function createDutyMeteors(scene: Scene) {
   mesh.visible = false;
   mesh.renderOrder = 5;
   scene.add(mesh);
+  return { mesh, material };
+}
+
+export function createDutyMeteors(scene: Scene) {
+  const geometry = new InstancedBufferGeometry();
+  fillMeteorGeometry(geometry, 128, 192);
+  const capacity = 64;
+  const origins = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  const ends = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+  const lifts = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+  geometry.setAttribute("originTime", origins);
+  geometry.setAttribute("destination", ends);
+  geometry.setAttribute("lift", lifts);
+  const { mesh, material } = mountMeteor(scene, geometry);
   const trails: { arc: DutyArc; start: number }[] = [];
   return {
     launch(arc: DutyArc, start: number) {
@@ -208,6 +273,61 @@ export function createDutyMeteors(scene: Scene) {
     },
     dispose() {
       scene.remove(mesh);
+      geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
+// 제독은 경로를 미리 정할 수 없어 실제 위치와 통과 시각만 초당 20회 순환 버퍼에 보관한다.
+// 마지막 한 점은 매 프레임 갱신해서 짧은 바로 가기와 급선회도 몸에서 떨어지지 않는다.
+export function createAdmiralMeteor(scene: Scene) {
+  const geometry = new BufferGeometry();
+  fillMeteorGeometry(geometry, HISTORY_SIZE - 1, HISTORY_SIZE - 1);
+  const data = new Float32Array(HISTORY_SIZE * 4);
+  const history = new DataTexture(data, HISTORY_SIZE, 1, RGBAFormat, FloatType);
+  const uniforms = { historyMap: { value: history }, last: { value: 0 }, count: { value: 0 }, now: { value: 0 } };
+  const { mesh, material } = mountMeteor(scene, geometry, uniforms);
+  let active = false;
+  let nextSample = 0;
+  let lastMove = -Infinity;
+  return {
+    update(now: number, flying: boolean, enabled: boolean, x: number, y: number, z: number) {
+      if (!enabled) {
+        active = mesh.visible = false;
+        uniforms.count.value = 0;
+        lastMove = -Infinity;
+        return;
+      }
+      if (flying || active) {
+        if (!active) {
+          uniforms.count.value = 0;
+          nextSample = now;
+        }
+        const prev = uniforms.last.value * 4;
+        const moved = Math.hypot(x - data[prev]!, y - data[prev + 1]!, z - data[prev + 2]!);
+        if (!active || moved > 0.015 || !flying) {
+          if (now >= nextSample) {
+            uniforms.last.value = (uniforms.last.value + 1) % HISTORY_SIZE;
+            uniforms.count.value = Math.min(HISTORY_SIZE, uniforms.count.value + 1);
+            nextSample = now + 0.05;
+          }
+          const offset = uniforms.last.value * 4;
+          data[offset] = x;
+          data[offset + 1] = y;
+          data[offset + 2] = z;
+          data[offset + 3] = now;
+          history.needsUpdate = true;
+          lastMove = now;
+        }
+      }
+      active = flying;
+      uniforms.now.value = now;
+      mesh.visible = uniforms.count.value > 1 && now - lastMove < AFTERGLOW_SECONDS;
+    },
+    dispose() {
+      scene.remove(mesh);
+      history.dispose();
       geometry.dispose();
       material.dispose();
     },

@@ -113,6 +113,7 @@ import {
 import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
+import { createAdmiralMeteor } from "./duty-meteor.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
@@ -1255,6 +1256,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const aoScale = new Vector3();
 
   // 🌠 3D 쌍발 윙팁 별빛 리본 (Twin Wingtip Starlight Ribbons, 28세그먼트×2 0-GC 링버퍼, 지상 visible=false로 +0)
+  const admiralMeteor = createAdmiralMeteor(scene);
   const ribbonVertCount = METEOR_RIBBON_SEGMENTS * 2;
   const ribbonPositionsL = new Float32Array(ribbonVertCount * 3);
   const ribbonPositionsR = new Float32Array(ribbonVertCount * 3);
@@ -3759,6 +3761,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 🌠 3D 쌍발 윙팁 별빛 리본 갱신 (좌/우 28세그먼트 0-GC 링버퍼, 에이스 추격 시점 눈부심 방지 · 정지 호버 감쇠)
     const ribbonActive = currentLifecycle === "open" && (p.diving || (p.flying && p.takeoffPhase !== "charge"));
+    admiralMeteor.update(elapsed, ribbonActive, !reduceMotionNow && currentAdmiralTrail !== "none",
+      p.x, pGround + pTotalLift, p.z);
     ribbonFade = ribbonActive
       ? Math.min(1, ribbonFade + dt * 6.5)
       : Math.max(0, ribbonFade - dt * 3.8);
@@ -7520,6 +7524,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       farActorProxyGeo.dispose();
       farActorProxyMat.dispose();
       scene.remove(farActorProxyInst);
+      admiralMeteor.dispose();
       ribbonGeoL.dispose();
       ribbonGeoR.dispose();
       ribbonMat.dispose();
