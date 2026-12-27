@@ -113,6 +113,8 @@ import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
 import { createAdmiralMeteor } from "./duty-meteor.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
+import { updateNavalOperations } from "./regions/naval-base/operations.js";
 import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector, type LiveActorMotion } from "./choreography-director.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -1102,9 +1104,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const supplyCrate = createSupplyCrate(meadow, config.supplyPlacement);
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
-  const director = createChoreographyDirector(scene, config.dutyFlightLayout);
   const offDutyOnGround = (actor: LiveActorMotion) =>
     actor.flightAlt === 0 && actor.dutyPhase == null;
+  const director = createChoreographyDirector(scene, config.dutyFlightLayout ?? (NAVAL_BASE_ENABLED ? {
+    landing: NAVAL_BASE_LAYOUT.landing,
+    pier: NAVAL_BASE_LAYOUT.pier,
+    approachHeight: NAVAL_BASE_LAYOUT.headquarters.height,
+    clearance: 24,
+  } : undefined));
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
   const liveActorPosScratch = { x: 0, z: 0 };
   const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
@@ -1546,6 +1553,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let currentVillages: readonly WorldVillageSpec[] = [];
   let cachedVillageSkyPinPrio = new Int32Array(32);
   let currentActors: readonly WorldActorSpec[] = [];
+  let onWatch = 0;
   let currentHoveredDistrict: WorldDistrictSpec | null = null;
   let currentHoveredTrophyVillage: WorldVillageSpec | null = null;
 
@@ -3651,7 +3659,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           vec = new Vector3();
           commanderPosPool.push(vec);
         }
-        vec.set(m.x, meadow.getGroundHeight(m.x, m.z), m.z);
+        vec.set(m.x, meadow.getGroundHeight(m.x, m.z) + (m.dutyPhase ? m.flightAlt : 0), m.z);
         commanderPositions.push(vec);
         cmdrIdx += 1;
       }
@@ -3675,6 +3683,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     livingWorkflowCtx.snowFactor = snowWeatherLevel;
     livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
     livingWorkflowCtx.reducedMotion = config.isReducedMotion();
+    if (NAVAL_BASE_ENABLED) {
+      const { pier } = NAVAL_BASE_LAYOUT;
+      updateNavalOperations(scene, onWatch, elapsed, dt, skyLighting.nightFactor, camera.position, reduceMotionNow,
+        currentLifecycle === "open" && Math.hypot(playerCtrl.player.x - pier.x, playerCtrl.player.z - pier.z) < 124);
+    }
     livingWorkflowCamScratch.x = camera.position.x;
     livingWorkflowCamScratch.z = camera.position.z;
     livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
@@ -4355,7 +4368,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const isLodPriority = isSelected || isNearPlayer || isHoveredNow || m.spec.needsAttention || m.speechTimer > 0;
       const isFlightLod = p.flying || p.flightAlt > 5.0;
       const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
-      const meteor = !!m.dutyPhase && m.flightAlt > 0;
+      const meteor = m.spec.role === "commodore" && !!m.dutyPhase && m.flightAlt > 0;
+      const onDeck = m.spec.role === "commander" && m.dutyPhase === "stationed" && m.flightAlt > 0
+        && m.worldAnim !== "fly" && m.worldAnim !== "dive";
       const actorCamDist = Math.hypot(
         m.x - camera.position.x, m.z - camera.position.z, meteor ? gy + m.flightAlt - camera.position.y : 0,
       );
@@ -4475,10 +4490,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         sp.lookPitch += (targetLookPitch - sp.lookPitch) * lookLerp;
 
         const actorWarmStrength = sampleNearestWarmLight(m.x, gy, m.z, nightFactor, warmLightDirScratch);
+        const chartGlow = NAVAL_BASE_ENABLED && onWatch && m.dutyPhase === "stationed"
+          && Math.hypot(m.x - NAVAL_BASE_LAYOUT.operations.x, m.z - NAVAL_BASE_LAYOUT.operations.z) < 3
+          ? nightFactor : 0;
         tempTint.set(
           skyLighting.avatarWorldTint.x + actorWarmStrength * 0.12,
-          skyLighting.avatarWorldTint.y + actorWarmStrength * 0.06,
-          skyLighting.avatarWorldTint.z + actorWarmStrength * 0.01,
+          skyLighting.avatarWorldTint.y + actorWarmStrength * 0.06 + chartGlow * 0.15,
+          skyLighting.avatarWorldTint.z + actorWarmStrength * 0.01 + chartGlow * 0.2,
         );
 
         const finalPose = applyActorConversingOverrideInto(
@@ -4510,8 +4528,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           !isMidLod || !entry.poseInitialized || (shadowFrameCounter + idx) % 3 === 0;
         if (runFullPoseThisFrame) {
           poseScratch.x = m.x;
-          poseScratch.groundY = gy;
-          poseScratch.liftY = totalLift;
+          poseScratch.groundY = onDeck ? gy + m.flightAlt : gy;
+          poseScratch.liftY = onDeck ? totalLift - m.flightAlt : totalLift;
           poseScratch.z = m.z;
           poseScratch.yaw = m === customizerFocusMotion
             ? playerCtrl.getCustomizerPoseYaw()
@@ -5760,6 +5778,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     currentVillages = snapshot.villages;
     cinemaStopsDirty = true;
     currentActors = snapshot.actors;
+    onWatch = snapshot.navalObjectiveCount ?? 0;
     if (cachedVillageSkyPinPrio.length < snapshot.villages.length) {
       cachedVillageSkyPinPrio = new Int32Array(Math.max(snapshot.villages.length, cachedVillageSkyPinPrio.length * 2));
     }

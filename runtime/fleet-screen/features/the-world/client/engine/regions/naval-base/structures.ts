@@ -6,6 +6,9 @@ import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { SceneContext } from "../../scene/scene-context.js";
 import type { CameraOccluder, CircleCollider } from "../../scene/scene-types.js";
 
+import { operationsTable } from "./operations-table.js";
+import { operationSignals } from "./operations.js";
+
 export interface NavalFootprint {
   readonly x0: number;
   readonly x1: number;
@@ -26,4 +29,6 @@ export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [
   headquarters,
   west,
   ships,
+  operationsTable,
+  operationSignals,
 ];

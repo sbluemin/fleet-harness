@@ -937,6 +937,8 @@ export type WorldDisplayScale = "default" | "large";
 export type WorldDisplayContrast = "default" | "high";
 
 export interface WorldSnapshot {
+  /** 시작 전·완료 제외. 지휘관 세션이 아직 없어도 목표 자체는 진행 중일 수 있다. */
+  readonly navalObjectiveCount?: number;
   readonly zones: readonly WorldZoneSpec[];
   readonly villages: readonly WorldVillageSpec[];
   readonly actors: readonly WorldActorSpec[];
