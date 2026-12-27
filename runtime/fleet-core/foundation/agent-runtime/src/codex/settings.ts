@@ -12,6 +12,8 @@ export interface CodexRuntimeOptions {
   readonly spawnProcess: StdioProcessSpawner;
   readonly env: Readonly<NodeJS.ProcessEnv>;
   readonly codexHome: string;
+  /** Only these caller-selected files can become slash completions. */
+  readonly skillFiles?: ReadonlyMap<string, string>;
   readonly contextWindow: number;
   readonly compactAt: number;
   /**

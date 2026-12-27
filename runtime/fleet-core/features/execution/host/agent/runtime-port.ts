@@ -881,6 +881,7 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
   const injected = await prepareSessionPluginInjection({
     runtime: "claude",
     label: request.label,
+    ...(inputs.additionalDirectories ? { theaterDirs: inputs.additionalDirectories } : {}),
     ...(inputs.plugins ? { plugins: inputs.plugins } : {}),
     ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
     ...(inputs.env ? { env: inputs.env } : {}),
@@ -931,6 +932,14 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
     request.onInjectionManifest?.(injected.manifest);
     const wrapped = claudeOnly(opened, request.model, host.runtimes);
     return delegate(wrapped, {
+      async getContextUsage() {
+        const usage = await wrapped.getContextUsage?.();
+        if (!usage?.skills || !injected.projectSkills.size) return usage;
+        return { ...usage, skills: usage.skills.map((skill) => {
+          const path = injected.projectSkills.get(skill.name);
+          return path ? { name: skill.name, tokens: skill.tokens, source: "projectSettings", path } : skill;
+        }) };
+      },
       async close() {
         try { await wrapped.close(); }
         finally { await injected.dispose(); }
