@@ -250,6 +250,16 @@
   min-height: 0;
 }
 
+/* 지휘관 대화는 떠나온 대화 위에 선다. 뒤의 대화는 자리를 지켜 읽던 곳과 펼친 질문이 그대로 남고, 레일만 앞의 것으로 바뀐다. */
+.conversation-main > .companion-commander-layer {
+  position: absolute;
+  inset: 0 var(--conversation-rail-bleed, 0px) 0 0;
+  z-index: 1;
+}
+.conversation-body[data-behind-commander] { visibility: hidden; }
+.companion-side-panel { display: contents; }
+.companion-side-panel[data-behind-commander] { display: none; }
+
 /* 승인·검토 카드는 창 손잡이와 대화 사이에 자리를 따로 가진다. 대화가 그만큼 아래에서 시작해 서로 가리지 않는다. */
 .companion-admiral .conversation-body:has(> .companion-notice-cards) {
   display: flex;

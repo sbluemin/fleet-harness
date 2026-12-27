@@ -1,3 +1,4 @@
+import { ObjectiveOpensMark } from "../../../../../workspace/client/conversation/in-place-navigation.js";
 import { JumpToLatest } from "./jump-to-latest.js";
 import { ChromeContention, isChromeContention } from "../../../../../browser/client/chrome-contention.js";
 import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
@@ -2264,7 +2265,7 @@ function BoardActionLine({ entry, language, onOpenRecord, label }: {
     return (
       <button type="button" className="group-chat-line group-chat-board" data-entry-id={entry.id} onClick={open}>
         {summary}
-        <span className="group-chat-line-go" aria-hidden="true">↗</span>
+        <ObjectiveOpensMark className="group-chat-line-go" />
       </button>
     );
   }
@@ -2353,7 +2354,7 @@ function BoardActionTargetLine({ entry, target, language, time, action, onOpenRe
   return (
     <button type="button" className="group-chat-line group-chat-board has-target" data-entry-id={entry.id} onClick={open}>
       {summary}
-      <span className="group-chat-line-go" aria-hidden="true">↗</span>
+      <ObjectiveOpensMark className="group-chat-line-go" />
     </button>
   );
 }

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState, type CSSProperties } from "react";
+import { useId, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
@@ -14,6 +14,7 @@ export function AvatarContextPill({
   avatarKey = null,
   section = null,
   titleTone = false,
+  titleMark,
   members,
   tone,
 }: {
@@ -25,6 +26,8 @@ export function AvatarContextPill({
   readonly avatarKey?: string | null;
   readonly section?: string | null;
   readonly titleTone?: boolean;
+  /** 이름 앞의 표시. */
+  readonly titleMark?: ReactNode;
 }) {
   const avatarTone = useAvatarAccent(avatarKey);
   const accent = tone ?? avatarTone;
@@ -106,7 +109,7 @@ export function AvatarContextPill({
               {section}
             </span>
           ) : null}
-          <span className={`conversation-pill-title${titleTone ? " is-avatar-tone" : ""}`}>{session.name}</span>
+          <span className={`conversation-pill-title${titleTone ? " is-avatar-tone" : ""}`}>{titleMark}{session.name}</span>
           {members ? <span className="conversation-pill-sub avatar-context-count">· {t(members.length === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: members.length })}</span> : null}
           <span className="avatar-context-mode" aria-hidden="true">
             <span className="avatar-context-meter">

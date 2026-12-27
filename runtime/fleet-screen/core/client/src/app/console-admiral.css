@@ -8,11 +8,11 @@
   pointer-events: none;
 }
 
-:root[data-modal-open] .console-admiral-layer {
+:root[data-modal-open=""] .console-admiral-layer {
   z-index: 0;
 }
 
-:root[data-modal-open] .console-admiral-layer * {
+:root[data-modal-open=""] .console-admiral-layer * {
   pointer-events: none;
 }
 

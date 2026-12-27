@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
+import { ObjectiveOpensMark } from "../../../../../workspace/client/conversation/in-place-navigation.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatReferenceContext } from "../chat-reference.js";
 import type { BoardActionRecordRequest } from "./group-conversation.js";
@@ -109,7 +110,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
             >
               {mark ? <span className="dispatch-flow-node-mark" aria-hidden="true">{mark}</span> : null}
               <span className="dispatch-flow-node-title" data-objective-title={target.targetId}>{target.title}</span>
-              <span className="dispatch-flow-open-glyph" aria-hidden="true">↗</span>
+              <ObjectiveOpensMark className="dispatch-flow-open-glyph" />
             </button>
           ) : (
             <span className="dispatch-flow-node-target">
@@ -435,7 +436,7 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
           {openTarget ? (
             <button type="button" className="dispatch-flow-open" title={openLabel} onClick={openTarget}>
               <span>{t("group.dispatch.openTarget")}</span>
-              <span aria-hidden="true">↗</span>
+              <ObjectiveOpensMark />
             </button>
           ) : null}
         </div>

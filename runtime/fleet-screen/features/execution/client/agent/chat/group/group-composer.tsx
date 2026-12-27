@@ -382,6 +382,15 @@ export function addressGroupMember(rootObjectiveId: string, member: { id: string
   for (const listener of getGroupDraftsBucket(server).focusListeners.get(rootObjectiveId) ?? []) listener();
 }
 
+/** 보내지 않은 말이나 첨부가 남은 지휘관 대화인가. 이번에 열지 않았어도 저장된 글을 본다. */
+export function hasGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null): boolean {
+  const { server, bucket } = groupDraftsBucket.resolve(targetStore);
+  const draft = bucket.drafts.get(rootObjectiveId);
+  return draft
+    ? draft.read().text.trim().length > 0 || draft.attachments.read().items.length > 0
+    : Boolean(server?.conversations?.readDraft("group:" + rootObjectiveId));
+}
+
 export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?: ServerStore | null): string {
   return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
 }

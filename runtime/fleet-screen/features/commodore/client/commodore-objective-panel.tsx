@@ -762,6 +762,8 @@ export function ObjectivePanelShell({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (document.querySelector(ESCAPE_BLOCKING_OVERLAY_SELECTOR)) return;
+      // 다른 대화 뒤에 물러나 있는 패널은 듣지 않는다.
+      if ((splitRef.current ?? drawerColumnRef.current)?.closest("[inert]")) return;
       const target = event.target instanceof Element ? event.target : null;
       // 패널 위에 뜬 제독 대화창에서 누른 Esc는 그 창의 몫이다. 컴패니언에서는 패널이 대화창 안에 선다.
       const chat = target?.closest(".companion-chat-shell");
@@ -943,14 +945,16 @@ export function CommanderObjectivePanel({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
-  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const host = useContext(CommodorePanelHostContext);
+  const stage = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const panelState = useCommanderObjectivePanelState();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
   const resolvedCommodoreId = liveObjective?.commodoreId ?? commodoreId;
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
-  const visible = isCommanderObjectivePanelVisible(isDrawerViewport);
+  const visible = host ? host.open : isCommanderObjectivePanelVisible(isDrawerViewport);
   const focus = panelState.detailFocus?.objectiveId === objectiveId ? panelState.detailFocus : undefined;
 
   useEffect(() => {
@@ -961,23 +965,28 @@ export function CommanderObjectivePanel({
     }
   }, [visible, resolvedCommodoreId, objectiveId, liveObjective?.done, liveObjective?.boardUpdatedAt]);
 
+  const hide = useCallback(() => {
+    if (host) host.setOpen(false);
+    else if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
+    else setCommanderObjectivePanelOpen(false, false);
+  }, [host, isDrawerViewport]);
+
   const handleClosePanel = useCallback(() => {
     if (consumeObjectiveDetailReturn(objectiveId)) return;
-    if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
-    else setCommanderObjectivePanelOpen(false, false);
-  }, [isDrawerViewport, objectiveId]);
+    hide();
+  }, [hide, objectiveId]);
 
   const handleCloseDrawer = useCallback(() => {
-    closeCommanderObjectivePanelDrawer();
+    hide();
     consumeObjectiveDetailReturn(objectiveId);
-  }, [objectiveId]);
+  }, [hide, objectiveId]);
 
   const handleOpenCommodore = useCallback(() => {
     if (!resolvedCommodoreId) return;
     clearObjectiveDetailReturn();
-    if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
-    openCommodoreConversation(resolvedCommodoreId);
-  }, [resolvedCommodoreId, isDrawerViewport]);
+    if (isDrawerViewport) hide();
+    (host?.openCommodore ?? openCommodoreConversation)(resolvedCommodoreId);
+  }, [hide, host, resolvedCommodoreId, isDrawerViewport]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
@@ -985,13 +994,11 @@ export function CommanderObjectivePanel({
       event.stopPropagation();
       return;
     }
-    if (isDrawerViewport) {
-      event.stopPropagation();
-      closeCommanderObjectivePanelDrawer();
-    } else {
-      setCommanderObjectivePanelOpen(false, false);
-    }
-  }, [isDrawerViewport, objectiveId]);
+    if (isDrawerViewport) event.stopPropagation();
+    hide();
+  }, [hide, isDrawerViewport, objectiveId]);
+
+  const openInConsole = host?.openInConsole;
 
   useEffect(() => {
     if (!visible || !focus?.autoFocus || focus.decisionTarget) return;
@@ -1014,6 +1021,7 @@ export function CommanderObjectivePanel({
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleCloseDrawer}
       onEscape={handleEscape}
+      {...(host ? { widthKey: host.widthKey } : {})}
       renderBody={() => (
         <CommandBoardCardSheet
           key={objectiveId}
@@ -1029,6 +1037,7 @@ export function CommanderObjectivePanel({
           autoFocusClose={focus?.autoFocus === true}
           onClose={handleClosePanel}
           onOpenObjective={null}
+          outsideLink={openInConsole ? { label: t("commodore.panel.viewInConsole"), open: () => openInConsole(objectiveId, resolvedCommodoreId) } : undefined}
           onOpenCommodore={resolvedCommodoreId ? handleOpenCommodore : undefined}
           headerAction={(
             <ObjectivePanelClose buttonRef={closeButtonRef} label={t("commodore.panel.closeToggle")} onClose={handleClosePanel} />
@@ -1262,7 +1271,14 @@ export function CommodoreObjectivePanel({
               lastRowRef.current = id;
               setExpandedObjective(commodoreId, id);
             }}
-            onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst })}
+            onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({
+              item: row,
+              anchor,
+              returnFocus,
+              focusFirst,
+              ...(host ? { open: (ownerId, id) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
+              ...(host?.openInConsole ? { openInConsole: (ownerId, id) => host.openInConsole?.(id, ownerId) } : {}),
+            })}
           />
         </ol>
       </div>

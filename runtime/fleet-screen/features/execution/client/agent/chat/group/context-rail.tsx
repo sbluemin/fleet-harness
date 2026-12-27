@@ -17,7 +17,9 @@ import {
   useCommanderObjectivePanelState,
   useObjectivePanelDrawerMode,
 } from "../../../../../commodore/client/commodore-objective-panel-store.js";
+import { CommodorePanelHostContext } from "../../../../../commodore/client/commodore-panel-host.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
+import { InPlaceNavigationContext } from "../../../../../workspace/client/conversation/in-place-navigation.js";
 import { livePersonHolds } from "../../../../../objectives/client/board-commodore.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../../../objectives/client/unified-detail-nav.js";
@@ -49,6 +51,8 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const rootRecord = root !== null ? state.objectiveRecords.find((record) => record.id === root) ?? null : null;
   const nested = root !== null ? state.nestedObjectiveRecords.filter((record) => record.parentObjectiveId === root) : [];
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const panelHost = React.useContext(CommodorePanelHostContext);
+  const openDetail = React.useContext(InPlaceNavigationContext)?.openObjectiveDetail ?? openObjectiveDetail;
   useCommanderObjectivePanelState();
   const liveObjective = React.useSyncExternalStore(
     subscribeObjectiveOrFinished,
@@ -68,16 +72,17 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     const face = objectiveRecordMongleState(id, state, faceClusters);
     return <ObjectiveAvatar objectiveRecord={objectiveRecord} state={face === "fresh" ? "idle" : face} size={26} label="" decorative />;
   };
-  if (scope.kind !== "objective" || root === null || !rootRecord) return null;
+  // 시작 전이거나 보관된 목표는 세션이 없다. 옆 패널을 여닫는 창에서는 목표 단추만 세운다.
+  if (scope.kind !== "objective" || root === null || !rootRecord && !(panelHost && liveObjective)) return null;
   const board = clusters.find((cluster) => cluster.conversation?.objectiveId === root)?.conversation;
-  const sessions: ContextRailSession[] = [{
+  const sessions: ContextRailSession[] = rootRecord ? [{
     id: root,
     name: board ? t("cluster.picker.coordinator") : rootRecord.title,
     role: "commander",
     measure: measureOf(contexts.get(root) ?? null),
     focus: scope.bodyObjectiveId === root,
     avatar: faceOf(root, "commander"),
-  }];
+  }] : [];
   const seen = new Set<string>([root]);
   for (const member of board?.members ?? []) {
     if (!member.objectiveId || seen.has(member.objectiveId)) continue;
@@ -94,7 +99,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       actions: [{
         id: "crew",
         label: t("conversation.rail.viewCrew"),
-        onPress: () => { openObjectiveDetail({ objectiveId: root, section: "members" }); },
+        onPress: () => { openDetail({ objectiveId: root, section: "members" }); },
       }],
     });
   }
@@ -113,7 +118,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   }
   const extras: ContextRailExtraItem[] = [];
   if (board !== undefined || liveObjective !== null) {
-    const panelOpen = isCommanderObjectivePanelVisible(isDrawerViewport);
+    const panelOpen = panelHost ? panelHost.open : isCommanderObjectivePanelVisible(isDrawerViewport);
     const progress = liveObjective ? objectiveProgress(liveObjective) : { done: 0, total: 0 };
     const statusText = objectiveStatusLabel(liveObjective, liveObjective?.done
       ? ct("commodore.panel.statusDone")
@@ -131,15 +136,18 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       value: ct("commodore.tasks.goals"),
       dot: hasPersonHold,
       pressed: panelOpen,
-      onPress: () => toggleCommanderObjectivePanel(isDrawerViewport),
-      bubbleTitle: <><SwarmGlyph mode={liveObjective?.executionMode ?? rootRecord.executionMode} />{liveObjective?.title || rootRecord.title || ct("commodore.tasks.goals")}</>,
+      onPress: () => {
+        if (panelHost) panelHost.setOpen(!panelHost.open);
+        else toggleCommanderObjectivePanel(isDrawerViewport);
+      },
+      bubbleTitle: <><SwarmGlyph mode={liveObjective?.executionMode ?? rootRecord?.executionMode} />{liveObjective?.title || rootRecord?.title || ct("commodore.tasks.goals")}</>,
       bubbleDetail,
       panelTitle: ct("commodore.tasks.goals"),
       render: () => null,
     });
   }
   // 기록된 목표의 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
-  return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: board?.recordedObjective === true })}</>;
+  return <>{children(sessions, extras.length > 0 ? extras : undefined, { accent, quota: board?.recordedObjective === true || panelHost !== null })}</>;
 };
 
 /** 세션의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */

@@ -1,6 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   compareTasksNewestFirst,
@@ -25,6 +25,7 @@ import {
   useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../workspace/client/avatars.js";
+import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
 import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
 import { ActivityObjectiveRow } from "../../commodore/client/activity-objective-row.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
@@ -553,6 +554,7 @@ function AdvanceWaveAction({ task, language }: { readonly task: AdmiralTask; rea
 export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
+  const here = useContext(InPlaceNavigationContext);
   const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSnapshot();
   const state = snap.state;
@@ -1429,7 +1431,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             onClose: handleBackToList,
             resolveTimeline: !nav,
             onOpenCommodore: nav ? undefined : handleOpenSheetCommodore,
-            onOpenObjective: nav ? null : undefined,
+            onOpenObjective: here ? () => {
+              if (!expandedObjectiveId) return;
+              uncoverChat();
+              here.openObjective(expandedObjectiveId, findAnyObjective(expandedObjectiveId)?.commodoreId);
+            } : nav ? null : undefined,
             onSelectObjective: handleSelectRelatedObjective,
           })}
           renderList={() => (

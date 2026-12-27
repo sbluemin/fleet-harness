@@ -1,6 +1,6 @@
 import { getT as getObjectiveT } from "../../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId, type UsePopupDismissOptions } from "@fleet-console/ui/popup-layer";
@@ -10,6 +10,7 @@ import { DeliveryNotice } from "../../../execution/client/composer-primitives/de
 import { DeliveryDismissed, useMessageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
 import { CommandBoardRecipient } from "./command-board-recipient.js";
+import { BehindConversationContext, InPlaceNavigationContext, ObjectiveOpensGlyph } from "../conversation/in-place-navigation.js";
 import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -684,8 +685,10 @@ function useBoardPopupDismiss(
   surfaceRef: RefObject<HTMLElement | null>,
   onDismiss: UsePopupDismissOptions["onDismiss"],
 ) {
+  // 지휘관 대화 뒤에 남아 있는 플로우는 Esc를 받지 않는다. 돌아올 상세와 확인 창이 그대로 있어야 한다.
+  const behind = useContext(BehindConversationContext);
   usePopupDismiss({
-    open,
+    open: open && !behind,
     surfaceRef,
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
@@ -961,7 +964,8 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   // 전역 키보드: 팝업 층이 모두 닫힌 뒤의 인라인 빠른 추가·검색 Esc + `/` 검색 열기
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      // 대화 뒤에 물러나 있는 동안에는 듣지 않는다.
+      if (event.defaultPrevented || !store.open) return;
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();
@@ -986,7 +990,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
+  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard, store.open]);
 
   const inTriage = store.viewMode === "triage";
   // Grouped lanes still share the board unless filtered to one owner.
@@ -1284,6 +1288,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   }, [navigation]);
 
   const handleOpenObjectiveChat = navigation.openObjective;
+  const here = useContext(InPlaceNavigationContext);
 
   const defaultCreateCommodoreId = useCallback((preferred: string | null = null): string | null => {
     if (preferred && commodoreMap.has(preferred)) return preferred;
@@ -2672,7 +2677,8 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
               ref={holdModalRef}
               className="command-board-scrim"
               role="dialog"
-              aria-modal="true"
+              // 지휘관 대화 뒤에 남아 있는 동안은 화면을 막지 않는다.
+              aria-modal={store.open}
               aria-label={t("commandBoard.move.personHoldTitle")}
               onClick={(event) => {
                 if (event.target === event.currentTarget) setPersonHoldMove(null);
@@ -2686,7 +2692,8 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                 to={personHoldMove.to}
                 language={language}
                 onOpenObjective={() => {
-                  setPersonHoldMove(null);
+                  // 이 창 안에서 다녀오면 정하던 자리로 돌아온다.
+                  if (!here) setPersonHoldMove(null);
                   handleOpenObjectiveChat(personHoldMoveItem.commodoreId, personHoldMoveItem.id);
                 }}
                 onClose={() => setPersonHoldMove(null)}
@@ -4602,7 +4609,7 @@ function PersonHoldMoveModal({
               onClick={onOpenObjective}
             >
               <span>{t("commandBoard.move.personHoldOpenDetail")}</span>
-              <ExternalGlyph />
+              <ObjectiveOpensGlyph />
             </button>
           </div>
           {toCol ? (

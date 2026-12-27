@@ -1324,6 +1324,18 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     );
     expect(presenceResult).toEqual({ ok: false });
     documentBoundSamples.push({ label: "action:connections.socketSendPresence", value: presenceResult });
+    // The Companion chat only listens to one goal's conversation. The overlay and wider requests stay refused.
+    const openAs = (doc: typeof companionChatDoc, fields: Record<string, string>) => {
+      clockMs += 5_000;
+      return ipc.invokeCall(doc.contents, doc.mainFrame, "connections.socketOpen", { id: remoteId, kind: "chat", fields });
+    };
+    const listening = await openAs(companionChatDoc, { objectiveId: "obj-1" }) as { ok: boolean; socketId: string };
+    expect(listening.ok).toBe(true);
+    await expect(ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "connections.socketSend", { socketId: listening.socketId, data: "hi" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "connections.socketClose", { socketId: listening.socketId, code: 1000 });
+    await expect(openAs(companionChatDoc, { objectiveId: "obj-1", channel: "pty" })).rejects.toThrow("bridge_rejected:invalid_args");
+    expect(await openAs(companionOverlayDoc, { objectiveId: "obj-1" })).toEqual({ ok: false, kind: "refused", code: "forbidden" });
     await callAction("connections.socketAck", { socketId, bytes: 14 });
     await callAction("connections.socketClose", { socketId, code: 1000, reason: "done" });
     await vi.waitFor(() => {

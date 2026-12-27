@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import type { Translate } from "@fleet-console/i18n";
 import { MAX_ROLE, type Objective, type ObjectiveMember, type ObjectiveSubagents } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
+import { ObjectiveOpensMark } from "../../workspace/client/conversation/in-place-navigation.js";
 import { LinkText } from "./link-text.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
@@ -281,7 +282,7 @@ export function MemberRoster({ objective, t, call, request, objectiveRecordState
           <pre>{[member.failure.error, member.failure.error_details, member.failure.last_assistant_message].filter((value) => value !== undefined).join("\n")}</pre>
         </details> : status === "failed" ? <p className="objectives-member-note">{t("objectives.members.noReason")}</p> : null}
         {touchable && onRequest && member.sessionName && (status === "failed" || status === "stopped") ?
-          <button type="button" className="objectives-member-request" onClick={() => onRequest(member)}>{t("objectives.members.request", { role: member.role })} ↗</button> : null}
+          <button type="button" className="objectives-member-request" onClick={() => onRequest(member)}>{t("objectives.members.request", { role: member.role })} <ObjectiveOpensMark /></button> : null}
         {/* 바뀌지 않은 모델 전환의 사유 — 세션이 거절하며 남긴 원문을 자르지 않고 펼쳐 보인다(말풍선 title 만으로는 마우스를 올려야 읽힌다). */}
         {launched && member.next?.failed && member.next.cause ? <NextFailureDetails cause={member.next.cause} summary={noteOf("switch")?.text} t={t} /> : null}
         {member.noReportTool ? <p className="objectives-member-note is-warn" role="status">{noteOf("noReportTool")?.text}</p> : null}

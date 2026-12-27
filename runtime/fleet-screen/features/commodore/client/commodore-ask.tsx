@@ -1,5 +1,5 @@
 import { askEvidence } from "./ask-evidence.js";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 
 import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -9,6 +9,7 @@ import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/comm
 import { answerCommodoreAsk, askObjectiveTitle, commodoreAskDraft, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { openObjectiveFromCluster, useObjectiveTheater } from "./board.js";
+import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
 import "./commodore-ask.css";
 
 type T = Translate<CommodoreMessageKey>;
@@ -36,12 +37,13 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
   const board = useObjectiveTheater(theaterId);
   const name = useCommodoreName(theaterId, t);
   const asker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name }), [name]);
+  const here = useContext(InPlaceNavigationContext);
   const Card = commodoreDecisionCardRenderer();
   if (!Card) return null;
   const titleOf = (objectiveId: string) => askObjectiveTitle(board, view?.asks?.objectives, objectiveId);
   return (
     <Card
-      decision={askDecision(ask, view?.state.asks ?? [], { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, onEnded, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
+      decision={askDecision(ask, view?.state.asks ?? [], { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, onEnded, openHere: here?.openObjective, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
       asker={asker}
       language={language}
       commodoreId={theaterId}
@@ -51,11 +53,12 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
 }
 
 /** 사령관의 질문 → 그룹 대화 결정 카드의 계약. 질문·선택지는 그대로 옮기고, 이미 끝난 질문의 거절만 카드 밖으로 돌린다. */
-function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { theaterId, contextTheaterId, t, onEnded, objectiveOnBoard }: {
+function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { theaterId, contextTheaterId, t, onEnded, openHere, objectiveOnBoard }: {
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly t: T;
   readonly onEnded: ((error: unknown) => void) | undefined;
+  readonly openHere: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly objectiveOnBoard: boolean;
 }): ConversationDecision {
   const objectiveId = ask.objectiveId;
@@ -76,7 +79,8 @@ function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { thea
     handed: { label: t("commodore.board.ask.reason"), reason: ask.reason },
     ...(objectiveId && objectiveOnBoard ? {
       open: () => {
-        openObjectiveFromCluster(contextTheaterId, objectiveId);
+        if (openHere) openHere(objectiveId, theaterId);
+        else openObjectiveFromCluster(contextTheaterId, objectiveId);
       },
     } : {}),
     answer: async (answers) => {

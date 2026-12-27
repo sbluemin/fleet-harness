@@ -106,6 +106,7 @@ import {
   type CommandBoardCommodore,
 } from "./command-board-data.js";
 import { FlowNavigationContext } from "./flow-navigation.js";
+import { InPlaceNavigationContext, ObjectiveOpensGlyph } from "../conversation/in-place-navigation.js";
 import "./command-board-card-sheet.css";
 
 const ExternalGlyph = () => (
@@ -342,6 +343,8 @@ export interface CommandBoardCardSheetProps {
   readonly onClose: () => void;
   /** `null`이면 이미 해당 목표 대화 안에 있으므로 '대화 열기' 버튼을 숨긴다. */
   readonly onOpenObjective?: (() => void) | null;
+  /** 이미 그 대화 안이라 `onOpenObjective`가 없을 때, 같은 자리에 세울 밖으로 나가는 단추. */
+  readonly outsideLink?: { readonly label: string; readonly open: () => void } | undefined;
   readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
   readonly onDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
@@ -630,11 +633,12 @@ export function CommandBoardSheetFrame({
 function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: number }) {
   const t = useT();
   const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
+  const here = useContext(InPlaceNavigationContext);
   const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
     setStatus("loading");
     const opened = await openTaskforceRequest(
-      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"),
+      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here?.openTaskforce,
     );
     setStatus(opened ? "idle" : "failed");
   };
@@ -643,7 +647,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
       <button type="button" className="command-board-link-btn" onClick={open} disabled={status === "loading"}>
         <span aria-live="polite">{status === "failed" ? t("commandBoard.sheet.requestUnavailable")
           : status === "loading" ? t("commandBoard.sheet.requestLoading") : t("commandBoard.sheet.requestSource")}</span>
-        <ExternalGlyph />
+        <ObjectiveOpensGlyph />
       </button>
     </span>
   );
@@ -651,7 +655,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMemberId, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, outsideLink, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -941,14 +945,20 @@ function ObjectiveDetailBody({
   }, [commodoreId, objective.id, onOpenObjective]);
   const openObjectiveAction = onOpenObjective === null ? undefined : handleOpenChat;
   const flow = useContext(FlowNavigationContext);
+  const here = useContext(InPlaceNavigationContext);
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
     if (onSelectObjective?.(targetId)) return;
-    if (!item) { openObjectiveDetail({ objectiveId: targetId }); return; }
+    if (!item) {
+      if (here) here.openObjective(targetId);
+      else openObjectiveDetail({ objectiveId: targetId });
+      return;
+    }
     const navigateTo = (target: Objective | null) => {
       if (!target || target.removed) return;
-      onClose();
-      // 플로우를 세운 창마다 대화가 서는 곳이 다르다. 컴패니언은 콘솔 창에서 연다.
+      // 이 창 안에서 다녀오면 보던 상세로 돌아온다.
+      if (!here) onClose();
+      // 플로우를 세운 창마다 대화가 서는 곳이 다르다.
       if (flow) flow.openObjective(target.commodoreId, target.id);
       else goToObjective(target.id, target.theaterId, Boolean(target.done));
     };
@@ -958,7 +968,7 @@ function ObjectiveDetailBody({
       return;
     }
     void loadObjective(targetId).then(navigateTo).catch(() => undefined);
-  }, [flow, item, onClose, onSelectObjective]);
+  }, [flow, here, item, onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
@@ -1833,7 +1843,7 @@ function ObjectiveDetailBody({
   const source = objective.requestSource;
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
     && Number.isSafeInteger(source.seq) && source.seq > 0
-    && !theWorldActive && conversationSurfaces.some((surface) => surface.id === TASKFORCE_SURFACE_ID)
+    && (here !== null || !theWorldActive && conversationSurfaces.some((surface) => surface.id === TASKFORCE_SURFACE_ID))
     ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} /> : null;
   const briefOpen = sectionOpen("brief");
   const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
@@ -1850,6 +1860,11 @@ function ObjectiveDetailBody({
             {openObjectiveAction ? (
               <button type="button" className="command-board-sheet-open-link" onClick={openObjectiveAction}>
                 {column === "review" ? ct("commodore.panel.openReview") : t(column === "fresh" ? "commandBoard.card.openStart" : "commandBoard.card.openChat")}
+                <ObjectiveOpensGlyph />
+              </button>
+            ) : outsideLink ? (
+              <button type="button" className="command-board-sheet-open-link" onClick={outsideLink.open}>
+                {outsideLink.label}
                 <ExternalGlyph />
               </button>
             ) : null}

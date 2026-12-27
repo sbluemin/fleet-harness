@@ -99,12 +99,14 @@ export function CompanionCommodoreBody({ commodoreId, openSingleReview, language
 }
 
 /** 제독 대화창에서 고른 태스크포스의 대화. 받는 사람은 입력창 위 줄이 알린다. */
-export function CompanionTaskforceBody({ taskforceId, language, navigation }: {
+export function CompanionTaskforceBody({ taskforceId, request, language, navigation }: {
   readonly taskforceId: string;
+  /** 이 말부터 보인다. */
+  readonly request?: { readonly seq: number } | undefined;
   readonly language: "en" | "ko";
   readonly navigation: AdmiralNavigationOverrides;
 }) {
   const chatWidth = useCommodoreChatWidth();
   const openObjective = useCallback((commodoreId: string, objectiveId: string) => navigation.openObjective?.(objectiveId, commodoreId), [navigation]);
-  return <TaskforceBody id={taskforceId} language={language} chatWidth={chatWidth} onOpenReportDetail={openObjective} onOpenBoardAction={openObjective} />;
+  return <TaskforceBody id={taskforceId} request={request} language={language} chatWidth={chatWidth} onOpenReportDetail={openObjective} onOpenBoardAction={openObjective} />;
 }
