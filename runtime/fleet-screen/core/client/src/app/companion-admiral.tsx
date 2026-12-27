@@ -222,7 +222,7 @@ function CompanionAdmiralStageContent({
     closeCommandBoard();
     turnTo(id);
   }, [turnTo]);
-  const partners = useCompanionPartners(picked?.id ?? null);
+  const partners = useCompanionPartners();
   const partner = partners.find(({ id }) => id === picked?.id);
   const partnerId = partner?.id ?? null;
   const taskforceId = partner?.members ? partner.id : null;

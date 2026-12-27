@@ -3,6 +3,9 @@ import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import { useCommodoreUnreadCounts } from "../../../commodore/client/commodore-reads.js";
+import { useTaskforceUnreadCount } from "../../../commodore/client/taskforce/state.js";
+import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import { useCommodoreNeedsRetry } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -39,6 +42,7 @@ export interface TheaterAvatarEditing {
 
 export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterAvatarEditing {
   readonly accessory?: ReactNode;
+  readonly taskforce?: Parameters<typeof useTaskforceUnreadCount>[0];
   /** 원격 사실은 지역 기여/도구 스토어를 사용하지 않는다. 행 문법과 입력 처리는 공유한다. */
   readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly browsing: boolean };
   readonly theater: SideBarHead;
@@ -73,6 +77,7 @@ export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterA
 
 export function TheaterSectionHeader({
   accessory,
+  taskforce,
   presentation,
   theater,
   active,
@@ -137,6 +142,13 @@ export function TheaterSectionHeader({
   const retryLabel = useCommodoreNeedsRetry(localCommodoreId) ? getCommodoreT(locale)("commodore.retry.needed") : null;
   const browserHandoff = useCommodoreBrowserHandoff(localCommodoreId);
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
+  const counts = useCommodoreUnreadCounts();
+  const roomCount = useTaskforceUnreadCount(taskforce);
+  const count = localCommodoreId ? counts.get(localCommodoreId) ?? 0 : roomCount;
+  const unreadLabel = count ? taskforceT(locale)("taskforce.unreadCount", { count }) : null;
+  // 읽자마자 접근성 이름을 갱신하고, 숫자만 사라지는 동안 마지막 값을 유지한다.
+  const [lastCount, setLastCount] = useState(count);
+  if (count && count !== lastCount) setLastCount(count);
   const computing = useCommodoreComputerUse(localCommodoreId);
   const computerOperators = useCommodoreComputerOperators(localCommodoreId);
   const rowTool = computing ? "computer" : browsing ? "browser" : null;
@@ -151,6 +163,7 @@ export function TheaterSectionHeader({
     active ? "is-active" : "",
     selected ? "is-current" : "",
     "is-card",
+    count && !effectivePersonDecision ? "has-unread" : "",
     menuTarget ? "is-menu-target" : "",
     dragging ? "side-bar-theater-header--dragging" : "",
     dropTarget ? "side-bar-theater-header--drop-target" : "",
@@ -286,7 +299,7 @@ export function TheaterSectionHeader({
             ref={activateRef}
             type="button"
             className="side-bar-theater-activate"
-            aria-label={[displayName, rowToolLabel, retryLabel].filter(Boolean).join(", ")}
+            aria-label={[displayName, rowToolLabel, retryLabel, unreadLabel].filter(Boolean).join(", ")}
             aria-haspopup="dialog"
             onClick={select}
             onKeyDown={handleKeyDown}
@@ -320,6 +333,7 @@ export function TheaterSectionHeader({
               ) : null}
               {retryLabel ? <span className="side-bar-cluster-row-lead is-warn" style={{ marginLeft: "auto" }}>{retryLabel}</span> : null}
               {accessory}
+              {lastCount > 0 ? <span className="side-bar-reply-count" aria-hidden="true">{lastCount}</span> : null}
             </span>
             {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}
           </span>

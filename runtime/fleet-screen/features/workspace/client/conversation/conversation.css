@@ -2963,3 +2963,50 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
     -webkit-backdrop-filter: none;
   }
 }
+
+/* 새 답은 이름과 미리보기의 농도, 줄 끝의 수로 알린다. 답을 기다리는 얼굴이 우선한다. */
+.console-shell.is-objective-records-view .side-bar-theater-header.is-card.has-unread .side-bar-theater-name {
+  font-weight: var(--weight-bold);
+}
+.side-bar-theater-header.has-unread .side-bar-theater-sub { color: var(--text-secondary); }
+.side-bar-reply-count {
+  display: none;
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline: 3px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.objective-records-side-bar.is-compact .side-bar-theater-anchor::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  pointer-events: none;
+}
+.side-bar-reply-count,
+.objective-records-side-bar.is-compact .side-bar-theater-anchor::after {
+  opacity: 0;
+}
+.has-unread .side-bar-reply-count { display: block; }
+.has-unread .side-bar-reply-count,
+.objective-records-side-bar.is-compact .has-unread .side-bar-theater-anchor::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-bar-theater-header .side-bar-theater-sub { transition: color 200ms ease; }
+  .side-bar-reply-count,
+  .objective-records-side-bar.is-compact .side-bar-theater-anchor::after {
+    transition: opacity 220ms ease, display 220ms allow-discrete;
+  }
+  @starting-style {
+    .has-unread .side-bar-reply-count { opacity: 0; }
+  }
+}

@@ -47,7 +47,7 @@ import { useViewMode } from "../../../../core/client/src/integration/view-mode-s
 import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
 import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { getServerScrollMemory } from "../../../../core/client/src/runtime/scroll-memory.js";
+import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
@@ -67,7 +67,7 @@ import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
-import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
 import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceStack } from "./taskforce-stack.js";
@@ -638,8 +638,6 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
   return <span className="taskforce-message-text">{parts}</span>;
 }
 
-const TASKFORCE_UNREAD_BOUNDARY_ID = "taskforce-unread-boundary";
-
 const TOPIC_SHORT_TIME_FORMAT = {
   en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
   ko: new Intl.DateTimeFormat("ko", { hour: "2-digit", minute: "2-digit" }),
@@ -761,14 +759,6 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const revealNonceRef = useRef(0);
   const [reveal, setReveal] = useState<AgentConversationProps["reveal"]>(null);
   const [pendingJumpSeq, setPendingJumpSeq] = useState<number | null>(null);
-  const [entryBoundarySeq, setEntryBoundarySeq] = useState<number | null>(() => {
-    if (!snapshot.loaded) return null;
-    const initialCursor = readTaskforceCursor(id, activeServer);
-    if (!initialCursor) return null;
-    return entries.some((entry) => entry.seq > initialCursor.seq && isCountableTaskforceReply(entry)) ? initialCursor.seq : null;
-  });
-  const boundaryInitRef = useRef(false);
-  const awaitingBoundaryRevealRef = useRef(false);
   const requestReveal = useCallback((entryId: string, align: "center" | "top" = "center", applied?: () => void) => {
     revealNonceRef.current += 1;
     setReveal({ entryId, nonce: revealNonceRef.current, align, ...(applied ? { applied } : {}) });
@@ -790,10 +780,12 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     () => (cursor ? entries.find((entry) => entry.seq > cursor.seq && isCountableTaskforceReply(entry)) ?? null : null),
     [entries, cursor],
   );
-  const boundaryEntry = useMemo(
-    () => (entryBoundarySeq !== null ? entries.find((entry) => entry.seq > entryBoundarySeq && isCountableTaskforceReply(entry)) ?? null : null),
-    [entries, entryBoundarySeq],
-  );
+  const replies = useMemo(() => entries.filter(isCountableTaskforceReply).map(({ seq }) => ({ seq, id: String(seq) })), [entries]);
+  const { boundary: boundaryEntry, scheduleMeasureRead } = useUnreadBoundary({
+    rootRef, scrollKey: `surface-chat:${SURFACE}:${id}`, loaded: snapshot.loaded, replies,
+    readSeq: cursor?.seq, unread: unreadCount > 0, explicitTarget: !!request, reveal: requestReveal,
+    markRead: (seq) => markTaskforceRead(id, seq, computeReadCommodoreCountAtSeq(entries, state?.counts?.commodore ?? 0, seq), activeServer),
+  });
   // 방을 다시 열 때 이미 버킷에 있던 줄은 원장 과거 페이지와 마찬가지로 정착 상태로 그린다.
   const [lastSeenSeq] = useState(() => entries.at(-1)?.seq ?? -1);
   const actionsByReply = useMemo(() => {
@@ -863,105 +855,10 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     jumpToSeq(request.seq);
   }, [request, jumpToSeq]);
 
-  const measureVisibleReadRef = useRef<() => void>(() => undefined);
-  measureVisibleReadRef.current = () => {
-    if (awaitingBoundaryRevealRef.current) return;
-    if (!snapshot.loaded || !state || !cursor) return;
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    const log = rootRef.current?.querySelector<HTMLElement>(".group-chat-log");
-    if (!log || log.closest("[inert]") || log.clientHeight === 0) return;
-    if (unreadCount === 0) return;
-    // 기록은 헤더와 입력창 뒤까지 흐른다. 고정 영역을 빼고 실제로 보이는 본문만 읽음으로 잡는다.
-    const logRect = log.getBoundingClientRect();
-    const style = getComputedStyle(log);
-    const top = logRect.top + (parseFloat(style.paddingTop) || 0);
-    const bottom = logRect.bottom - (parseFloat(style.paddingBottom) || 0);
-    if (bottom <= top) return;
-
-    let maxViewedSeq = cursor.seq;
-    for (const row of log.querySelectorAll<HTMLElement>("[data-entry-id]")) {
-      const seq = Number(row.dataset.entryId);
-      if (!(seq > maxViewedSeq)) continue;
-      const entry = bySeq.get(seq);
-      if (!entry || !isCountableTaskforceReply(entry)) continue;
-      const rect = (row.querySelector(".group-chat-md") ?? row).getBoundingClientRect();
-      const overlap = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
-      if (rect.height > 0 && overlap >= Math.min(24, rect.height * 0.5)) maxViewedSeq = seq;
-    }
-    if (maxViewedSeq > cursor.seq) {
-      const nextCount = computeReadCommodoreCountAtSeq(entries, state.counts?.commodore ?? 0, maxViewedSeq);
-      markTaskforceRead(id, maxViewedSeq, nextCount, activeServer);
-    }
-  };
-
-  const scheduleMeasureRead = useCallback(() => {
-    window.requestAnimationFrame(() => measureVisibleReadRef.current());
-  }, []);
-
-  // 방 첫 진입 시(또는 로드 완료 직후) 미열람 경계를 확정한다. 이전 읽기 위치가 없거나 바닥을 따르던 경우 첫 새 답변 경계로 자리 잡는다.
-  useEffect(() => {
-    if (!snapshot.loaded) return;
-    if (!boundaryInitRef.current) {
-      boundaryInitRef.current = true;
-      const initialCursor = readTaskforceCursor(id, activeServer);
-      if (initialCursor && entries.some((entry) => entry.seq > initialCursor.seq && isCountableTaskforceReply(entry))) {
-        setEntryBoundarySeq(initialCursor.seq);
-        const resolvedServer = activeServer ?? getActiveServer();
-        const saved = resolvedServer ? getServerScrollMemory(resolvedServer).read(`surface-chat:${SURFACE}:${id}`) : null;
-        if (!request && (!saved || saved.following)) {
-          awaitingBoundaryRevealRef.current = true;
-          requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", () => {
-            awaitingBoundaryRevealRef.current = false;
-            scheduleMeasureRead();
-          });
-          return;
-        }
-      }
-      scheduleMeasureRead();
-      return;
-    }
-    // 이미 방에 있는 상태에서 위로 읽는 도중 새 답변이 들어오면 그 자리에 경계를 세운다.
-    if (entryBoundarySeq === null && unreadCount > 0 && cursor) {
-      const log = rootRef.current?.querySelector<HTMLElement>(".group-chat-log");
-      if (log && log.clientHeight > 0 && log.scrollHeight - log.scrollTop - log.clientHeight > 60) {
-        setEntryBoundarySeq(cursor.seq);
-      }
-    }
-  }, [snapshot.loaded, request, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
-
-  // 스크롤·크기 변화·탭 복귀 시 실제로 화면에 들어온 답변까지만 읽음 커서를 전진시킨다.
-  useEffect(() => {
-    const root = rootRef.current;
-    const log = root?.querySelector<HTMLElement>(".group-chat-log");
-    if (!log) return;
-    let raf = 0;
-    const schedule = () => {
-      if (raf) return;
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        measureVisibleReadRef.current();
-      });
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") schedule();
-    };
-    log.addEventListener("scroll", schedule, { passive: true });
-    document.addEventListener("visibilitychange", onVisibility);
-    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
-    resizeObserver?.observe(log);
-    schedule();
-    return () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      log.removeEventListener("scroll", schedule);
-      document.removeEventListener("visibilitychange", onVisibility);
-      resizeObserver?.disconnect();
-    };
-  }, [id, snapshot.loaded, entries.length]);
-
   const jumpToFirstUnread = useCallback(() => {
     if (!firstUnreadEntry) return;
     if (boundaryEntry && firstUnreadEntry.seq === boundaryEntry.seq) {
-      requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", scheduleMeasureRead);
+      requestReveal(UNREAD_BOUNDARY_ID, "top", scheduleMeasureRead);
       return;
     }
     expandReply(firstUnreadEntry.seq);
@@ -1056,19 +953,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     const maybeInsertBoundary = () => {
       if (boundaryInserted) return;
       boundaryInserted = true;
-      out.push({
-        kind: "note",
-        id: TASKFORCE_UNREAD_BOUNDARY_ID,
-        at: null,
-        text: t("taskforce.unreadBoundary"),
-        render: (
-          <div className="taskforce-unread-boundary" role="separator" aria-label={t("taskforce.unreadBoundary")}>
-            <span className="taskforce-unread-boundary-line" aria-hidden="true" />
-            <span className="taskforce-unread-boundary-label">{t("taskforce.unreadBoundary")}</span>
-            <span className="taskforce-unread-boundary-line" aria-hidden="true" />
-          </div>
-        ),
-      });
+      out.push(unreadBoundary(t("taskforce.unreadBoundary")));
     };
 
     for (const entry of entries) {

@@ -260,7 +260,6 @@
 .taskforce-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
-.taskforce-sidebar-unread { flex: none; margin-left: auto; color: var(--brass-ink); font-size: var(--t-2xs); font-weight: var(--weight-medium); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .taskforce-reply-ref { display: flex; width: fit-content; align-items: center; max-width: 100%; margin: 0 0 6px; padding: 1px 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); line-height: 1.35; text-align: left; cursor: pointer; }
 .taskforce-reply-ref:hover { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
 .taskforce-reply-ref.is-human { color: inherit; opacity: 0.78; }
@@ -279,9 +278,6 @@
 .taskforce-topic-history-text { margin: 0; color: var(--text-primary); font-size: var(--t-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .taskforce-topic-history-prev { display: grid; gap: 2px; padding-top: 6px; border-top: .5px solid var(--hairline); }
 .taskforce-topic-history-prev .taskforce-topic-history-text { color: var(--text-secondary); }
-.taskforce-unread-boundary { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; }
-.taskforce-unread-boundary-line { flex: 1 1 0; height: 1px; background: color-mix(in oklch, var(--conversation-accent, var(--brass)) 45%, transparent); }
-.taskforce-unread-boundary-label { flex: none; color: var(--conversation-accent, var(--brass-ink)); font-size: var(--t-xs); font-weight: var(--weight-medium); white-space: nowrap; }
 /* ── 입력 캡슐 안 맨 위 트레이(수신자·새 답변 이동·활성 앞선 요청 대체) ──────────────────────────────
    캡슐(불투명 --surface-capsule) 안에 서므로 인용·첨부 줄처럼 로그를 가리지 않고, 로그 아래 여백을 따로 바꾸지 않는다.
    개폐는 grid 0fr↔1fr · opacity · margin-bottom(트레이가 지는 아래 간격 --space-2, components.css)으로 접고 펴며, 다 접히면 컴포넌트가
