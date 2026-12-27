@@ -621,7 +621,7 @@ export function openWholeCommandBoard({ direct = false }: { readonly direct?: bo
   updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, resumeReview: null });
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
-  openCommandBoard({ whole: true, ...(direct ? { direct: true } : {}) });
+  openCommandBoard({ whole: true, direct });
   if (direct) bucket.direct = true;
   bucket.keptConditions = kept;
 }

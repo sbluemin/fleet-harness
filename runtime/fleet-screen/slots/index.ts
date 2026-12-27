@@ -328,8 +328,10 @@ export interface DesktopCompanionControls {
   closeFlow?(): void;
   /** Whether Flow is currently open inside the companion chat window. */
   readonly flowOpen?: SlotValue<boolean> | null;
+  /** The connection whose Flow is currently open inside the companion chat window, or null when Flow is closed. */
+  readonly flowConnectionId?: SlotValue<string | null> | null;
   /** Tell the Desktop shell whether The World (and its 3D Admiral) is visible on screen in the main window. */
-  setWorldVisible?(visible: boolean): void;
+  setWorldVisible?(visible: boolean, active?: boolean): void;
   /** Subscribe to companion chat/Flow closure notifications so the main window can restore The World when Flow was opened from it. */
   readonly onFlowClosed?: ((listener: (connectionId?: string | null) => void) => () => void) | null;
   /** 저장된 크기와 움직임. 아직 읽지 못했으면 null이다. */

@@ -40,7 +40,7 @@ import { useGlobalSettingsStore } from "../../../../features/settings/client/glo
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope, ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
-import { closeCommandBoard, isCommandBoardOpen, leaveCommandBoard, openWholeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeCommandBoard, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, openWholeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { GoalComposer } from "../../../../features/workspace/client/command-board/command-board.js";
 import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
@@ -74,9 +74,22 @@ const ADMIRAL_RAIL_SCOPE: ContextRailScope = {
 /** 소식을 끝내 받지 못하면 더 기다리지 않는다. 늦게 와도 쓰던 글에서 끌고 가지 않게 한다. */
 const NOTICE_WAIT_MS = 8_000;
 
+export interface CompanionFlowRequestInput {
+  readonly nonce: number;
+  readonly action?: "open" | "leave";
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly searchQuery?: string;
+  readonly clearCommodoreFilter?: boolean;
+  readonly whole?: boolean;
+  readonly direct?: boolean;
+}
+
 export interface CompanionAdmiralChatProps {
   /** 퀵 입력으로 뜰지 채팅으로 뜰지, 무엇을 골라 열었는지. */
   readonly talk: AdmiralTalk;
+  /** 콘솔 본 창에서 넘긴 플로우 열기·닫기 요청. 자동 진입보다 먼저 적용한다. */
+  readonly flowRequest?: CompanionFlowRequestInput | null;
   /** 여기서 일어난 일. 어떻게 바뀔지는 공용 규칙이 정한다. */
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 퀵 입력이 차지할 높이. 채팅일 때는 알리지 않는다. */
@@ -135,6 +148,7 @@ function CompanionAdmiralStageContent({
   flowScene,
   onWayBack,
   talk,
+  flowRequest,
   onTalk,
   server,
   events,
@@ -172,13 +186,37 @@ function CompanionAdmiralStageContent({
   const chatForm = talk.form === "chat";
   const flowOpen = flowScene.scene === "flow" && chatForm;
   const heardFlow = useRef(0);
+  const handledFlowReq = useRef(0);
   useLayoutEffect(() => {
+    if (flowRequest && flowRequest.nonce !== handledFlowReq.current) {
+      if (flowRequest.action === "leave") {
+        handledFlowReq.current = flowRequest.nonce;
+        heardFlow.current = talk.selectionNonce;
+        leaveCommandBoard();
+        return;
+      }
+      if (chatForm) {
+        handledFlowReq.current = flowRequest.nonce;
+        heardFlow.current = talk.selectionNonce;
+        if (flowRequest.whole) {
+          openWholeCommandBoard({ direct: flowRequest.direct !== false });
+          return;
+        }
+        openCommandBoard({
+          ...(flowRequest.commodoreId !== undefined ? { commodoreId: flowRequest.commodoreId } : {}),
+          ...(flowRequest.searchQuery !== undefined ? { searchQuery: flowRequest.searchQuery } : {}),
+          ...(flowRequest.clearCommodoreFilter !== undefined ? { clearCommodoreFilter: flowRequest.clearCommodoreFilter } : {}),
+          ...(flowRequest.direct !== undefined ? { direct: flowRequest.direct } : {}),
+        }, server);
+        return;
+      }
+    }
     if (!chatForm || heardFlow.current === talk.selectionNonce) return;
     heardFlow.current = talk.selectionNonce;
     // 갈래가 플로우를 골랐으면 플로우를, 다른 것을 골랐으면 그것이 보이는 대화를 앞에 둔다.
     if (!talk.openFlow) closeCommandBoard();
     else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
-  }, [chatForm, talk.openFlow, talk.selectionNonce]);
+  }, [chatForm, flowRequest, server, talk.openFlow, talk.selectionNonce]);
   const backToChat = useCallback((id: string | null): void => {
     closeCommandBoard();
     turnTo(id);
@@ -502,14 +540,28 @@ function CompanionAdmiralStageContent({
                       : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} language={language} navigation={navigation} />}
                   {goal !== null ? <GoalComposer key={goal} commodoreId={goal} server={server} onClose={leaveGoal} /> : null}
                 </>
-              ) : (
+              ) : settings.loadStatus === "pending" ? (
                 <p className="companion-chat-empty" role="status">
-                  {settings.loadStatus === "pending"
-                    ? t("admiral.rail.loadingMore")
-                    : language === "ko"
-                      ? "이 서버에서 제독을 사용할 수 없습니다."
-                      : "Admiral is unavailable on this server."}
+                  {t("admiral.rail.loadingMore")}
                 </p>
+              ) : (
+                <section className="companion-chat-empty" role="status" data-companion-admiral-state="unsupported">
+                  <p className="companion-chat-empty-title">
+                    {language === "ko"
+                      ? "이 서버에서는 제독을 사용할 수 없습니다"
+                      : "Admiral is unavailable on this server"}
+                  </p>
+                  <p className="companion-chat-empty-body">
+                    {language === "ko"
+                      ? "이 서버를 최신 버전으로 업데이트한 뒤 다시 이용해 주세요."
+                      : "Update this server to the latest version to use Admiral."}
+                  </p>
+                  {onOpenConsole ? (
+                    <button type="button" className="companion-chat-action-btn" onClick={onOpenConsole}>
+                      {language === "ko" ? "콘솔 열기" : "Open Console"}
+                    </button>
+                  ) : null}
+                </section>
               )}
             </div>
           </ContextRailHost>

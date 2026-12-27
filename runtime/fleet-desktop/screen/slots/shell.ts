@@ -321,6 +321,9 @@ export function createShellSlot(
   const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
   const companionServerId = createSlotValue<string | null>(bootstrap.companion?.serverConnectionId ?? null);
   const companionFlowOpen = createSlotValue<boolean>(bootstrap.companion?.flowOpen === true);
+  const companionFlowConnectionId = createSlotValue<string | null>(
+    bootstrap.companion?.flowOpen === true ? (bootstrap.companion.flowConnectionId ?? null) : null,
+  );
   const companionBehavior = createSlotValue<DesktopCompanionBehavior | null>(null);
   const applyCompanionBehavior = ({ preferences, batteryStillActive }: CompanionStateSnapshot): void => {
     if (preferences) companionBehavior.set({ preferences, batteryStillActive: batteryStillActive === true });
@@ -333,6 +336,7 @@ export function createShellSlot(
     companionServerId.set(next.serverConnectionId ?? null);
     companionEnabled.set(next.enabled === true);
     companionFlowOpen.set(next.flowOpen === true);
+    companionFlowConnectionId.set(next.flowOpen === true ? (next.chatConnectionId ?? null) : null);
     applyCompanionBehavior(next);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
@@ -349,6 +353,7 @@ export function createShellSlot(
     serverId: companionServerId,
     shortcut: companionShortcut,
     flowOpen: companionFlowOpen,
+    flowConnectionId: companionFlowConnectionId,
     enter() { void bridge.companion.enter().catch(() => undefined); },
     setEnabled(enabled) {
       const normalized = enabled === true;
@@ -392,8 +397,8 @@ export function createShellSlot(
     closeFlow() {
       void bridge.companion.closeFlow().catch(() => undefined);
     },
-    setWorldVisible(visible) {
-      void bridge.companion.setWorldVisible({ visible }).catch(() => undefined);
+    setWorldVisible(visible, active) {
+      void bridge.companion.setWorldVisible(active === undefined ? { visible } : { visible, active }).catch(() => undefined);
     },
     onFlowClosed(listener) {
       return bridge.on.companionFlowClosed((payload) => listener(payload?.connectionId ?? null));

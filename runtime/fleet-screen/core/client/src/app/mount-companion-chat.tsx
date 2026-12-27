@@ -41,7 +41,7 @@ import { installAdmiralState, readAdmiralSnapshot, useAdmiralSnapshot } from "..
 import { prewarmAdmiral3D } from "../../../../features/admiral/client/admiral-3d-renderer.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
-import { bindFlowWindow, closeCommandBoard, leaveCommandBoard, openCommandBoard, openWholeCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { bindFlowWindow, closeCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshObjectiveArchive } from "../integration/objective-archive.js";
 import { matchesShortcutCommand } from "../integration/shortcut-bindings.js";
@@ -912,29 +912,6 @@ function CompanionChatApp({
   const enlargedChat = ui.enlarge === "on" && ui.form === "chat" && !flowOpen;
   useEffect(() => { if (enlargedChat) onEnlarge?.(false); }, [enlargedChat, onEnlarge]);
   useEffect(() => { onFlowOpenChange?.(flowOpen); }, [flowOpen, onFlowOpenChange]);
-  const handledFlowNonceRef = useRef(0);
-  useEffect(() => {
-    const req = ui.flowRequest;
-    if (!req || req.nonce === handledFlowNonceRef.current) return;
-    if (!isTargetActive || !activeServer) return;
-    if (req.action === "leave") {
-      handledFlowNonceRef.current = req.nonce;
-      leaveCommandBoard();
-      return;
-    }
-    if (ui.form !== "chat") return;
-    handledFlowNonceRef.current = req.nonce;
-    if (req.whole) {
-      openWholeCommandBoard({ direct: req.direct !== false });
-      return;
-    }
-    openCommandBoard({
-      ...(req.commodoreId !== undefined ? { commodoreId: req.commodoreId } : {}),
-      ...(req.searchQuery !== undefined ? { searchQuery: req.searchQuery } : {}),
-      ...(req.clearCommodoreFilter !== undefined ? { clearCommodoreFilter: req.clearCommodoreFilter } : {}),
-      ...(req.direct !== undefined ? { direct: req.direct } : {}),
-    }, activeServer);
-  }, [activeServer, isTargetActive, ui.flowRequest, ui.form]);
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
@@ -1207,6 +1184,7 @@ function CompanionChatApp({
                 store={activeServer}
                 locale={locale}
                 talk={ui}
+                flowRequest={ui.flowRequest}
                 onTalk={uiStore.send}
                 onQuickHeight={setQuickHeight}
                 events={sseHub}
@@ -1310,6 +1288,7 @@ function CompanionServerBody({
   store,
   locale,
   talk,
+  flowRequest,
   onTalk,
   onQuickHeight,
   events,
@@ -1322,6 +1301,7 @@ function CompanionServerBody({
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
   readonly talk: AdmiralTalk;
+  readonly flowRequest?: CompanionFlowRequestTarget | null;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   readonly onQuickHeight: ((height: number) => void) | undefined;
   readonly events: CompanionChatEvents;
@@ -1396,7 +1376,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
 }
 
 /**

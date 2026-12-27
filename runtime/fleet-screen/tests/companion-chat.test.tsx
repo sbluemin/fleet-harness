@@ -18,6 +18,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
+import { isCommandBoardOpen } from "../features/workspace/client/command-board/command-board-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import {
   mountCompanionChat,
@@ -2583,5 +2584,114 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     chatHandle = null;
     __setViewportNarrowForTests(true);
     expect(getViewModeSnapshot().effective).toBe("mobile");
+  });
+
+  it("applies forwarded Flow direct=false before auto-entry so leaving Flow returns to an already-open conversation", async () => {
+    const conn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Local Console",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [conn], home: conn, preferred: "home", withStorage: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+    const talkEvents: AdmiralTalkEvent[] = [];
+    let chatHandle: CompanionChatHandle | null = null;
+    const initial = openTarget("home");
+    act(() => {
+      chatHandle = mountCompanionChat(host, slots, {
+        initialTarget: initial,
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: (event) => { talkEvents.push(event); },
+        onOpenMainWindow: () => undefined,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(host.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+    });
+
+    // Simulate Console opening Flow while companion chat is already open: direct=false must win over talk.openFlow auto-entry.
+    act(() => {
+      chatHandle!.setTarget({
+        ...initial,
+        talk: { ...initial.talk, openFlow: true, selectionNonce: initial.talk.selectionNonce + 1 },
+        flowRequest: { nonce: 1, action: "open", connectionId: "home", whole: true, direct: false },
+      });
+    });
+    await flushUi(20);
+    expect(isCommandBoardOpen()).toBe(true);
+
+    // Leaving Flow returns to the existing conversation instead of emitting a window-close talk event.
+    act(() => {
+      chatHandle!.setTarget({
+        ...initial,
+        talk: { ...initial.talk, openFlow: true, selectionNonce: initial.talk.selectionNonce + 1 },
+        flowRequest: { nonce: 2, action: "leave" },
+      });
+    });
+    await flushUi(20);
+    expect(isCommandBoardOpen()).toBe(false);
+    expect(talkEvents.filter((event) => event.type === "close")).toEqual([]);
+  });
+
+  it("shows update guidance with an Open Console action when the followed server does not support Admiral", async () => {
+    const conn = createFakeServerConnection({
+      id: "legacy",
+      kind: "remote",
+      label: "Legacy Server",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: false } }));
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [conn], home: conn, preferred: "legacy", withStorage: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+    const openMain = vi.fn();
+    let chatHandle: CompanionChatHandle | null = null;
+    act(() => {
+      chatHandle = mountCompanionChat(host, slots, {
+        initialTarget: openTarget("legacy"),
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: () => undefined,
+        onOpenMainWindow: openMain,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(host.querySelector('[data-companion-admiral-state="unsupported"]')).toBeTruthy();
+    });
+    const notice = host.querySelector<HTMLElement>('[data-companion-admiral-state="unsupported"]')!;
+    expect(notice.textContent).toContain("업데이트");
+    const button = notice.querySelector<HTMLButtonElement>("button");
+    expect(button).toBeTruthy();
+    act(() => { button!.click(); });
+    expect(openMain).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
+import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { bindAdmiralChat, setAdmiralComposing, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { bindFlowWindow, closeCommandBoard, isCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
@@ -15,6 +16,91 @@ const ConsoleAdmiralLayer = lazy(() => import("./console-admiral-layer.js"));
 const ConsoleFlowDoor = lazy(() => import("./console-flow-door.js"));
 
 const subscribeNothing = (): (() => void) => () => undefined;
+
+/** 더 월드 DOM이 사라지거나 숨은 뒤 화면에 그려지기를 기다리는 최대 시간(ms). rAF가 멈춰도 제독이 계속 숨은 채 남지 않게 한다. */
+const WORLD_PAINT_OUT_FAILSAFE_MS = 240;
+const WORLD_DOM_WAIT_MAX_FRAMES = 6;
+
+const isWorldStageStillVisibleInDom = (): boolean =>
+  typeof document !== "undefined" && document.querySelector(".the-world-root:not(.is-suspended)") !== null;
+
+/**
+ * 더 월드 화면이 DOM에서 내려가고 실제로 콘솔 창에 그려진 뒤에 `onDone`을 부른다.
+ * 창이 가려져(`document.hidden`) rAF가 멈추거나 대기 한도가 지나면 즉시 풀어 제독이 숨은 채 남지 않게 한다.
+ */
+function waitWorldPaintedOut(onDone: () => void): () => void {
+  if (
+    typeof document === "undefined"
+    || document.hidden
+    || typeof window === "undefined"
+    || typeof window.requestAnimationFrame !== "function"
+  ) {
+    onDone();
+    return () => undefined;
+  }
+  let done = false;
+  let domFrameId = 0;
+  let cancelPresented: (() => void) | null = null;
+  let domWaitLeft = WORLD_DOM_WAIT_MAX_FRAMES;
+
+  const cleanup = (): void => {
+    window.clearTimeout(failsafeTimer);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    if (domFrameId !== 0) {
+      window.cancelAnimationFrame(domFrameId);
+      domFrameId = 0;
+    }
+    cancelPresented?.();
+    cancelPresented = null;
+  };
+
+  const finish = (): void => {
+    if (done) return;
+    done = true;
+    cleanup();
+    onDone();
+  };
+
+  const onVisibilityChange = (): void => {
+    if (document.hidden) finish();
+  };
+
+  const failsafeTimer = window.setTimeout(finish, WORLD_PAINT_OUT_FAILSAFE_MS);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  const waitPresent = (): void => {
+    if (done) return;
+    const host = document.body ?? document.documentElement;
+    if (!host) {
+      finish();
+      return;
+    }
+    cancelPresented = waitPresentedThen(host, finish);
+  };
+
+  const waitDomCleared = (): void => {
+    domFrameId = 0;
+    if (done) return;
+    if (!isWorldStageStillVisibleInDom() || domWaitLeft <= 0) {
+      waitPresent();
+      return;
+    }
+    domWaitLeft -= 1;
+    domFrameId = window.requestAnimationFrame(waitDomCleared);
+  };
+
+  if (isWorldStageStillVisibleInDom()) {
+    domFrameId = window.requestAnimationFrame(waitDomCleared);
+  } else {
+    waitPresent();
+  }
+
+  return () => {
+    if (done) return;
+    done = true;
+    cleanup();
+  };
+}
 
 const readDocVisible = (): boolean => (typeof document === "undefined" ? true : !document.hidden);
 const subscribeDocVisible = (listener: () => void): (() => void) => {
@@ -60,16 +146,73 @@ export function ConsoleAdmiralHost() {
   const reachableRef = useRef(reachable);
   reachableRef.current = reachable;
   const lastServer = useRef<ServerStore | null>(null);
+  const inWorldRef = useRef(inWorld);
+  inWorldRef.current = inWorld;
+  const prevInWorldRef = useRef(inWorld);
+  const worldRevealCancelRef = useRef<(() => void) | null>(null);
+  const flowRevealCancelRef = useRef<(() => void) | null>(null);
+
+  // 가려졌던 더 월드 창이 다시 드러나면 React 렌더를 기다리지 않고 visibilitychange에서 즉시 오버레이를 내린다.
+  useEffect(() => {
+    if (!desktopCompanion?.setWorldVisible || typeof document === "undefined") return undefined;
+    const onVisibility = (): void => {
+      const worldNow = theWorld?.getContext() === "world";
+      if (!document.hidden && worldNow) {
+        worldRevealCancelRef.current?.();
+        worldRevealCancelRef.current = null;
+        flowRevealCancelRef.current?.();
+        flowRevealCancelRef.current = null;
+        desktopCompanion.setWorldVisible?.(true, true);
+      } else if (document.hidden) {
+        worldRevealCancelRef.current?.();
+        worldRevealCancelRef.current = null;
+        desktopCompanion.setWorldVisible?.(false, worldNow);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [desktopCompanion, theWorld]);
 
   // 더 월드가 화면에 보이는 동안(diving·open·escaping, 창이 가려지지 않았을 때)만 바탕화면 제독이 물러난다.
-  // 어느 서버의 월드든 둘이 동시에 보이지 않게 서버 종류와 무관하게 보고한다.
+  // 월드에서 나올 때는 월드가 걷힌 콘솔 화면이 실제로 그려진 뒤에 오버레이를 띄워 두 제독이 겹치지 않게 한다.
   useEffect(() => {
     if (!desktopCompanion?.setWorldVisible) return undefined;
-    desktopCompanion.setWorldVisible(inWorld && docVisible);
+    const wasInWorld = prevInWorldRef.current;
+    prevInWorldRef.current = inWorld;
+    worldRevealCancelRef.current?.();
+    worldRevealCancelRef.current = null;
+    if (inWorld && docVisible) {
+      flowRevealCancelRef.current?.();
+      flowRevealCancelRef.current = null;
+      desktopCompanion.setWorldVisible(true, true);
+      return undefined;
+    }
+    if (!docVisible) {
+      desktopCompanion.setWorldVisible(false, inWorld);
+      return undefined;
+    }
+    if (wasInWorld && !inWorld) {
+      const cancel = waitWorldPaintedOut(() => {
+        if (worldRevealCancelRef.current === cancel) worldRevealCancelRef.current = null;
+        if (theWorld?.getContext() === "world" && !document.hidden) return;
+        desktopCompanion.setWorldVisible?.(false, false);
+      });
+      worldRevealCancelRef.current = cancel;
+      return () => {
+        if (worldRevealCancelRef.current === cancel) worldRevealCancelRef.current = null;
+        cancel();
+      };
+    }
+    desktopCompanion.setWorldVisible(false, false);
     return undefined;
-  }, [desktopCompanion, docVisible, inWorld]);
+  }, [desktopCompanion, docVisible, inWorld, theWorld]);
+
   useEffect(() => () => {
-    desktopCompanion?.setWorldVisible?.(false);
+    worldRevealCancelRef.current?.();
+    worldRevealCancelRef.current = null;
+    flowRevealCancelRef.current?.();
+    flowRevealCancelRef.current = null;
+    desktopCompanion?.setWorldVisible?.(false, false);
   }, [desktopCompanion]);
 
   useEffect(() => {
@@ -116,44 +259,76 @@ export function ConsoleAdmiralHost() {
   }), [desktopCompanion, store, theWorld]);
 
   // 플로우는 이 대화창(또는 상시 컴패니언 대화창) 안에 선다. ⌘B, 검색, 링크가 플로우를 열면 창을 띄운다.
-  useEffect(() => bindFlowWindow({
-    canShow: () => reachableRef.current,
-    isShown: () => {
-      if (desktopCompanion && !legacyNoAdmiralRef.current) {
-        return desktopCompanion.flowOpen?.get() === true;
-      }
-      return store.get().form === "chat";
-    },
-    isFlowOpen: () => desktopCompanion !== null && !legacyNoAdmiralRef.current && desktopCompanion.flowOpen?.get() === true,
-    // 사람이 숨긴 제독은 숨긴 채 창만 띄운다.
-    show: (request) => {
-      const fromWorld = theWorld?.getContext() === "world";
-      if (fromWorld) leaveWorldForFlow();
-      if (desktopCompanion?.openFlow && !legacyNoAdmiralRef.current) {
-        const targetServer = serverRef.current;
-        void desktopCompanion.openFlow({
-          ...(connectionIdRef.current ? { connectionId: connectionIdRef.current } : {}),
-          ...(request ?? {}),
-        }).then((result) => {
-          if (result?.ok) return;
-          if (targetServer) closeCommandBoard(targetServer);
-          returnToWorldFromFlow();
-        }, () => {
-          if (targetServer) closeCommandBoard(targetServer);
-          returnToWorldFromFlow();
-        });
-        return;
-      }
-      if (store.get().form !== "chat") store.send({ type: "flow" });
-    },
-    close: () => {
-      if (desktopCompanion?.closeFlow && !legacyNoAdmiralRef.current) {
-        desktopCompanion.closeFlow();
-        return;
-      }
-      store.send({ type: "close" });
-    },
-  }), [desktopCompanion, store, theWorld]);
+  useEffect(() => {
+    const isCompanionFlowOpenForCurrentServer = (): boolean => {
+      if (!desktopCompanion || legacyNoAdmiralRef.current) return false;
+      if (desktopCompanion.flowOpen?.get() !== true) return false;
+      if (!desktopCompanion.flowConnectionId) return true;
+      return desktopCompanion.flowConnectionId.get() === connectionIdRef.current;
+    };
+    return bindFlowWindow({
+      canShow: () => reachableRef.current,
+      isShown: () => {
+        if (desktopCompanion && !legacyNoAdmiralRef.current) {
+          return isCompanionFlowOpenForCurrentServer();
+        }
+        return store.get().form === "chat";
+      },
+      isFlowOpen: () => isCompanionFlowOpenForCurrentServer(),
+      // 사람이 숨긴 제독은 숨긴 채 창만 띄운다.
+      show: (request) => {
+        flowRevealCancelRef.current?.();
+        flowRevealCancelRef.current = null;
+        const fromWorld = theWorld?.getContext() === "world";
+        if (fromWorld) leaveWorldForFlow();
+        if (desktopCompanion?.openFlow && !legacyNoAdmiralRef.current) {
+          const targetServer = serverRef.current;
+          const targetConnectionId = connectionIdRef.current;
+          const dispatchOpenFlow = (): void => {
+            worldRevealCancelRef.current?.();
+            worldRevealCancelRef.current = null;
+            desktopCompanion.setWorldVisible?.(false, false);
+            void desktopCompanion.openFlow!({
+              ...(targetConnectionId ? { connectionId: targetConnectionId } : {}),
+              ...(request ?? {}),
+            }).then((result) => {
+              if (result?.ok) return;
+              if (targetServer) closeCommandBoard(targetServer);
+              returnToWorldFromFlow();
+            }, () => {
+              if (targetServer) closeCommandBoard(targetServer);
+              returnToWorldFromFlow();
+            });
+          };
+          // 더 월드에서 플로우를 열 때는 월드가 걷힌 콘솔 화면이 그려진 뒤에 오버레이와 플로우 창을 연다.
+          if (fromWorld && typeof document !== "undefined" && !document.hidden) {
+            const cancel = waitWorldPaintedOut(() => {
+              if (flowRevealCancelRef.current === cancel) flowRevealCancelRef.current = null;
+              if (theWorld?.getContext() === "world") {
+                if (targetServer) closeCommandBoard(targetServer);
+                return;
+              }
+              dispatchOpenFlow();
+            });
+            flowRevealCancelRef.current = cancel;
+            return;
+          }
+          dispatchOpenFlow();
+          return;
+        }
+        if (store.get().form !== "chat") store.send({ type: "flow" });
+      },
+      close: () => {
+        flowRevealCancelRef.current?.();
+        flowRevealCancelRef.current = null;
+        if (desktopCompanion?.closeFlow && !legacyNoAdmiralRef.current) {
+          desktopCompanion.closeFlow();
+          return;
+        }
+        store.send({ type: "close" });
+      },
+    });
+  }, [desktopCompanion, store, theWorld]);
 
   // 컴패니언 창이 닫히면 콘솔 창의 플로우 상태와 더 월드 복귀 길을 마무리한다.
   useEffect(() => {

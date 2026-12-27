@@ -3015,4 +3015,67 @@ describe("companion.openMainWindow argument validation", () => {
     expect(validate({ surface: 1 })).toBeNull();
     expect(validate({ section: "pool" })).toBeNull();
   });
+
+  it("hides the overlay synchronously on restore or focus when The World stayed active while minimized or occluded", () => {
+    const store = createInMemoryCompanionStore({ enabled: true });
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn(),
+    } as unknown as ScreenBridge;
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const controller = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      expect(controller.getState().overlayVisible).toBe(true);
+
+      // Enter The World -> overlay hides immediately.
+      controller.setWorldVisible(true, true);
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Minimize console + renderer reports document hidden while World remains active -> overlay returns.
+      controller.setMainWindowMinimized(true);
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().worldHidden).toBe(false);
+      expect(controller.getState().overlayVisible).toBe(true);
+
+      // Restoring console immediately hides the overlay BEFORE renderer visibilitychange IPC arrives.
+      controller.setMainWindowMinimized(false);
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Occluded console reports hidden with active=true -> overlay returns; focusing console hides it immediately.
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().overlayVisible).toBe(true);
+      controller.notifyMainWindowFocused();
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Even if focus arrives before restore finishes while minimized, focus hides the overlay immediately.
+      controller.setMainWindowMinimized(true);
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().overlayVisible).toBe(true);
+      controller.notifyMainWindowFocused();
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+    } finally {
+      controller.dispose();
+    }
+  });
 });

@@ -461,9 +461,16 @@ function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | n
   return { snoozed: raw.snoozed };
 }
 
-function validateSetWorldVisibleArgs(raw: unknown): { readonly visible: boolean } | null {
+export interface CompanionSetWorldVisibleInput {
+  readonly visible: boolean;
+  /** 콘솔이 더 월드 화면을 열고 있는가(최소화·가려짐 상태여도 참). */
+  readonly active?: boolean;
+}
+
+function validateSetWorldVisibleArgs(raw: unknown): CompanionSetWorldVisibleInput | null {
   if (!isPlainRecord(raw) || typeof raw.visible !== "boolean") return null;
-  return { visible: raw.visible };
+  if (raw.active !== undefined && typeof raw.active !== "boolean") return null;
+  return raw.active === undefined ? { visible: raw.visible } : { visible: raw.visible, active: raw.active };
 }
 
 function validateReportFlowOpenArgs(raw: unknown): { readonly open: boolean } | null {
@@ -988,7 +995,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     validate: validateEmptyObject,
   }),
   /** 콘솔 창에 더 월드가 화면에 보이는 동안 바탕화면 제독을 내린다. */
-  setWorldVisible: defineCompanionAction<"companion.setWorldVisible", { readonly visible: boolean }, { readonly ok: true }>({
+  setWorldVisible: defineCompanionAction<"companion.setWorldVisible", CompanionSetWorldVisibleInput, { readonly ok: true }>({
     name: "companion.setWorldVisible",
     budget: { capacity: 40, refillPerSecond: 15 },
     detachedAllowed: false,

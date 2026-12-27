@@ -138,6 +138,7 @@ export interface DesktopBootstrapData {
     readonly alwaysOn?: boolean;
     readonly snoozed?: boolean;
     readonly flowOpen?: boolean;
+    readonly flowConnectionId?: string | null;
     readonly shortcut?: import("./companion.js").CompanionShortcutState;
     readonly serverConnectionId?: string | null;
   };

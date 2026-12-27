@@ -300,7 +300,7 @@ export interface CompanionController {
   /** 컴패니언 대화 창이 현재 플로우를 표시 중인지 기록한다. */
   reportFlowOpen(open: boolean): { readonly ok: true };
   /** 콘솔 창의 더 월드(3D 제독)가 화면에 보이는 동안 바탕화면 제독과 채팅창을 내린다. */
-  setWorldVisible(visible: boolean): { readonly ok: true };
+  setWorldVisible(visible: boolean, active?: boolean): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true };
   /** 제독이나 채팅에서 일어난 일을 콘솔과 같은 규칙에 넘기고, 정해진 모습에 창을 맞춘다. */
@@ -335,6 +335,7 @@ export interface CompanionController {
   isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
   setMainWindowMinimized(minimized: boolean): void;
+  notifyMainWindowFocused(): void;
   notifyMainWindowFullScreenChanged(): void;
   clearCapturedFrontmostApp(): void;
   setHomeConnectionId(connectionId: string | null): void;
@@ -473,6 +474,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   connections = mergeConnections(deps.initialConnections);
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
   let mainWindowMinimized = false;
+  /** 메인 창 렌더러가 보고한 더 월드(3D 제독) 활성 여부(최소화·가려짐 중에도 유지). */
+  let worldReportedActive = false;
   /** 메인 창 렌더러가 보고한 더 월드(3D 제독) 가시 여부. */
   let worldReportedVisible = false;
   /** 더 월드가 화면에 보이는 동안 바탕화면 제독이 물러나 있다. */
@@ -2734,6 +2737,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (hiddenByWorld) {
         // 더 월드에서 플로우를 열면 월드가 내려가는 중이다. IPC 순서 경합으로 바로 닫히지 않게 먼저 푼다.
         worldReportedVisible = false;
+        worldReportedActive = false;
         syncWorldHidden();
       }
       clearPendingSelection();
@@ -2770,10 +2774,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    setWorldVisible(visible: boolean): { readonly ok: true } {
-      const normalized = visible === true;
-      if (worldReportedVisible === normalized) return { ok: true };
-      worldReportedVisible = normalized;
+    setWorldVisible(visible: boolean, active?: boolean): { readonly ok: true } {
+      const nextVisible = visible === true;
+      const nextActive = typeof active === "boolean" ? active : nextVisible;
+      if (worldReportedVisible === nextVisible && worldReportedActive === nextActive) return { ok: true };
+      worldReportedVisible = nextVisible;
+      worldReportedActive = nextActive;
       syncWorldHidden();
       return { ok: true };
     },
@@ -3177,7 +3183,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const next = minimized === true;
       if (mainWindowMinimized === next) return;
       mainWindowMinimized = next;
+      // 최소화에서 복원할 때 더 월드가 열려 있으면 렌더러 visibilitychange보다 먼저 오버레이를 내려 겹침을 막는다.
+      if (!next && mainWindowVisible && worldReportedActive) {
+        worldReportedVisible = true;
+      }
       syncWorldHidden();
+    },
+
+    notifyMainWindowFocused(): void {
+      // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
+      if (mainWindowMinimized) mainWindowMinimized = false;
+      // 가려졌던 콘솔 창이 클릭·전환으로 앞에 나오면 더 월드가 열려 있는 즉시 오버레이를 내린다.
+      if (mainWindowVisible && worldReportedActive) {
+        worldReportedVisible = true;
+        syncWorldHidden();
+      }
     },
 
     notifyMainWindowFullScreenChanged(): void {

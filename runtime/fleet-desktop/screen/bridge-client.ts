@@ -278,7 +278,7 @@ export interface DesktopBridgeClient {
     openChat(input?: CompanionOpenChatInput): Promise<{ readonly ok: boolean }>;
     openFlow(input?: CompanionOpenFlowInput): Promise<{ readonly ok: boolean }>;
     closeFlow(): Promise<{ readonly ok: true }>;
-    setWorldVisible(input: { readonly visible: boolean }): Promise<{ readonly ok: true }>;
+    setWorldVisible(input: { readonly visible: boolean; readonly active?: boolean }): Promise<{ readonly ok: true }>;
     setPreferences(input: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
@@ -1826,7 +1826,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async openFlow(input) {
         record("companion.openFlow", input ?? {});
-        companionState = { ...companionState, chatOpen: true, flowOpen: true };
+        companionState = {
+          ...companionState,
+          chatOpen: true,
+          ...(input?.connectionId ? { chatConnectionId: input.connectionId } : {}),
+          flowOpen: true,
+        };
         companionStateChanged.emit(companionState);
         return { ok: true };
       },

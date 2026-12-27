@@ -935,8 +935,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.setWorldVisible": ({ visible }) => {
-      if (deps.companion) return deps.companion.setWorldVisible(visible);
+    "companion.setWorldVisible": ({ visible, active }) => {
+      if (deps.companion) return deps.companion.setWorldVisible(visible, active);
       return { ok: true as const };
     },
 
@@ -1080,18 +1080,22 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           enabled: deps.updatesEnabled === true,
           state: deps.updates?.state() ?? { phase: "idle" },
         },
-        companion: {
-          enabled: deps.companion?.isEnabled() ?? false,
-          ...(deps.companion
-            ? {
-                alwaysOn: true,
-                snoozed: deps.companion.getState().snoozed === true,
-                flowOpen: deps.companion.getState().flowOpen === true,
-                shortcut: deps.companion.getShortcut(),
-                serverConnectionId: deps.companion.getState().serverConnectionId ?? null,
-              }
-            : {}),
-        },
+        companion: (() => {
+          const state = deps.companion?.getState() ?? null;
+          return {
+            enabled: deps.companion?.isEnabled() ?? false,
+            ...(deps.companion && state
+              ? {
+                  alwaysOn: true,
+                  snoozed: state.snoozed === true,
+                  flowOpen: state.flowOpen === true,
+                  flowConnectionId: state.flowOpen === true ? (state.chatConnectionId ?? null) : null,
+                  shortcut: deps.companion.getShortcut(),
+                  serverConnectionId: state.serverConnectionId ?? null,
+                }
+              : {}),
+          };
+        })(),
         popupLayer: {
           mode: "view-pool",
           slots: [...POPUP_LAYER_SLOT_IDS],

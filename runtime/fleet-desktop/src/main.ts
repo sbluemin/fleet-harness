@@ -2709,6 +2709,9 @@ async function boot(): Promise<void> {
         createdWindow.base.on("restore", () => {
           companionController.setMainWindowMinimized(false);
         });
+        createdWindow.base.on("show", () => {
+          companionController.setMainWindowMinimized(false);
+        });
         createdWindow.base.on("enter-full-screen", () => {
           companionController.notifyMainWindowFullScreenChanged();
         });
@@ -2720,6 +2723,7 @@ async function boot(): Promise<void> {
           cachedDarwinFrontmostPid = null;
           cachedDarwinFrontmostAtMs = 0;
           companionController.clearCapturedFrontmostApp();
+          companionController.notifyMainWindowFocused();
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
