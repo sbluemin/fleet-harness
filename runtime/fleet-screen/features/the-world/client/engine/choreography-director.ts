@@ -1727,7 +1727,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function rallyAllToPlaza(): void {
     standupDismissals.clear();
-    const commodores = motionList.filter((m) => m.spec.role === "commodore");
+    const commodores = motionList.filter((m) => m.spec.role === "commodore" && !m.dutyPhase);
     if (commodores.length === 0) return;
 
     const count = commodores.length;
@@ -1796,6 +1796,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const idleCommodores = motionList.filter(
       (m) =>
         m.spec.role === "commodore"
+        && !m.dutyPhase
         && m.spec.state !== "running"
         && m.spec.activity === null
         && !m.spec.needsAttention,
@@ -2134,7 +2135,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     let best: LiveActorMotion | null = null;
     let bestDist = Infinity;
     for (const m of motionList) {
-      if (m.spec.role !== "commodore") continue;
+      if (m.spec.role !== "commodore" || m.dutyPhase) continue;
       const d = Math.hypot(m.x - playerX, m.z - playerZ);
       if (d < bestDist) {
         bestDist = d;
@@ -3263,6 +3264,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const prevSpec = existing.spec;
           existing.spec = spec;
           dutyFlights.sync(existing, initial);
+          if (existing.dutyPhase && welcomeBriefing?.actorId === spec.id) welcomeBriefing = null;
           const reaction = resolveActorStateTransitionReaction(prevSpec, spec);
           if (reaction?.kind === "emote") {
             triggerActorEmote(spec.id, reaction.emote, reaction.durationSec);
@@ -3418,7 +3420,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     placeActivityActor(actorId, x, z, faceX, faceZ) {
       const m = motions.get(actorId);
-      if (!m) return false;
+      if (!m || m.dutyPhase) return false;
       m.x = x;
       m.z = z;
       m.tx = x;
