@@ -9,6 +9,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { DeliveryNotice } from "../../../execution/client/composer-primitives/delivery-notice.js";
 import { DeliveryDismissed, useMessageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
+import { CommandBoardRecipient } from "./command-board-recipient.js";
 import { FlowNavigationContext, type FlowNavigation } from "./flow-navigation.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -1174,7 +1175,31 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
 
   // 네 열이 한꺼번에 서지 못하면 보던 열로 돌아온다. 처음에는 진행 중인 일부터, 없으면 목표가 있는 열부터 보인다.
   const [shownColumn, setShownColumn] = useState<CommandBoardColumnId | null>(null);
+  const activatedColumnButtonRef = useRef<HTMLButtonElement | null>(null);
   const boardReady = store.viewMode === "unified" && scrollReady;
+  const narrowColsRef = useRef<HTMLElement | null>(null);
+  // 검색 중 첫 자동 이동 전의 열을 보관하되, 직접 고른 열은 검색을 지워도 유지한다.
+  const searchOrigin = useRef<CommandBoardColumnId | "manual" | null>(null);
+  useLayoutEffect(() => { searchOrigin.current = null; }, [activeServer]);
+  useLayoutEffect(() => {
+    if (trimmedSearch) return;
+    const origin = searchOrigin.current;
+    searchOrigin.current = null;
+    if (!origin || origin === "manual") return;
+    if (canvasScrollRef.current && !narrowColsRef.current?.offsetWidth) return;
+    // 결과가 없어 캔버스가 사라졌다면 다시 마운트할 때도 원래 열에서 시작한다.
+    rememberCommandBoardColumn(origin, activeServer);
+    alignBoardColumn(canvasScrollRef.current, origin);
+  }, [activeServer, trimmedSearch]);
+
+  const revealSearchColumn = () => {
+    if (!trimmedSearch || !shownColumn || !narrowColsRef.current?.offsetWidth || searchOrigin.current === "manual") return;
+    const target = visibleItems[0]?.column;
+    if (!target || target === shownColumn || visibleItems.some((item) => item.column !== target)) return;
+    searchOrigin.current ??= shownColumn;
+    alignBoardColumn(canvasScrollRef.current, target);
+  };
+
   useLayoutEffect(() => {
     const canvas = canvasScrollRef.current;
     if (!boardReady || !canvas) return undefined;
@@ -1729,6 +1754,10 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                   className="command-board-search-input"
                   value={searchQuery}
                   onChange={(event) => setCommandBoardSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    revealSearchColumn();
+                  }}
                   placeholder={t("commandBoard.searchPlaceholder")}
                   aria-label={t("commandBoard.searchAria")}
                 />
@@ -2070,7 +2099,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                   </div>
                 ) : (
                   <>
-                    <nav className="command-board-narrow-cols" aria-label={t("commandBoard.narrowColNavAria")}>
+                    <nav ref={narrowColsRef} className="command-board-narrow-cols" aria-label={t("commandBoard.narrowColNavAria")}>
                       {COMMAND_BOARD_COLUMNS.map((col) => {
                         const cnt = visibleItems.filter((item) => item.column === col.id).length;
                         return (
@@ -2079,7 +2108,24 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                             type="button"
                             className="command-board-narrow-col-btn"
                             aria-current={shownColumn === col.id || undefined}
-                            onClick={() => alignBoardColumn(canvasScrollRef.current, col.id)}
+                            onClick={(event) => {
+                              if (trimmedSearch) searchOrigin.current = "manual";
+                              activatedColumnButtonRef.current = event.currentTarget;
+                              alignBoardColumn(canvasScrollRef.current, col.id);
+                            }}
+                            onBlur={() => { activatedColumnButtonRef.current = null; }}
+                            onKeyDown={(event) => {
+                              if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+                              // 열을 선택하면 스크롤 도중에도 그 열로 들어간다. 단순히 Tab으로 지나갈 때는 다음 열 버튼을 건너뛰지 않는다.
+                              const activated = activatedColumnButtonRef.current === event.currentTarget;
+                              if (!activated && event.currentTarget.nextElementSibling) return;
+                              const column = activated ? col.id : shownColumn;
+                              if (!column) return;
+                              const first = colListRefFor(column).current?.querySelector<HTMLButtonElement>(".command-board-card-title");
+                              if (!first) return;
+                              first.focus();
+                              if (first.ownerDocument.activeElement === first) event.preventDefault();
+                            }}
                           >
                             <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
                             <span>{t(col.labelKey)}</span>
@@ -2088,7 +2134,20 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                         );
                       })}
                     </nav>
-                    <div ref={canvasScrollRef} className="command-board-canvas">
+                    <div
+                      ref={canvasScrollRef}
+                      className="command-board-canvas"
+                      onWheel={(event) => {
+                        if (!trimmedSearch || !narrowColsRef.current?.offsetWidth || event.ctrlKey) return;
+                        // 트랙패드 가로 이동과 Shift+휠도 탭을 눌러 열을 고르는 것과 같다.
+                        const dx = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+                        if (!dx || (!event.shiftKey && Math.abs(dx) <= Math.abs(event.deltaY))) return;
+                        const canvas = event.currentTarget;
+                        if (dx < 0 ? canvas.scrollLeft > 0 : canvas.scrollLeft + canvas.clientWidth < canvas.scrollWidth) {
+                          searchOrigin.current = "manual";
+                        }
+                      }}
+                    >
                       <div className="command-board-grid">
                         {COMMAND_BOARD_COLUMNS.map((col) => {
                           const colItems = visibleItems.filter((item) => item.column === col.id);
@@ -4088,10 +4147,7 @@ function CommandBoardQuickTray({
       }}
     >
       <div className="command-board-quick-head">
-        <span className="command-board-quick-who">
-          <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={16} label="" decorative />
-          <span className="command-board-quick-who-text">{heading}</span>
-        </span>
+        <CommandBoardRecipient commodoreId={commodore.id} running={commodore.running} label={heading} />
         <button
           type="button"
           className="command-board-quick-close"

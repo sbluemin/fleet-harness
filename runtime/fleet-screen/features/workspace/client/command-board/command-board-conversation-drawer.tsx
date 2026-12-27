@@ -18,6 +18,7 @@ import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcript
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { CommodoreLinkNavigation } from "../../../commodore/client/commodore-link-navigation.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
+import { CommandBoardRecipient } from "./command-board-recipient.js";
 import { FlowNavigationContext } from "./flow-navigation.js";
 import { useCommodoreOpenUIPort } from "../../../commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../execution/client/agent/openui-boundary.js";
@@ -419,6 +420,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       </section>
     </div>
     <ConversationComposer recipient={name} objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
+      recipientMark={board && !navigation && <CommandBoardRecipient commodoreId={commodoreId} running={view?.run.phase === "turn"} label={name} title={name} />}
       panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow}
       stop={turnId && <ComposerStopButton key={turnId} aria-label={stopLabel}
         title={stopLabel} disabled={stopping} onClick={() => void stopTurn()}>
@@ -428,8 +430,9 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ recipient, objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow, stop }: {
+function ConversationComposer({ recipient, recipientMark, objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow, stop }: {
   recipient: string;
+  recipientMark: ReactNode;
   objective: Objective;
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
   footer: RefObject<HTMLElement | null>; input: RefObject<CommodoreReferenceInputHandle | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
@@ -443,14 +446,23 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
   const { text, sending } = value;
   const [settingError, setSettingError] = useState<string | null>(null);
   const placeholder = t("commandBoard.chat.recipient", { name: recipient });
+  const hasText = !!text.trim();
+  const showRecipient = !!recipientMark && hasText;
+  const sendButton = (open || hasText) && <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || delivery?.busy || !hasText}>
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
+    </svg>
+  </button>;
   const showDot = !open && (pending || (!seen && hasMessages));
   return (
     <footer ref={footer} className="command-board-sheet-footer">
       {(error || settingError) && <p className="command-board-error" role="alert">{error || settingError}</p>}
       {flow}
-      <DeliveryNotice delivery={delivery} editor={draft.editor} hasDraft={!!text.trim()} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
+      <DeliveryNotice delivery={delivery} editor={draft.editor} hasDraft={hasText} language={language} openChat={open ? undefined : () => draft.drawer.setOpen(true)} />
       {stop}
-      <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <form className="command-board-sheet-composer"
+        data-recipient={showRecipient ? (text.includes("\n") ? "below" : "inline") : undefined}
+        onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
         <CommodoreReferenceInput ref={input} t={ct} theaterId={objective.commodoreId} threadObjectiveId={objective.id}
           className="command-board-sheet-input" value={value}
@@ -463,15 +475,13 @@ function ConversationComposer({ recipient, objective, draft, open, seen, footer,
             event.preventDefault();
             if (!event.repeat) void send();
           }} />
-        <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open || text.trim() !== ""} aria-controls={panelId} aria-expanded={open}
+        <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open || hasText} aria-controls={panelId} aria-expanded={open}
           aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>
           <ChevronGlyph direction="up" />
         </button>
-        {(open || text.trim()) && <button type="submit" className="command-board-sheet-send" aria-label={ct("commodore.panel.composerSend")} disabled={sending || delivery?.busy || !text.trim()}>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
-          </svg>
-        </button>}
+        {showRecipient ? (
+          <span className="command-board-sheet-dispatch">{recipientMark}{sendButton}</span>
+        ) : sendButton}
       </form>
     </footer>
   );
