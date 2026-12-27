@@ -1,5 +1,6 @@
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
+import { staleAnswerSeqs } from "../../admiral/client/admiral-answers.js";
 import type { AdmiralLiveStream } from "../../admiral/client/admiral-state.js";
 import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 
@@ -19,6 +20,8 @@ export interface QuickAdmiralBubbleMessage {
   readonly text: string;
   readonly hasCard: boolean;
   readonly streaming?: boolean;
+  /** 합친 답이 첫 답에서 바로잡은 말의 수. */
+  readonly fixes?: number;
 }
 
 export interface QuickAdmiralBubbleSelection {
@@ -46,6 +49,7 @@ export interface QuickBubbleLayout {
 /**
  * 제독의 최근 말만 추려 퀵 입력 위 말풍선 목록을 만든다.
  * - 작전 입안 대화(`planId`)와 빈 글은 제외한다.
+ * - 합친 답이 온 첫 답은 최근 말을 세기 전에 뺀다. 대화를 연 적이 없어도 틀린 말과 맞는 말이 나란히 뜨지 않는다.
  * - 카드 안에 이미 펼쳐 둔 보고(`reportId`)와 같은 자동 보고는 중복을 막기 위해 제외한다.
  * - 스트리밍 중인 말(`live.text`)이 같은 `turnId`로 확정될 때 키를 유지해 재등장 깜빡임을 막는다.
  */
@@ -59,6 +63,7 @@ export function selectQuickAdmiralMessages(
 ): QuickAdmiralBubbleSelection {
   const maxCount = Math.max(1, options.maxCount ?? QUICK_ADMIRAL_BUBBLE_MAX);
   const excludeReportId = options.excludeReportId ?? null;
+  const stale = staleAnswerSeqs(transcript);
   const turnCounts = new Map<string, number>();
   const all: QuickAdmiralBubbleMessage[] = [];
 
@@ -66,6 +71,7 @@ export function selectQuickAdmiralMessages(
     if (entry.kind !== "text" || entry.planId) continue;
     const turnCount = entry.turnId ? (turnCounts.get(entry.turnId) ?? 0) : 0;
     if (entry.turnId) turnCounts.set(entry.turnId, turnCount + 1);
+    if (stale.has(entry.seq)) continue;
     if (excludeReportId && entry.reportDelegationIds?.includes(excludeReportId)) continue;
     const parsed = admiralReplyText(entry.text);
     if (!parsed.text.trim() && !parsed.hasCard) continue;
@@ -73,6 +79,7 @@ export function selectQuickAdmiralMessages(
       id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`,
       text: parsed.text,
       hasCard: parsed.hasCard,
+      ...(entry.answer?.fixes?.length ? { fixes: entry.answer.fixes.length } : {}),
     });
   }
 

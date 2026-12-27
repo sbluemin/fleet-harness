@@ -110,6 +110,12 @@ export function strikeFixes(text: string, fixes: readonly AdmiralAnswerFix[] | u
   return (fixes ?? []).reduce((out, { before }) => before.includes("\n") ? out : out.replace(before, () => `~~${before}~~`), text);
 }
 
+/** 카드 밖의 짧은 자리에서 결론 뒤에 한 줄을 끼울 수 있게 첫 문단을 가른다. */
+export function splitConclusion(text: string): readonly [string, string] {
+  const at = text.search(/\n[ \t]*\n/u);
+  return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at).trim()];
+}
+
 /** 합친 답이 왔거나 새 답으로 바뀐 글은 최근 글에서 뺀다. 답을 하나도 못 받았으면 첫 답이 그대로 남는다. */
 export function staleAnswerSeqs(transcript: readonly AdmiralTranscriptEntry[]): ReadonlySet<number> {
   const { hidden, replacedBy } = readAnswerFlow(transcript);

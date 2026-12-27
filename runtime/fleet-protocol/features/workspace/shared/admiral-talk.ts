@@ -66,6 +66,8 @@ export type AdmiralTalkEvent =
   | { readonly type: "server" }
   | { readonly type: "sent" }
   | { readonly type: "replied" }
+  /** 물어 둔 사령관의 답이 와서 제독이 합친 답을 남겼다. 사람이 방금 말한 것이 아니어도 온다. */
+  | { readonly type: "relayed" }
   /** 답을 멈췄거나 답 없이 끝났다. */
   | { readonly type: "silent" }
   | { readonly type: "seen" }
@@ -172,6 +174,9 @@ export function stepAdmiralTalk(talk: AdmiralTalk, event: AdmiralTalkEvent): Adm
     case "replied":
       if (talk.words?.phase !== "sent") return talk;
       return { ...talk, words: talk.form === "chat" || talk.form === "deck" ? null : { phase: "reply", seen: false } };
+    case "relayed":
+      // 채팅과 갑판에서는 제자리에서 보인다. 새로 보낸 말의 답을 기다리는 동안에는 그 자리를 빼앗지 않는다.
+      return talk.form === "chat" || talk.form === "deck" || talk.words?.phase === "sent" ? talk : { ...talk, words: { phase: "reply", seen: false } };
     case "silent":
       return talk.words?.phase === "sent" ? { ...talk, words: null } : talk;
     case "seen":
@@ -200,7 +205,7 @@ export function admiralTalkReturnsFocus(event: AdmiralTalkEvent): boolean {
 }
 
 const PLAIN_EVENTS: ReadonlySet<string> = new Set([
-  "press", "summon", "flow", "toggle-chat", "shown", "words", "console", "outside", "close", "server", "sent", "replied", "silent", "seen", "passed", "launched",
+  "press", "summon", "flow", "toggle-chat", "shown", "words", "console", "outside", "close", "server", "sent", "replied", "relayed", "silent", "seen", "passed", "launched",
 ]);
 const NOTICE_ID = /^[\w:.-]{1,200}$/u;
 

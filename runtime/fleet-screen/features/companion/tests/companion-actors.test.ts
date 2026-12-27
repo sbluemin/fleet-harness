@@ -1028,6 +1028,11 @@ describe("desktop companion Admiral", () => {
       said(1, "A"), running(1), live("t1"), said(2, "B"), answered("t1", "about A"), ended("t1"),
       running(2), live("t2"), answered("t2", "about B"), ended("t2"),
     ])).toEqual([{ kind: "replied", text: "about B" }]);
+    // 사령관의 답으로 합친 글은 새 말이 없어도 알리고, 그 사이 온 말의 답으로 세지 않는다.
+    const merged = { op: "transcript", entry: { kind: "text", turnId: "t2", text: "merged", answer: { questionIds: ["q"], asked: [], fixes: [{ before: "a", after: "b" }] } } };
+    expect(read([
+      said(1, "A"), running(1), answered("t1", "about A"), ended("t1"), said(2, "B"), merged, ended("t2"), answered("t3", "about B"), ended("t3"),
+    ])).toEqual([{ kind: "replied", text: "about A" }, { kind: "relayed", text: "merged", fixes: 1 }, { kind: "replied", text: "about B" }]);
   });
 
   it("keeps hover and click unlocked across DOM mouseleave/blur while external cursor remains inside overlay, and restores click-through on empty move or external exit", () => {

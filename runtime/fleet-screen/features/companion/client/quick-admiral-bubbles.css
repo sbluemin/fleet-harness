@@ -153,6 +153,15 @@
   white-space: pre-line;
 }
 
+/* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 채팅에서 본다. */
+.companion-quick-bubble-body > em {
+  display: block;
+  margin-block: 1px 2px;
+  color: var(--admiral-deck-mid);
+  font-size: var(--t-xs);
+  font-style: normal;
+}
+
 .companion-quick-bubble-more {
   display: inline-flex;
   align-items: center;

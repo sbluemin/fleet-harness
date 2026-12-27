@@ -8,6 +8,7 @@ import {
   type CompanionPlacementAnchor,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
+import { splitConclusion } from "../../admiral/client/admiral-answers.js";
 import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
@@ -50,10 +51,12 @@ export function computeFinishedLift(
 }
 
 /** 제독 곁에 뜨는 말. 보낸 말, 온 답, 보지 못한 채 지나간 답의 표시를 한 자리에서 이어 보인다. */
-export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, held, onShown, onPress, onSeen, onPassed, onBounds }: {
+export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, from, held, onShown, onPress, onSeen, onPassed, onBounds }: {
   readonly words: AdmiralTalkWords;
   readonly said: string;
   readonly reply: string;
+  /** 첫 답에서 바로잡은 것이 있다는 한 줄. 결론 바로 뒤에 선다. */
+  readonly note?: string | undefined;
   readonly anchor: CompanionPlacementAnchor;
   readonly workArea: CompanionWorkArea;
   readonly t: Translate<CompanionMessageKey>;
@@ -75,6 +78,7 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, he
   const [focused, setFocused] = useState(false);
   const [lastScroll, setLastScroll] = useState(0);
   const { phase } = words;
+  const fixed = phase === "reply" ? note : undefined;
   const answer = useMemo(() => admiralReplyText(reply), [reply]);
   const text = phase === "sent" ? said : answer.text;
   const [size, setSize] = useState({ width: 0, height: 0, footer: 0 });
@@ -167,7 +171,7 @@ export function AdmiralWords({ words, said, reply, anchor, workArea, t, from, he
         <div ref={inner} className="companion-admiral-words-text" style={{ maxWidth: Math.min(ADMIRAL_QUICK_WIDTH, workArea.width - 24) }}>
           {(text || !showMore) && (
             <div className="companion-admiral-words-scroll" onScroll={onScroll}>
-              <button type="button" ref={body} aria-label={label} onClick={() => onPress("words")}>{text}</button>
+              <button type="button" ref={body} aria-label={label} onClick={() => onPress("words")}>{fixed ? <>{splitConclusion(text)[0]}<em>{fixed}</em>{splitConclusion(text)[1]}</> : text}</button>
             </div>
           )}
           {showMore && (

@@ -4,6 +4,8 @@ import type { AdmiralEvent } from "@fleet-console/protocol/features/admiral/shar
 export type AdmiralSpeech =
   | { readonly kind: "said"; readonly text: string }
   | { readonly kind: "replied"; readonly text: string }
+  /** 사령관의 답으로 합친 답. `fixes`는 첫 답에서 바로잡은 말의 수다. */
+  | { readonly kind: "relayed"; readonly text: string; readonly fixes: number }
   | { readonly kind: "silent" }
   | { readonly kind: "launched"; readonly text: string };
 
@@ -23,6 +25,8 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
   let text = "";
   /** 이번 턴이 맡긴 일의 보고를 전했다. */
   let reported = false;
+  /** 사령관의 답을 받아 합친 답을 쓴 턴. 그 사이 새로 온 말의 답이 아니다. */
+  let relayed: string | null = null;
   return (event) => {
     if (!isRecord(event)) return null;
     if (event.op === "live") {
@@ -46,6 +50,12 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       return { kind: "said", text: entry.text };
     }
     if (entry.kind === "text" && entry.launched === true && typeof entry.text === "string") return { kind: "launched", text: entry.text };
+    // 합친 답은 물은 말의 답이 끝난 뒤에 온다. 사람이 새로 말하지 않았어도 알린다.
+    if (entry.kind === "text" && isRecord(entry.answer) && typeof entry.text === "string" && entry.text.trim()) {
+      relayed = turnId;
+      const fixes = Array.isArray(entry.answer.fixes) ? entry.answer.fixes.length : 0;
+      return { kind: "relayed", text: entry.text, fixes };
+    }
     if (entry.kind === "clear") {
       const wasWaiting = waiting;
       waiting = false;
@@ -59,7 +69,7 @@ export function createAdmiralSpeechReader(): (event: AdmiralEvent | unknown) => 
       }
       return null;
     }
-    const answers = waiting && (turnId === null || turnId !== before);
+    const answers = waiting && (turnId === null || turnId !== before && turnId !== relayed);
     const onlyReported = reported;
     turn = null;
     reported = false;

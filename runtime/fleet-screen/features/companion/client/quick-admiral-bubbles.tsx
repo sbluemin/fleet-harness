@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 
-import { getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
+import { splitConclusion } from "../../admiral/client/admiral-answers.js";
+import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
   resolveQuickBubbleLayout,
@@ -86,6 +87,7 @@ function QuickBubbleItem({
   maxLines,
   delayMs,
   seeInChatLabel,
+  fixed,
   onChat,
   onHeight,
 }: {
@@ -97,6 +99,7 @@ function QuickBubbleItem({
   readonly maxLines: number;
   readonly delayMs: number;
   readonly seeInChatLabel: string;
+  readonly fixed: string | undefined;
   readonly onChat: () => void;
   readonly onHeight: (id: string, height: number, maxLines: number) => void;
 }) {
@@ -159,7 +162,7 @@ function QuickBubbleItem({
     >
       <p ref={bodyRef} className="companion-quick-bubble-body">
         {showSpeaker ? <b>{speakerName}</b> : null}
-        {item.text}
+        {fixed ? <>{splitConclusion(item.text)[0]}<em>{fixed}</em>{splitConclusion(item.text)[1]}</> : item.text}
       </p>
       {showMore ? (
         <button
@@ -494,6 +497,7 @@ export function QuickAdmiralBubbleStack({
             maxLines={maxLines}
             delayMs={delayMs}
             seeInChatLabel={seeInChatLabel}
+            fixed={formatAdmiralFixNote(item.fixes, language)}
             onChat={onChat}
             onHeight={onBubbleHeight}
           />

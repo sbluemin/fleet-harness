@@ -41,6 +41,7 @@ import {
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
+import { formatAdmiralFixNote } from "../../admiral/client/i18n.js";
 import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
 import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
@@ -431,7 +432,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   /** 말과 팝오버가 기대는 제독의 자리. 작은 깡충거림은 따라가지 않는다. */
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
-  const [speech, setSpeech] = useState({ said: "", reply: "" });
+  const [speech, setSpeech] = useState<{ readonly said: string; readonly reply: string; readonly note?: string | undefined }>({ said: "", reply: "" });
   // 내용이 없는 말풍선은 띄우지 않는다(1.374 이하 서버의 개시 알림·전달 전 상태 포함).
   const hasWords = useMemo(() => {
     if (talk.words === null) return false;
@@ -834,8 +835,15 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           setSpeech({ said: "", reply: next.text });
           return;
         }
+        if (next.kind === "relayed") {
+          // 새로 보낸 말의 답을 기다리는 동안에는 그 말을 밀어내지 않는다. 합친 답은 채팅에 있다.
+          if (latestPropsRef.current.talk.words?.phase === "sent") return;
+          setSpeech({ said: "", reply: next.text, note: formatAdmiralFixNote(next.fixes, language) });
+          tellRef.current({ type: "relayed" });
+          return;
+        }
         const text = next.kind === "said" ? admiralSummaryLines(next.text, language).join(" ") : next.text;
-        setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { ...current, reply: text });
+        setSpeech((current) => next.kind === "said" ? { said: text, reply: "" } : { said: current.said, reply: text });
         if (next.kind === "replied") tellRef.current({ type: "replied" });
       },
       onPlanChanged: (plan, working, failed) => setBerth(readAdmiralBerth(plan, working, failed)),
@@ -1430,6 +1438,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             words={talk.words}
             said={speech.said}
             reply={speech.reply}
+            note={speech.note}
             anchor={scaled(anchor, toCss)}
             workArea={scaled(bubbleArea, toCss)}
             t={t}
