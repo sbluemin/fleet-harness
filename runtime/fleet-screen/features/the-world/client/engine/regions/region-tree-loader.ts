@@ -88,7 +88,9 @@ export function treeMaterials(ctx: RegionStageContext) {
   const source = ctx.materials.crown;
   const crown = source.clone();
   crown.userData = {};
-  crown.customProgramCacheKey = () => source.customProgramCacheKey() + "-region";
+  // 고산의 상설 눈은 날씨와 무관하게 모델의 밝은 정점에 칠해져 있다.
+  const alpine = ctx.placement.id === "alpine";
+  crown.customProgramCacheKey = () => source.customProgramCacheKey() + (alpine ? "-spruce" : "-region");
   crown.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
     // 잎을 통과한 따뜻한 반사광. 밤과 적설은 기존 수관 셰이더를 따른다.
@@ -96,7 +98,8 @@ export function treeMaterials(ctx: RegionStageContext) {
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
        float bounce = mix(0.26, 0.035, smoothstep(-0.55, 0.6, vFoliageNormalY));
-       totalEmissiveRadiance += diffuseColor.rgb * vec3(1.12, 1.0, 0.77) * bounce * (1.0 - 0.72 * uNight);`,
+       totalEmissiveRadiance += diffuseColor.rgb * vec3(1.12, 1.0, 0.77) * bounce * (1.0 - 0.72 * uNight);
+       ${alpine ? "totalEmissiveRadiance += vec3(0.10, 0.17, 0.26) * uNight * smoothstep(0.14, 0.75, vColor.r);" : ""}`,
     );
   };
   return { bark, crown };
