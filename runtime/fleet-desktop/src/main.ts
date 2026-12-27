@@ -1674,9 +1674,9 @@ async function boot(): Promise<void> {
             onClosed();
           });
           void detachedShell.loadURL(DESKTOP_BROWSER_WINDOW_URL).catch((error: unknown) => {
+            if (!detachedShell.isDestroyed()) detachedShell.base.close();
             logger.error(`own-screen detached browser window load failed: ${describeError(error)}`);
           });
-          detachedShell.show();
           return {
             windowId,
             window: {
@@ -1688,7 +1688,7 @@ async function boot(): Promise<void> {
               maximize: () => detachedShell.base.maximize(),
               unmaximize: () => detachedShell.base.unmaximize(),
               restore: () => detachedShell.base.restore(),
-              show: () => detachedShell.base.show(),
+              show: () => detachedShell.show(),
               focus: () => detachedShell.base.focus(),
               close: () => detachedShell.base.close(),
             },

@@ -178,7 +178,11 @@ export interface PageSlotControllerDeps<TView = WebContentsView> {
   readonly log?: (message: string) => void;
 }
 
+// 숨은 렌더러가 프레임을 받지 못하는 환경에서도 창이 영영 숨지 않도록 한다.
+const FIRST_FRAME_TIMEOUT_MS = 1500;
+
 interface DetachedSurfaceState<TView> {
+  showTimer: ReturnType<typeof setTimeout> | null;
   readonly windowId: string;
   readonly handle: DetachedBrowserWindowHandle<TView>;
   readonly unregisterPool: () => void;
@@ -307,6 +311,7 @@ export function createPageSlotController<TView = WebContentsView>(
   ): void => {
     if (detached.closed) return;
     detached.closed = true;
+    if (detached.showTimer !== null) clearTimeout(detached.showTimer);
     if (record.detached === detached) {
       record.detached = null;
     }
@@ -354,6 +359,13 @@ export function createPageSlotController<TView = WebContentsView>(
     return true;
   };
 
+  const revealWindow = (state: DetachedSurfaceState<TView>): void => {
+    if (state.closed || state.showTimer === null) return;
+    clearTimeout(state.showTimer);
+    state.showTimer = null;
+    if (!state.handle.window.isDestroyed()) state.handle.window.show();
+  };
+
   const openDetachedWindow = (
     surface: BridgePageSurfaceRef,
   ): { readonly ok: boolean; readonly windowId: string | null } => {
@@ -364,6 +376,7 @@ export function createPageSlotController<TView = WebContentsView>(
     if (record.presentation === "detached" && record.detached && !record.detached.closed) {
       const win = record.detached.handle.window;
       if (!win.isDestroyed()) {
+        if (record.detached.showTimer !== null) return { ok: true, windowId: record.detached.windowId };
         if (win.isMinimized()) win.restore();
         win.show();
         win.focus();
@@ -400,6 +413,9 @@ export function createPageSlotController<TView = WebContentsView>(
       windowId,
       handle,
       unregisterPool,
+      showTimer: setTimeout(() => {
+        if (detachedState) revealWindow(detachedState);
+      }, FIRST_FRAME_TIMEOUT_MS),
       boundsCss: null,
       suppressOsCloseEmit: false,
       closed: false,
@@ -423,6 +439,7 @@ export function createPageSlotController<TView = WebContentsView>(
         throw bridgeRejectionError("unauthorized_frame");
       }
       record.detached.boundsCss = { ...args.bounds };
+      if (args.bounds.width > 0 && args.bounds.height > 0) revealWindow(record.detached);
       syncViewportEvent();
       deps.onSurfaceChanged?.(record.ref);
       return { ok: true };

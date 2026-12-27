@@ -232,8 +232,10 @@ describe("Detached browser window entry (browser-window.html)", () => {
       const pageArea = host.querySelector('[data-fc-page-area="true"]') as HTMLElement | null;
       expect(pageArea).not.toBeNull();
       setMockRect(pageArea!, { x: 54, y: 52, width: 920, height: 680 });
-      rafCtrl.flushFrame(16);
       const boundsCalls = () => fake.calls.filter((c) => c.action === "pages.setBounds");
+      rafCtrl.flushFrame(0);
+      expect(boundsCalls()).toHaveLength(0);
+      rafCtrl.flushFrame(16);
       expect(boundsCalls().at(-1)?.args).toEqual({
         connectionId: "remote-1",
         surfaceId: "surf-main",

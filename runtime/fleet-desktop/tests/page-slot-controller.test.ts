@@ -175,8 +175,12 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     const detachedCallerA = { sender: null, role: "detached" as const, windowId: "detached-1", surface: surfaceA };
     const mainCaller = { sender: null, role: "main" as const, windowId: "main", surface: null };
 
+    const rec = detachedCallbacks.get("detached-1")!;
+    controller.openWindow(surfaceA, mainCaller);
+    expect(rec.win.show).not.toHaveBeenCalled();
     // Detached window sets its own surface bounds -> succeeds and targets detached PageHost
     controller.setBounds({ ...surfaceA, bounds: { x: 0, y: 52, width: 900, height: 648 } }, detachedCallerA);
+    expect(rec.win.show).toHaveBeenCalledOnce();
     expect(controller.getTargetForSurface(surfaceA)?.page).toEqual({ x: 0, y: 52, width: 900, height: 648 });
 
     // Detached window attempting to set bounds of another surface -> rejected
@@ -193,7 +197,6 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect(popupPools.get("main")?.snapshot().find((s) => s.slot === "primary")?.active).toBe(false);
 
     // openWindow unminimizes and focuses detached window
-    const rec = detachedCallbacks.get("detached-1")!;
     rec.win.minimize();
     expect(rec.win.minimized).toBe(true);
     controller.openWindow(surfaceA, mainCaller);

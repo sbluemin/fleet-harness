@@ -390,9 +390,13 @@ export function mountDetachedBrowserWindow(
   let currentPageArea: HTMLElement | null = null;
   let lastSentBounds: BridgePageBounds | null = null;
   let pendingRafId: number | null = null;
+  // Main reveals the window on the first page bounds. Let Chromium paint the
+  // React toolbar and tabs between two frames, including on a hidden window.
+  let initialFrames = 2;
+  const shouldMeasure = () => initialFrames > 0 || !doc.hidden;
 
   const emitBoundsIfChanged = (target: HTMLElement): void => {
-    if (unmounted) return;
+    if (unmounted || initialFrames > 0) return;
     const next = measureElementBounds(target);
     if (boundsEqual(lastSentBounds, next)) return;
     lastSentBounds = next;
@@ -414,15 +418,16 @@ export function mountDetachedBrowserWindow(
   };
 
   const scheduleBoundsFrame = (): void => {
-    if (unmounted || !currentPageArea || doc.hidden || pendingRafId !== null) return;
+    if (unmounted || !currentPageArea || !shouldMeasure() || pendingRafId !== null) return;
     let inRafCall = true;
     let ranSync = false;
     const id = raf(() => {
       ranSync = true;
       pendingRafId = null;
-      if (unmounted || !currentPageArea || doc.hidden) return;
+      if (unmounted || !currentPageArea || !shouldMeasure()) return;
+      if (initialFrames > 0) initialFrames--;
       emitBoundsIfChanged(currentPageArea);
-      if (inRafCall || unmounted || !currentPageArea || doc.hidden) return;
+      if (inRafCall || unmounted || !currentPageArea || !shouldMeasure()) return;
       scheduleBoundsFrame();
     });
     inRafCall = false;
@@ -433,7 +438,7 @@ export function mountDetachedBrowserWindow(
 
   const onVisibilityChange = (): void => {
     if (unmounted) return;
-    if (doc.hidden) {
+    if (!shouldMeasure()) {
       stopBoundsLoop();
       return;
     }
