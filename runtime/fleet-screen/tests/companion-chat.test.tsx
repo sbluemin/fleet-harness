@@ -1700,13 +1700,23 @@ describe("mountScreen in a floating window", () => {
         target = openTarget("home");
         handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
       });
-      act(() => tell({ type: "flow" }));
+      const open = ".companion-chat-empty .companion-chat-action-btn";
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(root.querySelector(open)).toBeTruthy();
+      });
+      act(() => root.querySelector<HTMLButtonElement>(open)!.click());
       await vi.waitFor(async () => {
         await flushUi(20);
         expect(root.querySelector('[data-command-board-card="goal"]')).toBeTruthy();
       }, { timeout: 5_000 });
       expect(root.querySelector(".companion-flow-admiral")).toBeNull();
       expect(root.querySelector("[data-flow-moving]")).toBeNull();
+      act(() => root.querySelector<HTMLButtonElement>(".companion-flow-close")!.click());
+      expect(isCommandBoardOpen()).toBe(false);
+      expect(root.querySelector(open)).toBeTruthy();
+      act(() => tell({ type: "flow" }));
+      expect(isCommandBoardOpen()).toBe(true);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, "animate");
     }

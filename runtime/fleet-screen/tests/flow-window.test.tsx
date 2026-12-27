@@ -4,13 +4,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerStore } from "../core/client/src/runtime/server-store.js";
+import { CompanionFlow } from "../core/client/src/app/companion-flow.js";
 import { useConsoleChatBindings } from "../core/client/src/app/console-chat-bindings.js";
 import { openAdmiralConversation } from "../features/admiral/client/admiral-state.js";
 import { FeatureRegistryProvider, partialFeatureRegistry } from "../core/client/src/integration/feature-registry-context.js";
 import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
-  bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
+  bindFlowWindow, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, setCommandBoardSearchQuery, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "../core/client/src/app/flow-world-return.js";
 import { enterTheWorld, getWorldStoreSnapshot, resolveWorldForegroundContext } from "../features/the-world/client/world-store.js";
@@ -39,7 +40,7 @@ afterEach(() => {
   storage.unbind();
 });
 
-async function mountHost(sendInPage?: () => void) {
+async function mountHost({ visible = true, sendInPage }: { visible?: boolean; sendInPage?: () => void } = {}) {
   const send = vi.fn();
   const registry = partialFeatureRegistry({
     theWorld: {
@@ -47,7 +48,7 @@ async function mountHost(sendInPage?: () => void) {
     } as never,
   });
   function Host() {
-    useConsoleChatBindings(server, send, "chat", true, sendInPage);
+    useConsoleChatBindings(server, send, "chat", visible, sendInPage);
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -101,9 +102,41 @@ describe("Flow in the chat window", () => {
     expect(isCommandBoardOpen(server)).toBe(false);
   });
 
+  it("restores the previous center conversation and its target when leaving Flow", async () => {
+    await mountHost({ visible: false });
+    const params = { commodoreId: "c-prev", seq: 42 };
+    openConversationSurface("commodore", params, server);
+    expect(toggleCommandBoard(server)).toBe(true);
+    expect(getConversationSurface(server)).toBeNull();
+    leaveCommandBoard();
+    expect(isCommandBoardOpen(server)).toBe(false);
+    expect(getConversationSurface(server)).toMatchObject({ surfaceId: "commodore", params });
+  });
+
+  it("leaves slash and Escape to the foreground while Flow is hidden", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    cleanups.push(() => vi.unstubAllGlobals());
+    openCommandBoard(undefined, server);
+    const root = createRoot(document.createElement("div"));
+    cleanups.push(() => { act(() => root.unmount()); });
+    const onLeave = vi.fn();
+    const navigation = { openCommodore: vi.fn(), openObjective: vi.fn(), openArchive: vi.fn() };
+    const show = (shown: boolean) => act(() => root.render(<CompanionFlow navigation={navigation} shown={shown} onLeave={onLeave} />));
+    show(true);
+    show(false);
+    const slash = new KeyboardEvent("keydown", { key: "/", cancelable: true });
+    act(() => { window.dispatchEvent(slash); });
+    expect(slash.defaultPrevented).toBe(false);
+    expect(getCommandBoardState(server).searchOpen).toBe(false);
+    act(() => { setCommandBoardSearchQuery("keep", server); });
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    expect(getCommandBoardState(server).searchQuery).toBe("keep");
+    expect(onLeave).not.toHaveBeenCalled();
+  });
+
   it("opens the planning deck over The World without hiding it or moving the window", async () => {
     const sendInPage = vi.fn();
-    const send = await mountHost(sendInPage);
+    const send = await mountHost({ sendInPage });
     enterTheWorld({ reducedMotion: true });
     expect(openAdmiralConversation({ openMode: "deck" })).toBe(true);
     expect(sendInPage).toHaveBeenCalledWith({ type: "planning", on: true });
