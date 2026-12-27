@@ -2,6 +2,8 @@ import { type Scene, Vector3 } from "three";
 import { mapActorWorkToAnim } from "./actor-presentation-policy.js";
 import type { LiveActorMotion } from "./choreography-director.js";
 import { createDutyMeteors, dutyArc, FLIGHT_SECONDS, sampleDutyArc, type DutyArc } from "./duty-meteor.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";
+import { createNavalWatch } from "./regions/naval-base/watch.js";
 import type { WorldNavGrid } from "./world-nav-grid.js";
 
 export interface DutyFlightLayout {
@@ -32,6 +34,12 @@ interface Deployment {
 
 // 착륙장 동쪽, 주 부두 입구 양옆. 중앙 통로와 북쪽 가로등을 비운다.
 function berth(slot: number, pier: DutyFlightLayout["pier"]) {
+  if (NAVAL_BASE_ENABLED) {
+    const { operations } = NAVAL_BASE_LAYOUT;
+    const a = [0, -1.02, 1.02, -1.81, 1.81][slot % 5]!;
+    const r = 2.24 + Math.floor(slot / 5) * 1.65;
+    return { x: operations.x + Math.sin(a) * r, z: operations.z - Math.cos(a) * r };
+  }
   return {
     x: pier.x - (slot % 4) * 1.65,
     z: pier.z + (Math.floor(slot / 4) % 2 ? 1 : -1) * (1.62 + Math.floor(slot / 8) * 1.52),
@@ -52,12 +60,14 @@ export function createDutyFlights(
   burst: (x: number, y: number, z: number, color: number, count: number) => void,
   layout: DutyFlightLayout = HARBOR_LAYOUT,
 ) {
+  const watch = NAVAL_BASE_ENABLED ? createNavalWatch() : null;
   const deployments = new Map<string, Deployment>();
   const meteors = createDutyMeteors(scene);
   const point = new Vector3();
   let nextLaunch = 0;
 
   function sync(m: LiveActorMotion, initial: boolean) {
+    if (m.spec.role === "commander") return watch?.sync(m);
     if (m.spec.role !== "commodore") return;
     const active = !!m.spec.onDuty;
     let duty = deployments.get(m.spec.id);
@@ -83,6 +93,7 @@ export function createDutyFlights(
     m: LiveActorMotion, dt: number, now: number, focused: boolean, reduced: boolean,
     ground: (x: number, z: number) => number, grid: WorldNavGrid | null,
   ): void {
+    if (watch && m.spec.role === "commander") return watch.update(m, dt, focused, reduced, ground);
     const duty = deployments.get(m.spec.id)!;
     const active = !!m.spec.onDuty;
     m.gazeTargetX = m.gazeTargetZ = null;
@@ -180,6 +191,13 @@ export function createDutyFlights(
       m.worldAnim = "walk";
     } else {
       settle(m, focused ? m.x : post.x, focused ? m.z : post.z);
+      if (NAVAL_BASE_ENABLED) {
+        const { operations } = NAVAL_BASE_LAYOUT;
+        m.yaw = Math.atan2(operations.x - m.x, operations.z - m.z);
+        m.worldAnim = !reduced && (now + duty.slot * 2) % 6 < 2 ? "talk" : "work-read";
+        m.expression = "focused";
+        return;
+      }
       m.yaw = Math.PI / 2;
       m.worldAnim = mapActorWorkToAnim(m.spec.workStep ?? "read", m.spec.activity);
       m.expression = "focused";
@@ -188,12 +206,13 @@ export function createDutyFlights(
 
   return {
     sync, update,
-    remove(id: string) { deployments.delete(id); },
+    remove(id: string) { deployments.delete(id); watch?.remove(id); },
     tick(now: number, reduced: boolean) {
       if (reduced) nextLaunch = 0;
       meteors.update(now, reduced);
     },
     dispose() {
+      watch?.clear();
       deployments.clear();
       meteors.dispose();
     },

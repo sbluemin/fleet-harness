@@ -1,6 +1,7 @@
 import { PLAZA } from "./engine/plaza-layout.js";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
+import { NAVAL_BASE_ENABLED } from "./engine/regions/naval-base/layout.js";
 import { useAvatarBook } from "../../workspace/client/avatar-events.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
@@ -515,6 +516,7 @@ export function buildWorldSnapshot(
   const trophyRollups = deps.readTrophyVillageRollups?.() ?? {};
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
   const clusters = allClusters.filter((cluster) => cluster.row?.glyph !== "done");
+  const onWatch = (cluster: (typeof clusters)[number]) => !!cluster.row && cluster.row.glyph !== "fresh";
   const records = deps.readObjectiveRecords();
   const recordById = new Map(records.map((rec) => [rec.id, rec]));
 
@@ -857,7 +859,7 @@ export function buildWorldSnapshot(
     actors.push({
       ...sharedCommodore,
       // 세션이 잠시 쉬거나 검토를 기다리는 동안에도 기지 근무는 이어진다.
-      onDuty: commodoreClusters.some(c => !!c.row && c.row.glyph !== "fresh"),
+      onDuty: commodoreClusters.some(onWatch),
       isRetrying,
       workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
@@ -959,12 +961,20 @@ export function buildWorldSnapshot(
   const placedOutposts: PlacedCircle[] = [];
   const reservedActorNames = collectReservedCommodoreNames(villages.map((v) => v.label));
 
-  visibleClusters.forEach((cluster, cIdx) => {
+  // 전초 기지와 구성원 표시 한도는 그대로 둔다. 한도 밖이어도 실제 근무 중인 지휘관은 항만에 선다.
+  const dutyClusters = NAVAL_BASE_ENABLED && clusters.length > visibleClusters.length
+    ? clusters.filter(c => c.root && onWatch(c) && !visibleClusters.includes(c))
+    : [];
+  [...visibleClusters, ...dutyClusters].forEach((cluster, cIdx) => {
+    const overflow = cIdx >= visibleClusters.length;
     const ownerVillage = cluster.commodoreId ? villageByCommodoreId.get(cluster.commodoreId) : undefined;
     let slotX: number;
     let slotZ: number;
 
-    if (ownerVillage) {
+    if (overflow) {
+      slotX = ownerVillage?.x ?? PLAZA_X;
+      slotZ = ownerVillage?.z ?? PLAZA_Z;
+    } else if (ownerVillage) {
       const satIdx = satelliteCountByCommodore.get(ownerVillage.commodoreId) ?? 0;
       satelliteCountByCommodore.set(ownerVillage.commodoreId, satIdx + 1);
       const anchor = resolveOutpostAnchor(ownerVillage, satIdx, villages, placedOutposts);
@@ -975,16 +985,16 @@ export function buildWorldSnapshot(
       slotX = fallback.x;
       slotZ = fallback.z;
     }
-    placedOutposts.push({ x: slotX, z: slotZ, radius: 6.4 });
+    if (!overflow) placedOutposts.push({ x: slotX, z: slotZ, radius: 6.4 });
 
-    const zoneId = `outpost:${cluster.id}`;
+    const zoneId = overflow ? ownerVillage?.id ?? "plaza-main" : `outpost:${cluster.id}`;
     const cmdrObjId = cluster.root ?? cluster.avatarObjectiveId ?? cluster.id;
     const cmdrLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(cmdrObjId), null);
     const cmdrRec = cluster.root ? recordById.get(cluster.root) : undefined;
     const awaitingReview = cluster.row?.glyph === "review";
     const personDecision = cluster.row?.personTurnAt !== undefined || awaitingReview;
 
-    zones.push({
+    if (!overflow) zones.push({
       id: zoneId,
       kind: "outpost",
       label: cluster.title,
@@ -1028,6 +1038,7 @@ export function buildWorldSnapshot(
     actors.push({
       id: `commander:${cmdrObjId}`,
       role: "commander",
+      ...(NAVAL_BASE_ENABLED && cluster.root && onWatch(cluster) ? { onDuty: true } : {}),
       name: cmdrName,
       subtitle: `${t("theWorld.role.commander")} · ${cluster.title}`,
       zoneId,
@@ -1057,6 +1068,8 @@ export function buildWorldSnapshot(
           : `구성원: ${cluster.members.filter((m) => !m.pending).length}명 / 전체 단계 ${cluster.members.length}`,
       ],
     });
+
+    if (overflow) return;
 
     // 완료(done)된 단계 구성원은 마당에서 퇴장시켜 인원 밀집을 방지한다 (진행 체크리스트 missions는 지휘관에 그대로 유지).
     // 우선순위로 최대 인원을 선별하되, 선별된 구성원의 원래 순서를 유지해 상태 변화만으로 홈 슬롯이 바뀌지 않게 한다.
@@ -1141,6 +1154,7 @@ export function buildWorldSnapshot(
     villages,
     actors,
     routines: projectedRoutines,
+    ...(NAVAL_BASE_ENABLED ? { navalObjectiveCount: clusters.filter(onWatch).length } : {}),
     activeCount,
     totalPopulation: actors.length,
     attentionCount,

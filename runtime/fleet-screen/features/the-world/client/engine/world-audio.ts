@@ -132,6 +132,18 @@ export function getWorldAudioOutput(): { readonly ctx: AudioContext; readonly ou
   return getAudioEngine();
 }
 
+/** 항만 근처에서 첫 작전과 마지막 귀환에 한 번씩 울리는 저음 기적. */
+export function playHarborHorn(departing: boolean): void {
+  const eng = getAudioEngine();
+  if (!eng) return;
+  for (const hz of [104, 106, 208]) {
+    scheduleTone(eng.ctx, eng.out, {
+      type: "triangle", freqStart: hz, freqEnd: hz * 0.97,
+      duration: departing ? 2.5 : 1.8, peakGain: 0.11, attack: 0.28,
+    });
+  }
+}
+
 function scheduleTone(
   ctx: AudioContext,
   out: GainNode,
