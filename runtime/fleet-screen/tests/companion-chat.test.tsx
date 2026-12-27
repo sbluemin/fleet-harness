@@ -1098,7 +1098,22 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => tell({ type: "press" }));
     await flushUi();
     const composer = () => root.querySelector<HTMLElement>('[data-testid="admiral-composer-input"]')!;
+    const expectMessageReady = () => {
+      expect(composer().closest("[hidden]")).toBeNull();
+      expect(composer().textContent).toContain("Unsent message");
+      expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
+      const selection = window.getSelection()!;
+      expect(selection.isCollapsed).toBe(true);
+      expect(composer().contains(selection.focusNode)).toBe(true);
+      expect(selection.focusOffset).toBe("Unsent".length);
+    };
     act(() => readAdmiralDraft().set({ text: "Unsent message", references: [] }));
+    act(() => {
+      composer().focus();
+      const text = document.createTreeWalker(composer(), NodeFilter.SHOW_TEXT).nextNode();
+      window.getSelection()!.collapse(text, "Unsent".length);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
     await expandCard();
     expect(composer().closest("[hidden]")).toBeTruthy();
     pickFirst();
@@ -1113,20 +1128,20 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
 
     // Escape returns to the message first. Closing and reopening keeps both parts of the answer.
     const own = () => root.querySelector<HTMLInputElement>(".group-card-own")!;
-    const escape = (options: KeyboardEventInit = {}) => act(() => {
-      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...options }));
+    const press = (key: string, options: KeyboardEventInit = {}) => act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
     });
     pickFirst();
     typeAnswer(own(), "Only for the preview");
-    escape({ isComposing: true });
+    press("Enter", { keyCode: 229 });
+    press("Escape", { isComposing: true });
     expect(composer().closest("[hidden]")).toBeTruthy();
-    escape();
-    escape({ repeat: true });
+    press("Escape");
+    press("Escape", { repeat: true });
     await flushUi();
     expect(target.talk.form).toBe("quick");
-    expect(composer().closest("[hidden]")).toBeNull();
-    expect(composer().textContent).toContain("Unsent message");
-    escape();
+    expectMessageReady();
+    press("Escape");
     expect(target.talk.form).toBe("away");
     await flushUi();
     act(() => tell({ type: "press" }));
@@ -1138,8 +1153,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => { root.querySelector<HTMLElement>(".group-card-send:not(.is-quiet)")!.click(); });
     await flushUi();
     expect(root.querySelector(".group-card-choice")).toBeNull();
-    expect(composer().closest("[hidden]")).toBeNull();
-    expect(composer().textContent).toContain("Unsent message");
+    expectMessageReady();
     await push("second");
     await expandCard();
     expect(picked()).toEqual([false, false]);

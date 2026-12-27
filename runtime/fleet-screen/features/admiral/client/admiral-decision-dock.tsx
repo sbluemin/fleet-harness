@@ -372,6 +372,7 @@ export function useAdmiralDecisionDock({
   directAsks,
   language,
   quick = false,
+  onQuickReturn,
   requestedAsk = null,
   onEnded,
 }: {
@@ -381,6 +382,7 @@ export function useAdmiralDecisionDock({
   readonly directAsks?: AdmiralDirectAsks | undefined;
   readonly language: AdmiralLanguage;
   readonly quick?: boolean;
+  readonly onQuickReturn?: () => void;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
   readonly onEnded?: (message: string) => void;
 }): AdmiralDecisionDock | null {
@@ -479,6 +481,17 @@ export function useAdmiralDecisionDock({
     }
   }, [applyingRequest, currentKey, index, requestedAsk, focus.key, focus.index, openKey, pending, active, advancing]);
 
+  // 질문을 직접 접거나 마지막 답을 보냈을 때만 입력창으로 돌아간다.
+  // 다른 곳에서 끝난 질문이나 응답을 기다리는 동안 연 메뉴의 초점은 건드리지 않는다.
+  const collapseTarget = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const toggle = collapseTarget.current;
+    collapseTarget.current = null;
+    if (!quick || open || (!toggle && !advancing)) return;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused === toggle) onQuickReturn?.();
+  }, [quick, open, advancing, onQuickReturn]);
+
   const [shownKey, setShownKey] = useState<string | null>(null);
   useEffect(() => {
     if (open && currentKey !== null) {
@@ -532,7 +545,8 @@ export function useAdmiralDecisionDock({
     setOpenKey(open ? next.key : null);
   };
 
-  const toggleDetail = () => {
+  const toggleDetail = (toggle: HTMLButtonElement) => {
+    collapseTarget.current = quick && open ? toggle : null;
     setPending(null);
     setFocus({ key: current.key, index });
     setOpenKey(open ? null : current.key);
@@ -583,7 +597,7 @@ export function useAdmiralDecisionDock({
         aria-expanded={open}
         aria-label={open ? `${collapseLabel} — ${kindLabel} · ${heading}` : heading}
         data-testid="admiral-decision-toggle"
-        onClick={toggleDetail}
+        onClick={event => toggleDetail(event.currentTarget)}
       >
         <span className="commodore-decision-title-text">{open ? `${currentSource} · ${collapseLabel}` : heading}</span>
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
