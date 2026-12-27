@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
-import { createCompanionScreen } from "../src/companion-window.js";
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
 import {
   applyOwnScreenWindowPolicy,
+  createCompanionScreen,
   createSecureShellWindow,
   INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
   installDetachedSessionPermissionHandlers,

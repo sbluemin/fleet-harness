@@ -190,7 +190,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.cancelRelay": () => ({ ok: true }),
     "connections.socketOpen": () => ({ ok: false, kind: "unreachable", code: "unavailable" }),
     "connections.socketSend": () => ({ ok: false }),
-    "connections.socketSendPresence": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
     "pages.setBounds": () => ({ ok: true }),
@@ -240,7 +239,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.wordsShown": () => ({ ok: true }),
     "companion.chatReady": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
-    "companion.openExternal": () => ({ ok: true }),
     "companion.savePosition": () => ({ ok: true }),
     "companion.setShortcut": () => ({
       enabled: false,
@@ -582,7 +580,6 @@ describe("sandboxed preload API surface", () => {
       "getState",
       "moveChat",
       "openChat",
-      "openExternal",
       "openFlow",
       "openMainWindow",
       "pickImages",

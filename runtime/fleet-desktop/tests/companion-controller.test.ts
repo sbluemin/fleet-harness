@@ -8,7 +8,7 @@ import {
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
   type CompanionAnchor,
-  type CompanionChatBootstrapData,
+  type DesktopBootstrapData,
   type CompanionChatTarget,
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
@@ -17,7 +17,6 @@ import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/fea
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
-  DESKTOP_COMPANION_CHAT_URL,
   DESKTOP_COMPANION_OVERLAY_URL,
   DESKTOP_SCREEN_ENTRY_URL,
 } from "../src/app-scheme.js";
@@ -55,7 +54,7 @@ import {
 import { createShellUpdater } from "../src/shell-update.js";
 import { createDesktopLifecycle } from "../src/app-lifecycle.js";
 import { isMacFullScreenSpace, type MacWindowRow } from "../src/macos-fullscreen.js";
-import { applyOwnScreenWindowPolicy, createSecureCompanionChatWindow } from "../src/window-policy.js";
+import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
 import { isAdmiralOnDeck, type CompanionResizeChatInput } from "../bridge/companion.js";
@@ -190,8 +189,8 @@ function createFakeOverlayWindow(
   };
 }
 
-function createFakeChatWindow(initialBounds: CompanionBounds) {
-  const webContents = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
+function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, width: 1, height: 1 }) {
+  const webContents = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   let destroyed = false;
   let visible = false;
@@ -226,14 +225,6 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     focus: focusCalls,
     blur: blurCalls,
     hide: hideCalls,
-    destroy: () => {
-      if (destroyed) return;
-      destroyed = true;
-      visible = false;
-      webContents.destroy();
-      emit("closed");
-    },
-    loadURL: async (url) => { loadedUrls.push(url); },
     on(event, listener) {
       let bucket = listeners.get(event);
       if (!bucket) {
@@ -254,7 +245,6 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
   return {
     win,
     webContents,
-    loadedUrls,
     showCalls,
     focusCalls,
     blurCalls,
@@ -266,9 +256,9 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
 }
 
 /** The chat window is a transparent room. What a person sees is the card, so placement is about the card on the screen. */
-function cardOnScreen(chat: { getBounds(): CompanionBounds }, controller: Pick<CompanionController, "getChatBootstrapData">): CompanionBounds {
+function cardOnScreen(chat: { getBounds(): CompanionBounds }, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
   const { x, y } = chat.getBounds();
-  const { card } = controller.getChatBootstrapData();
+  const { card } = controller.getChatTarget();
   return { ...card, x: x + card.x, y: y + card.y };
 }
 
@@ -369,12 +359,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         chats.push(fake);
         return fake.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
@@ -423,7 +412,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
-    const hideMainWindow = vi.fn();
     const showMainWindow = vi.fn();
     let bridge: ScreenBridge | null = null;
     let ownFullScreen = false;
@@ -442,19 +430,17 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         chats.push(fake);
         return fake.win;
       },
-      hideMainWindow,
       showMainWindow,
       getBridge: () => bridge,
     });
 
     // Always-on: start() creates the overlay while leaving the main window open.
     controller.start();
-    expect(hideMainWindow).not.toHaveBeenCalled();
     expect(controller.getState()).toMatchObject({ enabled: true, overlayVisible: true, mainWindowVisible: true });
     expect(overlays).toHaveLength(1);
 
@@ -477,7 +463,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.setConnections([home]);
     expect(controller.getState()).toMatchObject({ homeConnectionId: "home", serverConnectionId: "wsl-1", enabled: true, overlayVisible: true });
     expect(controller.getState().connections?.map(({ id, label }) => `${id} ${label}`)).toEqual(["home Home", "wsl-1 Ubuntu"]);
-    expect(controller.getChatBootstrapData().connectionId).toBe("wsl-1");
+    expect(controller.getChatTarget().connectionId).toBe("wsl-1");
     controller.setStartupConnectionId(null);
     controller.setConnections([home]);
     expect(controller.getState()).toMatchObject({ serverConnectionId: "home", connections: [home] });
@@ -552,12 +538,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         chats.push(fake);
         return fake.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => bridge,
     });
@@ -585,7 +570,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       getBootstrap: (role, caller) => {
         if (role === "detached") return ownScreen.getDetachedBootstrapData(caller);
         if (role === "companion-overlay") return ownScreen.getCompanionOverlayBootstrapData();
-        if (role === "companion-chat") return ownScreen.getCompanionChatBootstrapData();
         return ownScreen.getBootstrapData();
       },
       handlers: ownScreen.handlers,
@@ -625,11 +609,10 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(chatBounds.y + chatBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
 
     // Preload synchronous bootstrap sees the first request immediately.
-    const initialBootstrap = ipc.sendSyncBootstrap(chat.webContents) as CompanionChatBootstrapData;
-    expect(initialBootstrap.document).toBe("companion-chat");
-    expect(initialBootstrap.talk.form).toBe("chat");
-    expect(initialBootstrap.connectionId).toBe("home");
-    expect(initialBootstrap.homeConnectionId).toBe("home");
+    bridge.attach(chat.webContents, { role: "main", windowId: "main" });
+    const initialBootstrap = ipc.sendSyncBootstrap(chat.webContents) as DesktopBootstrapData;
+    expect(initialBootstrap.companionChat.talk.form).toBe("chat");
+    expect(initialBootstrap.companionChat.connectionId).toBe("home");
 
     dragChatEdge(controller, "se", 530 - chatBounds.width, 485 - chatBounds.height);
     expect(cardOnScreen(chat, controller)).toEqual({ ...chatBounds, width: 530, height: 485 });
@@ -644,7 +627,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(targetPush?.envelope.payload).toMatchObject({
       talk: { ...ADMIRAL_TALK_AWAY, form: "chat", notice: { kind: "ask", id: "branch:ask" }, selectionNonce: 2 },
       connectionId: "home",
-      card: controller.getChatBootstrapData().card,
+      card: controller.getChatTarget().card,
       hop: { phase: "open", anchor: { x: 200, y: 200 } },
     });
 
@@ -667,7 +650,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       .toMatchObject({
         talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 },
         connectionId: "home",
-        card: controller.getChatBootstrapData().card,
+        card: controller.getChatTarget().card,
         hop: { phase: "open", anchor: { x: 300, y: 300 } },
       });
     chat.emit("blur");
@@ -676,9 +659,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(chat.blurCalls).toHaveBeenCalledTimes(1);
 
     controller.talk({ event: { type: "chat" }, anchor: { x: 200, y: 200 } });
-    const closeEvent = { preventDefault: vi.fn() };
-    chat.emit("close", closeEvent);
-    expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(controller.closeScreen()).toBe(true);
     expect(chat.win.isDestroyed()).toBe(false);
     expect(controller.getState().chatOpen).toBe(false);
 
@@ -704,9 +685,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     // Windows setShape includes each quick bubble with shadow margin alongside the card rect.
     const latestWinShape = (chat.win.setShape as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as CompanionBounds[];
     expect(latestWinShape.length).toBe(3);
-    expect(controller.getChatBootstrapData().quickOccupied?.y).toBeLessThan(quickCard.y);
+    expect(controller.getChatTarget().quickOccupied?.y).toBeLessThan(quickCard.y);
     controller.talk({ event: { type: "chat" } });
-    expect(controller.getChatBootstrapData().talk.form).toBe("chat");
+    expect(controller.getChatTarget().talk.form).toBe("chat");
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: 530, height: 485 });
     expect(chat.getBounds()).toEqual(room);
     expect([chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length]).toEqual(presented);
@@ -750,12 +731,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         chats.push(fake);
         return fake.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
@@ -799,7 +779,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(overlays[0]!.win.isVisible()).toBe(true);
     expect(chats[0]!.win.isVisible()).toBe(true);
 
-    // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) destroys both companion windows BEFORE entering
+    // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) drops the overlay and releases the screen for
     // `quitAndInstall` and drops the main close guard so Squirrel/NSIS window shutdown is never blocked.
     const updaterListeners = new Map<string, (...args: unknown[]) => void>();
     const observedAtQuitAndInstall: {
@@ -843,13 +823,13 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(fakeAutoUpdater.quitAndInstall).toHaveBeenCalledOnce();
     expect(observedAtQuitAndInstall).toEqual({
       overlayDestroyed: true,
-      chatDestroyed: true,
+      chatDestroyed: false,
       isQuitting: true,
       mainClosePrevented: false,
     });
     expect(mainWindow.hide).toHaveBeenCalledTimes(1);
     expect(overlays[0]!.win.isDestroyed()).toBe(true);
-    expect(chats[0]!.win.isDestroyed()).toBe(true);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
   });
 
   it("clamps chat bounds strictly inside small work areas and keeps open companion windows in bounds across DPI changes", () => {
@@ -890,12 +870,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (b) => {
-          const fake = createFakeChatWindow(b);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow: vi.fn(),
         getBridge: () => ({
           attach: () => () => undefined,
@@ -1022,8 +1001,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-        hideMainWindow: vi.fn(),
+        getChatWindow: () => createFakeChatWindow().win,
         showMainWindow: vi.fn(),
         getBridge: () => null,
       });
@@ -1102,13 +1080,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => {
-          const fake = createFakeChatWindow(bounds);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           fake.focusCalls.mockImplementation(() => fake.emit("focus"));
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow: vi.fn(),
         getBridge: () => ({
           attach: () => () => undefined,
@@ -1247,13 +1224,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => {
-          const fake = createFakeChatWindow(bounds);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           fake.focusCalls.mockImplementation(() => fake.emit("focus"));
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow,
         getBridge: () => ({
           attach: () => () => undefined,
@@ -1484,12 +1460,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => {
-          const fake = createFakeChatWindow(bounds);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow: vi.fn(),
         getBridge: () => bridge,
       });
@@ -1515,7 +1490,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         getBootstrap: (role, caller) => {
           if (role === "detached") return ownScreen.getDetachedBootstrapData(caller);
           if (role === "companion-overlay") return ownScreen.getCompanionOverlayBootstrapData();
-          if (role === "companion-chat") return ownScreen.getCompanionChatBootstrapData();
           return ownScreen.getBootstrapData();
         },
         handlers: ownScreen.handlers,
@@ -1655,19 +1629,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       chatOpen: false, chatPlanning: false, chatInFront: false,
       talk: ADMIRAL_TALK_AWAY,
     };
-    const chatBootstrap: CompanionChatBootstrapData = {
-      schemaVersion: 1,
-      document: "companion-chat",
-      platform: "darwin",
-      locale: "ko",
-      theme: "dark",
-      enabled: true,
-      mainWindowVisible: false,
-      homeConnectionId: "home",
-      talk: { ...ADMIRAL_TALK_AWAY, form: "chat" },
-      connectionId: "home",
-      card: { x: 28, y: 22, width: 460, height: 620 },
-    };
+    const screenBootstrap = { schemaVersion: 1 } as DesktopBootstrapData;
 
     const makeIpc = (bootstrap: unknown): PreloadIpcClient => ({
       sendSync: () => bootstrap,
@@ -1715,37 +1677,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "connectionsSocketMessage",
     ]);
 
-    const chatApi = createScreenPreloadApi(makeIpc(chatBootstrap)) as unknown as Record<string, Record<string, unknown>>;
-    expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "connections", "on"]);
-    expect(Object.keys(chatApi.connections!).sort()).toEqual(["socketAck", "socketClose", "socketOpen", "socketSendPresence"]);
-    expect("socketSend" in chatApi.connections!).toBe(false);
-    expect("add" in chatApi.connections!).toBe(false);
-    expect(Object.keys(chatApi.companion!).sort()).toEqual([
-      "chatHop",
-      "chatReady",
-      "enlargeChat",
-      "getState",
-      "moveChat",
-      "openExternal",
-      "openMainWindow",
-      "pickImages",
-      "reportFlowOpen",
-      "resizeChat",
-      "setDeck",
-      "setQuickSize",
-      "talk",
-    ]);
-    expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
-    expect("savePosition" in chatApi.companion!).toBe(false);
-    expect("setEnabled" in chatApi.companion!).toBe(false);
-    expect(Object.keys(chatApi.on!).sort()).toEqual([
-      "companionChatTargetChanged",
-      "companionLocaleChanged",
-      "companionStateChanged",
-      "companionThemeChanged",
-      "connectionsSocketClosed",
-      "connectionsSocketMessage",
-    ]);
+    const api = createScreenPreloadApi(makeIpc(screenBootstrap));
+    expect(api.companion.talk).toBeTypeOf("function");
+    expect(api.on.companionChatTargetChanged).toBeTypeOf("function");
+    expect("setPointerPassthrough" in api.companion).toBe(false);
 
     // Server-side screen-bridge enforces cross-role rejection even if renderer fabricates an IPC call.
     const ipc = createFakeIpcMain();
@@ -1755,19 +1690,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     }
     const bridge = createScreenBridge({
       ipcMain: ipc.ipcMain,
-      getBootstrap: (role) => (role === "companion-overlay" ? overlayBootstrap : chatBootstrap),
+      getBootstrap: (role) => (role === "companion-overlay" ? overlayBootstrap : screenBootstrap),
       handlers: handlers as never,
     });
 
     const mainDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
     const overlayDoc = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
-    const chatDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
     const detachedDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
-    const wrongUrlOverlayDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
+    const wrongUrlOverlayDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
 
     bridge.attach(mainDoc, { role: "main", windowId: "main" });
     bridge.attach(overlayDoc, { role: "companion-overlay", windowId: "companion-overlay" });
-    bridge.attach(chatDoc, { role: "companion-chat", windowId: "companion-chat" });
     bridge.attach(detachedDoc, { role: "detached", windowId: "detached-1", surface: { connectionId: "home", surfaceId: "s1" } });
     bridge.attach(wrongUrlOverlayDoc, { role: "companion-overlay", windowId: "wrong-overlay" });
 
@@ -1778,19 +1711,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(overlayDoc, "shell.storageSet", { entries: [{ key: "k", value: "v" }] }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://example.com" }))
+    await expect(ipc.invokeCall(overlayDoc, "shell.openExternal", { url: "https://example.com" }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
+    await expect(ipc.invokeCall(mainDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.5, yRatio: 0.5 }))
+    await expect(ipc.invokeCall(mainDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.5, yRatio: 0.5 }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "file:///etc/passwd" }))
+    await expect(ipc.invokeCall(mainDoc, "shell.openExternal", { url: "file:///etc/passwd" }))
       .rejects.toThrow("bridge_rejected:invalid_args");
-    await expect(ipc.invokeCall(chatDoc, "connections.add", { accessLink: "fleet://join?code=abc" }))
-      .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(overlayDoc, "connections.socketSend", { socketId: "sock-1", data: "hi" }))
-      .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await expect(ipc.invokeCall(chatDoc, "connections.socketSend", { socketId: "sock-1", data: "hi" }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(detachedDoc, "connections.socketOpen", { id: "home", kind: "events", fields: {} }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
@@ -1799,37 +1728,16 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await expect(ipc.invokeCall(wrongUrlOverlayDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
 
-    const send = "connections.socketSendPresence";
-    const view = { v: 1, seq: 1, surface: "companion", target: "conv:commander:c1" };
-    const point = { ...view, anchor: "entry:c4", point: { u: 0.3, v: 0.5 } };
-    const frame = (event: string, data: unknown) => ({ socketId: "sock-1", data: JSON.stringify({ event, data }) });
-    const activity = frame("presence:activity", { ...view, mode: "editing" });
-    for (const doc of [overlayDoc, mainDoc, detachedDoc]) {
-      await expect(ipc.invokeCall(doc, send, activity)).rejects.toThrow("bridge_rejected:unauthorized_frame");
-    }
-    for (const invalid of [
-      { socketId: "sock-1", data: new Uint8Array(2) },
-      { socketId: "sock-1", data: "invalid" },
-      frame("presence:devices", view),
-      frame("message", { text: "private" }),
-      frame("presence:activity", { ...view, mode: "editing", text: "private" }),
-      frame("presence:cursor", { ...point, visible: true, key: "private" }),
-      frame("presence:click", { ...point, anchor: "section:brief" }),
-    ]) await expect(ipc.invokeCall(chatDoc, send, invalid)).rejects.toThrow("bridge_rejected:invalid_args");
-    for (const allowed of [activity, frame("presence:cursor", { ...point, visible: true }), frame("presence:click", point)]) {
-      await expect(ipc.invokeCall(chatDoc, send, allowed)).resolves.toEqual({ ok: true });
-    }
-
     // Allowed role-scoped calls succeed:
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
       .resolves.toEqual({ ok: true });
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.savePosition.name, { xRatio: 0.8, yRatio: 0.4 }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "close" } }))
+    await expect(ipc.invokeCall(mainDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "close" } }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "chat" }, connectionId: "lab" }))
+    await expect(ipc.invokeCall(mainDoc, COMPANION_BRIDGE_ACTIONS.talk.name, { event: { type: "chat" }, connectionId: "lab" }))
       .resolves.toEqual({ ok: true });
-    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
+    await expect(ipc.invokeCall(mainDoc, "shell.openExternal", { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 
     // Event audience isolation: displayChanged, appearanceInvalidated & pointerChanged reach ONLY companion-overlay; main topics never reach companion docs.
@@ -1841,7 +1749,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companion.appearanceInvalidated",
       "companion.pointerChanged",
     ]);
-    expect(chatDoc.sent).toHaveLength(0);
     expect(mainDoc.sent).toHaveLength(0);
 
     bridge.emit("connections.changed", { all: [], homeId: "home" });
@@ -1851,9 +1758,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companion.appearanceInvalidated",
       "companion.pointerChanged",
     ]);
-    expect(chatDoc.sent).toHaveLength(0);
 
-    expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay", "companion-chat"]);
+    expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.appearanceInvalidated"].audience).toEqual(["companion-overlay"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.pointerChanged"].audience).toEqual(["companion-overlay"]);
     bridge.dispose();
@@ -1901,8 +1807,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: vi.fn(),
+      getChatWindow: () => createFakeChatWindow().win,
       showMainWindow: vi.fn(),
       getBridge: () => bridge,
     });
@@ -1930,7 +1835,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       getBootstrap: (role, caller) => {
         if (role === "detached") return ownScreen.getDetachedBootstrapData(caller);
         if (role === "companion-overlay") return ownScreen.getCompanionOverlayBootstrapData();
-        if (role === "companion-chat") return ownScreen.getCompanionChatBootstrapData();
         return ownScreen.getBootstrapData();
       },
       handlers: ownScreen.handlers,
@@ -1987,7 +1891,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(captured.windowOpenHandler?.({ url: "https://example.com" })).toEqual({ action: "deny" });
 
     const navToChat = { preventDefault: vi.fn() };
-    listeners.get("will-navigate")?.(navToChat, DESKTOP_COMPANION_CHAT_URL);
+    listeners.get("will-navigate")?.(navToChat, DESKTOP_SCREEN_ENTRY_URL);
     expect(navToChat.preventDefault).toHaveBeenCalledOnce();
 
     const navToOverlay = { preventDefault: vi.fn() };
@@ -2034,8 +1938,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: hideMain,
+      getChatWindow: () => createFakeChatWindow().win,
       showMainWindow: showMain,
       getBridge: () => null,
       onStateChanged: stateChangeSpy,
@@ -2069,9 +1972,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // V1 + fix 3: the page paints the card, so it is told the light theme before its first frame and follows the dark switch.
     controller.talk({ event: { type: "chat" }, anchor: { x: 400, y: 300 } });
-    expect(controller.getChatBootstrapData().theme).toBe("light");
+    expect(controller.getOverlayBootstrapData().theme).toBe("light");
     controller.setTheme("dark");
-    expect(controller.getChatBootstrapData().theme).toBe("dark");
+    expect(controller.getOverlayBootstrapData().theme).toBe("dark");
 
     // P3: explicit monitor switch updates overlay bounds and persists displayId.
     controller.selectDisplay(1);
@@ -2118,25 +2021,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(controller.getState().snoozed).toBe(true);
     expect(controller.getState().overlayVisible).toBe(false);
 
-    // V1 window-policy: around the card the window shows nothing of its own, and only the card's edges resize it.
-    const capturedOpts: Array<Record<string, unknown>> = [];
-    const bwCtor = vi.fn(function BrowserWindow(this: Record<string, unknown>, opts: Record<string, unknown>) {
-      capturedOpts.push(opts);
-      this.webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn(), session: {} };
-    });
-    createSecureCompanionChatWindow(bwCtor as never, {
-      bounds: { x: 0, y: 0, width: 460, height: 620 },
-      iconPath: "/icon.png",
-      screenPreloadPath: "/preload.cjs",
-      screenSession: {} as never,
-    });
-    expect(capturedOpts[0]).toMatchObject({ transparent: true, backgroundColor: "#00000000", hasShadow: false, resizable: false });
-    expect(capturedOpts[0]?.acceptFirstMouse).toBe(true);
-
     controller.dispose();
   });
 
-  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits companion-chat clipboard write, localizes ko menus, and manages F1 global shortcut", async () => {
+  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits screen clipboard write, localizes ko menus, and manages F1 global shortcut", async () => {
     // P2: left/right/compact-center clearance (no 1px overlap with avatar body+hat+shadow).
     const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
     const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
@@ -2149,7 +2037,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const centerCompact = computeCompanionChatBounds(compact, { x: 480, y: 300 });
     expect(centerCompact.x >= 480 + COMPANION_CHAT_ANCHOR_CLEARANCE_X || centerCompact.x + centerCompact.width <= 480 - COMPANION_CHAT_ANCHOR_CLEARANCE_X).toBe(true);
 
-    // D3 clipboard permission: ownScreenSession allows clipboard-sanitized-write for companion-chat while denying companion-overlay.
+    // D3 clipboard permission: ownScreenSession allows clipboard-sanitized-write for the screen while denying companion-overlay.
     type PermissionCheckFn = (
       wc: WebContents | null,
       permission: string,
@@ -2165,13 +2053,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         setPermissionRequestHandler: vi.fn(),
       },
     } as unknown as WebContents;
-    const chatWc = {} as WebContents;
     const overlayWc = {} as WebContents;
     applyOwnScreenWindowPolicy(mainWc, {
       role: "main",
-      isCompanionChatContents: (wc) => wc === chatWc,
     });
-    expect(capturedCheck.fn?.(chatWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_CHAT_URL, isMainFrame: true })).toBe(true);
+    expect(capturedCheck.fn?.(mainWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_SCREEN_ENTRY_URL, isMainFrame: true })).toBe(true);
     expect(capturedCheck.fn?.(overlayWc, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: DESKTOP_COMPANION_OVERLAY_URL, isMainFrame: true })).toBe(false);
 
     // D3 macOS focus + F1 globalShortcut + P2 hover cleanup + P3 ko menu localization.
@@ -2207,12 +2093,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         chats.push(fake);
         return fake.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: showMain,
       getBridge: () => fakeBridge,
     });
@@ -2277,12 +2162,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(chats).toHaveLength(1);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
 
-    // 화면이 죽은 채팅 창은 남기지 않고 다음에 새로 만든다.
+    // 렌더러가 죽으면 같은 창의 새 문서에 채팅을 복원한다.
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     chats[0]!.webContents.emit("render-process-gone");
     expect(controller.getState().chatOpen).toBe(false);
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
-    expect(chats).toHaveLength(2);
+    expect(chats).toHaveLength(1);
 
     // P3 Korean tray menu labels (always-on, Hide Admiral always available).
     const koTrayTemplates: unknown[] = [];
@@ -2353,12 +2238,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => {
-          const fake = createFakeChatWindow(bounds);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow: showMain,
         getBridge: () => fakeBridge,
       });
@@ -2418,8 +2302,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         connectionId: "wsl-ubuntu",
         anchor: { x: 60, y: 540 },
       });
-      expect(controller.getChatBootstrapData().connectionId).toBe("wsl-ubuntu");
-      expect(controller.getChatBootstrapData().talk.openAsk).toBe(true);
+      expect(controller.getChatTarget().connectionId).toBe("wsl-ubuntu");
+      expect(controller.getChatTarget().talk.openAsk).toBe(true);
       controller.openMainWindow({ connectionId: "wsl-ubuntu", commodoreId: "comm-wsl-1", objectiveId: "obj-9" });
       expect(showMain).toHaveBeenCalledWith("comm-wsl-1", "obj-9", "wsl-ubuntu");
       // Empty openMainWindow({}) brings back the main window's last server/screen without forcing chatConnectionId.
@@ -2548,12 +2432,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           overlays.push(fake);
           return fake.win;
         },
-        createChatWindow: (bounds) => {
-          const fake = createFakeChatWindow(bounds);
+        getChatWindow: () => {
+          const fake = createFakeChatWindow();
           chats.push(fake);
           return fake.win;
         },
-        hideMainWindow: vi.fn(),
         showMainWindow: vi.fn(),
         getBridge: () => fakeBridge,
       });
@@ -2730,8 +2613,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialConnections: toCompanionConnections(registry, managedLifecycle.cachedDetails),
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: vi.fn(),
+      getChatWindow: () => createFakeChatWindow().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
@@ -2830,12 +2712,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        const fake = createFakeChatWindow();
         fake.focusCalls.mockImplementation(() => { order.push("focus"); });
         return fake.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       captureFrontmostApp: () => new Promise<number | null>((resolve) => {
         order.push("captureStart");
@@ -2910,11 +2791,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => {
-        winChat = createFakeChatWindow(bounds);
+      getChatWindow: () => {
+        winChat = createFakeChatWindow();
         return winChat.win;
       },
-      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       detectWindowsFullScreenApp: async () => winFullScreen,
       stopWindowsFullScreenDetector: stopDetector,
@@ -2953,71 +2833,30 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winController.dispose();
   });
 
-  it("keeps the prepared chat window on Windows and macOS while the shortcut is enabled, and reaps it after 20s when disabled", async () => {
-    vi.useFakeTimers();
-    try {
-      const make = (platform: "win32" | "darwin", shortcutEnabled = true) => {
-        const chats: Array<ReturnType<typeof createFakeChatWindow>> = [];
-        const fakeBridge = {
-          attach: vi.fn(() => () => undefined),
-          emit: vi.fn(),
-        } as unknown as ScreenBridge;
-        const store = createInMemoryCompanionStore({
-          enabled: true,
-          shortcut: { enabled: shortcutEnabled, accelerator: "Alt+Shift+M" },
-        });
-        const controller = createCompanionController({
-          platform,
-          store,
-          initialLocale: "ko",
-          initialTheme: "dark",
-          initialHomeConnectionId: "home",
-          displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
-          createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-          createChatWindow: (bounds) => {
-            const fake = createFakeChatWindow(bounds);
-            chats.push(fake);
-            return fake.win;
-          },
-          hideMainWindow: vi.fn(),
-          showMainWindow: vi.fn(),
-          getBridge: () => fakeBridge,
-        });
-        return { controller, chats };
-      };
-
-      for (const platform of ["win32", "darwin"] as const) {
-        const harness = make(platform, true);
-        harness.controller.enter();
-        await vi.advanceTimersByTimeAsync(600);
-        expect(harness.chats).toHaveLength(1);
-        await vi.advanceTimersByTimeAsync(25_000);
-        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
-        // Disabling the shortcut starts the idle teardown; re-enabling before expiry cancels it.
-        harness.controller.setShortcut({ enabled: false });
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
-        harness.controller.setShortcut({ enabled: true });
-        await vi.advanceTimersByTimeAsync(25_000);
-        expect(harness.chats[0]!.win.isDestroyed()).toBe(false);
-        // Turning the shortcut off and waiting past 20s tears it down.
-        harness.controller.setShortcut({ enabled: false });
-        await vi.advanceTimersByTimeAsync(20_000);
-        expect(harness.chats[0]!.win.isDestroyed()).toBe(true);
-        // Re-enabling the shortcut recreates the hidden chat window and keeps it alive.
-        harness.controller.setShortcut({ enabled: true });
-        expect(harness.chats).toHaveLength(2);
-        await vi.advanceTimersByTimeAsync(25_000);
-        expect(harness.chats[1]!.win.isDestroyed()).toBe(false);
-        harness.controller.setMainWindowVisible(true);
-        expect(harness.chats[1]!.win.isDestroyed()).toBe(false);
-        harness.controller.prepareForQuit();
-        expect(harness.chats[1]!.win.isDestroyed()).toBe(true);
-        harness.controller.dispose();
-      }
-    } finally {
-      vi.useRealTimers();
-    }
+  it("keeps the screen reachable without an avatar, server or shortcut", () => {
+    const chat = createFakeChatWindow();
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true, snoozed: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: null,
+      screenBounds: { load: () => ({ x: 70, y: 50, width: 1160, height: 782, maximized: false }), save: vi.fn() },
+      displays: createFakeDisplays({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }).source,
+      createOverlayWindow: vi.fn(),
+      getChatWindow: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+    controller.start();
+    controller.prepareScreen();
+    expect(cardOnScreen(chat, controller)).toEqual({ x: 70, y: 50, width: 1160, height: 782 });
+    controller.setShortcut({ enabled: false });
+    expect(controller.closeScreen()).toBe(true);
+    controller.openChat();
+    expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
+    expect(chat.win.isVisible()).toBe(true);
+    controller.dispose();
   });
 });
 
@@ -3068,8 +2907,7 @@ describe("companion.openMainWindow argument validation", () => {
         overlays.push(fake);
         return fake.win;
       },
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: vi.fn(),
+      getChatWindow: () => createFakeChatWindow().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
@@ -3144,8 +2982,7 @@ describe("companion.openMainWindow argument validation", () => {
       initialHomeConnectionId: "home",
       displays,
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
-      hideMainWindow: vi.fn(),
+      getChatWindow: () => createFakeChatWindow().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });

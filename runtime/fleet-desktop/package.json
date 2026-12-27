@@ -15,7 +15,7 @@
     "build:dev": "pnpm --filter @dotobokuri/fleet-console... build && pnpm build && node scripts/launch-dev-desktop.mjs --build-only",
     "build": "node scripts/build.mjs",
     "build:screen": "vite build --config vite.screen.config.ts && pnpm check:bundle-boot",
-    "check:bundle-boot": "node ../../scripts/check-bundle-boot.mjs --dist dist/screen --html index.html --html browser-window.html --html companion-chat.html --html companion-overlay.html --allow-missing-root",
+    "check:bundle-boot": "node ../../scripts/check-bundle-boot.mjs --dist dist/screen --html index.html --html browser-window.html --html companion-overlay.html --allow-missing-root",
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json && tsc --noEmit -p tsconfig.screen.json",
     "test": "vitest run",
     "package:dir": "pnpm build && electron-builder --dir --publish never",

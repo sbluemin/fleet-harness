@@ -18,7 +18,6 @@ import {
   type ChromeBridgeActionName,
   type ChromeSnapshot,
   type ChromeSurfaceRef,
-  type CompanionChatBootstrapData,
   type CompanionConnectionDescriptor,
   type CompanionOverlayBootstrapData,
   type CompanionStateSnapshot,
@@ -238,7 +237,6 @@ export type OwnScreenCompanionPort = Pick<
   | "getOverlayBootstrapData"
   | "getChatTarget"
   | "toggleWorkArea"
-  | "getChatBootstrapData"
   | "enter"
   | "setEnabled"
   | "setShortcut"
@@ -319,7 +317,6 @@ export interface OwnScreenController {
   getBootstrapData(): DesktopBootstrapData;
   getDetachedBootstrapData(caller: DesktopBridgeCallerContext): DetachedWindowBootstrapData;
   getCompanionOverlayBootstrapData(): CompanionOverlayBootstrapData;
-  getCompanionChatBootstrapData(): CompanionChatBootstrapData;
   /** 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다. 출처는 메인에만 남긴다. */
   registerHomeServerConnection(home: HomeServerConnectionSeam): void;
   homeServerConnection(): HomeServerConnectionSeam | null;
@@ -371,17 +368,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     };
   };
 
-  const readCutouts = (): BridgeTitleBarCutouts => {
-    const win = deps.getWindow();
-    const fullscreen = win && !win.base.isDestroyed() ? win.base.isFullScreen() : false;
-    const zoomFactor = win && !win.consoleContents.isDestroyed() ? win.consoleContents.getZoomFactor() : 1;
-    return computeTitleBarCutouts({
-      platform: deps.platform,
-      fullscreen,
-      zoomFactor,
-      bandHeight,
-    });
-  };
+  const readCutouts = (): BridgeTitleBarCutouts => ({ bandHeight, leading: null, trailing: null });
 
   const readInsets = (): BridgeInsets => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -407,14 +394,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
   };
 
   const applyNativeAppearance = (): void => {
-    const win = deps.getWindow();
-    if (win && !win.base.isDestroyed()) {
-      const bgHex = normalizeHexBackground(appearance.background);
-      if (bgHex) {
-        win.base.setBackgroundColor(bgHex);
-        win.consoleView.setBackgroundColor(bgHex);
-      }
-    }
+    // 카드 밖은 테마와 관계없이 투명해야 한다.
     deps.onAppearanceChanged?.(appearance, backdropTransparent);
   };
 
@@ -511,11 +491,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         }
         return { ok: true as const };
       }
-      const win = deps.getWindow();
-      if (win && !win.base.isDestroyed()) {
-        if (win.base.isMaximized()) win.base.unmaximize();
-        else win.base.maximize();
-      }
+      deps.companion?.toggleWorkArea();
       return { ok: true as const };
     },
 
@@ -708,11 +684,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "connections.socketOpen": async ({ id, kind, fields }, caller) => {
-      const names = Object.keys(fields);
-      // 컴패니언의 채팅 창은 지휘관 대화 하나를 받기만 한다. `socketSendPresence`는 `events`에만 쓰인다.
-      const listens = kind === "events" ? names.length === 0
-        : caller.role === "companion-chat" && kind === "chat" && names.length === 1 && Boolean(fields.objectiveId);
-      if (caller.role !== "main" && !listens) {
+      if (caller.role !== "main" && (kind !== "events" || Object.keys(fields).length > 0)) {
         return { ok: false, kind: "refused", code: "forbidden" };
       }
       if (!deps.connections) {
@@ -726,11 +698,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         return { ok: false };
       }
       return deps.connections.socketRelay.socketSend(socketId, data, caller.sender);
-    },
-
-    "connections.socketSendPresence": ({ socketId, data }, caller) => {
-      if (!deps.connections || caller.role !== "companion-chat") return { ok: false };
-      return deps.connections.socketRelay.socketSend(socketId, data, caller.sender, "events");
     },
 
     "connections.socketAck": ({ socketId, bytes }, caller) => {
@@ -872,20 +839,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.openMainWindow": (args, caller) => {
-      if (args.askId && caller.role !== "main" && caller.role !== "companion-chat") throw bridgeRejectionError("unauthorized_frame");
+      if (args.askId && caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
       if (deps.companion) return deps.companion.openMainWindow(args);
       return { ok: true as const };
-    },
-
-    "companion.openExternal": async ({ url }) => {
-      try {
-        await deps.openExternal(url);
-        return { ok: true as const };
-      } catch (error: unknown) {
-        const reason = error instanceof Error ? error.message : "open_external_failed";
-        deps.log?.(`companion openExternal failed: ${reason}`);
-        return { ok: false as const, reason };
-      }
     },
 
     "companion.savePosition": (args) => {
@@ -1043,8 +999,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           state: readWindowState(),
           insets: readInsets(),
           titleBar: {
-            supported: platform === "darwin" || platform === "win32",
-            supportsBackdropTransparent: platform === "win32",
+            supported: false,
+            supportsBackdropTransparent: false,
             cutouts: readCutouts(),
           },
         },
@@ -1160,23 +1116,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       };
     },
 
-    getCompanionChatBootstrapData(): CompanionChatBootstrapData {
-      if (deps.companion) return deps.companion.getChatBootstrapData();
-      return {
-        schemaVersion: 1,
-        document: "companion-chat",
-        platform,
-        locale,
-        theme: appearance.scheme,
-        enabled: false,
-        mainWindowVisible: true,
-        homeConnectionId: deps.connections?.registry.homeId() ?? null,
-        talk: ADMIRAL_TALK_AWAY,
-        connectionId: null,
-        card: { x: 0, y: 0, width: 0, height: 0 },
-      };
-    },
-
     registerHomeServerConnection(home: HomeServerConnectionSeam): void {
       homeConnection = home;
       if (deps.publishShellHome) {
@@ -1262,10 +1201,6 @@ function isValidHexAppearance(input: BridgeAppearanceInput): boolean {
     }
   }
   return true;
-}
-
-function normalizeHexBackground(color: string): string | null {
-  return isSrgbHexColor(color) ? color : null;
 }
 
 export interface OwnScreenStartNavigationResetTargets {

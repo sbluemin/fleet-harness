@@ -8,6 +8,7 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
@@ -148,7 +149,6 @@ export type {
   BridgeManagedSshListResult,
   BridgeSshJob,
   CompanionAnchor,
-  CompanionChatBootstrapData,
   CompanionChatTarget,
   CompanionFocusTarget,
   CompanionOpenMainWindowInput,
@@ -261,7 +261,18 @@ export interface DesktopBridgeClient {
     download(): Promise<{ readonly ok: true }>;
     install(): Promise<{ readonly ok: true }>;
   };
-  readonly companion: {
+  readonly companion: Pick<DesktopPreloadApi["companion"],
+    | "talk"
+    | "setQuickSize"
+    | "setDeck"
+    | "resizeChat"
+    | "moveChat"
+    | "enlargeChat"
+    | "chatHop"
+    | "pickImages"
+    | "chatReady"
+    | "reportFlowOpen"
+  > & {
     getState(): Promise<CompanionStateSnapshot>;
     enter(): Promise<{ readonly ok: true }>;
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
@@ -281,7 +292,11 @@ export interface DesktopBridgeClient {
     reportTargetEvent(input: BridgeStreamSenderTargetEvent): Promise<{ readonly ok: true }>;
     ackFrame(input: BridgeStreamSenderAckFrameInput): Promise<{ readonly ok: true }>;
   };
-  readonly on: {
+  readonly on: Pick<DesktopPreloadApi["on"],
+    | "companionChatTargetChanged"
+    | "companionThemeChanged"
+    | "companionLocaleChanged"
+  > & {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
     connectionsWake(listener: (payload: BridgeConnectionsWakeEvent) => void): BridgeUnsubscribe;
     connectionsExternalAdd(listener: (payload: BridgeExternalAddResult) => void): BridgeUnsubscribe;
@@ -497,6 +512,16 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "install",
   ] as const satisfies readonly (keyof DesktopBridgeClient["updates"])[]),
   companion: Object.freeze([
+    "talk",
+    "setQuickSize",
+    "setDeck",
+    "resizeChat",
+    "moveChat",
+    "enlargeChat",
+    "chatHop",
+    "pickImages",
+    "chatReady",
+    "reportFlowOpen",
     "getState",
     "setEnabled",
     "setShortcut",
@@ -546,6 +571,9 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "attachment", preloadMethod: "pagesAttachment" },
   { clientMethod: "chromeSnapshot", preloadMethod: "chromeSnapshot" },
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
+  { clientMethod: "companionChatTargetChanged", preloadMethod: "companionChatTargetChanged" },
+  { clientMethod: "companionThemeChanged", preloadMethod: "companionThemeChanged" },
+  { clientMethod: "companionLocaleChanged", preloadMethod: "companionLocaleChanged" },
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
   { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
   { clientMethod: "companionFlowClosed", preloadMethod: "companionFlowClosed" },
@@ -935,6 +963,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       enabled: true,
       state: { phase: "idle" },
     },
+    companionChat: { talk: ADMIRAL_TALK_AWAY, connectionId: null, card: { x: 0, y: 0, width: 0, height: 0 } },
     companion: {
       enabled: false,
     },
@@ -1736,6 +1765,46 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
     },
     companion: {
+      async talk(input) {
+        record("companion.talk", input ?? {});
+        return { ok: true as const };
+      },
+      async setQuickSize(input) {
+        record("companion.setQuickSize", input ?? {});
+        return { ok: true as const };
+      },
+      async setDeck(input) {
+        record("companion.setDeck", input ?? {});
+        return { ok: true as const };
+      },
+      async resizeChat(input) {
+        record("companion.resizeChat", input ?? {});
+        return { ok: true as const };
+      },
+      async moveChat(input) {
+        record("companion.moveChat", input ?? {});
+        return { ok: true as const };
+      },
+      async enlargeChat(input) {
+        record("companion.enlargeChat", input ?? {});
+        return { ok: true as const };
+      },
+      async chatHop(input) {
+        record("companion.chatHop", input ?? {});
+        return { ok: true as const };
+      },
+      async pickImages(input) {
+        record("companion.pickImages", input ?? {});
+        return { files: [] };
+      },
+      async chatReady(input) {
+        record("companion.chatReady", input ?? {});
+        return { ok: true as const };
+      },
+      async reportFlowOpen(input) {
+        record("companion.reportFlowOpen", input ?? {});
+        return { ok: true as const };
+      },
       async getState() {
         record("companion.getState", {});
         return companionState;
@@ -1881,6 +1950,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       attachment: attachment.subscribe,
       chromeSnapshot: chromeSnapshot.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
+      companionChatTargetChanged: () => () => undefined,
+      companionThemeChanged: () => () => undefined,
+      companionLocaleChanged: () => () => undefined,
       companionStateChanged: companionStateChanged.subscribe,
       companionFocusCommodore: companionFocusCommodore.subscribe,
       companionFlowClosed: companionFlowClosed.subscribe,

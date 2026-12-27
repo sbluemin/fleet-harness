@@ -124,6 +124,7 @@ describe("Diagnostic screen", () => {
         pages: { viewport: null, presentations: [] },
         fonts: { scale: 1 },
         updates: { enabled: false, state: { phase: "idle" } },
+        companionChat: createMemoryDesktopBridge().bridge.bootstrap.companionChat,
         companion: { enabled: false },
         popupLayer: { mode: "same-document" },
       },
@@ -259,6 +260,7 @@ describe("Diagnostic screen", () => {
         },
       },
       companion: {
+        ...createMemoryDesktopBridge().bridge.companion,
         async enter() { return { ok: true }; },
         async getState() {
           realCalls.push({ method: "companion.getState", args: {} });
@@ -460,6 +462,9 @@ describe("Diagnostic screen", () => {
         pagesAttachment: () => () => {},
         chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
+        companionChatTargetChanged: () => () => {},
+        companionThemeChanged: () => () => {},
+        companionLocaleChanged: () => () => {},
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
         companionFlowClosed: () => () => {},
@@ -659,6 +664,7 @@ describe("Diagnostic screen", () => {
       pages: { viewport: null, presentations: [] },
       fonts: { scale: 1 },
       updates: { enabled: true, state: { phase: "idle" } },
+      companionChat: createMemoryDesktopBridge().bridge.bootstrap.companionChat,
       companion: { enabled: false },
       popupLayer: { mode: "same-document" },
     };

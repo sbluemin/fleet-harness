@@ -644,11 +644,6 @@ export function HarnessApp() {
           <h2 className="companion-harness-section-title">
             {isKo ? "채팅 요청 · 실시간 상태" : "Chat Requests & Live State"}
           </h2>
-          {bridgeSnapshot?.lastConsoleTarget && (
-            <div data-testid="harness-console-target">
-              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId ?? (isKo ? "현재 창" : "last")} / {bridgeSnapshot.lastConsoleTarget.surface ?? (isKo ? "그대로" : "keep")}
-            </div>
-          )}
           <div className="companion-harness-stat-grid">
             <div className="companion-harness-stat">
               <span className="companion-harness-stat-label">{isKo ? "채팅 요청 횟수" : "Chat Requests"}</span>

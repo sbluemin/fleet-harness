@@ -271,8 +271,6 @@ export interface CompanionOverlayHostCallbacks {
   readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
   /** 팝오버의 플로우. 함대 전체를 보는 플로우를 채팅창에 연다. 열려 있던 퀵 입력도 받은 쪽이 넓힌다. */
   readonly onOpenFlow?: ((place: CompanionTalkPlace) => void) | undefined;
-  /** 팝오버의 콘솔. 마지막에 보던 화면 그대로 메인 창을 앞으로 꺼낸다. */
-  readonly onOpenConsoleWindow?: (() => void) | undefined;
   /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */
   readonly onResumeWriting?: (() => void) | undefined;
   /** `folding`인 동안 말이 카드의 자리에 그려졌다. 카드를 다른 창에 그리는 쪽만 듣는다. */
@@ -289,7 +287,6 @@ export interface CompanionOverlayHostCallbacks {
   readonly onDisplayDrawn?: (() => void) | undefined;
   /** 채팅이나 갑판으로 떠나려는 제독을 선 자세로 그렸다. `nonce`는 그때의 `talk.selectionNonce`다. */
   readonly onStood?: ((nonce: number) => void) | undefined;
-  readonly onOpenConsole?: ((connectionId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
   readonly onResetPosition?: (() => void) | undefined;
   readonly onPreferencesChange?: ((patch: CompanionBehaviorPreferencesPatch) => void) | undefined;

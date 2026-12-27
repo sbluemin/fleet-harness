@@ -1,5 +1,4 @@
-import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebContentsView } from "electron";
-import { createWindowVisibility, type WindowHideReleaseOptions, type WindowVisibility } from "./window-hide-release.js";
+import type { BaseWindow, Rectangle, WebContents, WebContentsView } from "electron";
 import { CONVERSATION_TOP_ROW } from "./window-policy.js";
 
 /**
@@ -48,7 +47,13 @@ export interface DesktopViewStack {
   removeVeil(view: WebContentsView): void;
 }
 
-export interface DesktopShellWindow extends WindowVisibility {
+export interface DesktopShellWindow {
+  show(inactive?: boolean): void;
+  hide(): void;
+  isVisible(): boolean;
+  getBounds(): Rectangle;
+  getContentBounds(): Rectangle;
+  onVisibilityChange(listener: (visible: boolean) => void): void;
   readonly base: BaseWindow;
   readonly consoleView: WebContentsView;
   /** Console 렌더러 — secure policy·capture 가 붙는 명시적 의존성. */
@@ -64,8 +69,6 @@ export interface DesktopShellWindow extends WindowVisibility {
   isFullScreen(): boolean;
   loadURL(url: string): Promise<void>;
   loadFile(path: string): Promise<void>;
-  setWindowButtonPosition(position: { x: number; y: number } | null): void;
-  setTitleBarOverlay(options: TitleBarOverlayOptions): void;
 }
 
 export function createDesktopViewStack(base: BaseWindow, consoleView: WebContentsView): DesktopViewStack {
@@ -207,11 +210,18 @@ export function createDesktopShellWindow(
   base: BaseWindow,
   consoleView: WebContentsView,
   stack: DesktopViewStack,
-  hideRelease?: WindowHideReleaseOptions,
 ): DesktopShellWindow {
   const consoleContents = consoleView.webContents;
   return {
-    ...createWindowVisibility(base, hideRelease),
+    show: (inactive) => inactive ? base.showInactive() : base.show(),
+    hide: () => base.hide(),
+    isVisible: () => base.isVisible(),
+    getBounds: () => base.getBounds(),
+    getContentBounds: () => base.getContentBounds(),
+    onVisibilityChange(listener) {
+      base.on("show", () => listener(true));
+      base.on("hide", () => listener(false));
+    },
     base,
     consoleView,
     consoleContents,
@@ -225,8 +235,6 @@ export function createDesktopShellWindow(
     isFullScreen: () => base.isFullScreen(),
     loadURL: (url) => consoleContents.loadURL(url),
     loadFile: (path) => consoleContents.loadFile(path),
-    setWindowButtonPosition: (position) => base.setWindowButtonPosition(position),
-    setTitleBarOverlay: (options) => base.setTitleBarOverlay(options),
   };
 }
 

@@ -18,7 +18,6 @@ import {
 import {
   COMPANION_BRIDGE_ACTIONS,
   COMPANION_BRIDGE_EVENTS,
-  type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
 } from "./companion.js";
 import {
@@ -153,8 +152,7 @@ export interface DesktopBootstrapData {
 export type AnyDesktopBootstrapData =
   | DesktopBootstrapData
   | DetachedWindowBootstrapData
-  | CompanionOverlayBootstrapData
-  | CompanionChatBootstrapData;
+  | CompanionOverlayBootstrapData;
 
 /** 떼어낸 브라우저 창 문서(`fleet-desktop://app/browser-window.html`) 전용 최소 부트스트랩. */
 export interface DetachedWindowBootstrapData {
@@ -285,7 +283,6 @@ type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : ne
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
 type NonMainActionName =
-  | "connections.socketSendPresence"
   | "companion.setPointerPassthrough"
   | "companion.pointerPressed"
   | "companion.wordsShown"

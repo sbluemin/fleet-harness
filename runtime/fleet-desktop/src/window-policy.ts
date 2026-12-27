@@ -4,7 +4,6 @@ import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWi
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
 import { createDesktopShellWindow, createDesktopViewStack, type DesktopShellWindow } from "./shell-window.js";
-import type { WindowHideReleaseOptions } from "./window-hide-release.js";
 import { DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from "./window-state.js";
 
 export interface SecureWindowOptions {
@@ -15,16 +14,12 @@ export interface SecureWindowOptions {
   readonly titleBarOverlay?: { readonly color: string; readonly symbolColor: string; readonly height: number };
   /** 지난 실행에 기억해 둔 맨 위 줄 높이(chrome.band). 없으면 대화 중심 화면의 맨 위 줄 52px 이다. */
   readonly chromeBand?: number;
-  /** 첫 창의 자리와 크기(resolveInitialWindow). 없으면 기본 크기로, 자리는 OS가 정한다. */
-  readonly bounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
   /** 앱 스킴 화면 문서에만 붙는 샌드박스 preload 경로. 페이지 뷰에는 붙이지 않는다. */
   readonly screenPreloadPath?: string;
   /** 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
   readonly screenSession?: Session;
   /** 숨은 동안 렌더러의 애니메이션과 타이머를 쉬게 할지. 기본은 쉬지 않음이다. */
   readonly backgroundThrottling?: boolean;
-  /** 숨길 때 창 버퍼를 놓으려면 준다. 없으면 숨은 동안에도 버퍼가 남는다. */
-  readonly hideRelease?: Pick<WindowHideReleaseOptions, "displayBounds">;
 }
 
 const DESKTOP_WINDOW_TITLE = "Fleet Console";
@@ -109,9 +104,9 @@ export function trafficLightPosition(zoomFactor: number, band: number = CONVERSA
   return { x: MACOS_TRAFFIC_LIGHTS.left, y: Math.max(0, Math.round((band * factor - MACOS_TRAFFIC_LIGHTS.height) / 2)) };
 }
 
-export const SECURE_RENDERER_PREFERENCES = { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } as const;
+const SECURE_RENDERER_PREFERENCES = { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } as const;
 
-/** main과 동반 Console 표면이 같은 native controls/제목막대 정책을 쓴다. */
+/** 독립 브라우저의 제목막대와 OS 창 컨트롤을 배치한다. */
 export function consoleWindowChrome(options: Pick<SecureWindowOptions, "platform" | "titleBarOverlay" | "chromeBand">): BaseWindowConstructorOptions {
   return {
     ...(options.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: trafficLightPosition(1, options.chromeBand) } : {}),
@@ -127,7 +122,6 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
     backgroundColor: options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR,
     width: DEFAULT_WINDOW_WIDTH,
     height: DEFAULT_WINDOW_HEIGHT,
-    ...options.bounds,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     // 두 플랫폼 모두 첫 기하는 Console 테마 스냅샷이 오면 그 값(chrome.band·titleBarOverlay)으로 바뀐다.
@@ -135,19 +129,7 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
   };
 }
 
-/**
- * 화면을 비우는 스타일. 요소를 `visibility`나 `display`로 숨기면 입력 초점과 스크롤을 잃으므로 전체는 투명하게만 한다.
- * 캔버스는 투명해도 합성 층에 남아 그림을 잡고 있어 따로 숨긴다. 초점을 받는 캔버스는 없다.
- */
-const BLANK_SCREEN = `globalThis.blankSheet ??= new CSSStyleSheet();
-blankSheet.replaceSync(":root{opacity:0!important}canvas{visibility:hidden!important}");
-document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter(sheet => sheet !== blankSheet), blankSheet];`;
-const UNBLANK_SCREEN = 'globalThis.blankSheet?.replaceSync("");';
-
-/**
- * BaseWindow + 명시적 Console WebContentsView.
- * BrowserWindow 의 webContents 는 다른 View 로 adopt 할 수 없으므로 Console 은 처음부터 View 로 만든다.
- */
+/** 독립 브라우저만 OS 창 컨트롤을 쓴다. */
 export function createSecureShellWindow(
   BaseWindowCtor: typeof BaseWindow,
   WebContentsViewCtor: typeof WebContentsView,
@@ -165,15 +147,7 @@ export function createSecureShellWindow(
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
-  // 창을 닫는 중이면 webContents가 이미 없을 수 있다. 그 자리에서 던지지 않고 거절로 돌려준다.
-  const run = async (code: string): Promise<unknown> => consoleView.webContents.executeJavaScriptInIsolatedWorld(8, [{ code }]);
-  const painted = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
-  return createDesktopShellWindow(base, consoleView, stack, options.hideRelease && {
-    ...options.hideRelease,
-    view: consoleView,
-    setBlank: (blank) => run(blank ? `${BLANK_SCREEN} ${painted}` : UNBLANK_SCREEN),
-    painted: () => run(painted),
-  });
+  return createDesktopShellWindow(base, consoleView, stack);
 }
 
 export interface SecureCompanionWindowOptions {
@@ -233,58 +207,46 @@ export function createSecureCompanionOverlayWindow(
   return win;
 }
 
-/**
- * 데스크톱 컴패니언 별도 대화 창(`companion-chat.html`).
- * 보이는 카드보다 넓은 투명한 창이다. 퀵 입력과 채팅의 모습, 그림자, 크기 조절은 안쪽 화면이 맡고, 창은 카드가 설 자리만 준다.
- * 포커스 가능한 플로팅 창으로 생성하되, 동일한 샌드박스·격리·preload 배선과 `companion-chat` 역할 울타리를 적용한다.
- */
-export function createSecureCompanionChatWindow(
-  BrowserWindowCtor: typeof BrowserWindow,
+/** 시작 안내부터 퀵 입력·채팅·월드까지 같은 창이다. 제독 오버레이만 별도의 패널이다. */
+export function createCompanionScreen(
+  BaseWindowCtor: typeof BaseWindow,
+  ViewCtor: typeof WebContentsView,
   options: SecureCompanionWindowOptions,
-): BrowserWindow {
-  const windowOptions: BrowserWindowConstructorOptions = {
-    x: options.bounds.x,
-    y: options.bounds.y,
-    width: options.bounds.width,
-    height: options.bounds.height,
+): DesktopShellWindow {
+  const base = new BaseWindowCtor({
+    ...options.bounds,
+    title: "Fleet Console",
+    icon: options.iconPath,
     show: false,
     frame: false,
     transparent: true,
+    backgroundColor: "#00000000",
     hasShadow: false,
     roundedCorners: false,
-    backgroundColor: "#00000000",
-    resizable: false,
-    movable: true,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    focusable: true,
-    alwaysOnTop: true,
     acceptFirstMouse: true,
-    icon: options.iconPath,
-    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 macOS는 panel, Windows는 투명 여백이 콘솔 가림 판정을 건드리지 않게 toolbar(WS_EX_TOOLWINDOW)여야 한다.
-    ...(options.platform === "darwin" ? { type: "panel" as const } : options.platform === "win32" ? { type: "toolbar" as const } : {}),
+    // Windows의 키보드 창 배치에는 크기 조절이 가능한 일반 창이 필요하다.
+    resizable: options.platform === "win32",
+    maximizable: true,
+    minimizable: true,
+    fullscreenable: true,
+    skipTaskbar: false,
+  });
+  keepWindowEnabled(base, options.platform);
+  const view = new ViewCtor({
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
-      // 숨긴 상태에서는 Chromium 백그라운드 스로틀을 켜서 유휴 CPU·메모리 낭비를 막는다.
       backgroundThrottling: true,
       preload: options.screenPreloadPath,
       session: options.screenSession,
     },
-  };
-  const win = new BrowserWindowCtor(windowOptions);
-  applyOwnScreenWindowPolicy(win.webContents, {
-    role: "companion-chat",
-    installSessionPermissionHandlers: false,
-    ...(options.onPermissionDenied ? { onPermissionDenied: options.onPermissionDenied } : {}),
   });
-  return win;
+  view.setBackgroundColor("#00000000");
+  return createDesktopShellWindow(base, view, createDesktopViewStack(base, view));
 }
 
 export interface OwnScreenWindowPolicyOptions {
-  /** 창 역할(`"main"` 주 화면 창, `"detached"` 떼어낸 브라우저 창, `"companion-overlay"`, `"companion-chat"`). 기본값 `"main"`. */
-  readonly role?: "main" | "detached" | "companion-overlay" | "companion-chat";
+  /** 창 역할(`"main"` 주 화면 창, `"detached"` 떼어낸 브라우저 창, `"companion-overlay"`). 기본값 `"main"`. */
+  readonly role?: "main" | "detached" | "companion-overlay";
   /**
    * 세션 단위 권한 처리기(`setPermissionCheckHandler`/`setPermissionRequestHandler`)를 설치할지 여부.
    * 기본값 `true`. 주 화면과 같은 `ownScreenSession`을 공유하는 컴패니언 창에서는 `false`로 두어
@@ -298,8 +260,6 @@ export interface OwnScreenWindowPolicyOptions {
   readonly allowPopupWindowOpen?: (details: HandlerDetails) => WindowOpenHandlerResponse | null;
   /** `shell.managedPrepareCapture` 1회성 캡처 예약이 살아 있을 때만 true. */
   readonly isCaptureReservationActive?: () => boolean;
-  /** 같은 `ownScreenSession`을 공유하는 컴패니언 대화 창(`companion-chat.html`) 여부 확인. */
-  readonly isCompanionChatContents?: (contents: WebContents) => boolean;
   readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
 }
 
@@ -349,25 +309,10 @@ export function applyOwnScreenWindowPolicy(
     requestingContents: WebContents | null,
     permission: string,
     requestingUrl: string,
-  ): boolean => {
-    if (permission !== "clipboard-sanitized-write") return false;
-    if (
-      (requestingContents === null || requestingContents === contents)
-      && (documentKind === "main" || documentKind === "detached" || documentKind === "companion-chat")
-      && isAllowedDesktopDocumentUrl(requestingUrl, documentKind)
-    ) {
-      return true;
-    }
-    if (
-      documentKind === "main"
-      && requestingContents !== null
-      && isAllowedDesktopDocumentUrl(requestingUrl, "companion-chat")
-      && (options.isCompanionChatContents ? options.isCompanionChatContents(requestingContents) : true)
-    ) {
-      return true;
-    }
-    return false;
-  };
+  ): boolean => permission === "clipboard-sanitized-write"
+    && (requestingContents === null || requestingContents === contents)
+    && (documentKind === "main" || documentKind === "detached")
+    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
     permission === "local-fonts"
     && (documentKind === "main" || documentKind === "detached")

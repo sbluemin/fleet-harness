@@ -4,9 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createDesktopState } from "../src/desktop-state.js";
-import { resolveInitialWindow } from "../src/window-state.js";
 
-const primary = { x: 0, y: 25, width: 1920, height: 1055 };
 
 describe("desktop state", () => {
   const roots: string[] = [];
@@ -92,27 +90,5 @@ describe("desktop state", () => {
     fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes", snoozed: "yes" } }));
     expect(state.companion.load()).toEqual({ enabled: true });
     expect(state.zoom.load()).toBe(2);
-  });
-});
-
-describe("initial window", () => {
-  it("opens centered at 1440x900, shrinking inside 90% of a small work area", () => {
-    expect(resolveInitialWindow(null, [primary], primary).bounds).toEqual({ x: 240, y: 103, width: 1440, height: 900 });
-    const small = { x: 0, y: 0, width: 1280, height: 720 };
-    expect(resolveInitialWindow(null, [small], small).bounds).toEqual({ x: 64, y: 36, width: 1152, height: 648 });
-  });
-
-  it("restores a saved window that is still on a monitor and discards one that is not", () => {
-    const saved = { x: 100, y: 120, width: 1000, height: 700, maximized: true };
-    expect(resolveInitialWindow(saved, [primary], primary)).toEqual({ bounds: { x: 100, y: 120, width: 1000, height: 700 }, maximized: true });
-    const gone = { ...saved, x: 4000 };
-    expect(resolveInitialWindow(gone, [primary], primary)).toEqual({ bounds: { x: 240, y: 103, width: 1440, height: 900 }, maximized: false });
-  });
-
-  it("pulls a window that spanned a removed monitor back inside the remaining work area", () => {
-    const spanning = { x: -2000, y: 100, width: 3000, height: 800, maximized: false };
-    expect(resolveInitialWindow(spanning, [primary], primary).bounds).toEqual({ x: 0, y: 100, width: 1920, height: 800 });
-    const low = { x: 1500, y: 900, width: 1000, height: 650, maximized: false };
-    expect(resolveInitialWindow(low, [primary], primary).bounds).toEqual({ x: 920, y: 430, width: 1000, height: 650 });
   });
 });

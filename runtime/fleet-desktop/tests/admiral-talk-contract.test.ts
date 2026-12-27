@@ -56,8 +56,7 @@ function desktopHost() {
     initialMainWindowVisible: false,
     displays: { getPrimaryWorkArea: () => WORK_AREA, subscribe: () => () => undefined },
     createOverlayWindow: () => overlay.window as unknown as CompanionOverlayWindowLike,
-    createChatWindow: () => chat.window as unknown as CompanionChatWindowLike,
-    hideMainWindow() {},
+    getChatWindow: () => chat.window as unknown as CompanionChatWindowLike,
     showMainWindow() {},
     globalShortcut: { register: (_accelerator, run) => { press = run; return true; }, unregister() {} },
     getBridge: () => ({
@@ -82,7 +81,7 @@ function desktopHost() {
       else if (event.type === "outside") chat.emit("blur");
       else tell(event);
     },
-    talk: () => controller.getChatBootstrapData().talk,
+    talk: () => controller.getChatTarget().talk,
     isShown: chat.isVisible,
     /** 접히는 갑판은 다 내려간 뒤에 창을 돌려준다. 접히는 중이 아니면 아무 일도 없다. */
     deckGone: () => { if (!controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },

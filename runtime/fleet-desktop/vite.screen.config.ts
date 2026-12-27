@@ -56,7 +56,7 @@ function verifySingleReactCopy(): Plugin {
       for (const [fileName, output] of Object.entries(bundle)) {
         if (output.type !== "asset" || !fileName.endsWith(".html")) continue;
         const html = typeof output.source === "string" ? output.source : new TextDecoder().decode(output.source);
-        if (fileName === "companion-chat.html") {
+        if (fileName === "index.html") {
           // Panel overrides also mention the modifier. Require the shared base rule itself.
           const styles = html.matchAll(/<link\b(?=[^>]*\brel="stylesheet")[^>]*\bhref="\/([^"]+)"/gu);
           const hasCompactRows = [...styles].some(([, href]) => {
@@ -172,7 +172,6 @@ export default defineConfig({
         popup: path.resolve(screenDir, "popup.html"),
         browserWindow: path.resolve(screenDir, "browser-window.html"),
         companionOverlay: path.resolve(screenDir, "companion-overlay.html"),
-        companionChat: path.resolve(screenDir, "companion-chat.html"),
       },
     },
   },

@@ -24,7 +24,6 @@ import {
 } from "../bridge/index.js";
 import {
   DESKTOP_APP_ORIGIN,
-  DESKTOP_COMPANION_CHAT_URL,
   DESKTOP_COMPANION_OVERLAY_URL,
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
@@ -556,7 +555,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       ["connections.cancelRelay", { relayId: "req-1" }],
       ["connections.socketOpen", { id: remoteId, kind: "chat", fields: { objectiveId: "obj-1" } }],
       ["connections.socketSend", { socketId: "sock-1", data: "hi" }],
-      ["connections.socketSendPresence", { socketId: "sock-1", data: "hi" }],
       ["connections.socketAck", { socketId: "sock-1", bytes: 10 }],
       ["connections.socketClose", { socketId: "sock-1", code: 1000 }],
     ];
@@ -749,7 +747,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.getState",
       "companion.moveChat",
       "companion.openChat",
-      "companion.openExternal",
       "companion.openFlow",
       "companion.openMainWindow",
       "companion.pickImages",
@@ -782,7 +779,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketClose",
       "connections.socketOpen",
       "connections.socketSend",
-      "connections.socketSendPresence",
       "pages.attachmentResult",
       "pages.closeWindow",
       "pages.openWindow",
@@ -1144,7 +1140,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       ipcMain: ipc.ipcMain,
       getBootstrap: (role) => {
         if (role === "companion-overlay") return controller.getCompanionOverlayBootstrapData();
-        if (role === "companion-chat") return controller.getCompanionChatBootstrapData();
         return controller.getBootstrapData();
       },
       handlers: controller.handlers,
@@ -1170,7 +1165,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     const detachedBrowserDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
     const companionOverlayDoc = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
-    const companionChatDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
     bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
     bridge.attach(detachedBrowserDoc.contents, {
       role: "detached",
@@ -1178,7 +1172,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       surface: { connectionId: "home", surfaceId: "global" },
     });
     bridge.attach(companionOverlayDoc.contents, { role: "companion-overlay", windowId: "companion-overlay" });
-    bridge.attach(companionChatDoc.contents, { role: "companion-chat", windowId: "companion-chat" });
     const detachSc6Chrome = sc6Chrome.attachDetachedWindow("detached-1", { connectionId: "home", surfaceId: "global" }, (_topic, snapshot) => {
       bridge?.emit("chrome.snapshot", snapshot, { windowId: "detached-1", surface: snapshot.surface });
     });
@@ -1211,11 +1204,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       label: "bootstrap:companion-overlay",
       value: ipc.sendSyncBootstrap(companionOverlayDoc.contents, companionOverlayDoc.mainFrame),
     });
-    documentBoundSamples.push({
-      label: "bootstrap:companion-chat",
-      value: ipc.sendSyncBootstrap(companionChatDoc.contents, companionChatDoc.mainFrame),
-    });
-
     // Exercise ALL shell.* and updates.* actions.
     await callAction("shell.signalReady", {});
     await callAction("shell.setLocale", { locale: "ko" });
@@ -1314,28 +1302,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       expect(mainDoc.sent.some((m) => m.topic === "connections.socketMessage")).toBe(true);
     });
     await callAction("connections.socketSend", { socketId, data: "echo hi\n" });
-    // The Companion document cannot use the main window's live chat socket for presence.
-    exercisedActions.add("connections.socketSendPresence");
-    const presenceResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
-      "connections.socketSendPresence",
-      { socketId, data: JSON.stringify({ event: "presence:activity", data: { v: 1, seq: 1, surface: "companion", target: null, mode: "idle" } }) },
-    );
-    expect(presenceResult).toEqual({ ok: false });
-    documentBoundSamples.push({ label: "action:connections.socketSendPresence", value: presenceResult });
-    // The Companion chat only listens to one goal's conversation. The overlay and wider requests stay refused.
-    const openAs = (doc: typeof companionChatDoc, fields: Record<string, string>) => {
-      clockMs += 5_000;
-      return ipc.invokeCall(doc.contents, doc.mainFrame, "connections.socketOpen", { id: remoteId, kind: "chat", fields });
-    };
-    const listening = await openAs(companionChatDoc, { objectiveId: "obj-1" }) as { ok: boolean; socketId: string };
-    expect(listening.ok).toBe(true);
-    await expect(ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "connections.socketSend", { socketId: listening.socketId, data: "hi" }))
-      .rejects.toThrow("bridge_rejected:unauthorized_frame");
-    await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "connections.socketClose", { socketId: listening.socketId, code: 1000 });
-    await expect(openAs(companionChatDoc, { objectiveId: "obj-1", channel: "pty" })).rejects.toThrow("bridge_rejected:invalid_args");
-    expect(await openAs(companionOverlayDoc, { objectiveId: "obj-1" })).toEqual({ ok: false, kind: "refused", code: "forbidden" });
+    // The overlay cannot listen to conversations even after the chat moved into the screen.
+    clockMs += 5_000;
+    expect(await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "connections.socketOpen", {
+      id: remoteId, kind: "chat", fields: { objectiveId: "obj-1" },
+    })).toEqual({ ok: false, kind: "refused", code: "forbidden" });
     await callAction("connections.socketAck", { socketId, bytes: 14 });
     await callAction("connections.socketClose", { socketId, code: 1000, reason: "done" });
     await vi.waitFor(() => {
@@ -1576,75 +1547,67 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value });
     }
-    exercisedActions.add("companion.openExternal");
-    const companionExternalResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
-      "companion.openExternal",
-      { url: "https://example.com/pr/1" },
-    );
-    documentBoundSamples.push({ label: "action:companion.openExternal", value: companionExternalResult });
     exercisedActions.add("companion.chatReady");
     const chatReadyResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.chatReady",
       {},
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
     exercisedActions.add("companion.reportFlowOpen");
     const reportFlowResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.reportFlowOpen",
       { open: false },
     );
     documentBoundSamples.push({ label: "action:companion.reportFlowOpen", value: reportFlowResult });
     exercisedActions.add("companion.setDeck");
     const setDeckResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.setDeck",
       { rects: [{ x: 0, y: 0, width: 10, height: 10 }], moving: false },
     );
     documentBoundSamples.push({ label: "action:companion.setDeck", value: setDeckResult });
     exercisedActions.add("companion.setQuickSize");
     const setQuickSizeResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.setQuickSize",
       { height: 120, top: 0, right: 0, bottom: 0, left: 0, drawn: false },
     );
     documentBoundSamples.push({ label: "action:companion.setQuickSize", value: setQuickSizeResult });
     exercisedActions.add("companion.resizeChat");
     const resizeChatResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.resizeChat",
       { edge: "se", dx: 0, dy: 0, phase: "start" },
     );
     documentBoundSamples.push({ label: "action:companion.resizeChat", value: resizeChatResult });
     exercisedActions.add("companion.moveChat");
     const moveChatResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.moveChat",
       { x: 10, y: 20, phase: "start" },
     );
     documentBoundSamples.push({ label: "action:companion.moveChat", value: moveChatResult });
     exercisedActions.add("companion.enlargeChat");
-    const enlargeChatResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.enlargeChat", { on: true });
+    const enlargeChatResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.enlargeChat", { on: true });
     documentBoundSamples.push({ label: "action:companion.enlargeChat", value: enlargeChatResult });
     exercisedActions.add("companion.chatHop");
     const chatHopResult = await ipc.invokeCall(
-      companionChatDoc.contents,
-      companionChatDoc.mainFrame,
+      mainDoc.contents,
+      mainDoc.mainFrame,
       "companion.chatHop",
       { phase: "drawn", seq: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.chatHop", value: chatHopResult });
     exercisedActions.add("companion.pickImages");
-    const pickImagesResult = await ipc.invokeCall(companionChatDoc.contents, companionChatDoc.mainFrame, "companion.pickImages", {});
+    const pickImagesResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.pickImages", {});
     documentBoundSamples.push({ label: "action:companion.pickImages", value: pickImagesResult });
     exercisedActions.add("companion.pointerPressed");
     const pointerPressedResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.pointerPressed", {});
@@ -1750,7 +1713,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     // Verify 100% action coverage and 100% push topic coverage across all attached document roles!
     expect([...exercisedActions].sort()).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((s) => s.name).sort());
-    const allSent = [...mainDoc.sent, ...detachedBrowserDoc.sent, ...companionOverlayDoc.sent, ...companionChatDoc.sent];
+    const allSent = [...mainDoc.sent, ...detachedBrowserDoc.sent, ...companionOverlayDoc.sent];
     const observedTopics = new Set(allSent.map((m) => m.topic));
     expect([...observedTopics].sort()).toEqual(Object.keys(DESKTOP_BRIDGE_EVENTS).sort());
     expect(allSent.every((m) => m.channel === BRIDGE_EVENT_CHANNEL)).toBe(true);

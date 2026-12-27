@@ -19,11 +19,11 @@ import { autoUpdater } from "electron-updater";
 
 import type { CompanionPickedImages } from "../bridge/companion.js";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
+import { companionChatWindow } from "./companion-window.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   createCompanionController,
   createElectronCompanionDisplaySource,
-  type CompanionChatWindowLike,
   type CompanionController,
   type CompanionOverlayWindowLike,
 } from "./companion-controller.js";
@@ -81,13 +81,12 @@ import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/brows
 import { createHiddenBrowserParkingHost, type DesktopShellWindow } from "./shell-window.js";
 import {
   applyOwnScreenWindowPolicy,
-  createSecureCompanionChatWindow,
+  createCompanionScreen,
   createSecureCompanionOverlayWindow,
   createSecureShellWindow,
   installDetachedSessionPermissionHandlers,
   CONVERSATION_TOP_ROW,
   resolveWindowsTitleBarOverlay,
-  trafficLightPosition,
 } from "./window-policy.js";
 import {
   createDesktopAppProtocolHandler,
@@ -159,7 +158,6 @@ import { createScreenBridge, type BridgeTopicPolicy, type BridgeWebContents, typ
 import { withOwnModal } from "./native-modal-guard.js";
 import { createThemeMemory } from "./theme-memory.js";
 import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
-import { resolveInitialWindow, trackWindowState } from "./window-state.js";
 
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
@@ -358,7 +356,6 @@ async function boot(): Promise<void> {
   let homeConsoleExited: () => void = () => {};
   let window: DesktopShellWindow | null = null;
   let startupEntry: WebContentsView | null = null;
-  let onStartupEntryDismissed: (() => void) | null = null;
   const dismissStartupEntry = (): void => {
     const view = startupEntry;
     startupEntry = null;
@@ -366,7 +363,6 @@ async function boot(): Promise<void> {
     if (!view) return;
     try { window?.stack.removeVeil(view); } catch { /* 창이 먼저 닫혔다. */ }
     try { view.webContents.close(); } catch { /* 이미 닫힌 렌더러. */ }
-    onStartupEntryDismissed?.();
     if (startInactive) return;
     try { window?.consoleContents.focus(); } catch { /* 닫힌 창. */ }
   };
@@ -399,26 +395,7 @@ async function boot(): Promise<void> {
     copyClipboard: (text) => clipboard.writeText(text), log: (message) => logger.info(message),
   })) : null;
   let chromeConnection = startChrome();
-  let overlayRefresher: TitleBarOverlayRefresher | null = null;
-  /**
-   * 줌·모니터가 바뀌면 네이티브 크롬의 기하를 다시 맞춘다. Windows는 캡션 버튼 스트립의
-   * 높이를, macOS는 신호등의 세로 자리를 — 둘 다 페이지 줌을 스스로 따라가지 못한다.
-   * 한 창에서 둘 중 하나만 산다.
-   */
-  // 맨 위 줄 높이 — Console 이 테마 스냅샷의 chrome.band 로 알린다(대화 중심 화면의 52px). 신호등은 그 줄 가운데에 선다.
   let chromeBand: number | undefined;
-  const placeTrafficLights = (): void => {
-    if (process.platform !== "darwin" || !window || window.isDestroyed()) return;
-    // 넘겨주기 중에는 창이 아직 진입 화면 배율이다 — 곧 적용될 저장 줌 자리에 미리 세워, 진입 마크가 Console 배율의
-    // 맨 위 줄에 내려앉는 순간부터 Console 적재 뒤까지 신호등이 한 자리에 머문다.
-    const pendingZoomLevel = controls.pendingZoomLevel();
-    const zoomFactor = pendingZoomLevel === null ? window.consoleContents.getZoomFactor() : zoomFactorForLevel(pendingZoomLevel);
-    window.setWindowButtonPosition(trafficLightPosition(zoomFactor, chromeBand));
-  };
-  const refreshNativeChrome = (): void => {
-    overlayRefresher?.refresh();
-    placeTrafficLights();
-  };
   const entryLanguage = app.getLocale().toLowerCase().startsWith("ko") ? "ko" : "en";
   const retryAfterLockRecover = async (error: unknown, retry: () => Promise<string>): Promise<string> => {
     const options = describeConsoleLockRecoverDialog(error, readBootLogDirectory(), entryLanguage);
@@ -1561,17 +1538,6 @@ async function boot(): Promise<void> {
       symbolColor: screenOverlay.symbolColor,
       height: CONVERSATION_TOP_ROW,
     });
-    const mainOverlay = (): DesktopTitleBarOverlay => resolveWindowsTitleBarOverlay({
-      symbolColor: screenOverlay.symbolColor,
-      height: screenOverlay.height,
-      startupVeil: {
-        active: startupEntry !== null,
-        ...(entryPalette ? { scheme: entryPalette.scheme } : {}),
-      },
-    });
-    onStartupEntryDismissed = () => {
-      overlayRefresher?.applyOverlay(mainOverlay());
-    };
     const ownScreenManagedSurfaceIds = new Map<string, string>();
     const ownScreenPageSlots: PageSlotController<WebContentsView> = createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
@@ -1580,7 +1546,6 @@ async function boot(): Promise<void> {
             screenBridge?.emit("pages.viewportChanged", viewport);
           },
           emitPresentationChanged: (entry) => {
-            overlayRefresher?.applyOverlay(mainOverlay());
             screenBridge?.emit("pages.presentationChanged", entry);
           },
           emitAttachment: (event) => {
@@ -2144,7 +2109,8 @@ async function boot(): Promise<void> {
       isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
-      passFocusBelow: (chat) => windowsOverlayInput?.passFocusBelow?.((chat as unknown as BrowserWindow).getNativeWindowHandle()) === true,
+      passFocusBelow: () => !!window && !window.isDestroyed()
+        && windowsOverlayInput?.passFocusBelow?.(window.base.getNativeWindowHandle()) === true,
       ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
       stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
@@ -2184,30 +2150,10 @@ async function boot(): Promise<void> {
         });
         return win as unknown as CompanionOverlayWindowLike;
       },
-      createChatWindow: (bounds) => {
-        const win = createSecureCompanionChatWindow(BrowserWindow, {
-          bounds,
-          iconPath: desktopResources.iconPath,
-          platform: process.platform,
-          screenPreloadPath: desktopResources.screenPreloadPath,
-          screenSession: ownScreenSession,
-          onPermissionDenied: (permission, phase) => {
-            logger.info(`companion chat permission ${phase} denied permission=${permission}`);
-          },
-        });
-        const wc = win.webContents;
-        wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);
-        });
-        wc.on("render-process-gone", () => {
-          ownScreenSocketRelay.closeForSender(wc);
-        });
-        wc.once("destroyed", () => {
-          ownScreenSocketRelay.closeForSender(wc);
-        });
-        return win as unknown as CompanionChatWindowLike;
+      getChatWindow: () => {
+        if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
+        return companionChatWindow(window);
       },
-      hideMainWindow: () => window?.hide(),
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
           ? {
@@ -2368,8 +2314,6 @@ async function boot(): Promise<void> {
           symbolColor: screenOverlay.symbolColor,
           height: nextBand,
         });
-        overlayRefresher?.applyOverlay(mainOverlay());
-        placeTrafficLights();
       },
       onSignalReady: () => {
         if (consoleShown) {
@@ -2396,7 +2340,6 @@ async function boot(): Promise<void> {
           symbolColor: appearance.foreground,
           height: ownScreenController.currentBandHeight(),
         });
-        overlayRefresher?.applyOverlay(mainOverlay());
         for (const caption of detachedOverlays) caption.applyOverlay(browserOverlay());
       },
       publishShellHome: (origin) => ownScreenHomeRepublisher.noteActiveOrigin(origin),
@@ -2415,14 +2358,12 @@ async function boot(): Promise<void> {
       getBootstrap: (role, caller) => {
         if (role === "detached") return ownScreenController.getDetachedBootstrapData(caller);
         if (role === "companion-overlay") return ownScreenController.getCompanionOverlayBootstrapData();
-        if (role === "companion-chat") return ownScreenController.getCompanionChatBootstrapData();
         return ownScreenController.getBootstrapData();
       },
       handlers: ownScreenController.handlers,
       extraTopicPolicies: ownScreenExtraTopicPolicies,
       log: (message) => logger.info(message),
     });
-    companionController.start();
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
@@ -2468,7 +2409,6 @@ async function boot(): Promise<void> {
     };
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
-      onStartupEntryDismissed = null;
       recoverUpdate = undefined;
       ownScreenWslSyncHook = null;
       ownScreenHomeDetailsHook = null;
@@ -2539,38 +2479,15 @@ async function boot(): Promise<void> {
     const launch = createLaunchController({
       startInactive,
       createWindow: async () => {
-        const initialWindow = resolveInitialWindow(
-          desktopState.window.load(),
-          screen.getAllDisplays().map((display) => display.workArea),
-          screen.getPrimaryDisplay().workArea,
-        );
-        const createdWindow = createSecureShellWindow(BaseWindow, WebContentsView, {
+        const createdWindow = createCompanionScreen(BaseWindow, WebContentsView, {
           iconPath: desktopResources.iconPath,
           platform: process.platform,
-          bounds: initialWindow.bounds,
-          ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
-          titleBarOverlay: mainOverlay(),
-          ...(chromeBand !== undefined ? { chromeBand } : {}),
+          bounds: companionController.getInitialBounds(),
           screenPreloadPath: desktopResources.screenPreloadPath,
           screenSession: ownScreenSession,
-          // 숨기기·띄우기마다 setBackgroundThrottling 을 바꾸지 않는다. macOS 에서 숨은 동안 다시 불러온 문서는
-          // 띄울 때 false 로 바꾸면 보임 상태를 전달받지 못해, 창 크기를 바꿀 때까지 빈 화면에 멈춘다.
-          backgroundThrottling: true,
-          // Windows에서는 창을 줄였다 숨겨도 버퍼가 그대로여서 macOS에만 건다.
-          ...(process.platform === "darwin" ? { hideRelease: { displayBounds: (bounds) => screen.getDisplayMatching(bounds).bounds } } : {}),
         });
         window = createdWindow;
         ownScreenController.resetSignalReady();
-        // maximize()는 숨은 창도 먼저 띄우므로 첫 show 뒤에 건다.
-        if (initialWindow.maximized) createdWindow.base.once("show", () => createdWindow.base.maximize());
-        trackWindowState(createdWindow.base, desktopState.window, createdWindow);
-        overlayRefresher = process.platform === "win32"
-          ? createTitleBarOverlayRefresher(createdWindow.base, {
-            screen,
-            initialOverlay: mainOverlay(),
-            getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
-          })
-          : null;
         createdWindow.onVisibilityChange((visible) => {
           companionController.setMainWindowVisible(visible);
         });
@@ -2584,16 +2501,32 @@ async function boot(): Promise<void> {
           companionController.setMainWindowMinimized(false);
         });
         createdWindow.base.on("enter-full-screen", () => {
-          companionController.notifyMainWindowFullScreenChanged();
+          companionController.notifyMainWindowFullScreenChanged(true);
         });
         createdWindow.base.on("leave-full-screen", () => {
-          companionController.notifyMainWindowFullScreenChanged();
+          companionController.notifyMainWindowFullScreenChanged(false);
         });
+        if (process.platform === "win32") {
+          // Snap과 최대화는 Windows가 크기를 정한다. 전환이 끝난 뒤 실제 크기로 채운다.
+          let pending = false;
+          const syncPlacement = () => {
+            if (pending) return;
+            pending = true;
+            setImmediate(() => {
+              pending = false;
+              const { base } = createdWindow;
+              if (base.isDestroyed() || base.isMinimized()) return;
+              companionController.notifyMainWindowFullScreenChanged(base.isFullScreen() || base.isMaximized() || base.isSnapped());
+            });
+          };
+          createdWindow.base.on("resize", syncPlacement);
+          createdWindow.base.on("maximize", syncPlacement);
+          createdWindow.base.on("unmaximize", syncPlacement);
+        }
         createdWindow.base.on("focus", () => {
           lastDarwinFrontmostPid = null;
           cachedDarwinFrontmostPid = null;
           cachedDarwinFrontmostAtMs = 0;
-          companionController.clearCapturedFrontmostApp();
           companionController.notifyMainWindowFocused();
         });
         createdWindow.base.once("closed", () => {
@@ -2607,8 +2540,6 @@ async function boot(): Promise<void> {
           ownScreenMainPopupPool?.dispose();
           ownScreenMainPopupPool = null;
           ownScreenController.dispose();
-          overlayRefresher?.stop();
-          overlayRefresher = null;
           // BaseWindow closed does not destroy child WebContentsView renderers — close explicitly.
           dismissStartupEntry();
           try {
@@ -2641,43 +2572,40 @@ async function boot(): Promise<void> {
           role: "main",
           allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
           isCaptureReservationActive: () => ownScreenComputerCapture.isReservationActive(),
-          isCompanionChatContents: (wc) => companionControllerRef?.isChatWebContents(wc) === true,
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
         });
         screenSession.attach(createdWindow.consoleContents, screenBridge, ownScreenMainWindowId);
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
+        createdWindow.consoleContents.on("render-process-gone", (_event, details) => {
+          if (quitting || createdWindow.isDestroyed() || createdWindow !== window || details.reason === "clean-exit") return;
+          companionController.setWorldVisible(false, false);
+          if (createdWindow.isVisible()) companionController.prepareScreen();
+          void createdWindow.loadURL(DESKTOP_SCREEN_ENTRY_URL).catch((error) => {
+            logger.error('screen reload failed: ' + describeError(error));
+          });
+        });
         createdWindow.consoleContents.on("did-navigate", (_event, url) => {
           if (isDesktopAppOrigin(url)) controls.onConsoleCommitted(createdWindow.consoleContents);
         });
         createdWindow.consoleContents.on("before-input-event", (event) => { if (startupEntry) event.preventDefault(); });
         createdWindow.consoleContents.on("zoom-changed", (_event, zoomDirection) => {
           controls.zoomChanged(createdWindow.consoleContents, zoomDirection);
-          refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
           ownScreenMainPopupPool?.syncZoom(createdWindow.consoleContents.getZoomFactor());
         });
         createdWindow.base.on("resize", () => {
-          if (createdWindow.isReleasing()) return;
           const bounds = createdWindow.stack.layoutConsole();
           startupEntry?.setBounds(bounds);
           ownScreenMainPopupPool?.onResize();
         });
-        // 시작 시 복원되는 줌은 이벤트를 내지 않는다 — 로드가 끝난 자리에서 네이티브 크롬의 기하를 재확인한다.
         createdWindow.consoleContents.on("did-finish-load", () => {
-          refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
         });
-        // 스냅·최대화 전환(Win+Shift+화살표 등)은 moved 없이 모니터를 건널 수 있다 — 게이트가
-        // no-op이므로 상태 전환마다 배율 정합을 재확인해도 비용이 없다.
-        createdWindow.base.on("maximize", () => refreshNativeChrome());
-        createdWindow.base.on("unmaximize", () => refreshNativeChrome());
-        createdWindow.base.on("restore", () => refreshNativeChrome());
         refreshNativeUpdateActions?.();
         startupEntry = createEntryView();
         startupEntry.setBounds(createdWindow.stack.layoutConsole());
         // attached/nonzero 뷰에서 먼저 적재해야 프레임이 멎지 않는다. 최상단 판이 아래 Console로의 입력을 막는다.
         createdWindow.stack.presentVeil(startupEntry);
-        overlayRefresher?.applyOverlay(mainOverlay());
         await startupEntry.webContents.loadFile(desktopResources.entryPagePath);
         if (!startInactive) startupEntry.webContents.focus();
         return createdWindow;
@@ -2714,14 +2642,13 @@ async function boot(): Promise<void> {
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
         ownScreenController.registerHomeServerConnection({ origin });
         controls.handoffStarted();
-        placeTrafficLights();
+        companionController.start();
+        companionController.prepareScreen();
         void syncManagedBrowsers();
       },
-      // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
       onConsoleLoaded: () => {
         consoleShown = true;
         controls.onConsoleLoaded();
-        placeTrafficLights();
         ownScreenController.notifyCutoutsChanged();
         ownScreenExternalAdd.markDocumentReady();
         ownScreenBrowserOpenHandoff.markDocumentReady();
@@ -2866,6 +2793,13 @@ async function boot(): Promise<void> {
     }
     ownScreenDisposeHook = null;
   }, {
+    onReveal: () => {
+      if (!consoleShown || !companionControllerRef) return;
+      if (!companionControllerRef.getState().chatOpen || companionControllerRef.getChatTarget().talk.form === "quick") {
+        companionControllerRef.openChat();
+      }
+    },
+    onClose: () => consoleShown && companionControllerRef?.closeScreen() === true,
     shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isAlive() === true,
     onBeforeQuit: () => {
       quitting = true;
@@ -2922,9 +2856,9 @@ async function boot(): Promise<void> {
     show: () => { void lifecycle.show(); },
     quit: () => { void lifecycle.quit(); },
     diagnostics: () => { void shell.openPath(path.join(app.getPath("userData"), "logs")); },
-    zoomIn: () => { controls.zoomIn(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
-    zoomOut: () => { controls.zoomOut(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
-    actualSize: () => { controls.actualSize(); refreshNativeChrome(); ownScreenCutoutsHook?.(); },
+    zoomIn: () => { controls.zoomIn(); ownScreenCutoutsHook?.(); },
+    zoomOut: () => { controls.zoomOut(); ownScreenCutoutsHook?.(); },
+    actualSize: () => { controls.actualSize(); ownScreenCutoutsHook?.(); },
     reloadConsole: () => controls.reloadConsole(),
     consoleReady: () => controls.consoleReady(),
     getLocale: () => desktopState.locale.load() ?? entryLanguage,

@@ -659,7 +659,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;
-  const shownCard = closingChat && heldChat ? heldChat.card : holdingQuick && heldQuick ? heldQuick.card : ui.card;
+  // 돌아가는 제독을 담으려고 창이 넓어지면 같은 화면 자리도 창 안의 좌표는 달라진다.
+  const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
   const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
   const hopRequest = useMemo(() => ({
     phase: hopPlace?.phase ?? "idle" as const,
