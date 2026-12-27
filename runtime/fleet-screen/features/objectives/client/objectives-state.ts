@@ -898,10 +898,11 @@ export function objectivesApi(): ClientApiCapability | null {
  * 바로 고치고, 실패(넘김이 이미 끝났으면 `not_held`)는 코드를 던진다.
  */
 export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string): Promise<void> {
+  const store = resolveStore();
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
   const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) });
-  if (result?.objective) applyObjectiveResponse(result.objective);
+  if (result?.objective && resolveStore() === store) applyObjectiveResponse(result.objective, store);
 }
 
 /** 다른 곳에서 먼저 끝난 넘김 — 처리는 이미 됐으므로 실패가 아니라 끝났음을 알린다. */
@@ -911,11 +912,12 @@ export const ENDED_HOLD_CODE = "decision_ended";
  * 넘긴 항목에 대한 사람의 처리가 거절됐을 때, 그 넘김이 이미 끝났는지 서버에 한 번 다시 묻는다. 끝났으면 화면도 그 상태로 맞춘다.
  */
 export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget): Promise<boolean> {
+  const store = resolveStore();
   const api = objectivesApi();
   if (!api) return false;
   try {
     const { objective } = await post<{ objective: Objective }>(api, "/objective/get", { objectiveId });
-    applyObjectiveResponse(objective);
+    if (resolveStore() === store) applyObjectiveResponse(objective, store);
     return Boolean(objective.removed) || !livePersonHold(objective, target);
   } catch {
     return false;
@@ -927,10 +929,11 @@ export async function personHoldEnded(objectiveId: string, target: PersonHoldTar
  * 새 계획 회차를 연다. 응답의 목표(정산 뒤)로 화면을 바로 고치고, 실패는 서버 코드를 던진다.
  */
 export async function extendObjective(objectiveId: string, language: string, context: string): Promise<void> {
+  const store = resolveStore();
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
   const result = await post<{ objective?: Objective }>(api, "/objective/extend", { objectiveId, language, context });
-  if (result?.objective) applyObjectiveResponse(result.objective);
+  if (result?.objective && resolveStore() === store) applyObjectiveResponse(result.objective, store);
 }
 
 export async function post<T>(api: ClientApiCapability, path: string, body: unknown, clientSendId?: string): Promise<T> {

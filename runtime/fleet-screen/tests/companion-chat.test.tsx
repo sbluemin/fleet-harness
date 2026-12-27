@@ -18,6 +18,8 @@ import {
   type AdmiralTalkEvent,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { findAnyObjective, subscribeObjective } from "../features/objectives/client/objectives-state.js";
+import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/workspace/client/command-board/command-board-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
@@ -706,6 +708,7 @@ describe("mountScreen in a floating window", () => {
   it("keeps a late review answer on its own server, and drops the finished card when the person returns", async () => {
     let release = () => {};
     const slow = new Promise<void>((resolve) => { release = resolve; });
+    const requested = vi.fn();
     let held = ["review", "criteria"];
     const objective = () => reviewObjective(held);
     const server = (id: "home" | "lab") => createFakeServerConnection({
@@ -720,14 +723,15 @@ describe("mountScreen in a floating window", () => {
         }
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
         if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
-        if (id === "lab" && path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
-        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        // Both servers know the owner, but only lab has the review. Pruning an unknown owner must not mask a cross-server write.
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
         if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
-        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [objective()], launch: { available: true } });
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: id === "lab" ? [objective()] : [], launch: { available: true } });
         if (path === "/api/v1/objectives/person-hold/return") {
           held = ["criteria"];
           const answer = objective();
           held = [];
+          requested(id);
           await slow;
           return jsonResponse({ objective: answer });
         }
@@ -748,11 +752,26 @@ describe("mountScreen in a floating window", () => {
     const giveBack = () => [...root.querySelectorAll<HTMLElement>("[data-notice-id] button")].find((button) => button.textContent === "Return to the Commodore")!.click();
     act(giveBack);
     act(giveBack);
-    await flushUi();
+    await vi.waitFor(() => expect(requested).toHaveBeenCalledWith("lab"));
     act(() => tell({ type: "chat" }, "home"));
-    await flushUi();
-    release();
-    await flushUi();
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(getActiveServer()?.id).toBe("home");
+      expect(card()).toBeNull();
+      expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
+    });
+    // Even a transient write before the next board refresh leaks the other server's review.
+    const leaked = vi.fn();
+    const off = subscribeObjective(() => {
+      if (findAnyObjective(objective().id)) leaked();
+    });
+    try {
+      release();
+      await flushUi();
+      expect(leaked).not.toHaveBeenCalled();
+    } finally {
+      off();
+    }
     expect(card()).toBeNull();
     act(() => tell({ type: "chat" }, "lab"));
     await vi.waitFor(async () => {
