@@ -911,7 +911,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   /** Windows는 작업 영역과 같은 투명 창을 최대화로 판정한다. 카드의 좌표계는 두고 실제 창만 1 DIP 줄인다. */
-  const chatRoomBounds = (room: CompanionBounds, area: CompanionBounds, needed = room): CompanionBounds => {
+  const chatRoomBounds = (room: CompanionBounds, area = room, needed = room): CompanionBounds => {
     if (platform !== "win32" || !sameBounds(room, area)) return room;
     const { x, y, width, height } = area;
     // 끌면서 넓힌 여백부터 비워 그림자와 고정된 변을 지킨다.
@@ -963,7 +963,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     viewport = null;
     roomHeld = false;
     chatWindow.setViewport(null);
-    const room = chatRoomBounds({ x, y, width, height }, workArea);
+    const room = chatRoomBounds({ x, y, width, height });
     applyWindowBounds(chatWindow, room);
     placedRoom = room;
     roomSize = room;
@@ -3427,7 +3427,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       workAreaHome = restore ? null : chatHome ?? card;
       chatHome = null;
       endChatShrink();
-      placeCard(restore ?? { x, y, width, height });
+      // 아래쪽 테두리까지 창 안에 그린다.
+      placeCard(restore ?? chatRoomBounds({ x, y, width, height }));
       emitChatTargetChanged();
     },
 

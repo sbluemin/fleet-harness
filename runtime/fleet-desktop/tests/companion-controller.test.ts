@@ -1398,7 +1398,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const beforeExpand = targets.at(-1)!.card;
       controller.toggleWorkArea();
       expect(chat.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1079 });
-      expect(targets.at(-1)!.card.width).toBe(1920);
+      expect(cardOnScreen(chat, controller)).toEqual(chat.getBounds());
       expect(targets.at(-1)!.enlarge).toBeUndefined();
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card.width).toBe(1920);
