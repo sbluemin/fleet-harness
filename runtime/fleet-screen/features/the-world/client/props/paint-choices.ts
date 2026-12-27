@@ -8,10 +8,17 @@ let renderer: WebGLRenderer | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 // Paint all three buttons once, reusing one small context while browsing the workshop.
-export async function paintChoices(prop: WorldProp, targets: NodeListOf<HTMLCanvasElement>, signal: AbortSignal) {
+export function paintPropThumbnail(prop: WorldProp, color: number, canvas: HTMLCanvasElement, signal: AbortSignal) {
+  return paintChoices(prop, [canvas], signal, color);
+}
+
+export async function paintChoices(
+  prop: WorldProp, targets: NodeListOf<HTMLCanvasElement> | HTMLCanvasElement[], signal: AbortSignal, selected?: number,
+) {
   const url = getWorldPropModelUrl(prop.id);
   if (!url || signal.aborted || !targets[0]) return;
   const { width, height } = targets[0];
+  if (!width || !height) return;
   try {
     const template = await retainModel(url);
     if (signal.aborted) return;
@@ -35,11 +42,13 @@ export async function paintChoices(prop: WorldProp, targets: NodeListOf<HTMLCanv
     }, 2000);
     brush.setSize(width, height, false);
     targets.forEach((target, color) => {
-      const material = propMaterial(prop, { level: 2, color });
+      const material = propMaterial(prop, { level: 2, color: selected ?? color });
       try {
         model.traverse(part => { if (part instanceof Mesh) part.material = material; });
         brush.render(scene, camera);
-        target.getContext("2d")?.drawImage(brush.domElement, 0, 0);
+        const ctx = target.getContext("2d");
+        ctx?.clearRect(0, 0, width, height);
+        ctx?.drawImage(brush.domElement, 0, 0);
       } finally {
         material.dispose();
       }
