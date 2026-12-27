@@ -1448,12 +1448,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           : `I couldn’t relay the response from ${names}. Ask again if you still need it.` });
       },
       source: () => activeAnswer ? activeAnswer.asked.map(({ seq }) => seq) : activeHuman && activeSourceMessageSeq !== undefined ? [activeSourceMessageSeq] : [],
-      onAsked: ({ id, commodoreId, commodoreAlias, question, retryOf }, messageSeq, joined) => {
-        if (activeHuman && turnActive) askedHere.add(messageSeq);
-        if (activeAnswer) answerSettled = true;
+      onAsked: ({ id, commodoreId, commodoreAlias, question, retryOf }, messageSeq, how) => {
+        if (how !== "person") {
+          if (activeHuman && messageSeq === activeSourceMessageSeq) askedHere.add(messageSeq);
+          if (activeAnswer) answerSettled = true;
+        }
         appendTranscript({
           kind: "question", questionId: id, commodoreId, commodoreAlias, question: maskSensitiveText(question), messageSeq,
-          ...(joined ? { joined: true as const } : retryOf ? { retryOf } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          ...(how === "joined" ? { joined: true as const } : retryOf ? { retryOf } : {}), ...(activeTurnId && how !== "person" ? { turnId: activeTurnId } : {}),
         });
       },
       blocked: () => activeReport.length > 0 || stopping || turnAborted || disposed,

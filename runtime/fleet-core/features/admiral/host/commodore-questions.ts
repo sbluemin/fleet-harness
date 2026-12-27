@@ -68,8 +68,8 @@ export interface CommodoreQuestionsDeps {
   readonly onUndelivered?: (aliases: string[], outcome: QuestionOutcome) => void;
   /** 지금 턴이 답하고 있는 사람의 말. */
   readonly source?: () => readonly number[];
-  /** 물었거나 앞 질문에 이었다. `messageSeq`는 이번에 이어진 말이다. */
-  readonly onAsked?: (question: AdmiralCommodoreQuestion, messageSeq: number, joined: boolean) => void;
+  /** `messageSeq`는 이번에 이어진 말이다. `person`은 사람이 다시 물은 것이라 지금 도는 턴과 관계없다. */
+  readonly onAsked?: (question: AdmiralCommodoreQuestion, messageSeq: number, how: "asked" | "joined" | "person") => void;
   /** 입안 턴에서 물은 것은 갑판이 받는다. 받았으면 true. */
   readonly onDeck?: (commodoreId: string, question: string) => boolean;
   /** 자동 보고 등 도구를 쓰면 안 되는 턴. */
@@ -288,7 +288,7 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     };
     items.push(row);
     save();
-    if (messageSeqs.length) deps.onAsked?.(row, messageSeqs[0]!, false);
+    if (messageSeqs.length) deps.onAsked?.(row, messageSeqs[0]!, link ? "person" : "asked");
     schedule();
     return { queryId, commodoreAlias: sent.commodoreAlias, expiresAt };
   };
@@ -302,7 +302,7 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     if (messageSeq !== undefined && !row.messageSeqs?.includes(messageSeq)) {
       const messageSeqs = [...(row.messageSeqs ?? []), messageSeq];
       update(queryId, { messageSeqs });
-      deps.onAsked?.({ ...row, messageSeqs }, messageSeq, true);
+      deps.onAsked?.({ ...row, messageSeqs }, messageSeq, "joined");
     }
     return { queryId, commodoreAlias: row.commodoreAlias, expiresAt: row.expiresAt };
   };

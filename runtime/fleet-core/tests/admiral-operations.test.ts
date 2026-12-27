@@ -1282,6 +1282,44 @@ describe("Admiral operation waves", () => {
     await bay.host.dispose();
   });
 
+  it("keeps a person's retry apart from the turn it lands in", async () => {
+    let inbox!: Parameters<NonNullable<AdmiralCommodorePort["connectQueryInbox"]>>[0];
+    const asked: { to: string; id: string }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (to, { queryId }) => { asked.push({ to, id: queryId }); return { commodoreId: to, commodoreAlias: names[to as Bird] }; },
+      connectQueryInbox: (next) => { inbox = next; return () => undefined; },
+    });
+    await bay.settle();
+    const lose = async (at: number) => {
+      inbox.failed({ commodoreId: asked[at]!.to, queryId: asked[at]!.id, code: "commodore_no_reply", tools: [] });
+      await bay.host.runtime.waitForIdle();
+    };
+    const retry = (at: number) => bay.post("retryQuestion", { questionId: asked[at]!.id });
+    await bay.say("Old words", async () => {
+      for (const commodoreId of ["gull", "tern"]) await bay.tool("admiral_ask_commodore", { commodoreId, question: "Late?" });
+    });
+    await lose(0);
+    await lose(1);
+
+    // 새 세션에서 다른 말을 하는 동안 눌러도 옛 말은 그 세션이 아는 말이 되지 않는다.
+    await bay.restart();
+    await bay.say("New words", async () => { expect((await retry(0)).status).toBe(200); });
+    const again = last(bay.host.store.transcriptRead({ limit: 100 }).entries.filter((entry) => entry.kind === "question"));
+    expect(again).toMatchObject({ retryOf: asked[0]!.id });
+    expect(again).not.toHaveProperty("turnId");
+    // 답을 전하는 턴이 도는 동안 눌러도 그 답을 전한 것으로 치지 않는다.
+    bay.script.push(async () => { await retry(1); return " "; }, () => "It was on time.");
+    inbox.reply({ commodoreId: "gull", queryId: asked[2]!.id, text: "On time", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    expect(last(bay.prompts)).toContain("On time");
+    expect(last(bay.prompts)).not.toContain("Old words");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await bay.host.runtime.waitForIdle();
+    expect(bay.host.store.transcriptRead({ limit: 100 }).entries).toContainEqual(expect.objectContaining({ kind: "text", text: "It was on time." }));
+    expect(asked).toHaveLength(4);
+    await bay.host.dispose();
+  });
+
   it("sets a broken ledger aside and accepts new work without replaying it on restart", async () => {
     const bay = harbor();
     const dir = path.join(bay.dir, "admiral");
