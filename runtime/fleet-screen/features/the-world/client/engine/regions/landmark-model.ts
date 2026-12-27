@@ -6,16 +6,19 @@ const urls = import.meta.glob<string>("../../assets/models/landmarks/*.glb", {
   eager: true, query: "?url", import: "default",
 });
 const loader = new GLTFLoader();
-const models = new WeakMap<RegionStageContext, Promise<Group>>();
+const models = new WeakMap<RegionStageContext, Group | Promise<Group>>();
 
 // One file per region. The far stage also warms up its matching close views.
-function load(ctx: RegionStageContext): Promise<Group> {
+function load(ctx: RegionStageContext): Group | Promise<Group> {
   const cached = models.get(ctx);
   if (cached) return cached;
   const id = ctx.placement.id;
   const url = urls[`../../assets/models/landmarks/${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
-  const pending = loader.loadAsync(url).then(({ scene }) => scene).catch((error: unknown) => {
+  const pending = loader.loadAsync(url).then(({ scene }) => {
+    models.set(ctx, scene);
+    return scene;
+  }).catch((error: unknown) => {
     models.delete(ctx);
     throw error;
   });
@@ -48,10 +51,7 @@ export function landmark(
 ): Group {
   const root = new Group();
   root.name = name;
-  void load(ctx).then((model) => {
-    let parent: Object3D | null = root;
-    while (parent && !(parent instanceof Scene)) parent = parent.parent;
-    if (!parent) return;
+  const mount = (model: Group): void => {
     const part = model.getObjectByName(name);
     if (!(part instanceof Mesh)) throw new Error(`Missing landmark mesh: ${name}`);
     const material = name === "Panes" ? ctx.materials.window : painted(ctx);
@@ -65,6 +65,16 @@ export function landmark(
     mesh.castShadow = !far;
     mesh.receiveShadow = true;
     root.add(mesh);
-  }).catch((error: unknown) => console.warn(`[the-world] Failed to load ${name}`, error));
+  };
+  const model = load(ctx);
+  if (model instanceof Group) {
+    mount(model);
+  } else {
+    void model.then((loaded) => {
+      let parent: Object3D | null = root;
+      while (parent && !(parent instanceof Scene)) parent = parent.parent;
+      if (parent) mount(loaded);
+    }).catch((error: unknown) => console.warn(`[the-world] Failed to load ${name}`, error));
+  }
   return root;
 }
