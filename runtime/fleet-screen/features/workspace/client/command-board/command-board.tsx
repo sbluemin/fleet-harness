@@ -1178,7 +1178,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
   const activatedColumnButtonRef = useRef<HTMLButtonElement | null>(null);
   const boardReady = store.viewMode === "unified" && scrollReady;
   const narrowColsRef = useRef<HTMLElement | null>(null);
-  // 검색 중 첫 자동 이동 전의 열을 보관하되, 탭을 직접 고르면 그 선택을 유지한다.
+  // 검색 중 첫 자동 이동 전의 열을 보관하되, 직접 고른 열은 검색을 지워도 유지한다.
   const searchOrigin = useRef<CommandBoardColumnId | "manual" | null>(null);
   useLayoutEffect(() => { searchOrigin.current = null; }, [activeServer]);
   useLayoutEffect(() => {
@@ -2134,7 +2134,20 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
                         );
                       })}
                     </nav>
-                    <div ref={canvasScrollRef} className="command-board-canvas">
+                    <div
+                      ref={canvasScrollRef}
+                      className="command-board-canvas"
+                      onWheel={(event) => {
+                        if (!trimmedSearch || !narrowColsRef.current?.offsetWidth || event.ctrlKey) return;
+                        // 트랙패드 가로 이동과 Shift+휠도 탭을 눌러 열을 고르는 것과 같다.
+                        const dx = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+                        if (!dx || (!event.shiftKey && Math.abs(dx) <= Math.abs(event.deltaY))) return;
+                        const canvas = event.currentTarget;
+                        if (dx < 0 ? canvas.scrollLeft > 0 : canvas.scrollLeft + canvas.clientWidth < canvas.scrollWidth) {
+                          searchOrigin.current = "manual";
+                        }
+                      }}
+                    >
                       <div className="command-board-grid">
                         {COMMAND_BOARD_COLUMNS.map((col) => {
                           const colItems = visibleItems.filter((item) => item.column === col.id);
