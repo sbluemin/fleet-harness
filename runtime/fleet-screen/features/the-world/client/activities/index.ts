@@ -10,6 +10,7 @@ import { mushroomCodexActivity } from "./mushroom-codex/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { rainbowEndActivity } from "./rainbow-end/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
+import { seasonGatheringActivities } from "./season-gathering/index.js";
 import { shellSnackShareActivity } from "./shell-snack-share/index.js";
 import { snowmanActivity } from "./snowman/index.js";
 import { soundBottlesActivity } from "./sound-bottles/index.js";
@@ -27,6 +28,7 @@ import { wetlandBoatActivity } from "./wetland-boat/index.js";
  */
 export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   scenicSeatActivity,
+  ...seasonGatheringActivities,
   onsenBathActivity,
   shellSnackShareActivity,
   wetlandBoatActivity,
