@@ -3,22 +3,21 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
   Group,
   InstancedMesh,
   Matrix4,
+  Mesh,
   PlaneGeometry,
-  SphereGeometry,
-  TorusGeometry,
   Vector3,
   type Material,
 } from "three";
-import { landmark } from "../landmark-model.js";
-import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { landmark, mountLandmarkModel, paintedLandmark } from "../landmark-model.js";
+import { plantTrees, preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
-import { PaintedMeshBuilder, paintSnowRock, SNOW, transformOf } from "./alpine-geometry.js";
+import { PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
 import {
+  alpineHash,
   ALPINE_CAIRN,
   ALPINE_CAIRN_S,
   ALPINE_GATE_FEET,
@@ -36,7 +35,6 @@ import {
   ALPINE_TREES,
   besideTrail,
   PAVILION_POSTS,
-  type AlpinePlacement,
 } from "./alpine-layout.js";
 import { createAlpineFlagMaterial } from "./alpine-materials.js";
 import {
@@ -52,21 +50,13 @@ import {
 } from "./alpine-terrain.js";
 
 import { freeze, solidMesh } from "./alpine-mesh.js";
+import { createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
+import { applyAlpineTimber } from "./alpine-timber.js";
 
 const TIMBER = 0x9a5f3a;
-const TIMBER_DARK = 0x6b4029;
-const ROOF_BLUE = 0x2f6fc4;
 const ROPE = 0xe9d9b4;
-const GOLD = 0xf2b632;
 /** 하늘·눈·불·숲·땅을 뜻하는 다섯 빛 깃발. */
 const FLAG_COLORS = [0x2f7de0, 0xffffff, 0xe8433f, 0x2fae63, 0xf7c52b] as const;
-
-/** 넓은 숲 한 덩이 대신 네 방향으로 나눠 화면 밖 나무를 건너뛴다. */
-function byQuadrant(items: readonly AlpinePlacement[]): readonly (readonly AlpinePlacement[])[] {
-  const out: AlpinePlacement[][] = [[], [], [], []];
-  for (const item of items) out[(item.x > 0 ? 1 : 0) + (item.z > 0 ? 2 : 0)]!.push(item);
-  return out.filter((list) => list.length > 0);
-}
 
 // ─── 깃발 줄 ──────────────────────────────────────────────────────────────
 
@@ -156,17 +146,40 @@ function buildFlags(lines: readonly FlagLine[], mat: Material): InstancedMesh {
 
 // ─── 사람이 만든 것 ─────────────────────────────────────────────────────────
 
-function addLampPosts(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  for (const lamp of ALPINE_LAMPS.slice(0, -1)) {
-    const y = ctx.groundHeight(lamp.x, lamp.z);
-    b.post(lamp.x, y - 0.3, lamp.z, 2.75, 0.1, TIMBER);
-    b.box(lamp.x, y + 2.42, lamp.z, 0.52, 0.08, 0.52, TIMBER_DARK, lamp.yaw);
-    b.add(new ConeGeometry(0.42, 0.34, 4), transformOf(lamp.x, y + 3.02, lamp.z, lamp.yaw + Math.PI / 4), (_x, _y, _z, _nx, ny, _nz, out) => out.setHex(ny > 0.2 ? SNOW : ROOF_BLUE));
-    b.add(new ConeGeometry(0.4, 0.34, 6), transformOf(lamp.x, y + 0.08, lamp.z), paintSnowRock);
+// 원본은 보존하고 정점 색과 UV가 같은 배치끼리 한 번만 그린다.
+class PropBatch {
+  private readonly parts: BufferGeometry[] = [];
+
+  constructor(private readonly model: Group) {}
+
+  add(name: string, matrix: Matrix4): void {
+    this.parts.push(part(this.model, name).clone().applyMatrix4(matrix));
+  }
+
+  span(name: "Rail" | "Rope", from: Vector3, to: Vector3, width = 1): void {
+    const geo = part(this.model, name).clone();
+    if (name === "Rope") {
+      const pos = geo.getAttribute("position");
+      for (let i = 0; i < pos.count; i++) {
+        const t = pos.getZ(i);
+        pos.setY(i, pos.getY(i) - 0.8 * t * (1 - t));
+      }
+      geo.computeVertexNormals();
+    }
+    const origin = name === "Rail" ? from.clone().lerp(to, 0.5) : from;
+    const matrix = new Matrix4().lookAt(to, from, new Vector3(0, 1, 0));
+    matrix.scale(new Vector3(width, width, from.distanceTo(to))).setPosition(origin);
+    this.parts.push(geo.applyMatrix4(matrix));
+  }
+
+  mesh(material: Material): Mesh {
+    const geometry = mergeGeometries(this.parts);
+    if (!geometry) throw new Error("Incompatible alpine prop attributes");
+    return solidMesh(geometry, material);
   }
 }
 
-function addRopes(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+function addRopes(b: PropBatch, ctx: RegionStageContext): void {
   const spans = [...ALPINE_ROPE_SPANS.map(([a, b]) => [a, b, -1] as const), [...ALPINE_RIDGE_SPAN, 1] as const];
   for (const [from, to, side] of spans) {
     const count = Math.max(1, Math.round((to - from) / 4.6));
@@ -175,15 +188,9 @@ function addRopes(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
       const s = from + ((to - from) * i) / count;
       const p = besideTrail(s, side * (sampleAlpineTrail(s).halfWidth + 0.15));
       const y = ctx.groundHeight(p.x, p.z);
-      b.post(p.x, y - 0.35, p.z, 1.4, 0.085, TIMBER_DARK, 5);
-      b.add(new ConeGeometry(0.12, 0.12, 5), transformOf(p.x, y + 1.1, p.z), SNOW);
+      b.add("RopePost", transformOf(p.x, y, p.z, p.yaw));
       const top = new Vector3(p.x, y + 0.9, p.z);
-      if (prev) {
-        const mid = new Vector3().addVectors(prev, top).multiplyScalar(0.5);
-        mid.y -= 0.2;
-        b.beam(prev, mid, 0.035, ROPE);
-        b.beam(mid, top, 0.035, ROPE);
-      }
+      if (prev) b.span("Rope", prev, top);
       prev = top;
     }
   }
@@ -192,19 +199,67 @@ function addRopes(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
 const HUT_HALF_WIDTH = 1.75;
 const HUT_HALF_LENGTH = 1.95;
 
-function addHut(root: Group, ctx: RegionStageContext, b: PaintedMeshBuilder): void {
-  const hut = landmark(ctx, "Lodge");
-  hut.position.set(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z);
-  hut.rotation.y = ALPINE_HUT_YAW;
-  root.add(hut);
-  const m = transformOf(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z, ALPINE_HUT_YAW);
-  const at = (lx: number, ly: number, lz: number): Matrix4 => m.clone().multiply(transformOf(lx, ly, lz));
-  const slab = (w: number, h: number, d: number): BufferGeometry => new BoxGeometry(w, h, d);
-  // 문은 정면 왼쪽이고 산길은 오른쪽이라, 의자는 산길을 보는 옆벽에 붙인다.
-  const trailSide = hutTrailSide();
-  const seat = trailSide * (HUT_HALF_WIDTH + 0.55);
-  b.add(slab(0.42, 0.1, 1.5), at(seat, 0.55, -0.1), 0xc98a55);
-  for (const dz of [-0.7, 0.5]) b.add(slab(0.34, 0.4, 0.12), at(seat, 0.32, dz), TIMBER_DARK);
+function part(model: Group, name: string): BufferGeometry {
+  const mesh = model.getObjectByName(name);
+  if (!(mesh instanceof Mesh)) throw new Error(`Missing alpine mesh: ${name}`);
+  return mesh.geometry;
+}
+
+function addFixtures(root: Group, ctx: RegionStageContext, model: Group, lines: readonly FlagLine[]): void {
+  const trail = new PropBatch(model);
+  const stone = new PropBatch(model);
+  const snow = new PropBatch(model);
+  const hut = transformOf(ALPINE_HUT.x, ALPINE_HUT.y, ALPINE_HUT.z, ALPINE_HUT_YAW);
+  const seat = hutTrailSide() * (HUT_HALF_WIDTH + 0.55);
+  trail.add("Bench", hut.clone().multiply(transformOf(seat, 0.1, -0.1, 0, 0.84, 1, 1.5 / 1.9)));
+  stone.add("LodgeBase", hut);
+  for (const lamp of ALPINE_LAMPS.slice(0, -1)) {
+    trail.add("Lamp", transformOf(lamp.x, ctx.groundHeight(lamp.x, lamp.z), lamp.z, lamp.yaw));
+  }
+  for (const foot of ALPINE_GATE_FEET) {
+    const pose = transformOf(foot.x, ctx.groundHeight(foot.x, foot.z), foot.z, foot.yaw);
+    stone.add("Gate", pose);
+    snow.add("GateSnow", pose);
+    trail.add("GateFinial", pose);
+  }
+  const cairn = transformOf(ALPINE_CAIRN.x, ALPINE_CAIRN.y, ALPINE_CAIRN.z);
+  stone.add("Cairn", cairn);
+  snow.add("CairnSnow", cairn);
+  trail.add("CairnFinial", cairn);
+  ALPINE_SNOWMEN.forEach((man, i) => {
+    const front = sampleAlpineTrail(queryAlpineTrail(man.x, man.z, createAlpineTrailHit()).s);
+    const yaw = Math.atan2(front.x - man.x, front.z - man.z);
+    const pose = transformOf(man.x, ctx.groundHeight(man.x, man.z), man.z, yaw, man.scale);
+    snow.add("SnowBody", pose);
+    trail.add(`SnowFriend${i}`, pose);
+  });
+  for (const line of lines) {
+    for (const end of [line.a, line.b]) {
+      const ground = ctx.groundHeight(end.x, end.z);
+      const height = end.y - ground;
+      if (height > 0.3 && height < 7
+        && Math.hypot(end.x - ALPINE_HUT.x, end.z - ALPINE_HUT.z) > 3
+        && Math.hypot(end.x - ALPINE_PAVILION.x, end.z - ALPINE_PAVILION.z) > 1) {
+        trail.add("FlagPost", transformOf(end.x, ground - 0.4, end.z, 0, 1, height + 0.5, 1));
+      }
+    }
+  }
+  addRopes(trail, ctx);
+  addTrailStops(trail);
+  addOverlook(trail);
+
+  // 건물과 목제 소품은 같은 나뭇결·기와 그림을 쓴다.
+  const timber = paintedLandmark(ctx);
+  applyAlpineTimber(timber);
+  const lodge = solidMesh(part(model, "Lodge"), timber);
+  lodge.name = "Lodge";
+  lodge.matrix.copy(hut);
+  const belfry = solidMesh(part(model, "Belfry"), timber);
+  belfry.name = "Belfry";
+  belfry.matrix.makeTranslation(ALPINE_OVERLOOK.x, ALPINE_OVERLOOK.y, ALPINE_OVERLOOK.z);
+  root.add(lodge, belfry, trail.mesh(timber));
+  root.add(stone.mesh(createAlpineSurfaceMaterial("rock")));
+  root.add(snow.mesh(createAlpineSurfaceMaterial("snow")));
 }
 
 /** 정면 창: [가로, 높이, 너비, 키]. */
@@ -219,34 +274,14 @@ function hutTrailSide(): number {
   return (front.x - ALPINE_HUT.x) * Math.cos(ALPINE_HUT_YAW) - (front.z - ALPINE_HUT.z) * Math.sin(ALPINE_HUT_YAW) > 0 ? 1 : -1;
 }
 
-/** 납작한 돌을 쌓은 탑. */
-function addCairn(b: PaintedMeshBuilder, x: number, y: number, z: number, radius: number, stones: number): number {
-  let top = y - 0.15;
-  for (let i = 0; i < stones; i += 1) {
-    const r = radius * (1 - (i / stones) * 0.72);
-    const h = r * 0.62 + 0.12;
-    b.add(new CylinderGeometry(r * 0.86, r, h, 7), transformOf(x + Math.sin(i * 2.4) * r * 0.12, top + h / 2, z + Math.cos(i * 2.4) * r * 0.12, i * 0.9, 1, 1, 1, Math.sin(i * 1.7) * 0.05, Math.cos(i * 2.1) * 0.05), paintSnowRock);
-    top += h * 0.94;
-  }
-  return top;
-}
-
-/** 산길 중간의 볼거리: 들머리 돌기둥, 나무다리, 돌탑, 남쪽 쉼터. */
-function addTrailStops(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  for (const foot of ALPINE_GATE_FEET) {
-    const top = addCairn(b, foot.x, ctx.groundHeight(foot.x, foot.z), foot.z, 0.75, 7);
-    b.add(new SphereGeometry(0.2, 8, 6), transformOf(foot.x, top + 0.1, foot.z), GOLD);
-  }
-  const cairnTop = addCairn(b, ALPINE_CAIRN.x, ALPINE_CAIRN.y, ALPINE_CAIRN.z, 1.15, 9);
-  b.post(ALPINE_CAIRN.x, cairnTop - 0.4, ALPINE_CAIRN.z, 1.1, 0.07, TIMBER);
-
+function addTrailStops(b: PropBatch): void {
   // 나무다리: 널판, 휘어진 난간, 양 끝 기둥.
   const yaw = Math.atan2(ALPINE_BRIDGE.dirX, ALPINE_BRIDGE.dirZ);
   const deckY = (along: number): number => sampleAlpineTrail(ALPINE_BRIDGE_S + along).y + 0.06;
   for (let i = 0; i < 13; i += 1) {
     const along = (i - 6) * (ALPINE_BRIDGE_HALF_LENGTH / 6.2);
     const p = bridgeToRegion(along, 0);
-    b.box(p.x, deckY(along) - 0.08, p.z, ALPINE_BRIDGE_HALF_WIDTH * 2 + 0.3, 0.14, 0.44, i % 2 ? 0xc98a55 : 0xb87846, yaw);
+    b.add("Plank", transformOf(p.x, deckY(along), p.z, yaw, (ALPINE_BRIDGE_HALF_WIDTH * 2 + 0.3) / 3.9, 1, 1));
   }
   for (const side of [-1, 1]) {
     let prev: Vector3 | null = null;
@@ -255,78 +290,40 @@ function addTrailStops(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
       const p = bridgeToRegion(along, side * (ALPINE_BRIDGE_HALF_WIDTH + 0.05));
       const end = i === 0 || i === 6;
       const y = deckY(along);
-      b.post(p.x, y - 0.5, p.z, end ? 1.9 : 1.45, end ? 0.14 : 0.07, end ? 0xc9493f : TIMBER);
-      if (end) b.add(new ConeGeometry(0.2, 0.2, 6), transformOf(p.x, y + 1.48, p.z), SNOW);
+      b.add(end ? "Pier" : "RailPost", transformOf(p.x, y, p.z, yaw, end ? 1 : 0.72));
       const top = new Vector3(p.x, y + 0.85, p.z);
-      if (prev) b.beam(prev, top, 0.06, TIMBER);
+      if (prev) b.span("Rail", prev, top);
       prev = top;
     }
     const a = bridgeToRegion(-ALPINE_BRIDGE_HALF_LENGTH - 0.4, side * 1.3);
     const c = bridgeToRegion(ALPINE_BRIDGE_HALF_LENGTH + 0.4, side * 1.3);
-    b.beam(new Vector3(a.x, deckY(-3) - 0.3, a.z), new Vector3(c.x, deckY(3) - 0.3, c.z), 0.17, TIMBER_DARK);
+    b.span("Rail", new Vector3(a.x, deckY(-3) - 0.3, a.z), new Vector3(c.x, deckY(3) - 0.3, c.z), 1.7);
   }
-
-  // 남쪽 쉼터: 골짜기를 보는 긴 의자 둘과 길잡이 말뚝.
   for (const bench of ALPINE_REST_BENCHES) {
-    b.box(bench.x, bench.y + 0.45, bench.z, 0.5, 0.1, 1.9, 0xc98a55, bench.yaw);
-    b.box(bench.x, bench.y + 0.2, bench.z, 0.36, 0.4, 0.16, TIMBER_DARK, bench.yaw);
+    b.add("Bench", transformOf(bench.x, bench.y, bench.z, bench.yaw));
   }
   const sign = besideTrail(ALPINE_REST_S, -3.9);
-  b.post(sign.x, sign.y - 0.3, sign.z, 2.5, 0.09, TIMBER);
-  b.box(sign.x, sign.y + 1.9, sign.z, 0.09, 0.3, 1.2, 0xe8433f, sign.yaw + 0.5);
-  b.box(sign.x, sign.y + 1.5, sign.z, 0.09, 0.3, 1.0, 0x2f7de0, sign.yaw - 0.6);
+  b.add("Sign", transformOf(sign.x, sign.y, sign.z, sign.yaw));
 }
 
-/** 눈사람. 산길을 바라본다. */
-function addSnowmen(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const hats = [0x2f7de0, 0xe8433f, 0xf7c52b];
-  ALPINE_SNOWMEN.forEach((man, i) => {
-    const front = nearestTrailPoint(man.x, man.z);
-    const m = transformOf(man.x, ctx.groundHeight(man.x, man.z), man.z, Math.atan2(front.x - man.x, front.z - man.z), man.scale);
-    const at = (x: number, y: number, z: number): Matrix4 => m.clone().multiply(transformOf(x, y, z));
-    b.add(new SphereGeometry(0.62, 14, 10), at(0, 0.5, 0), SNOW, true);
-    b.add(new SphereGeometry(0.43, 14, 10), at(0, 1.3, 0), SNOW, true);
-    b.add(new TorusGeometry(0.36, 0.09, 5, 14).rotateX(Math.PI / 2), at(0, 0.99, 0), hats[(i + 1) % 3]!);
-    b.add(new ConeGeometry(0.34, 0.56, 8), at(0, 1.88, -0.04), hats[i]!);
-    b.add(new SphereGeometry(0.1, 6, 5), at(0, 2.18, -0.04), SNOW);
-    b.add(new ConeGeometry(0.07, 0.34, 6).rotateX(Math.PI / 2), at(0, 1.28, 0.55), 0xf08a2c);
-    for (const side of [-1, 1]) b.add(new SphereGeometry(0.055, 6, 5), at(side * 0.15, 1.42, 0.38), 0x22304a);
-    for (let k = 0; k < 2; k += 1) b.add(new SphereGeometry(0.05, 6, 5), at(0, 0.45 + k * 0.25, 0.6), 0x22304a);
-  });
-}
-
-function nearestTrailPoint(x: number, z: number): { x: number; z: number } {
-  return sampleAlpineTrail(queryAlpineTrail(x, z, createAlpineTrailHit()).s);
-}
-
-function addOverlook(root: Group, ctx: RegionStageContext, b: PaintedMeshBuilder): void {
+function addOverlook(b: PropBatch): void {
   const { x, y, z } = ALPINE_OVERLOOK;
-  const belfry = landmark(ctx, "Belfry");
-  belfry.position.set(x, y, z);
-  root.add(belfry);
   // 골짜기 쪽 난간. 산길이 들어오는 남쪽은 비운다.
   let prev: Vector3 | null = null;
   for (let i = 0; i <= 11; i += 1) {
     const a = -2.05 + (i / 11) * 2.95;
     const px = x + Math.cos(a) * 6.5;
     const pz = z + Math.sin(a) * 6.5;
-    b.post(px, y - 0.3, pz, 1.45, 0.12, TIMBER);
-    b.add(new ConeGeometry(0.17, 0.16, 6), transformOf(px, y + 1.2, pz), SNOW);
-    const top = new Vector3(px, y + 1.0, pz);
+    b.add("RailPost", transformOf(px, y, pz, -a));
+    const top = new Vector3(px, y + 1, pz);
     if (prev) {
-      b.beam(prev, top, 0.06, TIMBER);
-      b.beam(prev.clone().setY(y + 0.5), top.clone().setY(y + 0.5), 0.05, TIMBER);
+      b.span("Rail", prev, top);
+      b.span("Rail", prev.clone().setY(y + 0.5), top.clone().setY(y + 0.5), 0.67);
     }
     prev = top;
   }
-  // 망원경
-  const tx = x + 4.7;
-  const tz = z + 1.2;
-  b.post(tx, y, tz, 1.15, 0.07, TIMBER_DARK);
-  b.add(new CylinderGeometry(0.13, 0.17, 0.95, 8).rotateZ(-Math.PI / 2), transformOf(tx + 0.1, y + 1.28, tz, 0, 1, 1, 1, 0, -0.12), GOLD);
-  // 깃대
-  b.post(ALPINE_MAST.x, y - 0.3, ALPINE_MAST.z, 10, 0.15, TIMBER, 7);
-  b.add(new SphereGeometry(0.26, 8, 6), transformOf(ALPINE_MAST.x, y + 9.8, ALPINE_MAST.z), GOLD);
+  b.add("Scope", transformOf(x + 4.7, y, z + 1.2));
+  b.add("Mast", transformOf(ALPINE_MAST.x, y, ALPINE_MAST.z));
 }
 
 function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
@@ -351,36 +348,71 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
 }
 
 export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFrame) => void {
-  const trees = treeMaterials(ctx);
-  for (const variant of [0, 1]) {
-    for (const list of byQuadrant(ALPINE_TREES.filter((t) => t.variant === variant))) {
-      plantTrees(root, variant === 0 ? "alpine-spruce-a" : "alpine-spruce-b", trees,
-        list.map((t) => ({ ...t, y: ctx.groundHeight(t.x, t.z) - 0.25 })), true);
+  const materials = treeMaterials(ctx);
+  const batches = (["a", "b", "far"] as const).map((id) => {
+    const meshes: InstancedMesh[] = [];
+    withTree(root, `alpine-spruce-${id}`, ({ trunk, crown }) => {
+      for (const geometry of [trunk, crown]) {
+        if (!geometry) continue;
+        const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : materials.crown, ALPINE_TREES.length);
+        mesh.castShadow = id !== "far";
+        mesh.receiveShadow = true;
+        mesh.count = 0;
+        root.add(freeze(mesh));
+        meshes.push(mesh);
+      }
+    });
+    return { meshes, count: 0 };
+  });
+  const trees = ALPINE_TREES.map(({ x, z, yaw, scale, variant }) => {
+    const y = ctx.groundHeight(x, z) - 0.25;
+    const width = scale * (0.69 + 0.4 * alpineHash(x, z, 131));
+    const height = scale * (0.92 + 0.18 * alpineHash(x, z, 133));
+    const near = transformOf(x, y, z, yaw, width, height, width);
+    // 원경 한 종의 높이를 두 근경 모델의 수관 끝에 맞춘다.
+    const far = transformOf(x, y, z, yaw, width, height * (variant === 0 ? 6.175 : 5.171) / 5.92, width);
+    return { x, y, z, variant, near, far, close: false };
+  });
+
+  // 경계에서 앞뒤로 걸을 때 수관이 깜빡이지 않게 한다. 소속이 바뀔 때만 버퍼를 갱신한다.
+  let dirty = true;
+  const last = new Vector3(Infinity, Infinity, Infinity);
+  return ({ cameraX, cameraY, cameraZ }) => {
+    if (last.x === cameraX && last.y === (cameraY ?? 0) && last.z === cameraZ) return;
+    last.set(cameraX, cameraY ?? 0, cameraZ);
+    for (const tree of trees) {
+      const dy = cameraY === undefined ? 0 : cameraY - tree.y;
+      const distanceSq = (cameraX - tree.x) ** 2 + (cameraZ - tree.z) ** 2 + dy * dy;
+      const close = distanceSq < (tree.close ? 64 : 56) ** 2;
+      if (close !== tree.close) {
+        tree.close = close;
+        dirty = true;
+      }
     }
-  }
-  return () => {};
+    if (!dirty) return;
+    dirty = false;
+    for (const batch of batches) batch.count = 0;
+    for (const tree of trees) {
+      const batch = batches[tree.close ? tree.variant : 2]!;
+      for (const mesh of batch.meshes) mesh.setMatrixAt(batch.count, tree.close ? tree.near : tree.far);
+      batch.count++;
+    }
+    for (const batch of batches) {
+      for (const mesh of batch.meshes) {
+        mesh.count = batch.count;
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+      }
+    }
+  };
 }
 
 export function addProps(root: Group, ctx: RegionStageContext, solid: Material) {
   const lines = buildFlagLines(ctx);
-  const trail = new PaintedMeshBuilder();
-  addLampPosts(trail, ctx);
-  addRopes(trail, ctx);
-  addTrailStops(trail, ctx);
-  addSnowmen(trail, ctx);
-  root.add(solidMesh(trail.build(), solid));
-
+  mountLandmarkModel(ctx, root, (model) => addFixtures(root, ctx, model, lines));
   const built = new PaintedMeshBuilder();
-  addHut(root, ctx, built);
-  addOverlook(root, ctx, built);
   for (const line of lines) {
     for (let i = 0; i < 8; i += 1) built.beam(pointOnLine(line, i / 8), pointOnLine(line, (i + 1) / 8), 0.025, ROPE);
-    for (const end of [line.a, line.b]) {
-      const ground = ctx.groundHeight(end.x, end.z);
-      if (end.y - ground < 7 && end.y - ground > 0.3 && Math.hypot(end.x - ALPINE_HUT.x, end.z - ALPINE_HUT.z) > 3 && Math.hypot(end.x - ALPINE_PAVILION.x, end.z - ALPINE_PAVILION.z) > 1) {
-        built.post(end.x, ground - 0.4, end.z, end.y - ground + 0.5, 0.1, TIMBER);
-      }
-    }
   }
   root.add(solidMesh(built.build(), solid));
 
