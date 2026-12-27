@@ -6672,18 +6672,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !store.standupOpen
     && !pondViewOpen;
 
-  const collectionActions = {
-    villages: snapshot.villages,
-    initialPropId,
-    onWear: wearNewProp,
-    onVisit: (id: WorldRegionSite["id"] | "plaza") => {
-      const region = WORLD_REGION_SITES.find(site => site.id === id);
-      handleCloseStampBook();
-      if (region) handleWarpToRegion(region);
-      else handleWarpToPlaza();
-    },
-  };
-
   const entryLoadingHidden =
     store.lifecycle === "diving"
     && (store.entryCanceling || (!store.resumeDive && store.entryStage !== "revealing" && store.entryStage !== "ready"));
@@ -7956,7 +7944,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
             <WorldStampBook
-              collection={collectionActions}
+              collection={{
+                villages: snapshot.villages,
+                initialPropId,
+                onWear: wearNewProp,
+                onVisit: id => {
+                  const region = WORLD_REGION_SITES.find(site => site.id === id);
+                  handleCloseStampBook();
+                  if (region) handleWarpToRegion(region);
+                  else handleWarpToPlaza();
+                },
+              }}
               open
               unlockedStamps={store.unlockedStamps}
               caughtFishCounts={store.caughtFishCounts}
