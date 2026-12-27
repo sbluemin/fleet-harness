@@ -4,16 +4,23 @@ import type { WorldProp, WorldPropLevel } from "./contract.js";
 import { getWorldProp } from "./index.js";
 
 // Hue turns in sixths. Keep the brass, eyes and cream details in their original paint.
+const accent = { radio: 1, beacon: 2, squirrel: 3, keepGold: 4, ink: 5, duck: 6, gull: 7, comet: 8 };
 const palettes: Record<string, [number, number, number]> = {
-  "harbor-pirate": [3.15, 5.65, 5],
-  "spa-farm-duck": [3.3, 4.9, 6],
-  "harbor-gull": [-1.5, 1.4, 7],
-  "sky-wizard-hat": [-1.45, 1.2, 4],
-  "sky-comet": [1.3, -1.8, 4],
-  "uniforms-radio": [1.8, -1.65, 1],
-  "harbor-lantern": [3.45, 5.4, 2],
-  "forest-snow-squirrel": [3.6, 4.8, 3],
-  "sky-galaxy": [-1.35, 1.25, 4],
+  "harbor-pirate": [3.15, 5.65, accent.ink],
+  "spa-farm-duck": [3.3, 4.9, accent.duck],
+  "harbor-gull": [-1.5, 1.4, accent.gull],
+  "sky-wizard-hat": [-1.45, 1.2, accent.keepGold],
+  "sky-comet": [1.3, -1.8, accent.comet],
+  "spa-farm-glasses": [3.2, 5.1, accent.ink],
+  "spring-bee": [1.45, -1.55, accent.keepGold],
+  "winter-penguin": [-1.1, 1.25, accent.keepGold],
+  "harbor-crab": [.52, -.68, 0],
+  "uniforms-beret": [3.5, -1.15, 0],
+  "forest-snow-scarlet-cap": [3.75, -1.18, 0],
+  "uniforms-radio": [1.8, -1.65, accent.radio],
+  "harbor-lantern": [3.45, 5.4, accent.beacon],
+  "forest-snow-squirrel": [3.6, 4.8, accent.squirrel],
+  "sky-galaxy": [-1.35, 1.25, accent.keepGold],
 };
 
 // Seasonal sets use the same treatments even before a model-specific accent is chosen.
@@ -30,22 +37,28 @@ vec3 propPaint(vec3 rgb) {
   float hi = max(rgb.r, max(rgb.g, rgb.b));
   float lo = min(rgb.r, min(rgb.g, rgb.b));
   float d = hi - lo;
-  if (finish.y == 5. && hi < .09) {
+  if (finish.y == ${accent.ink}. && hi < .09) {
     return finish.x < 4. ? vec3(.014,.21,.39) : vec3(.47,.028,.16);
+  }
+  if (finish.y == ${accent.squirrel}. && rgb.r > .95 && rgb.g > .65 && rgb.b < .35) {
+    return finish.x < 4. ? vec3(.03, .87, .82) : vec3(.77, .26, 1.);
   }
   if (hi < .075 || d < hi * .38) return rgb;
   float h = hi == rgb.r ? (rgb.g-rgb.b)/d : hi == rgb.g ? 2.+(rgb.b-rgb.r)/d : 4.+(rgb.r-rgb.g)/d;
   h = mod(h, 6.);
-  if (finish.y == 1. && (h < 2. || h > 4.5)) return rgb;
-  if (finish.y == 1.) { lo += .025; d = max(d, .23); }
-  if (finish.y == 2. && h > .35 && h < 5.) return rgb;
-  if (finish.y == 3.) {
+  if (finish.y == ${accent.radio}. && (h < 2. || h > 4.5)) return rgb;
+  if (finish.y == ${accent.radio}.) { lo += .025; d = max(d, .23); }
+  if (finish.y == ${accent.beacon}. && h > .35 && h < 5.) return rgb;
+  if (finish.y == ${accent.squirrel}.) {
     if (h > .36 && h < .58 && lo < .05) h = 5.8;
     if (h < 5.4 || hi < .8) return rgb;
   }
-  if (finish.y == 4. && h < 1.3) return rgb;
-  if (finish.y == 6. && h > .12 && h < 1.3) return rgb;
-  if (finish.y == 7. && h < 2.) return rgb;
+  if (finish.y == ${accent.keepGold}. && h < 1.3) return rgb;
+  if (finish.y == ${accent.duck}. && h > .12 && h < 1.3) return rgb;
+  if (finish.y == ${accent.gull}. && h > .2 && h < 2.) return rgb;
+  if (finish.y == ${accent.comet}. && h < 1.3) {
+    return finish.x > 0. ? vec3(1.,.48,.14) : vec3(1.,.72,.92);
+  }
   vec3 wheel = abs(mod(h + finish.x + vec3(0., 4., 2.), 6.) - 3.) - 1.;
   return lo + d * clamp(wheel, 0., 1.);
 }
@@ -84,7 +97,7 @@ vec3 propGlow(vec3 lit, vec3 p) {
     beam = .5 + .5*cos(length(p.xz)*16. - finish.w*2.);
   }
   float bright = smoothstep(.15, .65, max(lit.r,max(lit.g,lit.b)));
-  return lit + (1. - lit) * glow * bright * (.03 + .06*pulse + beam*.72);
+  return lit + (1. - lit) * glow * bright * (.03 + .06*pulse + beam*.58);
 }`;
 
 export function propMaterial(prop: WorldProp, style: PropFinish) {
