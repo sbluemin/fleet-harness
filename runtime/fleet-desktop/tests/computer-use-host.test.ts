@@ -215,6 +215,41 @@ describe("Desktop-owned computer use", () => {
     recorder.dispose();
   });
 
+  it("distinguishes active recording busy from full unretrieved retention slots", async () => {
+    const recorder = createRecorder();
+    const frame = Buffer.from("frame");
+    const startAndAutoFinish = async (id: string) => {
+      let releaseSecond!: () => void;
+      let calls = 0;
+      const capture = async () => {
+        calls += 1;
+        if (calls === 2) await new Promise<void>((resolve) => { releaseSecond = resolve; });
+        return frame;
+      };
+      await recorder.run({ action: "start", id }, capture);
+      return async () => {
+        await vi.advanceTimersByTimeAsync(10_500);
+        releaseSecond?.();
+        await settle();
+      };
+    };
+
+    const finish1 = await startAndAutoFinish("r1");
+    await expect(recorder.run({ action: "start", id: "r2" }, async () => frame)).rejects.toThrow("record_busy_active");
+
+    // Let three recordings reach max duration without stop so all retention slots fill.
+    await finish1();
+    const finish2 = await startAndAutoFinish("r2");
+    await finish2();
+    const finish3 = await startAndAutoFinish("r3");
+    await finish3();
+
+    await expect(recorder.run({ action: "start", id: "r4" }, async () => frame)).rejects.toThrow("record_busy_full");
+    await expect(recorder.run({ action: "stop", id: "r1" })).resolves.toMatchObject({ status: "stopped" });
+    await expect(recorder.run({ action: "start", id: "r4" }, async () => frame)).resolves.toEqual({ status: "started" });
+    recorder.dispose();
+  });
+
   it("caps simultaneous helpers, kills them as the stream ends, and replaces revoked credentials", async () => {
     const h = harness();
     h.host.sync([]); // The supervisor has not proved the home Console yet.

@@ -1,13 +1,14 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
   DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES,
-  DESKTOP_RECORD_MAX_CAPTURE_GAPS, DESKTOP_RECORD_MAX_EDGE, DESKTOP_RECORD_MAX_MS, DESKTOP_RECORD_MAX_SEGMENTS,
+  DESKTOP_RECORD_MAX_CAPTURE_GAPS, DESKTOP_RECORD_MAX_EDGE, DESKTOP_RECORD_MAX_MS, DESKTOP_RECORD_MAX_RETAINED,
+  DESKTOP_RECORD_MAX_SEGMENTS, DESKTOP_RECORD_RETAIN_MS,
   type DesktopRecordCommand, type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
 import { createWebpEncoder } from "./record-webp.js";
 
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
-const RETAIN_MS = 120_000;
+const RETAIN_MS = DESKTOP_RECORD_RETAIN_MS;
 type Clip = Extract<DesktopRecordReply, { status: "stopped" }>;
 type Job = {
   readonly cancel: AbortController;
@@ -16,10 +17,14 @@ type Job = {
   expiry?: NodeJS.Timeout;
 };
 
-export type DesktopRecorder = ReturnType<typeof createRecorder>;
+export interface DesktopRecorder {
+  busyError?(id: string): "record_busy" | "record_busy_active" | "record_busy_full" | null;
+  run(command: DesktopRecordCommand, capture?: () => Promise<Buffer>, onCaptureEnd?: () => void): Promise<DesktopRecordReply>;
+  dispose(): void;
+}
 
 // A channel owns its capture callbacks and results. No process-wide lookup by agent-supplied id.
-export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES } = {}) {
+export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES } = {}): DesktopRecorder {
   const jobs = new Map<string, Job>();
   let active: Job | undefined;
   let disposed = false;
@@ -30,6 +35,13 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
     clearTimeout(job.expiry);
     job.cancel.abort();
     job.stop.abort();
+  }
+
+  function busyError(id: string): "record_busy" | "record_busy_active" | "record_busy_full" | null {
+    if (jobs.has(id)) return "record_busy";
+    if (active) return "record_busy_active";
+    if (jobs.size >= DESKTOP_RECORD_MAX_RETAINED) return "record_busy_full";
+    return null;
   }
 
   async function run(command: DesktopRecordCommand, capture?: () => Promise<Buffer>, onCaptureEnd?: () => void): Promise<DesktopRecordReply> {
@@ -49,7 +61,8 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
       if (result instanceof Error) throw result;
       return result;
     }
-    if (active || current || jobs.size >= 3) throw new Error("record_busy");
+    const busy = busyError(id);
+    if (busy) throw new Error(busy);
     if (!capture || command.action !== "start") throw new Error("record_no_target");
 
     // Resolve start only after a real frame. Capture on its own clock: encoding a Retina
@@ -210,6 +223,7 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
   }
 
   return {
+    busyError,
     run,
     dispose() {
       disposed = true;

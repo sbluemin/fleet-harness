@@ -130,6 +130,7 @@ function touchesPage(id: string, args: Record<string, any>): boolean {
 function summarizeActionLabel(tool: string, args: Record<string, any>): string {
   switch (tool) {
     case "navigate": return `navigate ${String(args.url ?? "").slice(0, 60)}`;
+    case "tabs_create": return args.url ? `tabs_create ${String(args.url).slice(0, 60)}` : "tabs_create";
     case "act": {
       const target = args.target && typeof args.target === "object"
         ? (args.target.name || args.target.selector || args.target.role || args.target.ref || "")
@@ -662,7 +663,35 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   const tabsContextTool = spec("tabs_context", defaultCollab
     ? "List Fleet tabs (including the user's default-space tabs), selection, owners and locks. all:true adds other spaces and other sessions' read-only tabs."
     : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs.", closedObject({ all: { type: "boolean" } }), "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
-  const tabsCreate = spec("tabs_create", "Open a blank Fleet tab.", closedObject({}), "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
+  const tabsCreate = spec("tabs_create", "Open a new Fleet tab, optionally navigating directly to an absolute HTTP(S) URL.", closedObject({
+    url: { type: "string" },
+  }), "change", async (args, objectiveId, _signal, caller) => {
+    const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+    if (!rawUrl) {
+      const tab = await service.createTab(objectiveId, null, "agent", { caller });
+      return text({ tabId: tab.id });
+    }
+    if (rawUrl === "back" || rawUrl === "forward" || rawUrl === "reload") {
+      throw new BrowserPolicyError("browser_url_invalid", "That address couldn't be opened here.", { url: rawUrl });
+    }
+    const result = await service.navigate(objectiveId, rawUrl, "agent", null, caller);
+    const httpFailed = result.ok && typeof result.status === "number" && result.status >= 400;
+    const ok = result.ok && !httpFailed;
+    const error = !result.ok && result.tab.dialog
+      ? service.pageDialogNotice(objectiveId, caller.spaceId, result.tab.id, result.tab.dialog, true)
+      : httpFailed
+        ? `HTTP ${result.status}`
+        : result.error;
+    return text({
+      tabId: result.tab.id,
+      url: result.tab.url,
+      title: result.tab.title,
+      ok,
+      error,
+      ...(typeof result.status === "number" ? { status: result.status } : {}),
+      ...(result.timedOut ? { timedOut: true, loading: result.tab.loading } : {}),
+    }, !ok);
+  });
   const tabsClose = spec("tabs_close", defaultCollab
     ? "Close your tab or a user-opened tab in the default space without force (blocked only under active user control). force overrides another participant's ownership or active use."
     : "Close a tab in your space. force overrides another participant's ownership or use.", closedObject({ tabId: { type: "string" }, force: { type: "boolean" } }, ["tabId"]), "change", async (args, objectiveId, _signal, caller) => {

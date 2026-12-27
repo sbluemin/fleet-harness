@@ -193,3 +193,95 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   session.abort();
   expect(fs.existsSync(temp.path)).toBe(false);
 });
+
+it("queues overlapping record starts until a slot opens, reports distinct busy reasons on timeout, and aborts waiters cleanly", async () => {
+  const transport = await startTransport();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "fleet-record-queue-")));
+  const shared = path.join(root, "shared");
+  fs.mkdirSync(shared);
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ids = ["commander", "member", "helper"];
+  const browser = createBrowserMcpHost({
+    service: { availability: () => ({ available: true }), interrupt() {}, endAgentSession() {}, forgetParticipant() {}, dispose() {} } as never,
+    screenshots: { cleanup() {} } as never,
+    objectiveRecords: () => ids.map((id) => ({ id, commodoreId: "team" })) as never,
+    useContext: (participantId) => ({ participantId, contextId: "commander" }),
+  });
+  cleanups.push(() => browser.dispose());
+  const webpBase64 = "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAQAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAEAAAEAAMgAAAJWUDhMDwAAAC8BQAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAEAAAEAAMgAAAJWUDhMDwAAAC8BQAAABxDR//4HIqL/AQA=";
+  let activeId: string | null = null;
+  let forceBusyError: string | null = null;
+  const actions: Array<{ participantId: string; action: DesktopRecordCommand["action"] }> = [];
+  const host = createRecordMcpHost({
+    transport, dataDir: root, available: () => true, isParticipant: (id) => ids.includes(id),
+    evidenceDirectory: () => shared,
+    activeWaitMs: 180,
+    fullWaitMs: 60,
+    pollIntervalMs: 20,
+    computerUse: { record: async () => { throw new Error("unexpected computer access"); } },
+    browser: { async record({ participantId }, { command }): Promise<DesktopRecordReply> {
+      actions.push({ participantId, action: command.action });
+      if (command.action === "start") {
+        if (forceBusyError) throw new Error(forceBusyError);
+        if (activeId) throw new Error("record_busy_active");
+        activeId = command.id;
+        return { status: "started" };
+      }
+      if (command.action === "cancel") {
+        if (activeId === command.id) activeId = null;
+        return { status: "cancelled" };
+      }
+      if (activeId === command.id) activeId = null;
+      return { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 200 };
+    } },
+  });
+  cleanups.push(() => host.dispose());
+  const turns = new Map(ids.map((id) => [id, new AbortController()]));
+  const connection = host.connect(browser.connect(), undefined, (id) => turns.get(id)?.signal);
+  const endpoint = (await connection.getEndpoint()).servers[0]!;
+  const open = (id: string) => ({
+    ...endpoint, transport: "http" as const,
+    headers: { Authorization: `Bearer ${connection.issueSessionToken({ label: `chat:${id}`, cwd: root, inputSchema: "antigravity", abortOnCallDisconnect: true })[0]!.token}` },
+  });
+  const member = open("member"), commander = open("commander"), helper = open("helper");
+  const call = async (server: RuntimeMcpEndpoint, name: string) => {
+    const result = (await rpc(server, "tools/call", { name, arguments: name === "start" ? { target: "browser" } : {} })).body.result!;
+    return { isError: result.isError === true, body: JSON.parse((result.content as { text: string }[])[0]!.text) };
+  };
+
+  // Overlapping start waits until active recording stops, then starts immediately.
+  expect(await call(member, "start")).toMatchObject({ isError: false, body: { status: "started" } });
+  const queued = call(commander, "start");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(await call(member, "stop")).toMatchObject({ isError: false });
+  const started = await queued;
+  expect(started.isError).toBe(false);
+  expect(started.body).toMatchObject({ status: "started" });
+  expect(typeof started.body.waitedMs).toBe("number");
+
+  // While commander is still active, a waiting turn that aborts exits cleanly without remote cancel.
+  const cancelsBefore = actions.filter((a) => a.participantId === "helper" && a.action === "cancel").length;
+  const abortedWait = call(helper, "start");
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  turns.get("helper")!.abort();
+  expect(await abortedWait).toMatchObject({ isError: true, body: { error: "record_cancelled" } });
+  expect(actions.filter((a) => a.participantId === "helper" && a.action === "cancel")).toHaveLength(cancelsBefore);
+
+  // Timeout while another recording remains active reports record_busy_active + retryAfterSeconds.
+  const activeTimeout = await call(member, "start");
+  expect(activeTimeout.isError).toBe(true);
+  expect(activeTimeout.body).toMatchObject({ error: "record_busy_active", reason: "another_recording_active" });
+  expect(activeTimeout.body.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+  expect(activeTimeout.body.retryAfterSeconds).toBeLessThanOrEqual(10);
+  expect(activeTimeout.body.message).toContain("Retry in about");
+  expect(await call(commander, "stop")).toMatchObject({ isError: false });
+
+  // Timeout when 3 unretrieved recordings fill retention reports record_busy_full + retryAfterSeconds.
+  forceBusyError = "record_busy_full";
+  const fullTimeout = await call(member, "start");
+  expect(fullTimeout.isError).toBe(true);
+  expect(fullTimeout.body).toMatchObject({ error: "record_busy_full", reason: "unretrieved_recordings_full" });
+  expect(fullTimeout.body.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+  expect(fullTimeout.body.retryAfterSeconds).toBeLessThanOrEqual(120);
+  expect(fullTimeout.body.message).toContain("unretrieved recordings");
+});

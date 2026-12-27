@@ -6,7 +6,7 @@ import { objectiveIdFromSessionLabel, type ComputerUseMcpConnection, type Comput
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import type { AgentToolGroup } from "../../execution/shared/agent.js";
 import { inputIssues, type ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { createRecordToolSpecs, type RecordToolCtx, type RecordToolDeps } from "./tools.js";
+import { createRecordToolSpecs, RecordToolError, type RecordToolCtx, type RecordToolDeps } from "./tools.js";
 
 const SERVER = "fleet-record";
 
@@ -21,8 +21,8 @@ interface RecordConnection extends AdmiralMcpSession {
   dispose(): Promise<void>;
 }
 
-function failure(error: string, issues?: unknown) {
-  return { content: [{ type: "text", text: JSON.stringify({ error, issues }) }], isError: true };
+function failure(error: string, details?: Record<string, unknown>) {
+  return { content: [{ type: "text", text: JSON.stringify({ error, ...details }) }], isError: true };
 }
 
 /** 녹화 전용 토큰으로 다른 세션의 탭이나 보기를 선택할 수 없다. 호출자의 기존 연결만 신원을 푼다. */
@@ -42,12 +42,15 @@ export function createRecordMcpHost(deps: RecordMcpDeps) {
       const signal = AbortSignal.any([caller.session, caller.lifetime, ...(context.signal ? [context.signal] : [])]);
       if (signal.aborted) return failure("record_cancelled");
       const parsed = spec.parameters.safeParse(args);
-      if (!parsed.success) return failure("record_arguments_invalid", inputIssues(parsed.error.issues));
+      if (!parsed.success) return failure("record_arguments_invalid", { issues: inputIssues(parsed.error.issues) });
       try {
         const result = await spec.execute(parsed.data, { ...caller, signal });
         if (signal.aborted) return failure("record_cancelled");
         return { content: [{ type: "text", text: JSON.stringify(result) }], isError: false };
       } catch (error) {
+        if (error instanceof RecordToolError) {
+          return failure(error.code, { message: error.message, ...error.details });
+        }
         return failure(error instanceof Error ? error.message : "record_failed");
       }
     },

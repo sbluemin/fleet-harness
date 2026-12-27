@@ -1880,6 +1880,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         && Boolean(entry?.attached)
         && !(typeof entry?.view.webContents.isDestroyed === "function" && entry.view.webContents.isDestroyed());
       if (!entry || !isLiveView()) { reply({ error: "record_target_closed" }); return; }
+      const busy = rec.busyError?.(command.id);
+      if (busy) { reply({ error: busy }); return; }
       activeRecordings.set(command.id, viewId);
       let scaledCommand: DesktopRecordCommand = command;
       if (command.region) {

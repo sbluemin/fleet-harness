@@ -1018,4 +1018,46 @@ describe("objectiveRecord browser tool target admission", () => {
       screenshots.cleanup();
     }
   });
+
+  it("supports optional url on tabs_create directly and in browser_batch while rejecting invalid urls without opening a tab", async () => {
+    const desktop = createStubDesktop({ layout: { width: 800, height: 600 }, page: { url: "https://example.com/opened" } });
+    const service = createService(desktop);
+    const { screenshots } = store();
+    try {
+      const specs = createBrowserToolSpecs({ service, screenshots });
+      const tabsCreate = specs.find((s) => s.id === "tabs_create")!;
+      const tabsContext = specs.find((s) => s.id === "tabs_context")!;
+      const batch = specs.find((s) => s.id === "browser_batch")!;
+      const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+
+      const blankRes = await tabsCreate.execute({}, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(blankRes.isError).toBe(false);
+      const blank = JSON.parse(blankRes.content[0]!.text) as { tabId: string };
+      expect(blank.tabId).toBeTruthy();
+
+      const openedRes = await tabsCreate.execute({ url: "https://example.com/opened" }, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(openedRes.isError).toBe(false);
+      const opened = JSON.parse(openedRes.content[0]!.text) as { tabId: string; url: string; ok: boolean };
+      expect(opened).toMatchObject({ ok: true, url: "https://example.com/opened" });
+      expect(opened.tabId).not.toBe(blank.tabId);
+
+      const batchRes = await batch.execute({ actions: [{ name: "tabs_create", input: { url: "https://example.com/opened" } }] }, ctx) as { isError: boolean; content: { text: string }[] };
+      expect(batchRes.isError).toBe(false);
+
+      const beforeInvalid = JSON.parse((await tabsContext.execute({}, ctx) as { content: { text: string }[] }).content[0]!.text) as { tabs: unknown[] };
+      expect(beforeInvalid.tabs).toHaveLength(3);
+
+      for (const badUrl of ["file:///etc/passwd", "back"]) {
+        const invalidRes = await tabsCreate.execute({ url: badUrl }, ctx) as { isError: boolean; content: { text: string }[] };
+        expect(invalidRes.isError).toBe(true);
+        expect(JSON.parse(invalidRes.content[0]!.text)).toMatchObject({ error: "browser_url_invalid" });
+      }
+      const afterInvalid = JSON.parse((await tabsContext.execute({}, ctx) as { content: { text: string }[] }).content[0]!.text) as { tabs: unknown[] };
+      expect(afterInvalid.tabs).toHaveLength(3);
+    } finally {
+      service.endAgentSession(OBJECTIVE);
+      await service.dispose();
+      screenshots.cleanup();
+    }
+  });
 });
