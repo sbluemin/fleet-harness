@@ -182,6 +182,46 @@ function apron(face: Face): void {
   }
 }
 
+/** 안벽과 해도 광장 사이를 잇는다. 풀밭으로 통하는 턱은 발등보다 낮게 둔다. */
+function courtGarden(face: Face): void {
+  const edge = base.courtEdge;
+  const y = base.plazaY + 0.018;
+  const end = center.x;
+  for (let i = 1; i < edge.length; i++) {
+    const [x0, z0] = edge[i - 1]!, [x1, z1] = edge[i]!;
+    if (z0 !== z1) face([x0, y, z0], [x1, y, z1], [end, y, z1], [end, y, z0]);
+  }
+  // 화단 테두리와 광장의 남색·황동 인레이를 도로의 배수 홈에 잇는다.
+  function border(x: number, z: number, X: number, Z: number) {
+    const length = Math.hypot(X - x, Z - z);
+    const nx = (Z - z) / length, nz = (x - X) / length;
+    const point = (t: number, d: number, lift: number): Vertex =>
+      [x + (X - x) * t + nx * d, y + lift, z + (Z - z) * t + nz * d];
+    const count = Math.ceil(length / 1.4);
+    for (let i = 0; i < count; i++) {
+      const a = i / count, b = (i + 0.99) / count;
+      face(point(a, -0.18, -0.03), point(b, -0.18, -0.03), point(b, -0.14, 0.06), point(a, -0.14, 0.06), 0x868d8a);
+      face(point(a, -0.14, 0.06), point(b, -0.14, 0.06), point(b, 0.14, 0.06), point(a, 0.14, 0.06), 0xede1bf);
+      face(point(a, 0.14, 0.06), point(b, 0.14, 0.06), point(b, 0.18, -0.03), point(a, 0.18, -0.03), 0x868d8a);
+    }
+  }
+  border(299, -6, edge[0][0], edge[0][1]);
+  for (let i = 1; i < edge.length; i++) {
+    const [x, z] = edge[i - 1]!, [X, Z] = edge[i]!;
+    border(x, z, X, Z);
+  }
+  border(370, 15, 370, 26);
+  const seam = base.plazaY + 0.034;
+  face([353.595, seam, -6.06], [353.595, seam, 7.84], [354.005, seam, 7.84], [354.005, seam, -6.06], 0x627689);
+  for (const z of [-23.4, -8.7]) {
+    const level = base.plazaY + 0.043;
+    for (const [d, w, color] of [[-0.45, 0.09, 0xefbd59], [-0.36, 0.72, 0x516576], [0.36, 0.09, 0xefbd59]] as const) {
+      face([369.4, level, z + d], [369.4, level, z + d + w],
+        [377.35, level, z + d + w], [377.35, level, z + d], color);
+    }
+  }
+}
+
 export function buildRevetment(materials: NavalMaterials): Group {
   const root = new Group();
   root.name = "naval-quays";
@@ -189,6 +229,7 @@ export function buildRevetment(materials: NavalMaterials): Group {
   faces(root, materials.paving.clone(), face => {
     for (const q of NAVAL_COAST) pad(face, Math.max(center.x, q.x0), q.x1, q.z0, q.z1);
     apron(face);
+    courtGarden(face);
     pad(face, deck.x0, deck.x1, deck.z0, deck.z1, pier.y);
     pad(face, lookout.x0, lookout.x1, deck.z1, lookout.z1, pier.y);
   });

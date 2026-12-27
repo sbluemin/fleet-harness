@@ -1,4 +1,4 @@
-import { LOD, Mesh, MeshStandardMaterial, Vector3, type Camera } from "three";
+import { LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3, type Camera } from "three";
 import { loadNavalModel } from "./load-model.js";
 import { NAVAL_BASE_LAYOUT } from "./layout.js";
 import { headquartersBounds } from "./headquarters-bounds.js";
@@ -34,6 +34,16 @@ class Admiralty extends LOD {
 function finish(part: Mesh, surfaces: NavalMaterials, night: { value: number }, close: boolean) {
   const source = part.material as MeshStandardMaterial;
   const name = source.name;
+  // 원경에서도 유리와 녹청은 근경과 같은 재질이다. 신호와 장식등만 정점색으로 묶는다.
+  if (name === "lamps") {
+    const lights = new MeshBasicMaterial({ vertexColors: true });
+    part.onBeforeRender = () => {
+      lights.color.setScalar(0.9 + night.value * 1.9);
+    };
+    part.material = lights;
+    source.dispose();
+    return;
+  }
   const mat = surfaces[name as NavalSurface]?.clone() ?? new MeshStandardMaterial();
   mat.vertexColors = true;
   mat.name = name;

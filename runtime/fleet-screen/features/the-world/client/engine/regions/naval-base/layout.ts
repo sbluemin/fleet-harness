@@ -38,6 +38,8 @@ export const NAVAL_BASE_LAYOUT = {
   exhibition: { x: 309, z: -13, door: { x: 309, z: -19 }, approach: { x: 309, z: -21 } },
   landing: { x: 356, z: -36, radius: 6 },
   operations: { x: 361, z: -18 },
+  // 사령부 포장 남쪽과 안벽 사이 잔디 마당의 동쪽 경계.
+  courtEdge: [[344, -6], [344, 0], [352, 8], [363, 8], [370, 15]],
   windmill: { x: 292, z: -47 },
   well: { x: 322, z: -14 },
   signpost: { x: 330, z: -7 },
