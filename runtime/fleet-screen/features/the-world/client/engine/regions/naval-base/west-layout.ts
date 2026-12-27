@@ -1,3 +1,4 @@
+import { MAILBOX_YAW, NOTICE_BOARD_YAW, ROUNDTABLE_YAW } from "../../plaza-layout.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
 
 type Site = { readonly x: number; readonly z: number };
@@ -56,6 +57,14 @@ export const furniture: Prop[] = [
   { model: "Seat", ...base.benchSouth, yaw: right },
   { model: "Marker", ...base.signpost, yaw: 0.28 + right },
   { model: "Court", ...base.snowman },
+];
+
+// The three facades face local -X. The table is authored on the seat axes.
+export const fixtures: Prop[] = [
+  { model: "Board", ...base.noticeBoard, yaw: right + NOTICE_BOARD_YAW },
+  { model: "Belfry", ...base.paradeBell, yaw: right },
+  { model: "Postbox", ...base.mailbox, yaw: right + MAILBOX_YAW },
+  { model: "Council", ...base.roundtable, yaw: ROUNDTABLE_YAW },
 ];
 
 // The entrance mesh includes the first three spans on each side. The remaining
