@@ -1,6 +1,7 @@
-import { ConeGeometry, IcosahedronGeometry, SphereGeometry } from "three";
-import type { BufferGeometry, Color, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, ConeGeometry, IcosahedronGeometry, SphereGeometry } from "three";
+import type { Color, Vector3 } from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import dune from "../../../assets/models/grass/dune.json";
 import { drawBeachedBoat } from "./harbor-boats.js";
 import { drawPerchedGull } from "./harbor-gulls.js";
 import {
@@ -168,30 +169,18 @@ function rock(kit: PaintKit, x: number, y: number, z: number, size: number, seed
 }
 
 function duneGrass(kit: PaintKit, x: number, y: number, z: number, seed: number): void {
-  for (let i = 0; i < 7; i += 1) {
-    const a = seed * 9 + i * 0.9;
-    const lean = 0.22 + hash(i, seed) * 0.38;
-    const h = 0.5 + hash(seed, i) * 0.55;
-    kit.geometry(
-      bladeGeometry(h, lean),
-      (p, _n, out: Color) => out.setHex(p.y > h * 0.55 ? 0xd9cf77 : 0x8fb04e),
-      [x + Math.cos(a) * 0.13, y - 0.05, z + Math.sin(a) * 0.13], [0, a, 0], undefined,
-      (p) => [0, (p.y / h) ** 2 * 0.9, 0],
-    );
-  }
-}
-
-function bladeGeometry(height: number, lean: number): BufferGeometry {
-  // 삼각뿔 한 개를 끝에서 휘어 풀잎 하나로 쓴다.
-  const geo = new IcosahedronGeometry(1, 0);
-  const pos = geo.getAttribute("position");
-  for (let i = 0; i < pos.count; i += 1) {
-    const t = (pos.getY(i) + 1) / 2;
-    const w = 0.045 * (1 - t);
-    pos.setXYZ(i, pos.getX(i) * w + lean * t * t, t * height, pos.getZ(i) * w);
-  }
-  geo.computeVertexNormals();
-  return geo;
+  // 항구의 단면 재질로도 Blender 잎 뒷면이 보이도록 같은 정점을 뒤집어 연결한다.
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(dune.position), 3));
+  geo.setAttribute("normal", new BufferAttribute(new Float32Array(dune.normal), 3));
+  geo.setIndex([...dune.index, ...dune.index.slice().reverse()]);
+  const width = 0.9 + hash(seed, 11) * 0.34;
+  kit.geometry(
+    geo,
+    (p, _n, out) => out.setHex(p.y > 0.49 ? 0xefd97b : p.y > 0.2 ? 0xa6c854 : 0x739944),
+    [x, y - 0.04, z], [0, seed * Math.PI * 2, 0], [width, 0.88 + hash(13, seed) * 0.4, width],
+    (p) => [0, p.y * p.y * 1.26, 0],
+  );
 }
 
 function starfish(kit: PaintKit, x: number, y: number, z: number, yaw: number, color: number): void {

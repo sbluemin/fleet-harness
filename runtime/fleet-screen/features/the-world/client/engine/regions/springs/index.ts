@@ -57,8 +57,15 @@ export const springsRegion: WorldRegionDefinition = {
     meadow: (x, z) => smooth(1.8, 5, distanceToRim(x, z)) * 0.76,
     tint(x, z, _y, out) {
       const moss = 0.5 + 0.5 * Math.sin(0.3 * x + Math.sin(z * 0.27)) * Math.cos(z * 0.17);
-      const bank = smooth(3.5, -0.2, distanceToRim(x, z));
+      const rim = distanceToRim(x, z);
+      const bank = smooth(3.5, -0.2, rim);
       out.setRGB(0.10 + 0.23 * moss + 0.29 * bank, 0.39 + 0.25 * moss, 0.12 + 0.15 * bank);
+      // 물가 돌과 흙을 벗어난 곳에서만 이끼 잔디의 햇빛을 섞는다.
+      const grass = smooth(3.5, 5, rim);
+      const sun = 0.5 + 0.5 * Math.cos(0.11 * x - 0.14 * z + Math.sin(x * 0.08) * 1.4);
+      out.r += (sun * 0.09 - moss * 0.11) * grass;
+      out.g += (sun * 0.13 - 0.05) * grass;
+      out.b -= 0.03 * grass;
       // 방향광 그림자 범위 밖에서도 버섯 갓 아래의 그늘을 남긴다.
       let shade = 0;
       for (const m of GIANTS) {

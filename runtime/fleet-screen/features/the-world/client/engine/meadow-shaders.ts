@@ -1010,8 +1010,25 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           // 초원의 풀빛은 채도가 0.75를 넘는다. 눈이나 모래가 섞인 옅은 초록에는 마른 풀빛과 맨흙을 얹지 않는다.
           tGrass = smoothstep(0.50, 0.75, (vColor.g - max(vColor.r, vColor.b)) / max(vColor.g, 0.001));
         #endif
-        diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.84, 0.99, 1.06), vec3(1.20, 1.04, 0.70), smoothstep(0.24, 0.76, tBroad * 0.65 + tMid * 0.35)), tGrass * 0.85);
+        // 넓은 볕과 낮은 풀 무리를 겹친다. 포기 메시가 사라지는 비행 높이에도 결은 남는다.
         float tFine = terrainNoise(tXZ * 0.41 + 5.9);
+        vec2 tWind = mat2(0.8, -0.6, 0.6, 0.8) * tXZ;
+        float tSweep = terrainNoise(tWind * vec2(0.074, 0.18) + 19.3);
+        float tPasture = smoothstep(0.26, 0.74, tBroad * 0.32 + tMid * 0.28 + tSweep * 0.40);
+        vec3 pastureTint = mix(vec3(0.67, 0.89, 1.06), vec3(1.44, 1.14, 0.62), tPasture);
+        pastureTint *= mix(vec3(0.85, 0.93, 0.94), vec3(1.16, 1.09, 0.87), smoothstep(0.25, 0.75, tFine));
+        // 가까운 잔디에는 짧고 가늘어진 붓자국을 남기고 한 획이 한 화소보다 작아지기 전에 지운다.
+        vec2 strokeUV = tWind * vec2(1.65, 2.35) + vec2(tFine, tSweep) * 1.65;
+        float pixel = max(length(dFdx(strokeUV)), length(dFdy(strokeUV)));
+        float seed = terrainHash(floor(strokeUV));
+        vec2 brush = fract(strokeUV) - 0.5;
+        brush.x += (fract(seed * 71.0) - 0.5) * 0.46;
+        brush.y += (fract(seed * 9.0) - 0.5) * 0.48 + brush.x * (0.3 - fract(seed * 37.0) * 0.6);
+        brush.x *= 1.36 + fract(seed * 13.0);
+        float stroke = 1.0 - smoothstep(0.025, 0.12, abs(brush.y) + brush.x * brush.x);
+        stroke *= smoothstep(0.15, 0.45, fract(seed * 5.0)) * (1.0 - smoothstep(0.035, 0.19, pixel));
+        pastureTint += stroke * (seed < 0.5 ? vec3(-0.30, -0.18, -0.10) : vec3(0.48, 0.23, 0.04));
+        diffuseColor.rgb *= mix(vec3(1.0), pastureTint, tGrass);
         float tSoil = smoothstep(0.67, 0.78, terrainNoise(tXZ * 0.125 + 88.3) * 0.66 + tFine * 0.34) * tGrass;
         tSoil *= 1.0 - smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)} + 24.0, length(tXZ));
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.42, 0.86, 0.62), tSoil * 0.62);

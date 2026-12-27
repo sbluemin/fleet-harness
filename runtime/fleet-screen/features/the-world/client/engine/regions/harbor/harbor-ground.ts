@@ -240,6 +240,7 @@ const WET_SAND = 0xc9a268;
 const SEABED = 0x6fb7a6;
 const CLIFF = 0xc9a27c;
 const PAVING_JOINT = 0xa88f72;
+const DUNE_GRASS = 0x76c45a;
 /** scene-terrain.ts가 시냇가에 칠하는 두 색. */
 const RIVER_BANK = 0xdcc9a4;
 const RIVER_BANK_WET = 0x9a8c72;
@@ -305,6 +306,11 @@ export const harborGround: RegionGround = {
     const patch = Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) * 2.4 + Math.sin(z * 0.43 - x * 0.12) * 1.4;
     const sand = 1 - smooth(9, 17, -d + patch);
     const bank = riverBankTint(x, z, out);
+    // 모래와 강둑이 끝난 내륙 쪽에만 사구 풀빛을 남긴다.
+    if (sand === 0 && bank === 0 && y > 0.1) {
+      out.setHex(DUNE_GRASS);
+      return smooth(17, 19.5, -d + patch) * (1 - smooth(21, 26, -d)) * 0.32;
+    }
     if (sand * 0.96 <= bank) return bank;
     if (y > 0.1) out.setHex(SAND);
     else if (y > -0.3) out.setHex(WET_SAND);

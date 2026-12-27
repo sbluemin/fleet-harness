@@ -121,7 +121,7 @@ export function setupTerrainMesh(ctx: SceneContext): void {
     roughness: 0.90,
     metalness: 0.02,
   }));
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v17";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v18";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -483,10 +483,10 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const { villages } = pass;
 
   // 2. 지형 정점 높이 & 정점 컬러 페인팅 (지브리 수채화 초원 패치 + 마을 테라스 바닥 승격)
-  const cGrassRich = new Color(0x4eb956);
-  const cGrassSun = new Color(0x76d95f);
-  const cGrassGold = (pass.cGrassGold = new Color(0x95da5e));
-  const cGrassDeep = (pass.cGrassDeep = new Color(0x348f48));
+  const cGrassRich = new Color(0x4bb654);
+  const cGrassSun = new Color(0x79dc5d);
+  const cGrassGold = (pass.cGrassGold = new Color(0x9ce05a));
+  const cGrassDeep = (pass.cGrassDeep = new Color(0x348e48));
   const cPath = new Color(0xdac49b);
   const cGravel = new Color(0xcfc3ab);
   const cCobble = new Color(0xcbc2b0);
@@ -499,9 +499,9 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const cSnowRim = new Color(0xd6e8f8);
   const cBank = new Color(0xdcc9a4);
   const cBankWet = new Color(0x9a8c72);
-  const cHillCrest = new Color(0x74a96c);
-  const cHillSlope = new Color(0x528d66);
-  const cHillHollow = new Color(0x3b6e5c);
+  const cHillCrest = new Color(0x78b26a);
+  const cHillSlope = new Color(0x529265);
+  const cHillHollow = new Color(0x3b715c);
   const cHillMist = new Color(0x5d8b86);
   pass.tmpCol = new Color();
   const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
@@ -509,11 +509,12 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
 
   ctx.terrain.paintVertex = (vx, vz, vy, tmpCol) => {
     const patch = meadowSunPatch(vx, vz);
-    const sunHill = smoothstep(0.56, 1.05, vy);
-    tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.78);
-    tmpCol.lerp(cGrassGold, sunHill * 0.46 * patch);
+    const sunHill = smoothstep(0.54, 1.04, vy);
+    const cloverSweep = Math.sin(vx * 0.052 + vz * 0.068 + Math.cos(vz * 0.031) * 1.5) * 0.5 + 0.5;
+    tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * (0.68 + cloverSweep * 0.16));
+    tmpCol.lerp(cGrassGold, (sunHill * 0.44 + cloverSweep * 0.12) * patch);
     const shadePatch = Math.cos((vx - vz) * 0.075 + Math.sin(vx * 0.04) * 1.4) * 0.5 + 0.5;
-    tmpCol.lerp(cGrassDeep, shadePatch * (0.50 - patch * 0.32));
+    tmpCol.lerp(cGrassDeep, shadePatch * (0.46 - patch * 0.30));
 
     // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; 석재 포장 광장 내부 맨흙 배어남 억제)
     const roadInfo = minRoadDistance(ctx, vx, vz);
