@@ -86,32 +86,64 @@
   height: 13px;
 }
 
-.chat-inline-header-label {
+/* 상태를 이름의 마지막 낱말 뒤에 잇는다. 이름이 여러 줄이어도 상태는 잘리거나 옆으로 밀리지 않는다. */
+.chat-inline-header-text {
   position: relative;
   z-index: 1;
   min-width: 0;
-  white-space: normal;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
 
+.chat-inline-header-label { transition: color 260ms var(--ease-soft); }
+
 .chat-inline-header-state {
-  position: relative;
-  z-index: 1;
-  flex: none;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: baseline;
+  margin-inline-start: 3px;
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  line-height: 1.55;
+  line-height: 1.4;
   white-space: nowrap;
   color: var(--text-secondary);
+  transition: color 260ms var(--ease-soft);
 }
 
 .chat-inline-header-state-sep {
+  margin-inline-end: 4px;
   color: var(--text-tertiary);
 }
+
+.chat-inline-header-mark {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 4px;
+}
+
+.chat-inline-header-mark svg {
+  position: absolute;
+  inset: 0;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+
+.chat-inline-header-mark .is-dot { fill: currentColor; stroke: none; }
+
+.chat-inline-header-past { margin-inline-end: 4px; color: var(--text-tertiary); }
+.chat-inline-header-word { position: relative; display: inline-block; }
+.chat-inline-header-word-now { display: inline-block; }
+.chat-inline-header-word-left { position: absolute; left: 0; top: 0; opacity: 0; }
+
+.chat-inline-header-item.is-archived :is(.chat-inline-header-label, .chat-inline-header-glyph-wrap) { color: var(--text-secondary); }
 
 .chat-inline-header-state.is-state-active {
   color: var(--aurora-ink);
@@ -133,10 +165,24 @@
   animation: chat-inline-header-glyph-in 320ms var(--ease-spring) both;
 }
 
-.chat-inline-header-item.is-entering .chat-inline-header-label,
-.chat-inline-header-item.is-entering .chat-inline-header-state {
+.chat-inline-header-item.is-entering .chat-inline-header-text {
   animation: chat-inline-header-label-unfold 600ms ease-in-out both;
 }
+
+/* 상태가 바뀐 줄. 표시를 새로 긋고 낱말을 맞바꾸며, 배경 강조가 한 번 지나간다. */
+.chat-inline-header-item.is-changed .chat-inline-header-bg { animation: chat-inline-header-bg-highlight 1000ms var(--ease-spring) both; }
+.chat-inline-header-item.is-changed .chat-inline-header-mark svg { animation: chat-inline-header-mark-in 320ms var(--ease-spring) both; }
+.chat-inline-header-item.is-changed .chat-inline-header-mark path { stroke-dasharray: 1; animation: chat-inline-header-mark-draw 320ms 60ms var(--ease-soft) both; }
+.chat-inline-header-item.is-changed .chat-inline-header-mark svg.is-leaving { animation: chat-inline-header-mark-out 160ms ease-in both; }
+.chat-inline-header-item.is-changed .chat-inline-header-mark svg.is-leaving path { stroke-dasharray: none; animation: none; }
+.chat-inline-header-item.is-changed .chat-inline-header-word-now { animation: chat-inline-header-word-in 260ms 70ms cubic-bezier(.22, 1, .36, 1) backwards; }
+.chat-inline-header-item.is-changed .chat-inline-header-word-left { animation: chat-inline-header-word-out 150ms ease-in both; }
+
+@keyframes chat-inline-header-mark-in { from { opacity: 0; transform: scale(0.5); } }
+@keyframes chat-inline-header-mark-out { to { opacity: 0; transform: scale(0.4); } }
+@keyframes chat-inline-header-mark-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes chat-inline-header-word-in { from { opacity: 0; transform: translateY(0.55em); } }
+@keyframes chat-inline-header-word-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-0.55em); } }
 
 @keyframes chat-inline-header-glyph-in {
   0% { opacity: 0.45; transform: scale(0.76); }
@@ -176,16 +222,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-inline-header-item.is-entering .chat-inline-header-bg {
-    animation: none;
-    opacity: 0;
-  }
-  .chat-inline-header-item.is-entering .chat-inline-header-glyph-wrap,
-  .chat-inline-header-item.is-entering .chat-inline-header-label,
-  .chat-inline-header-item.is-entering .chat-inline-header-state {
-    animation: none;
-  }
+  .chat-inline-header-item,
+  .chat-inline-header-item * { animation: none !important; transition: none !important; }
+  .chat-inline-header-bg { display: none; }
 }
+
+:root[data-reduce-motion="on"] .chat-inline-header-item,
+:root[data-reduce-motion="on"] .chat-inline-header-item * { animation: none !important; transition: none !important; }
+:root[data-reduce-motion="on"] .chat-inline-header-bg { display: none; }
 
 @container group-chat (max-width: 420px) {
   .chat-inline-header-row {

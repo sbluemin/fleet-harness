@@ -85,8 +85,8 @@ function people(names: readonly string[], language: "en" | "ko"): string {
   return row.length > 2 ? `${row.slice(0, -1).join(", ")} and ${row.at(-1)}` : row.join(" and ");
 }
 
-/** 개시를 알리는 제독의 말. `waves`는 떠나는 순서대로 묶은 이름이다. 앞 진에서 이미 부른 이름은 다시 부르지 않는다. */
-export function launchedText(operation: string, waves: readonly (readonly string[])[], language: "en" | "ko"): string {
+/** 누가 먼저 떠났고 누가 뒤를 잇는지. `waves`는 떠나는 순서대로 묶은 이름이다. 앞 진에서 이미 부른 이름은 다시 부르지 않는다. */
+export function departedText(waves: readonly (readonly string[])[], language: "en" | "ko"): string {
   const called = new Set(waves[0]);
   const first = people([...called], language);
   const later = waves.slice(1, MAX_NAMED_WAVES).flatMap((wave, index) => {
@@ -97,10 +97,15 @@ export function launchedText(operation: string, waves: readonly (readonly string
   const rest = later.length < waves.length - 1;
   if (language === "ko") {
     const next = later.length ? ` ${later.map(({ names, after }) => `${josa(people(names, "ko"), "은", "는")} ${after}진이 끝나면`).join(", ")} 떠나요.` : "";
-    return `〈${clip(operation)}〉 작전을 개시했어요. ${josa(first, "이", "가")} ${waves.length > 1 ? "먼저 " : ""}떠났어요.${next}${rest ? " 남은 일은 앞 진이 끝나는 대로 이어져요." : ""}`;
+    return `${josa(first, "이", "가")} ${waves.length > 1 ? "먼저 " : ""}떠났어요.${next}${rest ? " 남은 일은 앞 진이 끝나는 대로 이어져요." : ""}`;
   }
   const next = later.length ? ` ${later.map(({ names, after }, index) => `${people(names, "en")}${index ? "" : names.length > 1 ? " follow" : " follows"} once wave ${after} is done`).join(", then ")}.` : "";
-  return `“${clip(operation)}” is under way. ${first} left${waves.length > 1 ? " first" : ""}.${next}${rest ? " The remaining work starts as each wave before it finishes." : ""}`;
+  return `${first} left${waves.length > 1 ? " first" : ""}.${next}${rest ? " The remaining work starts as each wave before it finishes." : ""}`;
+}
+
+/** 개시를 알리는 제독의 말. 작전 줄을 그리지 못하는 자리는 이 글을 그대로 쓴다. */
+export function launchedText(operation: string, departed: string, language: "en" | "ko"): string {
+  return language === "ko" ? `〈${clip(operation)}〉 작전을 개시했어요. ${departed}` : `“${clip(operation)}” is under way. ${departed}`;
 }
 
 /** 사람이 방금 부른 배의 목표. 제독이 맡을 일을 적을 때까지만 선다. */

@@ -1,0 +1,42 @@
+import type { ConversationReportObjectiveState } from "../../../../shared/conversation/types.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { ObjectiveIcon } from "../../../../../objectives/client/swarm-glyph.js";
+import { useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
+import { ChatInlineHeaderItem, type ChatInlineHeaderStateTone, type ChatInlineMark } from "./chat-inline-header.js";
+
+/** 대화 속 목표 한 줄 — 사령관·태스크포스의 답과 제독의 보고가 함께 쓴다. `state`는 답을 쓴 턴에서 그 목표에 한 일이다. */
+export function ChatGoalLine({ id, title, state, mark, stateLabel, pastLabel, stateTone, index, receivedAt, onOpen }: {
+  readonly id: string;
+  readonly title: string;
+  readonly state?: ConversationReportObjectiveState | undefined;
+  readonly mark?: ChatInlineMark | undefined;
+  readonly stateLabel?: string | undefined;
+  readonly pastLabel?: string | undefined;
+  readonly stateTone?: ChatInlineHeaderStateTone | undefined;
+  readonly index?: number | undefined;
+  readonly receivedAt?: number | undefined;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const toneOf = useAvatarToneOf();
+  const shown = state ?? mark;
+  return (
+    <ChatInlineHeaderItem
+      className="group-chat-goal-item"
+      labelClassName="group-chat-goal-label"
+      labelDataAttributes={{ "data-objective-title": id }}
+      stateClassName={shown ? `group-chat-goal-state is-state-${shown}` : "group-chat-goal-state"}
+      dataAttributes={shown ? { "data-goal-state": shown } : undefined}
+      glyph={<ObjectiveIcon referenceId={id} className="chat-inline-header-glyph group-chat-goal-glyph" />}
+      glyphLabelled
+      label={title}
+      stateLabel={stateLabel}
+      mark={mark}
+      pastLabel={pastLabel}
+      stateTone={stateTone}
+      tone={toneOf(objectiveRecordAvatarKey(id))}
+      index={index}
+      receivedAt={receivedAt}
+      onClick={onOpen}
+    />
+  );
+}

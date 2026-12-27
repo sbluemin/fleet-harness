@@ -1,6 +1,7 @@
-import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralLineState, AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import { staleAnswerSeqs } from "../../admiral/client/admiral-answers.js";
+import { byUrgency, pastLineState, type AdmiralLineLookup } from "../../admiral/client/admiral-lines.js";
 import type { AdmiralLiveStream } from "../../admiral/client/admiral-state.js";
 import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 
@@ -15,11 +16,27 @@ const QUICK_BUBBLE_GAP_PX = 6;
 /** 마지막 말풍선과 카드 사이 시각 간격(꼬리 7px 포함). */
 const QUICK_BUBBLE_CARD_GAP_PX = 12;
 
+/** 말풍선 하나에 보일 줄의 수. 나머지는 채팅에서 본다. */
+const QUICK_BUBBLE_LINES = 2;
+
+/** 보고나 개시 알림에서 글 위에 서는 한 줄. 작전이면 `emoji`가, 목표면 `objectiveId`가 있다. */
+export interface QuickAdmiralLine {
+  readonly id: string;
+  readonly title: string;
+  readonly objectiveId?: string;
+  readonly emoji?: string;
+  readonly state?: AdmiralLineState | undefined;
+  readonly past?: AdmiralLineState | undefined;
+}
+
 export interface QuickAdmiralBubbleMessage {
   readonly id: string;
   readonly text: string;
   readonly hasCard: boolean;
   readonly streaming?: boolean;
+  readonly lines?: readonly QuickAdmiralLine[];
+  /** 자리가 모자라 채팅에서만 보이는 줄이 있다. */
+  readonly moreLines?: boolean;
   /** 합친 답이 첫 답에서 바로잡은 말의 수. */
   readonly fixes?: number;
 }
@@ -46,6 +63,22 @@ export interface QuickBubbleLayout {
   readonly compact: boolean;
 }
 
+/** 서버가 대신 적은 보고와 개시 알림은 채팅처럼 줄과 본문으로 가른다. 급한 줄부터 보인다. */
+function readLines(entry: Extract<AdmiralTranscriptEntry, { readonly kind: "text" }>, lookup: AdmiralLineLookup | undefined): { readonly text: string; readonly lines: readonly QuickAdmiralLine[] } {
+  if (entry.launch) {
+    const { taskId, title, emoji, text } = entry.launch;
+    return { text, lines: [{ id: taskId, title, emoji, state: lookup?.operation(taskId) }] };
+  }
+  if (!entry.report?.plain) return { text: entry.text, lines: [] };
+  const lines = entry.report.rows.flatMap((row): (QuickAdmiralLine & { readonly state: AdmiralLineState })[] => {
+    const line = (id: string, title: string, then: AdmiralLineState, state: AdmiralLineState) => ({ id, title, state, past: pastLineState(then, state) });
+    return row.objectives.length
+      ? row.objectives.map((goal) => ({ ...line(goal.objectiveId, goal.title, goal.state, lookup?.objective(goal.objectiveId) ?? goal.state), objectiveId: goal.objectiveId }))
+      : [line(row.delegationId, row.alias, row.state, lookup?.delegation(row.delegationId) ?? row.state)];
+  });
+  return { text: entry.report.rows.flatMap((row) => row.body ?? []).join("\n\n"), lines: lines.sort((a, b) => byUrgency(a.state, b.state)) };
+}
+
 /**
  * 제독의 최근 말만 추려 퀵 입력 위 말풍선 목록을 만든다.
  * - 작전 입안 대화(`planId`)와 빈 글은 제외한다.
@@ -59,6 +92,7 @@ export function selectQuickAdmiralMessages(
   options: {
     readonly maxCount?: number;
     readonly excludeReportId?: string | null;
+    readonly lines?: AdmiralLineLookup;
   } = {},
 ): QuickAdmiralBubbleSelection {
   const maxCount = Math.max(1, options.maxCount ?? QUICK_ADMIRAL_BUBBLE_MAX);
@@ -73,12 +107,15 @@ export function selectQuickAdmiralMessages(
     if (entry.turnId) turnCounts.set(entry.turnId, turnCount + 1);
     if (stale.has(entry.seq)) continue;
     if (excludeReportId && entry.reportDelegationIds?.includes(excludeReportId)) continue;
-    const parsed = admiralReplyText(entry.text);
-    if (!parsed.text.trim() && !parsed.hasCard) continue;
+    const { text, lines } = readLines(entry, options.lines);
+    const parsed = admiralReplyText(text);
+    if (!parsed.text.trim() && !parsed.hasCard && !lines.length) continue;
     all.push({
       id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`,
       text: parsed.text,
       hasCard: parsed.hasCard,
+      ...(lines.length ? { lines: lines.slice(0, QUICK_BUBBLE_LINES) } : {}),
+      ...(lines.length > QUICK_BUBBLE_LINES ? { moreLines: true } : {}),
       ...(entry.answer?.fixes?.length ? { fixes: entry.answer.fixes.length } : {}),
     });
   }

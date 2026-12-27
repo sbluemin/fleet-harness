@@ -1,8 +1,10 @@
 import { useMemo } from "react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { delegationHeadline } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
+import { useAdmiralLines } from "../../../../features/admiral/client/admiral-lines.js";
 import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { admiralReplyBody, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
@@ -30,15 +32,17 @@ export function CompanionQuickBubbles({
   readonly closing?: boolean;
   readonly onChat: () => void;
 }) {
-  const { transcript, live } = useAdmiralSnapshot();
+  const { state, transcript, live } = useAdmiralSnapshot();
+  const lines = useAdmiralLines(state);
   const consoleTheme = useConsoleState().activeTheme;
   const tone: "dark" | "light" = (theme ?? consoleTheme) === "light" ? "light" : "dark";
   const selection = useMemo(
     () => selectQuickAdmiralMessages(transcript, live, {
       maxCount: QUICK_ADMIRAL_BUBBLE_MAX,
       excludeReportId: reportId,
+      lines,
     }),
-    [live, reportId, transcript],
+    [lines, live, reportId, transcript],
   );
   if (selection.items.length === 0) return null;
   return (
@@ -88,7 +92,7 @@ export function CompanionQuickWords({ words, reportId, language, onChat }: {
   }
   if (words?.phase === "sent") {
     const said = transcript.findLast((entry) => entry.kind === "message");
-    return said?.kind === "message" ? <p className="companion-quick-words is-sent" data-testid="companion-quick-sent">{admiralSummaryLine(said.text, language)}</p> : null;
+    return said?.kind === "message" ? <p className="companion-quick-words is-sent" data-testid="companion-quick-sent">{admiralSummaryLine(referencePlainText(said.text, said.references?.map(({ id, title }) => ({ id, label: title }))), language)}</p> : null;
   }
   return null;
 }

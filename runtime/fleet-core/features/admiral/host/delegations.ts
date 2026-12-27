@@ -15,8 +15,8 @@ export function linkedIds(item: AdmiralDelegation): string[] {
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
-  const { objectiveId, commodoreId, title, status, archived, commenced, executionMode, missionsDone, missionsTotal, updatedAt } = row;
-  return { objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}), commenced, ...(executionMode ? { executionMode } : {}), missionsDone, missionsTotal, updatedAt };
+  const { objectiveId, commodoreId, title, status, archived, commenced, attention, executionMode, missionsDone, missionsTotal, updatedAt } = row;
+  return { objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}), commenced, ...(attention ? { attention } : {}), ...(executionMode ? { executionMode } : {}), missionsDone, missionsTotal, updatedAt };
 }
 
 /**
@@ -25,6 +25,35 @@ export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreO
  */
 export function abandonedByArchive(row: Pick<AdmiralCommodoreObjectiveSummary, "status" | "archived">): boolean {
   return row.status !== "done" && (row.archived === true || row.status === "archived");
+}
+
+/**
+ * 위임을 막는 목표. 실패한 목표가 먼저다. 사람이 멈춘 목표는 실패가 아니므로 다른 목표가 나아가는 동안에는 막지 않고,
+ * 남은 목표를 모두 멈췄을 때만 사람이 다시 진행할 때까지 막는다.
+ */
+function blockingObjective(rows: readonly AdmiralObjectiveDetail[]): AdmiralObjectiveDetail | undefined {
+  const halted = (row: AdmiralObjectiveDetail) => row.attention === "failed" || row.attention === "stopped";
+  return rows.find((row) => row.attention === "failed")
+    ?? (rows.some((row) => row.status === "open" && !halted(row)) ? undefined : rows.find((row) => row.attention === "stopped"));
+}
+
+/** 방금 멈춘 목표가 있는가. 위임을 막지 않아도 알리고, 이미 멈춰 있던 목표 때문에 다른 변화를 다시 알리지는 않는다. */
+function newlyStopped(before: readonly AdmiralCommodoreObjectiveSummary[], rows: readonly AdmiralObjectiveDetail[]): boolean {
+  return rows.some((row) => row.attention === "stopped" && !before.some((old) => old.objectiveId === row.objectiveId && old.attention === "stopped"));
+}
+
+/** 앞서 본 것과 멈춤·실패·보관이 달라진 목표. 검토처럼 사람이 정할 일이 섞였으면 비운다. */
+function shiftedObjectives(before: readonly AdmiralCommodoreObjectiveSummary[], rows: readonly AdmiralObjectiveDetail[]): readonly string[] {
+  const standing = (row: AdmiralCommodoreObjectiveSummary) => abandonedByArchive(row) ? "archived" : row.attention;
+  const seen = new Map(before.map((row) => [row.objectiveId, standing(row)]));
+  if (rows.some((row) => row.attention === "review" || seen.get(row.objectiveId) === "review")) return [];
+  return rows.filter((row) => standing(row) !== seen.get(row.objectiveId)).map((row) => row.objectiveId);
+}
+
+/** 이번 변화가 목표의 멈춤·실패·보관·재개뿐인지 적는다. 아직 전하지 않은 다른 변화가 있으면 그 보고에 함께 싣는다. */
+function pendingShift(saved: DelegationTracking, shifted: readonly string[]): Pick<DelegationTracking, "pendingShift"> {
+  if (!shifted.length || (saved.pending && !saved.pendingShift)) return {};
+  return { pendingShift: [...new Set([...(saved.pendingShift ?? []), ...shifted])] };
 }
 
 function visibleAsk(ask: AdmiralOpenAsk): AdmiralOpenAsk {
@@ -197,7 +226,7 @@ export function createDelegationMonitor(deps: {
 
     const missing = ids.size !== objectives.length;
     const archived = objectives.some(abandonedByArchive);
-    const failedObj = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
+    const failedObj = blockingObjective(objectives);
     const reviewObj = objectives.find((row) => row.attention === "review");
     const allDone = ids.size > 0 && !missing && objectives.every((row) => row.status === "done");
     const asking = openAsks[0];
@@ -296,7 +325,7 @@ export function createDelegationMonitor(deps: {
         || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
     const terminal = status === "completed" && item.status !== status;
     const recovered = item.needsAttention && !needsAttention;
-    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || (terminal && freesStranded(item)) ? "attention_only"
+    const trigger: AdmiralReportLevel | undefined = ((needsAttention || newlyStopped(item.objectives ?? [], objectives)) && attentionChanged) || (terminal && freesStranded(item)) ? "attention_only"
       : terminal || newlyDone ? "outcomes"
       : settledAsk ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
@@ -307,6 +336,8 @@ export function createDelegationMonitor(deps: {
     const pendingLevel = important && (!previous || ADMIRAL_REPORT_LEVELS.indexOf(trigger) < ADMIRAL_REPORT_LEVELS.indexOf(previous))
       ? trigger : previous;
     const stillAwaitingPostAsk = hasUnreadAnsweredAsk || postAskMemberWorking;
+    const shifted = asking || settledAsk || missing || terminal || newlyDone || replyChanged || milestoneChanged || latestReply !== item.latestReply
+      ? [] : shiftedObjectives(item.objectives ?? [], objectives);
     const tracking: DelegationTracking = {
       attentionSignature,
       milestoneSignature,
@@ -316,7 +347,7 @@ export function createDelegationMonitor(deps: {
       outcome: status === "completed" ? "completed" : status === "failed" ? "failed" : status === "waiting_input" ? "blocked" : "working",
       resultSeq: lastCheckedSeq,
       ...(attentionReason && !settledAsk ? { issue: attentionReason } : {}),
-      ...(important ? { pending: randomUUID() } : clearPending ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
+      ...(important ? { pending: randomUUID(), ...pendingShift(saved, shifted) } : clearPending ? {} : { pending: saved.pending, ...(saved.pendingShift ? { pendingShift: saved.pendingShift } : {}), reportingTurn: saved.reportingTurn }),
     };
 
     const inRoomIds = read.members.filter((m) => m.inRoom).map((m) => m.commodoreId);
@@ -460,7 +491,7 @@ export function createDelegationMonitor(deps: {
     const folded = abandoned && (pendingTurn || outcome === "completed");
     const archived = abandoned && !folded;
     const standing = folded ? objectives.filter((row) => !abandonedByArchive(row)) : objectives;
-    const failed = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
+    const failed = blockingObjective(objectives);
     const review = objectives.find((row) => row.attention === "review");
     const allDone = ids.size > 0 && !missing && standing.every((row) => row.status === "done");
     const asking = openAsks[0];
@@ -572,7 +603,7 @@ export function createDelegationMonitor(deps: {
     const recovered = item.needsAttention && !needsAttention;
     // 취소로 다음 진이 멈추거나, 멈춘 배가 기다리던 결과가 나오면 사람이 정해야 하는 일이다. 결과 보고를 끈 수준에서도 알린다.
     const needsPerson = terminal && (status === "cancelled" ? !!store.waves(item.taskId) : freesStranded(item));
-    const trigger: AdmiralReportLevel | undefined = (needsAttention && attentionChanged) || needsPerson ? "attention_only"
+    const trigger: AdmiralReportLevel | undefined = ((needsAttention || newlyStopped(item.objectives ?? [], objectives)) && attentionChanged) || needsPerson ? "attention_only"
       : terminal || (newlyDone && !allDone && awaitingClosingUntil === undefined) ? "outcomes"
       : settledAsk || allDone ? undefined
       : replyChanged || milestoneChanged || recovered ? "milestones"
@@ -583,11 +614,13 @@ export function createDelegationMonitor(deps: {
     const previous = clearPending ? undefined : saved.pendingLevel;
     const pendingLevel = important && (!previous || ADMIRAL_REPORT_LEVELS.indexOf(trigger) < ADMIRAL_REPORT_LEVELS.indexOf(previous))
       ? trigger : previous;
+    const shifted = asking || settledAsk || !read || missing || terminal || newlyDone || milestoneChanged || latestReply !== item.latestReply
+      || outcome !== saved.outcome || issue !== saved.issue ? [] : shiftedObjectives(item.objectives ?? [], objectives);
     const tracking: DelegationTracking = {
       attentionSignature, milestoneSignature, pendingLevel,
       pendingTurn, answeredDuringTurn, outcome: settledAsk && outcome === "blocked" ? "working" : outcome, resultSeq,
       ...(issue && !settledAsk ? { issue } : {}),
-      ...(important ? { pending: randomUUID() } : clearPending ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
+      ...(important ? { pending: randomUUID(), ...pendingShift(saved, shifted) } : clearPending ? {} : { pending: saved.pending, ...(saved.pendingShift ? { pendingShift: saved.pendingShift } : {}), reportingTurn: saved.reportingTurn }),
     };
     const objectivesChanged = JSON.stringify(item.objectives ?? []) !== JSON.stringify(objectiveRows);
     if (!important && !changed && lastCheckedSeq === item.lastCheckedSeq

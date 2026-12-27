@@ -10,6 +10,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
@@ -870,7 +871,7 @@ function projectAdmiralEntries(
   for (const entry of entries) {
     switch (entry.kind) {
       case "message": {
-        const trimmed = entry.text.trim();
+        const trimmed = referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))).trim();
         if (!trimmed) break;
         out.push({
           id: `admiral:seq:${entry.seq}`,

@@ -27,7 +27,7 @@ import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectiveD
 import { CLOSING_TURN_GRACE_MS } from "../features/admiral/host/delegations.js";
 import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
 import { COUNCIL_LIMITS } from "../features/admiral/host/plan-council.js";
-import { launchedText } from "../features/admiral/host/plan-words.js";
+import { departedText, launchedText } from "../features/admiral/host/plan-words.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
 const task = { title: "Login", description: "Make sign-in reliable", emoji: "🔐" };
@@ -782,7 +782,7 @@ describe("Admiral operation planning", () => {
     const notices = () => bay.host.store.transcriptRead().entries.filter((entry) => entry.kind === "text" && entry.launched);
     expect(notices()).toEqual([expect.objectContaining({ text: "“Smooth pay” is under way. Gull and Heron left first. Tern follows once wave 1 is done. The remaining work starts as each wave before it finishes." })]);
     expect(notices()[0]).not.toHaveProperty("turnId");
-    expect(launchedText("막힘없는 결제", [["보리", "마루"], ["단풍"], ["솔"]], "ko")).toBe("〈막힘없는 결제〉 작전을 개시했어요. 보리와 마루가 먼저 떠났어요. 단풍은 1진이 끝나면, 솔은 2진이 끝나면 떠나요.");
+    expect(launchedText("막힘없는 결제", departedText([["보리", "마루"], ["단풍"], ["솔"]], "ko"), "ko")).toBe("〈막힘없는 결제〉 작전을 개시했어요. 보리와 마루가 먼저 떠났어요. 단풍은 1진이 끝나면, 솔은 2진이 끝나면 떠나요.");
     const [toGull, toHeron] = bay.sent.map((row) => row.text);
     expect(toGull).toContain("Said with you while planning");
     expect(toGull).toContain("- Person: Where first?\n- You: Address box first.");

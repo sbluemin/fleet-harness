@@ -62,16 +62,111 @@
 }
 
 .admiral-delegation-main {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  justify-items: start;
   flex: 1;
   min-width: 0;
 }
 
-.admiral-delegation-strip {
-  flex: none;
+.admiral-delegation-sub {
+  padding-inline-start: 20px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.5;
 }
+
+/* ── 보고와 알림 위의 작전·사령관·목표 줄. 줄 자체는 사령관 채팅의 `chat-inline-header-item`이다. ── */
+.admiral-lines {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+
+.admiral-lines + .admiral-lines { margin-top: 14px; }
+.admiral-operation-line .chat-inline-header-glyph-wrap { width: 15px; margin-top: 3px; font-size: var(--t-md); line-height: 1; }
+.admiral-target-line { margin-bottom: 1px; }
+.admiral-target-line .chat-inline-header-glyph-wrap { width: 18px; height: 18px; margin-top: 0; }
+
+.admiral-goal { display: grid; justify-items: start; min-width: 0; }
+.admiral-line-note { margin: 0; color: var(--text-primary); font-size: var(--t-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.admiral-line-body { min-width: 0; max-width: 100%; }
+.admiral-lines > .admiral-line-body { margin-top: 7px; }
+p.admiral-line-body { margin: 0; }
+
+.admiral-goal-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0;
+  transition: grid-template-rows 260ms cubic-bezier(.22, 1, .36, 1), opacity 260ms var(--ease-soft);
+}
+.admiral-goal-fold[data-open] { grid-template-rows: 1fr; opacity: 1; }
+/* 줄의 배경 강조와 초점이 옆으로 잘리지 않게 여백을 두고 되돌린다. */
+.admiral-goal-fold > div { display: grid; gap: 3px; min-height: 0; margin-inline: -7px; padding-inline: 7px; overflow: hidden; }
+.admiral-goal-fold:not([data-open]) { margin-top: -3px; }
+
+.admiral-goal-more {
+  margin-inline-start: -7px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.admiral-goal-more:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-goal-more:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.admiral-lines > .admiral-report-decide { margin-inline-start: -6px; }
+
+@media (prefers-reduced-motion: reduce) { .admiral-goal-fold { transition: none; } }
+:root[data-reduce-motion="on"] .admiral-goal-fold { transition: none; }
+
+/* 모바일은 손가락으로 누를 높이를 준다. */
+.admiral-conversation-shell[data-compact] :is(.admiral-lines, .admiral-delegation-main, .admiral-recall-objectives) .chat-inline-header-item { padding-block: 8px; }
+.admiral-conversation-shell[data-compact] .admiral-delegation-main .chat-inline-header-item { padding-bottom: 2px; }
+.admiral-conversation-shell[data-compact] .admiral-goal-more { min-height: 36px; }
+
+.admiral-delegation-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.admiral-delegation-drill-btn {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.admiral-delegation-drill-btn.is-decide {
+  color: var(--conversation-accent);
+}
+
+.admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-delegation-drill-btn:focus-visible { box-shadow: var(--focus-face); }
+
+.admiral-report-decide { margin-inline-start: -6px; }
+
+@media (prefers-reduced-motion: reduce) { .admiral-goal-fold { transition: none; } }
+:root[data-reduce-motion="on"] .admiral-goal-fold { transition: none; }
+
+/* 모바일은 손가락으로 누를 높이를 준다. */
+.admiral-conversation-shell[data-compact] :is(.admiral-lines, .admiral-delegation-main, .admiral-recall-objectives) .chat-inline-header-item { padding-block: 8px; }
+.admiral-conversation-shell[data-compact] .admiral-delegation-main .chat-inline-header-item { padding-bottom: 2px; }
+.admiral-conversation-shell[data-compact] .admiral-goal-more { min-height: 36px; }
 
 .admiral-delegation-actions {
   display: inline-flex;
@@ -516,7 +611,6 @@
   .admiral-task-decide-btn:focus-visible,
   .admiral-task-report-link:focus-visible,
   .admiral-history-search-btn:focus-visible,
-  .admiral-report-link:focus-visible,
   .admiral-report-decide:focus-visible,
   .admiral-thought-bubble:focus-visible {
     outline: 2px solid Highlight;
@@ -1724,41 +1818,16 @@
 }
 
 .admiral-recall-objectives {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  max-height: 30dvh;
+  overflow-y: auto;
 }
 
 .admiral-recall-objectives-label {
   font-size: var(--t-xs);
   color: var(--text-tertiary);
-}
-
-.admiral-recall-objective-links {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.admiral-recall-objective-link {
-  padding: 2px 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--wash-hover);
-  color: var(--conversation-accent);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.admiral-recall-objective-link:hover {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.admiral-recall-objective-link:focus-visible {
-  box-shadow: var(--focus-face);
 }
 
 @container admiral-modebar (max-width: 480px) {
@@ -1798,7 +1867,6 @@
   .admiral-plan-resume:focus-visible,
   .admiral-approval-btn:focus-visible,
   .admiral-recall-dismiss:focus-visible,
-  .admiral-recall-objective-link:focus-visible,
   .admiral-operation-advance-btn:focus-visible,
   .admiral-operation-recall-btn:focus-visible {
     outline: 2px solid Highlight;
@@ -1827,8 +1895,7 @@
 
 .admiral-conversation-shell[data-compact] .admiral-composer-mode-btn::after { display: none; }
 
-.admiral-conversation-shell[data-compact] .admiral-entry--delegation,
-.admiral-conversation-shell[data-compact] .admiral-delegation-main {
+.admiral-conversation-shell[data-compact] .admiral-entry--delegation {
   flex-direction: column;
   align-items: stretch;
   gap: 2px;

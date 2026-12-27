@@ -1,6 +1,6 @@
 import { JumpToLatest } from "./jump-to-latest.js";
 import { ChromeContention, isChromeContention } from "../../../../../browser/client/chrome-contention.js";
-import { ObjectiveIcon, SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
+import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -9,7 +9,7 @@ import { LiveSweep } from "@fleet-console/ui/live-sweep";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
-import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
+import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isActiveReportObjectiveState } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
@@ -65,7 +65,8 @@ import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, ty
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
-import { ChatInlineHeaderItem, ChatInlineHeaderRow } from "./chat-inline-header.js";
+import { ChatGoalLine } from "./chat-goal-line.js";
+import { ChatInlineHeaderRow, type ChatInlineMark } from "./chat-inline-header.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
@@ -2115,37 +2116,34 @@ function CommodoreReportGoals({ entryId, report, owner, open, language }: {
   readonly open: AgentConversationProps["onOpenReportObjective"];
   readonly language: ConsoleLocale | undefined;
 }) {
-  const toneOf = useAvatarToneOf();
   const t = getGroupT(language);
   return (
     <ChatInlineHeaderRow className="group-chat-goal-row">
       {report.objectives.map((objective, index) => {
         const receivedAt = objective.receivedAt ?? report.receivedAt;
-        const stateLabel = objective.state ? t(`group.goal.state.${objective.state}`) : undefined;
-        const active = isActiveReportObjectiveState(objective.state);
         return (
-          <ChatInlineHeaderItem
+          <ChatGoalLine
             key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
-            className="group-chat-goal-item"
-            labelClassName="group-chat-goal-label"
-            labelDataAttributes={{ "data-objective-title": objective.id }}
-            stateClassName={objective.state ? `group-chat-goal-state is-state-${objective.state}` : "group-chat-goal-state"}
-            dataAttributes={objective.state ? { "data-goal-state": objective.state } : undefined}
-            glyph={<ObjectiveIcon referenceId={objective.id} className="chat-inline-header-glyph group-chat-goal-glyph" />}
-            glyphLabelled
-            label={objective.title}
-            stateLabel={stateLabel}
-            stateTone={active ? "active" : "default"}
-            tone={toneOf(objectiveRecordAvatarKey(objective.id))}
+            id={objective.id}
+            title={objective.title}
+            state={objective.state}
+            mark={isActiveReportObjectiveState(objective.state) ? "running" : objective.state ? GOAL_ACTION_MARK[objective.state] : undefined}
+            stateLabel={objective.state ? t(`group.goal.state.${objective.state}`) : undefined}
             index={index}
             receivedAt={receivedAt}
-            onClick={open ? () => open(objective.id, owner, entryId) : undefined}
+            onOpen={open ? () => open(objective.id, owner, entryId) : undefined}
           />
         );
       })}
     </ChatInlineHeaderRow>
   );
 }
+
+/** 목표를 어떤 상태로 바꾼 일. 나머지는 상태가 아니라 한 일이라 가운뎃점을 둔다. */
+const GOAL_ACTION_MARK: Readonly<Partial<Record<NonNullable<ConversationMessageReport["objectives"][number]["state"]>, ChatInlineMark>>> = {
+  stop: "stopped", complete: "done", archive: "archived",
+};
+
 /**
  * 말풍선 높이 상한(시안 B, 상한 값은 CSS 의 본문 칸 max-height) — 글자 수가 아니라 그려진 높이로 넘침을 잰다(표·코드는 짧은 글로도 길다).
  * 늦게 그려지는 마크다운(표·그림)으로 자라는 높이도 따라 잰다. 넘치는 본문 칸은 그 자리에서 스크롤되고(마우스 환경), 가려진 위·아래 가장자리만 흐린다.

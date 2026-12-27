@@ -483,7 +483,7 @@ const ko: Record<GroupChatMessageKey, string> = {
   "group.goal.state.planning": "구상 시작",
   "group.goal.state.started": "시작됨",
   "group.goal.state.steer": "스티어링",
-  "group.goal.state.stop": "중단",
+  "group.goal.state.stop": "멈춤",
   "group.goal.state.compact": "문맥 정리",
   "group.goal.state.extend": "확장",
   "group.goal.state.hand_off": "검토로 인계",

@@ -187,6 +187,7 @@ export function AdmiralComposer({ hidden, compact, composer, language, actions, 
   const { draft, value } = useAdmiralDraft();
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef } = composer;
+  const reportTask = value.report && snap.state?.tasks.find((task) => task.delegationIds.includes(value.report!.delegationId));
   const capsuleRef = useRef<HTMLDivElement | null>(null);
   const ringHostRef = useMemo(() => ringHost ? { current: ringHost } : capsuleRef, [ringHost]);
   const modeBarRef = useRef<HTMLDivElement | null>(null);
@@ -292,7 +293,7 @@ export function AdmiralComposer({ hidden, compact, composer, language, actions, 
       {ring}
       {value.report && !plan && (
         <div className="admiral-report-reference">
-          <span>↳ {value.report.title}</span>
+          <span>↳ {reportTask ? `${reportTask.emoji} ${reportTask.title}` : value.report.title}</span>
           <button type="button" aria-label={t("admiral.reports.unlink")} disabled={value.sending} onClick={() => {
             draft.setReport(null);
             if (snap.error === "unknown_report") setAdmiralError(null);

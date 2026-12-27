@@ -1511,7 +1511,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           if (event.output.report?.answer !== undefined) void broadenOpenUIFeedback(current.id, note);
         }
       }
-      if (syncOutcome(current.id, event.objectiveId, snapshot)) store.refresh(current.id);
+      if (syncOutcome(current.id, event.objectiveId, snapshot)) {
+        store.refresh(current.id);
+        // 콜백 안에서는 방금 끝난 턴이 아직 관측에 없다. 실패가 다음 사건까지 묻히지 않게 정산된 뒤 한 번 더 알린다.
+        if (deriveFailedOutcome(snapshot)) setTimeout(() => { if (!disposed && store.find(current.id)) store.refresh(current.id); }, 0).unref?.();
+      }
       if (event.objectiveId === current.id) {
         void deliverConsultations(current.id);
         recoverCommander(event, current);

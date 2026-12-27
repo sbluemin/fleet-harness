@@ -612,10 +612,79 @@ export interface AdmiralCommodoreObjectiveSummary {
   /** 보관 여부 — 작업 상태와 독립이다. 완료 후 보관한 목표도 `status: "done"` 과 함께 싣고, 복원하면 빠진다. */
   readonly archived?: boolean;
   readonly commenced?: boolean;
+  /** 열린 목표가 나아가지 않는 까닭. 사람이 멈춘 것(`stopped`)은 실패가 아니다. */
+  readonly attention?: "failed" | "stopped" | "review";
   readonly executionMode?: ExecutionMode;
   readonly missionsDone: number;
   readonly missionsTotal: number;
   readonly updatedAt: number;
+}
+
+/** 채팅의 목표·작전 줄이 보여 주는 상태. */
+export type AdmiralLineState = "queued" | "running" | "stopped" | "failed" | "waiting" | "done" | "archived" | "cancelled";
+
+export function admiralObjectiveState(row: Pick<AdmiralCommodoreObjectiveSummary, "status" | "archived" | "commenced" | "attention">): AdmiralLineState {
+  if (row.archived || row.status === "archived") return "archived";
+  if (row.status === "done") return "done";
+  if (row.attention) return row.attention === "review" ? "waiting" : row.attention;
+  return row.commenced === false ? "queued" : "running";
+}
+
+/**
+ * 위임 한 건의 상태. 원장은 사람이 남은 목표를 모두 멈추거나 끝나기 전에 보관한 위임도 막힌 것(`failed`)으로 두지만
+ * 여기서는 남은 목표의 상태로 읽는다.
+ * 목표가 실패했으면 사람이 볼 일이라 `waiting`이고, 목표 없이 막힌 위임만 `failed`다. `objectives`는 지금의 목표다.
+ */
+export function admiralDelegationState(
+  item: Pick<AdmiralDelegation, "status" | "needsAttention" | "attentionReason" | "openAsks">,
+  objectives: readonly AdmiralLineState[],
+): AdmiralLineState {
+  if (item.status === "cancelled") return "cancelled";
+  if (item.status === "completed") return objectives.length && objectives.every((state) => state === "archived") ? "archived" : "done";
+  if (item.openAsks?.length || item.status === "waiting_input") return "waiting";
+  if (objectives.includes("failed")) return "waiting";
+  if (item.status === "failed") {
+    if (item.attentionReason !== "objective_archived" && !item.attentionReason?.endsWith(" · stopped")) return "failed";
+    const left = objectives.filter((state) => state !== "archived");
+    return left.length === 0 ? "archived" : left.find((state) => state === "running" || state === "queued") ?? left.find((state) => state === "stopped") ?? "done";
+  }
+  if (item.needsAttention) return "waiting";
+  return item.status === "queued" && !objectives.includes("running") ? "queued" : "running";
+}
+
+/** 보고가 전한 목표 한 줄. 지금 상태는 화면이 상태에서 읽고, `state`에는 보고할 때를 남긴다. */
+export interface AdmiralReportObjective {
+  readonly objectiveId: string;
+  readonly commodoreId?: string;
+  readonly title: string;
+  readonly state: AdmiralLineState;
+  /** 끝난 목표가 남긴 한 문장. */
+  readonly note?: string;
+}
+
+/** 보고가 전한 위임 하나. 작전과 받는 이, 그때의 상태를 남긴다. */
+export interface AdmiralReportRow {
+  readonly delegationId: string;
+  readonly taskId: string;
+  readonly commodoreId: string;
+  readonly alias: string;
+  readonly taskforceId?: string;
+  readonly state: AdmiralLineState;
+  readonly objectives: readonly AdmiralReportObjective[];
+  /** 서버가 대신 적은 보고의 본문. 질문이 있으면 그 질문이다. */
+  readonly body?: string;
+}
+
+/** 자동 보고. `plain`이면 제독이 쓴 글이 아니라 원장을 그대로 옮긴 것이라, 화면은 글 대신 줄과 `body`를 보인다. */
+export interface AdmiralReport {
+  readonly rows: readonly AdmiralReportRow[];
+  readonly plain?: true;
+}
+
+/** 작전을 개시했다는 알림의 작전과, 이름을 뺀 나머지 말. */
+export interface AdmiralLaunch extends Pick<AdmiralTaskMetadata, "title" | "emoji"> {
+  readonly taskId: string;
+  readonly text: string;
 }
 
 export interface AdmiralCommodoreSummary {
@@ -698,7 +767,7 @@ export interface AdmiralQuestionEntry {
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
   | ({ readonly seq: number; readonly at: number; readonly kind: "question"; readonly turnId?: string } & AdmiralQuestionEntry)
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly launch?: AdmiralLaunch; readonly reportDelegationIds?: readonly string[]; readonly report?: AdmiralReport; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
@@ -708,7 +777,7 @@ export type AdmiralTranscriptEntry =
 export type AdmiralTranscriptInput =
   | { readonly kind: "message"; readonly planId?: string; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly reportRef?: AdmiralReportRef; readonly turnId?: string }
   | ({ readonly kind: "question"; readonly turnId?: string } & AdmiralQuestionEntry)
-  | { readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "text"; readonly planId?: string; /** 이 글이 답하는 사람의 말. */ readonly messageSeq?: number; readonly answer?: AdmiralAnswer; /** 작전을 개시했다는 알림이다. */ readonly launched?: true; readonly launch?: AdmiralLaunch; readonly reportDelegationIds?: readonly string[]; readonly report?: AdmiralReport; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
