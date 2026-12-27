@@ -66,7 +66,7 @@ import {
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
-import { chatHitBounds, clipBounds, containsBounds, NO_CHAT_OVERFLOW, quickRoom, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
+import { chatHitBounds, clipBounds, containsBounds, NO_CHAT_OVERFLOW, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
@@ -1121,7 +1121,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const setTalk = (next: AdmiralTalk): void => {
-    const changesLayer = (talk.form === "quick") !== (next.form === "quick");
+    const changesLayer = next.form !== "away" && talk.form !== next.form;
     talk = next;
     if (changesLayer) applyChatLayer();
     chatOpen = next.form !== "away";
@@ -1228,7 +1228,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   });
 
   const chatEnlarge = (): Pick<CompanionChatTarget, "enlarge"> => {
-    if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
+    if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return {};
     if (chatHome !== null) return { enlarge: "on" };
     const card = cardBounds();
     return enlargeCompanionBounds(workAreaAround(card), card) ? { enlarge: "can" } : {};
@@ -1853,6 +1853,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // showChatInactive 모드는 재오픈 시 veilChat을 건너뛰므로 투명 상태로 남지 않게 제외한다.
       if (platform === "darwin" && !deps.showChatInactive) chatWindow.setOpacity?.(0);
       chatWindow.hide();
+      applyChatLayer();
     } catch {
       // 이미 숨겨졌을 수 있다.
     }
@@ -3011,7 +3012,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     resizeChat({ edge, dx, dy, phase }: CompanionResizeChatInput): { readonly ok: true } {
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       if (phase === "start") {
         // 크게 펼친 카드의 변을 끌면 그때부터는 사람이 고른 크기다.
         chatHome = null;
@@ -3037,7 +3038,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     enlargeChat({ on }: CompanionEnlargeChatInput): { readonly ok: true } {
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
+      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || on === (chatHome !== null)) return { ok: true };
       const card = cardBounds();
       const next = on ? enlargeCompanionBounds(workAreaAround(card), card) : chatHome;
       if (!next) return { ok: true };
@@ -3059,7 +3060,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
+      if (beforeFullScreen || talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
@@ -3368,7 +3369,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     notifyMainWindowFocused(): void {
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
-      if (mainWindowMinimized) mainWindowMinimized = false;
+      if (mainWindowMinimized) {
+        mainWindowMinimized = false;
+        emitStateChanged();
+      }
       // 가려졌던 콘솔 창이 클릭·전환으로 앞에 나오면 더 월드가 열려 있는 즉시 오버레이를 내린다.
       if (mainWindowVisible && worldReportedActive) {
         worldReportedVisible = true;
