@@ -1207,7 +1207,9 @@ function CompanionChatApp({
             </ConversationPresenceSurface.Provider>
           ) : null}
           {activeServer ? (
+            // 보관이 끝나기 전에 서버를 바꾸면 그 되돌리기가 새 서버에 서지 않게 서버마다 따로 세운다.
             <CompanionObjectiveMenu
+              key={activeServer.id}
               server={activeServer}
               open={ui.form === "chat" && isTargetActive}
               onOpenObjective={(commodoreId, objectiveId) => onOpenMainWindow({ connectionId: activeServer.id, commodoreId, objectiveId })}

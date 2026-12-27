@@ -18,7 +18,7 @@ export function CompanionObjectiveMenu({ server, open, onOpenObjective, onOpenAr
   const undoLast = useUndoLastClose(server);
   const { canUndo, enqueueArchive, undo } = undoLast;
   // 창이 닫히거나 서버가 바뀌면 옛 목표를 가리키는 메뉴를 남기지 않는다.
-  useEffect(() => closeCommanderRowMenu, [open, server]);
+  useEffect(() => closeCommanderRowMenu, [open]);
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
