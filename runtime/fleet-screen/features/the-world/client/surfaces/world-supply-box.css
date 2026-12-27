@@ -1,0 +1,135 @@
+.the-world-supply-label {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 4;
+  border-radius: 999px;
+  padding: 6px 11px;
+}
+.the-world-supply-label[hidden] { display: none; }
+.the-world-root .the-world-panel.the-world-supply {
+  width: 728px;
+  max-height: 100%;
+  font: var(--weight-medium) var(--t-md)/1.5 var(--font-ui);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  container: supply / inline-size;
+}
+.the-world-supply :is(h2, h3, ul, p) { margin: 0; }
+.the-world-supply :is(header, footer, button, h3, li) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.the-world-supply :is(header, footer) {
+  flex-shrink: 0;
+  padding: 14px 22px;
+}
+.the-world-supply header { border-bottom: 1px solid var(--world-read-divider); }
+.the-world-supply h2 { flex: 1; font-size: 18px; }
+.the-world-supply button {
+  border: none;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--weight-bold);
+  border-radius: 999px;
+  padding: 8px;
+  cursor: pointer;
+}
+.the-world-supply button:is(:hover, :focus-visible):enabled {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
+  outline: none;
+}
+.the-world-supply-body {
+  display: grid;
+  grid-template-columns: 35% minmax(0, 1fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.the-world-supply-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background: radial-gradient(ellipse at center, color-mix(in oklab, var(--world-ink-amber) 17%, transparent), transparent 68%),
+    var(--world-read-glass-sub);
+  padding: 18px 10px 36px;
+  text-align: center;
+}
+.the-world-supply-art {
+  width: min(100%, 224px);
+  aspect-ratio: 1;
+  position: relative;
+  margin: -18px 0 16px;
+  background: url("../assets/supply-crate.webp") no-repeat left center / 1100% 100%;
+  filter: drop-shadow(0 10px 6px rgb(0 0 0 / 16%));
+}
+.the-world-supply-art[data-open=true] { background-position: right center; }
+.the-world-supply-hero strong { font-size: 17px; }
+.the-world-supply-hero span, .the-world-supply small,
+.the-world-supply p { color: var(--world-hud-ink-muted); font-size: var(--t-sm); }
+.the-world-supply-list {
+  padding: 22px 24px;
+  align-self: safe center;
+}
+.the-world-supply h3 { font-size: var(--t-md); flex-wrap: wrap; }
+.the-world-supply small { font-weight: var(--weight-medium); margin-left: auto; }
+.the-world-supply ul {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 12px;
+  padding: 9px 0;
+}
+.the-world-supply li { min-height: 28px; font-size: var(--t-sm); }
+.the-world-supply li b { white-space: nowrap; margin-left: auto; color: var(--world-ink-teal); }
+.the-world-supply li .the-world-prop-art { width: 34px; flex-shrink: 0; }
+.the-world-supply ul + :is(h3, p) {
+  padding-top: 12px;
+  border-top: 1px solid var(--world-read-divider);
+}
+.the-world-supply-dust {
+  margin-top: 6px;
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: color-mix(in oklab, var(--world-ink-amber) 10%, transparent);
+}
+.the-world-supply-dust h3 { color: var(--world-ink-amber); }
+.the-world-supply-dust p { margin-top: 5px; }
+.the-world-supply-dust b { margin-right: 6px; color: var(--world-hud-ink-strong); }
+.the-world-supply p[role=alert] { padding: 10px 22px; color: var(--world-ink-crimson); }
+.the-world-supply footer {
+  border-top: 1px solid var(--world-read-divider);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.the-world-supply footer button { padding: 10px 22px; background: var(--world-read-chip); }
+.the-world-supply footer .is-primary { color: var(--world-ink-teal); background: var(--world-read-bubble-mine-bg); }
+@keyframes world-supply-lift {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+/* Blender에서 경첩 동작을 25fps로 렌더한 11장 중 마지막 장에서 멈춘다. */
+@keyframes world-supply-open {
+  from { background-position: left center; }
+  to { background-position: right center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .the-world-supply[data-reduced=false] .the-world-supply-art[data-open=true] {
+    animation: world-supply-open 400ms steps(10) both;
+  }
+  .the-world-supply[data-reduced=false] .the-world-supply-list[role=status] {
+    animation: world-supply-lift 240ms 200ms ease-out both;
+  }
+}
+.the-world-root .the-world-supply[data-reduced=true] { animation: none; }
+@container supply (max-width: 610px) {
+  .the-world-supply-body { display: block; }
+  .the-world-supply-hero { flex-flow: row wrap; gap: 10px; padding: 8px; }
+  .the-world-supply-hero .the-world-supply-art { width: 86px; margin: 0; }
+  .the-world-supply-list { padding: 14px; }
+  .the-world-supply footer button { padding: 8px 14px; }
+}
+@container supply (max-width: 365px) {
+  .the-world-supply ul { grid-template-columns: 1fr; }
+}

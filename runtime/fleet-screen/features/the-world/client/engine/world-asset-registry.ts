@@ -99,6 +99,7 @@ export type WorldModelSlot =
   | "trophy-statue"
   | "parade-bell"
   | "mailbox"
+  | "supply-crate"
   | "starlight-pond-rim"
   | "campfire"
   | "plaza-pergola"
