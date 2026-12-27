@@ -23,6 +23,15 @@ const slotIcons: Record<WorldProp["slot"], WorldIconName> = {
 // Keep one painted image per recent choice so revisiting a set needs no WebGL work.
 const previews = new Map<string, HTMLCanvasElement>();
 
+// Let the list paint first. Only one uncached preview runs at a time.
+let nextPaint = Promise.resolve();
+function waitForPaintSlot() {
+  return new Promise<void>(resolve => requestAnimationFrame(() => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 120 });
+    else setTimeout(resolve, 0);
+  }));
+}
+
 function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -47,10 +56,27 @@ function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
       context.drawImage(image, 0, 0);
       canvas.dataset.painted = "true";
     }
+    let visible = false;
+    let queued = false;
     const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting) || signal.aborted) return;
-      observer.disconnect();
-      void draw(target).catch(() => { /* Keep the original thumbnail if rendering fails. */ });
+      visible = entries[entries.length - 1]!.isIntersecting;
+      if (!visible || queued || signal.aborted) return;
+      queued = true;
+      if (previews.has(key)) {
+        observer.disconnect();
+        void draw(target);
+        return;
+      }
+      nextPaint = nextPaint.then(async () => {
+        if (signal.aborted) return;
+        if (visible) await waitForPaintSlot();
+        if (!visible || signal.aborted) {
+          queued = false;
+          return;
+        }
+        observer.disconnect();
+        await draw(target);
+      }).catch(() => { /* Keep the original thumbnail if rendering fails. */ });
     });
     observer.observe(target);
     return () => {

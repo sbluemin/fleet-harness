@@ -4,7 +4,8 @@ import type { WorldProp } from "./contract.js";
 import { getWorldPropModelUrl } from "./index.js";
 import { propMaterial } from "./prop-finish.js";
 
-let renderer: WebGLRenderer | undefined;
+// Keep the shared shader linked between thumbnails, even when their materials are disposed.
+let preview: { brush: WebGLRenderer; material: ReturnType<typeof propMaterial>; ready: Promise<void> } | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 // Paint all three buttons once, reusing one small context while browsing the workshop.
@@ -33,13 +34,24 @@ export async function paintChoices(
     const camera = new OrthographicCamera(-radius * aspect, radius * aspect, radius, -radius, .01, 10);
     camera.position.set(-.6, prop.slot === "trail" ? 6 : 1.6, 4);
     camera.lookAt(0, 0, 0);
-    const brush = renderer ??= new WebGLRenderer({ alpha: true, antialias: true });
+    if (!preview) {
+      const brush = new WebGLRenderer({ alpha: true, antialias: true });
+      const material = propMaterial(prop, { level: 2, color: selected ?? 0 });
+      model.traverse(part => { if (part instanceof Mesh) part.material = material; });
+      const ready = brush.compileAsync(scene, camera).then(() => {}, () => {});
+      preview = { brush, material, ready };
+    }
+    const { brush, ready } = preview;
+    clearTimeout(expiry);
+    await ready;
     clearTimeout(expiry);
     expiry = setTimeout(() => {
+      preview?.material.dispose();
       brush.dispose();
       brush.forceContextLoss();
-      renderer = undefined;
+      preview = undefined;
     }, 2000);
+    if (signal.aborted) return;
     brush.setSize(width, height, false);
     targets.forEach((target, color) => {
       const material = propMaterial(prop, { level: 2, color: selected ?? color });
