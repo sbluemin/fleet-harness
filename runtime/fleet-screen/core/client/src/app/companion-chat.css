@@ -216,7 +216,7 @@
 
 @container companion-chat (max-height: 560px) {
   .companion-chat-shell .group-chat[data-decision-row] > .group-chat-log {
-    padding-block: 0;
+    padding-block: var(--conversation-overlay-top, 0px) 0;
   }
 
   .companion-chat-shell .group-card.is-decision:has(.group-card-questions) {
