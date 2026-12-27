@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { setAsideBrokenLedger, writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
@@ -80,6 +81,8 @@ import {
 
 const STATE_VERSION = 1;
 const MAX_TRANSCRIPT_LINES = 2_000;
+/** 합친 답 위에 한 줄로 인용하는 사람의 말. */
+const MAX_ASKED_TEXT = 200;
 
 export interface AdmiralPersistedState {
   readonly version: 1;
@@ -873,7 +876,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
               ...(input.turnId ? { turnId: input.turnId } : {}),
             };
           case "text":
-            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.messageSeq !== undefined ? { messageSeq: input.messageSeq } : {}), ...(input.answer ? { answer: input.answer } : {}), ...(input.launched ? { launched: true as const } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "question": {
+            const { questionId, commodoreId, commodoreAlias, question, messageSeq, joined, retryOf, turnId } = input;
+            return { seq, at, kind: "question", questionId, commodoreId, commodoreAlias, question, messageSeq, ...(joined ? { joined } : {}), ...(retryOf ? { retryOf } : {}), ...(turnId ? { turnId } : {}) };
+          }
           case "thinking":
             return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":
@@ -905,6 +912,17 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     personMessage(seq: number | undefined): { readonly seq: number; readonly at: number } | null {
       if (seq === undefined || seq <= state.clearedThrough) return null;
       return transcript.find((entry) => entry.kind === "message" && entry.seq === seq) ?? null;
+    },
+    lastPersonMessage: (): number | undefined => transcript.findLast((entry) => entry.kind === "message")?.seq,
+    /** 합친 답이 풀어 주는 사람의 말과, 같은 말에 앞서 쓴 합친 답. 지운 대화의 말은 싣지 않는다. */
+    answerContext(messageSeqs: readonly number[]) {
+      const wanted = new Set(messageSeqs);
+      const live = transcript.filter((entry) => entry.seq > state.clearedThrough);
+      // 앞선 합친 답이 함께 풀어 준 말도 새 답이 이어받는다.
+      for (const entry of live) if (entry.kind === "text" && entry.answer?.asked.some(({ seq }) => wanted.has(seq))) for (const { seq } of entry.answer.asked) wanted.add(seq);
+      const asked = live.flatMap((entry) => entry.kind === "message" && wanted.has(entry.seq) ? [{ seq: entry.seq, text: clipText(referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))), MAX_ASKED_TEXT) }] : []);
+      const earlier = live.flatMap((entry) => entry.kind === "text" && (entry.messageSeq !== undefined && wanted.has(entry.messageSeq) || entry.answer?.asked.some(({ seq }) => wanted.has(seq))) ? [entry] : []);
+      return { asked, earlier };
     },
     /** 화면에 불러온 범위나 작전 원장의 보존 기간과 무관하게 그때 고른 보고 한 건만 읽는다. */
     reportText({ seq, delegationId }: AdmiralReportRef): string | null {

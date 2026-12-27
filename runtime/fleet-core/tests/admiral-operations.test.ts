@@ -81,7 +81,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     deliveredSeq: (_target, id) => { const at = sent.findIndex((row) => row.id === id); return at < 0 ? null : at + 1; },
     ...port,
   };
-  const script: ((prompt: string) => void | Promise<void>)[] = [];
+  /** 글을 돌려주면 그 턴의 답이 된다. */
+  const script: ((prompt: string) => void | string | Promise<void | string>)[] = [];
   const prompts: string[] = [];
   let tools: readonly ConsoleMcpTool[] = [];
   let cancelTurn: (() => void) | undefined;
@@ -102,11 +103,11 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
             const prompt = typeof input === "string" ? input : JSON.stringify(input);
             prompts.push(prompt);
             const cancelled = new Promise<"cancelled">((resolve) => { cancelTurn = () => resolve("cancelled"); });
-            const outcome = await Promise.race([cancelled, Promise.resolve(script.shift()?.(prompt)).then(() => "done" as const)]);
+            const outcome = await Promise.race([cancelled, Promise.resolve(script.shift()?.(prompt)).then((text) => ({ text }))]);
             if (outcome === "cancelled") { options.onEvent?.({ kind: "cancelled" }); return; }
             // 건네받고도 읽지 못한 말은 턴이 끝날 때 돌려준다.
             for (const id of steered.splice(0)) options.onEvent?.({ kind: "input-cancelled", id });
-            options.onEvent?.({ kind: "text", text: "Aye." });
+            for (const text of (outcome.text ?? "Aye.").split(/(?<=@@f)/u)) options.onEvent?.({ kind: "text", text });
             options.onEvent?.({ kind: "result", isError: false, source: "message" });
           },
           steer: (_input, id) => { if (steering) steered.push(id); return steering; },
@@ -1174,6 +1175,148 @@ describe("Admiral operation waves", () => {
     bay.report(bay.sent[1]!.id, "completed", { summary: "New result" });
     await vi.advanceTimersByTimeAsync(15_000);
     expect(last(bay.prompts)).toContain("New result");
+    await bay.host.dispose();
+  });
+
+  it("answers a question in one place, telling the person what was wrong and who never replied", async () => {
+    let inbox!: Parameters<NonNullable<AdmiralCommodorePort["connectQueryInbox"]>>[0];
+    const asked: { to: string; id: string; question: string }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (to, { queryId, question }) => { asked.push({ to, id: queryId, question }); return { commodoreId: to, commodoreAlias: names[to as Bird] }; },
+      connectQueryInbox: (next) => { inbox = next; return () => undefined; },
+    });
+    await bay.settle();
+    const ask = (input: object) => bay.tool("admiral_ask_commodore", input);
+    const rows = () => bay.host.store.transcriptRead({ limit: 100 }).entries;
+    const texts = () => rows().flatMap((entry) => entry.kind === "text" ? [entry] : []);
+    const reply = async (at: number, text: string | null, answer: string) => {
+      bay.script.push(() => answer);
+      const { to, id } = asked[at]!;
+      if (text === null) inbox.failed({ commodoreId: to, queryId: id, code: "commodore_no_reply", tools: [] });
+      else inbox.reply({ commodoreId: to, queryId: id, text, tools: [] });
+      await bay.host.runtime.waitForIdle();
+    };
+    await bay.say("Why late?", async () => {
+      await ask({ commodoreId: "gull", question: "Was mail late?" });
+      await ask({ commodoreId: "tern", question: "Is /Users/me/site/page.tsx slow?" });
+    });
+    // 이어 물은 말은 새로 보내지 않고 기다리는 질문에 잇는다.
+    await bay.say("Only work mail?", async () => {
+      expect((await ask({ queryId: asked[0]!.id })).structuredContent).toMatchObject({ status: "pending" });
+      expect((await ask({ queryId: "none" })).structuredContent).toMatchObject({ error: "unknown_query" });
+      expect((await ask({ commodoreId: "gull" })).structuredContent).toMatchObject({ error: "invalid_arguments" });
+    });
+    expect(asked.map(({ to }) => to)).toEqual(["gull", "tern"]);
+    const [first, second] = rows().filter((entry) => entry.kind === "message").map((entry) => entry.seq);
+    expect(rows().flatMap((entry) => entry.kind === "question" ? [[entry.commodoreAlias, entry.messageSeq, !!entry.joined]] : []))
+      .toEqual([["Gull", first, false], ["Tern", first, false], ["Gull", second, true]]);
+    expect(texts().map((entry) => entry.messageSeq)).toEqual([first, second]);
+
+    // 먼저 온 답부터 전한다. 바로잡은 말은 떼어 저장하고, 쓰는 동안에도 보이지 않는다.
+    await reply(0, "On time", 'Work mail was refused.\n@@fix {"before":"Aye.","after":"It was on time."}\n@@fix {"before":"Never said","after":"Pages are fine."}');
+    const one = last(texts());
+    expect(one).toMatchObject({
+      text: "Work mail was refused.\n\nPages are fine.",
+      answer: { questionIds: [asked[0]!.id], asked: [{ seq: first, text: "Why late?" }, { seq: second, text: "Only work mail?" }], fixes: [{ before: "Aye.", after: "It was on time." }] },
+    });
+    expect(one.answer).not.toHaveProperty("replaces");
+    expect(JSON.stringify(bay.published.filter((event) => event.op === "live"))).not.toContain("@@f");
+
+    // 다음 결말은 같은 답을 대신하고, 앞서 바로잡은 말을 잇는다. 못 받은 질문은 한 번만 스스로 다시 묻는다.
+    bay.script.push(async () => { await ask({ commodoreId: "tern", question: "Third page?" }); return "Mail is fine. Asking again about the page."; });
+    inbox.failed({ commodoreId: "tern", queryId: asked[1]!.id, code: "commodore_no_reply", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    expect(last(texts())).toMatchObject({ answer: { questionIds: [asked[1]!.id], failedIds: [asked[1]!.id], replaces: one.seq, fixes: [{ before: "Aye." }] } });
+    expect(last(rows().filter((entry) => entry.kind === "question"))).toMatchObject({ questionId: asked[2]!.id, retryOf: asked[1]!.id });
+    let refused: unknown;
+    bay.script.push(async () => { refused = (await ask({ commodoreId: "tern", question: "Third?" })).structuredContent; return "Still unknown."; });
+    inbox.failed({ commodoreId: "tern", queryId: asked[2]!.id, code: "commodore_no_reply", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    expect(refused).toMatchObject({ error: "already_retried" });
+    expect(last(bay.prompts)).toContain("Do not retry.");
+
+    // 사람은 언제든 다시 물을 수 있고, 두 번 눌러도 한 번만 묻는다. 서버를 다시 켜도 이어진다.
+    await bay.restart();
+    expect((await bay.post("retryQuestion", { questionId: asked[2]!.id })).status).toBe(200);
+    await bay.post("retryQuestion", { questionId: asked[2]!.id });
+    expect(asked).toHaveLength(4);
+    expect((await bay.post("retryQuestion", { questionId: "none" })).status).toBe(404);
+    await reply(3, "Fast", "All good.");
+    // 새 세션에는 질문과 답만 준다. 지난 대화를 옮겨 싣지 않으니 앞 답을 대신하지도 않는다.
+    expect(last(bay.prompts)).toContain("Fast");
+    for (const shown of ["Why late?", "Only work mail?", "Aye.", "Work mail was refused", "Replace your earlier", "@@fix"]) expect(last(bay.prompts)).not.toContain(shown);
+    expect(last(texts())).toMatchObject({ text: "All good.", answer: { questionIds: [asked[3]!.id], asked: [{ seq: first }, { seq: second }] } });
+    expect(last(texts()).answer).not.toHaveProperty("replaces");
+    // 원문은 서버의 질문 원장에만 있고, 다시 물을 때 그대로 보낸다.
+    expect(asked[3]).toMatchObject({ question: "Third page?" });
+    expect(JSON.stringify([rows(), bay.published])).not.toContain("/Users/me");
+    await bay.host.dispose();
+  });
+
+  it("keeps an answer the person already has when a later one cannot be relayed", async () => {
+    let inbox!: Parameters<NonNullable<AdmiralCommodorePort["connectQueryInbox"]>>[0];
+    const asked: { to: string; id: string }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (to, { queryId }) => { asked.push({ to, id: queryId }); return { commodoreId: to, commodoreAlias: names[to as Bird] }; },
+      connectQueryInbox: (next) => { inbox = next; return () => undefined; },
+    });
+    await bay.settle();
+    await bay.say("Why late?", async () => {
+      for (const commodoreId of ["gull", "tern"]) await bay.tool("admiral_ask_commodore", { commodoreId, question: "Late?" });
+    });
+    bay.script.push(() => "Mail was fine.");
+    inbox.reply({ commodoreId: "gull", queryId: asked[0]!.id, text: "Fine", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    // 제독이 끝내 글을 쓰지 못한다.
+    for (let at = 0; at < 3; at++) bay.script.push(() => " ");
+    inbox.reply({ commodoreId: "tern", queryId: asked[1]!.id, text: "Fine too", tools: [] });
+    for (let at = 0; at < 3; at++) { await bay.host.runtime.waitForIdle(); await vi.advanceTimersByTimeAsync(30_000); }
+    await bay.host.runtime.waitForIdle();
+    const texts = bay.host.store.transcriptRead({ limit: 100 }).entries.filter((entry) => entry.kind === "text");
+    expect(texts.at(-2)).toMatchObject({ text: "Mail was fine." });
+    expect(texts.at(-1)).toMatchObject({ answer: { failedIds: [asked[1]!.id] } });
+    expect(texts.at(-1)!.answer).not.toHaveProperty("replaces");
+    // 물을 자리가 꽉 찼으면 서버 오류가 아니라 지금은 안 된다고 답한다.
+    await bay.say("More", async () => { for (let at = 0; at < 4; at++) await bay.tool("admiral_ask_commodore", { commodoreId: "gull", question: `Q${at}` }); });
+    expect(await bay.post("retryQuestion", { questionId: asked[1]!.id })).toMatchObject({ status: 409, body: { error: "too_many_pending_questions" } });
+    await bay.host.dispose();
+  });
+
+  it("keeps a person's retry apart from the turn it lands in", async () => {
+    let inbox!: Parameters<NonNullable<AdmiralCommodorePort["connectQueryInbox"]>>[0];
+    const asked: { to: string; id: string }[] = [];
+    const bay = harbor(undefined, {
+      askCommodore: (to, { queryId }) => { asked.push({ to, id: queryId }); return { commodoreId: to, commodoreAlias: names[to as Bird] }; },
+      connectQueryInbox: (next) => { inbox = next; return () => undefined; },
+    });
+    await bay.settle();
+    const lose = async (at: number) => {
+      inbox.failed({ commodoreId: asked[at]!.to, queryId: asked[at]!.id, code: "commodore_no_reply", tools: [] });
+      await bay.host.runtime.waitForIdle();
+    };
+    const retry = (at: number) => bay.post("retryQuestion", { questionId: asked[at]!.id });
+    await bay.say("Old words", async () => {
+      for (const commodoreId of ["gull", "tern"]) await bay.tool("admiral_ask_commodore", { commodoreId, question: "Late?" });
+    });
+    await lose(0);
+    await lose(1);
+
+    // 새 세션에서 다른 말을 하는 동안 눌러도 옛 말은 그 세션이 아는 말이 되지 않는다.
+    await bay.restart();
+    await bay.say("New words", async () => { expect((await retry(0)).status).toBe(200); });
+    const again = last(bay.host.store.transcriptRead({ limit: 100 }).entries.filter((entry) => entry.kind === "question"));
+    expect(again).toMatchObject({ retryOf: asked[0]!.id });
+    expect(again).not.toHaveProperty("turnId");
+    // 답을 전하는 턴이 도는 동안 눌러도 그 답을 전한 것으로 치지 않는다.
+    bay.script.push(async () => { await retry(1); return " "; }, () => "It was on time.");
+    inbox.reply({ commodoreId: "gull", queryId: asked[2]!.id, text: "On time", tools: [] });
+    await bay.host.runtime.waitForIdle();
+    expect(last(bay.prompts)).toContain("On time");
+    expect(last(bay.prompts)).not.toContain("Old words");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await bay.host.runtime.waitForIdle();
+    expect(bay.host.store.transcriptRead({ limit: 100 }).entries).toContainEqual(expect.objectContaining({ kind: "text", text: "It was on time." }));
+    expect(asked).toHaveLength(4);
     await bay.host.dispose();
   });
 

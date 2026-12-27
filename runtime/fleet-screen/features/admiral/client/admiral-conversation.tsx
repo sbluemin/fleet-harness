@@ -24,6 +24,8 @@ import { CaptionTipHost } from "../../workspace/client/components/caption-action
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { continuesAnswer, readAnswerFlow, strikeFixes } from "./admiral-answers.js";
+import { AdmiralAnswerFixes, AdmiralAnswerQuotes, AdmiralAskLines, AdmiralRetryButton, useEarlierReplies } from "./admiral-ask-lines.js";
 import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
 import { ChatInlineHeaderItem, ChatInlineHeaderRow, type ChatInlineHeaderStateTone } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
@@ -68,6 +70,10 @@ import {
 } from "./admiral-state.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
+
+const LIVE_TEXT_ID = "admiral:live:text";
+/** 보고로 가는 요청과 번호가 겹치지 않게 따로 센다. */
+const JUMP_NONCE = 1_000_000_000;
 
 export interface AdmiralConversationBodyProps {
   /** 사람이 직접 시킨 일의 질문도 같은 자리에서 답하게 할 때만 넘긴다. */
@@ -833,9 +839,24 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       && !snap.transcript.some((item) => item.seq === row.seq));
     return past?.length ? [...past, ...snap.transcript] : snap.transcript;
   }, [linkedSeq, requestedSeq, snap.transcript, snap.olderReports]);
+  const flow = useMemo(() => readAnswerFlow(transcript), [transcript]);
+  const replacedSeqs = useMemo(() => [...flow.replacedBy.keys()], [flow]);
+  const textSeqs = useMemo(() => transcript.flatMap((entry) => entry.kind === "text" ? [entry.seq] : []), [transcript]);
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const earlier = useEarlierReplies(logRef, replacedSeqs, textSeqs);
+  // 물은 말이나 합친 답으로 간다. 아직 불러오지 않은 말이면 앞쪽을 불러오며, 줄이 오면 그 자리로 옮긴다.
+  const reportRequest = `${requestedReport?.nonce ?? ""}:${snap.focusComposerNonce}`;
+  const [jumped, setJump] = useState<{ readonly seq: number; readonly nonce: number; readonly after: string } | null>(null);
+  // 그 뒤에 보고로 가라는 요청이 오면 그쪽이 이긴다.
+  const jump = jumped?.after === reportRequest ? jumped : null;
+  const goTo = useCallback((seq: number) => setJump((current) => ({ seq, nonce: (current?.nonce ?? JUMP_NONCE) + 1, after: reportRequest })), [reportRequest]);
+  const jumpMissing = jump !== null && !transcript.some((entry) => entry.seq === jump.seq);
+  useEffect(() => {
+    if (jumpMissing && snap.hasMoreTranscript && !snap.loadingOlder) void loadOlderAdmiralTranscript();
+  }, [jumpMissing, snap.hasMoreTranscript, snap.loadingOlder]);
   useEffect(() => clearAdmiralReportFocus, []);
   // 두 요청의 번호가 겹치면 이미 본 요청으로 여겨 옮기지 않으므로, 보러 간 보고는 음수로 센다.
-  const reveal = requestedReport && (!linkedReport || requestedReport.afterFocus === snap.focusComposerNonce)
+  const reveal = jump ? { entryId: `a${jump.seq}`, nonce: jump.nonce, align: "top" as const } : requestedReport && (!linkedReport || requestedReport.afterFocus === snap.focusComposerNonce)
     ? { entryId: `a${requestedReport.seq}`, nonce: -requestedReport.nonce, align: "top" as const }
     : linkedReport ? { entryId: `a${linkedReport.seq}`, nonce: snap.focusComposerNonce, align: "top" as const } : null;
 
@@ -852,6 +873,32 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       if (entry?.kind === "message" && entry.reportRef) {
         const { seq, delegationId } = entry.reportRef;
         return { header: <div className="admiral-report-quoted">↳ {titleFor(delegationId, seq)}</div> };
+      }
+      const answer = id === LIVE_TEXT_ID ? snap.live.answer : entry?.kind === "text" ? entry.answer : undefined;
+      const seq = entry?.seq ?? -1;
+      const lines = flow.lines.get(seq);
+      const lead = flow.leadOf.get(seq);
+      if (answer || lines || lead !== undefined) {
+        const replaced = lead === undefined ? undefined : earlier.folded.has(seq) ? "folded" as const : earlier.opened.has(seq) ? "quiet" as const : undefined;
+        const group = lead === undefined ? [] : [...flow.leadOf].flatMap(([member, at]) => at === lead ? [member] : []);
+        // 받은 답이 하나도 없고 물은 곳도 하나면 말풍선 안의 단추로 충분하다.
+        const failed = lines?.filter((line) => line.state === "failed") ?? [];
+        const inBubble = flow.unanswered.has(seq) && lead === undefined && lines?.length === 1 && failed.length === 1;
+        return {
+          ...(answer ? { header: <AdmiralAnswerQuotes asked={answer.asked} onOpen={goTo} /> } : {}),
+          ...(answer?.fixes?.length ? { lead: <AdmiralAnswerFixes fixes={answer.fixes} language={language} /> } : {}),
+          ...(inBubble ? { footer: <AdmiralRetryButton questionId={failed[0]!.questionId} language={language} /> } : {}),
+          ...(lines && !inBubble ? { after: (
+            <AdmiralAskLines
+              lines={lines}
+              earlier={replaced ? { open: replaced === "quiet", toggle: () => earlier.toggle(group) } : undefined}
+              retry={answer !== undefined && lead === undefined}
+              onOpen={goTo}
+              language={language}
+            />
+          ) } : {}),
+          replaced,
+        };
       }
       if (entry?.kind !== "text" || entry.planId || !entry.reportDelegationIds?.length) return undefined;
       const targets = new Map<string, string>();
@@ -874,7 +921,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         </div>
       ) };
     };
-  }, [transcript, state?.tasks, delegationsById, language]);
+  }, [transcript, state?.tasks, delegationsById, language, flow, earlier, goTo, snap.live.answer]);
 
   const entries = useMemo(() => {
     const out: AgentConversationEntry[] = [];
@@ -914,7 +961,15 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
           });
           break;
         }
+        case "question":
+          // 글 없이 묻기만 한 턴은 질문 줄이 그 자리에 홀로 선다.
+          if (flow.lines.has(entry.seq)) out.push({
+            kind: "note", id: `a${entry.seq}`, at: entry.at, text: entry.question,
+            render: <AdmiralAskLines lines={flow.lines.get(entry.seq)!} onOpen={goTo} language={language} />,
+          });
+          break;
         case "text":
+          if (flow.hidden.has(entry.seq) || flow.spent.has(entry.seq) && earlier.folded.has(entry.seq)) break;
           if (entry.text.trim() && !(entry.planId && entry.reportDelegationIds?.length)) {
             const id = `a${entry.seq}`;
             out.push({
@@ -923,7 +978,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
               at: entry.at,
               objectiveId: "",
               speaker: admiralSpeaker,
-              text: entry.text,
+              text: earlier.opened.has(entry.seq) ? strikeFixes(entry.text, flow.replacedBy.get(entry.seq)?.answer?.fixes) : entry.text,
               format: "markdown",
               streaming: false,
             });
@@ -1004,8 +1059,10 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     // 새로 읽은 원장에 이미 도착한 보고와 같은 턴의 실시간 글이 겹칠 수 있다.
     const recordedReport = snap.live.reportDelegationIds?.length && snap.live.turnId
       && transcript.some((row) => row.kind === "text" && row.reportDelegationIds?.length && row.turnId === snap.live.turnId);
-    if (snap.live.text && !snap.live.planId && !recordedReport) {
-      const liveId = "admiral:live:text";
+    // 앞 답의 자리를 이어받을 답은 다 쓴 뒤에 한 번에 바꾼다. 쓰는 동안에는 앞 답을 읽을 수 있다.
+    const takesOver = snap.live.answer?.replaces !== undefined && continuesAnswer(transcript, snap.live.answer.replaces);
+    if (snap.live.text && !snap.live.planId && !recordedReport && !takesOver) {
+      const liveId = LIVE_TEXT_ID;
       out.push({
         kind: "message",
         id: liveId,
@@ -1019,7 +1076,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     }
 
     return out;
-  }, [compact, sending, taskTitles, transcript, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
+  }, [compact, sending, taskTitles, transcript, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.answer, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t, flow, earlier.opened, earlier.folded, goTo]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
@@ -1217,7 +1274,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       ) : null}
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
-          <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
+          <div ref={logRef} className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (
               <Conversation

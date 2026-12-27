@@ -94,6 +94,12 @@ import "./group-chat.css";
 /** 그룹 스냅숏에 플러그인 대화의 노트 줄을 더한 모양 — 그룹 대화의 스냅숏도 그대로 들어온다. */
 export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly AgentConversationEntry[] };
 
+/** 첫 문단이 끝나는 자리. 글이 펜스로 시작하면 가르지 않고 맨 끝에 붙인다. */
+function firstBlockEnd(text: string): number {
+  const end = /^\s*(?:```|~~~)/u.test(text) ? -1 : text.search(/\n[ \t]*\n/u);
+  return end < 0 ? text.length : end;
+}
+
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
 
 export interface GroupConversationProps {
@@ -2006,9 +2012,11 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const mark = !tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />;
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
+  const prose = (part: string) => <StreamedMarkdown text={part} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />;
+  const split = content?.lead && !entry.streaming ? firstBlockEnd(text) : -1;
   const markdown = content?.body ?? (text.trim().length === 0
     ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}<LiveSweep /></span> : null
-    : <StreamedMarkdown text={text} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />);
+    : split < 0 ? prose(text) : <>{prose(text.slice(0, split))}{content!.lead}{text.slice(split).trim() ? prose(text.slice(split)) : null}</>);
   const body = content?.fileTarget
     ? <CommodoreMessageLinks target={content.fileTarget} language={language}>{markdown}</CommodoreMessageLinks>
     : markdown;
@@ -2068,7 +2076,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         ) : !showName ? (
           report ? <span className="group-chat-agent-head">{reportTag}</span> : null
         ) : report ? <span className="group-chat-agent-head">{name}{reportTag}</span> : name}
-        <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
+        {content?.replaced === "folded" ? null : <div className={`group-chat-bubble is-agent is-markdown${clip.className}${content?.replaced ? " is-replaced" : ""}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
             {commodoreReport ? <CommodoreReportGoals entryId={entry.id} report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
@@ -2079,7 +2087,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
             {entry.readMedia?.length ? <ReadMedia entry={entry} language={language ?? "en"} /> : null}
             {content?.footer}
           </div>
-        </div>
+        </div>}
+        {content?.after}
         {clip.clipped ? <button type="button" className="group-chat-link group-chat-more" onClick={clip.expand}>{t("group.bubble.more")}</button> : null}
         {report && continued ? <span className="group-chat-agent-head is-after">{reportTag}</span> : null}
         {report && reportOpen ? (

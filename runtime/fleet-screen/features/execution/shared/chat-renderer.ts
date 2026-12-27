@@ -130,6 +130,12 @@ export interface AgentConversationProps {
     readonly header?: ReactNode;
     readonly body?: ReactNode;
     readonly footer?: ReactNode;
+    /** Seated after the first block of the message body. */
+    readonly lead?: ReactNode;
+    /** Below the bubble, outside it. */
+    readonly after?: ReactNode;
+    /** Another message took this one's place: draw it quietly, or leave only `after`. */
+    readonly replaced?: "quiet" | "folded" | undefined;
     /** Supplied by the conversation owner, never by Markdown. */
     readonly fileTarget?: CommodoreFileTarget | undefined;
   } | undefined;

@@ -12,6 +12,7 @@ import {
   isTaskVisibleByDefault,
   sanitizeAdmiralStyle,
   type AdmiralActivityItem,
+  type AdmiralAnswer,
   type AdmiralAskAnswer,
   type AdmiralCommandMode,
   type AdmiralCoordinates,
@@ -79,6 +80,7 @@ export interface AdmiralLiveStream {
   readonly turnId?: string;
   readonly planId?: string;
   readonly reportDelegationIds?: readonly string[];
+  readonly answer?: AdmiralAnswer;
 }
 
 export interface AdmiralRecallNotice {
@@ -579,6 +581,7 @@ function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): Admir
         ...(turnId ? { turnId } : {}),
         ...(planId ? { planId } : {}),
         ...(nextIds && nextIds.length > 0 ? { reportDelegationIds: nextIds } : {}),
+        ...(event.answer ?? (sameTurn ? live.answer : undefined) ? { answer: event.answer ?? live.answer! } : {}),
       };
     }
     case "thinking-delta": {
@@ -590,6 +593,7 @@ function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): Admir
         ...(turnId ? { turnId } : {}),
         ...(sameTurn && live.planId ? { planId: live.planId } : {}),
         ...(sameTurn && live.reportDelegationIds?.length ? { reportDelegationIds: live.reportDelegationIds } : {}),
+        ...(sameTurn && live.answer ? { answer: live.answer } : {}),
       };
     }
     case "tool-start":
@@ -1225,6 +1229,13 @@ export async function decideAdmiralApproval(id: string, approve: boolean): Promi
   update({ state, error: null });
   scheduleAutoSettleIfComplete(state);
   return outcome;
+}
+
+/** 답을 받지 못한 질문을 다시 묻는다. 새 질문 줄은 대화 기록으로 온다. */
+export async function retryAdmiralQuestion(questionId: string): Promise<AdmiralMutationOutcome> {
+  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.retryQuestion, { questionId });
+  if (res.ok) update({ state: res.data, error: null });
+  return res;
 }
 
 /** 갑판에 보일 오류. 서버를 바꿔 버린 요청은 지금 갑판의 오류가 아니다. */
