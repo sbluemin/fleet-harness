@@ -538,8 +538,8 @@ function buildMeadowAmenities(ctx: SceneContext, b: InstancedBucketBuilder, pare
 export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group): void {
   const { assetRegistry } = ctx.core;
   const {
-    matAccentBase, matBark, matBrass, matFoliageBase, matIron, matLanternGlass, matParchment, matPlaster,
-    matPlasterWarm, matRoofBase, matStone, matStoneDark, matTimber, matWaterTile, matWood, matWoodLight,
+    matAccentBase, matBrass, matFoliageBase, matIron, matLanternGlass, matParchment, matPlaster,
+    matPlasterWarm, matRoofBase, matStone, matStoneDark, matTimber, matWood, matWoodLight,
   } = ctx.materials;
   const { compassGeo, roundtableWoodGeo } = ctx.signage;
   const { pondWaterMesh } = ctx.pond;

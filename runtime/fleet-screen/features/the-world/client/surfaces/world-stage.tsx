@@ -2127,7 +2127,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime = createWorldRuntime({
         canvas,
         getFuzz: deps.getAvatarFuzz,
-        supplyPlacement: { x: 2.45, z: -1.45, lift: 0.04, yaw: -0.43 },
+        supplyPlacement: NAVAL_BASE_ENABLED
+          ? { x: NAVAL_BASE_LAYOUT.supplyCrate.x, z: NAVAL_BASE_LAYOUT.supplyCrate.z, lift: 0.04, yaw: 0 }
+          : { x: 2.45, z: -1.45, lift: 0.04, yaw: -0.43 },
         isReducedMotion: deps.isReducedMotion,
         isLowerUnfocusedFrameRate: deps.isLowerUnfocusedFrameRate,
         // 열린 좌측 드로어가 루트 인라인 스타일에 싣는 오른쪽 경계(px)를 매 프레임 계산 없이 그대로 읽는다.
