@@ -648,7 +648,7 @@ function ensureProgram(activeEngine: SharedEngine, key: "program" | "equipped" =
 
 const GL_ATTRIBUTES = {
   alpha: true,
-  antialias: false,
+  antialias: typeof window !== "undefined" && window.devicePixelRatio <= 1.25,
   premultipliedAlpha: false,
   powerPreference: "low-power",
 } as const;
@@ -836,7 +836,7 @@ function drawFrame(
   gl.uniform2f(slot.uniforms.uFragOffset, x, y);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (equipped) {
-    equipped.painter.draw(params.rig, params.time);
+    equipped.painter.draw(params.rig, params.time, params.loop);
     gl.disable(gl.DEPTH_TEST);
     gl.useProgram(body.program);
   }

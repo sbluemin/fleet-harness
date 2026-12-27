@@ -1,5 +1,6 @@
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { Group, Matrix4, Mesh, PerspectiveCamera, Vector3, Vector4 } from "three";
+import { Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
+import { propLight, propShine, type PropFinish } from "../../the-world/client/props/prop-finish.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
 import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "./admiral-3d-glsl.js";
 
@@ -10,23 +11,27 @@ layout(location=2) in vec3 color;
 uniform mat4 model;
 uniform mat4 vp;
 out vec3 lit;
+out vec3 localPos;
+${propLight}
 void main() {
   gl_Position = vp * model * vec4(position, 1.);
   vec3 n = normalize(mat3(model) * normal);
-  float light = .56 + .66 * max(0., dot(n, normalize(vec3(.4,.85,.6))));
-  lit = pow(color * light, vec3(.4545));
+  localPos = position;
+  lit = propLit(color, n);
 }`;
 const fragment = `#version 300 es
 precision highp float;
 in vec3 lit;
+in vec3 localPos;
+${propShine}
 out vec4 pixel;
-void main() { pixel = vec4(lit, 1.); }`;
+void main() { pixel = vec4(propGlow(lit, localPos), 1.); }`;
 
 // Use the avatar atlas itself, so the live frame and cached frames use identical depth and pose.
-export async function createPropPainter(gl: WebGL2RenderingContext, outfit: WorldOutfit) {
+export async function createPropPainter(gl: WebGL2RenderingContext, outfit: WorldOutfit, styles?: Readonly<Record<string, PropFinish>>) {
   const root = new Group();
   const props = new PropAttachments(root, 1, .49, "admiral", 1);
-  await props.set(outfit);
+  await props.set(outfit, styles);
 
   const camera = new PerspectiveCamera(2 * Math.atan(.96 / 2.55) * 180 / Math.PI, 1, 1, 8);
   camera.zoom = .625;
@@ -51,8 +56,10 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Worl
     throw new Error("Could not link prop shader");
   }
   const matrix = gl.getUniformLocation(program, "model");
+  const finish = gl.getUniformLocation(program, "finish");
+  const plain = new Vector4(0, 0, 0, 0);
   const projection = gl.getUniformLocation(program, "vp");
-  const meshes: { mesh: Mesh; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
+  const meshes: { mesh: Mesh; paint: Vector4; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
   root.traverse(mesh => {
     if (!(mesh instanceof Mesh)) return;
     const g = mesh.geometry;
@@ -77,7 +84,8 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Worl
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, 12 * i);
     }
-    meshes.push({ mesh, vao, buffer, count });
+    const paint = mesh.material instanceof ShaderMaterial ? mesh.material.uniforms.finish!.value : plain;
+    meshes.push({ mesh, paint, vao, buffer, count });
   });
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -87,17 +95,18 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Worl
   return {
     head: props.has("head"),
     back: props.has("back"),
-    draw(r: AdmiralAnimRig, time: number) {
+    draw(r: AdmiralAnimRig, time: number, loop: number) {
       props.update(origin, 0, offset.set(r.offX, r.offY, r.offZ, r.roll),
-        stretch.set(r.scaleX, r.scaleY, r.scaleZ, r.yawAdd), r.pitchAdd, r.hatBounce, time, 0, 0, false);
+        stretch.set(r.scaleX, r.scaleY, r.scaleZ, r.yawAdd), r.pitchAdd, r.hatBounce, time, 0, 0, false, undefined, undefined, loop);
       props.showPortraitStep(r.offY);
       root.updateMatrixWorld();
       gl.useProgram(program);
       gl.uniformMatrix4fv(projection, false, vp.elements);
-      for (const { mesh, vao, count } of meshes) {
+      for (const { mesh, paint, vao, count } of meshes) {
         let visible = true;
         mesh.traverseAncestors(parent => { if (!parent.visible) visible = false; });
         if (!visible) continue;
+        gl.uniform4f(finish, paint.x, paint.y, paint.z, paint.w);
         gl.uniformMatrix4fv(matrix, false, mesh.matrixWorld.elements);
         gl.bindVertexArray(vao);
         gl.drawArrays(gl.TRIANGLES, 0, count);
