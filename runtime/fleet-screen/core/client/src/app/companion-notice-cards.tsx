@@ -1,11 +1,6 @@
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { useConsoleState } from "../hooks/use-store.js";
-import {
-  APPROVAL_CHANNEL,
-  APPROVAL_LIST_ROUTE,
-  type ApprovalSnapshot,
-} from "@fleet-console/protocol/foundation/approval/contract";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
@@ -30,20 +25,11 @@ import {
 } from "../../../../features/commodore/client/commodore-state.js";
 import { ApprovalCardFrame } from "../../../../features/execution/client/approval/cards.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
-import type { ApprovalItem } from "../../../../features/execution/client/approval/store.js";
+import { approvalItems, approvalsLoaded, subscribeApprovals, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { HandedFollowupCard } from "../../../../features/objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../../features/objectives/client/handed-inbox.js";
 import { isObjectiveBoardSettled, loadBoard, objectivesApi, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
-import { requestServer } from "../runtime/server-bucket.js";
-import type { ServerStore } from "../runtime/server-store.js";
-
-/** 이 채팅이 붙은 서버의 실시간 소식. */
-export interface CompanionChatEvents {
-  subscribe(channel: string, listener: (payload: unknown) => void): () => void;
-  onReconnect(listener: () => void): () => void;
-}
-
 interface Loaded<T> {
   readonly items: readonly T[];
   /** 한 번이라도 받았는가. 받기 전의 빈 목록은 '없음'이 아니다. */
@@ -51,44 +37,17 @@ interface Loaded<T> {
 }
 
 /** 컴퓨터 사용과 사령관 설명 변경. 곧 끝나는 것부터 보인다. */
-export function useCompanionApprovals(server: ServerStore, events: CompanionChatEvents): Loaded<ApprovalItem> & { readonly answered: (id: string) => void } {
-  const [state, setState] = useState<Loaded<ApprovalItem>>({ items: [], loaded: false });
-  useEffect(() => {
-    let generation = 0;
-    const apply = (payload: unknown): void => {
-      const requests = (payload as Partial<ApprovalSnapshot> | null)?.requests;
-      if (!Array.isArray(requests)) return;
-      const items = requests.filter((item) => item.status === "pending")
-        .map((item): ApprovalItem => ({ ...item, payload: item.payload as ApprovalItem["payload"] ?? {} }))
-        .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt);
-      setState({ items, loaded: true });
-    };
-    const read = async (): Promise<void> => {
-      const current = ++generation;
-      try {
-        const response = await requestServer(`/api/v1/${APPROVAL_LIST_ROUTE}`, {
-          method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-        }, server);
-        const payload: unknown = response.ok ? await response.json() : null;
-        // 읽는 사이 온 소식이 더 새롭다.
-        if (current === generation) apply(payload);
-      } catch {
-        // 다음 소식이나 다시 연결될 때 받는다.
-      }
-    };
-    const offs = [
-      events.subscribe(APPROVAL_CHANNEL, (payload) => { generation += 1; apply(payload); }),
-      events.onReconnect(() => void read()),
-    ];
-    void read();
-    return () => {
-      generation += 1;
-      for (const off of offs) off();
-    };
-  }, [events, server]);
+export function useCompanionApprovals() {
+  const requests = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
+  const loaded = useSyncExternalStore(subscribeApprovals, approvalsLoaded, approvalsLoaded);
+  // 승인 응답부터 다음 공용 스냅숏이 올 때까지 답한 카드를 다시 내놓지 않는다.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const items = useMemo(() => requests.filter((item) => !hidden.has(item.id))
+    .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt), [hidden, requests]);
   return {
-    ...state,
-    answered: (id) => setState((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })),
+    loaded,
+    items,
+    answered: (id: string) => setHidden((current) => new Set([...requests.filter((item) => current.has(item.id)).map((item) => item.id), id])),
   };
 }
 

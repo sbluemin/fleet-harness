@@ -20,12 +20,13 @@ export interface CompanionCommander {
   readonly commodoreId: string | null;
   readonly title: string;
   readonly mode: ExecutionMode | undefined;
+  readonly draft?: boolean;
   readonly state: MongleState;
 }
 
 const NO_COMMANDERS: readonly CompanionCommander[] = [];
 
-/** 지금 상대와, 쓰던 글이 남은 지휘관들. 목록에는 자기 사령관 아래에 선다. */
+/** 지금 상대와 다른 지휘관들. 목록에는 자기 사령관 아래에 선다. */
 export function useCompanionCommanders(currentId: string | null, language: "en" | "ko"): readonly CompanionCommander[] {
   const objectives = useAllObjectives();
   const state = useConsoleState();
@@ -36,8 +37,8 @@ export function useCompanionCommanders(currentId: string | null, language: "en" 
     () => null,
   );
   return useMemo(() => {
-    const drafted = objectives.filter(({ id }) => id !== currentId && hasGroupComposerDraft(id));
-    if (!currentId && drafted.length === 0) return NO_COMMANDERS;
+    const others = objectives.filter(({ id }) => id !== currentId);
+    if (!currentId && others.length === 0) return NO_COMMANDERS;
     const faceOf = (id: string, done: boolean, started: boolean): MongleState =>
       started ? objectiveRecordMongleState(id, state, clusters) : done ? "done" : "fresh";
     const record = currentId ? state.objectiveRecords.find(({ id }) => id === currentId) : undefined;
@@ -49,8 +50,9 @@ export function useCompanionCommanders(currentId: string | null, language: "en" 
         mode: current?.executionMode ?? record?.executionMode,
         state: faceOf(currentId, Boolean(current?.done), commanderLive(currentId)),
       }] : []),
-      ...drafted.map((objective) => ({
+      ...others.map((objective) => ({
         objectiveId: objective.id,
+        draft: hasGroupComposerDraft(objective.id),
         commodoreId: objective.commodoreId,
         title: objective.title,
         mode: objective.executionMode,

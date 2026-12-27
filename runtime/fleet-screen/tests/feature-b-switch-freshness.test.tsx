@@ -70,6 +70,11 @@ interface MutableTaskforceSeed {
   readonly listPreview?: boolean;
 }
 
+function taskforceCounts({ entries }: MutableTaskforceSeed) {
+  const commodore = entries.filter((entry) => entry.speaker.kind === "commodore").length;
+  return { commodore, person: entries.length - commodore };
+}
+
 interface MutableServerState {
   readonly id: string;
   readonly kind: "home" | "remote";
@@ -293,6 +298,7 @@ function makeMutableServer(initial: MutableServerState): {
             members: tf.members,
             judging: [],
             lastSeq: tf.entries.at(-1)?.seq ?? 0,
+            counts: taskforceCounts(tf),
             ...(tf.listPreview && tf.entries.length > 0
               ? { preview: { seq: tf.entries.at(-1)!.seq, at: tf.entries.at(-1)!.at, text: tf.entries.at(-1)!.text, speaker: tf.entries.at(-1)!.speaker } }
               : {}),
@@ -315,6 +321,7 @@ function makeMutableServer(initial: MutableServerState): {
             members: found.members,
             chain: { limit: 4, count: 0, paused: false },
             lastSeq: found.entries.at(-1)?.seq ?? 0,
+            counts: taskforceCounts(found),
           },
           entries: found.entries,
           hasMore: false,

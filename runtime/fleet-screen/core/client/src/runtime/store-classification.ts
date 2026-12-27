@@ -32,6 +32,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "core/client/src/hooks/use-store.ts": "integration/store.ts 위의 얇은 React 선택 훅",
   "core/client/src/integration/http-capabilities.ts": "호스트 능력 어댑터 팩토리(모듈 상태 없음)",
   "core/client/src/integration/listener-set.ts": "구독자 집합 유틸리티",
+  "core/client/src/app/window-state.ts": "마운트가 소유하는 창 배치와 대상의 팩토리(모듈 상태 없음)",
   "core/client/src/app/companion-chat-target.ts": "제독 대화창 대상 스토어 팩토리(인스턴스는 별도 창과 콘솔 호스트가 소유)",
   "core/client/src/runtime/fake-slots.ts": "단위 시험용 가짜 자리 팩토리",
   "core/client/src/runtime/conversation-resume.ts": "ServerStore가 소유하는 탭별 대화 복원 팩토리(모듈 상태 없음)",

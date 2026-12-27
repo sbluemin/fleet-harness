@@ -2,13 +2,8 @@ import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/
 import type { PointerEvent } from "react";
 import { COMPANION_CHAT_EDGES, type CompanionChatEdge } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
-export interface CompanionChatResize {
-  readonly edge: CompanionChatEdge;
-  /** 누른 곳에서 얼마나 왔는가. 창이 함께 움직여도 어긋나지 않게 화면에서 잰다. */
-  readonly dx: number;
-  readonly dy: number;
-  readonly phase: "start" | "move" | "end";
-}
+import type { CompanionChatResize } from "../../../../slots/window-host.js";
+export type { CompanionChatResize } from "../../../../slots/window-host.js";
 
 /** 두 창에서 닫기와 크기 조절은 서버 연결이 끊겼을 때도 쓸 수 있다. */
 export function CompanionChatControls({ language, label: named, onClose, onResize }: {

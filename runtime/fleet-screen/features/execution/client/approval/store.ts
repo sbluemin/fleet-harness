@@ -154,6 +154,10 @@ export function approvalItems(targetStore?: ServerStore | null): readonly Approv
   return getBucket(targetStore).items;
 }
 
+export function approvalsLoaded(targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).seen !== null;
+}
+
 export function approvalOpen(targetStore?: ServerStore | null): boolean {
   return getBucket(targetStore).open;
 }

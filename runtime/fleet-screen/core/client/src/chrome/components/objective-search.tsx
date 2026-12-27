@@ -1,3 +1,4 @@
+import { companionNavigation } from "../../app/companion-navigation.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
@@ -196,7 +197,11 @@ export function ObjectiveSearch({
       results.push({
         id: `objectives:${id}`, executionMode: objective.executionMode, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
         icon: <ObjectiveNameMark objectiveRecord={{ id }} status="idle" size={20} decorative />,
-        activate: () => openCommanderConversation(commodoreId, id),
+        activate: () => {
+          const chat = companionNavigation();
+          if (chat) chat.openObjective(id, commodoreId);
+          else openCommanderConversation(commodoreId, id);
+        },
       });
     }
     const groups = [...extra.groups, ...providerSearchGroups];
@@ -549,7 +554,7 @@ export function ObjectiveSearch({
       setZoneCommodore(commodoreId);
       selectBrowserSpaceForCommodore(commodoreId);
       // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
-      openCommodoreConversation(commodoreId, { focusComposer: true });
+      if (!companionNavigation()?.openCommodore(commodoreId)) openCommodoreConversation(commodoreId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
     reselectCommodoreInConsole: () => {},
@@ -559,13 +564,15 @@ export function ObjectiveSearch({
       openCommodoreConversation(commodoreId);
     },
     openObjectiveInConsole: (commodoreId, objectiveId) => {
-      // 최대화 해제는 이동 경로(objectiveRecords.tsx의 pendingObjectiveFocus 소비)에 위임한다 — 최대화 중이면 유지·교체.
-      focusObjective(objectiveId);
+      // 구성원의 본문 지정은 부모 목표를 여는 기존 경로에서 처리한다.
+      const chat = companionNavigation();
+      if (chat && !state.nestedObjectiveRecords.some((record) => record.id === objectiveId)) chat.openObjective(objectiveId, commodoreId);
+      else focusObjective(objectiveId);
       selectBrowserSpaceForCommodore(commodoreId);
       navigate("/objectives");
     },
     openTaskforceInConsole: (taskforceId) => {
-      openTaskforce(taskforceId, { focusComposer: true });
+      if (!companionNavigation()?.openCommodore(taskforceId)) openTaskforce(taskforceId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
     syncTaskforceInWorld: (taskforceId) => {
@@ -769,7 +776,6 @@ export function ObjectiveSearch({
   const selectAdmiral = () => {
     previousFocusRef.current = null;
     closeObjectiveSearch();
-    // 보던 화면과 월드는 그대로 두고 대화창만 연다.
     openAdmiralConversation();
   };
 

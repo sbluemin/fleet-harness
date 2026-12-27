@@ -74,8 +74,9 @@ export function joinRouteBase(route: ServerRouteSnapshot, routeBase: string): st
   return `${fullPath}${route.search}${route.hash}`;
 }
 
-export function readBrowserRoute(routeBase: string): ServerRouteSnapshot {
-  if (typeof window === "undefined") return DEFAULT_SERVER_ROUTE;
+/** 고정 문서에 그리는 창은 주소를 소유하지 않는다. 서버별 대화 상태는 해당 서버의 버킷에 남긴다. */
+export function readBrowserRoute(routeBase: string | null): ServerRouteSnapshot {
+  if (routeBase === null || typeof window === "undefined") return DEFAULT_SERVER_ROUTE;
   return {
     pathname: stripRouteBase(window.location.pathname, routeBase),
     search: window.location.search,
@@ -94,15 +95,16 @@ function getBucket(store: ServerStore): ServerRouteBucket {
   );
 }
 
-function applyRouteToBrowser(target: ServerRouteSnapshot, routeBase: string): void {
+function applyRouteToBrowser(target: ServerRouteSnapshot, routeBase: string | null): void {
   if (typeof window === "undefined") return;
-  const desiredUrl = joinRouteBase(target, routeBase);
   if (routeNavigator !== null) {
     routeNavigator(
       { pathname: target.pathname, search: target.search, hash: target.hash },
       { replace: true },
     );
   }
+  if (routeBase === null) return;
+  const desiredUrl = joinRouteBase(target, routeBase);
   const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (currentUrl !== desiredUrl) {
     window.history.replaceState(window.history.state, "", desiredUrl);
@@ -119,7 +121,7 @@ export function bindServerRouteNavigator(next: RouteNavigator): () => void {
 }
 
 /** 마운트 직후 첫 활성 서버에 현재 브라우저 URL을 귀속한다. */
-export function claimInitialServerRoute(store: ServerStore, routeBase: string): ServerRouteSnapshot {
+export function claimInitialServerRoute(store: ServerStore, routeBase: string | null): ServerRouteSnapshot {
   const bucket = getBucket(store);
   if (!initialUrlClaimed) {
     initialUrlClaimed = true;
@@ -137,7 +139,7 @@ export function claimInitialServerRoute(store: ServerStore, routeBase: string): 
 export function switchServerRoute(
   previous: ServerStore | null,
   next: ServerStore | null,
-  routeBase: string,
+  routeBase: string | null,
 ): ServerRouteSnapshot {
   if (previous !== null) {
     const prevBucket = getBucket(previous);

@@ -15,7 +15,7 @@ import { setContextFlyout } from "../conversation/context-rail/store.js";
  * 플로우(Command Board) 클라이언트 상태 — 제독의 갈래와 ⌘B, 검색, 우측 컨텍스트 레일 딥링크가 함께 여닫는다.
  * 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(보드 · 사령관별 · 검토 대기함)로 보여 준다.
  * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
- * `bindFlowWindow`로 묶인 쪽이 맡는다. 가운데 칸은 건드리지 않는다.
+ * `bindFlowWindow`로 묶인 쪽이 맡는다.
  *
  * - `open`·`selectedCommodores`는 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
@@ -56,25 +56,14 @@ interface ReviewOrigin extends DecisionPacketResume {
   readonly nonce: number;
 }
 
-/** 콘솔에서 플로우 창을 띄울 때 함께 넘기는 진입 조건. */
-export interface FlowWindowShowRequest {
-  readonly commodoreId?: string;
-  readonly searchQuery?: string;
-  readonly clearCommodoreFilter?: boolean;
-  readonly whole?: boolean;
-  readonly direct?: boolean;
-}
-
 /** 플로우가 서는 제독 채팅창. 모바일 배치처럼 묶인 창이 없으면 상태만 바뀐다. */
 export interface FlowWindow {
   /** 창을 띄울 수 있는가. 서버와 이어질 수 없는 동안에는 띄우지 않는다. */
   canShow(): boolean;
   /** 창이 채팅으로 떠 있는가. */
   isShown(): boolean;
-  /** 별도 창(상시 컴패니언)에 플로우가 열려 있는가. */
-  isFlowOpen?(): boolean;
   /** 창을 띄운다. 이미 떠 있으면 그대로 둔다. */
-  show(request?: FlowWindowShowRequest): void;
+  show(): void;
   close(): void;
 }
 
@@ -449,6 +438,7 @@ function updateBucket(
 
 commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
+  if (flowWindow && previousStore) closeCommandBoard(previousStore);
   emit();
 });
 
@@ -523,7 +513,7 @@ export function useCommandBoardAsk(commodoreId: string) {
 }
 
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean; readonly whole?: boolean; readonly direct?: boolean },
+  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean; readonly direct?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
@@ -538,13 +528,7 @@ export function openCommandBoard(
   if (server === getActiveServer()) {
     const direct = options?.direct ?? (flowWindow !== null && !flowWindow.isShown());
     if (!showing) bucket.direct = direct;
-    flowWindow?.show({
-      ...(options?.commodoreId !== undefined ? { commodoreId: options.commodoreId } : {}),
-      ...(options?.searchQuery !== undefined ? { searchQuery: options.searchQuery } : {}),
-      ...(options?.clearCommodoreFilter !== undefined ? { clearCommodoreFilter: options.clearCommodoreFilter } : {}),
-      ...(options?.whole !== undefined ? { whole: options.whole } : {}),
-      direct,
-    });
+    flowWindow?.show();
   }
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
@@ -612,7 +596,7 @@ export function rememberCommandBoardColumn(column: CommandBoardColumnId, server:
 }
 
 /** `direct`는 창이 플로우로 새로 떴다는 뜻이다. 걸어 둔 조건은 지우지 않고 이번에만 모든 사령관의 목표를 보인다. 이미 보고 있는 보드는 그대로 둔다. */
-export function openWholeCommandBoard({ direct = false }: { readonly direct?: boolean } = {}): void {
+export function openWholeCommandBoard(options?: { readonly direct?: boolean }): void {
   const bucket = resolveBucket();
   if (flowWindow?.canShow() === false || (bucket.open && (flowWindow?.isShown() ?? true))) return;
   settleNarrowed(bucket);
@@ -621,8 +605,7 @@ export function openWholeCommandBoard({ direct = false }: { readonly direct?: bo
   updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, resumeReview: null });
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
-  openCommandBoard({ whole: true, direct });
-  if (direct) bucket.direct = true;
+  openCommandBoard(options);
   bucket.keptConditions = kept;
 }
 
@@ -651,7 +634,7 @@ export function resumeCommandBoard(direct: boolean): void {
   bucket.direct = direct;
 }
 
-/** 플로우에서 물러난다. 플로우로 새로 연 창이면 창을 닫고, 대화하던 창이면 대화로 돌아간다. */
+/** 플로우에서 물러난다. 바로 들어왔으면 진입한 곳으로, 대화하다 열었으면 대화로 돌아간다. */
 export function leaveCommandBoard(): void {
   const bucket = resolveBucket();
   if (bucket.direct && flowWindow) flowWindow.close();
@@ -693,10 +676,6 @@ export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   if (flowWindow?.canShow() === false) return false;
   if (bucket.open && (flowWindow?.isShown() ?? true)) {
     leaveCommandBoard();
-    return true;
-  }
-  if (server === getActiveServer() && flowWindow?.isFlowOpen?.() === true) {
-    flowWindow.close();
     return true;
   }
   return openCommandBoard(undefined, server);

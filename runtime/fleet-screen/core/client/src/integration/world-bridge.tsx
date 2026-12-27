@@ -2561,7 +2561,7 @@ function WorldAdmiralConversationHost({
   return (
     <AdmiralNavigationContext.Provider value={navOverrides}>
       <WorldRealChatHost role="admiral" railScope={railScope}>
-        <div ref={hostRef} className="the-world-admiral-host" data-activity-open={activityOpen ? "true" : "false"}>
+        <div ref={hostRef} className="the-world-admiral-host" data-world-overlay="" data-activity-open={activityOpen ? "true" : "false"}>
           <AdmiralConversationBody language={locale} />
           {activityOpen ? (
             <div

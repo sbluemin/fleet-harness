@@ -1,6 +1,6 @@
 /**
  * 채팅을 여닫을 때 떠 있던 제독과 채팅창 상단(또는 첫 화면 가운데) 아바타 사이를 잇는 공용 이동 층.
- * 콘솔(`ConsoleAdmiralLayer`)과 바탕화면 컴패니언(`mountCompanionChat`)이 같은 궤적과 규칙으로 쓴다.
+ * 창이 정한 출발점과 채팅 머리의 도착점을 잇는다.
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";

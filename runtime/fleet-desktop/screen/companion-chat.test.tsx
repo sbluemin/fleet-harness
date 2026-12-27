@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CompanionChatHandle, CompanionChatOptions, CompanionChatTarget } from "@fleet-console/screen/companion-chat";
-import type { ScreenSlots } from "@fleet-console/screen/slots";
+import type { CompanionChatHandle, CompanionChatTarget, ScreenSlots, ScreenWindowHost } from "@fleet-console/screen/slots";
 import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 import {
@@ -16,7 +15,6 @@ import {
 import { createScreenPreloadApi } from "../preload/api.js";
 import themeBootSource from "./public/theme-boot.js?raw";
 
-const COMMODORE_B = "22222222-2222-4222-8222-222222222222";
 const CHAT = { ...ADMIRAL_TALK_AWAY, form: "chat" } as const;
 const CHAT_ASK = { ...CHAT, openAsk: true } as const;
 const CARD = { x: 28, y: 22, width: 460, height: 620 } as const;
@@ -165,7 +163,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     }
   });
 
-  it("recovers initial target from bootstrap, forwards subsequent events, enforces homeConnectionId, and wires close/openMainWindow", async () => {
+  it("recovers initial target from bootstrap, forwards subsequent events, enforces homeConnectionId, and wires close and external links", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
 
@@ -179,7 +177,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     };
     const fake = createMemoryCompanionChatBridge(bootstrapOverrides);
 
-    const captured: { options: CompanionChatOptions | null; openExternal: ((url: string) => void) | null } = {
+    const captured: { options: ScreenWindowHost | null; openExternal: ((url: string) => void) | null } = {
       options: null,
       openExternal: null,
     };
@@ -189,7 +187,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     let unmounted = false;
 
     const mockMount = vi.fn(
-      (_el: HTMLElement, slots: { readonly shell: { readonly openExternal: (url: string) => void } }, options: CompanionChatOptions): CompanionChatHandle => {
+      (_el: HTMLElement, slots: { readonly shell: { readonly openExternal: (url: string) => void } }, options: ScreenWindowHost): CompanionChatHandle => {
         expect(slots).toBeTruthy();
         captured.options = options;
         captured.openExternal = slots.shell.openExternal;
@@ -203,7 +201,7 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     );
 
     const handle = mountDesktopCompanionChat(root, fake.bridge, {
-      mountCompanionChat: mockMount,
+      mountScreen: mockMount,
       fetch: vi.fn(async () => new Response("{}", { status: 503 })) as unknown as typeof globalThis.fetch,
       targetWindow: null,
     });
@@ -232,13 +230,10 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.style.colorScheme).toBe("light");
 
-    // Close, openMainWindow, and openExternal delegate to companion IPC.
+    // Close and openExternal delegate to companion IPC.
     captured.options?.onTalk({ type: "close" });
-    captured.options?.onOpenMainWindow({ connectionId: "home", commodoreId: COMMODORE_B });
-    captured.options?.onOpenMainWindow({ connectionId: "rogue", commodoreId: COMMODORE_B });
     captured.openExternal?.("https://example.com/pr/1");
     expect(fake.talkEvents).toEqual([{ type: "close" }]);
-    expect(fake.openMainWindowCalls).toEqual([{ connectionId: "home", commodoreId: COMMODORE_B }]);
     expect(fake.openExternalCalls).toEqual([{ url: "https://example.com/pr/1" }]);
 
     handle.unmount();
@@ -260,10 +255,10 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       card: CARD,
     });
     let slots!: ScreenSlots;
-    let options!: CompanionChatOptions;
+    let options!: ScreenWindowHost;
     const targets: CompanionChatTarget[] = [];
     const handle = mountDesktopCompanionChat(root, fake.bridge, {
-      mountCompanionChat: (_el, nextSlots, nextOptions) => {
+      mountScreen: (_el, nextSlots, nextOptions) => {
         slots = nextSlots;
         options = nextOptions;
         return {
@@ -295,9 +290,11 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     fake.emitLocaleChanged("ko");
     expect(labels()).toEqual(["이 컴퓨터", "Lab Server"]);
 
-    // Models and the planning card open their own screen in the main window, on this connection.
-    options.onOpenMainWindow({ connectionId: "remote-lab", screen: { surface: "models", section: "pool" } });
-    expect(fake.openMainWindowCalls).toEqual([{ connectionId: "remote-lab", surface: "models", section: "pool" }]);
+    // A stale chip for a removed server cannot route a chat to that server.
+    options.onSelectServer?.("wsl-ubuntu");
+    expect(fake.talkEvents).toEqual([]);
+    options.onSelectServer?.("remote-lab");
+    expect(fake.talkEvents).toEqual([{ type: "chat" }]);
     handle.unmount();
   });
 
@@ -323,11 +320,20 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       return { handle, chip: () => root.querySelector<HTMLElement>('[data-companion-server="lab"]') };
     };
 
+    window.history.replaceState(null, "", "/companion-chat.html");
     const real = mount(preload);
-    await vi.waitFor(() => expect(real.chip()).toBeTruthy());
-    real.chip()!.click();
-    expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
-    real.handle.unmount();
-    vi.unstubAllGlobals();
-  });
+    try {
+      // The first real mount loads the shared screen and feature registry on demand.
+      await vi.waitFor(() => expect(real.chip()).toBeTruthy(), { timeout: 5_000 });
+      real.chip()!.click();
+      expect(invoke.mock.calls.filter(([, action]) => action === "companion.talk").map(([, , args]) => args)).toEqual([{ event: { type: "chat" }, connectionId: "lab" }]);
+      real.handle.setTarget({ talk: CHAT, connectionId: "lab", card: CARD });
+      await vi.waitFor(() => expect(document.querySelector('[data-companion-server="lab"][aria-pressed="true"]')).toBeTruthy(), { timeout: 5_000 });
+      // Main checks the caller document on every IPC, even after a server switch.
+      expect(window.location.pathname).toBe("/companion-chat.html");
+    } finally {
+      real.handle.unmount();
+      vi.unstubAllGlobals();
+    }
+  }, 12_000);
 });

@@ -122,6 +122,7 @@ export function AdmiralWelcomeHero({
     />
   );
 
+  const seat = navigation?.avatarInHeader ? null : avatar;
   return (
     <section
       className="admiral-welcome"
@@ -161,16 +162,18 @@ export function AdmiralWelcomeHero({
               );
             })}
           </div>
-          <span className="admiral-thought-lobe" aria-hidden="true" />
-          <span className="admiral-thought-bead" aria-hidden="true" />
+          {seat && <>
+            <span className="admiral-thought-lobe" aria-hidden="true" />
+            <span className="admiral-thought-bead" aria-hidden="true" />
+          </>}
         </div>
 
-        <div className="admiral-welcome-avatar-slot">
+        {seat && <div className="admiral-welcome-avatar-slot">
           <span className="admiral-welcome-aura" aria-hidden="true" />
           <div className="admiral-welcome-avatar-float" ref={avatarRef}>
-            {navigation?.welcomeSeat ? navigation.welcomeSeat(avatar) : avatar}
+            {seat}
           </div>
-        </div>
+        </div>}
       </div>
 
       <h2 id="admiral-welcome-title" className="admiral-welcome-title">

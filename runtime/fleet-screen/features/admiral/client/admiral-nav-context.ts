@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 
 /**
  * 제독 대화(`AdmiralConversationBody`)·활동 패널(`AdmiralActivityPanel`)·질문 도크(`useAdmiralDecisionDock`)가
@@ -19,8 +19,8 @@ export interface AdmiralNavigationOverrides {
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;
   /** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. */
   readonly openPlanning?: (() => void) | undefined;
-  /** 첫 화면 가운데의 제독에 갈래를 단다. 채팅창에만 있다. */
-  readonly welcomeSeat?: ((avatar: ReactNode) => ReactNode) | undefined;
+  /** 대화 머리에 이미 얼굴이 있으면 첫 화면 가운데에는 두지 않는다. */
+  readonly avatarInHeader?: boolean;
   readonly activityPanel?: AdmiralActivityHostControls | undefined;
 }
 

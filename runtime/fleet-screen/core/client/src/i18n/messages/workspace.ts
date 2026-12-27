@@ -3,7 +3,6 @@ export const workspaceEn = {
   "sidebar.groupMenu.objectiveRecordOptions": "Objective options",
   "sidebar.groupMenu.archive": "Archive",
   "sidebar.groupMenu.open": "Open",
-  "sidebar.groupMenu.openInConsole": "Open in Console",
   "sidebar.groupMenu.rename": "Rename",
   // ── sidebar ─────────────────────────────────────────────────────────────
   "sidebar.list.aria": "Theaters and objectives",
@@ -386,7 +385,6 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "sidebar.groupMenu.objectiveRecordOptions": "목표 옵션",
   "sidebar.groupMenu.archive": "보관",
   "sidebar.groupMenu.open": "열기",
-  "sidebar.groupMenu.openInConsole": "콘솔에서 열기",
   "sidebar.groupMenu.rename": "이름 바꾸기",
   "sidebar.list.aria": "작전 구역과 목표",
   "sidebar.theater.switchTo": "{theater}(으)로 전환",

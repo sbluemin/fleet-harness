@@ -1,6 +1,6 @@
+import { WindowChatContext } from "./window-chat-context.js";
 import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
-import { ConsoleAdmiralHost } from "./console-admiral.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
@@ -543,6 +543,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     </div>
   );
 
+  const floating = useContext(WindowChatContext) !== null;
   const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
   const bindConsoleAreaRef = useCallback((node: HTMLDivElement | null) => {
     consoleAreaReleaseRef.current?.();
@@ -570,7 +571,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   return (
     <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
       <div className="console-layout-frame">
-        <div className="console-area" ref={bindConsoleAreaRef}>
+        <div className="console-area" ref={floating ? undefined : bindConsoleAreaRef}>
           <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
             {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
             <PersistentPluginComponents />
@@ -631,7 +632,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             {!mobileLayout && (
               <>
                 <CommissioningOverlay state={state} />
-                <ConsoleAdmiralHost />
                 <FleetAtAGlanceHost />
                 <FeatureCardsHost />
               </>
@@ -643,7 +643,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
               </ToastHost>
             )}
           </div>
-          <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
+          {!floating && <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />}
         </div>
       </div>
     </ComputerScreenShareProvider>

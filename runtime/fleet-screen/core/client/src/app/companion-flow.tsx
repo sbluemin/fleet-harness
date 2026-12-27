@@ -1,3 +1,4 @@
+import { getState } from "../integration/store.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
@@ -120,7 +121,7 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
  * 대화로 돌아가는 왼쪽 아래의 제독과, 복사본이 나는 층. 제독은 대화 중에도 자리를 지키며 가려져 있다.
  * 새로 세우면 첫 장이 늦어 제독이 사라지지만, 가린 것을 걷으면 그 자리에서 바로 그려진다.
  */
-export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack, onConsole }: {
+export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack }: {
   readonly language: AdmiralLanguage;
   readonly admiralFace: AdmiralAvatarProps;
   /** 돌아가면 이어질 대화의 상대. */
@@ -128,12 +129,10 @@ export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown
   readonly shown: boolean;
   readonly moving: boolean;
   readonly onBack: () => void;
-  /** 콘솔 본 창이 따로 있을 때만 있다. */
-  readonly onConsole: (() => void) | undefined;
 }) {
   const label = TEXT[language === "ko" ? "ko" : "en"].back(partnerName);
   const seatRef = useRef<HTMLButtonElement | null>(null);
-  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack, onConsole }), [onBack, onConsole]);
+  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack }), [onBack]);
   const { seatProps, box } = useChatWays(seatRef, ways, language, true);
   return (
     <>
@@ -176,22 +175,23 @@ export function CompanionFlow({ navigation, shown, onLeave }: {
   const leave = useRef(onLeave);
   leave.current = onLeave;
   useEffect(() => {
+    if (!shown) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const root = rootRef.current;
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !root) return;
       const focused = document.activeElement;
-      if (root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
+      if (getState().objectiveRecordSearchOpen || root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
       if (getConsoleAreaPopupRoot()?.childElementCount || root.querySelector("[data-holds-escape]")) return;
       event.preventDefault();
       leave.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [shown]);
 
   return (
     <div ref={rootRef} className="companion-flow" tabIndex={-1} data-testid="companion-flow" data-behind-chat={!shown || undefined} inert={!shown || undefined}>
-      <CommandBoardStage navigation={navigation} />
+      <CommandBoardStage navigation={navigation} visible={shown} />
     </div>
   );
 }

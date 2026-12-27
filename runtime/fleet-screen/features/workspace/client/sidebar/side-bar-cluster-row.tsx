@@ -298,6 +298,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
     if (!renameRow) return undefined;
     return subscribeSideBarObjectiveAction((request) => {
       if (request.objectiveId !== actionId || request.action !== "rename") return false;
+      if (request.origin && !rowRef.current?.contains(request.origin)) return false;
       if (rowRef.current?.closest("[inert]")) return false;
       rename.begin();
       return true;

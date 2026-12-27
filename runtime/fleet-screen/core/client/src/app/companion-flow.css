@@ -9,6 +9,12 @@
 .companion-flow,
 .companion-flow-admiral { transition-property: none; }
 .companion-flow-host { display: contents; }
+.companion-flow-close {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  z-index: 20;
+}
 /* 지휘관 대화에 다녀오는 동안 뒤에 남은 플로우는 그리지 않는다. */
 .companion-chat-shell:not([data-flow-moving]) .companion-flow[data-behind-chat] { visibility: hidden; }
 

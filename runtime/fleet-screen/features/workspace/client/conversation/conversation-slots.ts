@@ -32,6 +32,25 @@ export {
 let subject: ObjectiveRecord | null = null;
 const subjectListeners = new Set<() => void>();
 
+/** 제독 채팅 칩에서 고른 대화. 별도 화면을 열지 않고 도구 문맥만 바꾼다. */
+interface ChatPartner {
+  readonly taskforceId: string | null;
+  readonly commodoreId: string | null;
+  readonly objectiveId: string | null;
+}
+
+let chatPartner: ChatPartner | null = null;
+
+export function publishChatPartner(next: ChatPartner | null): void {
+  if (next?.taskforceId === chatPartner?.taskforceId && next?.commodoreId === chatPartner?.commodoreId && next?.objectiveId === chatPartner?.objectiveId) return;
+  chatPartner = next;
+  for (const listener of subjectListeners) listener();
+}
+
+export function getChatPartner(): ChatPartner | null {
+  return chatPartner;
+}
+
 export function publishConversationSubject(next: ObjectiveRecord | null): void {
   if (subject === next) return;
   subject = next;
@@ -107,11 +126,12 @@ export function useConversationClusters(): readonly ObjectiveCluster[] {
   );
 }
 
-// 활성 서버 전환 시 현재 화면 거울 3종만 동기 초기화한다(호스트 기능 등록 5종은 문서 수명으로 유지).
+// 활성 서버 전환 시 현재 화면 상태만 동기 초기화한다(호스트 기능 등록 5종은 문서 수명으로 유지).
 // 초기화 도중 구독자를 동기 발화하면 아직 초기화되지 않은 다른 스토어(예: objectives-state)가
 // 옛 서버 id로 서버 조회를 쏘므로, 여기서는 값만 비우고 리스너는 부르지 않는다.
 registerConnectionSwitchReset("workspace:conversation-slots", () => {
   subject = null;
+  chatPartner = null;
   standIn = null;
   clusters = [];
 });

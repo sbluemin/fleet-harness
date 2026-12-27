@@ -18,7 +18,6 @@ export interface AdmiralClient {
   readonly install: (deps: AdmiralInstallDeps) => () => void;
 }
 
-/** 제독은 가운데 화면을 갖지 않는다. 화면 위 아바타와 대화창은 콘솔 셸(`console-admiral.tsx`)이 세운다. */
 export function createAdmiralClient(): AdmiralClient {
   return {
     install: (deps) => {
