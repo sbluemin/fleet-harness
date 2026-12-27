@@ -207,6 +207,7 @@ import {
   CAMPFIRE_F_PRIORITY_RADIUS,
   GUILD_HALL_INTERACT_RADIUS,
   isHiddenBehindTheWorld,
+  isolateWorldBackground,
   resolveActiveInteractTarget,
   ROUNDTABLE_INTERACT_RADIUS,
   useWorldShortcuts,
@@ -2912,18 +2913,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ).filter((el) => !rootEl || !el.contains(rootEl));
     const targets = [...new Set([...shellTargets, ...stageSiblings])];
 
-    const saved = targets.map((el) => ({
-      el,
-      inert: el.inert,
-      ariaHidden: el.getAttribute("aria-hidden"),
-      avatarOccluded: el.getAttribute("data-avatar-occluded"),
-    }));
-
-    for (const { el } of saved) {
-      el.inert = true;
-      el.setAttribute("aria-hidden", "true");
-      el.setAttribute("data-avatar-occluded", "true");
-    }
+    const releaseBackground = isolateWorldBackground(targets);
 
     const active = document.activeElement;
     if (active instanceof HTMLElement && (!rootEl || !rootEl.contains(active))) {
@@ -2942,19 +2932,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return () => {
       document.removeEventListener("focusin", onFocusIn, true);
       restoreDocAttrs();
-      for (const item of saved) {
-        item.el.inert = item.inert;
-        if (item.ariaHidden === null) {
-          item.el.removeAttribute("aria-hidden");
-        } else {
-          item.el.setAttribute("aria-hidden", item.ariaHidden);
-        }
-        if (item.avatarOccluded === null) {
-          item.el.removeAttribute("data-avatar-occluded");
-        } else {
-          item.el.setAttribute("data-avatar-occluded", item.avatarOccluded);
-        }
-      }
+      releaseBackground();
     };
   }, [isForeground]);
 
