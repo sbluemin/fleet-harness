@@ -305,6 +305,7 @@
 /* 꾸미기 시트는 획득 카드 뒤에, 활동 패널은 앞에 렌더링된다. */
 .the-world-prop-pop:has(~ .the-world-customizer-sheet) {
   top: 60px;
+  align-items: safe center;
 }
 /* 오른쪽 패널(최대 376px)과 여백을 제외한 영역 중앙에 놓는다. */
 .the-world-prop-pop:has(~ .the-world-customizer-sheet),
