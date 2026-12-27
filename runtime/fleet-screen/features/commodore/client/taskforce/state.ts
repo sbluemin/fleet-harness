@@ -256,18 +256,19 @@ export function useTaskforceCursor(id: string): TaskforceReadCursor | undefined 
   }, [contextServer, id]);
   return useSyncExternalStore(subscribe, getSnapshot, () => undefined);
 }
-export function useTaskforceUnreadCount(summary: Pick<TaskforceSummary, "id" | "lastSeq" | "counts">): number {
+export function useTaskforceUnreadCount(summary: Pick<TaskforceSummary, "id" | "lastSeq" | "counts"> | undefined): number {
   const contextServer = useOptionalActiveServerStore();
   const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
   const getSnapshot = useCallback(() => {
     const { bucket, server } = resolveBucket(contextServer ?? undefined);
     ensureCursorsHydrated(bucket, server);
+    if (!summary) return 0;
     const cursor = bucket.readCursors.get(summary.id);
     return computeTaskforceUnreadCount(
       { lastSeq: summary.lastSeq ?? 0, counts: summary.counts ?? { person: 0, commodore: 0 } },
       cursor,
     );
-  }, [contextServer, summary.id, summary.lastSeq, summary.counts]);
+  }, [contextServer, summary?.id, summary?.lastSeq, summary?.counts]);
   return useSyncExternalStore(subscribe, getSnapshot, () => 0);
 }
 

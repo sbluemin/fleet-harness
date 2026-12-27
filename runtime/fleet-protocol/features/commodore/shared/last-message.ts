@@ -100,6 +100,11 @@ function personPreviewWords(text: string): string {
   return first.note ?? first.excerpt;
 }
 
+/** 사람의 대화에 남는 사령관 본문. 미리보기가 비어도 코드와 OpenUI만 있는 답은 센다. */
+export function isCountableCommodoreReply(entry: CommodoreTranscriptEntry): boolean {
+  return entry.kind === "text" && !isAdmiralDelegationEntry(entry) && !!stripCommodoreReportMarkers(entry.text).trim();
+}
+
 /**
  * 기록 한 줄이 대화의 마지막 말이 되는가 — 사람의 메시지(`message`)와 사령관의 답(`text`)만 그렇다.
  * 도구·깨움·세션 같은 운영 줄과 1:1 대화에 싣지 않는 제독 위임 턴의 줄은 미리보기가 되지 않는다. 코드 울타리(OpenUI 블록 포함)와 인라인 마크다운 기호는 빼고 글자는 유지한 채 공백을 한 칸으로 접는다.

@@ -28,9 +28,9 @@ export { writeFileAtomic } from "./memory.js";
 import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
 import { migrateCommodoreState } from "./state-migration.js";
-import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreLastMessage, CommodoreReplySummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { pairedCliFailureError, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
-import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreErrand, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ERRANDS, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, errandInputSchema, routineInputSchema } from "./schemas/types.js";
 
@@ -148,6 +148,7 @@ export interface CommodoreStore {
     objectiveIds: readonly string[],
     options?: { readonly afterSeq?: number; readonly afterAt?: number; readonly delegationId?: string },
   ): { readonly replies: Readonly<Record<string, string>>; readonly settled: readonly string[] };
+  transcriptReplies(commodoreId: string): CommodoreReplySummary;
   /** 대화의 마지막 말(사람의 메시지나 사령관의 답) — 목록 요약이 싣는다. 처음 한 번만 파일을 읽고 이후는 덧붙임이 갈아 끼운다. */
   transcriptLast(commodoreId: string, from?: "commodore"): CommodoreLastMessage | null;
   /**
@@ -220,9 +221,12 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   const states = new Map<string, CommodoreState>();
   const pendingLegacyIntel = new Map<string, { readonly intel: unknown; readonly sources?: unknown } | null>();
   const pendingLegacyPlugins = new Map<string, { readonly plugins?: unknown; readonly objectiveExcluded?: unknown } | null>();
-  const lastSeq = new Map<string, number>();
-  const lastMessages = new Map<string, CommodoreLastMessage | null>();
-  const lastResponses = new Map<string, CommodoreLastMessage | null>();
+  const summaries = new Map<string, {
+    seq: number;
+    last: CommodoreLastMessage | null;
+    response: CommodoreLastMessage | null;
+    replies: CommodoreReplySummary;
+  }>();
   const listeners = new Set<(event: CommodoreEvent, meta?: CommodoreStoreEventMeta) => void>();
 
   const dirFor = (commodoreId: string): string => {
@@ -332,28 +336,54 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     return parsed.data;
   };
 
-  const seqOf = (commodoreId: string): number => {
-    const known = lastSeq.get(commodoreId);
-    if (known !== undefined) return known;
-    const entries = readTranscriptFile(transcriptFile(commodoreId));
-    const seq = Math.max(load(commodoreId).transcriptClearedThrough ?? 0, entries.length ? entries[entries.length - 1]!.seq : 0);
-    lastSeq.set(commodoreId, seq);
-    return seq;
+  // 순번·미리보기·답 수를 같은 원장 읽기에서 얻는다. 목록을 다시 그릴 때는 본문을 열지 않는다.
+  const summarize = (id: string, entries: readonly CommodoreTranscriptEntry[]) => {
+    const floor = load(id).transcriptClearedThrough ?? 0;
+    let last: CommodoreLastMessage | null = null;
+    let response: CommodoreLastMessage | null = null;
+    let firstSeq = 0;
+    let lastSeq = 0;
+    let count = 0;
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index]!;
+      if (entry.seq <= floor) break;
+      if (!response) {
+        const preview = commodoreLastMessage(entry);
+        last ??= preview;
+        if (preview?.from === "commodore") response = preview;
+      }
+      if (!isCountableCommodoreReply(entry)) continue;
+      if (!count) lastSeq = entry.seq;
+      firstSeq = entry.seq;
+      count++;
+    }
+    const summary = { seq: Math.max(floor, entries.at(-1)?.seq ?? 0), last, response, replies: { firstSeq, lastSeq, count } };
+    summaries.set(id, summary);
+    return summary;
   };
+  const summaryOf = (id: string) => summaries.get(id) ?? summarize(id, readForRecovery(id));
 
   const append = (commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry => {
-    const entry = { ...input, seq: seqOf(commodoreId) + 1, at: now() } as CommodoreTranscriptEntry;
+    const summary = summaryOf(commodoreId);
+    const entry = { ...input, seq: summary.seq + 1, at: now() } as CommodoreTranscriptEntry;
     const parsed = commodoreTranscriptEntrySchema.safeParse(entry);
     if (!parsed.success) throw new CommodoreStoreError("invalid_request");
     const file = transcriptFile(commodoreId);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(parsed.data)}\n`, { mode: 0o600 });
-    lastSeq.set(commodoreId, parsed.data.seq);
+    summary.seq = parsed.data.seq;
     const last = commodoreLastMessage(parsed.data);
-    if (last) lastMessages.set(commodoreId, last);
-    if (last?.from === "commodore") lastResponses.set(commodoreId, last);
+    if (last) summary.last = last;
+    if (last?.from === "commodore") summary.response = last;
+    if (isCountableCommodoreReply(parsed.data)) {
+      const { firstSeq, count } = summary.replies;
+      summary.replies = { firstSeq: firstSeq || summary.seq, lastSeq: summary.seq, count: count + 1 };
+    }
     const kept = compactIfLarge(file);
-    if (kept) pruneImages(commodoreId, new Set(kept.flatMap((entry) => imageOwner(entry) ?? [])));
+    if (kept) {
+      summarize(commodoreId, kept);
+      pruneImages(commodoreId, new Set(kept.flatMap((entry) => imageOwner(entry) ?? [])));
+    }
     broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
     return parsed.data;
   };
@@ -385,7 +415,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
 
   return {
     route: options.route ?? ((_id, _objective, origin, turn) => turn ?? origin),
-    forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); pendingLegacyPlugins.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
+    forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); pendingLegacyPlugins.delete(commodoreId); summaries.delete(commodoreId); },
     read(commodoreId) {
       try { return load(commodoreId); }
       catch (error) {
@@ -669,12 +699,10 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     transcriptClear(commodoreId) {
       const current = load(commodoreId);
-      const clearedThrough = seqOf(commodoreId) + 1;
+      const clearedThrough = summaryOf(commodoreId).seq + 1;
       // 삭제 도중 프로세스가 내려가도 남은 파일의 옛 줄을 읽지 않게 경계를 먼저 영속한다.
       const state = commit(commodoreId, { ...current, transcriptClearedThrough: clearedThrough, transcriptClearedAt: now() }, "clear");
-      lastSeq.set(commodoreId, clearedThrough);
-      lastMessages.set(commodoreId, null);
-      lastResponses.set(commodoreId, null);
+      summarize(commodoreId, []);
       fs.rmSync(transcriptFile(commodoreId), { force: true });
       pruneImages(commodoreId);
       return state;
@@ -683,21 +711,10 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     memory,
     memoryConsolidation,
     transcriptAppend: append,
+    transcriptReplies(commodoreId) { return summaryOf(commodoreId).replies; },
     transcriptLast(commodoreId, from) {
-      const cache = from === "commodore" ? lastResponses : lastMessages;
-      const known = cache.get(commodoreId);
-      if (known !== undefined) return known;
-      const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
-      const entries = readTranscriptFile(transcriptFile(commodoreId));
-      let last: CommodoreLastMessage | null = null;
-      for (let index = entries.length - 1; index >= 0 && !last; index -= 1) {
-        const entry = entries[index]!;
-        if (entry.seq <= clearedThrough) break;
-        const candidate = commodoreLastMessage(entry);
-        if (!from || candidate?.from === from) last = candidate;
-      }
-      cache.set(commodoreId, last);
-      return last;
+      const summary = summaryOf(commodoreId);
+      return from === "commodore" ? summary.response : summary.last;
     },
     delegationEntries(commodoreId, delegationId, afterSeq) {
       const floor = Math.max(afterSeq, load(commodoreId).transcriptClearedThrough ?? 0);

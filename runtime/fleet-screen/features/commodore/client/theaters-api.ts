@@ -1,3 +1,4 @@
+import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { issueTheaterFolderGrant } from "../../../core/client/src/integration/api.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -26,3 +27,9 @@ export async function addCommodoreTheaterFromPath(commodoreId: string, path: str
 export const removeCommodoreTheater = (input: CommodoreTheaterInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreTheaterResponse> => post(COMMODORE_ROUTES.removeTheater, input, signal, targetStore);
 export const saveCommodoreOrder = (input: CommodoreOrderInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreOrderResponse> => post(COMMODORE_ROUTES.order, input, signal, targetStore);
 export const saveCommodoreWorld = (input: CommodoreWorldInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreWorldResponse> => post(COMMODORE_ROUTES.world, input, signal, targetStore);
+
+export function fetchReplyPage(commodoreId: string, before: number | undefined, signal: AbortSignal, server: ServerStore | null) {
+  return post<{ entries: readonly CommodoreTranscriptEntry[]; hasMore: boolean }>(
+    "/api/v1/commodore/transcript", { commodoreId, limit: 200, before }, signal, server,
+  );
+}

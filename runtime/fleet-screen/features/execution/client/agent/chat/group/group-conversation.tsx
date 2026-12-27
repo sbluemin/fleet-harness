@@ -134,7 +134,7 @@ export interface GroupConversationProps {
   /** 첫 줄 위에 이전 기록이 있다 — 칼럼 맨 위 글자 단추가 읽는다. 앞에 붙어도 보던 자리를 지킨다. */
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** 이 줄을 보이는 자리로 데려와 잠깐 표시한다. 같은 줄을 다시 부르면 nonce 가 오른다. */
-  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly align?: "center" | "top"; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
+  readonly reveal?: AgentConversationProps["reveal"];
   /**
    * 구성원 턴 표시 — 그룹 루트는 항상 켜고, 플러그인 소유 대화는 기존 원장 표시를 유지한다. 사용자 선호가 아니다.
    * 짧은 진행 말은 진행 칩 하나로, 긴 말풍선은 높이 상한으로, 말풍선과 겹치는 보고 줄은 머리 꼬리표로 접는다.
@@ -1165,11 +1165,14 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
       }
       log.scrollTop = destination;
       programmaticTop.current = log.scrollTop;
+      // 첫 새 답이 이미 끝에 맞으면 그대로 따라간다. 위쪽에 맞춘 긴 답은 읽던 자리를 지킨다.
+      const follow = reveal.followAtEnd === true && log.scrollHeight - log.clientHeight - destination <= 1;
+      if (follow) setFollowing(log, true);
       const revealedRange = windowRangeRef.current;
       if (revealedRange) setWindowRange(revealedRange);
       const anchor = readCurrentVisualAnchor(log);
       if (anchor) lastAnchorRef.current = anchor;
-      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, follow);
     }
     if (reveal.smoothOnly) { reveal.applied?.(); return; }
     target.classList.remove("is-revealed");

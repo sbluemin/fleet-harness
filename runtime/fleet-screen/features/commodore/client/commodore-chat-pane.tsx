@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useCommodoreUnread } from "./commodore-unread.js";
 import { useRetryCards } from "./commodore-retry.js";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { CommodoreLinkChoiceContext, createChatLinkInterceptor } from "../../execution/client/agent/link-open.js";
@@ -372,6 +373,12 @@ export function CommodoreChatPane({
 
   const { rows, card: retryCard, inline } = useRetryCards(commodoreId, t, entries, items, run, readOnly, clearFailure, fail);
 
+  const unread = useCommodoreUnread({
+    id: commodoreId, language, entries, rows, turning, hasMore, readOlder,
+    loaded: showChat && !chatInert && !readOnly && transcriptLoaded && !transcriptError,
+    explicitTarget: !!reveal,
+  });
+
   const conversationCards = readOnly ? null : (
     <>
       {inline ? null : retryCard}
@@ -408,11 +415,11 @@ export function CommodoreChatPane({
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
             {typeof beforeLog === "function" ? beforeLog(paneState) : beforeLog}
-            <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
+            <div ref={unread.rootRef} className="objectives-commodore-conversation-log" onClick={onLinkClick}>
               {Conversation ? (
                 <Conversation
                   presence={chatInert ? undefined : { scope: "commander", conversationId: commodoreId }}
-                  entries={rows}
+                  entries={unread.rows}
                   participants={participants}
                   speakerMarks={false}
                   speakerNames={false}
@@ -425,7 +432,7 @@ export function CommodoreChatPane({
                   loading={!transcriptLoaded}
                   empty={firstMessage ? null : t("commodore.log.empty")}
                   older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                  reveal={revealEntry}
+                  reveal={revealEntry ?? unread.reveal}
                   onOpenReportObjective={onOpenReportObjective}
                   openBoardAction={openBoardAction}
                   commodoreExchanges

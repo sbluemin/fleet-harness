@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
-import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
+import { useCommodoreUnreadCounts } from "../../../../features/commodore/client/commodore-reads.js";
 import { hasCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { useCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { commodoreRevision, openAsks, subscribeCommodore } from "../../../../features/commodore/client/commodore-state.js";
@@ -9,8 +9,6 @@ import { computeTaskforceUnreadCount } from "../../../../features/commodore/clie
 import { readTaskforceCursor, readTaskforces, subscribeTaskforces, useTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
-import { useConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { createServerBucket } from "../runtime/server-bucket.js";
 
 /** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. */
 export interface CompanionPartner {
@@ -26,16 +24,6 @@ export interface CompanionPartner {
   readonly waitingSince: number;
 }
 
-/**
- * 사령관마다 마지막으로 본 답의 시각. 처음 본 순간까지의 답은 새 답으로 치지 않는다.
- * 창을 닫았다 열어도 남지만 저장하지는 않는다.
- */
-const seenReplies = createServerBucket<Map<string, number>>({
-  key: "admiral:partner-seen",
-  create: () => new Map(),
-  dispose: (seen) => seen.clear(),
-});
-
 /** 답을 기다리는 사람, 새 답을 남긴 사람, 나머지는 최근에 말한 순서. */
 export function orderPartners(partners: readonly CompanionPartner[]): readonly CompanionPartner[] {
   const rank = { ask: 0, new: 1, running: 2, idle: 2 } as const;
@@ -43,29 +31,25 @@ export function orderPartners(partners: readonly CompanionPartner[]): readonly C
     || (a.state === "ask" && b.state === "ask" ? a.waitingSince - b.waitingSince : b.lastAt - a.lastAt));
 }
 
-export function useCompanionPartners(viewing: string | null): readonly CompanionPartner[] {
+export function useCompanionPartners(): readonly CompanionPartner[] {
   const rows = useCommodoreList();
   const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
   const objectives = useAllObjectives();
-  const seen = seenReplies.useActive();
-  const surface = useConversationSurface();
-  const inConsole = surface?.surfaceId === COMMODORE_SURFACE_ID && typeof surface.params.commodoreId === "string" ? surface.params.commodoreId : null;
+  const counts = useCommodoreUnreadCounts();
   const handed = useMemo(() => new Set(objectives.filter((objective) => livePersonHolds(objective).length > 0).map(({ commodoreId }) => commodoreId)), [objectives]);
   const commodores = useMemo(() => rows.map((row): CompanionPartner => {
     const id = row.commodoreId;
-    const repliedAt = row.lastResponse?.at ?? 0;
-    if (!seen.has(id) || id === viewing || id === inConsole) seen.set(id, repliedAt);
     const asks = openAsks(id);
     return {
       id,
       name: row.alias || row.label || id.slice(0, 8),
-      state: asks.length > 0 || handed.has(id) ? "ask" : row.run?.phase === "turn" ? "running" : repliedAt > seen.get(id)! ? "new" : "idle",
+      state: asks.length > 0 || handed.has(id) ? "ask" : row.run?.phase === "turn" ? "running" : counts.has(id) ? "new" : "idle",
       last: row.last ? previewPlainText(row.last.text) : "",
       lastAt: row.last?.at ?? 0,
       waitingSince: asks[0]?.at ?? row.last?.at ?? 0,
     };
     // `revision`이 질문의 변화를 알린다.
-  }), [handed, inConsole, revision, rows, seen, viewing]);
+  }), [handed, revision, rows, counts]);
   const rooms = useTaskforces();
   // 읽은 자리는 요약과 따로 바뀐다.
   const unread = useSyncExternalStore(subscribeTaskforces, unreadTaskforces, unreadTaskforces);

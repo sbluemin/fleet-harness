@@ -3,10 +3,11 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent, CommodoreStateChange } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { commodoreReads } from "./commodore-reads.js";
 import { fetchCommodores } from "./theaters-api.js";
 import { wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
@@ -255,6 +256,7 @@ export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], t
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return;
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
+  commodoreReads.current(server).list(bucket.commodores);
   forgetMissingMobileCommodore(bucket, server);
   bucket.loaded = true;
   bucket.failed = false;
@@ -309,6 +311,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
         const result = await fetchCommodores(undefined, server);
         if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
         bucket.commodores = result.commodores.filter((row) => !wasCommodoreRemoved(row.commodoreId));
+        commodoreReads.current(server).list(bucket.commodores);
         bucket.sidebarLayout = result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT;
         bucket.sidebarOrder = result.order ?? [];
         bucket.lastRefreshSucceeded = true;
@@ -380,6 +383,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     if (bucket.disposed) return;
     const event = payload as CommodoreEvent | null;
     if (event?.op === "removed") {
+      commodoreReads.current(server).clear(event.commodoreId);
       bucket.lastRuns.delete(event.commodoreId);
       bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== event.commodoreId);
       if (bucket.zoneCommodoreId === event.commodoreId) bucket.zoneCommodoreId = null;
@@ -406,7 +410,11 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
       void refreshCommodoreList(server);
     }
     // 대화의 마지막 말은 목록을 다시 읽지 않고 그 행만 갈아 끼운다 — 기록 줄은 턴마다 여럿 온다.
-    if (event?.op === "transcript") noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
+    if (event?.op === "state" && event.change === "clear") commodoreReads.current(server).clear(event.commodoreId);
+    if (event?.op === "transcript") {
+      if (isCountableCommodoreReply(event.entry)) commodoreReads.current(server).record(event.commodoreId, event.entry.seq);
+      noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
+    }
   });
   const offReconnect = events.onReconnect?.(() => {
     const { bucket, server } = resolveBucket();
