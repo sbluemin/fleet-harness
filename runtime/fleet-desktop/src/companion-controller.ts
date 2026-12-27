@@ -155,6 +155,7 @@ export interface CompanionOverlayWindowLike {
 
 export interface CompanionChatWindowLike {
   useQuickPanel?(quick: boolean): void;
+  deferFullScreenClose?(close: () => void): boolean;
   readonly webContents: CompanionWebContentsLike;
   isDestroyed(): boolean;
   isVisible(): boolean;
@@ -1975,7 +1976,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     restoreFocus = true,
     // 창을 거두는 경로다. 포커스를 넘긴 뒤에는 콘솔로 돌아갈 때처럼 못 본 답을 남긴다.
     next = stepAdmiralTalk({ ...talk, ways: false }, { type: restoreFocus ? "close" : "console" }),
+    afterFullScreen = false,
   ): void => {
+    if (!afterFullScreen && chatOpen && !quitting && !disposed) {
+      const generation = chatShowGeneration;
+      if (chatWindow?.deferFullScreenClose?.(() => {
+        if (quitting || disposed || !chatOpen || generation !== chatShowGeneration) return;
+        closeChatInternal(emit, restoreFocus, next, true);
+      })) return;
+    }
     chatShowGeneration += 1;
     chatPresentPending = false;
     clearPendingSelection();

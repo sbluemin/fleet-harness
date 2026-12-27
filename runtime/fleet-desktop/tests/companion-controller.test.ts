@@ -506,6 +506,18 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.notifyMainWindowFullScreenChanged();
     expect(overlay.workspacesCalls.at(-1)).toEqual({ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } });
 
+    // A fullscreen close must keep the pre-Space bounds until macOS restores them.
+    const original = cardOnScreen(chats[0]!, controller);
+    const pending: Array<() => void> = [];
+    chats[0]!.win.deferFullScreenClose = (close) => { pending.push(close); return true; };
+    controller.notifyMainWindowFullScreenChanged(true);
+    controller.closeScreen();
+    expect(controller.getState().chatOpen).toBe(true);
+    controller.notifyMainWindowFullScreenChanged(false);
+    expect(cardOnScreen(chats[0]!, controller)).toEqual(original);
+    pending[0]!();
+    expect(controller.getState().chatOpen).toBe(false);
+
     // Display workArea change resizes overlay immediately.
     displays.setWorkArea({ x: 0, y: 0, width: 1920, height: 1040, scaleFactor: 1 });
     expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });

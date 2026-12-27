@@ -8,6 +8,7 @@ export function companionChatWindow(screen: DesktopShellWindow, Panel?: typeof B
   let active = base;
   let panel: BaseWindow | undefined;
   let ignoresMouse = false;
+  let leavingFullScreen = false;
   const listeners: Array<[string, (...args: unknown[]) => void]> = [];
   const listen = (win: NodeJS.EventEmitter, event: string, fn: (...args: unknown[]) => void) => {
     win.on(event, (...args) => { if (active === win) fn(...args); });
@@ -49,6 +50,28 @@ export function companionChatWindow(screen: DesktopShellWindow, Panel?: typeof B
   return {
     webContents: consoleContents,
     useQuickPanel,
+    deferFullScreenClose(close) {
+      if (leavingFullScreen) return true;
+      if (active !== base || base.isDestroyed() || !base.isFullScreen()) return false;
+      // macOS에서 전체 화면을 그대로 숨기면 빈 Space가 남는다. leave 뒤의 show까지 끝나고 숨긴다.
+      leavingFullScreen = true;
+      const finish = () => {
+        clearTimeout(limit);
+        base.off("leave-full-screen", finish);
+        base.off("closed", finish);
+        setImmediate(() => {
+          leavingFullScreen = false;
+          if (!base.isDestroyed()) close();
+        });
+      };
+      // OS가 전환 이벤트를 보내지 않아도 닫기는 끝낸다. 앱 종료는 이 타이머를 기다리지 않는다.
+      const limit = setTimeout(finish, 1_500);
+      limit.unref();
+      base.once("closed", finish);
+      base.once("leave-full-screen", finish);
+      base.setFullScreen(false);
+      return true;
+    },
     isDestroyed: () => screen.isDestroyed(),
     isVisible: () => active.isVisible() && !active.isMinimized(),
     isEnabled: () => active.isEnabled(),
