@@ -243,6 +243,11 @@ export type OwnScreenCompanionPort = Pick<
   | "setEnabled"
   | "setShortcut"
   | "summonChat"
+  | "openChat"
+  | "openFlow"
+  | "closeFlow"
+  | "reportFlowOpen"
+  | "setWorldVisible"
   | "setSnoozed"
   | "resetPosition"
   | "setPreferences"
@@ -915,6 +920,31 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
+    "companion.openChat": (args) => {
+      if (deps.companion) return deps.companion.openChat(args);
+      return { ok: false as const };
+    },
+
+    "companion.openFlow": (args) => {
+      if (deps.companion) return deps.companion.openFlow(args);
+      return { ok: false as const };
+    },
+
+    "companion.closeFlow": () => {
+      if (deps.companion) return deps.companion.closeFlow();
+      return { ok: true as const };
+    },
+
+    "companion.setWorldVisible": ({ visible }) => {
+      if (deps.companion) return deps.companion.setWorldVisible(visible);
+      return { ok: true as const };
+    },
+
+    "companion.reportFlowOpen": ({ open }) => {
+      if (deps.companion) return deps.companion.reportFlowOpen(open);
+      return { ok: true as const };
+    },
+
     "companion.setSnoozed": ({ snoozed }): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setSnoozed(snoozed);
       return {
@@ -1052,7 +1082,15 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         },
         companion: {
           enabled: deps.companion?.isEnabled() ?? false,
-          ...(deps.companion ? { shortcut: deps.companion.getShortcut(), serverConnectionId: deps.companion.getState().serverConnectionId ?? null } : {}),
+          ...(deps.companion
+            ? {
+                alwaysOn: true,
+                snoozed: deps.companion.getState().snoozed === true,
+                flowOpen: deps.companion.getState().flowOpen === true,
+                shortcut: deps.companion.getShortcut(),
+                serverConnectionId: deps.companion.getState().serverConnectionId ?? null,
+              }
+            : {}),
         },
         popupLayer: {
           mode: "view-pool",

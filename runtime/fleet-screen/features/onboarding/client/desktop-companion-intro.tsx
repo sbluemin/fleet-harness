@@ -4,19 +4,14 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
-import { setGlobalSettingsField, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
-import {
-  requestDesktopCompanionRowHighlight,
-  requestTheWorldRowHighlight,
-} from "../../settings/client/taskforce-highlight.js";
 import { AdmiralAvatar } from "../../admiral/client/admiral-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import "./desktop-companion-intro.css";
 
 interface DesktopCompanionIntroCopy {
   readonly eyebrow: string;
-  readonly badge: string;
   readonly title: string;
   readonly bodyPre: string;
   readonly bodyEm1: string;
@@ -24,7 +19,6 @@ interface DesktopCompanionIntroCopy {
   readonly bodyEm2: string;
   readonly bodyPost: string;
   readonly link: string;
-  readonly enableWithTheWorld: string;
   readonly desktopOnlyNote: string;
   readonly clickHint: string;
   readonly calmMode: string;
@@ -54,16 +48,14 @@ interface DesktopCompanionIntroCopy {
 
 const copyKo: DesktopCompanionIntroCopy = {
   eyebrow: "새 기능",
-  badge: "실험 기능",
-  title: "데스크톱 컴패니언: 바탕화면에서 함께 일하는 제독",
-  bodyPre: "제독이 바탕화면에 머물며 ",
+  title: "바탕화면에서 함께 일하는 제독",
+  bodyPre: "제독이 바탕화면에 늘 함께 머물며 ",
   bodyEm1: "승인·질문·검토할 일을 배지로 알려 줘요",
-  bodyMid: ". 제독을 누르면 ",
-  bodyEm2: "작은 채팅 창에서 바로 처리하고 새 일을 맡길 수 있어요",
-  bodyPost: ". Fleet Desktop 전용 실험 기능이라 기본으로 꺼져 있으며, 켜면 더 월드도 함께 켜져요.",
-  link: "설정에서 켜기",
-  enableWithTheWorld: "더 월드와 함께 켜기",
-  desktopOnlyNote: "Fleet Desktop 앱의 설정 › 실험에서 켤 수 있어요.",
+  bodyMid: ". 콘솔이 열려 있든 닫혀 있든 제독을 누르면 ",
+  bodyEm2: "작은 채팅 창과 플로우에서 바로 처리하고 새 일을 맡길 수 있어요",
+  bodyPost: ". 필요 없을 때는 제독을 우클릭하거나 앱·트레이 메뉴에서 언제든 숨길 수 있어요.",
+  link: "단축키 설정",
+  desktopOnlyNote: "Fleet Desktop 앱에서 만날 수 있어요.",
   clickHint: "제독을 눌러 체험",
   calmMode: "차분하게",
   stillMode: "가만히",
@@ -92,16 +84,14 @@ const copyKo: DesktopCompanionIntroCopy = {
 
 const copyEn: DesktopCompanionIntroCopy = {
   eyebrow: "New",
-  badge: "Experimental",
-  title: "Desktop Companion: Admiral, right on your desktop",
+  title: "Admiral, right on your desktop",
   bodyPre: "Admiral stays on your desktop and ",
   bodyEm1: "shows a badge when an approval, question or review is waiting",
-  bodyMid: ". Click Admiral to ",
-  bodyEm2: "handle it or hand off new work in a small chat window",
-  bodyPost: ". It is a Fleet Desktop experimental feature, off by default. Turning it on also turns on The World.",
-  link: "Turn on in Settings",
-  enableWithTheWorld: "Turn on with The World",
-  desktopOnlyNote: "Available in Settings › Experiments on Fleet Desktop.",
+  bodyMid: ". Whether Fleet Console is open or closed, click Admiral to ",
+  bodyEm2: "handle it, open Flow, or hand off new work in a small chat window",
+  bodyPost: ". Right-click Admiral or use the app or tray menu to hide it anytime.",
+  link: "Shortcut settings",
+  desktopOnlyNote: "Meet Admiral on your desktop in the Fleet Desktop app.",
   clickHint: "Click Admiral",
   calmMode: "Calm",
   stillMode: "Still",
@@ -324,7 +314,6 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
     <>
       <div className="tfi-head">
         <span className="tfi-eyebrow">{copy.eyebrow}</span>
-        <span className="tfi-chip">{copy.badge}</span>
       </div>
       <h2 id={titleId} className="tfi-title">{copy.title}</h2>
       <div className={`dci-stage${reduced ? " is-reduced" : ""}${lightDesk ? " is-light-desk" : ""}`}>
@@ -432,13 +421,12 @@ export function DesktopCompanionIntroCard({ titleId }: FeatureCardContentProps):
 }
 
 /**
- * 카드 아래 줄 왼쪽의 '설정에서 켜기' — Fleet Desktop에서는 카드를 닫고 설정 › 실험의 데스크톱 컴패니언 행을 짚어 준다.
- * 웹 다시보기에서는 없는 행을 찾지 않고 Fleet Desktop 전용 안내를 안전하게 표시한다.
+ * 카드 아래 줄 왼쪽 링크 — Fleet Desktop에서는 설정 › 단축키로 이동해 전역 단축키를 바꿀 수 있게 한다.
+ * 웹 다시보기에서는 Fleet Desktop 앱에서 만날 수 있다고만 안내한다.
  */
 export function DesktopCompanionIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = companionIntroCopy(useConsoleLocale());
   const slots = useOptionalScreenSlots();
-  const globalSettings = useGlobalSettingsStore();
   const companion = slots?.shell.companion ?? null;
   const hasDesktopCompanion = companion != null;
 
@@ -446,46 +434,13 @@ export function DesktopCompanionIntroLink({ onLeave }: FeatureCardLinkProps): Re
     return <span className="dci-desktop-only-note">{copy.desktopOnlyNote}</span>;
   }
 
-  const theWorldEnabled = globalSettings.state?.experiments.theWorld === true;
-
-  const goSettings = (): void => {
+  const goShortcuts = (): void => {
     onLeave();
-    openSettingsSurface("experiments");
-    if (!theWorldEnabled) {
-      requestTheWorldRowHighlight();
-    }
-    requestDesktopCompanionRowHighlight();
+    openSettingsSurface("shortcuts");
   };
 
-  if (!theWorldEnabled && globalSettings.state) {
-    const experiments = globalSettings.state.experiments;
-    const enableWithTheWorld = (): void => {
-      void (async () => {
-        const ok = await setGlobalSettingsField("experiments", { ...experiments, theWorld: true });
-        if (!ok) return;
-        companion.setEnabled(true);
-        onLeave();
-      })();
-    };
-    return (
-      <div className="dci-link-actions">
-        <button
-          type="button"
-          className="dci-oneclick-btn"
-          data-companion-enable-with-world=""
-          onClick={enableWithTheWorld}
-        >
-          {copy.enableWithTheWorld}
-        </button>
-        <button type="button" className="tfi-link" onClick={goSettings}>
-          {copy.link} <span aria-hidden="true">→</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <button type="button" className="tfi-link" onClick={goSettings}>
+    <button type="button" className="tfi-link" onClick={goShortcuts}>
       {copy.link} <span aria-hidden="true">→</span>
     </button>
   );

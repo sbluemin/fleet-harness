@@ -56,14 +56,25 @@ interface ReviewOrigin extends DecisionPacketResume {
   readonly nonce: number;
 }
 
+/** 콘솔에서 플로우 창을 띄울 때 함께 넘기는 진입 조건. */
+export interface FlowWindowShowRequest {
+  readonly commodoreId?: string;
+  readonly searchQuery?: string;
+  readonly clearCommodoreFilter?: boolean;
+  readonly whole?: boolean;
+  readonly direct?: boolean;
+}
+
 /** 플로우가 서는 제독 채팅창. 모바일 배치처럼 묶인 창이 없으면 상태만 바뀐다. */
 export interface FlowWindow {
   /** 창을 띄울 수 있는가. 서버와 이어질 수 없는 동안에는 띄우지 않는다. */
   canShow(): boolean;
   /** 창이 채팅으로 떠 있는가. */
   isShown(): boolean;
+  /** 별도 창(상시 컴패니언)에 플로우가 열려 있는가. */
+  isFlowOpen?(): boolean;
   /** 창을 띄운다. 이미 떠 있으면 그대로 둔다. */
-  show(): void;
+  show(request?: FlowWindowShowRequest): void;
   close(): void;
 }
 
@@ -512,7 +523,7 @@ export function useCommandBoardAsk(commodoreId: string) {
 }
 
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean },
+  options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean; readonly whole?: boolean; readonly direct?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
@@ -525,8 +536,15 @@ export function openCommandBoard(
   bucket.suspendedForWorld = false;
   setContextFlyout(null, server);
   if (server === getActiveServer()) {
-    if (!showing) bucket.direct = flowWindow !== null && !flowWindow.isShown();
-    flowWindow?.show();
+    const direct = options?.direct ?? (flowWindow !== null && !flowWindow.isShown());
+    if (!showing) bucket.direct = direct;
+    flowWindow?.show({
+      ...(options?.commodoreId !== undefined ? { commodoreId: options.commodoreId } : {}),
+      ...(options?.searchQuery !== undefined ? { searchQuery: options.searchQuery } : {}),
+      ...(options?.clearCommodoreFilter !== undefined ? { clearCommodoreFilter: options.clearCommodoreFilter } : {}),
+      ...(options?.whole !== undefined ? { whole: options.whole } : {}),
+      direct,
+    });
   }
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
@@ -603,7 +621,7 @@ export function openWholeCommandBoard({ direct = false }: { readonly direct?: bo
   updateBucket(bucket, { selectedCommodores: EMPTY_SET, ...EMPTY_BOARD_CONDITIONS, selectedCardId: null, resumeReview: null });
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
-  openCommandBoard();
+  openCommandBoard({ whole: true, ...(direct ? { direct: true } : {}) });
   if (direct) bucket.direct = true;
   bucket.keptConditions = kept;
 }
@@ -662,6 +680,10 @@ export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   if (flowWindow?.canShow() === false) return false;
   if (bucket.open && (flowWindow?.isShown() ?? true)) {
     leaveCommandBoard();
+    return true;
+  }
+  if (server === getActiveServer() && flowWindow?.isFlowOpen?.() === true) {
+    flowWindow.close();
     return true;
   }
   return openCommandBoard(undefined, server);

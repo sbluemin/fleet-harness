@@ -7,12 +7,22 @@ import type { ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { ConsoleAdmiralUi } from "../core/client/src/app/console-admiral-layer.js";
 import type ConsoleFlowDoor from "../core/client/src/app/console-flow-door.js";
 
-const live = vi.hoisted(() => ({ server: null as unknown, storage: null as unknown, ui: null as unknown, door: null as typeof ConsoleFlowDoor | null }));
+const live = vi.hoisted(() => ({
+  server: null as unknown,
+  storage: null as unknown,
+  slots: null as unknown,
+  admiral: false,
+  ui: null as unknown,
+  door: null as typeof ConsoleFlowDoor | null,
+}));
 vi.mock("../core/client/src/runtime/screen-context.js", async (load) => ({
-  ...await load<object>(), useOptionalActiveServerStore: () => live.server, useScreenStorage: () => live.storage,
+  ...await load<object>(),
+  useOptionalActiveServerStore: () => live.server,
+  useScreenStorage: () => live.storage,
+  useOptionalScreenSlots: () => live.slots,
 }));
 vi.mock("../features/settings/client/global-settings-store.js", async (load) => ({
-  ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: false } } }),
+  ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: live.admiral } } }),
 }));
 vi.mock("../core/client/src/app/console-flow-door.js", () => ({
   default: (props: ComponentProps<typeof ConsoleFlowDoor>) => { live.ui = props.ui; return <i data-door={props.ui.form}>{live.door ? <live.door {...props} /> : null}</i>; },
@@ -20,7 +30,7 @@ vi.mock("../core/client/src/app/console-flow-door.js", () => ({
 vi.mock("../core/client/src/app/console-admiral-popover.js", () => ({ ConsoleAdmiralPopover: () => null }));
 
 import { ConsoleAdmiralHost } from "../core/client/src/app/console-admiral.js";
-import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, createFakeSlotValue, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
   bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
@@ -50,6 +60,8 @@ beforeEach(() => {
 
 afterEach(() => {
   live.door = null;
+  live.slots = null;
+  live.admiral = false;
   closeConversationSurface();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   storage.unbind();
@@ -166,5 +178,59 @@ describe("Flow in the chat window", () => {
     expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
     await act(async () => { toggleCommandBoard(server); });
     expect([form(node), isCommandBoardOpen(server), getWorldStoreSnapshot().lifecycle]).toEqual(["away", false, "diving"]);
+  });
+
+  it("routes Flow to the always-on Desktop companion for the viewed server and returns to The World on close or open failure", async () => {
+    live.admiral = true;
+    const flowOpen = createFakeSlotValue(false);
+    const flowClosedListeners = new Set<() => void>();
+    let openFlowResult = { ok: true };
+    const openFlow = vi.fn(async () => openFlowResult);
+    const closeFlow = vi.fn();
+    live.slots = {
+      shell: {
+        companion: {
+          alwaysOn: true,
+          flowOpen,
+          openFlow,
+          closeFlow,
+          onFlowClosed: (listener: () => void) => {
+            flowClosedListeners.add(listener);
+            return () => { flowClosedListeners.delete(listener); };
+          },
+        },
+      },
+    };
+    const node = document.createElement("div");
+    document.body.append(node);
+    const root = createRoot(node);
+    cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+    await act(async () => { root.render(<ConsoleAdmiralHost />); });
+
+    // Opening Flow from The World forwards the viewed server's connectionId, and companion close returns to The World.
+    enterTheWorld({ reducedMotion: true });
+    await act(async () => {
+      leaveWorldForFlow();
+      openCommandBoard({ commodoreId: "comm-world" }, server);
+      await Promise.resolve();
+    });
+    expect(openFlow).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "srv-flow-window", commodoreId: "comm-world" }));
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    act(() => {
+      flowOpen.set(true);
+      for (const listener of flowClosedListeners) listener();
+    });
+    expect(isCommandBoardOpen(server)).toBe(false);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+    // If the companion window fails to open Flow, return to The World immediately.
+    openFlowResult = { ok: false };
+    await act(async () => {
+      leaveWorldForFlow();
+      openCommandBoard(undefined, server);
+      await Promise.resolve();
+    });
+    expect(isCommandBoardOpen(server)).toBe(false);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
   });
 });

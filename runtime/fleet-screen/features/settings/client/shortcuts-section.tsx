@@ -1,13 +1,18 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
+import { formatCompanionShortcutLabel } from "../../companion/shared/shortcut-label.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
+import { SettingsToggle } from "./preferences-context.js";
+import { Select } from "./select.js";
 import { SettingsModalHeaderAction } from "./settings-door.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
+import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import {
   CORE_SHORTCUT_COMMANDS,
   chordFromKeyboardEvent,
@@ -42,6 +47,78 @@ interface RecordingSlot {
 type RowNote =
   | { readonly kind: "saved" | "warn" | "reject"; readonly text: string }
   | { readonly kind: "conflict"; readonly text: string; readonly swap: () => void };
+
+const COMPANION_SHORTCUT_PRESETS: readonly string[] = [
+  "Alt+Shift+M",
+  "Alt+Shift+C",
+  "Alt+Shift+Space",
+  "CommandOrControl+Shift+M",
+  "CommandOrControl+Shift+Space",
+];
+
+function DesktopAdmiralShortcutGroup({ saving }: { readonly saving: boolean }) {
+  const t = useT();
+  const slots = useOptionalScreenSlots();
+  const companion = slots?.shell.companion ?? null;
+  const shortcutSlot = companion?.shortcut ?? null;
+  const shortcut = useSyncExternalStore(
+    shortcutSlot ? shortcutSlot.subscribe : () => () => undefined,
+    shortcutSlot ? shortcutSlot.get : () => null,
+    shortcutSlot ? shortcutSlot.get : () => null,
+  );
+  if (!companion || !shortcut || !companion.setShortcut) return null;
+  const presetOptions = !COMPANION_SHORTCUT_PRESETS.includes(shortcut.accelerator)
+    ? [shortcut.accelerator, ...COMPANION_SHORTCUT_PRESETS]
+    : COMPANION_SHORTCUT_PRESETS;
+  return (
+    <div className="global-settings-shortcut-group">
+      <h3 className="global-settings-shortcut-group-title">{t("settings.shortcuts.groupDesktopAdmiral")}</h3>
+      <div
+        className="global-settings-row global-settings-shortcut-row"
+        data-companion-shortcut-row=""
+        data-settings-item="shortcut-desktop-companion"
+      >
+        <div className="global-settings-row-text">
+          <p className="global-settings-resp-title">
+            {t("settings.desktopCompanion.shortcutTitle")}
+            <SettingsHelp title={t("settings.desktopCompanion.shortcutTitle")}>
+              <p>{t("settings.desktopCompanion.shortcutHelp")}</p>
+            </SettingsHelp>
+          </p>
+          {shortcut.enabled && shortcut.status === "conflict" ? (
+            <p className="global-settings-help" role="alert">
+              {t("settings.desktopCompanion.shortcutConflict")}
+            </p>
+          ) : null}
+        </div>
+        <div className="global-settings-shortcut-controls">
+          <Select
+            compact
+            label={t("settings.desktopCompanion.shortcutTitle")}
+            value={shortcut.accelerator}
+            disabled={saving || !shortcut.enabled}
+            options={presetOptions.map((accel) => ({
+              value: accel,
+              label: formatCompanionShortcutLabel(accel, usesAppleCommandKey()),
+            }))}
+            onChange={(nextAccelerator) => {
+              companion.setShortcut?.({ accelerator: nextAccelerator });
+            }}
+          />
+          <SettingsToggle
+            checked={shortcut.enabled}
+            busy={false}
+            disabled={saving}
+            ariaLabel={t("settings.desktopCompanion.shortcutTitle")}
+            onChange={(next) => {
+              companion.setShortcut?.({ enabled: next });
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * 단축키 카드 — 명령마다 현재 조합이 버튼으로 서고, 누르면 다음 키 하나가 새 조합이 된다.
@@ -238,6 +315,7 @@ export function ShortcutsCard({ state, saving }: {
         </h2>
       )}
       <div className="global-settings-shortcut-groups">
+        <DesktopAdmiralShortcutGroup saving={saving} />
         {groups.map(({ group, title }) => {
           const groupRows = rows.filter((row) => row.group === group);
           if (groupRows.length === 0) return null;

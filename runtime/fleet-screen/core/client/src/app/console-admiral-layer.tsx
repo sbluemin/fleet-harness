@@ -135,11 +135,14 @@ export interface ConsoleAdmiralUi extends CompanionChatSelection {
   readonly hidden: boolean;
 }
 
-export default function ConsoleAdmiralLayer({ server, store, ui }: {
+export default function ConsoleAdmiralLayer({ server, store, ui, worldOnly = false }: {
   readonly server: ServerStore;
   readonly store: AdmiralTalkStore<{ readonly hidden: boolean }>;
   readonly ui: ConsoleAdmiralUi;
+  /** 상시 데스크톱 컴패니언이 떠 있는 앱에서는 떠 있는 콘솔 제독·비행·팝오버를 끄고 더 월드 갑판 연동만 남긴다. */
+  readonly worldOnly?: boolean;
 }) {
+  const hideFloating = worldOnly || ui.hidden;
   const shown = ui.form !== "away";
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const consoleTheme = useConsoleState().activeTheme;
@@ -222,14 +225,14 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   if (prevFormState !== ui.form) {
     setPrevFormState(ui.form);
     if (
-      width > 0 && height > 0 && !wantsWorld && !ui.hidden && !filming && handoffPhase === "console"
+      width > 0 && height > 0 && !wantsWorld && !hideFloating && !filming && handoffPhase === "console"
       && prevFormState === "chat" && ui.form === "away" && chatAvatarHeld
     ) {
       setClosingChat(true);
     } else if (ui.form !== "away" && closingChat) {
       setClosingChat(false);
     }
-    setFadingChat(ui.hidden && !wantsWorld && prevFormState === "chat" && ui.form === "away");
+    setFadingChat(!worldOnly && ui.hidden && !wantsWorld && prevFormState === "chat" && ui.form === "away");
   }
   const lastChatTalkRef = useRef<ConsoleAdmiralUi>(ui);
   if (ui.form === "chat") lastChatTalkRef.current = ui;
@@ -326,8 +329,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   const hasArea = width > 0 && height > 0;
   const deckedRef = useRef(decked);
   deckedRef.current = decked;
-  const uiHiddenRef = useRef(ui.hidden);
-  uiHiddenRef.current = ui.hidden;
+  const uiHiddenRef = useRef(hideFloating);
+  uiHiddenRef.current = hideFloating;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
   const widthRef = useRef(width);
@@ -381,7 +384,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, []);
 
   // 월드 입장·퇴장(escaping 페이드 포함) 비행 중이거나 월드에서 갑판이 열린 동안 3D 월드 제독을 숨겨 늘 한 명만 보이게 한다.
-  const hideWorldAdmiral = inWorld && (decked || (!ui.hidden && handoffPhase !== "world"));
+  const hideWorldAdmiral = inWorld && (decked || (!hideFloating && handoffPhase !== "world"));
   const closeHideFrameRef = useRef(0);
   const cancelChatHop = useCallback((): void => {
     if (closeHideFrameRef.current) {
@@ -638,7 +641,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   // 첫 그리기를 기다리는 동안 월드가 열리거나 갑판·숨김·촬영 상태가 되면 떠 있는 제독을 남기지 않고 바로 월드 상태로 마친다.
   useLayoutEffect(() => {
     if (handoffPhase !== "to-world" || !worldHopHoldingFloating) return;
-    if (!decked && !ui.hidden && !filming && worldLifecycle !== "open") return;
+    if (!decked && !hideFloating && !filming && worldLifecycle !== "open") return;
     clearWorldHopWaiters();
     hopRef.current?.cancel();
     if (hopElRef.current) hopElRef.current.style.visibility = "hidden";
@@ -647,7 +650,7 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
     setWorldHopHoldingFloating(false);
     handoffPhaseRef.current = "world";
     setHandoffPhase("world");
-  }, [clearWorldHopWaiters, decked, filming, handoffPhase, theWorld, ui.hidden, worldHopHoldingFloating, worldLifecycle]);
+  }, [clearWorldHopWaiters, decked, filming, handoffPhase, hideFloating, theWorld, worldHopHoldingFloating, worldLifecycle]);
 
   const hopVisible = handoffPhase === "to-world" || handoffPhase === "to-console";
   useLayoutEffect(() => {
@@ -678,13 +681,13 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [height, inWorld, preferences.actorSize, theWorld, width]);
 
   // 채팅 여닫기 이동은 월드 밖(`!wantsWorld`)이고 월드 퇴장 비행이 끝난 뒤(`handoffPhase === "console"`)에만 돈다.
-  const waitingForWorldExit = !wantsWorld && !ui.hidden && !filming && handoffPhase === "to-console" && ui.form === "chat";
+  const waitingForWorldExit = !wantsWorld && !hideFloating && !filming && handoffPhase === "to-console" && ui.form === "chat";
   useLayoutEffect(() => {
     const prevForm = prevChatFormRef.current;
     const prevHandoff = prevChatHandoffRef.current;
     prevChatFormRef.current = ui.form;
     prevChatHandoffRef.current = handoffPhase;
-    if (!hasArea || wantsWorld || ui.hidden || filming) {
+    if (!hasArea || wantsWorld || hideFloating || filming) {
       if (chatHopRef.current.phase !== "idle" || chatAvatarHeldRef.current || closingChat) cancelChatHop();
       return;
     }
@@ -748,7 +751,8 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
 
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
   // 월드에서 연 플로우였으면 그다음에 월드로 돌아간다. 제독이 제자리에 선 뒤라 거기서 이어 뛴다.
-  const chatGone = ui.form !== "chat" && !closingChat && !fadingChat;
+  // 상시 컴패니언 앱에서는 플로우 창 닫힘을 `ConsoleAdmiralHost`가 컴패니언 브리지로 받아 처리한다.
+  const chatGone = !worldOnly && ui.form !== "chat" && !closingChat && !fadingChat;
   useEffect(() => {
     if (!chatGone) return;
     closeCommandBoard(server);
@@ -971,6 +975,36 @@ export default function ConsoleAdmiralLayer({ server, store, ui }: {
   }, [close, inWorld, shown]);
 
   if (!hasArea) return null;
+  if (worldOnly) {
+    if (!decked || filming) return null;
+    return (
+      <div
+        ref={layerRef}
+        className="console-admiral-layer"
+        onKeyDown={(event) => { if (inWorld && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); }}
+      >
+        <AdmiralDeck
+          key={server.id}
+          language={language}
+          tone={theme}
+          open={planning}
+          area={deckArea}
+          anchor={anchor}
+          from={deckFrom.current}
+          onTalk={send}
+          onGone={() => {
+            setDecked(false);
+            setPlaced(null);
+          }}
+          onOpenFlow={openFleetFlow}
+          onMove={(next, dragging) => {
+            if (dragging) return;
+            setAnchor(next);
+          }}
+        />
+      </div>
+    );
+  }
   const floatingVisible =
     !ui.hidden
     && !filming

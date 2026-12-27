@@ -245,7 +245,16 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       group: "setup",
       label: t("settings.core.shortcuts.label"),
       help: t("settings.shortcuts.help"),
-      entries: [t("settings.shortcuts.title"), t("settings.shortcuts.groupCompanion"), t("settings.core.shortcuts.keywords")],
+      entries: [
+        t("settings.shortcuts.title"),
+        t("settings.shortcuts.groupCompanion"),
+        t("settings.shortcuts.groupDesktopAdmiral"),
+        t("settings.desktopCompanion.shortcutTitle"),
+        t("settings.desktopCompanion.title"),
+        "Desktop Companion",
+        "데스크톱 컴패니언",
+        t("settings.core.shortcuts.keywords"),
+      ],
     },
     {
       // 원격 접속은 실험 기능에서 승격되어 자기 범주로 선다(기기 묶음, 고급 앞). 원격이 실리지 않은 콘솔(원격 세션)에는
@@ -288,9 +297,6 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
         t("settings.theWorld.title"),
         "The World",
         "더 월드",
-        t("settings.desktopCompanion.title"),
-        "Desktop Companion",
-        "데스크톱 컴패니언",
         t("settings.core.experiments.keywords"),
       ],
     },

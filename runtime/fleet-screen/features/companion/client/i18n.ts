@@ -56,6 +56,7 @@ export const companionEn = {
   "companion.words.passedAria": "Show the reply you missed",
   "companion.words.more": "Show all",
   "companion.menu.snooze": "Hide for now",
+  "companion.menu.hide": "Hide Admiral",
   "companion.menu.resetPosition": "Reset position",
 } as const;
 
@@ -116,6 +117,7 @@ export const companionKo: Record<CompanionMessageKey, string> = {
   "companion.words.passedAria": "지나간 답 다시 보기",
   "companion.words.more": "모두 보기",
   "companion.menu.snooze": "잠시 숨기기",
+  "companion.menu.hide": "제독 숨기기",
   "companion.menu.resetPosition": "위치 초기화",
 };
 

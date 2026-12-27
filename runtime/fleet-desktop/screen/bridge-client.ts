@@ -67,6 +67,8 @@ import {
   type BridgeManagedSshListResult,
   type BridgeSshJob,
   type CompanionFocusTarget,
+  type CompanionOpenChatInput,
+  type CompanionOpenFlowInput,
   type CompanionOpenMainWindowInput,
   type CompanionBehaviorPreferencesPatch,
   type CompanionSetShortcutInput,
@@ -273,6 +275,10 @@ export interface DesktopBridgeClient {
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
     setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
     summonChat(): Promise<{ readonly ok: true }>;
+    openChat(input?: CompanionOpenChatInput): Promise<{ readonly ok: boolean }>;
+    openFlow(input?: CompanionOpenFlowInput): Promise<{ readonly ok: boolean }>;
+    closeFlow(): Promise<{ readonly ok: true }>;
+    setWorldVisible(input: { readonly visible: boolean }): Promise<{ readonly ok: true }>;
     setPreferences(input: CompanionBehaviorPreferencesPatch): Promise<CompanionStateSnapshot>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
@@ -305,6 +311,7 @@ export interface DesktopBridgeClient {
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
     companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
     companionFocusCommodore(listener: (payload: CompanionFocusTarget) => void): BridgeUnsubscribe;
+    companionFlowClosed(listener: (payload: { readonly connectionId?: string | null }) => void): BridgeUnsubscribe;
     streamSenderCommand(listener: (payload: BridgeStreamSenderCommand) => void): BridgeUnsubscribe;
     streamSenderFrame(listener: (payload: BridgeStreamSenderRawFrame) => void): BridgeUnsubscribe;
   };
@@ -507,6 +514,10 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setEnabled",
     "setShortcut",
     "summonChat",
+    "openChat",
+    "openFlow",
+    "closeFlow",
+    "setWorldVisible",
     "setPreferences",
     "enter",
     "openMainWindow",
@@ -551,6 +562,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
   { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
   { clientMethod: "companionFocusCommodore", preloadMethod: "companionFocusCommodore" },
+  { clientMethod: "companionFlowClosed", preloadMethod: "companionFlowClosed" },
   { clientMethod: "streamSenderCommand", preloadMethod: "streamSenderCommand" },
   { clientMethod: "streamSenderFrame", preloadMethod: "streamSenderFrame" },
 ]);
@@ -1094,6 +1106,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
   const companionFocusCommodore = createTopicEmitter<CompanionFocusTarget>();
+  const companionFlowClosed = createTopicEmitter<{ readonly connectionId?: string | null }>();
   let companionShortcut: CompanionShortcutState = bootstrap.companion.shortcut ?? {
     enabled: true,
     accelerator: DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
@@ -1807,6 +1820,27 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         record("companion.summonChat", {});
         return { ok: true };
       },
+      async openChat(input) {
+        record("companion.openChat", input ?? {});
+        return { ok: true };
+      },
+      async openFlow(input) {
+        record("companion.openFlow", input ?? {});
+        companionState = { ...companionState, chatOpen: true, flowOpen: true };
+        companionStateChanged.emit(companionState);
+        return { ok: true };
+      },
+      async closeFlow() {
+        record("companion.closeFlow", {});
+        companionState = { ...companionState, flowOpen: false };
+        companionStateChanged.emit(companionState);
+        companionFlowClosed.emit({});
+        return { ok: true };
+      },
+      async setWorldVisible(input) {
+        record("companion.setWorldVisible", input);
+        return { ok: true };
+      },
       async setPreferences(input) {
         record("companion.setPreferences", input);
         companionState = {
@@ -1881,6 +1915,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       updatesStateChanged: updatesStateChanged.subscribe,
       companionStateChanged: companionStateChanged.subscribe,
       companionFocusCommodore: companionFocusCommodore.subscribe,
+      companionFlowClosed: companionFlowClosed.subscribe,
       streamSenderCommand: streamSenderCommand.subscribe,
       streamSenderFrame: streamSenderFrame.subscribe,
     },

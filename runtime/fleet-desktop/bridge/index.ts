@@ -134,6 +134,10 @@ export interface DesktopBootstrapData {
   };
   readonly companion: {
     readonly enabled: boolean;
+    /** 새 데스크톱 앱은 콘솔이 열려 있을 때도 컴패니언 제독을 상시 띄운다. 옛 앱에서는 비어 있다. */
+    readonly alwaysOn?: boolean;
+    readonly snoozed?: boolean;
+    readonly flowOpen?: boolean;
     readonly shortcut?: import("./companion.js").CompanionShortcutState;
     readonly serverConnectionId?: string | null;
   };
@@ -299,7 +303,8 @@ type NonMainActionName =
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
   | "companion.stood"
-  | "companion.displayDrawn";
+  | "companion.displayDrawn"
+  | "companion.reportFlowOpen";
 type NonMainEventTopic =
   | "chrome.presenceEvent"
   | "companion.displayChanged"

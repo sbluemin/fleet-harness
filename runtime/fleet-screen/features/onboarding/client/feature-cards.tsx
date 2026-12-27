@@ -91,8 +91,8 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
   },
   {
     seenKey: DESKTOP_COMPANION_INTRO_SEEN_KEY,
-    // Fleet Desktop에서 컴패니언이 꺼져 있을 때만 첫 실행 자동 노출한다(웹·이미 켠 사용자는 조용히 본 기록만 남긴다).
-    autoShow: (_settings, context) => context.companion !== null && context.companion.enabled.get() !== true,
+    // Fleet Desktop에서는 상시 제공되므로 아직 안 본 사용자에게 한 번 보여 준다(웹은 조용히 본 기록만 남긴다).
+    autoShow: (_settings, context) => context.companion !== null,
     Content: DesktopCompanionIntroCard,
     Link: DesktopCompanionIntroLink,
   },

@@ -320,6 +320,7 @@ export function createShellSlot(
   };
   const companionShortcut = createSlotValue<DesktopCompanionShortcutState>(defaultShortcut);
   const companionServerId = createSlotValue<string | null>(bootstrap.companion?.serverConnectionId ?? null);
+  const companionFlowOpen = createSlotValue<boolean>(bootstrap.companion?.flowOpen === true);
   const companionBehavior = createSlotValue<DesktopCompanionBehavior | null>(null);
   const applyCompanionBehavior = ({ preferences, batteryStillActive }: CompanionStateSnapshot): void => {
     if (preferences) companionBehavior.set({ preferences, batteryStillActive: batteryStillActive === true });
@@ -331,6 +332,7 @@ export function createShellSlot(
     // 서버를 먼저 바꿔야 새로 켜진 값을 옛 서버의 설정과 견주지 않는다.
     companionServerId.set(next.serverConnectionId ?? null);
     companionEnabled.set(next.enabled === true);
+    companionFlowOpen.set(next.flowOpen === true);
     applyCompanionBehavior(next);
     if (next.shortcut) {
       companionShortcut.set(next.shortcut);
@@ -343,8 +345,10 @@ export function createShellSlot(
   });
   const companion: DesktopCompanionControls = {
     enabled: companionEnabled,
+    ...(bootstrap.companion?.alwaysOn === true ? { alwaysOn: true } : {}),
     serverId: companionServerId,
     shortcut: companionShortcut,
+    flowOpen: companionFlowOpen,
     enter() { void bridge.companion.enter().catch(() => undefined); },
     setEnabled(enabled) {
       const normalized = enabled === true;
@@ -378,6 +382,21 @@ export function createShellSlot(
     },
     summonChat() {
       void bridge.companion.summonChat().catch(() => undefined);
+    },
+    openChat(input) {
+      return bridge.companion.openChat(input).catch(() => ({ ok: false }));
+    },
+    openFlow(input) {
+      return bridge.companion.openFlow(input).catch(() => ({ ok: false }));
+    },
+    closeFlow() {
+      void bridge.companion.closeFlow().catch(() => undefined);
+    },
+    setWorldVisible(visible) {
+      void bridge.companion.setWorldVisible({ visible }).catch(() => undefined);
+    },
+    onFlowClosed(listener) {
+      return bridge.on.companionFlowClosed((payload) => listener(payload?.connectionId ?? null));
     },
     behavior: companionBehavior,
     setPreferences(patch) {

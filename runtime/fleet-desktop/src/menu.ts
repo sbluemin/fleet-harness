@@ -11,11 +11,7 @@ import {
 import type { NativeUpdateActions } from "./update-controller.js";
 
 export interface NativeCompanionMenuActions {
-  readonly isEnabled: () => boolean;
-  readonly isOverlayVisible: () => boolean;
   readonly isSnoozed?: () => boolean;
-  readonly toggleEnabled: () => void;
-  readonly toggleSession: () => void;
   readonly toggleSnoozed?: () => void;
   readonly resetPosition?: () => void;
   readonly summonChat?: () => void;
@@ -45,9 +41,6 @@ export interface ApplicationMenuActions {
 export interface NativeMenuLabels {
   readonly show: string;
   readonly showFleetConsole: string;
-  readonly desktopCompanion: string;
-  readonly returnToConsole: string;
-  readonly enterCompanion: string;
   readonly snoozeCompanion: string;
   readonly resetCompanionPosition: string;
   readonly summonCompanionChat: string;
@@ -96,10 +89,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     return {
       show: "열기",
       showFleetConsole: "Fleet Console 열기",
-      desktopCompanion: "데스크톱 컴패니언",
-      returnToConsole: "Fleet Console로 돌아가기",
-      enterCompanion: "데스크톱 컴패니언으로 전환",
-      snoozeCompanion: "잠시 숨기기",
+      snoozeCompanion: "제독 숨기기",
       resetCompanionPosition: "위치 초기화",
       summonCompanionChat: "제독 채팅 열기/닫기",
       companionPlan: "작전 입안",
@@ -141,10 +131,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
   return {
     show: "Show",
     showFleetConsole: "Show Fleet Console",
-    desktopCompanion: "Desktop Companion",
-    returnToConsole: "Return to Fleet Console",
-    enterCompanion: "Enter Desktop Companion",
-    snoozeCompanion: "Hide for Now",
+    snoozeCompanion: "Hide Admiral",
     resetCompanionPosition: "Reset Position",
     summonCompanionChat: "Toggle Admiral Chat",
     companionPlan: "Plan an Operation",
@@ -190,20 +177,9 @@ export function buildCompanionMenuItems(
 ): MenuItemConstructorOptions[] {
   if (!companion) return [];
   const labels = resolveNativeMenuLabels(locale ?? companion.getLocale?.());
-  const enabled = companion.isEnabled();
-  const overlayVisible = companion.isOverlayVisible();
-  const items: MenuItemConstructorOptions[] = [
-    {
-      label: labels.desktopCompanion,
-      type: "checkbox",
-      checked: enabled,
-      click: companion.toggleEnabled,
-    },
-  ];
-  if (!enabled) return items;
+  const items: MenuItemConstructorOptions[] = [];
   const separator = { type: "separator" as const };
   const snoozed = companion.isSnoozed?.() === true;
-  const active = overlayVisible || snoozed;
   if (companion.summonChat) {
     const accelerator = companion.getShortcutAccelerator?.();
     items.push({
@@ -213,7 +189,6 @@ export function buildCompanionMenuItems(
     });
   }
   if (companion.openPlanning) items.push({ label: labels.companionPlan, click: companion.openPlanning });
-  items.push({ label: active ? labels.returnToConsole : labels.enterCompanion, click: companion.toggleSession });
   const { setPreferences } = companion;
   const prefs = setPreferences && companion.getPreferences?.();
   if (setPreferences && prefs) {
@@ -278,7 +253,7 @@ export function buildCompanionMenuItems(
     });
   }
   if (companion.resetPosition) items.push({ label: labels.resetCompanionPosition, click: companion.resetPosition });
-  if (active && companion.toggleSnoozed) {
+  if (companion.toggleSnoozed) {
     items.push(separator, { label: labels.snoozeCompanion, type: "checkbox", checked: snoozed, click: companion.toggleSnoozed });
   }
   return items;

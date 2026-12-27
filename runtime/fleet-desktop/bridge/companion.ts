@@ -147,9 +147,36 @@ export interface CompanionStateSnapshot {
   readonly chatAvatarHeld?: boolean;
   /** 채팅 창이 그려져 앞에 있다. 퀵 입력은 카드가 제자리에 그려진 뒤에야 참이다. */
   readonly chatInFront: boolean;
+  /** 컴패니언 대화 창이 지금 플로우를 보이고 있다. */
+  readonly flowOpen?: boolean;
+  /** 더 월드가 화면에 보이는 동안 바탕화면 제독이 물러나 있다. */
+  readonly worldHidden?: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
   readonly batteryStillActive?: boolean;
+}
+
+/** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
+export interface CompanionOpenChatInput {
+  readonly connectionId?: string;
+  readonly openMode?: "chat" | "ask" | "plan" | "deck";
+  readonly notice?: { readonly kind: "approval" | "ask" | "review"; readonly id: string };
+}
+
+/** 메인 창에서 컴패니언 대화 창의 플로우를 열 때 넘기는 요청. */
+export interface CompanionOpenFlowInput {
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly searchQuery?: string;
+  readonly clearCommodoreFilter?: boolean;
+  readonly whole?: boolean;
+  readonly direct?: boolean;
+}
+
+/** 메인 프로세스가 컴패니언 대화 창에 전달하는 플로우 지시. `nonce`가 바뀔 때마다 적용한다. */
+export interface CompanionFlowRequest extends CompanionOpenFlowInput {
+  readonly nonce: number;
+  readonly action?: "open" | "leave";
 }
 
 /** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
@@ -172,6 +199,8 @@ export interface CompanionChatTarget {
   readonly hop?: CompanionChatHopTarget;
   /** 카드를 잠시 크게 펼칠 수 있거나(`can`) 펼쳐 두었다(`on`). 키울 자리가 없으면 없다. */
   readonly enlarge?: "can" | "on";
+  /** 콘솔에서 보낸 플로우 열기·닫기 요청. */
+  readonly flowRequest?: CompanionFlowRequest;
 }
 
 export type CompanionChatHopPhase = "idle" | "open" | "close";
@@ -350,6 +379,7 @@ export interface CompanionChatBootstrapData {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
   readonly card: CompanionBounds;
+  readonly flowRequest?: CompanionFlowRequest;
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -429,6 +459,56 @@ function validateSetEnabledArgs(raw: unknown): { readonly enabled: boolean } | n
 function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | null {
   if (!isPlainRecord(raw) || typeof raw.snoozed !== "boolean") return null;
   return { snoozed: raw.snoozed };
+}
+
+function validateSetWorldVisibleArgs(raw: unknown): { readonly visible: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.visible !== "boolean") return null;
+  return { visible: raw.visible };
+}
+
+function validateReportFlowOpenArgs(raw: unknown): { readonly open: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.open !== "boolean") return null;
+  return { open: raw.open };
+}
+
+function validateOpenChatArgs(raw: unknown): CompanionOpenChatInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const { connectionId, openMode, notice } = raw;
+  if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
+  if (openMode !== undefined && openMode !== "chat" && openMode !== "ask" && openMode !== "plan" && openMode !== "deck") return null;
+  let validNotice: CompanionOpenChatInput["notice"];
+  if (notice !== undefined) {
+    if (!isPlainRecord(notice)) return null;
+    const { kind, id } = notice;
+    if ((kind !== "approval" && kind !== "ask" && kind !== "review") || typeof id !== "string" || id.length === 0 || id.length > 256) return null;
+    validNotice = { kind, id };
+  }
+  return {
+    ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(openMode !== undefined ? { openMode } : {}),
+    ...(validNotice !== undefined ? { notice: validNotice } : {}),
+  };
+}
+
+function validateOpenFlowArgs(raw: unknown): CompanionOpenFlowInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const { connectionId, commodoreId, searchQuery, clearCommodoreFilter, whole, direct } = raw;
+  if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
+  if (commodoreId !== undefined && !isValidCompanionCommodoreId(commodoreId)) return null;
+  if (searchQuery !== undefined && (typeof searchQuery !== "string" || searchQuery.length > 256)) return null;
+  if (clearCommodoreFilter !== undefined && typeof clearCommodoreFilter !== "boolean") return null;
+  if (whole !== undefined && typeof whole !== "boolean") return null;
+  if (direct !== undefined && typeof direct !== "boolean") return null;
+  return {
+    ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(commodoreId !== undefined ? { commodoreId } : {}),
+    ...(searchQuery !== undefined ? { searchQuery } : {}),
+    ...(clearCommodoreFilter !== undefined ? { clearCommodoreFilter } : {}),
+    ...(whole !== undefined ? { whole } : {}),
+    ...(direct !== undefined ? { direct } : {}),
+  };
 }
 
 export interface CompanionPointerInput {
@@ -883,6 +963,46 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
+  /** 콘솔 창에서 보고 있는 서버의 제독 대화 또는 입안을 컴패니언 창으로 연다. */
+  openChat: defineCompanionAction<"companion.openChat", CompanionOpenChatInput, { readonly ok: boolean }>({
+    name: "companion.openChat",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateOpenChatArgs,
+  }),
+  /** 콘솔 창에서 보고 있는 서버의 플로우를 컴패니언 창으로 연다. */
+  openFlow: defineCompanionAction<"companion.openFlow", CompanionOpenFlowInput, { readonly ok: boolean }>({
+    name: "companion.openFlow",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateOpenFlowArgs,
+  }),
+  /** 콘솔 창에서 ⌘B 등으로 컴패니언 창의 플로우를 닫는다. */
+  closeFlow: defineCompanionAction<"companion.closeFlow", Record<string, never>, { readonly ok: true }>({
+    name: "companion.closeFlow",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
+  /** 콘솔 창에 더 월드가 화면에 보이는 동안 바탕화면 제독을 내린다. */
+  setWorldVisible: defineCompanionAction<"companion.setWorldVisible", { readonly visible: boolean }, { readonly ok: true }>({
+    name: "companion.setWorldVisible",
+    budget: { capacity: 40, refillPerSecond: 15 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSetWorldVisibleArgs,
+  }),
+  /** 컴패니언 대화 창이 지금 플로우를 보이고 있는지 메인 프로세스에 알린다. */
+  reportFlowOpen: defineCompanionAction<"companion.reportFlowOpen", { readonly open: boolean }, { readonly ok: true }>({
+    name: "companion.reportFlowOpen",
+    budget: { capacity: 40, refillPerSecond: 15 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validateReportFlowOpenArgs,
+  }),
   setSnoozed: defineCompanionAction<"companion.setSnoozed", { readonly snoozed: boolean }, CompanionStateSnapshot>({
     name: "companion.setSnoozed",
     budget: { capacity: 10, refillPerSecond: 2 },
@@ -1006,6 +1126,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companion.focusCommodore",
     "companionFocusCommodore",
     CompanionFocusTarget
+  >,
+  "companion.flowClosed": {
+    topic: "companion.flowClosed",
+    subscribeMethod: "companionFlowClosed",
+    audience: ["main"],
+  } as BridgeEventSpec<
+    "companion.flowClosed",
+    "companionFlowClosed",
+    { readonly connectionId?: string | null }
   >,
   "companion.summonRequested": {
     topic: "companion.summonRequested",
