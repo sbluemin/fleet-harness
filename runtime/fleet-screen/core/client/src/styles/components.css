@@ -9351,7 +9351,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   user-select: none;
   transition: background var(--motion-tap) ease;
 }
-.fc-unified-deck-row.is-indented { padding-inline-start: 35px; }
 .fc-unified-deck-row:hover:not(.is-dim) { background: var(--wash-hover); }
 .fc-unified-deck-row:focus-visible { background: var(--wash-hover); box-shadow: none; }
 .fc-unified-deck-row.is-active { background: var(--wash-selected); }

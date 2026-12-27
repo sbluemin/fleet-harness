@@ -22,7 +22,6 @@ export interface UnifiedDeckItem {
   readonly id: string;
   readonly label: string;
   readonly title?: string;
-  readonly indented?: boolean;
   readonly matchedIndices?: readonly number[];
   /** 검색 필터링에 추가로 매칭할 키워드(플러그인 id·작전 구역 등). */
   readonly searchText?: string;
@@ -434,7 +433,6 @@ export function UnifiedComposerDeck({
                   title={item.title}
                   className={[
                     "fc-unified-deck-row",
-                    item.indented ? "is-indented" : null,
                     isActive ? "is-active" : null,
                     item.disabled ? "is-dim" : null,
                   ].filter(Boolean).join(" ")}
