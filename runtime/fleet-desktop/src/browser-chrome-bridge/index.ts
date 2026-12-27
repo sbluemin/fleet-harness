@@ -5,7 +5,6 @@ export {
 export { chromeControlFor } from "./control.js";
 export {
   createChromeBridgeHandlers,
-  notifyDetachedWindowClosed,
   type ChromeBridgeDispatcherBundle,
   type ChromeBridgeHandlersDeps,
 } from "./handlers.js";
@@ -92,9 +91,6 @@ export {
   type ChromeBridgeRejectionReason,
   type ChromeBridgeWireHandlerMap,
   type ChromeConsoleRequestInit,
-  type ChromeHostRequestPayload,
-  type ChromePagePresentation,
-  type ChromePresentationChangedPayload,
   type ChromeRemoteFilePickResult,
   type ChromeSurfaceKind,
   type ChromeSurfaceResolver,

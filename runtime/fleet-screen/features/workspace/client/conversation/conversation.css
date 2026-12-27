@@ -222,16 +222,6 @@
   background: var(--conversation-side);
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-overlay="true"] {
-  max-width: calc(100% - var(--space-8));
-  box-shadow: var(--shadow-floating);
-}
-
-.console-body.is-conversation .objective-records-side-bar.is-compact .side-bar-top-strip:has(.side-bar-overlay-toggle) {
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
 .console-body.is-conversation .right-rail {
   top: 0;
   right: 0;
@@ -1064,7 +1054,7 @@ button.conversation-pill-details {
 .conversation-caption-shelf { gap: 2px; }
 
 /* 공통 도구모음 — 평면 도구다(Theater │ Console ⋯). 면·캡슐 없이 구분선만 남기고, 켜짐은 기존 레일의 brass 링을 따른다.
-   두 묶음이다: 오른쪽 끝 묶음(-end, 지구본 + 브라우저 칸 자리)은 작업 영역 맨 위 줄 오른쪽 끝에, 칩 옆 묶음(-chip)은 pill 바로 오른쪽에 선다.
+   두 묶음이다: 오른쪽 끝 묶음(-end, 지구본 + 브라우저 도구 자리)은 작업 영역 맨 위 줄 오른쪽 끝에, 칩 옆 묶음(-chip)은 pill 바로 오른쪽에 선다.
    실제 남는 자리가 모자라면 칩 옆 묶음의 도구를 오른쪽 끝부터 「⋯」로 걷는다. */
 .conversation-pill-tools {
   position: absolute;
@@ -2395,8 +2385,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation .objective-reco
 
 /* 오른쪽 위 네이티브 창 버튼 예약(`titleBar.cutouts.trailing`, 계약 6.2절).
    맨 오른쪽 열(세부 정보가 열렸으면 그 맨 위 줄, 닫혔으면 작업 영역 맨 위 줄 — 도구모음이 그 바로 왼쪽에 선다)이 그 폭을 비운다.
-   도구 분할은 맨 위 줄 아래만 쓰므로 띠에 덮이지 않는다.
-   플릿 브라우저 칸이 창 오른쪽에 붙어 있으면 `.console-shell` 범위에서 `--titlebar-trailing-width: 0px`를 덮어써 예약 전체가 0으로 접힌다. */
+   도구 분할은 맨 위 줄 아래만 쓰므로 띠에 덮이지 않는다. */
 html[data-titlebar-trailing="true"] .console-body.is-conversation {
   --conversation-caption-width: var(--titlebar-trailing-width);
 }
@@ -2443,11 +2432,8 @@ html[data-window-drag="true"] {
   :is(.conversation-band, .conversation-nav-band) { transition: none; }
 }
 
-html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) .conversation-stage,
-html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(.conversation-band, .conversation-nav-band),
-html[data-browser-panel-settling="true"] .console-body.is-conversation .objective-records-side-bar,
-.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) .conversation-stage,
-.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(.conversation-band, .conversation-nav-band) {
+html[data-viewport-resizing="true"] .conversation-stage,
+html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-band) {
   transition: none;
 }
 
@@ -2467,26 +2453,9 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   transition: none;
 }
 
-/* 목표·브라우저 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
-.conversation-stage[data-objective-panel-motion="true"] .group-chat-log,
-.console-layout-frame[data-browser-panel-motion="true"] .group-chat-log {
+/* 목표 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
+.conversation-stage[data-objective-panel-motion="true"] .group-chat-log {
   overflow-anchor: none;
-}
-
-/* 브라우저 패널 동반 축소·확장 중에는 비상속 --side-bar-width(0px) 대신 확장 폭 변수를 고정해
-   사이드바 내부 라벨(모델·플러그인 등)이 세로로 꺾이지 않고 부드럽게 클리핑되게 한다.
-   축소(.is-compact) 상태에서는 width: auto로 복원해 아이콘·사령관 칩이 0px로 찌그러지지 않게 한다. */
-.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) > :is(.side-bar-nav-wrap, .side-bar-wide) {
-  width: var(--browser-panel-sidebar-expanded-width, 280px);
-}
-.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) > .side-bar-top-strip {
-  width: calc(var(--browser-panel-sidebar-expanded-width, 280px) - 2 * var(--space-1));
-}
-.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar.is-compact > :is(.side-bar-top-strip, .side-bar-nav-wrap, .side-bar-wide) {
-  width: auto;
-}
-.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) :is(.side-bar-nav-wrap, .side-bar-wide) {
-  white-space: nowrap;
 }
 
 .side-bar-cluster-row-line .side-bar-cluster-row-preview { flex: 0 1 auto; line-height: 1.4; font-weight: var(--weight-regular); }

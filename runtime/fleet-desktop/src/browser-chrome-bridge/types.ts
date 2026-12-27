@@ -44,22 +44,6 @@ export function createChromeBridgeRejection(reason: ChromeBridgeRejectionReason)
 /** Operating mode of a resolved Fleet Browser surface. */
 export type ChromeSurfaceKind = "managed" | "remote-control" | "view-only";
 
-export type ChromePagePresentation = "attached" | "detached" | "none";
-
-/** Matches `bridge-needs-screen.md` §2-4 B (`pages.presentationChanged`). */
-export interface ChromePresentationChangedPayload {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly presentation: ChromePagePresentation;
-}
-
-/** Matches `bridge-needs-screen.md` §2-4 B (`pages.hostRequest`). */
-export interface ChromeHostRequestPayload {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly action: "show" | "hide";
-}
-
 /** Matches `bridge-needs-screen.md` §2-4 B (`pages.attachment`). */
 export type ChromeAttachmentEventPayload = import("../../bridge/pages.js").BridgePageAttachmentEvent;
 
@@ -71,8 +55,6 @@ export interface ChromeAttachmentResultInput {
 
 /** Event sink pushing page-slot topics (`fleet-desktop:event`) to the main screen document. */
 export interface ChromeBridgePageEvents {
-  emitPresentationChanged(payload: ChromePresentationChangedPayload): void;
-  emitHostRequest(payload: ChromeHostRequestPayload): void;
   emitAttachment(payload: ChromeAttachmentEventPayload): void;
 }
 
@@ -132,8 +114,7 @@ export interface ResolvedChromeSurface {
   setViewerQuality?(quality: ViewerCaptureQuality): void;
   setViewportPan?(x: number, y: number): void;
   sendViewportPanInput?(input: Omit<ChromeViewportPanInput, "surface">): void;
-  detachToWindow(): void;
-  reattachToPane(): void;
+  closeWindow(): void;
   getLocalPasswordPrompt?(): PasswordPrompt | null;
   runLocalPasswordAction?(
     action: "password-pick" | "password-save" | "password-dismiss" | "password-never",

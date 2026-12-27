@@ -26,7 +26,6 @@ const FIRST_PAINT_EXACT_KEYS = new Set([
   "fleet-console.theme-hint",
   "fleet-console.glass-hint",
   "fleet-console.last-dark-theme",
-  "fleet-console.browser.columnWidth",
 ]);
 
 const FIRST_PAINT_PREFIXES = ["fleet-console.glass."] as const;
@@ -105,7 +104,7 @@ export interface CappedStorageSelection {
 
 /**
  * Applies the deterministic 5 MiB cap:
- * - Tier 1 (first-paint theme/appearance & browser column width) kept first
+ * - Tier 1 (first-paint theme/appearance) kept first
  * - Tier 2 (`fleet-plugin.*` & global `fleet-console.*` / `fleet.*` prefs/progress) kept second
  * - Tier 3 (unbounded per-surface / per-pane / per-theater keys) evicted first
  * Within each tier, smaller entries win so a single outlier never crowds out

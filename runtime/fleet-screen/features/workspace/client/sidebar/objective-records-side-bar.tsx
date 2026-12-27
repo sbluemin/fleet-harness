@@ -71,7 +71,7 @@ import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, use
 import { clearCommandBoardWorldReturn } from "../command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
-import { SideBarOverlayContext, useSideBarState } from "./objective-records-side-bar-store.js";
+import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
 import {
   TheaterSectionHeader,
@@ -145,23 +145,10 @@ export function ObjectiveRecordsSideBar({
   navTrailing,
 }: ObjectiveRecordsSideBarProps) {
   const t = useT();
-  const rootRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
   // 좁은 창(대화 화면)에서는 아바타만 남은 열로 물러난다 — 사람이 정한 폭은 그대로 기억된다.
-  const [overlayOpen, setOverlayOpen] = useState(false);
-  const overlay = sideBar.browserCompact && overlayOpen;
-  const overlayLabel = t(overlay ? "sidebar.hideOverlay" : "sidebar.showOverlay");
-  useLayoutEffect(() => {
-    if (!sideBar.browserCompact) setOverlayOpen(false);
-  }, [sideBar.browserCompact]);
-  usePopupDismiss({
-    open: overlay,
-    surfaceRef: rootRef,
-    outsidePolicy: "topmost",
-    onDismiss: () => setOverlayOpen(false),
-  });
-  const compact = sideBar.compact && !overlay;
+  const compact = sideBar.compact;
   const width = compact ? sideBar.compactWidth : widthCap === undefined ? sideBar.width : Math.min(sideBar.width, widthCap);
   const surface = useConversationSurface();
   const expandedCommanders = useCommanderExpanded();
@@ -190,7 +177,7 @@ export function ObjectiveRecordsSideBar({
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [pendingOrder, setPendingOrder] = useState<readonly string[] | null>(null);
-  const { resizing, snapping, onPointerDown: onResizePointerDown } = useSideBarResize(setOverlayOpen);
+  const { resizing, snapping, onPointerDown: onResizePointerDown } = useSideBarResize();
   const surfaceOwner = typeof surface?.params.commodoreId === "string" ? surface.params.commodoreId : null;
   const selectedTaskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string" ? surface.params.taskforceId : null;
   const subjectOwner = useConversationSubject()?.commodoreId ?? null;
@@ -649,8 +636,6 @@ export function ObjectiveRecordsSideBar({
   const sidebar = (
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
-      ref={rootRef}
-      data-overlay={overlay ? "true" : undefined}
       data-testid="admiral-commodore-sidebar"
       data-screen-context={screenContext}
       data-active-server-id={activeServerStore?.id}
@@ -662,15 +647,6 @@ export function ObjectiveRecordsSideBar({
     >
       <div className="side-bar-top-strip is-compact">
         <span className="side-bar-top-strip-spacer" aria-hidden="true" />
-        {sideBar.browserCompact ? (
-          <button type="button" className="conversation-round side-bar-overlay-toggle" aria-expanded={overlay}
-            aria-label={overlayLabel} title={overlayLabel} onClick={() => setOverlayOpen(!overlay)}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-              <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-              <path d="M6 3v10" />
-            </svg>
-          </button>
-        ) : null}
         {topStripTrailing}
       </div>
 
@@ -788,7 +764,7 @@ export function ObjectiveRecordsSideBar({
       </ol>
       </div>
 
-      {!overlay ? <SideBarResizeHandle onPointerDown={onResizePointerDown} /> : null}
+      <SideBarResizeHandle onPointerDown={onResizePointerDown} />
 
       {activeContextMenu && contextMenuFace?.kind === "commodore" ? (
         <TheaterActionsMenu
@@ -826,7 +802,7 @@ export function ObjectiveRecordsSideBar({
       <DirectoryBrowserModal open={browserOpen} onCancel={cancelTheaterBrowser} onConfirm={confirmTheaterBrowser} />
     </aside>
   );
-  return <SideBarOverlayContext.Provider value={overlay}>{sidebar}</SideBarOverlayContext.Provider>;
+  return sidebar;
 }
 
 /** 그 사령관에서 사람의 답을 기다리는 Objective 수 — 사령관 카드 요약과 대기 틱은 미확인 도착을 세지 않는다. */

@@ -6,7 +6,7 @@ import { DESKTOP_COMPUTER_USE_EVENT, DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_C
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ManagedBrowserConnection } from "../src/browser-connection.js";
-import { createManagedBrowserHost, type ManagedBrowserDisplay } from "../src/browser-host.js";
+import { createManagedBrowserHost } from "../src/browser-host.js";
 import type { DesktopBrowserViews } from "../src/browser-views.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "../src/computer-use-host.js";
 import { createManagedConnections, MANAGED_PROOF_GRACE_MS, type ManagedLookupEntry, type ManagedLookupResult } from "../src/managed-connections.js";
@@ -68,11 +68,8 @@ class FakeHelper extends EventEmitter {
 /** The Fleet Browser host and the Computer Use host as main.ts drives them: both synced to one settled list. */
 function desktop() {
   const sessions: { origin: string; stop: ReturnType<typeof vi.fn> }[] = [];
-  const display = {
-    apply: () => undefined, conceal: () => undefined, target: () => null, lastPage: () => null, inputLocked: () => false, refresh: () => undefined, dispose: () => undefined,
-  } as unknown as ManagedBrowserDisplay;
   const browser = createManagedBrowserHost({
-    display,
+    displayFor: () => null,
     createSession: (connection) => {
       const session = { origin: connection.origin, stop: vi.fn() };
       sessions.push(session);
@@ -108,7 +105,7 @@ function desktop() {
       now = at;
       const { connections } = managed.settle(results);
       computer.sync(connections);
-      await browser.sync(connections, null);
+      await browser.sync(connections);
       await vi.advanceTimersByTimeAsync(0);
     },
   };

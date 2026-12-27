@@ -1,3 +1,4 @@
+import { OBJECTIVE_PANEL_WIDTH_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LEGACY_SERVER_STORAGE_MIGRATED_KEY,
@@ -16,7 +17,6 @@ import {
 import { requestServer } from "../core/client/src/runtime/server-bucket.js";
 import { NoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import {
-  BROWSER_COLUMN_WIDTH_KEY,
   ConnectionClosedError,
   ConnectionUnavailableError,
   MonitoringReadOnlyError,
@@ -337,20 +337,20 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     });
 
     // Rapid divider drag writes coalesce into 1 backend write per 250ms while memory reads stay fresh
-    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "500");
-    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "520");
-    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "568");
-    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("568");
+    storage.device.set(OBJECTIVE_PANEL_WIDTH_KEY, "500");
+    storage.device.set(OBJECTIVE_PANEL_WIDTH_KEY, "520");
+    storage.device.set(OBJECTIVE_PANEL_WIDTH_KEY, "568");
+    expect(storage.device.get(OBJECTIVE_PANEL_WIDTH_KEY)).toBe("568");
     expect(backend.writes).toHaveLength(0);
 
     vi.advanceTimersByTime(250);
-    expect(backend.writes).toEqual([{ key: BROWSER_COLUMN_WIDTH_KEY, value: "568" }]);
+    expect(backend.writes).toEqual([{ key: OBJECTIVE_PANEL_WIDTH_KEY, value: "568" }]);
 
     // pointerup flushes immediately before 250ms elapses
-    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "600");
+    storage.device.set(OBJECTIVE_PANEL_WIDTH_KEY, "600");
     for (const fn of winListeners.get("pointerup") ?? []) fn(new Event("pointerup"));
     expect(backend.writes).toHaveLength(2);
-    expect(backend.writes[1]).toEqual({ key: BROWSER_COLUMN_WIDTH_KEY, value: "600" });
+    expect(backend.writes[1]).toEqual({ key: OBJECTIVE_PANEL_WIDTH_KEY, value: "600" });
 
     // Home server lazily copies legacy unprefixed key once without removing the legacy key; remote does not
     const homeStore = storage.forServer("home-1", true);
@@ -401,22 +401,22 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     });
 
     const notified = vi.fn();
-    const unsub = storage.device.subscribe(BROWSER_COLUMN_WIDTH_KEY, notified);
-    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBeNull();
+    const unsub = storage.device.subscribe(OBJECTIVE_PANEL_WIDTH_KEY, notified);
+    expect(storage.device.get(OBJECTIVE_PANEL_WIDTH_KEY)).toBeNull();
 
     // Cross-tab change updates cached read and fires key subscriber
     for (const fn of winListeners.get("storage") ?? []) {
-      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "640", storageArea: fakeLocalArea } as unknown as Event);
+      fn({ key: OBJECTIVE_PANEL_WIDTH_KEY, newValue: "640", storageArea: fakeLocalArea } as unknown as Event);
     }
-    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("640");
+    expect(storage.device.get(OBJECTIVE_PANEL_WIDTH_KEY)).toBe("640");
     expect(notified).toHaveBeenCalledTimes(1);
 
     // Local pending write is NOT overwritten by a concurrent cross-tab event
-    storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "700");
+    storage.device.set(OBJECTIVE_PANEL_WIDTH_KEY, "700");
     for (const fn of winListeners.get("storage") ?? []) {
-      fn({ key: BROWSER_COLUMN_WIDTH_KEY, newValue: "500", storageArea: fakeLocalArea } as unknown as Event);
+      fn({ key: OBJECTIVE_PANEL_WIDTH_KEY, newValue: "500", storageArea: fakeLocalArea } as unknown as Event);
     }
-    expect(storage.device.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("700");
+    expect(storage.device.get(OBJECTIVE_PANEL_WIDTH_KEY)).toBe("700");
 
     // Different storageArea is ignored
     for (const fn of winListeners.get("storage") ?? []) {
@@ -503,7 +503,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       // Device keys (must NOT be copied to c:<id>:)
       ["fleet-console.locale", "ko"],
       ["fleet-console.theme-hint", "dark"],
-      [BROWSER_COLUMN_WIDTH_KEY, "560"],
+      [OBJECTIVE_PANEL_WIDTH_KEY, "560"],
       // Unprefixed server keys (static + dynamic prefixes)
       ["fleet-console.rail.pinnedPanels", '["files"]'],
       ["fleet-console.rail.activePanelId", "objectives"],
@@ -549,7 +549,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(backing.get("fleet-console.rail.pinnedPanels")).toBe('["files"]');
     // Device keys were NOT copied into server scope
     expect(backing.has(serverStorageKey("remote-a", "fleet-console.locale"))).toBe(false);
-    expect(backing.has(serverStorageKey("remote-a", BROWSER_COLUMN_WIDTH_KEY))).toBe(false);
+    expect(backing.has(serverStorageKey("remote-a", OBJECTIVE_PANEL_WIDTH_KEY))).toBe(false);
     // One-time marker written
     expect(backing.get(serverStorageKey("remote-a", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
 

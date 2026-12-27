@@ -18,7 +18,7 @@ export interface ScreenPopupLayerProviderProps {
 
 /**
  * 계약 v0.42 6.3 규칙 1: 기본값(`"console-area"`)에서는 화면 팝업을 화면 문서 안 Console 영역에 그려
- * 브라우저 칸 위로 넘치지 않고 외부 `slots.popups.hold/show`를 점유하지 않는다.
+ * 외부 `slots.popups.hold/show`를 점유하지 않는다.
  * `target="layer"`일 때만 `slots.popups` 오버레이 층에 연결한다.
  */
 export function ScreenPopupLayerProvider({

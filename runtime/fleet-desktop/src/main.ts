@@ -143,7 +143,6 @@ import {
   createPasswordRevealDocumentStore,
   PASSWORD_REVEAL_PARTITION,
 } from "./browser-chrome-bridge/password-reveal.js";
-import type { ChromeSurfaceRef } from "../bridge/chrome.js";
 import {
   createOwnScreenPageHost,
   createPageSlotController,
@@ -653,86 +652,21 @@ async function boot(): Promise<void> {
     if (emulated) return finish(await capturePage());
     return null;
   };
-  let ownScreenBrowserDisplayFor: ((origin: string | null) => { readonly surface: ChromeSurfaceRef; readonly host: BrowserSurfaceHost } | null) | null = null;
-  let ownScreenActiveManagedSurface: ChromeSurfaceRef | null = null;
-  let ownScreenActiveManagedDisplay: BrowserSurfaceHost | null = null;
+  let ownScreenBrowserDisplayFor: ((origin: string) => BrowserSurfaceHost | null) | null = null;
   const ownScreenTrackedViewOrigins = new Map<string, string>();
   let ownScreenViewOriginBindHook: ((viewId: string, origin: string) => void) | null = null;
   let ownScreenViewOriginUnbindHook: ((viewId: string, origin: string) => void) | null = null;
-  const resolveActiveOwnScreenDisplay = (): BrowserSurfaceHost | null => {
-    if (ownScreenActiveManagedDisplay) return ownScreenActiveManagedDisplay;
-    const resolved = ownScreenBrowserDisplayFor?.(ownScreenManagedOriginHook?.() ?? null);
-    if (resolved) {
-      ownScreenActiveManagedSurface = resolved.surface;
-      ownScreenActiveManagedDisplay = resolved.host;
-    }
-    return ownScreenActiveManagedDisplay;
-  };
-  let ownScreenManagedSurfaceApplyHook: ((
-    surfaceRef: ChromeSurfaceRef,
-    surface: Parameters<BrowserSurfaceHost["apply"]>[0],
-    chrome: Parameters<BrowserSurfaceHost["apply"]>[1],
-    origin: Parameters<BrowserSurfaceHost["apply"]>[2],
-  ) => void) | null = null;
-  let ownScreenManagedSurfaceConcealHook: ((surfaceRef: ChromeSurfaceRef) => void) | null = null;
-  let ownScreenManagedNavigationFailedHook: ((
-    surfaceRef: ChromeSurfaceRef,
-    info: Parameters<NonNullable<BrowserSurfaceHost["navigationFailed"]>>[0],
-  ) => void) | null = null;
-  let ownScreenManagedNavigationSucceededHook: ((surfaceRef: ChromeSurfaceRef) => void) | null = null;
-  const activeBrowserDisplay: BrowserSurfaceHost & { conceal(): void } = {
-    apply: (surface, chrome, origin, viewOnly) => {
-      const resolved = ownScreenBrowserDisplayFor?.(origin ?? null);
-      if (!resolved) return;
-      ownScreenActiveManagedSurface = resolved.surface;
-      ownScreenActiveManagedDisplay = resolved.host;
-      resolved.host.apply(surface, chrome, origin, viewOnly);
-      ownScreenManagedSurfaceApplyHook?.(resolved.surface, surface, chrome, origin);
-    },
-    target: () => resolveActiveOwnScreenDisplay()?.target() ?? null,
-    lastPage: () => resolveActiveOwnScreenDisplay()?.lastPage() ?? null,
-    inputLocked: () => resolveActiveOwnScreenDisplay()?.inputLocked() ?? false,
-    navigationFailed: (info) => {
-      const active = ownScreenActiveManagedSurface;
-      if (active) ownScreenManagedNavigationFailedHook?.(active, info);
-    },
-    navigationSucceeded: () => {
-      const active = ownScreenActiveManagedSurface;
-      if (active) ownScreenManagedNavigationSucceededHook?.(active);
-    },
-    refresh: () => { resolveActiveOwnScreenDisplay()?.refresh(); },
-    dispose: () => { resolveActiveOwnScreenDisplay()?.dispose(); },
-    conceal: () => {
-      const active = ownScreenActiveManagedSurface;
-      ownScreenActiveManagedSurface = null;
-      ownScreenActiveManagedDisplay = null;
-      if (active) ownScreenManagedSurfaceConcealHook?.(active);
-    },
-  };
   const hiddenBrowserParkingHost = createHiddenBrowserParkingHost({
     BaseWindowCtor: BaseWindow,
-    mainWindow: () => window,
-    displayForBounds: (bounds) => {
-      try {
-        const display = screen.getDisplayMatching(bounds);
-        return { bounds: display.bounds, workArea: display.workArea, scaleFactor: display.scaleFactor };
-      } catch {
-        const primary = screen.getPrimaryDisplay();
-        return { bounds: primary.bounds, workArea: primary.workArea, scaleFactor: primary.scaleFactor };
-      }
-    },
+    primaryDisplay: () => screen.getPrimaryDisplay(),
     platform: process.platform,
   });
   const browserHost = createManagedBrowserHost({
-    display: activeBrowserDisplay,
+    displayFor: (origin) => ownScreenBrowserDisplayFor?.(origin) ?? null,
     log: (message) => logger.error(message),
     createSession: (connection: ManagedBrowserConnection, surface: BrowserSurfaceHost) => createDesktopBrowserViews({
-    shell: () => {
-      if (!window || window.isDestroyed()) return null;
-      if (!window.isVisible()) return hiddenBrowserParkingHost;
-      const scale = (base: BaseWindow) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } };
-      return createOwnScreenPageHost(window, scale);
-    },
+    // 닫힌 창에서 분리한 탭과 에이전트 탭은 앱 수명의 비포커스 호스트에서 계속 그린다.
+    shell: () => hiddenBrowserParkingHost,
     consoleContents: () => window && !window.isDestroyed() ? window.consoleContents : null,
     surface,
     // 항해는 에이전트도 수행한다 — 페이지 적재가 Console의 입력 포커스를 가져가면 안 된다.
@@ -754,7 +688,7 @@ async function boot(): Promise<void> {
     },
     product: () => `Chrome/${process.versions.chrome}`,
     // 셸의 표기를 뺀 일반 Chrome UA — 페이지가 Electron 앱 안에 있다고 알 이유가 없다. 요청 헤더도 같은 함수로 표기만 뺀다.
-    userAgent: () => browserDocumentUserAgent(window && !window.isDestroyed() && !window.consoleContents.isDestroyed() ? window.consoleContents.getUserAgent() : app.userAgentFallback),
+    userAgent: () => browserDocumentUserAgent(app.userAgentFallback),
     auth: () => ({ token: connection.token, ownerId: connection.ownerId }),
     hostLabel: browserHostLabel,
     ...(browserPlatform ? { platform: browserPlatform } : {}),
@@ -877,10 +811,10 @@ async function boot(): Promise<void> {
   let ownScreenWslObserveHook: ((connections: readonly ManagedBrowserConnection[], keepKeys: ReadonlySet<string>) => Promise<void>) | null = null;
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
-  const syncManagedBrowsers = async (shownOrigin: string | null): Promise<void> => {
+  const syncManagedBrowsers = async (): Promise<void> => {
     if (quitting) return;
     const generation = ++managedSyncGeneration;
-    const open = (): boolean => generation === appliedManagedSyncGeneration && window !== null && !window.isDestroyed();
+    const alive = (): boolean => generation === appliedManagedSyncGeneration && !quitting;
     const homeLookup = await lookupManaged((key) => key === HOME_CONNECTION_KEY, () => supervisor.managedBrowserLookup());
     const results = [homeLookup];
     const wslLookup = wslConsoles
@@ -925,8 +859,8 @@ async function boot(): Promise<void> {
     const onThisComputer = next.filter(({ key }) => !isSshConnectionKey(key));
     computerUseHost?.sync(onThisComputer);
     chromeConnection?.sync(onThisComputer);
-    if (!open()) return;
-    await browserHost.sync(next, shownOrigin, open);
+    if (!alive()) return;
+    await browserHost.sync(next, alive);
     ownScreenStreamPublisher?.syncManagedConnections(next);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
@@ -938,15 +872,11 @@ async function boot(): Promise<void> {
   };
   let refreshNativeUpdateActions: (() => void) | null = null;
   let ownScreenZoomAppliedHook: ((zoom: number) => void) | null = null;
-  let ownScreenManagedOriginHook: (() => string | null) | null = null;
-  const currentShownConsoleOrigin = (): string | null =>
-    (ownScreenManagedOriginHook?.() ?? localConsoleOrigin);
   const zoomState = desktopState.zoom;
   const controls = createConsoleControls({
     zoomState,
     refreshNativeActions: () => refreshNativeUpdateActions?.(),
     zoomApplied: () => {
-      browserHost.refresh();
       if (window && !window.isDestroyed() && !window.consoleContents.isDestroyed()) {
         ownScreenZoomAppliedHook?.(window.consoleContents.getZoomFactor());
       }
@@ -1056,7 +986,7 @@ async function boot(): Promise<void> {
   const sshHost = createSshHost({
     targets: () => sshConsoles.addresses(),
     log: (message) => logger.info(message),
-    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+    onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
     ...(isPackaged || !process.env.FLEET_DESKTOP_SSH_CONFIG ? {} : { extraArguments: ["-F", process.env.FLEET_DESKTOP_SSH_CONFIG] }),
   });
   const sshConsoles: SshConsoleManager = new SshConsoleManager({
@@ -1078,7 +1008,7 @@ async function boot(): Promise<void> {
     bundle: (tarball, arch) => createServerBundle({ tarball, arch, directory: sshCache, node: desktopResources.nodePath, npmCli: npmCliBeside(fs.realpathSync(desktopResources.nodePath)) }),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_SSH_CONSOLE_ENV) }),
     log: logger,
-    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+    onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
   });
   const confirmMaintenance = async (label: string, offer: MaintenanceOffer): Promise<boolean> => {
     const ko = entryLanguage === "ko";
@@ -1110,7 +1040,7 @@ async function boot(): Promise<void> {
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
-    onChange: () => { void syncManagedBrowsers(currentShownConsoleOrigin()); ownScreenWslSyncHook?.(); },
+    onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
   });
   let recoverUpdate: ((key: string, origin: string) => Promise<void>) | undefined;
   async function replaceHome(intent: DelegatedUpdate) {
@@ -1193,14 +1123,14 @@ async function boot(): Promise<void> {
       const info = await readManagedContract(origin, undefined, updated ? managedBrowserHeaders(updated) : {});
       if (info.server.id !== intent.serverId || info.server.version !== intent.targetVersion || !info.capabilities.includes(CONSOLE_UPDATE_CAPABILITY)) throw new Error("version_mismatch");
       await recoverUpdate?.(key, origin);
-      await syncManagedBrowsers(currentShownConsoleOrigin());
+      await syncManagedBrowsers();
     },
     onFailure: (_key, reason) => logger.error(`managed Console update failed: ${reason}`),
   });
-  homeConsoleExited = () => { ownScreenHomeDetailsHook?.(); void syncManagedBrowsers(currentShownConsoleOrigin()); };
+  homeConsoleExited = () => { ownScreenHomeDetailsHook?.(); void syncManagedBrowsers(); };
   const startManagedObservation = () => {
     if (browserSyncTimer) return;
-    browserSyncTimer = setInterval(() => { void syncManagedBrowsers(currentShownConsoleOrigin()); }, 15_000);
+    browserSyncTimer = setInterval(() => { void syncManagedBrowsers(); }, 15_000);
     browserSyncTimer.unref?.();
     wslConsoles?.watch(15_000);
     sshConsoles.watch(15_000);
@@ -1470,7 +1400,7 @@ async function boot(): Promise<void> {
           const origin = new URL(url).origin;
           localConsoleOrigin = origin;
           ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
-          await syncManagedBrowsers(currentShownConsoleOrigin() ?? origin);
+          await syncManagedBrowsers();
           void publishShellHome(origin);
           return origin;
         }),
@@ -1557,7 +1487,7 @@ async function boot(): Promise<void> {
         ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
       },
-      reconcileManagedHome: () => syncManagedBrowsers(currentShownConsoleOrigin()),
+      reconcileManagedHome: () => syncManagedBrowsers(),
       log: (message) => logger.info(message),
     });
     ownScreenHomeObserveHook = (home) => ownScreenHomeRepublisher!.observeManagedHome(home);
@@ -1573,7 +1503,6 @@ async function boot(): Promise<void> {
     const ownScreenDetachedShells = new Map<string, DesktopShellWindow>();
     let ownScreenMainPopupPool: PopupLayerPool<WebContentsView> | null = null;
     let unregisterMainPopupPool: (() => void) | null = null;
-    let detachMainChromeTarget: (() => void) | null = null;
     const ownScreenPasswordRevealViews = new WeakMap<object, WebContentsView>();
     const ownScreenPasswordRevealStore = createPasswordRevealDocumentStore();
     const detachOwnScreenPasswordRevealSession = ownScreenPasswordRevealStore.attachToSession(
@@ -1604,9 +1533,7 @@ async function boot(): Promise<void> {
       mount: {
         attach(windowId, handle, bounds) {
           const view = ownScreenPasswordRevealViews.get(handle);
-          const targetBase = windowId === ownScreenMainWindowId
-            ? (window && !window.isDestroyed() ? window.base : null)
-            : (ownScreenDetachedShells.get(windowId)?.base ?? null);
+          const targetBase = ownScreenDetachedShells.get(windowId)?.base ?? null;
           if (!view || !targetBase || targetBase.isDestroyed()) return;
           targetBase.contentView.addChildView(view);
           view.setBounds(bounds);
@@ -1617,9 +1544,7 @@ async function boot(): Promise<void> {
         },
         detach(windowId, handle) {
           const view = ownScreenPasswordRevealViews.get(handle);
-          const targetBase = windowId === ownScreenMainWindowId
-            ? (window && !window.isDestroyed() ? window.base : null)
-            : (ownScreenDetachedShells.get(windowId)?.base ?? null);
+          const targetBase = ownScreenDetachedShells.get(windowId)?.base ?? null;
           if (!view || !targetBase || targetBase.isDestroyed()) return;
           try { targetBase.contentView.removeChildView(view); } catch { /* already removed */ }
         },
@@ -1650,17 +1575,6 @@ async function boot(): Promise<void> {
     const ownScreenManagedSurfaceIds = new Map<string, string>();
     const ownScreenPageSlots: PageSlotController<WebContentsView> = createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
-        getMainWindow: () => {
-          if (!window || window.isDestroyed()) return null;
-          const active = window;
-          return {
-            windowId: ownScreenMainWindowId,
-            pageHost: createOwnScreenPageHost(active, ownScreenDisplayScale),
-            getContentBounds: () => active.getContentBounds(),
-            getZoomFactor: () => (active.consoleContents.isDestroyed() ? 1 : active.consoleContents.getZoomFactor()),
-            isDestroyed: () => active.isDestroyed(),
-          };
-        },
         events: {
           emitViewportChanged: (viewport) => {
             screenBridge?.emit("pages.viewportChanged", viewport);
@@ -1668,9 +1582,6 @@ async function boot(): Promise<void> {
           emitPresentationChanged: (entry) => {
             overlayRefresher?.applyOverlay(mainOverlay());
             screenBridge?.emit("pages.presentationChanged", entry);
-          },
-          emitHostRequest: (request) => {
-            screenBridge?.emit("pages.hostRequest", request);
           },
           emitAttachment: (event) => {
             screenBridge?.emit("pages.attachment", event);
@@ -1730,6 +1641,7 @@ async function boot(): Promise<void> {
           detachedShell.consoleContents.on("did-finish-load", () => {
             ownScreenChrome?.notifyWindowMetricsChanged(windowId);
           });
+          detachedShell.onVisibilityChange(() => browserHost.places());
           detachedShell.base.on("resize", () => {
             detachedShell.stack.layoutConsole();
             onResize();
@@ -1805,17 +1717,8 @@ async function boot(): Promise<void> {
           };
         },
         onSurfaceChanged: (surface) => {
-          const rec = ownScreenRegistry.get(surface.connectionId);
-          if (rec && rec.managedKey !== null) {
-            const presentation = ownScreenPageSlots.getPresentation(surface);
-            if (presentation !== "none") {
-              ownScreenManagedSurfaceIds.set(rec.id, surface.surfaceId);
-              ownScreenActiveManagedSurface = { connectionId: rec.id, surfaceId: surface.surfaceId };
-              ownScreenActiveManagedDisplay = ownScreenBrowserDisplayFor?.(rec.origin)?.host ?? ownScreenActiveManagedDisplay;
-            }
-            if (rec.origin && browserHost.shownOrigin() !== rec.origin) {
-              void syncManagedBrowsers(rec.origin);
-            }
+          if (ownScreenPageSlots.getPresentation(surface) === "detached") {
+            ownScreenManagedSurfaceIds.set(surface.connectionId, surface.surfaceId);
           }
           browserHost.places();
           ownScreenChrome?.syncSurfacePresentation(surface);
@@ -1829,10 +1732,9 @@ async function boot(): Promise<void> {
         onAttachmentResult: (input) => {
           ownScreenChrome?.handleAttachmentResult(input);
         },
-        onDetachedWindowClosed: (windowId, surface) => {
+        onDetachedWindowClosed: (windowId) => {
           ownScreenDetachedShells.delete(windowId);
           ownScreenPasswordReveal.clearForWindow(windowId);
-          ownScreenChrome?.syncSurfacePresentation(surface);
         },
         log: (message) => logger.info(message),
       });
@@ -1898,24 +1800,11 @@ async function boot(): Promise<void> {
       sendPresence: ({ windowId, payload }) =>
         ownScreenDetachedPresence?.sendPresence({ windowId, payload }) ?? { ok: false },
       getWindowMetrics: (windowId) => {
-        if (windowId === ownScreenMainWindowId && window && !window.isDestroyed()) {
-          const zoom = window.consoleContents.isDestroyed() ? 1 : window.consoleContents.getZoomFactor();
-          const fullScreen = window.base.isFullScreen();
-          return {
-            zoom,
-            cutouts: fullScreen ? { leading: 0, trailing: 0 } : null,
-          };
-        }
         const detachedInfo = ownScreenPageSlots.getDetachedWindowBoundsInfo(windowId);
-        const detachedShell = ownScreenDetachedShells.get(windowId);
-        const fullScreen = detachedShell && !detachedShell.base.isDestroyed() ? detachedShell.base.isFullScreen() : false;
         return {
           zoom: detachedInfo?.zoom ?? 1,
-          cutouts: fullScreen ? { leading: 0, trailing: 0 } : null,
+          cutouts: detachedInfo?.fullscreen ? { leading: 0, trailing: 0 } : null,
         };
-      },
-      emitHostRequest: (payload) => {
-        screenBridge?.emit("pages.hostRequest", payload);
       },
       emitAttachment: (payload) => {
         screenBridge?.emit("pages.attachment", payload);
@@ -1940,12 +1829,8 @@ async function boot(): Promise<void> {
         await browserPasswordAgent.chromeAction(action, username, origin);
       },
       setPasswordReveal: (surface, windowId, promptId, rect) => {
-        const targetBase = windowId === ownScreenMainWindowId
-          ? (window && !window.isDestroyed() ? window.base : null)
-          : (ownScreenDetachedShells.get(windowId)?.base ?? null);
-        const targetContents = windowId === ownScreenMainWindowId
-          ? (window && !window.isDestroyed() ? window.consoleContents : null)
-          : (ownScreenDetachedShells.get(windowId)?.consoleContents ?? null);
+        const targetBase = ownScreenDetachedShells.get(windowId)?.base ?? null;
+        const targetContents = ownScreenDetachedShells.get(windowId)?.consoleContents ?? null;
         ownScreenPasswordReveal.update({
           surface,
           windowId,
@@ -1963,8 +1848,9 @@ async function boot(): Promise<void> {
       hidePasswordRevealForSurface: (surface) => {
         ownScreenPasswordReveal.clearForSurface(surface);
       },
-      onManagedSurfaceClosed: (_surface, leaseId) => {
-        browserHost.relaySurface({ id: leaseId, status: "closed" });
+      onManagedSurfaceClosed: (surface, leaseId) => {
+        const rec = ownScreenRegistry.get(surface.connectionId);
+        if (rec?.origin && rec.managedKey !== null) browserHost.relaySurface(rec.origin, { id: leaseId, status: "closed" });
       },
       log: (message) => logger.info(message),
     });
@@ -1972,10 +1858,6 @@ async function boot(): Promise<void> {
     teardownOwnScreenConnectionResources = (id) => {
       ownScreenPageSlots.closeConnection(id);
       ownScreenManagedSurfaceIds.delete(id);
-      if (ownScreenActiveManagedSurface?.connectionId === id) {
-        ownScreenActiveManagedSurface = null;
-        ownScreenActiveManagedDisplay = null;
-      }
       const prefix = `${id}\0`;
       for (const [displayKey, host] of [...ownScreenBrowserDisplays.entries()]) {
         if (displayKey.startsWith(prefix)) {
@@ -1984,29 +1866,8 @@ async function boot(): Promise<void> {
         }
       }
     };
-    ownScreenManagedOriginHook = () => {
-      if (ownScreenActiveManagedSurface) {
-        const rec = ownScreenRegistry.get(ownScreenActiveManagedSurface.connectionId);
-        if (rec && rec.managedKey !== null && rec.origin) return rec.origin;
-        return null;
-      }
-      return localConsoleOrigin;
-    };
     ownScreenZoomAppliedHook = (zoom) => {
-      ownScreenPageSlots.notifyMainWindowZoomChanged(zoom);
-      ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
-    };
-    ownScreenManagedSurfaceApplyHook = (surfaceRef, surface, chrome, origin) => {
-      ownScreenChrome?.applyManagedSurface(surfaceRef, surface, chrome, origin);
-    };
-    ownScreenManagedSurfaceConcealHook = (surfaceRef) => {
-      ownScreenChrome?.concealManagedSurface(surfaceRef);
-    };
-    ownScreenManagedNavigationFailedHook = (surfaceRef, info) => {
-      ownScreenChrome?.notifyManagedNavigationFailed(surfaceRef, info);
-    };
-    ownScreenManagedNavigationSucceededHook = (surfaceRef) => {
-      ownScreenChrome?.clearManagedNavigationFailure(surfaceRef);
+      ownScreenMainPopupPool?.syncZoom(zoom);
     };
     ownScreenPasswordPromptHook = (prompt) => {
       ownScreenManagedRouter.syncPasswordPrompt(prompt);
@@ -2017,10 +1878,16 @@ async function boot(): Promise<void> {
       const displayKey = `${surface.connectionId}\0${surface.surfaceId}`;
       let host = ownScreenBrowserDisplays.get(displayKey);
       if (!host) {
-        host = ownScreenPageSlots.createBrowserSurfaceHost(surface);
+        host = {
+          ...ownScreenPageSlots.createBrowserSurfaceHost(surface),
+          apply: (lease, chrome, source) => ownScreenChrome?.applyManagedSurface(surface, lease, chrome, source),
+          navigationFailed: (info) => ownScreenChrome?.notifyManagedNavigationFailed(surface, info),
+          navigationSucceeded: () => ownScreenChrome?.clearManagedNavigationFailure(surface),
+          dispose: () => ownScreenChrome?.concealManagedSurface(surface),
+        };
         ownScreenBrowserDisplays.set(displayKey, host);
       }
-      return { surface, host };
+      return host;
     };
     const ownScreenComputerCapture = createOwnScreenComputerCapture({
       resolveManagedOrigin: (target) => {
@@ -2614,8 +2481,6 @@ async function boot(): Promise<void> {
       if (ownScreenStreamPublisher === ownScreenRemoteStreamPublisher) {
         ownScreenStreamPublisher = null;
       }
-      detachMainChromeTarget?.();
-      detachMainChromeTarget = null;
       unbindOwnScreenWindow?.();
       unbindOwnScreenWindow = null;
       unregisterMainPopupPool?.();
@@ -2627,13 +2492,8 @@ async function boot(): Promise<void> {
       ownScreenViewOriginUnbindHook = null;
       ownScreenManagedRouter.clear();
       ownScreenTrackedViewOrigins.clear();
-      ownScreenManagedSurfaceApplyHook = null;
-      ownScreenManagedSurfaceConcealHook = null;
-      ownScreenManagedOriginHook = null;
       ownScreenZoomAppliedHook = null;
       ownScreenBrowserDisplayFor = null;
-      ownScreenActiveManagedSurface = null;
-      ownScreenActiveManagedDisplay = null;
       ownScreenBrowserDisplays.clear();
       ownScreenPasswordReveal.disposeAll();
       detachOwnScreenPasswordRevealSession();
@@ -2700,8 +2560,6 @@ async function boot(): Promise<void> {
           : null;
         createdWindow.onVisibilityChange((visible) => {
           companionController.setMainWindowVisible(visible);
-          browserHost.places();
-          if (visible) hiddenBrowserParkingHost.hide();
         });
         createdWindow.base.on("minimize", () => {
           companionController.setMainWindowMinimized(true);
@@ -2737,8 +2595,6 @@ async function boot(): Promise<void> {
           ownScreenComputerCapture.clear();
           detachScreenBridge?.();
           detachScreenBridge = null;
-          detachMainChromeTarget?.();
-          detachMainChromeTarget = null;
           ownScreenPasswordReveal?.clearForWindow(ownScreenMainWindowId);
           unbindOwnScreenWindow?.();
           unbindOwnScreenWindow = null;
@@ -2747,8 +2603,6 @@ async function boot(): Promise<void> {
           ownScreenMainPopupPool?.dispose();
           ownScreenMainPopupPool = null;
           ownScreenController.dispose();
-          browserHost.stopAll();
-          hiddenBrowserParkingHost.dispose();
           overlayRefresher?.stop();
           overlayRefresher = null;
           // BaseWindow closed does not destroy child WebContentsView renderers — close explicitly.
@@ -2792,12 +2646,6 @@ async function boot(): Promise<void> {
           role: "main",
           windowId: ownScreenMainWindowId,
         });
-        detachMainChromeTarget?.();
-        detachMainChromeTarget = ownScreenChrome
-          ? ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
-            screenBridge?.emit("chrome.snapshot", snapshot, { windowId: ownScreenMainWindowId, surface: snapshot.surface });
-          })
-          : null;
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
         createdWindow.consoleContents.on("did-start-navigation", createOwnScreenStartNavigationHandler({
           clearComputerCapture: () => { ownScreenComputerCapture.clear(); },
@@ -2825,30 +2673,18 @@ async function boot(): Promise<void> {
           controls.zoomChanged(createdWindow.consoleContents, zoomDirection);
           refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
-          ownScreenPageSlots.notifyMainWindowZoomChanged(createdWindow.consoleContents.getZoomFactor());
-          ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
-          browserHost.refresh();
+          ownScreenMainPopupPool?.syncZoom(createdWindow.consoleContents.getZoomFactor());
         });
-        // 칸의 자리와 페이지 자리는 이 셸이 정한다 — 창 크기가 바뀌면 같은 틱에 Console·크롬·페이지를 함께 다시 놓는다.
         createdWindow.base.on("resize", () => {
           if (createdWindow.isReleasing()) return;
           const bounds = createdWindow.stack.layoutConsole();
           startupEntry?.setBounds(bounds);
-          ownScreenPageSlots.notifyMainWindowResized();
-          ownScreenChrome?.notifyWindowMetricsChanged(ownScreenMainWindowId);
-          browserHost.refresh();
+          ownScreenMainPopupPool?.onResize();
         });
         // 시작 시 복원되는 줌은 이벤트를 내지 않는다 — 로드가 끝난 자리에서 네이티브 크롬의 기하를 재확인한다.
         createdWindow.consoleContents.on("did-finish-load", () => {
           refreshNativeChrome();
           ownScreenController.notifyCutoutsChanged();
-          if (ownScreenChrome) {
-            detachMainChromeTarget?.();
-            detachMainChromeTarget = ownScreenChrome.attachMainWindow(ownScreenMainWindowId, (_topic, snapshot) => {
-              screenBridge?.emit("chrome.snapshot", snapshot, { windowId: ownScreenMainWindowId, surface: snapshot.surface });
-            });
-            ownScreenChrome.notifyWindowMetricsChanged(ownScreenMainWindowId);
-          }
         });
         // 스냅·최대화 전환(Win+Shift+화살표 등)은 moved 없이 모니터를 건널 수 있다 — 게이트가
         // no-op이므로 상태 전환마다 배율 정합을 재확인해도 비용이 없다.
@@ -2898,7 +2734,7 @@ async function boot(): Promise<void> {
         ownScreenController.registerHomeServerConnection({ origin });
         controls.handoffStarted();
         placeTrafficLights();
-        void syncManagedBrowsers(origin);
+        void syncManagedBrowsers();
       },
       // 프로그램이 건 줌은 zoom-changed를 내지 않는다 — 저장 줌을 건 뒤 신호등을 실제 줌에 다시 맞춘다(Windows 오버레이는 손대지 않는다).
       onConsoleLoaded: () => {
@@ -3071,7 +2907,7 @@ async function boot(): Promise<void> {
       startManagedObservation();
       ownScreenHomeDetailsHook?.();
       ownScreenWslSyncHook?.();
-      void syncManagedBrowsers(currentShownConsoleOrigin()).catch((error) => logger.error(`managed recovery failed: ${describeError(error)}`));
+      void syncManagedBrowsers().catch((error) => logger.error(`managed recovery failed: ${describeError(error)}`));
       companionControllerRef?.recoverFromFailedQuit();
     },
   });

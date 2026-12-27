@@ -416,13 +416,11 @@ export function createFakeDeviceStorage(
 
 export interface FakePageSlot extends PageSlot {
   readonly viewport: FakeSlotValue<{ readonly width: number; readonly height: number } | null>;
-  readonly attached: Map<string, { readonly surface: PageSurface; readonly host: HTMLElement }>;
   readonly selectedSpaces: Array<{ readonly surface: PageSurface; readonly spaceId: string }>;
-  readonly focusedWindows: PageSurface[];
+  readonly openedWindows: PageSurface[];
   readonly closedWindows: PageSurface[];
   readonly forwardedShortcuts: readonly (readonly string[])[];
-  setPresentation(surface: PageSurface, next: "attached" | "detached" | "none"): void;
-  emitHostRequest(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }): void;
+  setPresentation(surface: PageSurface, next: "detached" | "none"): void;
   emitAttachment(attachment: PageAttachment): boolean;
 }
 
@@ -432,20 +430,18 @@ function surfaceKey(surface: PageSurface): string {
 
 export function createFakePageSlot(): FakePageSlot {
   const viewport = createFakeSlotValue<{ readonly width: number; readonly height: number } | null>(null);
-  const attached = new Map<string, { readonly surface: PageSurface; readonly host: HTMLElement }>();
-  const presentations = new Map<string, FakeSlotValue<"attached" | "detached" | "none">>();
+  const presentations = new Map<string, FakeSlotValue<"detached" | "none">>();
   const selectedSpaces: Array<{ readonly surface: PageSurface; readonly spaceId: string }> = [];
-  const focusedWindows: PageSurface[] = [];
+  const openedWindows: PageSurface[] = [];
   const closedWindows: PageSurface[] = [];
   const forwardedShortcuts: Array<readonly string[]> = [];
-  const hostRequestListeners = new Set<(req: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
   const attachmentListeners = new Set<(attachment: PageAttachment) => boolean>();
 
-  const ensurePresentation = (surface: PageSurface): FakeSlotValue<"attached" | "detached" | "none"> => {
+  const ensurePresentation = (surface: PageSurface): FakeSlotValue<"detached" | "none"> => {
     const key = surfaceKey(surface);
     let slot = presentations.get(key);
     if (!slot) {
-      slot = createFakeSlotValue<"attached" | "detached" | "none">("none");
+      slot = createFakeSlotValue<"detached" | "none">("none");
       presentations.set(key, slot);
     }
     return slot;
@@ -453,39 +449,24 @@ export function createFakePageSlot(): FakePageSlot {
 
   return {
     viewport,
-    attached,
     selectedSpaces,
-    focusedWindows,
+    openedWindows,
     closedWindows,
     forwardedShortcuts,
-    attach(surface: PageSurface, host: HTMLElement): () => void {
-      const key = surfaceKey(surface);
-      attached.set(key, { surface, host });
-      ensurePresentation(surface).set("attached");
-      return () => {
-        if (attached.get(key)?.host === host) {
-          attached.delete(key);
-          if (ensurePresentation(surface).get() === "attached") ensurePresentation(surface).set("none");
-        }
-      };
-    },
     selectSpace(surface: PageSurface, spaceId: string): void {
       selectedSpaces.push({ surface, spaceId });
     },
-    presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none"> {
+    presentation(surface: PageSurface): SlotValue<"detached" | "none"> {
       return ensurePresentation(surface);
     },
-    focusWindow(surface: PageSurface): void {
-      focusedWindows.push(surface);
+    openWindow(surface: PageSurface): void {
+      openedWindows.push(surface);
+      ensurePresentation(surface).set("detached");
     },
     closeWindow(surface: PageSurface): void {
       if (ensurePresentation(surface).get() !== "detached") return;
       closedWindows.push(surface);
       ensurePresentation(surface).set("none");
-    },
-    onHostRequest(listener): () => void {
-      hostRequestListeners.add(listener);
-      return () => { hostRequestListeners.delete(listener); };
     },
     onAttachment(listener): () => void {
       attachmentListeners.add(listener);
@@ -494,11 +475,8 @@ export function createFakePageSlot(): FakePageSlot {
     setForwardedShortcuts(chords: readonly string[]): void {
       forwardedShortcuts.push([...chords]);
     },
-    setPresentation(surface: PageSurface, next: "attached" | "detached" | "none"): void {
+    setPresentation(surface: PageSurface, next: "detached" | "none"): void {
       ensurePresentation(surface).set(next);
-    },
-    emitHostRequest(request): void {
-      for (const listener of hostRequestListeners) listener(request);
     },
     emitAttachment(attachment): boolean {
       for (const listener of attachmentListeners) {

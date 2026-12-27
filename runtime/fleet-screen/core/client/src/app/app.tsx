@@ -22,7 +22,6 @@ import { FeatureCardsHost } from "../../../../features/onboarding/client/feature
 import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { BrowserColumnHost } from "../../../../features/browser/client/browser-column.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
@@ -646,7 +645,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           </div>
           <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
         </div>
-        <BrowserColumnHost />
       </div>
     </ComputerScreenShareProvider>
   );

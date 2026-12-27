@@ -5,8 +5,8 @@ import type { WebContentsView } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 import { shellPublishHeaders, type ManagedBrowserConnection } from "../src/browser-connection.js";
-import { createManagedBrowserHost, type ManagedBrowserDisplay } from "../src/browser-host.js";
-import { createDesktopBrowserViews, type PageHost } from "../src/browser-views.js";
+import { createManagedBrowserHost } from "../src/browser-host.js";
+import { createDesktopBrowserViews, type BrowserSurfaceHost, type PageHost } from "../src/browser-views.js";
 
 const HOME = "http://127.0.0.1:4310";
 const WSL = "http://127.0.0.1:4311";
@@ -18,12 +18,12 @@ function snapshot(id: string): DesktopBrowserSnapshot {
     epoch: id,
     views: [{ id, objectiveId: "op-1", partition: `fleet-browser-${id}`, profile: null, visible: true, url: "about:blank" }],
     commands: [],
-    surface: { id: `surface-${id}`, browserId: "global", mode: "pane" },
+    surface: { id: `surface-${id}`, browserId: "global", mode: "window" },
   };
 }
 
 describe("managed browser host across console switches", () => {
-  it("parks home and WSL engines while a remote console is shown and does not lend them its token", async () => {
+  it("keeps home and WSL windows independent and never sends their tokens to a remote Console", async () => {
     const lifetimes = new Map<string, DesktopBrowserSnapshot>([[HOME, snapshot("home")], [WSL, snapshot("wsl")]]);
     const relays: { origin: string; body: DesktopBrowserRelay; headers: Headers }[] = [];
     const requests: string[] = [];
@@ -45,17 +45,17 @@ describe("managed browser host across console switches", () => {
     });
     const created: { id: string; closed: boolean }[] = [];
     const shell: PageHost = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() };
-    const applied: unknown[] = [];
-    let open = false;
-    const display: ManagedBrowserDisplay = {
-      apply(surface) { open = surface !== null; applied.push(surface?.id ?? null); },
-      conceal() { open = false; applied.push("conceal"); },
-      target: () => (open ? { host: shell, page: { x: 12, y: 12, width: 640, height: 480 } } : null),
+    const applied = new Map<string, string | null>();
+    const visible = new Set([HOME, WSL]);
+    const windows = new Map([HOME, WSL].map((origin) => [origin, { ...shell, present: vi.fn() }]));
+    const displayFor = (origin: string): BrowserSurfaceHost => ({
+      apply(surface) { applied.set(origin, surface?.id ?? null); },
+      target: () => visible.has(origin) ? { host: windows.get(origin)!, page: { x: 12, y: 12, width: 640, height: 480 } } : null,
       lastPage: () => null,
       inputLocked: () => false,
       refresh() {},
-      dispose: vi.fn(),
-    };
+      dispose() {},
+    });
     const fakeView = (): WebContentsView => {
       const record = { id: "", closed: false };
       created.push(record);
@@ -72,7 +72,7 @@ describe("managed browser host across console switches", () => {
       { key: "wsl:one", origin: WSL, token: "wsl-token", ownerId: "owner-1", accessPath: "wsl" },
     ];
     const host = createManagedBrowserHost({
-      display,
+      displayFor,
       createSession: (connection, surface) => createDesktopBrowserViews({
         shell: () => shell,
         consoleContents: () => null,
@@ -88,10 +88,15 @@ describe("managed browser host across console switches", () => {
       }),
     });
 
-    await host.sync(connections, HOME);
+    await host.sync(connections);
     await vi.waitFor(() => expect(created.map((entry) => entry.id).sort()).toEqual(["home", "wsl:one"]));
     expect(created.every((entry) => !entry.closed)).toBe(true);
-    expect(applied.at(-1)).toBe("surface-home");
+    expect(applied).toEqual(new Map([[HOME, "surface-home"], [WSL, "surface-wsl"]]));
+    const homeView = windows.get(HOME)!.present.mock.calls.at(-1)?.[0];
+    const wslView = windows.get(WSL)!.present.mock.calls.at(-1)?.[0];
+    expect(homeView).toBeDefined();
+    expect(wslView).toBeDefined();
+    expect(homeView).not.toBe(wslView);
     expect(requests.some((url) => url.startsWith(REMOTE))).toBe(false);
     const hello = (origin: string) => relays.find((relay) => relay.origin === origin && relay.body.hello);
     expect(hello(HOME)?.body.hello).toMatchObject({ accessPath: "loopback", hostLabel: "desk", platform: "win32" });
@@ -99,21 +104,19 @@ describe("managed browser host across console switches", () => {
     expect(hello(HOME)?.headers.get("authorization")).toBe("Bearer home-token");
     expect(hello(WSL)?.headers.get("authorization")).toBe("Bearer wsl-token");
     expect(hello(HOME)?.headers.get(DESKTOP_BROWSER_OWNER_HEADER)).toBe("owner-1");
-    expect(host.shownOrigin()).toBe(HOME);
-
-    await host.sync(connections, REMOTE);
+    vi.mocked(shell.park).mockClear();
+    visible.delete(HOME);
+    host.places();
+    expect(shell.park).toHaveBeenCalledWith(homeView);
+    expect(shell.park).not.toHaveBeenCalledWith(wslView);
     expect(created.every((entry) => !entry.closed)).toBe(true);
-    expect(applied.at(-1)).toBe("conceal");
-    expect(host.shownOrigin()).toBeNull();
     expect(requests.some((url) => url.startsWith(REMOTE))).toBe(false);
     expect(relays.some((relay) => relay.body.surface?.status === "closed")).toBe(false);
 
-    lifetimes.set(HOME, { ...snapshot("home"), generation: 2, chrome: null });
-    await host.sync(connections, HOME);
-    expect(created.every((entry) => !entry.closed)).toBe(true);
-    expect(applied.at(-1)).toBe("surface-home");
-    expect(host.shownConnection()?.token).toBe("home-token");
-    expect(shellPublishHeaders(REMOTE, host.shownConnection())).not.toHaveProperty("Authorization");
+    visible.add(HOME);
+    host.places();
+    expect(windows.get(HOME)!.present.mock.calls.at(-1)?.[0]).toBe(homeView);
+    expect(shellPublishHeaders(REMOTE, connections[0]!)).not.toHaveProperty("Authorization");
     expect(shellPublishHeaders(HOME, connections[0]!).Authorization).toBe("Bearer home-token");
     expect(shellPublishHeaders(WSL, connections[0]!)).not.toHaveProperty("Authorization");
 
@@ -126,7 +129,7 @@ describe("managed browser host across console switches", () => {
     let release: () => void = () => {};
     const stopped: string[] = [];
     const host = createManagedBrowserHost({
-      display: { apply() {}, conceal() {}, target: () => null, lastPage: () => null, inputLocked: () => false, refresh() {}, dispose() {} },
+      displayFor: () => null,
       createSession: (connection) => ({
         start: () => { started = true; return new Promise<void>((resolve) => { release = () => resolve(); }); },
         stop: () => { stopped.push(connection.key); },
@@ -137,12 +140,11 @@ describe("managed browser host across console switches", () => {
       }),
     });
     const connection: ManagedBrowserConnection = { key: "home", origin: HOME, token: "home-token", ownerId: "owner-1", accessPath: "loopback" };
-    const pending = host.sync([connection], HOME);
+    const pending = host.sync([connection]);
     await vi.waitFor(() => expect(started).toBe(true));
     host.stopAll();
     release();
     await pending;
     expect(stopped).toEqual(["home"]);
-    expect(host.shownOrigin()).toBeNull();
   });
 });

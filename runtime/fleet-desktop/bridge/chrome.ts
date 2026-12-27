@@ -546,20 +546,6 @@ export const CHROME_BRIDGE_ACTIONS = {
     },
   }),
 
-  detach: defineAction({
-    name: "chrome.detach",
-    budget: { capacity: 5, refillPerSecond: 1 },
-    detachedAllowed: false,
-    validate: validateSurfaceOnly,
-  }),
-
-  reattach: defineAction({
-    name: "chrome.reattach",
-    budget: { capacity: 5, refillPerSecond: 1 },
-    detachedAllowed: true,
-    validate: validateSurfaceOnly,
-  }),
-
   requestHide: defineAction({
     name: "chrome.requestHide",
     budget: { capacity: 5, refillPerSecond: 1 },

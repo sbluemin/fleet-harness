@@ -23,7 +23,7 @@ export function emptyChromeSnapshot(
     chrome: null,
     spaceId: "default",
     pinned: false,
-    orientation: initial.mode === "pane" ? "horizontal" : "vertical",
+    orientation: "vertical",
     autoExpand: initial.mode === "window",
     leading,
     trailing,

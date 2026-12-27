@@ -7,7 +7,7 @@ import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-h
 import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopRecordCommand, type DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { BaseWindow, WebContentsView } from "electron";
-import { createHiddenBrowserParkingHost, parkedNativeBounds, type DesktopShellWindow } from "../src/shell-window.js";
+import { createHiddenBrowserParkingHost, parkedNativeBounds } from "../src/shell-window.js";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -1555,16 +1555,9 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
       setBounds(next: { x: number; y: number; width: number; height: number }) { this.bounds = { ...next }; }
       getContentBounds() { return { x: 0, y: 0, width: this.bounds.width, height: this.bounds.height }; }
     }
-    const main = {
-      isDestroyed: () => false,
-      getBounds: () => ({ x: 100, y: 80, width: 1440, height: 900 }),
-      getContentBounds: () => ({ x: 100, y: 80, width: 1440, height: 900 }),
-    } as unknown as DesktopShellWindow;
-
     const host = createHiddenBrowserParkingHost({
       BaseWindowCtor: FakeBaseWindow as unknown as typeof BaseWindow,
-      mainWindow: () => main,
-      displayForBounds: () => ({
+      primaryDisplay: () => ({
         bounds: { x: 0, y: 0, width: 2560, height: 1440 },
         workArea: { x: 0, y: 25, width: 2560, height: 1415 },
         scaleFactor: 2,
@@ -1575,7 +1568,7 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     // Lazy: no OS window created before a view is parked.
     expect(instances).toHaveLength(0);
     expect(host.scale()).toBe(2);
-    expect(host.contentBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+    expect(host.contentBounds()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
 
     const viewA = { id: "a" } as unknown as WebContentsView;
     host.park(viewA);

@@ -111,7 +111,6 @@ import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen
 import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
-import { isBrowserColumnOpen, setBrowserColumnOpen } from "../features/browser/client/browser-surface.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import {
   createFakeScreenSlots,
@@ -359,10 +358,9 @@ describe("mountScreen thin vertical slice", () => {
         } as never],
       });
       openCommandBoard();
-      setBrowserColumnOpen(browserSurface, false);
     });
     expect(isCommandBoardOpen()).toBe(true);
-    expect(isBrowserColumnOpen(browserSurface)).toBe(false);
+    expect(bundle.pages!.openedWindows).toEqual([]);
 
     act(() => {
       handoff!({
@@ -378,10 +376,9 @@ describe("mountScreen thin vertical slice", () => {
       surface: browserSurface,
       spaceId: `commodore:${targetCommodoreId}`,
     });
-    expect(isBrowserColumnOpen(browserSurface)).toBe(true);
+    expect(bundle.pages!.openedWindows).toEqual([browserSurface]);
 
     unmountActive();
-    setBrowserColumnOpen(browserSurface, false);
     closeCommandBoard();
     closeConversationSurface();
     __resetStageViewStoreForTests();
@@ -1132,7 +1129,6 @@ describe("mountScreen thin vertical slice", () => {
     const webLayoutFrame = root.querySelector<HTMLElement>(".console-layout-frame");
     expect(webLayoutFrame).not.toBeNull();
     expect(webLayoutFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
-    expect(webLayoutFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
 
     // Open Help menu -> verify "새 소식" is enabled -> click -> What's New dialog opens
     const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
@@ -1177,39 +1173,6 @@ describe("mountScreen thin vertical slice", () => {
 
     unmountActive();
 
-    // Desktop (pages !== null): BrowserColumnHost mounts beside .console-area inside .console-layout-frame on host show/hide.
-    const desktopBundle = createFakeScreenSlots({
-      connections: [conn],
-      home: conn,
-      routeBase: "",
-      withPages: true,
-      popupRoot,
-      storageInitial: { "fleet-console.locale": "ko" },
-    });
-    window.history.replaceState(null, "", "/objectives");
-    mount(desktopBundle.slots);
-    await flushUi();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
-    await flushUi();
-
-    const desktopFrame = root.querySelector<HTMLElement>(".console-layout-frame");
-    expect(desktopFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
-    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
-
-    const surface = { connectionId: conn.id, surfaceId: "global" };
-    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "show" }); });
-    await flushUi();
-    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).not.toBeNull();
-    expect(desktopBundle.pages!.attached.size).toBe(1);
-
-    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "hide" }); });
-    await flushUi();
-    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
-    expect(desktopBundle.pages!.attached.size).toBe(0);
-
-    unmountActive();
     if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
     else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
     popupRoot.remove();

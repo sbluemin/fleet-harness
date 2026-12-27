@@ -2,7 +2,7 @@
  * `pages` 도메인 브리지 동작·푸시 주제 목록과 순수 인자 검증 (`bridge/pages.ts`).
  *
  * - 계약 6.4 `PageSlot`의 고정 동작과 푸시 주제를 정의한다.
- * - `pages.setBounds`는 화면 문서(및 떼어낸 브라우저 창)가 페이지 영역의 CSS px 사각형을
+ * - `pages.setBounds`는 독립 브라우저 창이 페이지 영역의 CSS px 사각형을
  *   메인으로 보내는 유일한 페이지 좌표 통로다.
  * - Node·DOM·Electron을 가져오지 않는다.
  */
@@ -29,7 +29,7 @@ export interface BridgePageViewport {
   readonly height: number;
 }
 
-export type BridgePagePresentation = "attached" | "detached" | "none";
+export type BridgePagePresentation = "detached" | "none";
 
 export interface BridgePagePresentationEntry {
   readonly connectionId: string;
@@ -42,18 +42,8 @@ export interface BridgePageSurfaceRef {
   readonly surfaceId: string;
 }
 
-export interface BridgePageAttachInput extends BridgePageSurfaceRef {
-  readonly bounds: BridgePageBounds | null;
-}
-
-export type BridgePageAttachResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string };
-
 export interface BridgePageSetBoundsInput extends BridgePageSurfaceRef {
   readonly bounds: BridgePageBounds;
-  /** 수평 슬라이드 전환 중이면 우측 창 경계 클리핑 대신 정착 폭을 유지해 매 프레임 웹 뷰포트 리사이즈를 막는다. */
-  readonly sliding?: boolean;
 }
 
 export interface BridgePageSelectSpaceInput extends BridgePageSurfaceRef {
@@ -67,12 +57,6 @@ export interface BridgePageForwardedShortcutsInput {
 export interface BridgePageAttachmentResultInput {
   readonly requestId: string;
   readonly accepted: boolean;
-}
-
-export interface BridgePageHostRequestEvent {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly action: "show" | "hide";
 }
 
 export interface BridgePageAttachmentEvent {
@@ -107,24 +91,12 @@ function validatePageSurfaceArgs(raw: unknown): BridgePageSurfaceRef | null {
   return { connectionId: raw.connectionId, surfaceId: raw.surfaceId };
 }
 
-function validatePageAttachArgs(raw: unknown): BridgePageAttachInput | null {
-  const surface = validatePageSurfaceArgs(raw);
-  if (!surface || !isPlainRecord(raw)) return null;
-  if (raw.bounds === null) {
-    return { ...surface, bounds: null };
-  }
-  const bounds = validatePageBounds(raw.bounds);
-  if (!bounds) return null;
-  return { ...surface, bounds };
-}
-
 function validatePageSetBoundsArgs(raw: unknown): BridgePageSetBoundsInput | null {
   const surface = validatePageSurfaceArgs(raw);
   if (!surface || !isPlainRecord(raw)) return null;
   const bounds = validatePageBounds(raw.bounds);
   if (!bounds) return null;
-  if (raw.sliding !== undefined && typeof raw.sliding !== "boolean") return null;
-  return raw.sliding === true ? { ...surface, bounds, sliding: true } : { ...surface, bounds };
+  return { ...surface, bounds };
 }
 
 function validatePageSelectSpaceArgs(raw: unknown): BridgePageSelectSpaceInput | null {
@@ -158,23 +130,11 @@ function validateAttachmentResultArgs(raw: unknown): BridgePageAttachmentResultI
  *   메인이 호출자의 바인딩 표면과 일치하는지 추가 검증한다).
  */
 export const PAGES_BRIDGE_ACTIONS = {
-  attach: defineAction<"pages.attach", BridgePageAttachInput, BridgePageAttachResult>({
-    name: "pages.attach",
-    budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
-    validate: validatePageAttachArgs,
-  }),
   setBounds: defineAction<"pages.setBounds", BridgePageSetBoundsInput, { readonly ok: true }>({
     name: "pages.setBounds",
     budget: { capacity: 120, refillPerSecond: 240 },
     detachedAllowed: true,
     validate: validatePageSetBoundsArgs,
-  }),
-  detach: defineAction<"pages.detach", BridgePageSurfaceRef, { readonly ok: true }>({
-    name: "pages.detach",
-    budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
-    validate: validatePageSurfaceArgs,
   }),
   selectSpace: defineAction<"pages.selectSpace", BridgePageSelectSpaceInput, { readonly ok: true }>({
     name: "pages.selectSpace",
@@ -182,8 +142,8 @@ export const PAGES_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validatePageSelectSpaceArgs,
   }),
-  focusWindow: defineAction<"pages.focusWindow", BridgePageSurfaceRef, { readonly ok: true }>({
-    name: "pages.focusWindow",
+  openWindow: defineAction<"pages.openWindow", BridgePageSurfaceRef, { readonly ok: true }>({
+    name: "pages.openWindow",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     validate: validatePageSurfaceArgs,
@@ -227,11 +187,6 @@ export const PAGES_BRIDGE_EVENTS = {
     "pagesPresentationChanged",
     BridgePagePresentationEntry
   >("pages.presentationChanged", "pagesPresentationChanged", { audience: "main" }),
-  "pages.hostRequest": defineEvent<
-    "pages.hostRequest",
-    "pagesHostRequest",
-    BridgePageHostRequestEvent
-  >("pages.hostRequest", "pagesHostRequest", { audience: "main" }),
   "pages.attachment": defineEvent<
     "pages.attachment",
     "pagesAttachment",

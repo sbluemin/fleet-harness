@@ -7,7 +7,7 @@ import type { BrowserEngineState, BrowserSurfaceMode } from "./browser-engine.js
 /** 서버당 기본 전역 브라우저 표면 id(계약 6.4: 표면은 스페이스가 아니라 서버의 브라우저 표면). */
 export const BROWSER_DEFAULT_SURFACE_ID = "global";
 
-export type PagePresentationState = "attached" | "detached" | "none";
+export type PagePresentationState = "detached" | "none";
 
 const NOOP_UNSUBSCRIBE = () => undefined;
 
@@ -16,12 +16,6 @@ export function createBrowserPageSurface(
   surfaceId: string = BROWSER_DEFAULT_SURFACE_ID,
 ): PageSurface {
   return { connectionId, surfaceId };
-}
-
-export function samePageSurface(left: PageSurface | null, right: PageSurface | null): boolean {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  return left.connectionId === right.connectionId && left.surfaceId === right.surfaceId;
 }
 
 /**
@@ -148,35 +142,4 @@ export function resolveBrowserSurfaceMode(
   if (pages === null) return "viewer";
   if (engine !== null) return engine.surfaceMode;
   return serverKind === "home" ? "native" : "viewer";
-}
-
-export type BrowserSurfaceTriggerOutcome = "opened" | "closed" | "focused" | "unavailable";
-
-/**
- * 지구본의 브라우저 열기/닫기/포커스 동작을 `PageSlot` 상태에 맞게 분기한다.
- * - `pages === null`: `"unavailable"` (비네이티브 화면에서는 열기 동작 없음)
- * - `presentation === "detached"`: `pages.focusWindow(surface)` (분리 창 포커스; 옛 셸 호환에서는 pane 닫기/원격 토글)
- * - `presentation === "attached"`: 칸 접기(`closeColumn`)
- * - `presentation === "none"`: 칸 열기(`openColumn`) → `BrowserColumn`이 `pages.attach(surface, host)` 호출
- */
-export function triggerBrowserSurfaceAction(
-  pages: PageSlot | null,
-  surface: PageSurface | null,
-  handlers: {
-    readonly openColumn: () => void;
-    readonly closeColumn: () => void;
-  },
-): BrowserSurfaceTriggerOutcome {
-  if (pages === null || surface === null) return "unavailable";
-  const current = pages.presentation(surface).get();
-  if (current === "detached") {
-    pages.focusWindow(surface);
-    return "focused";
-  }
-  if (current === "attached") {
-    handlers.closeColumn();
-    return "closed";
-  }
-  handlers.openColumn();
-  return "opened";
 }

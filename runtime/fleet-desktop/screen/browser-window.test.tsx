@@ -164,7 +164,7 @@ describe("Detached browser window entry (browser-window.html)", () => {
     expect(() => resolveDetachedBrowserWindowBridge({ fleetDesktop: {} })).toThrow(/bridge_unavailable:bootstrap/u);
   });
 
-  it("enforces DETACHED_WINDOW_CHROME_ACTIONS strictly and rejects disallowed chrome.detach", async () => {
+  it("enforces DETACHED_WINDOW_CHROME_ACTIONS strictly", async () => {
     const fake = createMemoryDetachedBrowserWindowBridge();
     const actions = createDetachedChromeActionsAdapter(fake.bridge.chrome);
     const surface = fake.bridge.bootstrap.surface;
@@ -179,13 +179,8 @@ describe("Detached browser window entry (browser-window.html)", () => {
       }
     }
 
-    // Disallowed action (`chrome.detach`) must reject without touching the underlying bridge.
-    await expect(actions.detach({ surface })).rejects.toThrow("bridge_rejected:unauthorized_frame");
-    expect(fake.calls).toEqual([]);
-
-    // Allowed action (`chrome.reattach`) forwards cleanly.
-    await actions.reattach({ surface });
-    expect(fake.calls).toEqual([{ action: "chrome.reattach", args: { surface } }]);
+    await actions.requestHide({ surface });
+    expect(fake.calls).toEqual([{ action: "chrome.requestHide", args: { surface } }]);
   });
 
   it("mounts BrowserChrome in window mode, tracks pageArea bounds, window commands, and live theme/cutouts/locale/font updates", async () => {
@@ -232,16 +227,6 @@ describe("Detached browser window entry (browser-window.html)", () => {
       // Leading cutout spacer matches bootstrap (76px).
       const pads = Array.from(host.querySelectorAll(".fc-strip > .fc-pad")) as HTMLElement[];
       expect(pads[0]?.style.width).toBe("76px");
-
-      // Reattach button triggers chrome.reattach (never chrome.detach).
-      const detachBtn = host.querySelector(".fc-detach") as HTMLButtonElement | null;
-      expect(detachBtn).not.toBeNull();
-      expect(detachBtn!.textContent).toBe("↙");
-      await act(async () => {
-        detachBtn!.click();
-      });
-      expect(fake.calls.some((c) => c.action === "chrome.reattach")).toBe(true);
-      expect(fake.calls.some((c) => c.action === "chrome.detach")).toBe(false);
 
       // 2) PageArea bounds observation reports changes via pages.setBounds on rAF frames.
       const pageArea = host.querySelector('[data-fc-page-area="true"]') as HTMLElement | null;
@@ -319,7 +304,7 @@ describe("Detached browser window entry (browser-window.html)", () => {
     }
   });
 
-  it("keeps detached-window controls strictly before the Windows trailing cutout at narrow width and routes collapsed reattach through MoreMenu", async () => {
+  it("keeps detached-window controls strictly before the Windows trailing cutout at narrow width and offers spaces through MoreMenu", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const surface = { connectionId: "home", surfaceId: "global" };
     const fake = createMemoryDetachedBrowserWindowBridge({
@@ -370,8 +355,6 @@ describe("Detached browser window entry (browser-window.html)", () => {
       expect(pads[0]?.style.width).toBe("0px");
       expect(pads[1]?.style.width).toBe("138px");
 
-      // At 356px width with 138px trailing cutout (218px usable), reattach (↙) & spaces (🏠) collapse into ⋮.
-      expect(host.querySelector(".fc-detach")).toBeNull();
       expect(host.querySelector(".fc-spaces-button")).toBeNull();
       const moreBtn = host.querySelector<HTMLButtonElement>(".fc-more-button");
       expect(moreBtn).not.toBeNull();
@@ -379,15 +362,7 @@ describe("Detached browser window entry (browser-window.html)", () => {
       await act(async () => {
         moreBtn!.click();
       });
-      const overflowReattach = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]');
-      expect(overflowReattach).not.toBeNull();
-      expect(overflowReattach!.textContent).toContain("Return to the main window");
-
-      await act(async () => {
-        overflowReattach!.click();
-      });
-      expect(fake.calls.some((c) => c.action === "chrome.reattach")).toBe(true);
-      expect(fake.calls.some((c) => c.action === "chrome.detach")).toBe(false);
+      expect(document.querySelector('[data-fc-overflow-item="spaces"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
       await act(async () => {

@@ -243,8 +243,7 @@ export interface HiddenBrowserParkingDisplay {
 
 export interface HiddenBrowserParkingHostDeps {
   readonly BaseWindowCtor: typeof BaseWindow;
-  readonly mainWindow: () => DesktopShellWindow | null;
-  readonly displayForBounds: (bounds: Rectangle) => HiddenBrowserParkingDisplay;
+  readonly primaryDisplay: () => HiddenBrowserParkingDisplay;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -257,48 +256,23 @@ export interface HiddenBrowserParkingHost {
   remove(view: WebContentsView): void;
   scale(): number;
   reclaimFocus(): void;
-  /** 본창이 다시 보일 때 보조 주차 창을 숨긴다. */
-  hide(): void;
-  /** 본창 종료·앱 종료 시 보조 주차 창을 폐기한다. */
+  /** 앱 종료 시 주차 창을 폐기한다. */
   dispose(): void;
 }
 
 /**
- * 본창이 컴패니언·트레이 등으로 숨겨진 동안(`base.hide()`) 브라우저 `WebContentsView`의
- * 컴포지터가 멈추지 않도록 살아 있는 비표시·비포커스 보조 `BaseWindow`에 주차한다.
- * - `opacity: 0`, `setIgnoreMouseEvents(true)`, `focusable: false`, `skipTaskbar: true`로
- *   화면에 그려지거나 입력·포커스를 가로채지 않는다.
- * - 본창과 같은 디스플레이·콘텐츠 크기를 따라가 배율과 주차 크기를 유지하며,
- *   본창이 다시 보이거나 주차된 뷰가 비면 즉시 숨긴다.
+ * 에이전트 탭과 닫힌 창의 페이지를 투명한 비포커스 창에 주차해 컴포지터를 유지한다.
+ * 마지막 뷰가 빠지면 창을 숨긴다.
  */
 export function createHiddenBrowserParkingHost(deps: HiddenBrowserParkingHostDeps): HiddenBrowserParkingHost {
   const platform = deps.platform ?? process.platform;
   let backing: BaseWindow | null = null;
   const views = new Set<WebContentsView>();
-  let lastContentSize: { width: number; height: number } = { width: 1280, height: 800 };
-
   const computeGeometry = (): { readonly bounds: Rectangle; readonly scaleFactor: number } => {
-    const main = deps.mainWindow();
-    if (!main || main.isDestroyed()) {
-      return {
-        bounds: { x: 0, y: 0, width: lastContentSize.width, height: lastContentSize.height },
-        scaleFactor: 1,
-      };
-    }
-    const mainBounds = main.getBounds();
-    const mainContent = main.getContentBounds();
-    if (mainContent.width >= 200 && mainContent.height >= 200) {
-      lastContentSize = { width: mainContent.width, height: mainContent.height };
-    }
-    const display = deps.displayForBounds(mainBounds);
-    const width = Math.max(1, Math.min(lastContentSize.width, Math.max(1, display.bounds.width)));
-    const height = Math.max(1, Math.min(lastContentSize.height, Math.max(1, display.bounds.height)));
-    const maxX = display.workArea.x + Math.max(0, display.workArea.width - width);
-    const maxY = display.workArea.y + Math.max(0, display.workArea.height - height);
-    const x = Math.min(Math.max(mainBounds.x, display.workArea.x), maxX);
-    const y = Math.min(Math.max(mainBounds.y, display.workArea.y), maxY);
+    const display = deps.primaryDisplay();
+    const { x, y } = display.workArea;
     return {
-      bounds: { x, y, width, height },
+      bounds: { x, y, ...defaultParkViewport(display.workArea) },
       scaleFactor: display.scaleFactor > 0 ? display.scaleFactor : 1,
     };
   };
@@ -393,17 +367,10 @@ export function createHiddenBrowserParkingHost(deps: HiddenBrowserParkingHostDep
         if (views.size === 0) hideBacking();
       }
     },
-    scale: () => {
-      if (backing && !backing.isDestroyed()) {
-        const factor = deps.displayForBounds(backing.getBounds()).scaleFactor;
-        if (factor > 0) return factor;
-      }
-      return computeGeometry().scaleFactor;
-    },
+    scale: () => computeGeometry().scaleFactor,
     reclaimFocus: () => {
       // 비포커스 보조 창은 본창이나 OS 포커스를 건드리지 않는다.
     },
-    hide: hideBacking,
     dispose: () => {
       views.clear();
       const target = backing;

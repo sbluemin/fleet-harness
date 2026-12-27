@@ -5,7 +5,7 @@
  * Mounts ONLY `mountBrowserChrome` in `mode: "window"` — never mounts or imports
  * `@fleet-console/screen` runtime code (consumes only `@fleet-console/screen/theme.css`).
  * Narrowed bridge surface:
- * - Chrome actions strictly restricted to `DETACHED_WINDOW_CHROME_ACTIONS` (`chrome.detach` blocked)
+ * - Chrome actions strictly restricted to `DETACHED_WINDOW_CHROME_ACTIONS`
  * - Page-area bounds reporting (`pages.setBounds`)
  * - Window commands (`window.minimize`, `window.toggleMaximize`, `window.close`)
  * - Popup layer state/slots for detached window menus/dialogs/guard/toasts
@@ -149,7 +149,7 @@ function measureElementBounds(element: HTMLElement): BridgePageBounds {
 /**
  * Adapts a narrowed `DetachedChromeBridgeClient` into the `ChromeBridgeClient` interface
  * expected by `mountBrowserChrome`, enforcing `DETACHED_WINDOW_CHROME_ACTIONS` at runtime so
- * disallowed actions (such as `chrome.detach`) reject cleanly without invoking main.
+ * disallowed actions reject cleanly without invoking main.
  */
 export function createDetachedChromeActionsAdapter(
   detachedClient: DetachedChromeBridgeClient,
@@ -400,6 +400,9 @@ export function mountDetachedBrowserWindow(
       connectionId: surface.connectionId,
       surfaceId: surface.surfaceId,
       bounds: next,
+    }).catch(() => {
+      // Let the next animation frame resend the latest bounds after a rate limit.
+      if (lastSentBounds === next) lastSentBounds = null;
     });
   };
 

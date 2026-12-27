@@ -28,8 +28,6 @@ function createMockActions(): {
     closeTab: make("closeTab"),
     selectSpace: make("selectSpace"),
     setStripPrefs: make("setStripPrefs"),
-    detach: make("detach"),
-    reattach: make("reattach"),
     requestHide: make("requestHide"),
     openExternal: make("openExternal"),
     setDraft: make("setDraft"),
@@ -142,7 +140,7 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     };
   }
 
-  it("mounts into host, reports PageArea element lifecycle, and emits address/tab/detach/hide actions", () => {
+  it("mounts into host, reports PageArea element lifecycle, and emits address/tab actions", () => {
     const initial = buildPreviewSnapshot({
       mode: "managed",
       layout: "vertical-collapsed",
@@ -199,24 +197,6 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       );
     });
     expect(h.calls.some((call) => call.key === "navigate" && (call.args as { url: string }).url === "https://fleet.dev/new")).toBe(true);
-
-    // Detach in pane mode, requestHide on close button
-    act(() => {
-      h.host.querySelector<HTMLButtonElement>(".fc-detach")!.click();
-    });
-    expect(h.calls.at(-1)).toEqual({ key: "detach", args: { surface: initial.surface } });
-
-    act(() => {
-      h.host.querySelector<HTMLButtonElement>(".fc-close-view")!.click();
-    });
-    expect(h.calls.at(-1)).toEqual({ key: "requestHide", args: { surface: initial.surface } });
-
-    // Switch to detached window mode -> detach button emits reattach
-    h.updateSnapshot({ ...initial, mode: "window" });
-    act(() => {
-      h.host.querySelector<HTMLButtonElement>(".fc-detach")!.click();
-    });
-    expect(h.calls.at(-1)).toEqual({ key: "reattach", args: { surface: initial.surface } });
 
     // Unmount reports PageArea null
     h.unmountNow();
@@ -408,7 +388,6 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
 
     try {
       // 1) Single-server Windows narrow pane (960x740 -> 356px pane, 138px caption cutout):
-      //    detach (↗) and spaces (🏠) collapse into ⋮ menu; ⋮ and × remain visible before x=822.
       const singleServerNarrow = buildPreviewSnapshot({
         mode: "managed",
         layout: "vertical-collapsed",
@@ -422,34 +401,21 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       expect(singleServerNarrow.trailing).toBe(138);
       const hSingle = mountHarness(singleServerNarrow);
 
-      expect(hSingle.host.querySelector(".fc-detach")).toBeNull();
       expect(hSingle.host.querySelector(".fc-spaces-button")).toBeNull();
       expect(hSingle.host.querySelector(".fc-more-button")).not.toBeNull();
-      expect(hSingle.host.querySelector(".fc-close-view")).not.toBeNull();
       assertToolbarFitsBeforeCutout(hSingle.host, 356, 138);
 
-      // Opening ⋮ exposes the collapsed Spaces and Detach actions and wires them identically.
+      // Opening ⋮ exposes the collapsed Spaces action and wires them identically.
       act(() => {
         hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
       });
-      const overflowDetach = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]');
       const overflowSpaces = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="spaces"]');
-      expect(overflowDetach).not.toBeNull();
       expect(overflowSpaces).not.toBeNull();
 
       act(() => {
         overflowSpaces!.click();
       });
       expect(hSingle.popovers.at(-1)).toEqual({ kind: "spaces" });
-
-      // Re-open ⋮ and trigger collapsed Detach.
-      act(() => {
-        hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
-      });
-      act(() => {
-        document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]')!.click();
-      });
-      expect(hSingle.calls.at(-1)).toEqual({ key: "detach", args: { surface: singleServerNarrow.surface } });
 
       // 2) Ultra-narrow pane at MIN_WINDOW_WIDTH=900 (296px pane, 138px trailing cutout):
       //    back/forward also collapse into ⋮ while reload, URL, ⋮, and × fit before cutout.
@@ -459,7 +425,6 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       });
       expect(hSingle.host.querySelector(".fc-reload")).not.toBeNull();
       expect(hSingle.host.querySelector(".fc-more-button")).not.toBeNull();
-      expect(hSingle.host.querySelector(".fc-close-view")).not.toBeNull();
       assertToolbarFitsBeforeCutout(hSingle.host, 296, 138);
       act(() => {
         hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
@@ -474,17 +439,13 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       mockStripWidth = 356;
       const multiServerNoCutout = { ...singleServerNarrow, trailing: 0 };
       const hMulti = mountHarness(multiServerNoCutout);
-      expect(hMulti.host.querySelector(".fc-detach")).not.toBeNull();
       expect(hMulti.host.querySelector(".fc-spaces-button")).not.toBeNull();
       expect(hMulti.host.querySelector(".fc-more-button")).not.toBeNull();
-      expect(hMulti.host.querySelector(".fc-close-view")).not.toBeNull();
       assertToolbarFitsBeforeCutout(hMulti.host, 356, 0);
 
       hMulti.updateSnapshot({ ...singleServerNarrow, trailing: 138 });
-      expect(hMulti.host.querySelector(".fc-detach")).toBeNull();
       expect(hMulti.host.querySelector(".fc-spaces-button")).toBeNull();
       expect(hMulti.host.querySelector(".fc-more-button")).not.toBeNull();
-      expect(hMulti.host.querySelector(".fc-close-view")).not.toBeNull();
       assertToolbarFitsBeforeCutout(hMulti.host, 356, 138);
     } finally {
       rectSpy.mockRestore();

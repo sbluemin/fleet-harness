@@ -47,18 +47,6 @@
   will-change: width;
 }
 
-/* 브라우저 닫힘 복귀로 도킹 패널이 0px에서 마운트될 때 페인트 직전 재렌더나 rAF 픽업 전 1프레임 348px 점프를 막는다. */
-.commodore-objective-panel-split[data-browser-motion-reveal="true"] {
-  width: 0px;
-  overflow: clip;
-  will-change: width;
-}
-
-.commodore-objective-panel-split[data-browser-motion-reveal="true"] .commodore-objective-panel-split-track {
-  opacity: 0;
-  will-change: opacity;
-}
-
 .commodore-objective-panel-split[data-closing="true"],
 .commodore-objective-panel-column[data-closing="true"] {
   pointer-events: none;
@@ -723,14 +711,7 @@ a.commodore-objective-panel-errand:focus-visible {
   .commodore-objective-panel,
   .commodore-objective-panel-section-fold
 ),
-.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(
-  .group-chat-column,
-  .group-chat-dock,
-  .commodore-objective-panel-column,
-  .commodore-objective-panel,
-  .commodore-objective-panel-section-fold
-),
-html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(
+html[data-viewport-resizing="true"] :is(
   .group-chat-column,
   .group-chat-dock,
   .commodore-objective-panel-split,

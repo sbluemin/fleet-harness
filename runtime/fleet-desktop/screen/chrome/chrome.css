@@ -25,19 +25,6 @@
   position: relative;
 }
 
-.fc-dock-paint-probe {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 4px;
-  height: 12px;
-  font-size: 12px;
-  line-height: 1;
-  opacity: 0.01;
-  pointer-events: none;
-  overflow: hidden;
-}
-
 .fc-chrome,
 .fc-popup-layer-item {
   --fc-strip: 52px;
@@ -792,29 +779,6 @@
 .fc-viewport-reset:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-/* ---- V2/Defect #8: Windows docked close button separation from OS titlebar captions ---- */
-
-.fc-close-view.is-win-docked {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--ink-veil);
-  margin-inline-end: 2px;
-}
-
-.fc-close-view.is-win-docked:hover:not(:disabled) {
-  border-color: var(--hairline-strong);
-  background: var(--ink-rim);
-}
-
-.fc-win-caption-sep {
-  flex: none;
-  width: 1px;
-  height: 18px;
-  margin-inline: 6px 4px;
-  background: var(--hairline-strong);
-  pointer-events: none;
 }
 
 /* ---- Execution host chip ---- */

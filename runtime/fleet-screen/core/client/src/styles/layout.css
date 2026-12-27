@@ -1,5 +1,3 @@
-/* 콘솔 본문(Console 영역)과 오른쪽 Fleet Browser 칸의 최상위 수평 분할 틀(계약 6.4·v0.42 6.3 규칙 1).
-   웹·모바일(`pages === null`)에서는 `.browser-column-split`이 그려지지 않아 `.console-area`·`.console-shell`이 100% 폭을 그대로 차지한다. */
 .console-layout-frame {
   display: flex;
   flex: 1 1 auto;
@@ -10,7 +8,7 @@
   min-height: 0;
 }
 
-/* Console 영역(계약 v0.42 6.3 규칙 1): 브라우저 칸을 뺀 나머지 영역.
+/* Console 영역.
    - `container-type: inline-size; container-name: console-area;`로 폭 컨테이너 질의 기준을 세우고
      `contain: layout;`으로 모든 `position: fixed` 팝업·스크림의 기준 상자를 이 영역에 고정한다.
    - 영역 자기 크기는 `--console-vw`에 기대지 않는다(`flex: 1 1 0%`).
@@ -39,14 +37,6 @@
   inset: 0;
   z-index: 92;
   pointer-events: none;
-}
-
-/* 브라우저 칸이 열려 있을 때 콘솔 최소 폭 600px를 지키고(창이 좁아지면 칸부터 줄어듦),
-   우상단 네이티브 캡션 버튼 예약은 브라우저 칸 위로 넘어가므로 콘솔 영역에서는 0으로 접는다. */
-.console-layout-frame:has(> .browser-column-split) > .console-area {
-  min-width: 600px;
-  --titlebar-trailing-width: 0px;
-  --titlebar-trailing-height: 0px;
 }
 
 .console-shell {

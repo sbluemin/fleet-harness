@@ -1,6 +1,6 @@
 /**
  * Fleet Browser address bar strip: navigation buttons, execution host mark,
- * URL combobox input, detach/reattach toggle, space button, more tools trigger,
+ * URL combobox input, space button, more tools trigger,
  * and surface close button.
  *
  * Text is rendered exclusively as React text nodes (no `dangerouslySetInnerHTML`).
@@ -36,7 +36,6 @@ import {
   type ResolvedSpaceAvatar,
 } from "./model.js";
 import { SpaceAvatar } from "./SpaceAvatar.js";
-import { DOCK_CHROME_PAINT } from "./types.js";
 import { SUGGESTIONS_LISTBOX_ID, suggestionOptionId } from "./popups/SuggestionsPopover.js";
 import type { ChromePopoverRequest } from "./types.js";
 
@@ -398,14 +397,6 @@ export function AddressBar({
     }
   };
 
-  const handleDetachClick = (): void => {
-    if (state.mode === "window") {
-      void actions.reattach({ surface: state.surface });
-    } else {
-      void actions.detach({ surface: state.surface });
-    }
-  };
-
   const handleCloseClick = (): void => {
     void actions.requestHide({ surface: state.surface });
   };
@@ -426,7 +417,6 @@ export function AddressBar({
         {!model.viewLocked && !effectiveOverflow.collapseBackForward && (
           <>
             <button
-              {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
               className={`fc-icon${pendingNavKind === "back" ? " is-navigating" : ""}`}
               type="button"
               disabled={model.backDisabled}
@@ -467,7 +457,6 @@ export function AddressBar({
         {model.viewing && model.viewBadge !== null && model.viewPlace !== null && (
           <span className="fc-view-mark" title={`${model.viewBadge} · ${model.viewPlace}`}>
             <span
-              {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
               className="fc-view-mark-badge"
             >
               {model.viewBadge}
@@ -488,7 +477,6 @@ export function AddressBar({
                 {displayParts && (
                   <>
                     <span
-                      {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
                       className="fc-url-host"
                     >
                       {displayParts.host}
@@ -614,19 +602,6 @@ export function AddressBar({
           </span>
         )}
 
-        {!effectiveOverflow.collapseDetach && (
-          <button
-            className="fc-icon fc-detach"
-            type="button"
-            title={model.detachLabel}
-            aria-label={model.detachLabel}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={handleDetachClick}
-          >
-            {model.detachGlyph}
-          </button>
-        )}
-
         {!effectiveOverflow.collapseSpaces && (
           <button
             ref={spacesButtonRef}
@@ -689,8 +664,7 @@ export function AddressBar({
 
         {model.showClose && (
           <button
-            {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
-            className={`fc-icon fc-close-view${model.winDockedCloseSep ? " is-win-docked" : ""}`}
+            className="fc-icon fc-close-view"
             type="button"
             title={model.closeLabel}
             aria-label={model.closeLabel}
@@ -699,7 +673,6 @@ export function AddressBar({
             ×
           </button>
         )}
-        {model.winDockedCloseSep && <span className="fc-win-caption-sep" aria-hidden="true" />}
       </div>
 
       <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />

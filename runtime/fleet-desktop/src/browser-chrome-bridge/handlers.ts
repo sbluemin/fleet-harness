@@ -100,26 +100,6 @@ export interface ChromeBridgeDispatcherBundle {
   dispose(): void;
 }
 
-/**
- * Emit the Contract 6.4 sequence when a detached browser window closes (either via `chrome.reattach`,
- * `chrome.requestHide` in window mode, or the OS window close button).
- */
-export function notifyDetachedWindowClosed(
-  surface: ChromeSurfaceRef,
-  pageEvents: Pick<ChromeBridgePageEvents, "emitPresentationChanged" | "emitHostRequest">,
-): void {
-  pageEvents.emitPresentationChanged({
-    connectionId: surface.connectionId,
-    surfaceId: surface.surfaceId,
-    presentation: "none",
-  });
-  pageEvents.emitHostRequest({
-    connectionId: surface.connectionId,
-    surfaceId: surface.surfaceId,
-    action: "show",
-  });
-}
-
 function objectiveBasePath(surface: ResolvedChromeSurface): string | null {
   const id = surface.browserId || surface.chrome?.browserId || null;
   return id ? `/api/v1/browser/objectives/${encodeURIComponent(id)}` : null;
@@ -448,34 +428,8 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       });
     },
 
-    detach(args, caller) {
-      const surface = authorize("detach", args.surface, caller);
-      surface.detachToWindow();
-      deps.pageEvents.emitPresentationChanged({
-        connectionId: surface.ref.connectionId,
-        surfaceId: surface.ref.surfaceId,
-        presentation: "detached",
-      });
-    },
-
-    reattach(args, caller) {
-      const surface = authorize("reattach", args.surface, caller);
-      surface.reattachToPane();
-      notifyDetachedWindowClosed(surface.ref, deps.pageEvents);
-    },
-
     requestHide(args, caller) {
-      const surface = authorize("requestHide", args.surface, caller);
-      if (surface.mode === "window") {
-        surface.reattachToPane();
-        notifyDetachedWindowClosed(surface.ref, deps.pageEvents);
-        return;
-      }
-      deps.pageEvents.emitHostRequest({
-        connectionId: surface.ref.connectionId,
-        surfaceId: surface.ref.surfaceId,
-        action: "hide",
-      });
+      authorize("requestHide", args.surface, caller).closeWindow();
     },
 
     openExternal(args, caller) {

@@ -167,12 +167,6 @@ export type {
 export type BridgePlatform = DesktopBootstrapData["platform"];
 export type BridgeStorageMutation = BridgeStorageEntry;
 
-export interface BridgeHostRequestEvent {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly action: "show" | "hide";
-}
-
 export type BridgeAttachmentEvent = import("../bridge/pages.js").BridgePageAttachmentEvent;
 
 export interface BridgeDeviceFont {
@@ -253,11 +247,9 @@ export interface DesktopBridgeClient {
     completeToastMouse(input: BridgePopupCompleteToastMouseInput): Promise<{ readonly ok: true }>;
   };
   readonly pages: {
-    attach(input: { readonly connectionId: string; readonly surfaceId: string; readonly bounds: BridgePageBounds | null }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     setBounds(input: { readonly connectionId: string; readonly surfaceId: string; readonly bounds: BridgePageBounds }): Promise<{ readonly ok: true }>;
-    detach(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
     selectSpace(input: { readonly connectionId: string; readonly surfaceId: string; readonly spaceId: string }): Promise<{ readonly ok: true }>;
-    focusWindow(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
+    openWindow(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
     closeWindow(input: { readonly connectionId: string; readonly surfaceId: string }): Promise<{ readonly ok: true }>;
     setForwardedShortcuts(input: { readonly chords: readonly string[] }): Promise<{ readonly ok: true }>;
     attachmentResult(input: { readonly requestId: string; readonly accepted: boolean }): Promise<{ readonly ok: true }>;
@@ -305,7 +297,6 @@ export interface DesktopBridgeClient {
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
     viewportChanged(listener: (payload: BridgePageViewport | null) => void): BridgeUnsubscribe;
     presentationChanged(listener: (payload: BridgePagePresentationEntry) => void): BridgeUnsubscribe;
-    hostRequest(listener: (payload: BridgeHostRequestEvent) => void): BridgeUnsubscribe;
     attachment(listener: (payload: BridgeAttachmentEvent) => void): BridgeUnsubscribe;
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
@@ -448,11 +439,9 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "socketClose",
   ] as const satisfies readonly (keyof DesktopBridgeClient["connections"])[]),
   pages: Object.freeze([
-    "attach",
     "setBounds",
-    "detach",
     "selectSpace",
-    "focusWindow",
+    "openWindow",
     "closeWindow",
     "setForwardedShortcuts",
     "attachmentResult",
@@ -470,8 +459,6 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "closeTab",
     "selectSpace",
     "setStripPrefs",
-    "detach",
-    "reattach",
     "requestHide",
     "openExternal",
     "setDraft",
@@ -556,7 +543,6 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "socketClosed", preloadMethod: "connectionsSocketClosed" },
   { clientMethod: "viewportChanged", preloadMethod: "pagesViewportChanged" },
   { clientMethod: "presentationChanged", preloadMethod: "pagesPresentationChanged" },
-  { clientMethod: "hostRequest", preloadMethod: "pagesHostRequest" },
   { clientMethod: "attachment", preloadMethod: "pagesAttachment" },
   { clientMethod: "chromeSnapshot", preloadMethod: "chromeSnapshot" },
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
@@ -797,7 +783,6 @@ export interface MemoryDesktopBridgeController {
   readonly openedLogsTargets: Array<string | null>;
   emitViewport(viewport: BridgePageViewport | null): void;
   emitPresentation(entry: BridgePagePresentationEntry): void;
-  emitHostRequest(request: BridgeHostRequestEvent): void;
   emitAttachment(event: BridgeAttachmentEvent): void;
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
   emitUpdateState(state: BridgeAppUpdateState): void;
@@ -826,8 +811,6 @@ export function createMemoryChromeBridgeClient(
     closeTab: noop("chrome.closeTab"),
     selectSpace: noop("chrome.selectSpace"),
     setStripPrefs: noop("chrome.setStripPrefs"),
-    detach: noop("chrome.detach"),
-    reattach: noop("chrome.reattach"),
     requestHide: noop("chrome.requestHide"),
     openExternal: noop("chrome.openExternal"),
     setDraft: noop("chrome.setDraft"),
@@ -1100,7 +1083,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
   const viewportChanged = createTopicEmitter<BridgePageViewport | null>();
   const presentationChanged = createTopicEmitter<BridgePagePresentationEntry>();
-  const hostRequest = createTopicEmitter<BridgeHostRequestEvent>();
   const attachment = createTopicEmitter<BridgeAttachmentEvent>();
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
@@ -1672,17 +1654,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
     },
     pages: {
-      async attach(input) {
-        record("pages.attach", input);
-        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string" || !input.connectionId || !input.surfaceId) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        presentationChanged.emit({ connectionId: input.connectionId, surfaceId: input.surfaceId, presentation: "attached" });
-        if (input.bounds) {
-          viewportChanged.emit({ width: input.bounds.width, height: input.bounds.height });
-        }
-        return { ok: true };
-      },
       async setBounds(input) {
         record("pages.setBounds", input);
         const b = input?.bounds;
@@ -1702,15 +1673,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         viewportChanged.emit({ width: b.width, height: b.height });
         return { ok: true };
       },
-      async detach(input) {
-        record("pages.detach", input);
-        if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        presentationChanged.emit({ connectionId: input.connectionId, surfaceId: input.surfaceId, presentation: "none" });
-        viewportChanged.emit(null);
-        return { ok: true };
-      },
       async selectSpace(input) {
         record("pages.selectSpace", input);
         if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string" || typeof input?.spaceId !== "string") {
@@ -1718,11 +1680,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         }
         return { ok: true };
       },
-      async focusWindow(input) {
-        record("pages.focusWindow", input);
+      async openWindow(input) {
+        record("pages.openWindow", input);
         if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
           throw createBridgeRejectionError("invalid_args");
         }
+        presentationChanged.emit({ ...input, presentation: "detached" });
         return { ok: true };
       },
       async closeWindow(input) {
@@ -1730,6 +1693,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (typeof input?.connectionId !== "string" || typeof input?.surfaceId !== "string") {
           throw createBridgeRejectionError("invalid_args");
         }
+        presentationChanged.emit({ ...input, presentation: "none" });
         return { ok: true };
       },
       async setForwardedShortcuts(input) {
@@ -1914,7 +1878,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       storagePrefixRemoved: storagePrefixRemoved.subscribe,
       viewportChanged: viewportChanged.subscribe,
       presentationChanged: presentationChanged.subscribe,
-      hostRequest: hostRequest.subscribe,
       attachment: attachment.subscribe,
       chromeSnapshot: chromeSnapshot.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
@@ -2020,9 +1983,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     emitPresentation(entry) {
       presentationChanged.emit(entry);
-    },
-    emitHostRequest(request) {
-      hostRequest.emit(request);
     },
     emitAttachment(event) {
       attachment.emit(event);

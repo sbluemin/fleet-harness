@@ -37,8 +37,6 @@ function createMockActions() {
     closeTab: make(),
     selectSpace: make(),
     setStripPrefs: make(),
-    detach: make(),
-    reattach: make(),
     requestHide: make(),
     openExternal: make(),
     setDraft: make(),

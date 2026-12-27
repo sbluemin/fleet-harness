@@ -3,7 +3,7 @@ import { createRuntimeUiController, type RuntimeUiController } from "../runtime-
 import type { ScreenSlots } from "./contract.js";
 import { createConnectionSlot, type ConnectionSlotOptions } from "./connections.js";
 import { createFontSlot, type DeviceFontsPermissionState, type FontSlotOptions } from "./fonts.js";
-import { createPageSlot, type PageSlotOptions } from "./pages.js";
+import { createPageSlot } from "./pages.js";
 import { createPopupLayerSlot, type PopupLayerSlotOptions } from "./popups.js";
 import { createShellSlot, type ShellSlotOptions } from "./shell.js";
 import { createUpdateSlot } from "./updates.js";
@@ -13,7 +13,6 @@ export interface DesktopScreenSlotsOptions {
   readonly connections?: ConnectionSlotOptions;
   readonly shell?: ShellSlotOptions;
   readonly popups?: PopupLayerSlotOptions;
-  readonly pages?: PageSlotOptions;
   readonly fonts?: FontSlotOptions;
   readonly runtimeUi?: RuntimeUiController;
 }
@@ -49,7 +48,7 @@ export function createDesktopScreenSlots(
     },
   });
   const popups = createPopupLayerSlot(bridge, options.popups);
-  const pages = createPageSlot(bridge, { popups: popups.slot, chromePool: popups.chromePool, ...options.pages });
+  const pages = createPageSlot(bridge);
   const fonts = createFontSlot(bridge, options.fonts);
   const updates = createUpdateSlot(bridge);
 

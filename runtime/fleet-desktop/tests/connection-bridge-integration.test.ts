@@ -1,3 +1,4 @@
+import { fakeBrowserWindow } from "./fixtures/browser-window.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -449,7 +450,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     const fakeWin = createFakeWindow();
     const firstChromeBundle = createChromeBridgeHandlers({
       resolver: { find: () => null },
-      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      pageEvents: { emitAttachment: () => {} },
       lang: () => "en",
     });
     cleanups.push(() => firstChromeBundle.dispose());
@@ -685,7 +686,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketMessage",
       "connections.wake",
       "pages.attachment",
-      "pages.hostRequest",
       "pages.presentationChanged",
       "pages.viewportChanged",
       "shell.insetsChanged",
@@ -711,7 +711,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.clearProfile",
       "chrome.closeTab",
       "chrome.deliverAttachment",
-      "chrome.detach",
       "chrome.importChromeProfile",
       "chrome.listImportSources",
       "chrome.navigate",
@@ -720,7 +719,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.openFileChooser",
       "chrome.openRemoteFrames",
       "chrome.pickPassword",
-      "chrome.reattach",
       "chrome.remoteStreamControl",
       "chrome.requestHide",
       "chrome.selectSpace",
@@ -785,11 +783,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketOpen",
       "connections.socketSend",
       "connections.socketSendPresence",
-      "pages.attach",
       "pages.attachmentResult",
       "pages.closeWindow",
-      "pages.detach",
-      "pages.focusWindow",
+      "pages.openWindow",
       "pages.selectSpace",
       "pages.setBounds",
       "pages.setForwardedShortcuts",
@@ -1033,25 +1029,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     let sc6Chrome: ReturnType<typeof createOwnScreenChromeController> | null = null;
     const sc6PageSlots = createPageSlotController<never>({
       popupPools: sc6PopupPools,
-      getMainWindow: () => ({
-        windowId: "win-main",
-        pageHost: {
-          present: () => {},
-          park: () => {},
-          remove: () => {},
-          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-          scale: () => 1,
-          isDestroyed: () => false,
-          reclaimFocus: () => {},
-        },
-        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-        getZoomFactor: () => 1,
-        isDestroyed: () => false,
-      }),
+      createDetachedWindow: fakeBrowserWindow,
       events: {
         emitViewportChanged: (viewport) => bridge?.emit("pages.viewportChanged", viewport),
         emitPresentationChanged: (entry) => bridge?.emit("pages.presentationChanged", entry),
-        emitHostRequest: (request) => bridge?.emit("pages.hostRequest", request),
         emitAttachment: (payload) => bridge?.emit("pages.attachment", payload),
       },
       onSurfaceChanged: (surface) => {
@@ -1124,7 +1105,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       },
       createRemoteFetch: () => (async () => new Response(null, { status: 404 })) as typeof fetch,
       getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-      emitHostRequest: (payload) => bridge?.emit("pages.hostRequest", payload),
       emitAttachment: (payload) => {
         bridge?.emit("pages.attachment", payload);
         queueMicrotask(() => {
@@ -1194,13 +1174,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
     bridge.attach(detachedBrowserDoc.contents, {
       role: "detached",
-      windowId: "win-detached-1",
+      windowId: "detached-1",
       surface: { connectionId: "home", surfaceId: "global" },
     });
     bridge.attach(companionOverlayDoc.contents, { role: "companion-overlay", windowId: "companion-overlay" });
     bridge.attach(companionChatDoc.contents, { role: "companion-chat", windowId: "companion-chat" });
-    const detachSc6Chrome = sc6Chrome.attachMainWindow("win-main", (_topic, snapshot) => {
-      bridge?.emit("chrome.snapshot", snapshot, { windowId: "win-main", surface: snapshot.surface });
+    const detachSc6Chrome = sc6Chrome.attachDetachedWindow("detached-1", { connectionId: "home", surfaceId: "global" }, (_topic, snapshot) => {
+      bridge?.emit("chrome.snapshot", snapshot, { windowId: "detached-1", surface: snapshot.surface });
     });
     cleanups.push(detachSc6Chrome);
     const unbindWindow = controller.bindWindow(fakeWin.win, bridge);
@@ -1216,7 +1196,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     const callAction = async (action: string, args: unknown): Promise<unknown> => {
       clockMs += 5_000;
       exercisedActions.add(action);
-      const result = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, action, args);
+      const doc = action.startsWith("chrome.") || action === "pages.setBounds" ? detachedBrowserDoc : mainDoc;
+      const result = await ipc.invokeCall(doc.contents, doc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value: result });
       return result;
     };
@@ -1351,13 +1332,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     // Exercise pages.*, popups.*, and ALL 34 chrome.* actions + chrome.snapshot push (carrying hostile secrets) for 100% coverage & zero-secret scan.
     const homeSurface = { connectionId: "home", surfaceId: "global" };
-    await callAction("pages.attach", {
-      ...homeSurface,
-      bounds: { x: 640, y: 52, width: 560, height: 748 },
-    });
+    await callAction("pages.openWindow", homeSurface);
     sc6Chrome.applyManagedSurface(
       homeSurface,
-      { id: "surf-home-1", browserId: "global", mode: "pane" },
+      { id: "surf-home-1", browserId: "global", mode: "window" },
       {
         browserId: "global",
         driving: false,
@@ -1412,9 +1390,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("chrome.closeTab", { surface: homeSurface, tabId: "tab-1" });
     await callAction("chrome.selectSpace", { surface: homeSurface, spaceId: "default" });
     await callAction("chrome.setStripPrefs", { surface: homeSurface, pinned: true, orientation: "vertical", autoExpand: true });
-    await callAction("chrome.detach", { surface: homeSurface });
-    await callAction("chrome.reattach", { surface: homeSurface });
-    await callAction("chrome.requestHide", { surface: homeSurface });
     await callAction("chrome.openExternal", { surface: homeSurface });
     await callAction("chrome.setDraft", { surface: homeSurface, value: "example" });
     await callAction("chrome.suggest", { surface: homeSurface, query: "ex" });
@@ -1460,7 +1435,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit(
       "chrome.presenceEvent",
       { surface: homeSurface, kind: "state", state: "open" },
-      { windowId: "win-detached-1", surface: homeSurface },
+      { windowId: "detached-1", surface: homeSurface },
     );
     await callAction("streamSender.reportCapabilities", {
       capabilities: { codecs: ["h264"], jpeg: true, maxWidth: 1920, maxHeight: 1080 },
@@ -1503,11 +1478,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       bounds: { x: 600, y: 52, width: 600, height: 748 },
     });
     await callAction("pages.selectSpace", { ...homeSurface, spaceId: "default" });
-    await callAction("pages.focusWindow", homeSurface);
+    await callAction("chrome.requestHide", { surface: homeSurface });
     await callAction("pages.closeWindow", homeSurface);
     await callAction("pages.setForwardedShortcuts", { chords: ["Mod+K"] });
     await callAction("pages.attachmentResult", { requestId: "att-req-1", accepted: true });
-    await callAction("pages.detach", homeSurface);
     await callAction("popups.setState", { holdCount: 0, showCount: 0 });
     await callAction("popups.setSlots", {
       slots: [{ slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "hold" }],
@@ -1517,8 +1491,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       modifiers: { shift: false, control: false, alt: false, meta: false },
     });
     bridge.emit("pages.viewportChanged", { width: 600, height: 748 });
-    bridge.emit("pages.presentationChanged", { ...homeSurface, presentation: "attached" });
-    bridge.emit("pages.hostRequest", { ...homeSurface, action: "show" });
+    bridge.emit("pages.presentationChanged", { ...homeSurface, presentation: "detached" });
     bridge.emit("pages.attachment", {
       requestId: "att-req-1",
       ...homeSurface,
