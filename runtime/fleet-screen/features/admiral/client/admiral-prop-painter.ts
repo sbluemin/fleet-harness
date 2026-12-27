@@ -1,5 +1,5 @@
 import type { RenderOutfit } from "../../the-world/shared/prop-outfit.js";
-import { Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
+import { Color, Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
 import { propLight, propShine } from "../../the-world/client/props/prop-finish.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
 import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "./admiral-3d-glsl.js";
@@ -57,9 +57,10 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
   }
   const matrix = gl.getUniformLocation(program, "model");
   const finish = gl.getUniformLocation(program, "finish");
-  const plain = new Vector4(0, 0, 0, 0);
+  const plain = new Vector4(-1, 0, 0, 0);
+  const dye = gl.getUniformLocation(program, "dye");
   const projection = gl.getUniformLocation(program, "vp");
-  const meshes: { mesh: Mesh; paint: Vector4; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
+  const meshes: { mesh: Mesh; paint: Vector4; pigment: Color; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
   root.traverse(mesh => {
     if (!(mesh instanceof Mesh)) return;
     const g = mesh.geometry;
@@ -85,7 +86,8 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, 12 * i);
     }
     const paint = mesh.material instanceof ShaderMaterial ? mesh.material.uniforms.finish!.value : plain;
-    meshes.push({ mesh, paint, vao, buffer, count });
+    const pigment = mesh.material instanceof ShaderMaterial ? mesh.material.uniforms.dye!.value : new Color();
+    meshes.push({ mesh, paint, pigment, vao, buffer, count });
   });
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
@@ -102,10 +104,11 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
       root.updateMatrixWorld();
       gl.useProgram(program);
       gl.uniformMatrix4fv(projection, false, vp.elements);
-      for (const { mesh, paint, vao, count } of meshes) {
+      for (const { mesh, paint, pigment, vao, count } of meshes) {
         let visible = true;
         mesh.traverseAncestors(parent => { if (!parent.visible) visible = false; });
         if (!visible) continue;
+        gl.uniform3f(dye, pigment.r, pigment.g, pigment.b);
         gl.uniform4f(finish, paint.x, paint.y, paint.z, paint.w);
         gl.uniformMatrix4fv(matrix, false, mesh.matrixWorld.elements);
         gl.bindVertexArray(vao);

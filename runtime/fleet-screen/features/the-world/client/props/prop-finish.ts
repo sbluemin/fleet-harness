@@ -1,66 +1,49 @@
-import { DoubleSide, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
+import { Color, DoubleSide, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
 import type { PropFinish } from "../../shared/prop-outfit.js";
 import type { WorldProp, WorldPropLevel } from "./contract.js";
+import { propPalette } from "./prop-palette.js";
 import { getWorldProp } from "./index.js";
 
-// Hue turns in sixths. Keep the brass, eyes and cream details in their original paint.
+// Masks protect defining details that overlap the main pigment in hue.
 const accent = { radio: 1, beacon: 2, squirrel: 3, keepGold: 4, ink: 5, duck: 6, gull: 7, comet: 8 };
-const palettes: Record<string, [number, number, number]> = {
-  "harbor-pirate": [3.15, 5.65, accent.ink],
-  "spa-farm-duck": [3.3, 4.9, accent.duck],
-  "harbor-gull": [-1.5, 1.4, accent.gull],
-  "sky-wizard-hat": [-1.45, 1.2, accent.keepGold],
-  "sky-comet": [1.3, -1.8, accent.comet],
-  "spa-farm-glasses": [3.2, 5.1, accent.ink],
-  "spring-bee": [1.45, -1.55, accent.keepGold],
-  "winter-penguin": [-1.1, 1.25, accent.keepGold],
-  "harbor-crab": [.52, -.68, 0],
-  "uniforms-beret": [3.5, -1.15, 0],
-  "forest-snow-scarlet-cap": [3.75, -1.18, 0],
-  "uniforms-radio": [1.8, -1.65, accent.radio],
-  "harbor-lantern": [3.45, 5.4, accent.beacon],
-  "forest-snow-squirrel": [3.6, 4.8, accent.squirrel],
-  "sky-galaxy": [-1.35, 1.25, accent.keepGold],
+const masks: Record<string, number> = {
+  "harbor-pirate": accent.ink, "spa-farm-glasses": accent.ink, "spa-farm-duck": accent.duck,
+  "harbor-gull": accent.gull, "sky-wizard-hat": accent.keepGold, "sky-comet": accent.comet,
+  "spring-bee": accent.keepGold, "winter-penguin": accent.keepGold, "uniforms-radio": accent.radio,
+  "harbor-lantern": accent.beacon, "forest-snow-squirrel": accent.squirrel, "sky-galaxy": accent.keepGold,
 };
-
-// Seasonal sets use the same treatments even before a model-specific accent is chosen.
-const turns = {
-  head: [1.65, -1.35], hand: [2.6, -1.8], buddy: [1.45, -1.25], halo: [2.35, -1.45],
-  face: [2.1, -1.6], neck: [1.55, -1.65], back: [1.85, -1.4], trail: [1.2, -1.6],
-} as const;
 const effects = { head: 1, hand: 2, buddy: 3, halo: 4, face: 5, neck: 6, back: 7, trail: 8 };
 
 export const propLight = `
 uniform vec4 finish;
+uniform vec3 dye;
 vec3 propPaint(vec3 rgb) {
-  if (finish.x == 0.) return rgb;
+  if (finish.x < 0.) return rgb;
   float hi = max(rgb.r, max(rgb.g, rgb.b));
   float lo = min(rgb.r, min(rgb.g, rgb.b));
   float d = hi - lo;
-  if (finish.y == ${accent.ink}. && hi < .09) {
-    return finish.x < 4. ? vec3(.014,.21,.39) : vec3(.47,.028,.16);
-  }
-  if (finish.y == ${accent.squirrel}. && rgb.r > .95 && rgb.g > .65 && rgb.b < .35) {
-    return finish.x < 4. ? vec3(.03, .87, .82) : vec3(.77, .26, 1.);
-  }
+  if (finish.y == ${accent.ink}. && hi < .09) return dye * (.45 + hi * 5.);
   if (hi < .075 || d < hi * .38) return rgb;
   float h = hi == rgb.r ? (rgb.g-rgb.b)/d : hi == rgb.g ? 2.+(rgb.b-rgb.r)/d : 4.+(rgb.r-rgb.g)/d;
   h = mod(h, 6.);
-  if (finish.y == ${accent.radio}. && (h < 2. || h > 4.5)) return rgb;
-  if (finish.y == ${accent.radio}.) { lo += .025; d = max(d, .23); }
-  if (finish.y == ${accent.beacon}. && h > .35 && h < 5.) return rgb;
   if (finish.y == ${accent.squirrel}.) {
-    if (h > .36 && h < .58 && lo < .05) h = 5.8;
-    if (h < 5.4 || hi < .8) return rgb;
+    bool snow = rgb.r > .95 && rgb.g > .65 && rgb.b < .35;
+    bool acorn = h > .36 && h < .58 && lo < .05;
+    if (hi < .8 || (!snow && !acorn && h < 5.4)) return rgb;
+    return dye;
   }
+  if (finish.y == ${accent.radio}.) {
+    if (h < 2. || h > 4.5) return rgb;
+    return dye * max(.45, hi);
+  }
+  if (finish.y == ${accent.beacon}. && h > .35 && h < 5.) return rgb;
   if (finish.y == ${accent.keepGold}. && h < 1.3) return rgb;
   if (finish.y == ${accent.duck}. && h > .12 && h < 1.3) return rgb;
   if (finish.y == ${accent.gull}. && h > .2 && h < 2.) return rgb;
-  if (finish.y == ${accent.comet}. && h < 1.3) {
-    return finish.x > 0. ? vec3(1.,.48,.14) : vec3(1.,.72,.92);
-  }
-  vec3 wheel = abs(mod(h + finish.x + vec3(0., 4., 2.), 6.) - 3.) - 1.;
-  return lo + d * clamp(wheel, 0., 1.);
+  if (finish.y == ${accent.comet}.) return h < 1.3 ? mix(rgb, dye, .78) : rgb;
+  float distanceToHue = abs(mod(h - finish.x + 3., 6.) - 3.);
+  if (distanceToHue > 1.22 && finish.y != ${accent.gull}.) return rgb;
+  return lo + d * dye;
 }
 vec3 propLit(vec3 paint, vec3 n) {
   float light = .56 + .66 * max(0., dot(n, normalize(vec3(.4,.85,.6))));
@@ -101,12 +84,15 @@ vec3 propGlow(vec3 lit, vec3 p) {
 }`;
 
 export function propMaterial(prop: WorldProp, style: PropFinish) {
-  const palette = palettes[prop.id] ?? [...turns[prop.slot], 0] as const;
-  const turn = style.color === 1 ? palette[0] : style.color === 2 ? palette[1] : 0;
+  const palette = propPalette(prop.id);
+  const dye = style.color === 1 ? palette.first : style.color === 2 ? palette.second : null;
   const effect = effects[prop.slot];
   return new ShaderMaterial({
     vertexColors: true, side: DoubleSide, toneMapped: false,
-    uniforms: { finish: { value: new Vector4(turn, palette[2], style.level === 3 ? effect : 0, 0) } },
+    uniforms: {
+      finish: { value: new Vector4(dye ? palette.hue : -1, masks[prop.id] ?? 0, style.level === 3 ? effect : 0, 0) },
+      dye: { value: new Color(dye?.rgb ?? 0xffffff) },
+    },
     vertexShader: `
       varying vec3 lit;
       varying vec3 localPos;

@@ -4,6 +4,7 @@ import { pickActivityText } from "../activities/activity-contract.js";
 import { MUSHROOM_SPECIES } from "../activities/mushroom-codex/catalog.js";
 import type { WorldProp } from "../props/contract.js";
 import { getWorldCollectionCost, getWorldPropLevel, getWorldWorkshopRank, WORLD_WORKSHOP } from "../props/index.js";
+import { propPalette } from "../props/prop-palette.js";
 import { setWorldPropColor, upgradeWorldProp, useWorldStore } from "../world-store.js";
 import "./world-prop-growth.css";
 
@@ -28,8 +29,10 @@ function PaintChoices({ prop, locale, color, pending, onPick }: GrowthProps & {
     return () => controller.abort();
   }, [prop]);
   const en = locale === "en";
+  const palette = propPalette(prop.id);
+  const names = [en ? "Original" : "원래 색", pickActivityText(palette.first, locale), pickActivityText(palette.second, locale)];
   return <div className="the-world-paint-choices" ref={row} role="group" aria-label={en ? "Color" : "색 고르기"}>
-    {(en ? ["Original", "Color 1", "Color 2"] : ["원래 색", "색상 1", "색상 2"]).map((name, i) =>
+    {names.map((name, i) =>
       <button key={i} type="button" aria-pressed={color === i} disabled={pending}
         onClick={() => { if (color !== i) onPick(i); }}>
         <canvas aria-hidden="true" width={112} height={96} />
@@ -55,6 +58,7 @@ export function WorldPropGrowth({ prop, locale }: GrowthProps) {
     ? (en ? `Collect ${rank2} props to reach workshop rank 2.` : `소품 ${rank2}종을 모으면 공방 2등급이 돼요.`)
     : (en ? `Collect ${rank3} props and upgrade ${upgrades} of them to reach workshop rank 3.`
       : `소품 ${rank3}종을 모으고 ${upgrades}종의 단계를 올리면 공방 3등급이 돼요.`);
+  const amounts = (need: number, have: number) => en ? `Need ${need} · Have ${have}` : `필요 ${need} · 보유 ${have}`;
   const failed = en ? "Couldn’t save. Try again." : "저장하지 못했어요. 다시 시도해 주세요.";
 
   async function save(choice?: number) {
@@ -84,10 +88,10 @@ export function WorldPropGrowth({ prop, locale }: GrowthProps) {
           const mushroom = MUSHROOM_SPECIES.find(m => m.itemId === item);
           const name = mushroom ? pickActivityText(mushroom.name, locale)
             : item === "bubble:solution" ? (en ? "Bubble solution" : "비눗방울 용액") : item;
-          return <div key={item} data-met={owned >= count}><span>{name}</span><b>{owned} / {count}</b></div>;
+          return <div key={item} data-met={owned >= count}><span>{name}</span><b>{amounts(count, owned)}</b></div>;
         })}
         <div data-met={collection.dust >= cost.dust}>
-          <span>{en ? "Stardust" : "별가루"}</span><b>{collection.dust} / {cost.dust}</b>
+          <span>{en ? "Stardust" : "별가루"}</span><b>{amounts(cost.dust, collection.dust)}</b>
         </div>
       </div>
       {needRank && <p>{rankHint}</p>}
