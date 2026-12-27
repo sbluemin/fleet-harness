@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   WORLD_BASIC_PROPS, WORLD_PROP_SLOTS, requiredWorldStamps, type WorldBasicProp,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { WorldActorSpec, WorldAdmiralHat } from "../../shared/world-types.js";
 import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
@@ -37,21 +37,47 @@ type OutfitProps = OutfitActions & Localized & {
   onGiftHat: ((id: string, hat: WorldAdmiralHat | null, name: string) => void) | undefined;
 };
 
+type WearerChoice = { value: PropTarget; label: string };
+type WearerProps = Pick<OutfitActions, "target" | "onTarget"> & {
+  label: string;
+  options: readonly WearerChoice[];
+  disabled: boolean;
+};
+
+// The select scrolls to the active option when its list changes. Actor activity can
+// change while the player is browsing, without changing any of the visible choices.
+const WearerSelect = memo(function WearerSelect({ target, label, options, disabled, onTarget }: WearerProps) {
+  const icon = target === "admiral" ? "sparkle" : target.startsWith("commodore:") ? "commodore" : "commander";
+  return (
+    <WorldPanelSelect kind="outfit" ariaLabel={label} options={options}
+      icon={<WorldIcon name={icon} size={16} tone="amber" />}
+      value={target} disabled={disabled} onChange={value => {
+        const choice = options.find(option => option.value === value);
+        if (choice) onTarget(choice.value);
+      }} />
+  );
+}, (a, b) => a.target === b.target && a.label === b.label && a.disabled === b.disabled
+  && a.onTarget === b.onTarget && a.options.length === b.options.length
+  && a.options.every(({ value, label }, i) => value === b.options[i]?.value && label === b.options[i]?.label));
+
 export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGiftHat, onLocked, children }: OutfitProps) {
   const t = getWorldT(locale);
   const { wardrobe, collection, admiralStyle, commodoreGifts, unlockedStamps, wardrobeRead } = useWorldStore();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  // Keep the select's active option stable while the world ticks and the list is scrolled.
+  const changeTarget = useCallback((next: PropTarget) => {
+    setFailed(false);
+    onTarget(next);
+  }, [onTarget]);
   const options = useMemo(() => {
     const owners = new Set(actors.filter(actor => actor.role === "commander").map(actor => actor.commodoreId));
-    const choices: { value: PropTarget; label: string; actor?: WorldActorSpec }[] = [
+    const choices: WearerChoice[] = [
       { value: "admiral", label: t("theWorld.collection.admiral") },
     ];
     for (const actor of actors) {
       const { name, commodoreId } = actor;
       if (actor.role !== "commodore" || !commodoreId) continue;
-      choices.push({ value: `commodore:${commodoreId}`, label: t("theWorld.collection.commodore", { name }), actor });
+      choices.push({ value: `commodore:${commodoreId}`, label: t("theWorld.collection.commodore", { name }) });
       if (owners.has(commodoreId)) {
         choices.push({ value: `commanders:${commodoreId}`, label: t("theWorld.collection.commanders", { name }) });
       }
@@ -59,7 +85,7 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
     return choices;
   }, [actors, t]);
   const recipient = options.find(o => o.value === target);
-  const actor = recipient?.actor;
+  const actor = actors.find(a => a.role === "commodore" && target === `commodore:${a.commodoreId}`);
   const commodoreId = actor?.commodoreId;
   const taste = collection && actor && commodoreId ? outfitTaste(actor.baseId, commodoreId) : null;
   const known = new Set<string>();
@@ -93,7 +119,7 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
     setPending(false);
     if (applied) {
       playDistrictSelect();
-      onPreview(item, remove ? undefined : recipient.actor);
+      onPreview(item, remove ? undefined : actor);
       if (actor && commodoreId && "value" in item && item.slot === "head") {
         onGiftHat?.(commodoreId, remove ? null : item.value, actor.name);
       }
@@ -132,15 +158,8 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
     <div className="the-world-outfit">
       <div className="the-world-outfit-target">
         <span>{t("theWorld.collection.wearer")}</span>
-        <WorldPanelSelect kind="outfit" ariaLabel={t("theWorld.collection.wearer")} options={options}
-          icon={<WorldIcon name={target === "admiral" ? "sparkle" : actor ? "commodore" : "commander"} size={16} tone="amber" />}
-          value={target} disabled={pending} onChange={value => {
-            const choice = options.find(option => option.value === value);
-            if (choice) {
-              setFailed(false);
-              onTarget(choice.value);
-            }
-          }} />
+        <WearerSelect label={t("theWorld.collection.wearer")} options={options} target={target}
+          disabled={pending} onTarget={changeTarget} />
       </div>
       {target === "admiral" && children}
       {taste && (
