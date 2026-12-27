@@ -162,45 +162,6 @@ export function buildHornGeometry(seed: number): BufferGeometry {
   }).build();
 }
 
-/** 눈 얹힌 가문비나무(높이 약 6). 가지 단마다 처마가 들려 있어 원뿔 더미로 보이지 않는다. */
-export function buildSpruceGeometry(variant: number, sides = 8): BufferGeometry {
-  const b = new PaintedMeshBuilder();
-  b.add(new CylinderGeometry(0.13, 0.26, 1.5, 5, 1, true), transformOf(0, 0.55, 0), 0x6d4a36);
-  const tiers = variant === 0 ? 5 : 4;
-  const height = variant === 0 ? 6.2 : 5.1;
-  const deep = new Color(variant === 0 ? 0x0f5f5a : 0x1a7050);
-  const tip = new Color(variant === 0 ? 0x2f9c86 : 0x46ab74);
-  for (let t = 0; t < tiers; t += 1) {
-    const k = t / tiers;
-    const y0 = 0.75 + (height - 1.9) * k;
-    const radius = (variant === 0 ? 1.62 : 1.75) * (1 - k * 0.78);
-    const h = 1.75 - k * 0.35;
-    const cone = new ConeGeometry(radius, h, sides, 2, true);
-    const pos = cone.getAttribute("position");
-    for (let i = 0; i < pos.count; i += 1) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const r = Math.hypot(x, z);
-      if (r < 0.01) continue;
-      const lobe = 1 + 0.13 * Math.cos(Math.atan2(z, x) * (sides / 2)) * (r / radius);
-      pos.setX(i, x * lobe);
-      pos.setZ(i, z * lobe);
-      // 단 끝을 살짝 들어 눈을 받친다.
-      if (r > radius * 0.9) pos.setY(i, pos.getY(i) + 0.12 + 0.08 * Math.sin(Math.atan2(z, x) * 3 + t));
-    }
-    const base = y0;
-    b.add(cone, transformOf(0, y0 + h / 2, 0, t * 0.7), (x, y, z, _nx, _ny, _nz, out) => {
-      const v = (y - base) / h;
-      const r = Math.hypot(x, z) / radius;
-      out.copy(deep).lerp(tip, Math.min(1, r * 0.9));
-      const snow = Math.sin(Math.atan2(z, x) * 3 + t * 2.1) * 0.5 + 0.5;
-      if (v > 0.42) out.lerp(cSnow, 0.04 + snow * 0.42);
-      else if (r > 0.8) out.lerp(cSnow, snow * 0.16);
-    }, true);
-  }
-  return b.build();
-}
-
 /** 푸른 얼음 결정 무리(높이 약 1.9). */
 export function buildIceGeometry(variant: number): BufferGeometry {
   const b = new PaintedMeshBuilder();

@@ -3,7 +3,7 @@ import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../
 import { createPaintKit, createPaintMaterial, type PaintKit } from "../harbor/harbor-paint.js";
 import { boardwalk, skyline } from "./boardwalk.js";
 import { fireflies } from "./fireflies.js";
-import { distantWillows, grove } from "./grove.js";
+import { addWillows, grove } from "./grove.js";
 import { createLake } from "./lake.js";
 import { HALL, PIER, WATER, YAW, columns, lamps, local, marshGround, rails, trail, willows } from "./marsh-layout.js";
 
@@ -25,9 +25,8 @@ function createFar(ctx: RegionStageContext): RegionStage {
   const paint = createPaintMaterial(ctx.uniforms);
   const pier = createPaintKit();
   skyline(pier);
-  const trees = createPaintKit();
-  distantWillows(ctx, trees);
-  const silhouette = painted(trees, paint);
+  const silhouette = new Group();
+  addWillows(ctx, silhouette, true);
   root.add(painted(pier, paint), silhouette);
   return {
     root,

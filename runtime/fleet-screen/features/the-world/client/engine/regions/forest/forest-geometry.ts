@@ -96,59 +96,6 @@ class PartMerger {
     for (let i = 0; i < count; i += 1) this.indices.push(base + (index ? index.getX(i) : i));
   }
 
-  /** 휘어진 관. `center`와 `radius`는 0..1을 받는다. 수피 골과 뿌리 벌어짐은 `radius`의 각도로 만든다. */
-  tube(
-    sides: number,
-    rings: number,
-    center: (t: number, out: Vector3) => void,
-    radius: (t: number, angle: number) => number,
-    color: (t: number, angle: number, out: Color) => void,
-    uvScale: readonly [number, number],
-  ): void {
-    const base = this.positions.length / 3;
-    const here = new Vector3();
-    const next = new Vector3();
-    const tangent = new Vector3();
-    const side = new Vector3();
-    const up = new Vector3();
-    const ref = new Vector3();
-    for (let r = 0; r <= rings; r += 1) {
-      const t = r / rings;
-      center(t, here);
-      center(Math.min(1, t + 0.01), next);
-      if (t >= 0.995) {
-        center(0.99, ref);
-        tangent.subVectors(here, ref).normalize();
-      } else {
-        tangent.subVectors(next, here).normalize();
-      }
-      ref.set(Math.abs(tangent.x) > 0.9 ? 0 : 1, 0, Math.abs(tangent.x) > 0.9 ? 1 : 0);
-      up.crossVectors(tangent, ref).normalize();
-      side.crossVectors(up, tangent).normalize();
-      for (let s = 0; s <= sides; s += 1) {
-        const angle = (s / sides) * Math.PI * 2;
-        const rad = radius(t, angle);
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
-        const nx = side.x * cos + up.x * sin;
-        const ny = side.y * cos + up.y * sin;
-        const nz = side.z * cos + up.z * sin;
-        this.positions.push(here.x + nx * rad, here.y + ny * rad, here.z + nz * rad);
-        this.normals.push(nx, ny, nz);
-        this.uvs.push((s / sides) * uvScale[0], t * uvScale[1]);
-        color(t, angle, COLOR);
-        this.colors.push(COLOR.r, COLOR.g, COLOR.b);
-      }
-    }
-    const row = sides + 1;
-    for (let r = 0; r < rings; r += 1) {
-      for (let s = 0; s < sides; s += 1) {
-        const a = base + r * row + s;
-        this.indices.push(a, a + 1, a + row, a + 1, a + row + 1, a + row);
-      }
-    }
-  }
-
   build(): BufferGeometry {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(new Float32Array(this.positions), 3));
@@ -181,143 +128,6 @@ function withPrimitives<T>(
   }
 }
 
-// ─── 나무 (키 1로 정규화, 인스턴스 배율이 곧 키) ───────────────────────────────
-
-export interface TreeGeometry {
-  readonly trunk: BufferGeometry;
-  readonly crown: BufferGeometry;
-}
-
-const BARK_DARK = new Color(0.8, 0.76, 0.7);
-const BARK_LIGHT = new Color(1.6, 1.5, 1.35);
-const BARK_MOSS = new Color(0.75, 2.1, 0.55);
-
-function barkColor(mossTop: number) {
-  return (t: number, angle: number, out: Color): void => {
-    const ridge = 0.5 + 0.5 * Math.cos(angle * 5 + 0.6);
-    out.copy(BARK_DARK).lerp(BARK_LIGHT, 0.25 + ridge * 0.45 + t * 0.3);
-    out.lerp(BARK_MOSS, (1 - smoothstep(0, mossTop, t)) * (0.35 + 0.4 * Math.max(0, Math.cos(angle - 0.8))));
-  };
-}
-
-interface TreeShape {
-  readonly trunkR: number;
-  readonly trunkTop: number;
-  readonly sides: number;
-  readonly rings: number;
-  readonly flare: number;
-}
-
-function addTrunk(parts: PartMerger, shape: TreeShape): (t: number, out: Vector3) => void {
-  const center = (t: number, out: Vector3): void => {
-    out.set(Math.sin(t * 2.6) * 0.018, -0.02 + t * (shape.trunkTop + 0.02), (Math.cos(t * 3.1) - 1) * 0.012);
-  };
-  parts.tube(
-    shape.sides,
-    shape.rings,
-    // 뿌리 쪽 고리를 촘촘히 모아 벌어지는 곡선이 각지지 않게 한다.
-    (t, out) => center(t * t * 0.6 + t * 0.4, out),
-    (t, angle) => {
-      const y = t * t * 0.6 + t * 0.4;
-      const root = Math.exp(-y * 20) * shape.flare * (0.35 + (0.5 + 0.5 * Math.cos(angle * 5 + 0.6)) ** 2);
-      return shape.trunkR * (1 - 0.52 * y + root + 0.05 * Math.cos(angle * 5 + 0.6));
-    },
-    barkColor(0.42),
-    [3, shape.trunkTop * 7],
-  );
-  return center;
-}
-
-function buildBroadTree(giant: boolean): TreeGeometry {
-  const unit = getUnitGeometries();
-  const shape: TreeShape = giant
-    ? { trunkR: 0.082, trunkTop: 0.72, sides: 15, rings: 9, flare: 1.15 }
-    : { trunkR: 0.055, trunkTop: 0.62, sides: 7, rings: 4, flare: 0.5 };
-  const trunk = new PartMerger();
-  const center = addTrunk(trunk, shape);
-  const crown = new PartMerger();
-  const root = new Vector3();
-  const boughs = giant ? 6 : 3;
-  for (let i = 0; i < boughs; i += 1) {
-    const angle = (i / boughs) * Math.PI * 2 + 0.4;
-    const from = (giant ? 0.56 : 0.6) + (i % 3) * 0.09;
-    const reach = giant ? 0.2 : 0.16;
-    center(from, root);
-    const ox = root.x;
-    const oy = root.y;
-    const oz = root.z;
-    trunk.tube(
-      5,
-      giant ? 3 : 2,
-      (t, out) => {
-        out.set(ox + Math.cos(angle) * reach * t, oy + (0.05 + 0.13 * t) * t * 1.2, oz + Math.sin(angle) * reach * t);
-      },
-      (t) => shape.trunkR * (0.42 - 0.26 * t),
-      barkColor(0.01),
-      [1, 1.6],
-    );
-  }
-  const leaf = (x: number, y: number, z: number, width: number, height: number, color: number, turn: number): void => {
-    crown.add(unit.leafCrown, [x, y, z], [width, height, width * 0.95], {
-      color,
-      rotation: [z * 0.5, turn, -x * 0.5],
-      keepColors: true,
-      uvScale: giant ? [2.6, 2.6] : [1.3, 1.3],
-    });
-  };
-  if (giant) {
-    for (let i = 0; i < 6; i += 1) {
-      const a = (i / 6) * Math.PI * 2 + 0.4;
-      const lift = (i % 2) * 0.045;
-      leaf(Math.cos(a) * 0.205, 0.665 + lift, Math.sin(a) * 0.205, 0.31, 0.2, i % 2 ? 0x45884d : 0x3b7d47, a);
-    }
-    for (let i = 0; i < 4; i += 1) {
-      const a = (i / 4) * Math.PI * 2 + 0.95;
-      leaf(Math.cos(a) * 0.125, 0.79 + (i % 2) * 0.03, Math.sin(a) * 0.125, 0.31, 0.21, i % 2 ? 0x62aa5c : 0x559e58, a);
-    }
-    leaf(0.015, 0.9, -0.01, 0.29, 0.2, 0x80c072, 0.3);
-    leaf(0, 0.69, 0, 0.36, 0.18, 0x2f6d3e, 1.1);
-  } else {
-    leaf(0.03, 0.84, 0, 0.42, 0.31, 0x7cbe6e, 0.2);
-    leaf(0.15, 0.68, 0.06, 0.36, 0.27, 0x5ca45c, 1.4);
-    leaf(-0.14, 0.7, -0.07, 0.38, 0.28, 0x559e58, 2.5);
-    leaf(-0.03, 0.63, 0.14, 0.34, 0.25, 0x45884d, 3.6);
-  }
-  return { trunk: trunk.build(), crown: crown.build() };
-}
-
-function buildConiferTree(giant: boolean): TreeGeometry {
-  const unit = getUnitGeometries();
-  const trunk = new PartMerger();
-  addTrunk(trunk, giant
-    ? { trunkR: 0.064, trunkTop: 0.8, sides: 13, rings: 8, flare: 1.0 }
-    : { trunkR: 0.045, trunkTop: 0.7, sides: 6, rings: 3, flare: 0.4 });
-  const crown = new PartMerger();
-  const tiers = giant ? 8 : 5;
-  const bottom = giant ? 0.4 : 0.3;
-  for (let i = 0; i < tiers; i += 1) {
-    const t = i / (tiers - 1);
-    const y = bottom + (0.95 - bottom) * t;
-    const width = (giant ? 0.42 : 0.5) * (1 - t * 0.78);
-    const height = (giant ? 0.19 : 0.28) * (1 - t * 0.25);
-    const color = t < 0.35 ? 0x2f6448 : t < 0.75 ? 0x3e7e53 : 0x5a9c64;
-    const drift = Math.sin(i * 2.4) * 0.018;
-    crown.add(unit.pineSkirt, [drift, y, -drift], [width, height, width * 0.96], {
-      color, rotation: [0, i * 0.85, 0], keepColors: true, uvScale: giant ? [2.4, 2.4] : [1.3, 1.3],
-    });
-    if (giant && t < 0.7) {
-      crown.add(unit.pineSkirt, [-drift * 2, y + 0.03, drift * 2], [width * 0.86, height * 0.9, width * 0.86], {
-        color: t < 0.35 ? 0x3b7854 : 0x4c8b60, rotation: [0.05, i * 0.85 + 0.31, -0.05], keepColors: true, uvScale: [2.4, 2.4],
-      });
-    }
-  }
-  return { trunk: trunk.build(), crown: crown.build() };
-}
-
-export function buildForestTree(kind: "broad" | "conifer", giant: boolean): TreeGeometry {
-  return kind === "broad" ? buildBroadTree(giant) : buildConiferTree(giant);
-}
-
 /** 길가 빛버섯 한 무더기. 갓과 대가 함께 은은히 빛난다. */
 export function buildGlowMushroom(): BufferGeometry {
   const parts = new PartMerger();
@@ -343,27 +153,12 @@ export function buildBush(): BufferGeometry {
   return parts.build();
 }
 
-/** 원경 거목. 근경 수관과 같은 자리·폭·색의 덩어리 하나와 가는 줄기만 남긴다. */
-export function buildFarTree(kind: "broad" | "conifer"): BufferGeometry {
-  const parts = new PartMerger();
-  const spire = new ConeGeometry(0.5, 1, 6, 1, true);
-  if (kind === "broad") {
-    parts.add(getUnitGeometries().leafCrown, [0, 0.77, 0], [0.74, 0.46, 0.72], { color: 0x559e58, keepColors: true, uvScale: [2, 2] });
-  } else {
-    parts.add(spire, [0, 0.5, 0], [0.44, 0.44, 0.44], { color: 0x33694a, uvScale: [2, 2] });
-    parts.add(spire, [0, 0.79, 0], [0.31, 0.44, 0.31], { color: 0x468759, uvScale: [2, 2] });
-  }
-  spire.dispose();
-  return parts.build();
-}
-
 // ─── 고대 탑 ───────────────────────────────────────────────────────────────
 
 const STONE_TONES = [0xcbc3a4, 0xb3b59f, 0xd9cda8, 0xa2ab98] as const;
 const COURSE = 1.35;
 const BLOCKS = 15;
 /** 무너진 꼭대기에 나무가 뿌리내린 높이. */
-const TREE_BASE = 33;
 
 /** 각도별로 남은 벽 높이. 남서쪽이 크게 무너져 멀리서도 비스듬한 윤곽이 남는다. */
 function wallTop(angle: number): number {
@@ -439,55 +234,6 @@ export function buildGlowGeometry(ground: GroundHeight): BufferGeometry {
     }
     return parts.build();
   });
-}
-
-/** 탑 꼭대기에 뿌리내린 나무와 벽을 타고 내린 덩굴 잎. 탑 원점 기준. */
-export function buildTowerTreeCrown(): BufferGeometry {
-  const unit = getUnitGeometries();
-  const parts = new PartMerger();
-  const leaf = (x: number, y: number, z: number, w: number, h: number, color: number): void => {
-    parts.add(unit.leafCrown, [x, y, z], [w, h, w], { color, rotation: [z * 0.03, x + y, -x * 0.03], keepColors: true, uvScale: [2, 2] });
-  };
-  leaf(0.6, 46.4, 0.2, 13.0, 7.6, 0x8fce74);
-  leaf(5.2, 43.2, 2.0, 10.8, 6.2, 0x6db663);
-  leaf(-4.8, 43.6, -2.4, 11.0, 6.4, 0x62aa5c);
-  leaf(-1.0, 42.4, 5.2, 10.0, 5.8, 0x559e58);
-  leaf(1.6, 42.8, -5.2, 9.8, 5.8, 0x4c9152);
-  // 덩굴 세 줄기
-  for (const [angle, top, bottom] of [[2.35, 35, 17], [0.62, 39, 25], [4.9, 35, 13]] as const) {
-    for (let y = top; y > bottom; y -= 1.7) {
-      const a = angle + Math.sin(y * 0.6) * 0.14;
-      const r = towerRadius(y) + 0.1;
-      const size = 1.5 + 0.7 * hash2(y, angle);
-      leaf(Math.cos(a) * r, y, Math.sin(a) * r, size, size * 1.25, y % 3.4 < 1.7 ? 0x4b9650 : 0x68b05d);
-    }
-  }
-  return parts.build();
-}
-
-export function buildTowerTreeTrunk(): BufferGeometry {
-  const parts = new PartMerger();
-  parts.tube(9, 6, (t, out) => out.set(Math.sin(t * 3) * 0.7, TREE_BASE - 1 + t * 12, Math.cos(t * 2) * 0.4 - 0.4),
-    (t) => 1.35 * (1 - t * 0.55), barkColor(0.3), [2, 4]);
-  // 탑 밑에서 마당으로 뻗은 뿌리. 길이 닿는 남쪽은 비운다.
-  for (const [angle, reach] of [[3.35, 9], [3.9, 6.5], [4.6, 10], [5.3, 7.5], [6.0, 8.5], [2.75, 5.5]] as const) {
-    parts.tube(5, 6, (t, out) => {
-      const a = angle + Math.sin(t * 4) * 0.12;
-      const r = 5.6 + t * reach;
-      out.set(Math.cos(a) * r, 0.9 * (1 - t) ** 2 + 0.08, Math.sin(a) * r);
-    }, (t) => 0.62 * (1 - t * 0.7), barkColor(0.9), [1, 4]);
-  }
-  // 무너진 벽을 넘어 내려오는 뿌리
-  for (const [angle, length] of [[3.7, 19], [4.3, 13], [3.2, 10], [1.5, 8]] as const) {
-    parts.tube(5, 8, (t, out) => {
-      const over = Math.min(1, t * 3);
-      const y = TREE_BASE + 0.8 + Math.sin(over * Math.PI) * 1.4 - Math.max(0, t - 0.3) * length;
-      const r = Math.max(over * (towerRadius(y) + 0.22), 0.6);
-      const a = angle + Math.sin(t * 5) * 0.1;
-      out.set(Math.cos(a) * r, y, Math.sin(a) * r);
-    }, (t) => 0.44 * (1 - t * 0.7), barkColor(0.8), [1, 4]);
-  }
-  return parts.build();
 }
 
 /** 원경 탑: 무너진 윤곽과 색만 남긴다. */
@@ -595,42 +341,6 @@ export function buildRuinsGeometry(ground: GroundHeight): BufferGeometry {
 }
 
 // ─── 쓰러진 거목 ───────────────────────────────────────────────────────────
-
-export function buildFallenGiantTrunk(ground: GroundHeight): BufferGeometry {
-  const { ax, az, bx, bz, radiusA, radiusB } = FALLEN_GIANT;
-  const parts = new PartMerger();
-  const mossTop = (t: number, angle: number, out: Color): void => {
-    barkColor(0.01)(t, angle, out);
-    // tube의 up 축이 위를 향하므로 sin(angle)이 윗면이다.
-    out.lerp(BARK_MOSS, 0.85 * smoothstep(0.1, 0.8, Math.abs(Math.sin(angle)) * (0.8 + 0.2 * Math.sin(t * 23))));
-  };
-  const at = (t: number, out: Vector3): void => {
-    const x = ax + (bx - ax) * t;
-    const z = az + (bz - az) * t;
-    out.set(x, ground(x, z) + (radiusA + (radiusB - radiusA) * t) * 0.78, z);
-  };
-  parts.tube(14, 14, at, (t, angle) =>
-    (radiusA + (radiusB - radiusA) * t) * (1 + 0.06 * Math.cos(angle * 5) + 0.18 * Math.exp(-t * 14)), mossTop, [3, 8]);
-  const base = new Vector3();
-  at(0, base);
-  const length = Math.hypot(bx - ax, bz - az);
-  const dx = (bx - ax) / length;
-  const dz = (bz - az) / length;
-  // 뽑혀 올라온 뿌리판
-  for (let i = 0; i < 9; i += 1) {
-    const a = (i / 9) * Math.PI * 2 + 0.2;
-    const reach = 2.7 + 1.5 * hash2(i, 2.6);
-    parts.tube(5, 3, (t, out) => {
-      const r = 0.5 + t * reach;
-      out.set(
-        base.x + dx * (0.5 - t * t * 1.7) - dz * Math.cos(a) * r,
-        Math.max(base.y - 1.9, base.y + Math.sin(a) * r),
-        base.z + dz * (0.5 - t * t * 1.7) + dx * Math.cos(a) * r,
-      );
-    }, (t) => 0.66 * (1 - t * 0.78), barkColor(0.01), [1, 2]);
-  }
-  return parts.build();
-}
 
 /** 쓰러진 거목에 돋은 버섯과 새순. */
 export function buildFallenGiantGrowth(ground: GroundHeight): BufferGeometry {

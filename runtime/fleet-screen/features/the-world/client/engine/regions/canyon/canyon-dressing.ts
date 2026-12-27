@@ -1,5 +1,6 @@
 import type { Group } from "three";
 import { createInstancedBucketBuilder } from "../../instanced-buckets.js";
+import { plantTrees, treeMaterials } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { BRIDGE_POSTS, BUSHES, CACTI, DEAD_TREES, LAMP_POSTS, MARKERS, PILLARS, coordRandom } from "./canyon-layout.js";
 import { PLATEAU_Y } from "./canyon-shape.js";
@@ -9,7 +10,8 @@ const BUSH_TONES = [0x8fbf4d, 0xb7c74a, 0x6fae55];
 const BLOSSOMS = [0xff5f9e, 0xffd23f, 0xff7a3d];
 
 /** 선인장·덤불·등불 기둥. 모두 공유 재질 인스턴스다. */
-export function buildDressing({ materials, groundHeight }: RegionStageContext): Group {
+export function buildDressing(ctx: RegionStageContext): Group {
+  const { materials, groundHeight } = ctx;
   const b = createInstancedBucketBuilder();
   const soft = { castShadow: false };
 
@@ -67,23 +69,6 @@ export function buildDressing({ materials, groundHeight }: RegionStageContext): 
     b.addCylinder(materials.accent, [p.x, y + 0.3 + p.size, p.z], [0.98, p.size * 2, 0.98], [0.03, 0, coordRandom(p.x, p.z, 9) * 0.08], { color: sandstone[0] });
     b.addCylinder(materials.accent, [p.x + 0.06, y + 0.3 + p.size * 2, p.z], [1.16, 0.3, 1.16], [0.1, 0, 0.12], { color: sandstone[2] });
   }
-  for (const t of DEAD_TREES) {
-    b.withFrame(t.x, groundHeight(t.x, t.z) - 0.1, t.z, t.turn, t.size, () => {
-      const limb = (x: number, y: number, z: number, length: number, width: number, tiltX: number, tiltZ: number): void =>
-        b.addCylinder(materials.bark, [
-          x - Math.sin(tiltZ) * length * 0.5,
-          y + Math.cos(tiltZ) * Math.cos(tiltX) * length * 0.5,
-          z + Math.sin(tiltX) * length * 0.5,
-        ], [width, length, width], [tiltX, 0, tiltZ], { tapered: true });
-      limb(0, 0, 0, 2.5, 0.56, 0.06, 0.1);
-      limb(-0.2, 1.9, 0.1, 1.9, 0.34, 0.1, 0.72);
-      limb(-0.2, 2.1, 0.1, 1.7, 0.3, -0.25, -0.55);
-      limb(-1.15, 2.95, 0.2, 1.1, 0.18, 0.3, 0.1);
-      limb(0.45, 3.1, -0.15, 1, 0.16, 0.5, -0.95);
-      limb(-0.1, 1.4, 0, 1.2, 0.2, 0.95, -0.2);
-    });
-  }
-
   const lantern = (x: number, y: number, z: number): void => {
     b.addSphere(materials.lanternGlass, [x, y, z], [0.36, 0.42, 0.36], undefined, soft);
     b.addCone(materials.timber, [x, y + 0.27, z], [0.52, 0.24, 0.52], undefined, soft);
@@ -94,5 +79,9 @@ export function buildDressing({ materials, groundHeight }: RegionStageContext): 
     lantern(l.x, y + 2.38, l.z);
   }
   for (const p of BRIDGE_POSTS) lantern(p.x + Math.sign(p.x) * 0.42, PLATEAU_Y + 2.5, p.z);
-  return b.build("canyon-dressing");
+  const root = b.build("canyon-dressing");
+  plantTrees(root, "canyon-dead", treeMaterials(ctx), DEAD_TREES.map((tree) => ({
+    x: tree.x, y: groundHeight(tree.x, tree.z) - 0.1, z: tree.z, yaw: tree.turn, scale: tree.size,
+  })), true);
+  return root;
 }
