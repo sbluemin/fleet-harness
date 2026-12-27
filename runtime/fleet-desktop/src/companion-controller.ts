@@ -1910,11 +1910,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     quickShownTimer = null;
   };
 
-  /** `faded`면 화면이 다 비웠다고 알린 뒤에 숨긴다. 아니면 보이던 그림이 창에 남는다. */
+  /** `faded`면 카드나 갑판이 다 물러난 뒤에 숨긴다. 아니면 보이던 대화가 창에 그대로 남는다. */
   const hideChatWindow = (faded = false): void => {
     stopChatHits();
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    if (chatWindow.isVisible()) chatPictureLeft = !faded;
+    // 드러나기 전에 다시 닫힌 창에는 그 전의 대화가 아직 있다. 표시는 새 그림을 드러낼 때만 지운다.
+    if (!faded && chatWindow.isVisible()) chatPictureLeft = true;
     setChatBackgroundThrottling(chatWindow, true);
     try {
       // macOS 창은 내용물이 보인 채 숨기면 blur 페이드가 남아 먼저 투명하게 내린다.
@@ -1970,7 +1971,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     quickBubbles = [];
     quickBubbleVisuals = [];
     if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null && foldTimer === null) {
-      hideChatWindow();
+      hideChatWindow(true);
       if (shouldRelease) releaseChatFocus();
       emitChatTargetChanged();
     }
@@ -1984,7 +1985,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitChatTargetChanged();
     if (foldReleases) releaseChatFocus();
     // 안쪽이 스스로 비운 뒤에 숨긴다. 그림이 남은 채 숨기면 다음에 뜰 때 비친다.
-    setTimeout(() => { if (!chatOpen && foldTimer === null && quickFoldTimer === null) hideChatWindow(); }, DRAWN_MS * 2);
+    setTimeout(() => { if (!chatOpen && foldTimer === null && quickFoldTimer === null) hideChatWindow(true); }, DRAWN_MS * 2);
   };
 
   /** 끄는 제독을 따라 다른 모니터로 간다. */
