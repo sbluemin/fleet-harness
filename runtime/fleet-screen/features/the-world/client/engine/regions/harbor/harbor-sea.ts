@@ -4,6 +4,8 @@ import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-sh
 import { WORLD_CAMERA_FAR, WORLD_TERRAIN_SIZE, worldGlslFloat } from "../../world-scale.js";
 import type { RegionFrame, RegionSharedUniforms } from "../region-contract.js";
 import { REGION_PLACEMENTS, WORLD_WATER_Y } from "../region-layout.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../naval-base/layout.js";
+import { navalSeaDistance } from "../naval-base/ground.js";
 import { LAMP_POSTS, LIGHTHOUSE, shoreDistance, smooth } from "./harbor-ground.js";
 
 /**
@@ -110,6 +112,11 @@ void main() {
   // 넓은 해류 얼룩이 수평선까지 단색 판으로 보이지 않게 한다.
   float current = vnoise(p * vec2(0.012, 0.028) + vec2(uTime * 0.008, 0.0)) - 0.5;
   col *= 1.0 + current * 0.34 * depth + chop * 0.13 * mix(0.35, 1.0, mid);
+
+  #ifdef NAVAL_SEA
+  // 돌벽이 드리우는 좁은 그늘. 포말은 그 위에 겹친다.
+  col *= mix(0.62, 1.0, smoothstep(0.5, 4.8, d));
+  #endif
 
   // 얕은 물의 햇살 그물.
   if (fine > 0.01 && d < 26.0) {
@@ -221,12 +228,18 @@ export interface SeaSurface {
 }
 
 export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
-  const lights = [
+  const pier = NAVAL_BASE_LAYOUT.pier;
+  const lights = NAVAL_BASE_ENABLED ? [
+    ...[393, 405, 423, 441, 453, 471, 483, 501].map((x, i) =>
+      new Vector4(x, pier.z + (i % 2 ? 2.73 : -2.73), 7, 0.78)),
+    new Vector4(NAVAL_BASE_LAYOUT.signalTower.x + 29, NAVAL_BASE_LAYOUT.signalTower.z, 30, 0.95),
+  ] : [
     ...LAMP_POSTS.slice(4, 4 + LIGHT_COUNT - 1).map((l) => new Vector4(PLACE.x + l.x, PLACE.z + l.z, 5.5, 1)),
     new Vector4(PLACE.x + LIGHTHOUSE.x + 14, PLACE.z + LIGHTHOUSE.z, 26, 0.8),
   ];
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
+    defines: NAVAL_BASE_ENABLED ? { NAVAL_SEA: 1 } : {},
     transparent: true,
     depthWrite: false,
     fog: true,
@@ -275,7 +288,7 @@ function axis(start: number, bands: readonly (readonly [end: number, step: numbe
 
 /** 물가까지의 거리. 지형이 끝나는 변에서는 산줄기 밑에서 미리 깊어져, 그 너머 바다가 물가 없이 이어진다. */
 function seaDistance(x: number, z: number): number {
-  const d = shoreDistance(x, z);
+  const d = NAVAL_BASE_ENABLED ? Math.min(shoreDistance(x, z), navalSeaDistance(x, z)) : shoreDistance(x, z);
   const beyond = x - (LAND_END - 34);
   return beyond > 0 ? Math.max(d, Math.min(80, beyond * 3)) : d;
 }

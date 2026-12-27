@@ -108,3 +108,19 @@ export const NAVAL_BASE_LAYOUT = {
   destroyers: [{ x: 530, z: -228 }, { x: 548, z: -275 }],
   submarines: [{ x: 530, z: 220 }, { x: 530, z: 236 }, { x: 548, z: 267 }, { x: 548, z: 283 }],
 } as const;
+
+/** 월드 좌표, 북단부터 남단까지. 각 구간 x1은 바다 쪽 마감선이다. */
+const quays = NAVAL_BASE_LAYOUT.quays;
+const outer = [
+  { x0: 395, x1: 456, z0: 190, z1: 250, y: 3.2 },
+  { x0: 411, x1: 475, z0: 250, z1: 300, y: 3.2 },
+  { x0: 433, x1: 509, z0: 300, z1: 325, y: 4.5 },
+  { x0: 472, x1: 552, z0: 325, z1: NAVAL_BASE_LAYOUT.coast.z1, y: 6 },
+] as const;
+
+export const NAVAL_COAST = [
+  ...outer.map(q => ({ ...q, z0: -q.z1, z1: -q.z0 })).reverse(),
+  quays.shipyard, quays.north, quays.signal, quays.central, quays.recovery, quays.service,
+  { x0: 351, x1: 438, z0: 130, z1: 190, y: 3.2 },
+  ...outer,
+] as const;

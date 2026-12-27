@@ -1,7 +1,8 @@
+import { Color } from "three";
 import { harborSeaFloor } from "../harbor/harbor-ground.js";
 import type { RegionGround } from "../region-contract.js";
 import { WORLD_WATER_Y } from "../region-layout.js";
-import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
+import { NAVAL_BASE_LAYOUT as base, NAVAL_COAST } from "./layout.js";
 
 const { center, radius, gateApproach, headquarters, pier, plazaY, quays, slipway } = base;
 
@@ -31,16 +32,45 @@ function deckHeight(lx: number, lz: number): number | null {
   if (onPier(x, z) || (x >= pier.deck.x0 - 1 && x < pier.deck.x0 && z >= pier.deck.z0 && z <= pier.deck.z1)) return pier.y;
   const s = headquarters.stairs;
   if (inside(x, z, s)) return plazaY + s.rise * ramp(s.z1, s.landingZ, z);
+  const quay = coastAt(z);
+  if (quay && x >= Math.max(quay.x0, center.x) && x <= quay.x1) return navalGroundHeight(x, z);
   return null;
 }
 
-const platforms = Object.values(quays);
+/** 육지·석축·바다가 같은 단면을 쓴다. 구역 이음에서는 더 넓은 쪽이 끝까지 닫힌다. */
+export function coastAt(z: number) {
+  if (Math.abs(z) > base.coast.z1) return undefined;
+  for (let i = 0; i < NAVAL_COAST.length; i++) {
+    const q = NAVAL_COAST[i]!;
+    if (z > q.z1) continue;
+    const next = NAVAL_COAST[i + 1];
+    return next && z === q.z1 && next.x1 > q.x1 ? next : q;
+  }
+}
+
+function berthFloor(lx: number, lz: number, original: number): number {
+  const floor = harborSeaFloor(lx, lz, original);
+  if (lx < 0) return floor;
+  const q = coastAt(lz);
+  if (!q) return floor;
+  const x = lx + center.x;
+  // 안벽 아래까지 바닥을 내리고, 외항과 산이 만나는 마지막 24m는 원래 지형에 잇는다.
+  const end = ramp(base.coast.z1, base.coast.z1 - 24, Math.abs(lz));
+  const cut = ramp(q.x1 - 5, q.x1, x) * end;
+  return floor + (Math.min(floor, WORLD_WATER_Y - 9.5) - floor) * cut;
+}
+
+/** 시각 물가용 거리. 안벽 밑으로 수면을 조금 넣어 파도와 타일 사이의 틈을 막는다. */
+export function navalSeaDistance(lx: number, lz: number): number {
+  const q = coastAt(lz);
+  return q ? lx + center.x - q.x1 + 1.2 : Infinity;
+}
 
 /** 외항을 포함해 부두가 점유하는 평면. 성벽 서쪽은 반원이고 서문 앞만 길과 이음새를 둔다. */
 function hasLand(x: number, z: number): boolean {
   if (x <= center.x && (x - center.x) ** 2 + (z - center.z) ** 2 <= radius * radius) return true;
-  for (const q of platforms) if (inside(x, z, q)) return true;
-  return false;
+  const q = coastAt(z);
+  return !!q && x >= q.x0 && x <= q.x1;
 }
 
 function onApproach(x: number, z: number): boolean {
@@ -49,7 +79,7 @@ function onApproach(x: number, z: number): boolean {
 }
 
 function coverage(lx: number, lz: number): number {
-  if (lx < gateApproach.startX - center.x || lx > radius + 6 || Math.abs(lz) > 190) return 0;
+  if (lx < gateApproach.startX - center.x || lx > 190 || Math.abs(lz) > base.coast.z1) return 0;
   const x = lx + center.x;
   const z = lz + center.z;
   if (lx * lx + lz * lz < radius * radius || hasLand(x, z) || onPier(x, z)) return 1;
@@ -62,10 +92,11 @@ function coverage(lx: number, lz: number): number {
 
 /** 월드 좌표. 서문~전시관~광장은 하나의 수평면으로 두고, 고도 변화는 건물 바깥에서 끝낸다. */
 export function navalGroundHeight(x: number, z: number): number {
+  if (Math.abs(z) >= 190) return 3.2 + 2.8 * ramp(288, 336, Math.abs(z));
   if (z <= quays.central.z0) {
     // 사령부 동관은 평탄하게 두고 신호탑 길은 북쪽 조선소와 남쪽 광장에서 올라간다.
     const north = ramp(-105, -121, z);
-    const east = ramp(376, 397, x);
+    const east = ramp(391, 397, x);
     const rise = Math.min(ramp(-65, -78, z), ramp(-110, -103, z));
     return plazaY + (quays.north.y - plazaY) * north +
       (quays.signal.y - plazaY) * rise * east;
@@ -78,25 +109,53 @@ export function navalGroundHeight(x: number, z: number): number {
   return shelf + (slipwayHeight(z) - quays.recovery.y) * across;
 }
 
+const grass = new Color(0x91bc5b);
+
+function lawn(x: number, z: number): number {
+  if (x >= 362 || (x < 299 && z >= -35 && z <= -25)) return 0;
+  if (x >= 299 && z >= -60 && z <= -6) return 0;
+  if (z >= -97 && z < -60 && x > 278) return 0;
+  const edge = Math.max(0, Math.max(-60 - z, z + 6, 299 - x));
+  return ramp(362, 332, x) * ramp(0, 4, edge);
+}
+
 export const navalGround: RegionGround = {
   meshStep: 1,
   coverage,
   outer: {
-    height: harborSeaFloor,
+    height: berthFloor,
     waterLevel: (lx) => lx < -90 ? null : WORLD_WATER_Y,
   },
   height(lx, lz, baseY) {
     const x = lx + center.x;
     const z = lz + center.z;
     if (!hasLand(x, z) && !onApproach(x, z)) return baseY;
+    // 상판 아래의 저해상도 지형이 마감면과 겹치지 않게 한다.
+    const q = coastAt(z);
+    if (q && x >= Math.max(q.x0, center.x) + 1 && x <= q.x1) {
+      return Math.min(baseY, navalGroundHeight(x, z) - 0.3);
+    }
     return navalGroundHeight(x, z);
   },
   deckHeight,
   waterLevel: () => WORLD_WATER_Y,
   surface: () => "stone",
-  meadow: () => 0,
-  tint(_x, _z, _y, out) {
-    out.setHex(0xc9c4af);
+  blocked(lx, lz) {
+    const x = lx + center.x;
+    if (onPier(x, lz)) {
+      if (inside(x, lz, pier.lookout)) return lz > pier.lookout.z1 - 0.45;
+      return x > pier.deck.x1 - 0.6 || lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
+    }
+    if (Math.abs(lz) >= 240) return true;
+    const q = coastAt(lz);
+    if (!q || x < q.x1 - 0.6) return false;
+    return lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
+  },
+  meadow(lx, lz) {
+    return lawn(lx + center.x, lz);
+  },
+  tint(lx, lz, _y, out) {
+    out.setHex(0xc9c4af).lerp(grass, lawn(lx + center.x, lz));
     return 1;
   },
 };
