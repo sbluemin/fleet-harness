@@ -5,6 +5,7 @@ import { disposeObjectTree } from "../../../instanced-buckets.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
+import { batchHorizon } from "./horizon.js";
 import { works, watch } from "./index.js";
 
 // 마감석 윗면은 보행 판정보다 18mm 높다.
@@ -87,8 +88,12 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
   const contact = loader.load(new URL("./contact.webp", import.meta.url).href);
   contact.colorSpace = SRGBColorSpace;
   const { meadowNightUniform: night, windTimeUniform: time } = ctx.core;
+  const detail = new Group();
+  detail.name = "port-detail";
+  parent.add(detail);
+  const pending: Promise<void>[] = [];
   function mount(url: URL, name: string, x: number, y: number, z: number, distance: number) {
-    void loadNavalModel(url).then(({ scene }) => {
+    const task = loadNavalModel(url).then(({ scene }) => {
       if (disposed) {
         disposeObjectTree(scene);
         return;
@@ -109,21 +114,22 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
       lod.position.set(x, y, z);
       lod.addLevel(scene, 0);
       lod.addLevel(scene.getObjectByName("Distant") ?? new Group(), distance, 0.12);
-      parent.add(lod);
+      detail.add(lod);
       if (name === "outer-mole") {
         const south = lod.clone();
         south.scale.z = -1;
         south.position.z = layout.breakwaters[1].z;
-        parent.add(south);
+        detail.add(south);
       }
       if (name === "submarine-pier") {
         const outer = lod.clone();
         outer.position.set(pen.x + 19, y, (layout.submarines[2].z + layout.submarines[3].z) / 2);
-        parent.add(outer);
+        detail.add(outer);
       }
     }).catch((error: unknown) => {
       if (!disposed) console.warn("[the-world]", name, error);
     });
+    pending.push(task);
   }
   mount(new URL("./quay.glb.gz", import.meta.url), "shipyard-crane", yard.x, layout.quays.shipyard.y + finishOffset, yard.z, 105);
   mount(new URL("./signal.glb.gz", import.meta.url), "signal-fort", tower.x, tower.y, tower.z, 165);
@@ -142,6 +148,10 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
   mount(new URL("./north-cables.glb.gz", import.meta.url), "cable-shop", outerX, layout.quays.shipyard.y, north.z - 10, 150);
   mount(new URL("./south-pump.glb.gz", import.meta.url), "transfer-station", outerX, layout.quays.service.y, layout.breakwaters[1].z + 10, 150);
   mount(new URL("./mole.glb.gz", import.meta.url), "outer-mole", north.x, 6, north.z, 195);
+
+  void Promise.all(pending).then(() => {
+    if (!disposed) batchHorizon(detail, night);
+  }).catch((error: unknown) => console.warn("[the-world] Port horizon", error));
 
   const beam = createLighthouseBeam();
   beam.root.position.set(tower.x, tower.y + 33, tower.z);
