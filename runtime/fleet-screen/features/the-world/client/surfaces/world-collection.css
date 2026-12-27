@@ -302,7 +302,13 @@
   font-size: var(--t-sm);
   animation: the-world-prop-arrive .38s var(--ease-spring) both;
 }
-/* 오른쪽 활동 패널(최대 376px)과 여백을 제외한 영역 중앙에 놓는다. */
+/* 꾸미기 시트는 획득 카드 뒤에, 활동 패널은 앞에 렌더링된다. */
+.the-world-prop-pop:has(~ .the-world-customizer-sheet) {
+  top: 60px;
+  align-items: safe center;
+}
+/* 오른쪽 패널(최대 376px)과 여백을 제외한 영역 중앙에 놓는다. */
+.the-world-prop-pop:has(~ .the-world-customizer-sheet),
 :is(.the-world-snowman-panel, .the-world-shell-snack-sheet, .the-world-onsen-card, .the-world-scenic-card) ~ .the-world-prop-pop {
   --activity-space: calc(100% - var(--world-sidebar-inset, 0px));
   left: calc(var(--world-sidebar-inset, 0px) + (var(--activity-space) - 400px) / 2);
@@ -311,6 +317,7 @@
 }
 @container (max-width: 1120px) {
   /* 나란히 놓을 자리가 좁을 때는 패널 위로 분리한다. */
+  .the-world-prop-pop:has(~ .the-world-customizer-sheet),
   :is(.the-world-snowman-panel, .the-world-shell-snack-sheet, .the-world-onsen-card, .the-world-scenic-card) ~ .the-world-prop-pop {
     left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
     top: 60px;
@@ -319,6 +326,15 @@
     padding: 8px;
     gap: 6px;
     overflow: auto;
+  }
+  .the-world-prop-pop:has(~ .the-world-customizer-sheet) .the-world-prop-art {
+    flex-basis: 56px;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+  }
+  .the-world-prop-pop ~ .the-world-customizer-sheet {
+    top: 172px;
+    max-height: calc(100% - 196px);
   }
   :is(.the-world-snowman-panel, .the-world-shell-snack-sheet):has(~ .the-world-prop-pop) {
     top: 168px;
