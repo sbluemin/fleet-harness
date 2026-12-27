@@ -126,6 +126,11 @@ export const GROUND: RegionGround = {
     const patch = Math.sin(x * 0.19 + Math.sin(z * 0.16)) * Math.cos(z * 0.23);
     const fleck = Math.cos(x * 1.57 - z) * Math.sin(x + z * 1.76);
     out.setRGB(0.74 + patch * 0.19, 0.34 + patch * 0.14 + fleck * 0.065, 0.053 + patch * 0.038);
+    // 낙엽이 엷어지는 초원 경계에만 올리브빛을 섞는다.
+    const grass = smooth((Math.hypot(x, z) - 32) / 43) * (0.24 - patch * 0.08);
+    out.r += (0.24 - out.r) * grass;
+    out.g += (0.46 - out.g) * grass;
+    out.b += (0.078 - out.b) * grass;
     return 0.86 + patch * 0.12;
   },
 };

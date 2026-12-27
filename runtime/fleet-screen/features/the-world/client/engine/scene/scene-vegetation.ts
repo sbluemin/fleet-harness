@@ -13,6 +13,7 @@ import {
   type Vector4,
 } from "three";
 
+import tuft from "../../assets/models/grass/meadow.json";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import {
@@ -126,7 +127,7 @@ const MAX_FLOWERS = WORLD_MAX_FLOWERS;
 /** 들꽃 모델을 두 다발씩 놓는 군락 수. */
 const MAX_WILDFLOWER_MODEL_SPOTS = 68;
 /** 초원 색에 섞는 풀잎 색. */
-const GRASS_COLORS = [0x52c258, 0x6bd460, 0x42aa4e, 0x80dc67, 0x5db954] as const;
+const GRASS_COLORS = [0x43b253, 0x73d457, 0x349f52, 0x91d854, 0x55c758] as const;
 const FLOWER_COLORS = [
   0xf5f0e2, // 데이지 크림
   0xf0e3b0, // 미나리아재비 파스텔 골드
@@ -155,46 +156,15 @@ export function initVegetationState(ctx: SceneContext): void {
   ctx.vegetation.horizonCanopyNightTint = new Color(0x476186);
 }
 
+// Blender의 휜 속잎 5장과 낮은 겉잎 3장. GLB 정점 스트림을 미리 풀어 첫 구획부터 같은 메시를 쓴다.
+// blade는 잎 안의 상대 높이(1 - glTF V)와 잎마다 고정한 바람 위상이다.
 function createGrassTuftGeometry(): BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const bladeData: number[] = [];
-  const indices: number[] = [];
-  // 잎끝 x·높이·z, 반폭, 밑동 방향, 잎허리 비틀림. 바깥 잎은 낮게 젖히고 속잎은 길게 세운다.
-  const blades = [
-    [-0.24, 0.24, -0.08, 0.053, -0.62, 0.44],
-    [-0.11, 0.41, 0.15, 0.044, 0.76, -0.35],
-    [0.04, 0.50, -0.04, 0.047, -0.28, 0.52],
-    [0.16, 0.36, 0.13, 0.052, -1.08, -0.42],
-    [0.23, 0.21, -0.12, 0.057, 0.48, 0.38],
-    [-0.05, 0.32, -0.21, 0.040, 1.32, -0.56],
-  ] as const;
-  for (const [tipX, tipY, tipZ, halfW, yaw, twist] of blades) {
-    const first = positions.length / 3;
-    // 밑동과 허리의 양쪽 모서리가 법선을 달리 받아, 정면에서도 접힌 잎의 빛과 그늘이 갈린다.
-    for (const h of [0, 0.62]) {
-      const angle = yaw + (h === 0 ? 0 : twist);
-      const dx = Math.cos(angle);
-      const dz = Math.sin(angle);
-      const spread = h === 0 ? 0.23 : 0.49;
-      const width = h === 0 ? halfW : halfW * 0.68;
-      for (const side of [-1, 1]) {
-        positions.push(tipX * spread + side * dx * width, tipY * h, tipZ * spread + side * dz * width);
-        normals.push(side * dx * 0.32, 1, side * dz * 0.32);
-        bladeData.push(h, twist);
-      }
-    }
-    positions.push(tipX, tipY, tipZ);
-    normals.push(tipX, 1, tipZ);
-    bladeData.push(1, twist);
-    // 잎마다 정점 5개를 공유하며 기존 3삼각형을 유지한다.
-    indices.push(first, first + 1, first + 3, first, first + 3, first + 2, first + 2, first + 3, first + 4);
-  }
   const geo = new BufferGeometry();
-  geo.setIndex(indices);
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-  geo.setAttribute("aBlade", new BufferAttribute(new Float32Array(bladeData), 2));
+  geo.setIndex(tuft.index);
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(tuft.position), 3));
+  geo.setAttribute("normal", new BufferAttribute(new Float32Array(tuft.normal), 3));
+  geo.setAttribute("color", new BufferAttribute(new Float32Array(tuft.color), 3));
+  geo.setAttribute("aBlade", new BufferAttribute(new Float32Array(tuft.blade), 2));
   geo.computeBoundingSphere();
   return geo;
 }
@@ -209,11 +179,12 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
   const grassBladeGeo = (ctx.vegetation.grassBladeGeo = createGrassTuftGeometry());
   const grassMat = (ctx.vegetation.grassMat = new MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.84,
+    vertexColors: true,
+    roughness: 0.93,
     metalness: 0.0,
     side: DoubleSide,
   }));
-  grassMat.customProgramCacheKey = () => "the-world-grass-v5";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v6";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -272,14 +243,15 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        vec3 bladeGrad = mix(vec3(0.50, 0.69, 0.62), vec3(1.04, 1.08, 0.94), vBladeH);
-        bladeGrad += vec3(0.50, 0.20, 0.04) * smoothstep(0.52, 1.0, vBladeH);
+        // 잎허리는 청록빛, 볕을 받는 잎끝은 노랑이 감돌도록 정점 색 위에 얹는다.
+        vec3 bladeGrad = mix(vec3(0.87, 0.92, 1.0), vec3(0.64, 0.82, 0.92), smoothstep(0.0, 0.45, vBladeH));
+        bladeGrad += vec3(1.82, 0.52, 0.10) * smoothstep(0.48, 1.0, vBladeH);
         // 바람이 스칠 때 잎끝이 햇살을 머금고 연둣빛으로 반짝이는 효과 (밤에는 차분하게 억제)
         bladeGrad *= mix(1.0, 1.10, vGust * vBladeH * (1.0 - uNight * 0.75));
         diffuseColor.rgb *= bladeGrad;
         // 야간 무드 대비: 밤에 형광 녹색 채도를 차분한 지브리 미드나잇 블루/슬레이트로 톤 다운
         float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.24, 0.38, 0.56), vBladeH) * max(0.35, gLuma * 1.45);
+        vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.20, 0.35, 0.45), vBladeH) * max(0.35, gLuma * 1.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
         // 눈 날씨 풀 포기 전체 눈 덮임 (연한 초록 기운 제거 · 지면 설경과 자연스럽게 일체화, uSnow=0 불변)
         if (uSnow > 0.005) {
@@ -1507,18 +1479,22 @@ function flowerGroundAt(
 const foliageDummy = new Object3D();
 const foliageColor = new Color();
 const foliageTint = new Color();
-const grassDeep = new Color(0x348f48);
-const grassGold = new Color(0x95da5e);
+const grassDeep = new Color(0x348e48);
+const grassGold = new Color(0x9ce05a);
 
 function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index: number, spread: number): void {
   foliageDummy.position.set(x, y - 0.02, z);
   foliageDummy.rotation.set((hash2(x, z) - 0.5) * 0.24, hash2(z, x) * Math.PI * 2, (hash2(x + 3, z) - 0.5) * 0.24);
   const sc = (0.96 + hash2(x * 2, z * 2) * 0.88) * spread;
-  foliageDummy.scale.set(sc, sc * (0.90 + hash2(index, 3.1) * 0.56), sc);
+  // 한 구획 안에서 낮고 넓은 포기와 키가 큰 속잎을 섞는다.
+  const sun = meadowSunPatch(x, z);
+  const growth = hash2(index, 3.1) * 0.7 + sun * 0.3;
+  const width = sc * (1.08 - growth * 0.13);
+  foliageDummy.scale.set(width, sc * (0.82 + growth * 0.59), width);
   foliageDummy.updateMatrix();
   foliageColor
     .copy(grassDeep)
-    .lerp(grassGold, meadowSunPatch(x, z))
+    .lerp(grassGold, sun)
     .lerp(foliageTint.setHex(GRASS_COLORS[index % GRASS_COLORS.length]!), 0.56);
   pushFoliage(ctx.vegetation.grassTiles, x, y, z, foliageDummy.matrix, foliageColor);
 }
