@@ -16,7 +16,7 @@ import {
 } from "three";
 import { landmark } from "../landmark-model.js";
 import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
-import { type RegionStageContext } from "../region-contract.js";
+import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { PaintedMeshBuilder, paintSnowRock, SNOW, transformOf } from "./alpine-geometry.js";
 import {
   ALPINE_CAIRN,
@@ -350,7 +350,7 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
   return geo;
 }
 
-export function addTrees(root: Group, ctx: RegionStageContext): void {
+export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFrame) => void {
   const trees = treeMaterials(ctx);
   for (const variant of [0, 1]) {
     for (const list of byQuadrant(ALPINE_TREES.filter((t) => t.variant === variant))) {
@@ -358,6 +358,7 @@ export function addTrees(root: Group, ctx: RegionStageContext): void {
         list.map((t) => ({ ...t, y: ctx.groundHeight(t.x, t.z) - 0.25 })), true);
     }
   }
+  return () => {};
 }
 
 export function addProps(root: Group, ctx: RegionStageContext, solid: Material) {

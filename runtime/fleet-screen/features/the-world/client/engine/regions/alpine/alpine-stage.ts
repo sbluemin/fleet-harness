@@ -13,7 +13,7 @@ const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const solid = createAlpineSolidMaterial();
-  addTrees(root, ctx);
+  const updateTrees = addTrees(root, ctx);
   root.add(solidMesh(buildCliffGeometry(ctx), solid));
   const ice = addTrailAndIce(root, ctx);
   const addLightsAndFlags = addProps(root, ctx, solid);
@@ -25,6 +25,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
     root,
     update(frame) {
       nearDrawnAt.set(ctx, frame.elapsed);
+      updateTrees(frame);
       updateWaterAndTrail(frame);
     },
   };
