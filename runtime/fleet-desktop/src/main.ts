@@ -2813,10 +2813,7 @@ async function boot(): Promise<void> {
     ownScreenDisposeHook = null;
   }, {
     onReveal: () => {
-      if (!consoleShown || !companionControllerRef) return;
-      if (!companionControllerRef.getState().chatOpen || companionControllerRef.getChatTarget().talk.form === "quick") {
-        companionControllerRef.openChat();
-      }
+      if (consoleShown) companionControllerRef?.revealScreen();
     },
     onClose: () => consoleShown && companionControllerRef?.closeScreen() === true,
     shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isAlive() === true,

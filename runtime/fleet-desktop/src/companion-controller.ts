@@ -269,6 +269,7 @@ export interface CompanionController {
   getChatTarget(): CompanionChatTarget;
   getInitialBounds(): CompanionBounds;
   prepareScreen(): void;
+  revealScreen(): void;
   closeScreen(): boolean;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
   toggleEnabled(): CompanionStateSnapshot;
@@ -575,6 +576,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let talk: AdmiralTalk = ADMIRAL_TALK_AWAY;
   let chatOpen = false;
   let chatConnectionId: string | null = null;
+  // 퀵 입력은 기본 제독을 따르고, Dock·트레이는 마지막으로 열었던 화면을 따른다.
+  let lastScreenConnectionId: string | null = null;
   let chatAnchor: CompanionAnchor | null = null;
   let quickHeight = QUICK_DEFAULT_HEIGHT;
   let chatOverflow: CompanionChatOverflow = NO_CHAT_OVERFLOW;
@@ -2357,6 +2360,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       quickBubbleVisuals = [];
     }
     chatConnectionId = connectionId;
+    if (next.form === "chat") lastScreenConnectionId = connectionId;
     if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
       emitChatTargetChanged();
       return { ok: true };
@@ -2622,11 +2626,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!chatWindow || chatWindow.isDestroyed()) bindChat();
       if (chatOpen) return;
       setTalk(stepAdmiralTalk(talk, { type: "chat" }));
-      chatConnectionId = resolveAllowedConnectionId();
+      chatConnectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
+      lastScreenConnectionId = chatConnectionId;
       placeCard(chatBounds(), true);
       startChatHits();
       emitChatTargetChanged();
       emitStateChanged();
+    },
+
+    revealScreen(): void {
+      if (chatOpen && talk.form !== "quick") return;
+      const connectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
+      const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
+      clearPendingSelection();
+      runTalk({ type: "chat" }, { connectionId, ...(anchor ? { anchor } : {}) });
     },
 
     closeScreen(): boolean {

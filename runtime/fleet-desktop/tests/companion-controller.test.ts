@@ -1971,7 +1971,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       { on: vi.fn(), quit: vi.fn() } as never,
       async () => mainWin as never,
       async () => undefined,
-      { onReveal: () => { controller.openChat(); } },
+      { onReveal: () => controller.revealScreen() },
     );
     lifecycle.attachWindow(mainWin as never);
     closeHandler?.({ preventDefault: vi.fn() });
@@ -2339,6 +2339,20 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.resetPosition();
       expect(saved.position).toBeUndefined();
       expect(emitted.some((e) => e.topic === "companion.positionReset")).toBe(true);
+
+      // A lifecycle reveal returns to the last screen server even after a quick input on the home Admiral.
+      controller.talk({ event: { type: "chat" }, connectionId: "remote-1" });
+      controller.closeScreen();
+      controller.talk({ event: { type: "press" } });
+      expect(controller.getChatTarget().connectionId).toBe("home");
+      controller.closeScreen();
+      controller.revealScreen();
+      expect(controller.getChatTarget().connectionId).toBe("remote-1");
+      controller.closeScreen();
+      controller.setConnections([{ id: "home", kind: "home", label: "macOS 로컬" }]);
+      controller.revealScreen();
+      expect(controller.getChatTarget().connectionId).toBe("home");
+      controller.closeScreen();
 
       // Phase 4: setPreferences persists & emits preferencesChanged.
       const prefSnap = controller.setPreferences({ motionMode: "lively" });
