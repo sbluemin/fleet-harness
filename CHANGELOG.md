@@ -5,6 +5,63 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.378.0] - 2026-12-27
+
+### fleet-console
+
+#### Added
+- See who is working in each Fleet Browser tab in the @ menu, follow document changes in your draft, and pick a replacement for a closed tab.
+- Find a Commodore on mobile by searching the latest message preview, or open a group chat directly from the navigation drawer.
+- Show the Admiral's recent replies as floating speech bubbles above the quick input so you can catch up on context immediately without shifting the composer.
+- Resume a Commodore chat at the first new reply and see unread counts beside Commodores and TaskForces in the sidebar.
+- Agents can identify Fleet Browser tabs in their space by the tab numbers and aliases you see.
+
+#### Changed
+- See who the Admiral asked under each reply, then get one combined answer that quotes your questions, points out what the first reply got wrong, and lets you ask again when a Commodore doesn't answer.
+- In narrow Flow windows, press Enter to jump to the only column with search results, or Tab after selecting a column to focus its first card.
+- See the receiving Commodore's avatar and name beside Send while writing instructions in Flow objective details.
+- Keep draft feedback when switching reviews, and see why a review was returned and who takes it next.
+- See which objective a question belongs to and whether you can select multiple answers.
+- Keep objective searches separate for each Commodore and jump to a matching Commander reply without opening a duplicate.
+- Answer questions in succession in Companion quick input. Press Esc to return to your Admiral draft without losing an unfinished answer.
+- Update Fleet Chrome to 0.1.13 to hide the live preview while you control a tab. Sharing resumes when you return control.
+- Switching Chrome tabs ends capture and preserves the recording so far. Call stop within two minutes to save the file.
+- Fleet Chrome remembers each tab's screen size and theme during a turn and hides the cursor in screenshots by default.
+- In a Commodore chat, the @ menu lists other Commodores first and groups only the current Commodore's commanders below them.
+- Choose whether to insert an Admiral example before your draft or replace the draft.
+- Pasting a single matching @name in a TaskForce now selects that recipient. You can undo the selection or choose between members with the same name.
+
+#### Fixed
+- Going back from a mobile Flow card returns to the filtered list without an overlapping Home button.
+- Hide the option to extend the scope of Swarm and Voyage objectives during review.
+- Fleet Browser stops an agent's click if a list refresh puts a different item next to the button.
+- Agents can no longer fill read-only or disabled fields in Fleet Browser.
+- Fleet Browser keeps the tab you select while a new tab is opening.
+- Right-click an objective in the desktop Admiral chat to open, rename, schedule, or archive it, and undo the archive, as in Console.
+- Show the same model names as Console for members that have not started yet in the desktop Admiral chat.
+- The small Chrome preview now shows the agent's latest action.
+- Fleet Chrome blocks clicks on replaced rows and behind the control bar, respects locked fields, and keeps drafts open when Enter adds a line.
+- Agents can scroll narrow Chrome pages without specifying coordinates and attach files by the field's name.
+- Fit an enlarged Companion window to a smaller monitor when you drag it there, and restore its size on the larger one.
+- Drag the empty part of Flow's top row to move its window, including after enlarging it.
+- On mobile, the memory map now uses the full width, with statistics you can expand below it.
+- On mobile, you can open a personal chat from a TaskForce and return to its member list. Checking the list while editing a topic keeps your changes.
+- Claude and Codex Commanders and members can find and run project skills from registered Theaters again.
+
+### fleet-desktop
+
+#### Added
+- Show the Admiral's recent replies as smooth, full-bleed speech bubbles above the desktop quick input, passing clicks through empty gaps between bubbles.
+
+#### Changed
+- Find a Companion chat by name or its last message, and jump to the latest reply while reading older messages from a Commodore.
+- Select a Commodore's question mark to open a single pending review. Reviews you collapse in the Admiral chat stay collapsed when you switch away and back.
+- Keep the desktop Admiral active alongside the Console window instead of switching modes when closing Console, and keep the in-Console Admiral for browser-only sessions.
+- Remember "Hide Admiral" across app restarts while still letting shortcuts, search, and Flow open the chat window without showing the desktop avatar, and move the desktop Admiral shortcut to Settings > Shortcuts.
+
+#### Fixed
+- Fleet Browser now attaches the screen you started annotating, even if the page changes. Undo restores deleted pins and their comments, and you can finish a draft comment before attaching.
+
 ## [1.377.0] - 2026-12-26
 
 ### fleet-console
