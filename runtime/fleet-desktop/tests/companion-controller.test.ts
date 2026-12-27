@@ -1232,9 +1232,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
       const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; enlarge?: string; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
       let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
+      const saveScreen = vi.fn();
       const showMainWindow = vi.fn();
       const controller = createCompanionController({
         platform: "win32",
+        screenBounds: { load: () => null, save: saveScreen },
         store: { load: () => saved, save: (next) => { saved = next; } },
         initialLocale: "ko",
         initialTheme: "dark",
@@ -1378,7 +1380,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
-      expect(saved.screenSize).toBeUndefined();
+      expect(saveScreen).toHaveBeenCalledTimes(1);
       // The enlarged card moves too, and shrinks back as far from its first place as it was moved.
       controller.enlargeChat({ on: true });
       const wide = targets.at(-1)!.card;
@@ -1439,7 +1441,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(chosen.width).toBeGreaterThan(1024);
       expect(chosen.height).toBeGreaterThan(700);
       expect(carry({ x: 1600, y: 200 }, { x: 900, y: 200 }, -300)).toEqual(expect.toSatisfy(inside));
-      expect(saved.screenSize).toEqual(chosen);
+      expect(saveScreen).toHaveBeenLastCalledWith(expect.objectContaining(chosen));
       expect(carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40)).toMatchObject(chosen);
       controller.dispose();
     } finally {

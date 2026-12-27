@@ -65,7 +65,7 @@ import {
 } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
-import type { CompanionStateStore } from "./desktop-state.js";
+import type { CompanionStateStore, WindowStateStore } from "./desktop-state.js";
 import { chatHitBounds, clipBounds, containsBounds, NO_CHAT_OVERFLOW, roomAround, unionBounds, type CompanionChatOverflow } from "./companion-chat-room.js";
 import { isKoreanMenuLocale } from "./menu.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
@@ -214,6 +214,7 @@ export interface CompanionDisplaySource {
 export interface CompanionControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly store: CompanionStateStore;
+  readonly screenBounds?: WindowStateStore;
   readonly initialLocale: string;
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
@@ -432,9 +433,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sessionActive = false;
   // 숨김은 저장해 앱을 다시 켜거나 업데이트 재시작 뒤에도 유지한다.
   let snoozed = prefs.snoozed === true;
-  let preferredSize = prefs.screenSize ?? DEFAULT_SCREEN_SIZE;
+  const savedScreen = deps.screenBounds?.load();
+  let preferredSize = savedScreen ? { width: savedScreen.width, height: savedScreen.height } : DEFAULT_SCREEN_SIZE;
+  let preferredPosition = savedScreen ? { x: savedScreen.x, y: savedScreen.y } : null;
+  const saveScreen = (bounds: Pick<CompanionBounds, "x" | "y">): void => {
+    preferredPosition = { x: bounds.x, y: bounds.y };
+    deps.screenBounds?.save({ ...preferredPosition, ...preferredSize, maximized: false });
+  };
   let pinnedDisplayId: number | undefined = prefs.displayId;
-  let activeDisplayId: number | undefined = prefs.displayId;
+  let activeDisplayId: number | undefined = prefs.displayId ?? (savedScreen ? deps.displays.getDisplayMatching?.(savedScreen)?.id : undefined);
   let position: CompanionSavedPosition | undefined = prefs.position;
   let shortcutEnabled = prefs.shortcut?.enabled ?? true;
   let shortcutAccelerator =
@@ -451,7 +458,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deps.store.save({
       enabled,
       ...(snoozed ? { snoozed: true } : {}),
-      screenSize: preferredSize,
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
@@ -1110,6 +1116,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
   const chatBounds = (): CompanionBounds => {
     if (talk.form === "quick") return quickBounds();
+    if (!chatAnchor && preferredPosition) {
+      return fitCompanionBounds(workArea, { ...preferredPosition, ...preferredSize });
+    }
     const near = computeCompanionChatBounds(workArea, chatAnchor, preferredSize);
     // 제독이 카드로 들어가므로 그 옆 자리가 좁아도 사이드바나 사람이 고른 폭을 줄이지 않는다.
     if (chatAnchor && near.width >= preferredSize.width) return near;
@@ -3029,7 +3038,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (chatPlaced !== null) chatPlaced = { x: next.x, y: next.y };
         if (changed) {
           preferredSize = { width: next.width, height: next.height };
-          savePrefs();
+          saveScreen(next);
         }
         applyChatHits();
       }
@@ -3099,6 +3108,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatPlaced = { x: placed.x, y: placed.y };
       placeCard({ x: nextX, y: nextY, width, height }, crossed);
       if (phase === "end") {
+        saveScreen(placed);
         moveStart = null;
         moveHome = null;
         applyChatHits();

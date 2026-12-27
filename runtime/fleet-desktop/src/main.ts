@@ -2119,6 +2119,7 @@ async function boot(): Promise<void> {
       showChatInactive: startInactive,
       platform: process.platform,
       store: desktopState.companion,
+      screenBounds: desktopState.window,
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
@@ -2271,7 +2272,6 @@ async function boot(): Promise<void> {
       const current = window;
       if (!wslConsoles || !current || choosingStartup || quitting || current.isDestroyed()) return null;
       const lang = (desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en";
-      const ko = lang === "ko";
       const closing = () => quitting || current.isDestroyed() || current !== window;
       const choose = async (choices: StartupChoices) => {
         if (launching) {
@@ -2279,18 +2279,31 @@ async function boot(): Promise<void> {
           if (!entry || entry.isDestroyed()) return null;
           return chooseStartupConsole(entry, { ...choices, lang });
         }
-        // 실행 중에는 작업 중인 화면을 다시 적재하지 않는다. 선택을 취소하면 현재 연결도 그대로다.
-        const buttons = [ko ? "이 컴퓨터" : "This computer", ...choices.distros.map(name => name + " (WSL)"), ko ? "취소" : "Cancel"];
-        const cancelId = buttons.length - 1;
-        const answer = await withOwnModal(current.base, () => dialog.showMessageBox(current.base, {
-          type: "question", buttons, cancelId, defaultId: cancelId, noLink: true,
-          message: choices.reason === "failed"
-            ? (ko ? "WSL을 시작하지 못했습니다. 다시 선택해 주세요." : "WSL could not start. Choose another Console or try again.")
-            : (ko ? "어디에서 시작할까요?" : "Which Console should open?"),
-          detail: ko ? "지금 전환하고 다음 실행에도 이 선택을 기억합니다. WSL을 선택하면 배포판도 함께 시작됩니다."
-            : "Switch now and remember this choice at launch. Choosing WSL also starts its distribution.",
-        }));
-        return answer.response === cancelId ? null : answer.response - 1;
+        // 실행 중에도 같은 선택판을 채팅 위에 얹는다. 전환을 취소하면 문서와 쓰던 글이 그대로 남는다.
+        const choice = createEntryView();
+        const contents = choice.webContents;
+        const layout = () => choice.setBounds(current.stack.layoutConsole());
+        const cancel = () => { if (!contents.isDestroyed()) contents.close(); };
+        current.base.once("hide", cancel);
+        current.base.once("closed", cancel);
+        app.once("before-quit", cancel);
+        try {
+          await contents.loadFile(desktopResources.entryPagePath);
+          if (closing() || contents.isDestroyed() || !current.isVisible()) return null;
+          layout();
+          current.base.on("resize", layout);
+          current.stack.presentVeil(choice);
+          contents.focus();
+          return await chooseStartupConsole(contents, { ...choices, lang, switching: true });
+        } finally {
+          current.base.off("hide", cancel);
+          current.base.off("closed", cancel);
+          current.base.off("resize", layout);
+          app.off("before-quit", cancel);
+          if (!current.isDestroyed()) current.stack.removeVeil(choice);
+          cancel();
+          if (!closing() && current.base.isFocused() && !current.consoleContents.isDestroyed()) current.consoleContents.focus();
+        }
       };
       choosingStartup = true;
       try {

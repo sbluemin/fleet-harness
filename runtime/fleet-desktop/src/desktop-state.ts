@@ -30,7 +30,7 @@ export interface ZoomState {
   save(zoomLevel: number): void;
 }
 
-/** 마지막 메인 창. 좌표·크기는 최대화 전(normal) 값이고, 최대화 여부는 따로 둔다. */
+/** 사람이 정한 화면의 자리와 크기. 퀵 입력이나 제독 이동 중의 투명 여백은 포함하지 않는다. */
 export interface WindowState {
   readonly x: number;
   readonly y: number;
@@ -75,7 +75,6 @@ export interface CompanionShortcutPrefs {
 }
 
 export interface CompanionPrefs {
-  readonly screenSize?: { readonly width: number; readonly height: number };
   readonly displayId?: number;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
@@ -213,14 +212,6 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   // 상시 컴패니언으로 통합된 뒤에는 옛 파일의 enabled: false도 켜진 상태로 읽는다.
   const enabled = true;
   const snoozed = record.snoozed === true ? true : undefined;
-  let screenSize: { readonly width: number; readonly height: number } | undefined;
-  const size = record.screenSize;
-  if (typeof size === "object" && size !== null) {
-    const { width, height } = size as Record<string, unknown>;
-    if (isFiniteNumber(width) && width > 0 && isFiniteNumber(height) && height > 0) {
-      screenSize = { width, height };
-    }
-  }
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
   const position = isRecord(saved) && isFiniteNumber(saved.xRatio) && isFiniteNumber(saved.yRatio)
@@ -245,7 +236,6 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   return {
     enabled,
     ...(snoozed ? { snoozed } : {}),
-    ...(screenSize ? { screenSize } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),

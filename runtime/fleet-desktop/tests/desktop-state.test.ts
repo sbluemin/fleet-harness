@@ -52,7 +52,7 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual({ enabled: true });
 
     state.zoom.save(1);
-    const prefs = { enabled: true, snoozed: true, screenSize: { width: 576, height: 480 } };
+    const prefs = { enabled: true, snoozed: true };
     state.companion.save(prefs);
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);
