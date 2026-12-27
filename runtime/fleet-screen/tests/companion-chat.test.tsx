@@ -630,6 +630,24 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => { window.dispatchEvent(new Event("resize")); });
     await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(1); }, { timeout: 5000 });
     expect(bubbleNodes()[0]).toBe(node3);
+
+    // Opening directly in a tight top space (cardTop = 104, 3 messages) must not emit ghost exiting bubbles.
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
+    try {
+      act(() => {
+        target = { ...target, connectionId: "home" };
+        handle!.setTarget(target);
+      });
+      await vi.waitFor(async () => {
+        await flushUi(20);
+        expect(bubbleNodes()).toHaveLength(1);
+      }, { timeout: 5000 });
+      expect(root.querySelectorAll('[data-exiting="true"]')).toHaveLength(0);
+    } finally {
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffsetWidth);
+      else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
+    }
   });
 
   it("never emits sent when the planning deck folds before the first planning message request settles", async () => {

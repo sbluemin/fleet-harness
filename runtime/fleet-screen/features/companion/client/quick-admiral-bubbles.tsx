@@ -304,6 +304,9 @@ export function QuickAdmiralBubbleStack({
   // 2) 새 말이 추가됐으면 기존 말풍선만 빠르게 위로 비켜 주고(LIFT_EASE), 새 말은 65ms 뒤에 떠올라 겹치지 않게 한다.
   // 3) 같은 말풍선이 스트리밍으로 줄이 늘었을 때는 말풍선 사이 간격을 유지한 채 묶음 전체가 함께 미끄러진다.
   useLayoutEffect(() => {
+    // 첫 자리 측정 전 렌더에서는 스냅샷과 퇴장 유령을 만들지 않아,
+    // 좁은 자리에서 처음 열 때 화면에 나온 적 없는 오래된 말풍선이 사라지는 움직임으로 끼어들지 않게 한다.
+    if (!geometry) return;
     const root = rootRef.current;
     const prevSnapshots = prevSnapshotsRef.current;
     const nextSnapshots = new Map<string, BubbleSnapshot>();
@@ -418,7 +421,7 @@ export function QuickAdmiralBubbleStack({
     }
     prevSnapshotsRef.current = nextSnapshots;
     mountedRef.current = true;
-  }, [calm, closing, layout.compact, layout.placement, visible]);
+  }, [calm, closing, geometry, layout.compact, layout.placement, visible]);
 
   if (messages.length === 0) return null;
 
