@@ -1,7 +1,7 @@
 import { PLAZA } from "./engine/plaza-layout.js";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
-import { NAVAL_BASE_ENABLED } from "./engine/regions/naval-base/layout.js";
+import { isNavalExtension, NAVAL_BASE_ENABLED } from "./engine/regions/naval-base/layout.js";
 import { useAvatarBook } from "../../workspace/client/avatar-events.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
@@ -203,6 +203,7 @@ export function resolvePlayerCurrentZone(
       const dz = playerZ - site.z;
       if (dx * dx + dz * dz < site.radius * site.radius) region = site.id;
     }
+    if (!region && isNavalExtension(playerX, playerZ)) region = "harbor";
     const pdx = playerX - PLAZA_X;
     const pdz = playerZ - PLAZA_Z;
     if (pdx * pdx + pdz * pdz <= PLAZA_ZONE_RADIUS * PLAZA_ZONE_RADIUS) {

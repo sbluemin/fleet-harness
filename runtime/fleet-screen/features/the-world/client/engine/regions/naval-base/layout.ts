@@ -146,3 +146,14 @@ export const NAVAL_WALK_ROADS = [
     { x: 397, z: -150 }, { x: 396, z: -183 }, { x: 405, z: -237 }],
   [cross, { x: 381, z: 61 }, { x: 382, z: 123 }, { x: 410, z: 154 }, { x: 410, z: 237 }],
 ] as const;
+
+/** 기존 항구 반경 밖으로 뻗은 선석과 보행 부두도 HUD와 비행 안내에서 같은 지명을 쓴다. */
+export function isNavalExtension(x: number, z: number): boolean {
+  if (!NAVAL_BASE_ENABLED || x < NAVAL_BASE_LAYOUT.gate.x || Math.abs(z) > NAVAL_BASE_LAYOUT.coast.walkingLimit) return false;
+  const { deck } = NAVAL_BASE_LAYOUT.pier;
+  if (x >= deck.x0 && x <= deck.x1 && z >= deck.z0 && z <= deck.z1) return true;
+  for (const q of NAVAL_COAST) {
+    if (z >= q.z0 && z <= q.z1 && x >= q.x0 && x <= q.x1) return true;
+  }
+  return false;
+}

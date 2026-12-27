@@ -1,5 +1,4 @@
-import { isNavalWalkway } from "../engine/regions/naval-base/ground.js";
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
+import { isNavalExtension, NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
 import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -521,7 +520,7 @@ function resolveWorldPlaceLabel(
   }
   if (bestVillage) return bestVillage.label;
   if (Math.hypot(x - PLAZA.flightCenter.x, z - PLAZA.flightCenter.z) <= 22.0) return t("theWorld.flight.placePlaza");
-  if (NAVAL_BASE_ENABLED && isNavalWalkway(x, z)) return t("theWorld.region.harbor");
+  if (isNavalExtension(x, z)) return t("theWorld.region.harbor");
   const region = WORLD_REGION_SITES.find((site) => Math.hypot(x - site.x, z - site.z) < site.radius);
   if (region) return t(`theWorld.region.${region.id}`);
   return t("theWorld.flight.placeMeadow");
