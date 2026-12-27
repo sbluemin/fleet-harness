@@ -1634,6 +1634,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     onLanguageChanged: (nextLanguage) => {
       broadcastConsoleEvent("settings:language", { language: nextLanguage });
     },
+    onMotionChanged: (motion) => {
+      broadcastConsoleEvent("settings:motion", motion);
+    },
     onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
   });
   const desktopThemeRouter = createDesktopThemeRouter({

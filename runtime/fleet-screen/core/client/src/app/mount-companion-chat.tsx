@@ -114,6 +114,7 @@ import { notifyQuotaSummaryReconnect } from "../../../../features/quota/client/s
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import {
+  applyExternalMotion,
   ensureDisplaySettingsLoaded,
   getGlobalSettingsStoreState,
   loadGlobalSettings,
@@ -334,6 +335,7 @@ interface CompanionSseHub {
  */
 function createCompanionSseHub(
   onConnectionState: (state: "connecting" | "live" | "offline") => void,
+  options?: { readonly displayOnly?: boolean },
 ): CompanionSseHub {
   const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
   const reconnectListeners = new Set<() => void>();
@@ -392,18 +394,22 @@ function createCompanionSseHub(
 
     const stream = store.events();
     activeStream = stream;
-    streamCleanups.push(getServerStorePresence(store).attach(stream));
+    if (!options?.displayOnly) {
+      streamCleanups.push(getServerStorePresence(store).attach(stream));
+    }
     for (const channel of channelListeners.keys()) {
       attachChannel(channel);
     }
 
-    for (const ev of ["registered", "forgotten", "restored", "updated"] as const) {
-      streamCleanups.push(
-        stream.on(`theater:${ev}`, () => {
-          if (disposed || activeStore !== store) return;
-          void refreshCommodoreList(store).catch(() => undefined);
-        }),
-      );
+    if (!options?.displayOnly) {
+      for (const ev of ["registered", "forgotten", "restored", "updated"] as const) {
+        streamCleanups.push(
+          stream.on(`theater:${ev}`, () => {
+            if (disposed || activeStore !== store) return;
+            void refreshCommodoreList(store).catch(() => undefined);
+          }),
+        );
+      }
     }
 
     const syncStreamState = (): void => {
@@ -954,7 +960,7 @@ function CompanionChatApp({
   const lightMotion = displaySettings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = displaySettings.state?.lowerUnfocusedFrameRate !== false;
   useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     if (lightMotion) root.dataset.reduceMotion = "on";
     else delete root.dataset.reduceMotion;
@@ -1624,6 +1630,24 @@ export function mountCompanionChat(
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
   });
+  // 원격/WSL 서버를 보는 동안에도 기기 표시 설정(가벼운 모션 등)의 소유자인 홈 서버 소식을 단일 경로로 이어받는다.
+  const homeDisplaySseHub = createCompanionSseHub(() => undefined, { displayOnly: true });
+
+  const resolveDisplayOwner = (): ServerStore | null => {
+    const homeId = slots.connections.home?.id ?? null;
+    if (homeId !== null) {
+      const homeStore = serverRegistry.get(homeId);
+      if (homeStore) return homeStore;
+    }
+    return activeServerController.active();
+  };
+
+  const syncHomeDisplayStream = (): void => {
+    const homeId = slots.connections.home?.id ?? null;
+    const homeStore = homeId !== null ? serverRegistry.get(homeId) : null;
+    const active = activeServerController.active();
+    homeDisplaySseHub.connect(homeStore && homeStore !== active ? homeStore : null);
+  };
 
   let installedFor: ServerStore | null = null;
   let releaseAdmiral: (() => void) | undefined;
@@ -1644,6 +1668,7 @@ export function mountCompanionChat(
     resetUnmigratedStoresForConnectionSwitch();
     activeServerController.commitSwitch(nextStore);
     sseHub.connect(nextStore);
+    syncHomeDisplayStream();
   };
 
   const syncActiveServerForConnection = (requestedConnectionId: string | null | undefined): void => {
@@ -1662,10 +1687,12 @@ export function mountCompanionChat(
   };
 
   syncActiveServerForConnection(options.initialTarget.connectionId);
+  syncHomeDisplayStream();
   uiStore.follow(options.initialTarget);
 
   const cleanups: Array<() => void> = [];
   cleanups.push(() => sseHub.dispose());
+  cleanups.push(() => homeDisplaySseHub.dispose());
   cleanups.push(() => activeServerController.dispose());
   cleanups.push(bindActiveServerController(activeServerController));
   cleanups.push(bindScreenRuntimeHost({ slots, storage }));
@@ -1677,6 +1704,11 @@ export function mountCompanionChat(
   cleanups.push(
     serverRegistry.activeId.subscribe(() => {
       switchActiveServer(serverRegistry.getActive());
+    }),
+  );
+  cleanups.push(
+    serverRegistry.all.subscribe(() => {
+      syncHomeDisplayStream();
     }),
   );
 
@@ -1726,6 +1758,24 @@ export function mountCompanionChat(
     onStatus();
   };
   cleanups.push(() => releaseServer?.());
+  const handleExternalMotion = (payload: unknown, sourceStore: ServerStore | null): void => {
+    const owner = resolveDisplayOwner();
+    if (!owner || sourceStore !== owner) return;
+    applyExternalMotion(payload, owner);
+    if (!getGlobalSettingsStoreState(owner).state) {
+      void loadGlobalSettings(undefined, owner).catch(() => undefined);
+    }
+  };
+  cleanups.push(sseHub.subscribe("settings:motion", (payload) => {
+    handleExternalMotion(payload, activeServerController.active());
+  }));
+  cleanups.push(homeDisplaySseHub.subscribe("settings:motion", (payload) => {
+    handleExternalMotion(payload, resolveDisplayOwner());
+  }));
+  cleanups.push(homeDisplaySseHub.onReconnect(() => {
+    const owner = resolveDisplayOwner();
+    if (owner) void loadGlobalSettings(undefined, owner).catch(() => undefined);
+  }));
   cleanups.push(sseHub.subscribe("settings:experiments", () => {
     const store = activeServerController.active();
     if (store) void loadGlobalSettings(undefined, store);
@@ -1746,13 +1796,18 @@ export function mountCompanionChat(
   cleanups.push(
     sseHub.onReconnect(() => {
       const store = activeServerController.active();
+      const owner = resolveDisplayOwner();
       if (store) {
         syncQuotaClient(store, true);
         notifyQuotaSummaryReconnect();
         hydrateObjectiveRecordsForStore(store);
         void loadGlobalSettings(undefined, store).catch(() => undefined);
       }
-      void ensureDisplaySettingsLoaded().catch(() => undefined);
+      if (owner && owner !== store) {
+        void loadGlobalSettings(undefined, owner).catch(() => undefined);
+      } else {
+        void ensureDisplaySettingsLoaded().catch(() => undefined);
+      }
       refreshModelRoster();
     }),
   );

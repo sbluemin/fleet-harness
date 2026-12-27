@@ -305,6 +305,7 @@ type NonMainActionName =
   | "companion.dragToDisplay"
   | "companion.stood"
   | "companion.displayDrawn"
+  | "companion.reportAnchor"
   | "companion.reportFlowOpen";
 type NonMainEventTopic =
   | "chrome.presenceEvent"

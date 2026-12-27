@@ -288,6 +288,10 @@ export interface CompanionEnlargeChatInput {
   readonly on: boolean;
 }
 
+export interface CompanionReportAnchorInput {
+  readonly anchor: CompanionAnchor | null;
+}
+
 export interface CompanionTalkInput {
   readonly event: AdmiralTalkEvent;
   readonly connectionId?: string;
@@ -588,6 +592,13 @@ function validateAnchor(raw: unknown): CompanionAnchor | null {
     return null;
   }
   return { x: Math.round(x), y: Math.round(y), ...(actorSize !== undefined ? { actorSize } : {}) };
+}
+
+function validateReportAnchorArgs(raw: unknown): CompanionReportAnchorInput | null {
+  if (!isPlainRecord(raw) || !("anchor" in raw)) return null;
+  if (raw.anchor === null) return { anchor: null };
+  const anchor = validateAnchor(raw.anchor);
+  return anchor ? { anchor } : null;
 }
 
 function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
@@ -1102,6 +1113,14 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateEmptyObject,
+  }),
+  /** 오버레이에 실제로 그려진 제독의 현재 자리를 메인 프로세스에 알린다. 보이지 않으면 null이다. */
+  reportAnchor: defineCompanionAction<"companion.reportAnchor", CompanionReportAnchorInput, { readonly ok: true }>({
+    name: "companion.reportAnchor",
+    budget: { capacity: 120, refillPerSecond: 40 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateReportAnchorArgs,
   }),
 } as const;
 

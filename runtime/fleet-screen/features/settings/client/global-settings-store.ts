@@ -381,6 +381,42 @@ export function applyExternalExperiments(
   return experiments;
 }
 
+/**
+ * 외부(다른 창·다른 탭·API)에서 저장된 모션 표시 설정 변경을 즉시 반영한다.
+ * 저장 중인 필드는 덮어쓰지 않고, 이 소식보다 먼저 출발한 `loadGlobalSettings` 응답은 세대 증가로 걸러낸다.
+ */
+export function applyExternalMotion(
+  rawMotion: unknown,
+  targetServer?: ServerStore | null,
+): void {
+  if (!rawMotion || typeof rawMotion !== "object") return;
+  const record = rawMotion as Record<string, unknown>;
+  const hasLightMotion = typeof record.lightMotion === "boolean";
+  const hasLowerUnfocused = typeof record.lowerUnfocusedFrameRate === "boolean";
+  if (!hasLightMotion && !hasLowerUnfocused) return;
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
+  bucket.loadGeneration += 1;
+  const current = bucket.snapshot.state;
+  if (!current) return;
+  const nextLightMotion = hasLightMotion && !bucket.savingFields.has("lightMotion")
+    ? (record.lightMotion as boolean)
+    : current.lightMotion;
+  const nextLowerUnfocused = hasLowerUnfocused && !bucket.savingFields.has("lowerUnfocusedFrameRate")
+    ? (record.lowerUnfocusedFrameRate as boolean)
+    : current.lowerUnfocusedFrameRate;
+  if (nextLightMotion === current.lightMotion && nextLowerUnfocused === current.lowerUnfocusedFrameRate) {
+    return;
+  }
+  setBucketSnapshot(bucket, server, {
+    state: {
+      ...current,
+      lightMotion: nextLightMotion,
+      lowerUnfocusedFrameRate: nextLowerUnfocused,
+    },
+  });
+}
+
 export async function loadGlobalSettings(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
   const { bucket, server } = resolveBucket(targetServer);
   // 저장 중인 값은 GET보다 최신이다. 저장 전 출발한 읽기도 세대로 걸러낸다.

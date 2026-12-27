@@ -10,9 +10,7 @@ import {
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
-  computeSafeRoamBounds,
   mountCompanionOverlay,
-  resolveDefaultPosition,
   type Companion3dRuntimeHandle,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
@@ -41,6 +39,8 @@ import {
 /** 메인 프로세스가 직접 여는 600ms보다 먼저 제독의 자리를 알려 준다. */
 const SUMMON_WAIT_MS = 480;
 const SUMMON_POLL_MS = 80;
+/** 돌아다니는 제독의 실제 화면 자리를 메인 프로세스에 알리는 최소 간격(ms). */
+const ANCHOR_REPORT_THROTTLE_MS = 80;
 
 export interface CompanionOverlayBootstrapData {
   readonly document: "companion-overlay";
@@ -109,7 +109,7 @@ export interface CompanionOverlayBridgeApi {
   readonly companion: {
     readonly setPointerPassthrough: (args: CompanionPointerInput) => Promise<unknown>;
     readonly openMainWindow?: (args?: { connectionId?: string; surface?: "admiral" }) => Promise<unknown>;
-    readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor: CompanionAnchorPoint }) => Promise<unknown>;
+    readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
     readonly savePosition?: ((args: CompanionSavedPosition & { readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>) | undefined;
@@ -120,6 +120,7 @@ export interface CompanionOverlayBridgeApi {
     readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly stood?: ((args: { readonly nonce: number }) => Promise<unknown>) | undefined;
     readonly displayDrawn?: (() => Promise<unknown>) | undefined;
+    readonly reportAnchor?: ((args: { readonly anchor: CompanionAnchorPoint | null }) => Promise<unknown>) | undefined;
   };
   readonly connections?: {
     readonly socketOpen: (args: {
@@ -294,16 +295,59 @@ export function mountCompanionOverlayDocument(
   let runtimeRef: Companion3dRuntimeHandle | null = null;
   let chatBehind = isChatBehind(bootstrap);
   let summonRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastDrawnAnchor: CompanionAnchorPoint | null = null;
+  let lastReportedAnchor: CompanionAnchorPoint | null = null;
+  let anchorReportTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastAnchorReportAt = 0;
+
+  const sameReportedAnchor = (a: CompanionAnchorPoint | null, b: CompanionAnchorPoint | null): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.x === b.x && a.y === b.y && a.actorSize === b.actorSize;
+  };
+  const flushAnchor = (next: CompanionAnchorPoint | null): void => {
+    if (anchorReportTimer !== null) {
+      clearTimeout(anchorReportTimer);
+      anchorReportTimer = null;
+    }
+    if (sameReportedAnchor(lastReportedAnchor, next)) return;
+    lastReportedAnchor = next;
+    lastAnchorReportAt = Date.now();
+    void bridge.companion.reportAnchor?.({ anchor: next }).catch(() => {});
+  };
+  const reportLiveAnchor = (next: CompanionAnchorPoint | null): void => {
+    lastDrawnAnchor = next;
+    if (next === null || lastReportedAnchor === null || next.actorSize !== lastReportedAnchor.actorSize) {
+      flushAnchor(next);
+      return;
+    }
+    if (Math.abs(next.x - lastReportedAnchor.x) < 2 && Math.abs(next.y - lastReportedAnchor.y) < 2) {
+      return;
+    }
+    const elapsed = Date.now() - lastAnchorReportAt;
+    if (elapsed >= ANCHOR_REPORT_THROTTLE_MS) {
+      flushAnchor(next);
+      return;
+    }
+    if (anchorReportTimer === null) {
+      anchorReportTimer = setTimeout(() => {
+        anchorReportTimer = null;
+        flushAnchor(lastDrawnAnchor);
+      }, ANCHOR_REPORT_THROTTLE_MS - elapsed);
+    }
+  };
 
   let talk = readAdmiralTalk(bootstrap.talk);
   let quickBounds: CompanionBounds | null = null;
   /** 아직 그려지지 않은 퀵 입력은 제독에게 접힌 것과 같다. */
   const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away" } : talk;
 
-  /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 자리를 붙여 넘긴다. */
+  /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 실제로 그려진 자리를 붙여 넘긴다. */
   const summonAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
     if (summonRetryTimer !== null) clearTimeout(summonRetryTimer);
     summonRetryTimer = null;
+    // 대체 시간 초과 등으로 이미 창이 열렸으면 늦은 소환 응답으로 상태를 다시 토글하지 않는다.
+    if (talk.form !== "away") return;
     const source = mount.getSource();
     if (waitMs > 0 && source?.isSettled() !== true) {
       summonRetryTimer = setTimeout(() => summonAtAdmiral(openMode, waitMs - SUMMON_POLL_MS), SUMMON_POLL_MS);
@@ -312,16 +356,13 @@ export function mountCompanionOverlayDocument(
     const admiral = source?.getAdmiral();
     if (!admiral) return;
     const drawn = runtimeRef?.getPerfStats().admiral;
-    const bounds = computeSafeRoamBounds(workArea.width, workArea.height);
-    const spot = resolveDefaultPosition(bounds);
+    // 실제로 그려진 자리가 있을 때만 앵커를 넘긴다. 기본 자리로 대신하면 엉뚱한 곳에서 뛰어 둘로 보인다.
+    const anchor: CompanionAnchorPoint | undefined = lastDrawnAnchor
+      ?? (drawn ? { x: Math.round(drawn.hitX), y: Math.round(drawn.hitY), actorSize: drawn.actorSizePx } : undefined);
     void bridge.companion.talk({
       event: openMode ? { type: "chat", mode: openMode } : { type: "summon" },
       connectionId: admiral.connectionId,
-      anchor: {
-        x: Math.round(drawn?.hitX ?? spot.x),
-        y: Math.round(drawn?.hitY ?? spot.y),
-        actorSize: drawn?.actorSizePx ?? bounds.actorSizePx,
-      },
+      ...(anchor ? { anchor } : {}),
     }).catch(() => {});
   };
 
@@ -355,7 +396,19 @@ export function mountCompanionOverlayDocument(
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
       roamConfig: options.roamConfig,
-      onActorHitChange: shape?.onActorHitChange,
+      onActorHitChange: (hit) => {
+        shape?.onActorHitChange(hit);
+        if (!hit) {
+          reportLiveAnchor(null);
+          return;
+        }
+        const actorSize = runtimeRef?.getPerfStats().admiral?.actorSizePx;
+        reportLiveAnchor({
+          x: Math.round(hit.hitX),
+          y: Math.round(hit.restY ?? hit.hitY),
+          ...(actorSize !== undefined ? { actorSize } : {}),
+        });
+      },
       onRuntimeReady: (runtime) => {
         runtimeRef = runtime;
         options.onRuntimeReady?.(runtime);
@@ -551,6 +604,12 @@ export function mountCompanionOverlayDocument(
         clearTimeout(summonRetryTimer);
         summonRetryTimer = null;
       }
+      if (anchorReportTimer !== null) {
+        clearTimeout(anchorReportTimer);
+        anchorReportTimer = null;
+      }
+      lastDrawnAnchor = null;
+      lastReportedAnchor = null;
       runtimeRef = null;
       for (const off of cleanups) {
         try { off(); } catch { /* ignore */ }

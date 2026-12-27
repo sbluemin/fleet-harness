@@ -277,6 +277,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.selectDisplay": () => ({ ok: true }),
     "companion.dragToDisplay": () => ({ ok: true }),
     "companion.displayDrawn": () => ({ ok: true }),
+    "companion.reportAnchor": () => ({ ok: true }),
     "companion.stood": () => ({ ok: true }),
   };
 }

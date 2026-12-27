@@ -2849,4 +2849,71 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     act(() => { button!.click(); });
     expect(openMain).toHaveBeenCalledTimes(1);
   });
+
+  it("syncs settings:motion from the home server live even while viewing a remote server, and ignores remote settings:motion", async () => {
+    const homeConn = createFakeServerConnection({
+      id: "home",
+      kind: "home",
+      label: "Home",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ lightMotion: true, lowerUnfocusedFrameRate: false }));
+        if (path === "/api/v1/admiral/state") return jsonResponse({ star: { state: "idle" }, run: { phase: "idle" } });
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const remoteConn = createFakeServerConnection({
+      id: "remote-1",
+      kind: "remote",
+      label: "Remote",
+      status: "open",
+      access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ lightMotion: false, lowerUnfocusedFrameRate: true }));
+        if (path === "/api/v1/admiral/state") return jsonResponse({ star: { state: "idle" }, run: { phase: "idle" } });
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [homeConn, remoteConn], home: homeConn, preferred: "remote-1", withStorage: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    cleanups.push(() => host.remove());
+    let chatHandle: CompanionChatHandle | null = null;
+    act(() => {
+      chatHandle = mountCompanionChat(host, slots, {
+        initialTarget: openTarget("remote-1"),
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onTalk: () => undefined,
+        onOpenMainWindow: () => undefined,
+      });
+    });
+    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
+
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(document.documentElement.dataset.reduceMotion).toBe("on");
+    });
+
+    // Remote server emitting settings:motion must not alter local display motion settings.
+    act(() => {
+      remoteConn.emitEvent("settings:motion", JSON.stringify({ lightMotion: false, lowerUnfocusedFrameRate: true }));
+    });
+    await flushUi(20);
+    expect(document.documentElement.dataset.reduceMotion).toBe("on");
+
+    // Home server emitting settings:motion updates the already-open companion chat window immediately.
+    act(() => {
+      homeConn.emitEvent("settings:motion", JSON.stringify({ lightMotion: false, lowerUnfocusedFrameRate: false }));
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
+    });
+  });
 });
