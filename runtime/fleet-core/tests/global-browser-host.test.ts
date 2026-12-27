@@ -584,8 +584,12 @@ describe("session browser host contract", () => {
           const teammate = await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: { participantId: "member", spaceId: scopeId, ownerId: "objective-x" } });
           expect((await client.callTool({ name: "tabs_select", arguments: { tabId: teammate.id } })).isError).not.toBe(true);
           expect((await client.callTool({ name: "tabs_select", arguments: { tabId: own.id } })).isError).not.toBe(true);
+          service.setTabAlias(BROWSER_GLOBAL_ID, own.id, "내 주문");
+          service.setTabAlias(BROWSER_GLOBAL_ID, foreign.id, "다른 공간의 별칭");
           const context = JSON.parse(String(((await client.callTool({ name: "tabs_context", arguments: { all: true } })).content as { text: string }[])[0]!.text)) as { currentTabId: string; tabs: { tabId: string }[]; spaces: { id: string }[] };
           expect(context.currentTabId).toBe(own.id);
+          expect(context.tabs[0]).toMatchObject({ displayNumber: own.displayNumber, alias: "내 주문" });
+          expect(JSON.stringify(context)).not.toContain("다른 공간의 별칭");
           expect(context.tabs.map((tab) => tab.tabId)).toEqual([own.id, teammate.id]);
           expect(context.spaces.map((space) => space.id).sort()).toEqual([scopeId, commodoreBrowserSpaceId("other"), DESKTOP_BROWSER_DEFAULT_SPACE_ID].sort());
           expect((await client.callTool({ name: "read_console_messages", arguments: { tabId: foreign.id } })).isError).not.toBe(true);

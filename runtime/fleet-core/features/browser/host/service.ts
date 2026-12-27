@@ -726,6 +726,8 @@ interface ObjectiveBrowser {
   nextTabNumber: number;
   /** 사람 화면에 띄운 탭(표시 탭). 사람의 선택과 `tabs_select(show)` 만 바꾼다. 셸이 탭 없는 스페이스를 띄우면 null 이다. */
   activeTabId: string | null;
+  /** 탭 생성 중 사람이 탭이나 빈 스페이스를 다시 골랐는지 구분한다. */
+  userSelectionGeneration: number;
   spaces: Map<string, Space>;
   /** 참가자(호출한 세션) → 작업 탭. 자기 스페이스의 탭만 들어가고, 그 탭이 닫히면 빠진다. */
   currentTabs: Map<string, string>;
@@ -1557,7 +1559,7 @@ export class BrowserService {
     if (!op) {
       // 전역 브라우저는 사람이 정해 둔 기본 세션으로 시작한다 — 모르는 이름이면 임시로 떨어진다.
       const preferred = this.deps.defaultProfile.read();
-      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], nextTabNumber: 0, activeTabId: null, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
+      op = { objectiveId, contextId: "", contextPending: null, resetGeneration: 0, profile: preferred === DESKTOP_BROWSER_DEFAULT_PROFILE ? preferred : null, tabs: new Map(), tabOrder: [], nextTabNumber: 0, activeTabId: null, userSelectionGeneration: 0, spaces: new Map(), currentTabs: new Map(), participantSpaces: new Map(), participantOwners: new Map(), pane: null, agentCalls: new Set(), callParticipants: new Map(), participantSerials: new Map(), interruptSerial: 0, pointer: null, pendingTabs: 0, pendingSpaces: new Map(), spaceGenerations: new Map(), ownerGenerations: new Map() };
       this.objectiveRecords.set(objectiveId, op);
     }
     return op;
@@ -1955,6 +1957,8 @@ export class BrowserService {
     userControl?: AgentUserControlState;
     tabs: {
       tabId: string;
+      displayNumber: number;
+      alias?: string;
       url: string;
       title: string;
       current?: true;
@@ -1968,7 +1972,7 @@ export class BrowserService {
       viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null; touch?: boolean };
     }[];
     viewport: { width: number; height: number; preset: ViewportPreset };
-    spaces?: { id: string; label: string; yours: boolean; userControl?: AgentUserControlState; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true; writesBlocked?: true }[] }[];
+    spaces?: { id: string; label: string; yours: boolean; userControl?: AgentUserControlState; tabs: { tabId: string; displayNumber?: number; alias?: string; url: string; title: string; displayed?: true; readOnly?: true; writesBlocked?: true }[] }[];
   } {
     const op = this.objectiveRecord(objectiveId);
     const current = this.currentTab(op, caller.participantId);
@@ -1979,6 +1983,10 @@ export class BrowserService {
     const reportedViewport = this.reportedSpaceViewport(op, own, currentTab);
     const isTabWriteBlocked = (control: AgentUserControlState | null, tabId: string) =>
       Boolean(control && (control.scope === "space" || control.tabId === tabId));
+    const tabLabel = (tab: Tab) => ({
+      displayNumber: tab.displayNumber,
+      ...(tab.alias ? { alias: tab.alias } : {}),
+    });
     const row = (tab: Tab) => {
       const occ = this.tabOccupancy(op, tab);
       const isUserTab = this.isUserOpenedTab(tab);
@@ -2007,6 +2015,7 @@ export class BrowserService {
         : undefined;
       return {
         tabId: tab.id,
+        ...tabLabel(tab),
         url: tab.url,
         title: tab.title,
         ...(tab.id === current ? { current: true as const } : {}),
@@ -2040,6 +2049,7 @@ export class BrowserService {
           ...(spaceControl ? { userControl: spaceControl } : {}),
           tabs: this.spaceTabs(op, id).map((tab) => ({
             tabId: tab.id,
+            ...(id === caller.spaceId ? tabLabel(tab) : {}),
             url: tab.url,
             title: tab.title,
             ...(tab.id === op.activeTabId ? { displayed: true as const } : {}),
@@ -2056,6 +2066,7 @@ export class BrowserService {
    */
   deselectTab(objectiveId: string): void {
     const op = this.objectiveRecord(objectiveId);
+    op.userSelectionGeneration += 1;
     if (op.activeTabId === null) return;
     op.activeTabId = null;
     this.deps.desktop.deactivate(op.objectiveId);
@@ -3805,6 +3816,7 @@ export class BrowserService {
     // 마지막 완성 탭이 닫혀도 진행 중 생성의 컨텍스트는 거두지 않는다.
     op.pendingTabs += 1;
     op.pendingSpaces.set(spaceId, pendingInSpace + 1);
+    const selectionGeneration = op.userSelectionGeneration;
     const generation = op.resetGeneration;
     const spaceGeneration = op.spaceGenerations.get(spaceId) ?? 0;
     const ownerGeneration = ownerId === null ? 0 : op.ownerGenerations.get(ownerId) ?? 0;
@@ -3865,7 +3877,8 @@ export class BrowserService {
       }
     }
     // 에이전트의 탭은 사람 화면을 빼앗지 않는다. 사람이 그 스페이스의 빈 화면을 보고 있었다면 셸이 이 탭을 띄워 달라고 요청한다.
-    if (actor === "user" || options.show) await this.selectTab(objectiveId, tab.id);
+    // 준비하는 동안 사람이 다른 탭이나 스페이스를 골랐다면 새 탭은 배경에 남긴다.
+    if ((actor === "user" || options.show) && selectionGeneration === op.userSelectionGeneration) await this.selectTab(objectiveId, tab.id);
     else this.emitState(op);
     if (target) await this.navigateTab(op, tab, target.href);
     return this.tabState(op,this.tab(op, tab.id));
@@ -4138,6 +4151,7 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const previousTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
+    if (gesture) op.userSelectionGeneration += 1;
     if (gesture && previousTab && previousTab.id !== tab.id) this.forgetOpenersOnTabSwitch(op, previousTab, tab);
     const previous = previousTab?.spaceId ?? null;
     op.activeTabId = tab.id;
@@ -5590,7 +5604,6 @@ export class BrowserService {
     const signal = options.signal;
     this.throwIfAborted(signal);
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
-    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     try {
       // 고칠 것 #5 + A1: isConnected·뷰포트 가시성 확인·필요 시에만 scrollIntoView(동일 출처 iframe 포함)를 단일 CDP 왕복으로 통합한다.
       // 요소 일부가 화면 가장자리에 걸쳤더라도 실제로 누를 지점이 이미 뷰포트 안에 보이고 히트 테스트에 닿으면 스크롤하지 않는다.
@@ -5738,6 +5751,9 @@ export class BrowserService {
           throw new BrowserPolicyError("browser_ref_unknown", "Target changed before action dispatch; observe again and retry.", { ref });
         }
       }
+      // 스크롤로 가상 목록이 같은 버튼을 다른 항목에 재사용할 수 있다.
+      await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
+      this.throwIfAborted(signal);
       const frameId = tab.refFrames.get(backendNodeId);
       const local = !!frameId && !!tab.frameOwners?.has(frameId);
       const probe = await client.send<{ result: { value?: { ok: boolean; reason?: string; x: number; y: number; scale?: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null } } }>("Runtime.callFunctionOn", {
@@ -6521,22 +6537,55 @@ export class BrowserService {
     const meta = tab.refMeta.get(ref);
     if (!meta?.rowSummary) return;
     const tree = await this.collectFullAXTree(client, tab);
-    if (tree.nodes.length === 0) return;
     const live = findAxRowSummaryForBackendNode(tree.nodes, backendNodeId);
-    if (!live.found) return;
-    if (live.rowSummary !== meta.rowSummary) {
+    if (!live.found || tab.refMeta.get(ref) !== meta) {
+      throw new BrowserPolicyError("browser_ref_unknown", `${ref} could not be verified. No input was sent. Observe again.`, { ref, dispatched: false });
+    }
+    this.assertRowUnchanged(ref, meta, live.rowSummary, live.ambiguous);
+    if (meta.buttonContainer !== undefined && (live.containerId !== meta.buttonContainer || live.buttonName !== meta.name)) {
+      throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer identifies the same button. No input was sent. Observe again.`, { ref, dispatched: false });
+    }
+  }
+
+  private assertRowUnchanged(ref: string, meta: BrowserRefMeta, actualRow: string, ambiguous = false): void {
+    if (!meta.rowSummary || actualRow === meta.rowSummary) return;
+    if (meta.ambiguousRow || ambiguous || rowIdentity(actualRow) !== rowIdentity(meta.rowSummary)) {
       throw new BrowserPolicyError(
         "browser_ref_row_changed",
-        `${ref} row context changed before dispatch (no input was sent): expected "${meta.rowSummary}", actual "${live.rowSummary || "(none)"}". Re-observe with observe({ since: "${meta.observationId}" }) before retrying.`,
+        `${ref} row context changed before dispatch (no input was sent): expected "${meta.rowSummary}", actual "${actualRow || "(none)"}". Re-observe with observe({ since: "${meta.observationId}" }) before retrying. If the item keeps updating, confirm its identity. Use act with the control's role and name and scope it by within.selector using a verified stable item ID, or by within.role="row" and within.cells using unique fixed cell texts. Never guess an ID or use the row position.`,
         {
           ref,
           expectedRow: meta.rowSummary,
-          actualRow: live.rowSummary,
+          actualRow,
           dispatched: false,
           observationId: meta.observationId,
         },
       );
     }
+  }
+
+  /** 같은 항목 안에서 유일한 버튼만 다시 그린 경우다. 원래 ref를 다른 동작에 재사용하지 않는다. */
+  async redrawnButtonRef(objectiveId: string, ref: string, tabId?: string | null): Promise<string | null> {
+    const tab = this.tab(this.objectiveRecord(objectiveId), tabId);
+    const meta = tab.refMeta.get(ref);
+    if (meta?.buttonContainer === undefined || !meta.rowSummary || !meta.name) return null;
+    const client = await this.engineClient();
+    const { nodes } = await this.collectFullAXTree(client, tab);
+    const previous = tab.refs.get(ref);
+    if (tab.refMeta.get(ref) !== meta || previous === undefined || nodes.some(node => node.backendDOMNodeId === previous)) return null;
+    const container = nodes.find(node => node.backendDOMNodeId === meta.buttonContainer);
+    if (!container) return null;
+    const byId = indexAxNodes(nodes);
+    const button = uniqueItemButton(container, byId, meta.name);
+    if (button?.backendDOMNodeId === undefined) return null;
+    // 원래 항목의 경계를 벗어나거나 다른 영역에 묶인 버튼은 고르지 않는다.
+    const item = indexButtonItems(byId, meta.name).get(button);
+    if (!item || item.containerId !== meta.buttonContainer) return null;
+    this.assertRowUnchanged(ref, meta, item.summary, item.ambiguous);
+    // 새 참조도 클릭 직전에 원래 관찰과 대조한다.
+    const fresh = `ref_o${++this.observationSerial}_1`;
+    this.rememberRef(tab, fresh, button.backendDOMNodeId, meta);
+    return fresh;
   }
 
   async verifyRefRowContext(objectiveId: string, ref: string, tabId?: string | null): Promise<void> {
@@ -6596,7 +6645,8 @@ export class BrowserService {
     tab.staleAfterUserControlPreviousUrl = undefined;
     tab.lastObservedUrl = tab.url;
     const observationId = `o${++this.observationSerial}`;
-    const byId = new Map(tree.nodes.map((node) => [node.nodeId, node]));
+    const byId = indexAxNodes(tree.nodes);
+    const items = indexButtonItems(byId);
     const filterMode: "interactive" | "all" = options.filter === "interactive" ? "interactive" : "all";
     const interactive = filterMode === "interactive";
     const maxDepth = options.maxDepth ?? 100;
@@ -6674,7 +6724,7 @@ export class BrowserService {
       const trimmedName = rawName.trim();
       const ignored = node.ignored === true;
       const isInteractive = INTERACTIVE_ROLES.has(role);
-      const isRowContainer = role === "row" || role === "listitem";
+      const isRowContainer = isAxRow(role);
       const crossOrigin = node.backendDOMNodeId !== undefined ? tree.crossOriginByBackend.get(node.backendDOMNodeId) : undefined;
       const isLiveRole = !ignored && (role === "alert" || role === "status");
       const liveMsg = isLiveRole ? liveMessageText(node) : "";
@@ -6717,6 +6767,8 @@ export class BrowserService {
       }
 
       if (emit || emitInteractive) {
+        const item = items.get(node);
+        const summary = rowCtx || item?.summary.slice(0, 80);
         let ref: string | null = null;
         let backendNodeId: number | null = null;
         let meta: BrowserRefMeta | undefined;
@@ -6728,7 +6780,9 @@ export class BrowserService {
             observationId,
             role,
             name: trimmedName,
-            ...(rowCtx ? { rowSummary: rowCtx } : {}),
+            ...(item?.containerId !== undefined ? { buttonContainer: item.containerId } : {}),
+            ...(item?.ambiguous ? { ambiguousRow: true } : {}),
+            ...(summary ? { rowSummary: item?.summary ?? summary } : {}),
           };
         }
         const value = node.value?.value;
@@ -6738,7 +6792,7 @@ export class BrowserService {
           if (prop.name === "expanded") return prop.value?.value === true || prop.value?.value === false || prop.value?.value === "true" || prop.value?.value === "false";
           return prop.value?.value !== false && prop.value?.value !== "false";
         }).map((prop) => `${prop.name}=${String(prop.value?.value)}`);
-        const rowTagForInteractive = rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
+        const rowTagForInteractive = summary && (!trimmedName || !trimmedName.includes(summary)) ? ` row="${summary.replace(/"/g, '\\"')}"` : "";
         const crossOriginTag = crossOrigin
           ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}${crossOrigin.readable ? "" : "; use coordinate click/type via computer or handoff for user input"}]`
           : "";
@@ -6757,7 +6811,7 @@ export class BrowserService {
             isLiveMessage,
             ref,
             backendNodeId,
-            ...(rowCtx ? { rowSummary: rowCtx } : {}),
+            ...(summary ? { rowSummary: summary } : {}),
             meta,
           };
           interactiveEntries.push(interactiveEntry);
@@ -6773,7 +6827,7 @@ export class BrowserService {
                   isLiveMessage,
                   ref,
                   backendNodeId,
-                  ...(rowCtx ? { rowSummary: rowCtx } : {}),
+                  ...(summary ? { rowSummary: summary } : {}),
                   meta,
                 };
               })();
@@ -7433,13 +7487,23 @@ export class BrowserService {
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
     await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
-    type Reply = { result?: { value?: { browserValidity?: FormInputResult["browserValidity"]; status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    type Reply = { result?: { value?: { browserValidity?: FormInputResult["browserValidity"]; status: string; blocked?: "disabled" | "readonly"; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
     let result: Reply;
     try {
       // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
       this.guardInput(op, tab);
       result = await client.send<Reply>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
       const el = this; const tag = el.tagName ? el.tagName.toLowerCase() : "";
+      const blockedInput = () => {
+        if (el.matches(':disabled') || el.closest('[inert],[aria-disabled="true" i]')) {
+          return { blocked: 'disabled', status: 'Element is disabled.' };
+        }
+        if (el.readOnly || el.matches('[aria-readonly="true" i]')) {
+          return { blocked: 'readonly', status: 'Element is read-only.' };
+        }
+      };
+      const blocked = blockedInput();
+      if (blocked) return blocked;
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       let pt = {};
       if (r && r.width > 0 && r.height > 0) {
@@ -7492,6 +7556,7 @@ export class BrowserService {
             : ' Select has no options.';
           return { status: 'option not found: ' + JSON.stringify(String(v)) + '.' + avail, invalid: true, ...pt };
         }
+        if (opt.matches(':disabled')) return { blocked: 'disabled', status: 'Option is disabled.' };
         el.value = opt.value; fire(); return success('selected ' + opt.text);
       }
       if (tag === 'input' && el.type === 'file') { return { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true, ...pt }; }
@@ -7503,6 +7568,9 @@ export class BrowserService {
         const wanted = String(v);
         const inputType = tag === 'input' ? String(el.type || 'text').toLowerCase() : 'textarea';
         el.focus();
+        // 포커스 이벤트에서 잠금 상태가 바뀔 수 있다.
+        const afterFocus = blockedInput();
+        if (afterFocus) return afterFocus;
         setter.call(el, wanted);
         const afterSet = String(el.value ?? '');
         const strictTypes = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'number', 'color', 'range']);
@@ -7545,7 +7613,13 @@ export class BrowserService {
         }
         return success('set');
       }
-      if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
+      if (el.isContentEditable) {
+        el.focus();
+        const afterFocus = blockedInput();
+        if (afterFocus) return afterFocus;
+        if (!el.isContentEditable) return { blocked: 'readonly', status: 'Element is read-only.' };
+        el.textContent = String(v); fire(); return { status: 'set', ...pt };
+      }
       return { status: 'element is not a form control', invalid: true, ...pt };
     }` }, tab.sessionId);
     } finally {
@@ -7559,6 +7633,9 @@ export class BrowserService {
       );
     }
     const out = result.result?.value;
+    if (out?.blocked) {
+      throw new BrowserPolicyError(`browser_ref_${out.blocked}`, out.status, { ref, dispatched: false });
+    }
     if (out?.invalid) {
       throw new BrowserPolicyError("browser_control_invalid", out.status, { ref });
     }
@@ -8545,6 +8622,8 @@ interface BrowserRefMeta {
   readonly observationId: string;
   readonly role: string;
   readonly name: string;
+  readonly buttonContainer?: number;
+  readonly ambiguousRow?: boolean;
   readonly rowSummary?: string;
 }
 
@@ -8573,7 +8652,16 @@ interface BrowserObservationSnapshot {
 
 const INTERACTIVE_ROLES = new Set(["button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "textarea"]);
 const ROW_FORM_CONTROL_ROLES = new Set(["button", "checkbox", "radio", "switch", "menuitem", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox", "combobox", "listbox", "option", "spinbutton", "slider", "textarea"]);
-const ROW_CELL_ROLES = new Set(["cell", "gridcell", "rowheader", "columnheader"]);
+const ROW_CELL_ROLES = new Set(["LayoutTableCell", "cell", "gridcell", "rowheader", "columnheader"]);
+
+function isAxEditor(node: AxNode): boolean {
+  return node.role?.value === "textbox" || node.role?.value === "textarea" ||
+    node.properties?.some(prop => prop.name === "editable" && (prop.value?.value === "richtext" || prop.value?.value === "plaintext")) === true;
+}
+
+function isAxIndicator(role: string): boolean {
+  return role === "timer" || role === "progressbar";
+}
 
 function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode>): boolean {
   const stack: string[] = [...(node.childIds ?? [])];
@@ -8582,7 +8670,7 @@ function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode
     const child = byId.get(cid);
     if (!child) continue;
     const r = child.role?.value ?? "";
-    if (ROW_FORM_CONTROL_ROLES.has(r)) return true;
+    if (ROW_FORM_CONTROL_ROLES.has(r) || isAxEditor(child) || isAxIndicator(r)) return true;
     if (child.childIds?.length) {
       for (const nextId of child.childIds) stack.push(nextId);
     }
@@ -8591,21 +8679,25 @@ function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode
 }
 
 /** A1: readPage와 재검증이 공유하는 행/리스트아이템 요약 지문 — 폼 컨트롤 값 변화에 흔들리지 않게 정적 텍스트·제목·링크·비입력 셀만 수집한다. */
-function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode>): string {
+function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode>, full = false): string {
   const chunks: string[] = [];
+  let hasEditor = false;
   const seen = new Set<string>();
   const pushChunk = (raw: string) => {
     const cleaned = raw.replace(/\s+/g, " ").trim();
-    if (!cleaned || seen.has(cleaned)) return;
+    if (!cleaned) return;
+    if (full) { chunks.push(cleaned); return; }
+    if (seen.has(cleaned)) return;
     for (const existing of chunks) if (existing.includes(cleaned)) return;
     seen.add(cleaned);
     chunks.push(cleaned);
   };
   const collect = (cur: AxNode) => {
-    if (chunks.length >= 4) return;
+    if (!full && chunks.length >= 4) return;
     const r = cur.role?.value ?? "";
     if (r === "InlineTextBox") return;
-    if (cur !== container && ROW_FORM_CONTROL_ROLES.has(r)) return;
+    if (isAxEditor(cur)) { hasEditor = true; return; }
+    if (isAxIndicator(r) || (cur !== container && ROW_FORM_CONTROL_ROLES.has(r))) return;
     const n = (cur.name?.value ?? "").trim();
     if (!cur.ignored && ROW_CELL_ROLES.has(r)) {
       const before = chunks.length;
@@ -8628,37 +8720,133 @@ function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode
     }
   };
   collect(container);
-  return chunks.join(" · ").slice(0, 80);
+  // 편집기가 없는 항목에서 12/280은 문서 번호일 수도 있다.
+  const text = (hasEditor ? chunks.filter(chunk => !/^\d+\s*\/\s*\d+$/.test(chunk)) : chunks).join(" · ");
+  return full ? text : text.slice(0, 80);
 }
 
-function findAxRowSummaryForBackendNode(nodes: readonly AxNode[], backendNodeId: number): { found: boolean; rowSummary: string } {
-  const byId = new Map<string, AxNode>();
-  const parentOf = new Map<string, string>();
-  let target: AxNode | undefined;
+function isAxRow(role: string): boolean {
+  return role === "row" || role === "listitem" || role === "LayoutTableRow";
+}
+
+// 시각과 단위/라벨이 붙은 수량만 비교에서 빼고, 주문 번호 같은 숫자는 보존한다.
+function rowIdentity(summary: string): string {
+  return summary
+    .replace(/\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/g, "<time>")
+    .replace(/((?:수량|개수|\bqty|\bquantity|\bcount)\s*[:=]?\s*)\d+|\d+\s*(?=개|건|명|개입|\bitems?\b|\bpcs\b)/gi, "$1<count>");
+}
+
+function indexAxNodes(nodes: readonly AxNode[]): Map<string, AxNode> {
+  const byId = new Map(nodes.map(node => [node.nodeId, node]));
   for (const node of nodes) {
-    byId.set(node.nodeId, node);
-    if (node.parentId) parentOf.set(node.nodeId, node.parentId);
-    if (node.backendDOMNodeId === backendNodeId && target === undefined) target = node;
+    for (const id of node.childIds ?? []) {
+      const child = byId.get(id);
+      if (child && !child.parentId) child.parentId = node.nodeId;
+    }
   }
+  return byId;
+}
+
+/** 큰 영역이나 여러 조작이 섞인 폼을 한 항목으로 추측하지 않는다. */
+function uniqueItemButton(container: AxNode, byId: ReadonlyMap<string, AxNode>, name: string): AxNode | undefined {
+  const pending = [container];
+  let button: AxNode | undefined;
+  for (let i = 0; i < pending.length; i++) {
+    const node = pending[i]!;
+    const role = node.role?.value ?? "";
+    if (node !== container && isAxRow(role)) return;
+    if (isAxEditor(node) || isAxIndicator(role)) continue;
+    if (ROW_FORM_CONTROL_ROLES.has(role)) {
+      if (role !== "button") return;
+      if (!node.ignored && (node.name?.value ?? "").trim() === name) {
+        if (button) return;
+        button = node;
+      }
+      continue;
+    }
+    if (pending.length + (node.childIds?.length ?? 0) > 64) return;
+    for (const id of node.childIds ?? []) {
+      const child = byId.get(id);
+      if (child) pending.push(child);
+    }
+  }
+  return button;
+}
+
+function closestAxRow(target: AxNode, byId: ReadonlyMap<string, AxNode>): AxNode | undefined {
+  let id = target.parentId;
+  const visited = new Set([target.nodeId]);
+  while (id && !visited.has(id)) {
+    visited.add(id);
+    const parent = byId.get(id);
+    if (!parent || parent.role?.value === "RootWebArea") break;
+    if (isAxRow(parent.role?.value ?? "")) return parent;
+    id = parent.parentId;
+  }
+  return undefined;
+}
+
+function buttonItem(target: AxNode, byId: ReadonlyMap<string, AxNode>) {
+  const name = (target.name?.value ?? "").trim();
+  // 실제 행이 있으면 그 안쪽 버튼 래퍼의 문구로 행 전체를 대신하지 않는다.
+  const row = closestAxRow(target, byId);
+  let parentId = row?.nodeId ?? target.parentId;
+  let item: { summary: string; containerId?: number } | undefined;
+  // 안쪽 래퍼에 "Actions"처럼 고정된 설명만 있을 수 있다. 같은 이름의 버튼이
+  // 하나인 작은 블록을 따라 올라가되, 다른 항목이나 페이지 전체로 넓히지 않는다.
+  for (let depth = 0; parentId && depth < 8; depth++) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    const role = parent.role?.value ?? "";
+    if (role === "RootWebArea" || INTERACTIVE_ROLES.has(role)) break;
+    if (row || role === "generic" || role === "group" || role === "article" || role === "none") {
+      const outer = parent.parentId ? byId.get(parent.parentId) : undefined;
+      // 문서의 body까지 넓혀 페이지 제목이나 다른 영역의 상태를 항목에 섞지 않는다.
+      if (item && outer?.ignored && outer.parentId && byId.get(outer.parentId)?.role?.value === "RootWebArea") break;
+      if (uniqueItemButton(parent, byId, name) !== target) break;
+      const summary = computeAxRowSummary(parent, byId, true);
+      if (summary && summary !== item?.summary) {
+        // 표시용 80자 요약이 같아도 그 뒤의 식별자가 다를 수 있다. 잘린 값으로는 다시 연결하지 않는다.
+        item = { summary: summary.slice(0, 1024), containerId: summary.length <= 1024 ? parent.backendDOMNodeId : undefined };
+      }
+      if (row || role === "article") break;
+    }
+    parentId = parent.parentId;
+  }
+  return item;
+}
+
+// 수량이나 시각을 빼면 구별할 수 없는 동명 항목에서는 그 값까지 비교한다.
+function indexButtonItems(byId: ReadonlyMap<string, AxNode>, onlyName?: string) {
+  type Item = NonNullable<ReturnType<typeof buttonItem>> & { ambiguous?: boolean };
+  const items = new Map<AxNode, Item>();
+  const seen = new Map<string, Item>();
+  for (const node of byId.values()) {
+    if (node.ignored || node.role?.value !== "button") continue;
+    const name = node.name?.value?.trim() ?? "";
+    if (onlyName !== undefined && name !== onlyName) continue;
+    const item: Item | undefined = buttonItem(node, byId);
+    if (!item) continue;
+    items.set(node, item);
+    const key = JSON.stringify([name, rowIdentity(item.summary)]);
+    const previous = seen.get(key);
+    if (previous) {
+      previous.ambiguous = true;
+      item.ambiguous = true;
+    } else seen.set(key, item);
+  }
+  return items;
+}
+
+function findAxRowSummaryForBackendNode(nodes: readonly AxNode[], backendNodeId: number) {
+  const target = nodes.find(node => node.backendDOMNodeId === backendNodeId);
   if (!target) return { found: false, rowSummary: "" };
-  for (const node of nodes) {
-    for (const cid of node.childIds ?? []) {
-      if (!parentOf.has(cid)) parentOf.set(cid, node.nodeId);
-    }
-  }
-  let curId = parentOf.get(target.nodeId);
-  const visited = new Set<string>([target.nodeId]);
-  while (curId && !visited.has(curId)) {
-    visited.add(curId);
-    const cur = byId.get(curId);
-    if (!cur) break;
-    const role = cur.role?.value ?? "";
-    if (role === "row" || role === "listitem") {
-      return { found: true, rowSummary: computeAxRowSummary(cur, byId) };
-    }
-    curId = parentOf.get(curId);
-  }
-  return { found: true, rowSummary: "" };
+  const byId = indexAxNodes(nodes);
+  const buttonName = target.name?.value?.trim() ?? "";
+  const item = target.role?.value === "button" ? indexButtonItems(byId, buttonName).get(target) : undefined;
+  if (item) return { found: true, rowSummary: item.summary, buttonName, containerId: item.containerId, ambiguous: item.ambiguous };
+  const row = closestAxRow(target, byId);
+  return { found: true, rowSummary: row ? computeAxRowSummary(row, byId) : "" };
 }
 
 function normalizeObservationLine(line: string): string {

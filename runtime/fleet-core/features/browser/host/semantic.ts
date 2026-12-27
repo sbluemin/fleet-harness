@@ -211,11 +211,23 @@ export async function actOnBrowser(
   },
   signal: AbortSignal,
 ) {
-  const ref = await service.targetRef(objectiveId, input.target, input.tabId);
-  if (signal.aborted) throw new Error("browser_call_interrupted");
-  const state = await service.elementState(objectiveId, ref, [], input.tabId);
-  if (!state.connected) throw new BrowserPolicyError("browser_ref_unknown", "Element was detached; observe again.");
-  const verifyTarget = input.target.within?.role === "row" && Array.isArray(input.target.within.cells) && input.target.within.cells.length > 0
+  let ref: string;
+  let state: BrowserElementState;
+  try {
+    ref = await service.targetRef(objectiveId, input.target, input.tabId);
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    state = await service.elementState(objectiveId, ref, [], input.tabId);
+    if (!state.connected) throw new BrowserPolicyError("browser_ref_unknown", "Element was detached; observe again.");
+  } catch (error) {
+    if (input.action !== "click" || !input.target.ref || !(error instanceof BrowserPolicyError) || error.code !== "browser_ref_unknown") throw error;
+    const fresh = await service.redrawnButtonRef?.(objectiveId, input.target.ref, input.tabId);
+    if (!fresh) throw error;
+    ref = fresh;
+    state = await service.elementState(objectiveId, ref, [], input.tabId);
+    if (!state.connected) throw error;
+  }
+  const verifyTarget = (input.action === "click" && input.target.within?.selector) ||
+    (input.target.within?.role === "row" && Array.isArray(input.target.within.cells) && input.target.within.cells.length > 0)
     ? input.target
     : undefined;
   const reverifyTarget = async () => {
@@ -245,7 +257,7 @@ export async function actOnBrowser(
     await reverifyTarget();
     return service.hoverRef(objectiveId, ref, { signal }, input.tabId);
   }
-  if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
+  if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.", { ref, dispatched: false });
   if (input.action === "press") {
     const key = typeof input.value === "string" ? input.value.trim() : "";
     if (!key) throw new BrowserPolicyError("browser_value_required", "value (key name or chord, e.g. Enter) is required for press.");

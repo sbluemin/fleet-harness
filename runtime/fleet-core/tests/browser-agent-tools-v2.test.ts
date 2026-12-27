@@ -2837,6 +2837,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
   });
 
   it("A1: blocks reused-DOM ref dispatch with browser_ref_row_changed (0 input sent) across act/form_input/computer/handoff while avoiding false positives on unchanged rows and same-row form edits", async () => {
+    let order = "서울 104";
+    let quantity = "수량 2개";
+    let approveId = 301;
     let rowTitle = "작업 1";
     let rowStatus = "대기";
     let memoValue = "";
@@ -2846,7 +2849,13 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     let handoffIsolatedWorlds = 0;
 
     const buildAxNodes = () => [
-      { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["tbl", "outside-btn"] },
+      { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["tbl", "outside-btn", "order"] },
+      { nodeId: "order", role: { value: "generic" }, backendDOMNodeId: 300, childIds: ["order-id", "actions"] },
+      { nodeId: "order-id", role: { value: "StaticText" }, name: { value: order } },
+      { nodeId: "actions", role: { value: "generic" }, backendDOMNodeId: 302, childIds: ["actions-label", "quantity", "approve"] },
+      { nodeId: "actions-label", role: { value: "StaticText" }, name: { value: "Actions" } },
+      { nodeId: "quantity", role: { value: "StaticText" }, name: { value: quantity } },
+      { nodeId: "approve", role: { value: "button" }, name: { value: "승인" }, backendDOMNodeId: approveId },
       { nodeId: "tbl", parentId: "root", role: { value: "table" }, childIds: ["row-1"] },
       { nodeId: "row-1", parentId: "tbl", role: { value: "row" }, childIds: ["cell-title", "cell-status", "cell-memo", "cell-check", "cell-act"] },
       { nodeId: "cell-title", parentId: "row-1", role: { value: "cell" }, name: { value: rowTitle }, childIds: ["txt-title"] },
@@ -2866,6 +2875,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     const desktop = Object.assign(createV3StubDesktop((method, params) => {
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main", url: "https://tasks.example/" }, childFrames: [] } };
       if (method === "Accessibility.getFullAXTree") return { nodes: buildAxNodes() };
+      if (method === "DOM.resolveNode" && params.backendNodeId === 301 && approveId !== 301) throw new Error("Could not find node");
       if (method === "DOM.resolveNode") return { object: { objectId: `obj-${String(params.backendNodeId)}` } };
       if (method === "Page.createIsolatedWorld") {
         handoffIsolatedWorlds += 1;
@@ -2969,6 +2979,22 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       const outsideClick = await tool("act").execute({ action: "click", target: { ref: refOutside } }, ctx) as { isError: boolean };
       expect(outsideClick.isError).toBe(false);
       expect(mouseDispatches).toBeGreaterThan(0);
+
+      // A plain block can redraw its only approval button, then reuse it for a different order.
+      const approve = /button "승인" \[(ref_[^\]]+)\]/.exec(obsText)?.[1]!;
+      const clickOrder = () => tool("act").execute({ action: "click", target: { ref: approve } }, ctx) as Promise<{ isError: boolean; content: { type: string; text?: string }[] }>;
+      quantity = "수량 3개";
+      approveId = 303;
+      mouseDispatches = 0;
+      expect((await clickOrder()).isError).toBe(false);
+      expect(mouseDispatches).toBeGreaterThan(0);
+      mouseDispatches = 0;
+      order = "대구 355";
+      expect(parseJson(await clickOrder())).toMatchObject({
+        error: "browser_ref_row_changed", dispatched: false,
+        expectedRow: expect.stringContaining("서울 104"), actualRow: expect.stringContaining("대구 355"),
+      });
+      expect(mouseDispatches).toBe(0);
     } finally {
       await service.dispose();
     }
@@ -3442,6 +3468,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       _value: string;
       value: string;
       isContentEditable?: boolean;
+      readOnly?: boolean;
+      matches: (selector: string) => boolean;
+      closest: (selector: string) => null;
       focused: boolean;
       events: string[];
       focus: () => void;
@@ -3457,6 +3486,8 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         _value: spec.initial ?? "",
         get value() { return this._value; },
         set value(v: string) { this._value = spec.accept ? spec.accept(v) : v; },
+        matches: () => false,
+        closest: () => null,
         focused: false,
         events: [],
         focus() { this.focused = true; },
@@ -3550,6 +3581,17 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(selectErr.error).toBe("browser_control_invalid");
       expect(String(selectErr.message)).toContain("Free");
       expect(String(selectErr.message)).toContain("Pro");
+
+      // A focus handler can lock a field after the initial check but before the native setter.
+      const field = elements.obj_num!;
+      const focus = field.focus;
+      field.focus = () => { field.readOnly = true; };
+      const locked = await formTool.execute({ ref: "ref_num", value: 42, tabId: tab.id }, ctx) as { content: { type: string; text: string }[] };
+      expect(parseJson(locked)).toMatchObject({ error: "browser_ref_readonly", dispatched: false });
+      expect(field.value).toBe("");
+      expect(field.events).toEqual([]);
+      field.focus = focus;
+      field.readOnly = false;
 
       // Browser-rejected date & number values return isError: true
       const badDate = await formTool.execute({ ref: "ref_date", value: "12/22/2026", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
