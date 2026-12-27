@@ -12,6 +12,9 @@ import { MobileSheet } from "./mobile-sheet.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
+import { openTaskforce } from "../../../../../features/commodore/client/taskforce/nav.js";
+import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce-stack.js";
+import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
@@ -70,6 +73,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
   const admiralSnap = useAdmiralSnapshot();
   const attention = useMobileAttentionRows();
   const commodores = useCommodoreList();
+  const taskforces = useTaskforces();
   useAvatarClaims();
   const bindings = useRailEntries();
   const shown = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
@@ -104,6 +108,25 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
           <span>{admiralT("admiral.name")}</span>
         </button>
       </section>
+      {taskforces.length > 0 && (
+        <section className="mobile-drawer-section">
+          <h2>{t("mobile.drawer.taskforces")}</h2>
+          {taskforces.map((tf) => (
+            <button
+              key={tf.id}
+              type="button"
+              className="mobile-drawer-commodore"
+              onClick={() => runAfterSheetRelease(() => {
+                setMobileReturnDestination(null);
+                openTaskforce(tf.id);
+              })}
+            >
+              <TaskforceStack members={tf.members} size={26} />
+              <span>{tf.name}</span>
+            </button>
+          ))}
+        </section>
+      )}
       {commodores.length > 0 && <section className="mobile-drawer-section"><h2>{t("mobile.search.kind.commodore")}</h2>
         {commodores.map((item) => <button type="button" className="mobile-drawer-commodore" key={item.commodoreId} onClick={() => runAfterSheetRelease(() => openDrawerCommodore(item))}><KeyedAvatar avatarKey={commodoreAvatarKey(item.commodoreId)} role="commodore" state="idle" size={26} label="" decorative /><span>{commodoreSectionLabel(item, t("sidebar.commodore.fallback"))}</span></button>)}
       </section>}
