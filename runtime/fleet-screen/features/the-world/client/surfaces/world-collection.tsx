@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { pickActivityText } from "../activities/activity-contract.js";
@@ -25,7 +25,7 @@ import { WorldCollectionClue } from "./world-collection-clue.js";
 import { WorldMaterialBag, materialName } from "./world-material-bag.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldPropGrowth } from "./world-prop-growth.js";
-import { PropArt } from "./world-prop-art.js";
+import { pauseThumbnailPainting, PropArt } from "./world-prop-art.js";
 import "./world-collection.css";
 
 export type CollectionPage = "catalog" | "workshop";
@@ -82,6 +82,13 @@ function WorkshopRank({ collection, en }: { collection: CollectionState; en: boo
 }
 
 export function WorldCollection(props: CollectionProps) {
+  useEffect(() => {
+    const controller = new AbortController();
+    void import("../props/paint-choices.js").then(({ holdWorkshopPreview }) => {
+      holdWorkshopPreview(controller.signal);
+    }).catch(() => { /* Static pictures remain available. */ });
+    return () => controller.abort();
+  }, []);
   return <CollectionBook key={props.initialPropId} {...props} />;
 }
 
@@ -186,7 +193,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
   }
 
   return (
-    <div className="the-world-panel-body the-world-collection" data-workshop={workshop}>
+    <div className="the-world-panel-body the-world-collection" data-workshop={workshop} onScrollCapture={pauseThumbnailPainting}>
       {workshop && <div className="the-world-workshop-bar">
         <div role="group" aria-label={t("theWorld.collection.workshop")}>
           <button type="button" aria-pressed={!bag} disabled={pending} onClick={() => setBag(false)}>
@@ -228,7 +235,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
               <button type="button" key={item.id} ref={prop === item ? revealSelection : undefined} aria-pressed={prop === item} disabled={pending}
                 data-rarity={item.rarity} aria-label={`${title} · ${t(`theWorld.collection.${item.rarity}`)} · ${t(found ? "theWorld.collection.earned" : "theWorld.collection.missing")}`}
                 onClick={() => choose(item)}>
-                <PropArt prop={item} hidden={!found && !workshop} />
+                <PropArt prop={item} color={collection?.colors[item.id]} hidden={!found && !workshop} />
                 <span>{found || workshop ? title : `№ ${String(index + 1).padStart(2, "0")}`}</span>
                 {workshop ? (
                   <small>{found && collection
@@ -247,12 +254,12 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
             <WorldIcon name="trophy" size={18} tone="amber" />
             <span>{t(progress.complete ? "theWorld.collection.complete" : "theWorld.collection.reward")}</span>
             <strong>{pickActivityText(item.name, locale)}</strong>
-            <PropArt prop={item} hidden={status(item) !== "owned"} />
+            <PropArt prop={item} color={collection?.colors[item.id]} hidden={status(item) !== "owned"} />
           </button>
         ))}
       </div>
       <section className="the-world-collection-detail" key={prop.id} data-rarity={prop.rarity} aria-label={name}>
-        <PropArt prop={prop} hidden={!collected && !workshop} />
+        <PropArt prop={prop} color={collection?.colors[prop.id]} hidden={!collected && !workshop} />
         <span className="the-world-prop-meta">
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>

@@ -135,7 +135,13 @@
   aspect-ratio: 1;
   color: var(--prop-ink, var(--world-ink-amber, var(--warn)));
 }
-.the-world-prop-art img {
+.the-world-prop-art canvas {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+.the-world-prop-art canvas[data-painted] + :is(img, svg) { visibility: hidden; }
+.the-world-prop-art :is(img, canvas) {
   display: block;
   width: 100%;
   filter: drop-shadow(0 3px 3px rgb(0 0 0 / 16%));

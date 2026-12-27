@@ -165,7 +165,7 @@ export function WorldMaterialBag({ locale, state, costs, selected, select, visit
         <p>{en ? `Upgrade accessories to level ${item.growth}` : `소품을 ${item.growth}단계로 올릴 때 써요.`}</p>}
       {recipes.map(r => (
         <button type="button" className="the-world-material-recipe" key={r.prop.id} onClick={() => showRecipe(r.prop)}>
-          <PropArt prop={r.prop} />
+          <PropArt prop={r.prop} color={state.collection?.colors[r.prop.id]} />
           <span>{label(r.prop.name)}
             {r.level && (en ? ` · Level ${r.level}` : ` · ${r.level}단계`)}
             {r.available && <small>{r.level ? (en ? "Upgrade now" : "성장 가능") : t("theWorld.collection.ready")}</small>}
