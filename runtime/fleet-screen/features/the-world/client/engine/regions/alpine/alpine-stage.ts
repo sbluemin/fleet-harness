@@ -667,6 +667,8 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
   return geo;
 }
 
+const nearDrawnAt = new WeakMap<RegionStageContext, number>();
+
 export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const solid = createAlpineSolidMaterial();
@@ -728,6 +730,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   return {
     root,
     update(frame) {
+      nearDrawnAt.set(ctx, frame.elapsed);
       (waterMat.uniforms["uSunDir"]!.value as Vector3).copy(frame.sunDir);
       // 땅 재질처럼 밤에 푸르게 가라앉혀 길만 떠 보이지 않게 한다.
       trailMat.color.setHex(0xffffff).lerp(TRAIL_NIGHT, frame.night * 0.72);
@@ -779,7 +782,7 @@ export function createAlpineFar(ctx: RegionStageContext): RegionStage {
       // 근경이 켜지는 거리(120)보다 안쪽에서 바꿔 빈 순간이 생기지 않게 한다.
       const showFar = frame.edgeDistance > 100;
       forest.visible = showFar;
-      spruces.visible = showFar;
+      spruces.visible = nearDrawnAt.get(ctx) !== frame.elapsed;
       beaconMesh.visible = showFar;
     },
   };

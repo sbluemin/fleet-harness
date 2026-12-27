@@ -52,6 +52,18 @@ export function preloadTrees(...ids: TreeId[]): void {
   for (const id of ids) void loadTree(id);
 }
 
+// 협곡의 장식처럼 하위 그룹에 심은 나무도 첫 셰이더 컴파일에 포함한다.
+const pendingMounts = new WeakMap<Object3D, Promise<void>[]>();
+
+export function pendingTreeMounts(root: Group): Promise<void>[] {
+  const mounts: Promise<void>[] = [];
+  root.traverse((child) => {
+    const pending = pendingMounts.get(child);
+    if (pending) mounts.push(...pending);
+  });
+  return mounts;
+}
+
 // 월드가 해제된 뒤에 비동기 결과가 붙지 않게 한다.
 export function withTree(root: Group, id: TreeId, mount: (parts: TreeParts) => void): void {
   const tree = loadTree(id);
@@ -59,12 +71,14 @@ export function withTree(root: Group, id: TreeId, mount: (parts: TreeParts) => v
     mount(tree);
     return;
   }
-  void tree.then((parts) => {
+  const pending = pendingMounts.get(root) ?? [];
+  pendingMounts.set(root, pending);
+  pending.push(tree.then((parts) => {
     if (!parts) return;
     let parent: Object3D | null = root;
     while (parent && !(parent instanceof Scene)) parent = parent.parent;
     if (parent) mount(parts);
-  });
+  }));
 }
 
 export function treeMaterials(ctx: RegionStageContext) {
