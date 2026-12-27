@@ -20,7 +20,7 @@ export function createFarTreeModels(ctx: SceneContext): FarTreeModels {
   return {
     round: markSharedGeometry(createTreeSilhouetteGeometry("round")),
     pointed: markSharedGeometry(createTreeSilhouetteGeometry("pointed")),
-    material: ownMat(ctx, createTreeSilhouetteMaterial(ctx.core.meadowSnowUniform)),
+    material: ownMat(ctx, createTreeSilhouetteMaterial(ctx.core.meadowSnowUniform, ctx.core.meadowNightUniform)),
   };
 }
 

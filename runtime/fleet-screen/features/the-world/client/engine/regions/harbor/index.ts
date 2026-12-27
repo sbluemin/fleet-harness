@@ -1,4 +1,5 @@
 import { Group, Mesh } from "three";
+import { createTreeMaterial, mountTreeBatch } from "../../meadow-tree-models.js";
 import type { InstancedSlotTransform, WorldModelSlot } from "../../world-asset-registry.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createFleet } from "./harbor-boats.js";
@@ -62,12 +63,13 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
   TREES.forEach((tree, i) => {
     const slot: WorldModelSlot = tree.kind;
     const list = bySlot.get(slot) ?? [];
+    const scale = 0.85 + hash(i, 73) * 0.4;
     list.push({
       x: tree.x,
-      y: ctx.groundHeight(tree.x, tree.z) - 0.08,
+      y: ctx.groundHeight(tree.x, tree.z) - (slot === "bush" ? 0.08 : 0.16 * scale),
       z: tree.z,
       rotationY: hash(i, 71) * Math.PI * 2,
-      scale: 0.85 + hash(i, 73) * 0.4,
+      scale,
     });
     bySlot.set(slot, list);
   });
@@ -78,13 +80,18 @@ function plantTrees(ctx: RegionStageContext, root: Group): void {
     rotationY: hash(i, 75) * Math.PI * 2,
     scale: 0.8 + hash(i, 77) * 0.5,
   })));
+  const treeMaterial = createTreeMaterial(ctx.uniforms);
   for (const [slot, transforms] of bySlot) {
+    if (slot === "tree-pine" || slot === "tree-oak") {
+      mountTreeBatch(root, slot === "tree-pine" ? "pine" : "oak", TARGET_HEIGHT[slot]!, transforms, treeMaterial);
+      continue;
+    }
     ctx.assets.mountInstancedSlot({
       slot,
       container: root,
       transforms,
       targetHeight: TARGET_HEIGHT[slot],
-      castShadow: slot.startsWith("tree"),
+      castShadow: false,
       receiveShadow: true,
     });
   }
