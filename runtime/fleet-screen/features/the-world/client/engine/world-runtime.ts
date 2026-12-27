@@ -6810,7 +6810,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     isActorSettled(actorId) {
       const actor = director.motions.get(actorId);
-      return !!actor && !actor.moving && actor.flightAlt === 0;
+      return !!actor && !actor.moving && actor.flightAlt === 0 && !("dutyPhase" in actor && actor.dutyPhase != null);
     },
     playEmote(actorId, emote) {
       playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
