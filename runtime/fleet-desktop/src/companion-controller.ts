@@ -339,7 +339,7 @@ export interface CompanionController {
   setMainWindowVisible(visible: boolean): void;
   setMainWindowMinimized(minimized: boolean): void;
   notifyMainWindowFocused(): void;
-  notifyMainWindowFullScreenChanged(): void;
+  notifyMainWindowFullScreenChanged(fullscreen?: boolean): void;
   clearCapturedFrontmostApp(): void;
   setHomeConnectionId(connectionId: string | null): void;
   /** 시작 서버를 바꾼다. 제독, 소식, 채팅이 모두 이 서버를 따른다. `null`이면 집 서버다. */
@@ -599,6 +599,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let quickBubbleVisuals: readonly CompanionBounds[] = [];
   /** 창 왼쪽 위에서 잰 카드의 자리. 창을 끌면 카드도 함께 간다. */
   let roomSize = { width: 0, height: 0 };
+  let placedRoom: CompanionBounds | null = null;
+  let beforeFullScreen: CompanionBounds | null = null;
+  let moveOffset = { x: 0, y: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
   let moveStart: CompanionBounds | null = null;
@@ -900,18 +903,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
   };
 
-  /** 카드를 세운다. 방에 들어가면 창은 건드리지 않는다. `fresh`이면 보이기 전이라 방부터 새로 잡는다. */
+  /** 이동 연출과 퀵 입력은 작업 영역이 필요하다. 평소에는 작업 전환기에 카드와 그림자만 보인다. */
   const placeCard = (card: CompanionBounds, fresh = false): void => {
-    if (!chatWindow || chatWindow.isDestroyed()) return;
-    // 화면 밖으로 나간 창은 macOS가 안으로 밀어 카드가 어긋나고, 안쪽 화면은 잘리는 줄 모른 채 목록을 편다.
-    const area = workAreaAround(card);
-    // 퀵 입력·채팅 모두 작업 영역을 덮어 두어야 여닫을 때 제독 아바타가 창 밖으로 잘리거나 크기 변경으로 깜빡이지 않는다.
-    const needed: CompanionBounds = { x: area.x, y: area.y, width: area.width, height: area.height };
-    // 배율이 정수가 아니면 창이 알려 주는 크기는 반올림된다. 되먹이면 부를 때마다 창이 자라므로 정한 크기를 쓴다.
-    const current = { ...chatWindow.getBounds(), ...roomSize };
-    const room = fresh ? needed : containsBounds(current, needed) ? current : unionBounds(current, needed);
-    if (room !== current) applyWindowBounds(chatWindow, room);
-    roomSize = { width: room.width, height: room.height };
+    if (!chatWindow || chatWindow.isDestroyed() || beforeFullScreen) return;
+    const { x, y, width, height } = workAreaAround(card);
+    const area = { x, y, width, height };
+    const compact = talk.form === "chat" && chatHopPhase === "idle";
+    const room = compact && chatShrinkTimer !== null && placedRoom && containsBounds(placedRoom, card)
+      ? placedRoom
+      : compact ? clipBounds(roomAround(card), area) : area;
+    const current = chatWindow.getBounds();
+    if (fresh || current.x !== room.x || current.y !== room.y || current.width !== room.width || current.height !== room.height) {
+      applyWindowBounds(chatWindow, room);
+    }
+    placedRoom = room;
+    roomSize = room;
     cardInRoom = { ...card, x: card.x - room.x, y: card.y - room.y };
     applyChatHits();
   };
@@ -923,6 +929,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 갑판에서 돌아온 창은 보통 크기로 선다.
     chatHome = null;
     fillWorkArea(chatWindow);
+    placedRoom = { x: workArea.x, y: workArea.y, width, height };
     roomSize = { width, height };
     cardInRoom = { x: 0, y: 0, width, height };
     applyChatHits();
@@ -1045,7 +1052,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const currentState = (): CompanionStateSnapshot => {
     const chatFront = isChatInFront();
     const chatVisibleNow = chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
-    const holdsChatAvatar = chatAvatarHeld || (talk.form === "chat" && chatVisibleNow && chatVeilTimer === null && chatHopPhase === "idle" && chatAnchor === null);
+    const holdsChatAvatar = !mainWindowMinimized && (
+      chatAvatarHeld || (talk.form === "chat" && chatVisibleNow && chatVeilTimer === null && chatHopPhase === "idle" && chatAnchor === null)
+    );
     return {
       enabled,
       overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
@@ -1183,7 +1192,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatHopDrawn = visible;
       chatAvatarHeld = visible && talk.form === "chat" && overlayVisible && !snoozed;
       if (platform === "win32") stopChatHits();
-      applyChatHits();
+      placeCard(cardBounds());
       emitChatTargetChanged();
       emitStateChanged();
     }, CHAT_HOP_LIMIT_MS);
@@ -1480,16 +1489,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         fillWorkArea(overlayWindow);
       }
     }
-    if (chatOpen && chatWindow && !chatWindow.isDestroyed()) {
+    if (chatOpen && chatWindow && !chatWindow.isDestroyed() && placedRoom && !beforeFullScreen) {
       const placed = chatWindow.getBounds();
-      if (
-        placed.x !== workArea.x
-        || placed.y !== workArea.y
-        || placed.width !== workArea.width
-        || placed.height !== workArea.height
-      ) {
-        applyWindowBounds(chatWindow, { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height });
-        roomSize = { width: workArea.width, height: workArea.height };
+      if (placed.x !== placedRoom.x || placed.y !== placedRoom.y || placed.width !== placedRoom.width || placed.height !== placedRoom.height) {
+        applyWindowBounds(chatWindow, placedRoom);
       }
       // 배율이 낮아질 때 WM_DPICHANGED가 창 크기와 영역을 되돌린 뒤 새 배율 기준으로 다시 맞춘다.
       applyChatHits();
@@ -1668,6 +1671,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const resetChatSelection = (next: AdmiralTalk = ADMIRAL_TALK_AWAY): void => {
     setTalk(next);
+    beforeFullScreen = null;
     chatConnectionId = null;
     chatAnchor = null;
     resizeStart = null;
@@ -2039,6 +2043,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatAnchor = prevAnchor;
         chatHopSeq += 1;
         chatHopPhase = "close";
+        placeCard(cardBounds());
         chatAvatarHeld = true;
         // 카드가 흐려지며 아바타가 돌아가는 동안 누르는 것은 뒤 앱의 것이다.
         stopChatHits();
@@ -3030,11 +3035,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!next) return { ok: true };
       chatHome = on ? card : null;
       endChatShrink();
-      if (!on && platform === "win32") {
+      if (!on) {
         chatShrinkFrom = cardInRoom;
         chatShrinkTimer = setTimeout(() => {
           endChatShrink();
-          applyChatHits();
+          if (talk.form === "chat") {
+            placeCard(cardBounds());
+            emitChatTargetChanged();
+          }
         }, CHAT_SHRINK_MS);
       }
       placeCard(next);
@@ -3047,6 +3055,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
+        // 드래그 시작 시 화면이 보고한 카드 좌표는 창 기준이다. 이동량은 화면 좌표로 들어온다.
+        const origin = chatWindow.getBounds();
+        moveOffset = { x: origin.x - workArea.x, y: origin.y - workArea.y };
         moveHome = chatHome;
         applyChatHits();
         return { ok: true };
@@ -3071,8 +3082,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const size = crossed && chatHome === null ? preferredSize : cur;
       const width = Math.min(size.width, workArea.width);
       const height = Math.min(size.height, workArea.height);
-      const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - width), workArea.x + x));
-      const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - height), workArea.y + y));
+      const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - width), workArea.x + x + moveOffset.x));
+      const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - height), workArea.y + y + moveOffset.y));
       // 크게 펼친 카드는 돌아갈 자리도 함께 옮긴다. 사람이 놓은 자리는 돌아갈 자리다.
       if (chatHome !== null && moveHome !== null && moveStart !== null) chatHome = carryCompanionHome(workArea, moveHome, moveStart, { x: nextX, y: nextY });
       const placed = chatHome ?? { x: nextX, y: nextY };
@@ -3123,7 +3134,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             chatAvatarHeld = chatVisible && talk.form === "chat" && overlayVisible && !snoozed;
           }
           if (platform === "win32") stopChatHits();
-          applyChatHits();
+          placeCard(cardBounds());
           emitChatTargetChanged();
           emitStateChanged();
         }
@@ -3344,6 +3355,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         worldReportedVisible = true;
       }
       syncWorldHidden();
+      emitStateChanged();
     },
 
     notifyMainWindowFocused(): void {
@@ -3356,7 +3368,22 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
     },
 
-    notifyMainWindowFullScreenChanged(): void {
+    notifyMainWindowFullScreenChanged(fullscreen = false): void {
+      if (chatWindow && !chatWindow.isDestroyed() && talk.form === "chat") {
+        if (fullscreen && !beforeFullScreen) {
+          const { width, height } = chatWindow.getBounds();
+          const room = placedRoom ?? workArea;
+          beforeFullScreen = { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
+          roomSize = { width, height };
+          cardInRoom = { x: 0, y: 0, width, height };
+          applyChatHits();
+        } else if (!fullscreen && beforeFullScreen) {
+          const card = beforeFullScreen;
+          beforeFullScreen = null;
+          placeCard(fitCompanionBounds(workArea, card), true);
+        }
+        emitChatTargetChanged();
+      }
       if (platform === "darwin") syncFullScreenMonitor();
     },
 

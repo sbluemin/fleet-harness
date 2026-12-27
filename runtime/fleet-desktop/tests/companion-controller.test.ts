@@ -1298,7 +1298,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       cursor = { x: 1600, y: 200 };
       controller.moveChat({ x: 1500, y: 120, phase: "move", dragging: true });
       controller.moveChat({ x: 200, y: 120, phase: "end" });
-      expect(chat.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
+      expect(chat.getBounds().x).toBeGreaterThanOrEqual(1440);
+      expect(chat.getBounds().width).toBeLessThan(1920);
       expect(overlays[0]!.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
 
       // Closing holds the overlay Admiral hidden until gone + DRAWN_MS * 2; rapid reopen cancels hide.
@@ -2432,6 +2433,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(snoozedSnap.enabled).toBe(true);
       expect(snoozedSnap.snoozed).toBe(true);
       expect(snoozedSnap.overlayVisible).toBe(false);
+      expect(snoozedSnap.chatOpen).toBe(true);
+      controller.talk({ event: { type: "close" } });
       expect(overlays[0]!.win.isVisible()).toBe(false);
       controller.setSnoozed(false);
       controller.resetPosition();

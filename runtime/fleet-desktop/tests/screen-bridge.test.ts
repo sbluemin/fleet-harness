@@ -574,17 +574,28 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.companion).sort()).toEqual([
+      "chatHop",
+      "chatReady",
       "closeFlow",
+      "enlargeChat",
       "enter",
       "getState",
+      "moveChat",
       "openChat",
+      "openExternal",
       "openFlow",
       "openMainWindow",
+      "pickImages",
+      "reportFlowOpen",
+      "resizeChat",
+      "setDeck",
       "setEnabled",
       "setPreferences",
+      "setQuickSize",
       "setShortcut",
       "setWorldVisible",
       "summonChat",
+      "talk",
     ]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
