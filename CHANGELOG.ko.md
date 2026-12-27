@@ -5,6 +5,19 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.380.1] - 2026-12-27
+
+### fleet-console
+
+#### Fixed
+- 더 월드에서 원탁 회의를 관전할 때 일부 사령관이 뒷모습만 보이거나 화면 밖으로 벗어나던 문제를 고쳤습니다.
+
+### fleet-desktop
+
+#### Fixed
+- 채팅을 열 때 화면이 깜빡이거나 빈 카드가 먼저 보이고 제독이 두 겹으로 보이던 문제를 고쳤습니다.
+- 녹화 중 화면 캡처가 시간 초과돼도 그때까지 찍힌 영상을 중단 안내와 함께 저장하고, Fleet Browser의 3D 화면 녹화 속도를 높여 프레임 간격을 줄입니다.
+
 ## [1.380.0] - 2026-12-27
 
 ### fleet-console

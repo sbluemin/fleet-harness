@@ -5,6 +5,19 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.380.1] - 2026-12-27
+
+### fleet-console
+
+#### Fixed
+- Fixed a camera angle that showed some Commodores from behind or left them off screen during roundtable meetings in The World.
+
+### fleet-desktop
+
+#### Fixed
+- Fixed a flicker, a briefly empty card, and overlapping images of the Admiral when opening chat.
+- Save recorded frames so far with a truncation notice if screen capture times out during recording, and speed up Fleet Browser recording of 3D scenes to reduce frame gaps.
+
 ## [1.380.0] - 2026-12-27
 
 ### fleet-console
