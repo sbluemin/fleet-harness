@@ -99,6 +99,9 @@ export const ROUNDTABLE_VIEWER = NAVAL_BASE_ENABLED
   : { x: PLAZA.roundtable.x - 4.2, z: PLAZA.roundtable.z - 2.6 };
 
 export const HALL_FRONT = NAVAL_BASE_ENABLED ? base.headquarters.door : MEADOW_PROPS.guildHall;
+export const MAILBOX_YAW = Math.atan2(PLAZA.spawn.x - PLAZA.mailbox.x, PLAZA.spawn.z - PLAZA.mailbox.z);
+export const ROUNDTABLE_YAW = 0.35;
+
 export const NOTICE_BOARD_YAW = NAVAL_BASE_ENABLED
   ? 0
   : Math.atan2(PLAZA.warp.x - PLAZA.noticeBoard.x, PLAZA.warp.z - PLAZA.noticeBoard.z);
@@ -115,7 +118,7 @@ export const WORLD_CAMPFIRE_BENCH_POS = {
 export const WORLD_ROUNDTABLE_POS = {
   ...PLAZA.roundtable,
   radius: 2.6,
-  frameYaw: 0.35,
+  frameYaw: ROUNDTABLE_YAW,
   stoolCount: 6,
   stoolRadius: 1.34,
   outerRing1Radius: 2.68,

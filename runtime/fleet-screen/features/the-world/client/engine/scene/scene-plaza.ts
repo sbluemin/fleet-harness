@@ -15,7 +15,7 @@ import {
 
 import { foldedPaper, mailboxSignal, turnedProfile } from "../facility-geometry.js";
 import { type InstancedBucketBuilder, markSharedGeometry } from "../instanced-buckets.js";
-import { NOTICE_BOARD_YAW, PLAZA, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../plaza-layout.js";
+import { MAILBOX_YAW, NOTICE_BOARD_YAW, ROUNDTABLE_YAW, PLAZA_LAYOUT, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "../plaza-layout.js";
 import { registerFlame } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
 import { bindWellWater, ownMat } from "./scene-materials.js";
@@ -550,13 +550,14 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   // 거리의 풍차·우물·벤치·모닥불은 기지 등록부가 불꽃과 충돌체까지 맡는다.
   if (!NAVAL_BASE_ENABLED) buildMeadowAmenities(ctx, b, parent);
 
+  // 기지에서는 서문과 함께 네 시설의 외형만 배칭한다. 표시와 상호작용은 양쪽에서 공유한다.
   // 5. 중앙 광장 3D 길드 퀘스트 게시판 (WORLD_NOTICE_BOARD_POS: 북동쪽 가로등 옆, 풍차 비충돌)
   const nbx = WORLD_NOTICE_BOARD_POS.x;
   const nbz = WORLD_NOTICE_BOARD_POS.z;
   const nby = getTerrainBaseHeight(ctx, nbx, nbz);
   ctx.plaza.questBoardBaseY = nby;
   const nbYaw = NOTICE_BOARD_YAW;
-  if (assetRegistry.hasCustomModel("quest-board")) {
+  if (!NAVAL_BASE_ENABLED && assetRegistry.hasCustomModel("quest-board")) {
     const boardGroup = new Group();
     boardGroup.position.set(nbx, nby, nbz);
     boardGroup.rotation.y = nbYaw;
@@ -568,7 +569,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
       mountFallback: () => {},
     });
     parent.add(boardGroup);
-  } else {
+  } else if (!NAVAL_BASE_ENABLED) {
     b.withFrame(nbx, nby, nbz, nbYaw, 1, () => {
       // 석조 받침대
       b.addBox(matStone, [0, 0.08, 0], [2.15, 0.16, 0.78], undefined, { receiveShadow: true });
@@ -617,7 +618,11 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
     });
   }
   questAlertGroup.position.set(nbx, nby + 3.05, nbz);
-  addContactShadow(ctx, b, nbx, nbz, 1.25, 0.78, nbYaw);
+  if (NAVAL_BASE_ENABLED) {
+    for (const side of [-1, 1]) addContactShadow(ctx, b, nbx + side * 0.838, nbz, 0.41, 0.33);
+  } else {
+    addContactShadow(ctx, b, nbx, nbz, 1.25, 0.78, nbYaw);
+  }
   addGrassClearZone(ctx, nbx, nbz, 1.55);
   addCameraOccluder(ctx, nbx, nbz, 0.95, 2.7);
   ctx.spatial.colliders.push({ x: nbx, z: nbz, r: 0.88 });
@@ -627,7 +632,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   const pbz = PARADE_BELL_POS.z;
   const pby = getTerrainBaseHeight(ctx, pbx, pbz);
   const pbYaw = 0;
-  if (assetRegistry.hasCustomModel("parade-bell")) {
+  if (!NAVAL_BASE_ENABLED && assetRegistry.hasCustomModel("parade-bell")) {
     const bellFrameGroup = new Group();
     bellFrameGroup.position.set(pbx, pby, pbz);
     bellFrameGroup.rotation.y = pbYaw;
@@ -639,7 +644,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
       mountFallback: () => {},
     });
     parent.add(bellFrameGroup);
-  } else {
+  } else if (!NAVAL_BASE_ENABLED) {
     b.withFrame(pbx, pby, pbz, pbYaw, 1, () => {
       // 석조 받침대
       b.addBox(matStone, [0, 0.10, 0], [1.46, 0.20, 0.96], undefined, { receiveShadow: true });
@@ -691,8 +696,8 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   const mbx = MAILBOX_POS.x;
   const mbz = MAILBOX_POS.z;
   const mby = getTerrainBaseHeight(ctx, mbx, mbz);
-  const mbYaw = Math.atan2(PLAZA.spawn.x - mbx, PLAZA.spawn.z - mbz);
-  if (assetRegistry.hasCustomModel("mailbox")) {
+  const mbYaw = MAILBOX_YAW;
+  if (!NAVAL_BASE_ENABLED && assetRegistry.hasCustomModel("mailbox")) {
     const mailboxGlbGroup = new Group();
     mailboxGlbGroup.position.set(mbx, mby, mbz);
     mailboxGlbGroup.rotation.y = mbYaw;
@@ -704,7 +709,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
       mountFallback: () => {},
     });
     parent.add(mailboxGlbGroup);
-  } else {
+  } else if (!NAVAL_BASE_ENABLED) {
     b.withFrame(mbx, mby, mbz, mbYaw, 1, () => {
       // 석조 받침 + 원목 기둥 + 사선 받침대
       b.addCylinder(matStone, [0, 0.07, 0], [0.58, 0.14, 0.58], undefined, { tapered: true, receiveShadow: true });
@@ -722,6 +727,9 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   }
   mailboxAnimGroup.position.set(mbx, mby, mbz);
   mailboxAnimGroup.rotation.y = mbYaw;
+  if (NAVAL_BASE_ENABLED) {
+    windowGroundAnchors.push({ x: mbx, y: mby, z: mbz, yaw: mbYaw, width: 1.85, depth: 1.65 });
+  }
   addContactShadow(ctx, b, mbx, mbz, 0.62, 0.62, mbYaw);
   addGrassClearZone(ctx, mbx, mbz, 0.98);
   addCameraOccluder(ctx, mbx, mbz, 0.42, 1.65);
@@ -779,73 +787,75 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
   const rtx = WORLD_ROUNDTABLE_POS.x;
   const rtz = WORLD_ROUNDTABLE_POS.z;
   const rty = getTerrainBaseHeight(ctx, rtx, rtz);
-  // 처마와 상판의 장부, 기단·상판 나침반 상감은 재료별로 한 번씩 그린다.
-  const roundtableTrim = new Group();
-  roundtableTrim.position.set(rtx, rty, rtz);
-  roundtableTrim.rotation.y = 0.35;
-  const timberTrim = new Mesh(roundtableWoodGeo, matTimber);
-  timberTrim.receiveShadow = true;
-  roundtableTrim.add(timberTrim, new Mesh(compassGeo, matBrass));
-  parent.add(roundtableTrim);
-  b.withFrame(rtx, rty, rtz, 0.35, 1, () => {
-    // 2단 석조 원형 기단
-    b.addCylinder(matStoneDark, [0, 0.08, 0], [4.65, 0.16, 4.65], undefined, { receiveShadow: true });
-    b.addCylinder(matStone, [0, 0.20, 0], [4.08, 0.10, 4.08], undefined, { receiveShadow: true });
-    // 중앙 원목 작전 원탁 + 양피지 전략 지도 + 황금 나침반 링 + 발광 크리스털
-    b.addCylinder(matStoneDark, [0, 0.30, 0], [0.76, 0.10, 0.76], undefined, { receiveShadow: true });
-    b.addCylinder(matTimber, [0, 0.60, 0], [0.46, 0.58, 0.46], undefined, { castShadow: true, receiveShadow: true });
-    b.addCylinder(matWood, [0, 0.93, 0], [1.82, 0.13, 1.82], undefined, { castShadow: true, receiveShadow: true });
-    b.addCylinder(matPlasterWarm, [0, 1.005, 0], [1.34, 0.025, 1.34], undefined, { receiveShadow: true });
-    b.addCylinder(matBrass, [0, 1.045, 0], [0.34, 0.06, 0.34]);
-    b.addOctahedron(matLanternGlass, [0, 1.196, 0], [0.254, 0.302, 0.254]);
-    // 6인용 원탁 쿠션 의자
-    for (let i = 0; i < 6; i += 1) {
-      const a = (i / 6) * Math.PI * 2;
-      const sx = Math.cos(a) * 1.34;
-      const sz = Math.sin(a) * 1.34;
-      b.addCylinder(matTimber, [sx, 0.41, sz], [0.30, 0.32, 0.30], undefined, { tapered: true, castShadow: true });
-      b.addCylinder(matWood, [sx, 0.56, sz], [0.38, 0.06, 0.38], undefined, { castShadow: true });
-      // 쿠션의 윗면이 좌판 안쪽에서 둥글게 좁아지도록 마감한다.
-      b.addCylinder(matRoofBase, [sx, 0.62, sz], [0.355, 0.098, 0.355], undefined, {
-        tapered: true,
-        color: i % 2 === 0 ? TONE_ROOF_HEX.cerulean : TONE_ROOF_HEX.amber,
-        castShadow: true,
-      });
-    }
-    // 4개 원목 기둥 + 석조 주춧돌 + 상단 사선 까치발 + 따뜻한 처마 등불
-    for (let i = 0; i < 4; i += 1) {
-      const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
-      const px = Math.cos(a) * 1.76;
-      const pz = Math.sin(a) * 1.76;
-      b.addCylinder(matStoneDark, [px, 0.36, pz], [0.34, 0.26, 0.34], undefined, { tapered: true, castShadow: true });
-      b.addCylinder(matTimber, [px, 1.54, pz], [0.16, 2.24, 0.16], undefined, { castShadow: true });
-      b.addCylinder(matBrass, [px, 0.526, pz], [0.215, 0.076, 0.215]);
-      b.addBox(matWood, [px, 2.53, pz], [0.27, 0.135, 0.27], [0, -a, 0], { castShadow: true });
-      // 기둥에서 양쪽으로 뻗은 까치발이 처마 하단을 받친다.
-      for (const side of [-1, 1]) {
-        const tangent = side * 0.228;
-        b.addBox(matWood, [px - tangent * Math.sin(a), 2.43, pz + tangent * Math.cos(a)],
-          [0.09, 0.623, 0.087], [0, -a - Math.PI / 2, -side * 0.828], { castShadow: true });
+  if (!NAVAL_BASE_ENABLED) {
+    // 처마와 상판의 장부, 기단·상판 나침반 상감은 재료별로 한 번씩 그린다.
+    const roundtableTrim = new Group();
+    roundtableTrim.position.set(rtx, rty, rtz);
+    roundtableTrim.rotation.y = ROUNDTABLE_YAW;
+    const timberTrim = new Mesh(roundtableWoodGeo, matTimber);
+    timberTrim.receiveShadow = true;
+    roundtableTrim.add(timberTrim, new Mesh(compassGeo, matBrass));
+    parent.add(roundtableTrim);
+    b.withFrame(rtx, rty, rtz, ROUNDTABLE_YAW, 1, () => {
+      // 2단 석조 원형 기단
+      b.addCylinder(matStoneDark, [0, 0.08, 0], [4.65, 0.16, 4.65], undefined, { receiveShadow: true });
+      b.addCylinder(matStone, [0, 0.20, 0], [4.08, 0.10, 4.08], undefined, { receiveShadow: true });
+      // 중앙 원목 작전 원탁 + 양피지 전략 지도 + 황금 나침반 링 + 발광 크리스털
+      b.addCylinder(matStoneDark, [0, 0.30, 0], [0.76, 0.10, 0.76], undefined, { receiveShadow: true });
+      b.addCylinder(matTimber, [0, 0.60, 0], [0.46, 0.58, 0.46], undefined, { castShadow: true, receiveShadow: true });
+      b.addCylinder(matWood, [0, 0.93, 0], [1.82, 0.13, 1.82], undefined, { castShadow: true, receiveShadow: true });
+      b.addCylinder(matPlasterWarm, [0, 1.005, 0], [1.34, 0.025, 1.34], undefined, { receiveShadow: true });
+      b.addCylinder(matBrass, [0, 1.045, 0], [0.34, 0.06, 0.34]);
+      b.addOctahedron(matLanternGlass, [0, 1.196, 0], [0.254, 0.302, 0.254]);
+      // 6인용 원탁 쿠션 의자
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * Math.PI * 2;
+        const sx = Math.cos(a) * 1.34;
+        const sz = Math.sin(a) * 1.34;
+        b.addCylinder(matTimber, [sx, 0.41, sz], [0.30, 0.32, 0.30], undefined, { tapered: true, castShadow: true });
+        b.addCylinder(matWood, [sx, 0.56, sz], [0.38, 0.06, 0.38], undefined, { castShadow: true });
+        // 쿠션의 윗면이 좌판 안쪽에서 둥글게 좁아지도록 마감한다.
+        b.addCylinder(matRoofBase, [sx, 0.62, sz], [0.355, 0.098, 0.355], undefined, {
+          tapered: true,
+          color: i % 2 === 0 ? TONE_ROOF_HEX.cerulean : TONE_ROOF_HEX.amber,
+          castShadow: true,
+        });
       }
-      b.addBox(matIron, [px * 0.90, 2.58, pz * 0.90], [0.05, 0.18, 0.05]);
-      b.addSphere(matLanternGlass, [px * 0.90, 2.42, pz * 0.90], [0.13, 0.16, 0.13]);
-    }
-    // 처마 목재 링 + 기와 지붕 + 8개 목재 지붕 리브 + 황금 첨탑 피니얼
-    b.addCone(matRoofBase, [0, 3.30, 0], [4.46, 1.24, 4.46], undefined, {
-      color: TONE_ROOF_HEX.cerulean,
-      castShadow: true,
-      receiveShadow: true,
+      // 4개 원목 기둥 + 석조 주춧돌 + 상단 사선 까치발 + 따뜻한 처마 등불
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+        const px = Math.cos(a) * 1.76;
+        const pz = Math.sin(a) * 1.76;
+        b.addCylinder(matStoneDark, [px, 0.36, pz], [0.34, 0.26, 0.34], undefined, { tapered: true, castShadow: true });
+        b.addCylinder(matTimber, [px, 1.54, pz], [0.16, 2.24, 0.16], undefined, { castShadow: true });
+        b.addCylinder(matBrass, [px, 0.526, pz], [0.215, 0.076, 0.215]);
+        b.addBox(matWood, [px, 2.53, pz], [0.27, 0.135, 0.27], [0, -a, 0], { castShadow: true });
+        // 기둥에서 양쪽으로 뻗은 까치발이 처마 하단을 받친다.
+        for (const side of [-1, 1]) {
+          const tangent = side * 0.228;
+          b.addBox(matWood, [px - tangent * Math.sin(a), 2.43, pz + tangent * Math.cos(a)],
+            [0.09, 0.623, 0.087], [0, -a - Math.PI / 2, -side * 0.828], { castShadow: true });
+        }
+        b.addBox(matIron, [px * 0.90, 2.58, pz * 0.90], [0.05, 0.18, 0.05]);
+        b.addSphere(matLanternGlass, [px * 0.90, 2.42, pz * 0.90], [0.13, 0.16, 0.13]);
+      }
+      // 처마 목재 링 + 기와 지붕 + 8개 목재 지붕 리브 + 황금 첨탑 피니얼
+      b.addCone(matRoofBase, [0, 3.30, 0], [4.46, 1.24, 4.46], undefined, {
+        color: TONE_ROOF_HEX.cerulean,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2;
+        const rx = Math.cos(a) * 1.15;
+        const rz = Math.sin(a) * 1.15;
+        b.addBox(matTimber, [rx, 3.322, rz], [0.084, 2.485, 0.088], [0, -a, 1.063], { castShadow: true });
+      }
+      b.addCylinder(matBrass, [0, 3.98, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
+      b.addOctahedron(matBrass, [0, 4.151, 0], [0.226, 0.253, 0.226]);
+      b.addCylinder(matBrass, [0, 4.42, 0], [0.045, 0.46, 0.045]);
     });
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i / 8) * Math.PI * 2;
-      const rx = Math.cos(a) * 1.15;
-      const rz = Math.sin(a) * 1.15;
-      b.addBox(matTimber, [rx, 3.322, rz], [0.084, 2.485, 0.088], [0, -a, 1.063], { castShadow: true });
-    }
-    b.addCylinder(matBrass, [0, 3.98, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
-    b.addOctahedron(matBrass, [0, 4.151, 0], [0.226, 0.253, 0.226]);
-    b.addCylinder(matBrass, [0, 4.42, 0], [0.045, 0.46, 0.045]);
-  });
+  }
   ctx.live.animatedCrystals.push({
     x: rtx,
     y: rty + 1.44,
@@ -861,7 +871,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
     x: rtx,
     y: rty + 0.205,
     z: rtz,
-    yaw: 0.35,
+    yaw: ROUNDTABLE_YAW,
     width: 3.85,
     depth: 3.85,
   });
@@ -869,7 +879,7 @@ export function buildPlazaCommons(ctx: SceneContext, b: InstancedBucketBuilder, 
     x: rtx,
     y: rty,
     z: rtz,
-    yaw: 0.35,
+    yaw: ROUNDTABLE_YAW,
     width: 7.45,
     depth: 7.45,
   });

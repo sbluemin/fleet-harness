@@ -12,7 +12,7 @@ import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
 import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
-import { avenue, barracks, curtain, furniture, westBounds } from "./west-layout.js";
+import { avenue, barracks, curtain, fixtures, furniture, westBounds } from "./west-layout.js";
 
 const { gate, plazaY, windmill, campfire } = base;
 
@@ -87,7 +87,7 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
       attach(parent, new Mesh(combined, palette.get(name)), name);
     }
   }
-  batch(near, [{ ...gate, model: "Gate" }, { ...gate, model: "Walk" }, ...barracks, ...avenue, ...furniture]);
+  batch(near, [{ ...gate, model: "Gate" }, { ...gate, model: "Walk" }, ...barracks, ...avenue, ...furniture, ...fixtures]);
   batch(far, [{ ...gate, model: "Horizon" }, ...barracks.map(b => ({ ...b, model: "Sky" + b.model }))]);
 
   for (const part of parts.get("Curtain") ?? []) {
