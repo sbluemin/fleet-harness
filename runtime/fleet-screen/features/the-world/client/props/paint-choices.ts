@@ -8,7 +8,8 @@ import { propMaterial } from "./prop-finish.js";
 let preview: { brush: WebGLRenderer; material: ReturnType<typeof propMaterial>; ready: Promise<void> } | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
-// Paint all three buttons once, reusing one small context while browsing the workshop.
+// Returning to a recent accessory should not start a renderer just for its three controls.
+const palettes = new Map<string, HTMLCanvasElement[]>();
 export function paintPropThumbnail(prop: WorldProp, color: number, canvas: HTMLCanvasElement, signal: AbortSignal) {
   return paintChoices(prop, [canvas], signal, color);
 }
@@ -20,6 +21,16 @@ export async function paintChoices(
   if (!url || signal.aborted || !targets[0]) return;
   const { width, height } = targets[0];
   if (!width || !height) return;
+  const key = [prop.id, width, height, targets.length].join(":");
+  const cached = selected === undefined && palettes.get(key);
+  if (cached) {
+    targets.forEach((canvas, i) => {
+      const ctx = canvas.getContext("2d");
+      ctx?.clearRect(0, 0, width, height);
+      ctx?.drawImage(cached[i]!, 0, 0);
+    });
+    return;
+  }
   try {
     const template = await retainModel(url);
     if (signal.aborted) return;
@@ -65,6 +76,17 @@ export async function paintChoices(
         material.dispose();
       }
     });
+    if (selected === undefined) {
+      const copies = Array.from(targets, target => {
+        const copy = document.createElement("canvas");
+        copy.width = width;
+        copy.height = height;
+        copy.getContext("2d")?.drawImage(target, 0, 0);
+        return copy;
+      });
+      if (palettes.size >= 6) palettes.delete(palettes.keys().next().value!);
+      palettes.set(key, copies);
+    }
   } finally {
     releaseModel(url);
   }
