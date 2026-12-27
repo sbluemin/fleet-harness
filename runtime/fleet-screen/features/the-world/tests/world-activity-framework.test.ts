@@ -534,6 +534,7 @@ describe("world activity framework contracts", () => {
         pinnedDestinations: [],
         mailboxReadKeys: [],
         focusDailySessions: null,
+        wardrobe: { owned: [], outfits: {} },
         activityItems: overrides.activityItems ?? {},
         activityRecords: overrides.activityRecords ?? {},
         activityNotes: overrides.activityNotes ?? {},
@@ -575,6 +576,8 @@ describe("world activity framework contracts", () => {
         }
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
         postBodies.push(body);
+        // The previous host supports wardrobe storage but rejects the new reset flag.
+        if (body.clearWardrobe) return new Response(null, { status: 400 });
         if (body.clearActivityState === true) {
           return new Response(JSON.stringify(makeStateResponse(3000)), {
             status: 200,
@@ -657,7 +660,10 @@ describe("world activity framework contracts", () => {
     (releaseSlowPreResetMutate as (() => void) | null)?.();
     await lateMutatePromise;
     await new Promise((r) => setTimeout(r, 15));
-    expect(postBodies.some((b) => b.clearActivityState === true && Object.keys(b).length === 1)).toBe(true);
+    expect(postBodies.filter(b => b.clearActivityState)).toEqual([
+      { clearActivityState: true, clearWardrobe: true },
+      { clearActivityState: true },
+    ]);
     expect(getWorldStoreSnapshot(fakeServer).activityItems).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityRecords).toEqual({});
     expect(getWorldStoreSnapshot(fakeServer).activityNotes).toEqual({});

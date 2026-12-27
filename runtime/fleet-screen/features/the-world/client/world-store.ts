@@ -5780,11 +5780,18 @@ async function clearWorldActivityStateOnServer(
   try {
     await prevWrite;
     if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
-    const res = await server.request(THE_WORLD_STATE_PATH, {
+    const clear = (wardrobe: boolean) => server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ clearActivityState: true, clearWardrobe: bucket.supportsWardrobe || undefined }),
+      body: JSON.stringify({ clearActivityState: true, clearWardrobe: wardrobe || undefined }),
     });
+    const includeWardrobe = bucket.supportsWardrobe;
+    let res = await clear(includeWardrobe);
+    // 소품 저장만 지원하는 구 호스트에서 스키마가 요청 전체를 거부한 경우에만 기존 초기화를 보낸다.
+    if (includeWardrobe && res.status === 400 && !bucket.disposed && bucket.activityClearGen === clearGen
+      && server.isOpen() && !server.isReadOnly()) {
+      res = await clear(false);
+    }
     if (!res.ok || bucket.disposed) {
       if (!bucket.disposed && bucket.activityClearGen === clearGen) {
         void loadWorldServerState(server, bucket, { force: true });
