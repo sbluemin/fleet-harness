@@ -2,8 +2,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
   Group,
   InstancedMesh,
   Matrix4,
@@ -12,12 +10,13 @@ import {
   type Material,
 } from "three";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
-import { buildIceGeometry, PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
-import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, type AlpinePlacement } from "./alpine-layout.js";
-import { addTrailIce, buildTrailSurfaceGeometry } from "./alpine-trail-surface.js";
-import { createAlpineIceMaterial, createAlpineSolidMaterial, createAlpineWaterMaterial } from "./alpine-materials.js";
+import { type Paint, PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
+import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, alpineHash, glacierPoint, type AlpinePlacement } from "./alpine-layout.js";
+import { buildTrailSurfaceGeometry, createTrailMaterial } from "./alpine-trail-surface.js";
+import { createAlpineIceMaterial, createAlpineWaterMaterial } from "./alpine-materials.js";
 import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, bridgeToRegion } from "./alpine-terrain.js";
 
+import forms from "./blue-ice.json";
 import { freeze, solidMesh } from "./alpine-mesh.js";
 
 /** 초원 강과 겹치며 사라지는 끝(지역 기준). 셰이더의 옅어지는 구간 끝과 맞춘다. */
@@ -173,83 +172,153 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
   return geo;
 }
 
-/** 산 쪽 벽을 계단처럼 타고 내려온 얼어붙은 폭포. */
-function addFrozenFall(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const deep = new Color(0x3cb4ee);
-  const pale = new Color(0xe8faff);
-  for (const g of ALPINE_FROZEN_FALL) {
-    const y = ctx.groundHeight(g.x, g.z);
-    const h = 1.7 + ((g.k * 7) % 5) * 0.22;
-    b.add(new CylinderGeometry(0.34, 0.82, h, 6), transformOf(g.x, y + h * 0.28, g.z, g.k), (_x, py, _z, _nx, ny, _nz, out) => {
-      out.copy(deep).lerp(pale, Math.min(1, Math.max(0, (py - y) / h) * 0.6 + Math.max(0, ny) * 0.6));
-    });
+/** 블렌더에서 삼각분할한 원형. 좌표는 mm, 얼음 결은 배치 후 월드 좌표로 투영한다. */
+function iceForm(name: Exclude<keyof typeof forms, "bank">): BufferGeometry {
+  const model = forms[name];
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(Float32Array.from(model.position, (v) => v * 0.001), 3));
+  geo.setIndex(model.index);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const core = new Color(0x1776b8);
+const clear = new Color(0x5ed7ef);
+const frost = new Color(0xeafaff);
+
+function icePaint(base: number, height: number): Paint {
+  return (x, y, z, nx, ny, nz, out) => {
+    const t = Math.max(0, Math.min(1, (y - base) / height));
+    const streak = Math.sin(x * 4 + z * 3 + y * 0.4);
+    out.copy(core).lerp(clear, Math.max(0, 0.21 + t * 0.47 + nx * 0.15 + nz * 0.13 + streak * 0.13));
+    out.lerp(frost, Math.min(1, Math.max(0, ny - 0.38) * 1.9 + t ** 5 * 0.18));
+  };
+}
+
+function addDrop(b: PaintedMeshBuilder, x: number, y: number, z: number, length: number, width: number): void {
+  b.add(iceForm("drop"), transformOf(x, y, z, length * 7, width, length, width), (_x, py, _z, nx, _ny, nz, out) => {
+    out.copy(clear).lerp(frost, 0.38 + (y - py) / length * 0.37 + nx * 0.18 + nz * 0.14);
+  });
+}
+
+function addIceArch(b: PaintedMeshBuilder): void {
+  const { x, y, z } = ALPINE_ICE_ARCH;
+  const [left, right] = ALPINE_ICE_ARCH_FEET;
+  const dx = right!.x - left!.x;
+  const dz = right!.z - left!.z;
+  const span = Math.hypot(dx, dz);
+  const frame = transformOf(x, y, z, Math.atan2(-dz, dx), span / 6.9, 1, 1);
+  b.add(iceForm("arch"), frame, icePaint(y, 7.8));
+  // 처마 안쪽에서 양쪽으로 자라는 고드름. 가운데는 짧게 남긴다.
+  for (let i = 0; i < 32; i += 1) {
+    const u = (i % 16 - 7.5) * 0.29 + alpineHash(i, 2, 1) * 0.12;
+    const root = new Vector3(u, 6.95 - u * u * 0.31, (i < 16 ? 1 : -1) * (0.51 + alpineHash(i, 4, 8) * 0.18)).applyMatrix4(frame);
+    const h = 0.82 + alpineHash(i, 7, 2) ** 2 * 1.22 + Math.abs(u) * 0.14;
+    addDrop(b, root.x, root.y, root.z, h, 0.045 + h * 0.092);
   }
 }
 
-/** 얼음 문을 지나면 산 쪽 벽을 이루는 얼음 기둥과 고드름 처마. */
+/** 비탈을 따라 흐르다 세 번 접혀 굳은 한 장의 물줄기. 아래 네 자리의 중심에 맞춘다. */
+function addFrozenFall(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+  const a = ALPINE_FROZEN_FALL[0]!;
+  const d = ALPINE_FROZEN_FALL[3]!;
+  const x = (a.x + d.x) / 2;
+  const z = (a.z + d.z) / 2;
+  const y = ctx.groundHeight(x, z);
+  const frame = transformOf(x, y, z, Math.atan2(a.z - d.z, d.x - a.x));
+  b.add(iceForm("fall"), frame, icePaint(y, 10));
+  for (const [lip, depth, width] of [[4, -1.55, 1.91], [7.13, -3.78, 1.65], [10.1, -6.1, 1.38]] as const) {
+    for (let i = 0; i < 17; i += 1) {
+      const u = (i / 8 - 1) * width;
+      const root = new Vector3(u, lip + 0.16 * u, depth + 0.14 * Math.cos(i)).applyMatrix4(frame);
+      const h = 0.7 + alpineHash(i, lip, 3) * 1.55;
+      addDrop(b, root.x, root.y, root.z, h, 0.08 + 0.09 * h);
+    }
+  }
+}
+
+/** 산길 모양을 따라 이어지는 얼음벽과 눈 처마. */
 function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const deep = new Color(0x2aa7e8);
-  const pale = new Color(0xe2f8ff);
+  const vertices: number[] = [];
+  const indices: number[] = [];
   for (const g of ALPINE_GALLERY) {
-    const wave = Math.sin((g.k / 23) * Math.PI);
-    const h = 2.2 + wave * 2.6 + ((g.k * 7) % 5) * 0.28;
-    const y = Math.min(g.y, ctx.groundHeight(g.x, g.z)) - 0.5;
-    b.add(new CylinderGeometry(0.62, 0.86, h + 0.5, 6), transformOf(g.x, y + (h + 0.5) / 2, g.z, g.k), (_x, py, _z, _nx, ny, _nz, out) => {
-      out.copy(deep).lerp(pale, Math.min(1, ((py - y) / 5.5) * 0.6 + Math.max(0, ny)));
-    });
-    // 산길 쪽으로 내민 눈 처마와 거기 매달린 고드름.
+    const wave = Math.sin((g.k / (ALPINE_GALLERY.length - 1)) * Math.PI);
+    const base = Math.min(g.y, ctx.groundHeight(g.x, g.z));
+    const h = 2.9 + wave * 2.6 + alpineHash(g.k, 1, 7) * 0.79;
     const len = Math.hypot(g.x, g.z);
     const ox = g.x / len;
     const oz = g.z / len;
-    b.add(new CylinderGeometry(1.1, 1.4, 0.42, 7), transformOf(g.x + ox * 0.35, y + h + 0.55, g.z + oz * 0.35, g.k * 0.7), 0xf6fbff);
-    for (let i = 0; i < 3; i += 1) {
-      const drop = 0.55 + ((g.k * 3 + i * 5) % 7) * 0.13;
-      b.add(new ConeGeometry(0.11, drop, 5).rotateX(Math.PI), transformOf(g.x + ox * 1.05 + (i - 1) * 0.42 * -oz, y + h + 0.42 - drop / 2, g.z + oz * 1.05 + (i - 1) * 0.42 * ox), 0xb8ecff);
+    const lip = 1.04 + alpineHash(g.k, 4, 5) * 0.24;
+    const flank = 0.55 + alpineHash(g.k, 3, 7) * 0.27;
+    const profile = [
+      [0.74, -1], [flank, h * 0.46], [0.54, h - 1.1], [lip, h - 0.48],
+      [lip + 0.03, h - 0.21], [0.74, h], [-0.65, h + 0.17], [-1.2, -0.32],
+    ] as const;
+    const n = profile.length;
+    for (const [v, elevation] of profile) vertices.push(g.x + ox * v, base + elevation, g.z + oz * v);
+    if (g.k > 0) {
+      for (let i = 0; i < n; i += 1) {
+        const a = (g.k - 1) * n + i;
+        const next = (g.k - 1) * n + (i + 1) % n;
+        indices.push(a, a + n, next, next, a + n, next + n);
+      }
+    }
+    // 처마 아래 오목한 꼭짓점을 중심으로 양 끝 단면을 닫는다.
+    if (g.k === 0 || g.k === ALPINE_GALLERY.length - 1) {
+      const start = g.k * n;
+      for (let i = 3; i < n + 1; i += 1) {
+        const a = start + i % n;
+        const b = start + (i + 1) % n;
+        if (g.k === 0) indices.push(start + 2, a, b);
+        else indices.push(start + 2, b, a);
+      }
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const along = (i - 1.5) * (g.k === 0 || g.k === ALPINE_GALLERY.length - 1 ? 0 : 0.28);
+      if (along === 0 && i > 0) break;
+      const drop = 0.68 + alpineHash(g.k, i, 4) ** 2 * 1.48;
+      addDrop(b, g.x + ox * (lip - 0.24) - along * oz, base + h - 0.31, g.z + oz * (lip - 0.24) + along * ox, drop, drop * 0.115);
     }
   }
+  const wall = new BufferGeometry();
+  wall.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
+  wall.setIndex(indices);
+  b.add(wall, null, icePaint(ALPINE_GALLERY[0]!.y, 8));
 }
 
-function addIceArch(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const deep = new Color(0x2aa7e8);
-  const pale = new Color(0xe2f8ff);
-  const [f0, f1] = ALPINE_ICE_ARCH_FEET as readonly [{ x: number; z: number }, { x: number; z: number }];
-  const y0 = ALPINE_ICE_ARCH.y;
-  const rise = 7.4;
-  const steps = 11;
-  const at = (t: number): Vector3 => {
-    const a = Math.PI * t;
-    const k = 0.5 - Math.cos(a) * 0.5;
-    const x = f0.x + (f1.x - f0.x) * k;
-    const z = f0.z + (f1.z - f0.z) * k;
-    const foot = Math.min(y0, ctx.groundHeight(x, z)) - 0.8;
-    return new Vector3(x, foot + (y0 + rise - foot) * Math.pow(Math.sin(a), 0.62), z);
-  };
-  // 각진 얼음 덩이를 겹쳐 아치를 쌓는다.
-  for (let i = 0; i < steps; i += 1) {
-    const p = at(i / steps);
-    const q = at((i + 1) / steps);
-    const mid = new Vector3().addVectors(p, q).multiplyScalar(0.5);
-    const len = p.distanceTo(q);
-    const thick = 1.25 - Math.sin((Math.PI * (i + 0.5)) / steps) * 0.42;
-    const m = new Matrix4().lookAt(p, q, new Vector3(0.01, 1, 0.02)).setPosition(mid);
-    const block = new CylinderGeometry(thick * (i % 2 ? 0.92 : 1.08), thick, len * 1.25, 6).rotateX(Math.PI / 2).rotateZ(i * 0.5);
-    b.add(block, m, (_x, y, _z, _nx, ny, _nz, out) => {
-      out.copy(deep).lerp(pale, Math.min(1, Math.max(0, (y - y0) / rise) * 0.55 + Math.max(0, ny) * 0.55));
-    });
-    // 고드름
-    if (i > 2 && i < steps - 3) {
-      const h = 0.7 + ((i * 5) % 4) * 0.22;
-      b.add(new ConeGeometry(0.16, h, 5).rotateX(Math.PI), transformOf(mid.x, mid.y - thick * 0.8 - h * 0.4, mid.z), 0xc4f0ff);
+/** 빙하 아래층은 사면에 밀착시키고 가장자리는 눈 속으로 묻는다. */
+function addGlacier(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  const rows = 44;
+  const cols = 14;
+  for (let r = 0; r <= rows; r += 1) {
+    for (let c = 0; c <= cols; c += 1) {
+      const v = c * 2 / cols - 1;
+      const { x, z } = glacierPoint(r / rows, v);
+      const bevel = Math.min(1, r, rows - r, c, cols - c);
+      const height = 0.38 + 0.44 * Math.cos(c * 2.85 + r * 0.37) + 0.48 * alpineHash(r, c, 19);
+      vertices.push(x, ctx.groundHeight(x, z) + (bevel ? height : -0.68), z);
+      if (r && c) {
+        const i = r * (cols + 1) + c;
+        indices.push(i, i - 1, i - cols - 1, i - 1, i - cols - 2, i - cols - 1);
+      }
     }
   }
+  const bed = new BufferGeometry();
+  bed.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
+  bed.setIndex(indices);
+  b.add(bed, null, icePaint(16, 48));
 }
 
 export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
   const ice = createAlpineIceMaterial(ctx.uniforms);
-  const trailMat = createAlpineSolidMaterial();
+  const trailMat = createTrailMaterial();
   root.add(solidMesh(buildTrailSurfaceGeometry(ctx), trailMat, false));
   for (const variant of [0, 1]) {
-    root.add(instanced(buildIceGeometry(variant), ice, ALPINE_ICE.filter((r) => r.variant === variant), (r, m) => {
+    const form = iceForm(variant ? "fin" : "shelf");
+    const geo = new PaintedMeshBuilder().add(form, null, icePaint(0, 1.65)).build();
+    root.add(instanced(geo, ice, ALPINE_ICE.filter((r) => r.variant === variant), (r, m) => {
       transformOf(r.x, ctx.groundHeight(r.x, r.z) - 0.3 * r.scale, r.z, r.yaw, r.scale, r.scale, r.scale, 0, 0, m);
     }, false));
   }
@@ -257,10 +326,10 @@ export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
   return {
     addArch() {
       const arch = new PaintedMeshBuilder();
-      addIceArch(arch, ctx);
+      addIceArch(arch);
+      addGlacier(arch, ctx);
       addIceGallery(arch, ctx);
       addFrozenFall(arch, ctx);
-      addTrailIce(arch, ctx);
       root.add(solidMesh(arch.build(), ice));
     },
     addWater() {

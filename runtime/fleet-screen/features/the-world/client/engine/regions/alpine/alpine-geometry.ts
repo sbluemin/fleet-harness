@@ -161,27 +161,3 @@ export function buildHornGeometry(seed: number): BufferGeometry {
     if (lit > 0.12) out.lerp(cSnow, Math.min(0.95, (lit - 0.12) * 4));
   }).build();
 }
-
-/** 푸른 얼음 결정 무리(높이 약 1.9). */
-export function buildIceGeometry(variant: number): BufferGeometry {
-  const b = new PaintedMeshBuilder();
-  const deep = new Color(0x2aa7e8);
-  const pale = new Color(0xd6f6ff);
-  const count = variant === 0 ? 5 : 4;
-  for (let i = 0; i < count; i += 1) {
-    const a = (i / count) * 6.283 + variant;
-    const main = i === 0;
-    const h = main ? 1.9 : 0.8 + ((i * 7 + variant * 3) % 5) * 0.16;
-    const r = main ? 0.42 : 0.26;
-    const off = main ? 0 : 0.42;
-    const shard = new CylinderGeometry(r * 0.62, r, h, 6, 1, true);
-    const lean = main ? 0.06 : 0.34;
-    const m = transformOf(Math.cos(a) * off, h * 0.42, Math.sin(a) * off, -a + Math.PI / 2, 1, 1, 1, lean, 0);
-    const paint: Paint = (_x, y, _z, _nx, ny, _nz, out) => {
-      out.copy(deep).lerp(pale, Math.min(1, Math.max(0, y / 1.9) * 0.75 + Math.max(0, ny) * 0.3));
-    };
-    b.add(shard, m, paint);
-    b.add(new ConeGeometry(r * 0.62, r * 1.1, 6, 1, true), m.clone().multiply(new Matrix4().makeTranslation(0, h / 2 + r * 0.55, 0)), paint);
-  }
-  return b.build();
-}
