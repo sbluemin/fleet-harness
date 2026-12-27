@@ -167,6 +167,8 @@ export interface CommodoreReferenceInputProps {
   readonly onCompositionStart?: () => void;
   readonly onCompositionEnd?: () => void;
   /** 붙여넣거나 끌어 놓은 이미지 — 받는 쪽이 없으면 이미지는 버린다. */
+  readonly mapPlainPaste?: ((text: string, before: string, after: string) => CommodoreReferenceValue | null) | undefined;
+  readonly pastedRecipientName?: string | undefined;
   readonly onFiles?: (files: readonly File[]) => void;
   readonly isFile?: (file: File) => boolean;
   /** `@` 추가 섹션의 「이미지 첨부」 선택 콜백. */
@@ -355,7 +357,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     setTrigger(next);
   }, []);
 
-  const deckOpen = trigger !== null && !disabled;
+  // 붙여넣기 수신자 줄에서 선택 중인 같은 이름만 목록을 겹쳐 열지 않는다.
+  const trayOwnsTrigger = isTaskforce && trigger?.mode === "at" && trigger.query === props.pastedRecipientName;
+  const deckOpen = trigger !== null && !disabled && !trayOwnsTrigger;
   // 닫히는 동안에는 마지막 목록의 모양만 남기고 키·포인터 입력은 즉시 놓는다.
   const [lastTrigger, setLastTrigger] = useState<ComposerDeckTrigger | null>(null);
   useEffect(() => {
@@ -470,6 +474,10 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         }}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}
+        mapPlainPaste={props.mapPlainPaste ? (text, before, after) => {
+          const mapped = props.mapPlainPaste?.(text, before, after);
+          return mapped ? nodesFromReferenceValue(mapped.text, mapped.references.map(toInlineRef)) : null;
+        } : undefined}
         onFiles={onFiles}
         isFile={isFile}
         renderRefIcon={renderRefIcon}

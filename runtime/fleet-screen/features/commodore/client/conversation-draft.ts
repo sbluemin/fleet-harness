@@ -3,6 +3,7 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import type { CommodoreReference, CommodoreReferenceValue } from "./commodore-reference-input.js";
 
 type SavedDraft = CommodoreReferenceValue & {
+  pendingRecipient?: string;
   composing?: "chat" | "plan";
   report?: { readonly seq: number; readonly delegationId: string; readonly title: string } | null;
 };
@@ -35,7 +36,9 @@ function parseConversationDraft(raw: string | null, text?: string): SavedDraft {
         const report = Number.isSafeInteger(link?.seq) && link.seq > 0 && typeof link.delegationId === "string" &&
           link.delegationId.length > 0 && link.delegationId.length <= 128 && typeof link.title === "string"
           ? { seq: link.seq, delegationId: link.delegationId, title: link.title } : null;
-        return { text: text ?? value.text, references: value.references, report, composing: value.composing === "plan" ? "plan" : "chat" };
+        const pendingRecipient = typeof value.pendingRecipient === "string" && value.pendingRecipient.length > 0
+          ? value.pendingRecipient : null;
+        return { ...(pendingRecipient ? { pendingRecipient } : {}), text: text ?? value.text, references: value.references, report, composing: value.composing === "plan" ? "plan" : "chat" };
       }
     } catch { /* 손상된 초안은 비운다. */ }
   }
@@ -43,6 +46,6 @@ function parseConversationDraft(raw: string | null, text?: string): SavedDraft {
 }
 
 // 첨부 파일, 전송 중 표시와 오류는 새로고침으로 이어받지 않는다.
-export function saveConversationDraft(server: ServerStore | null, key: string, { text, references, composing, report }: SavedDraft) {
-  server?.conversations?.saveDraft(key, text || report ? JSON.stringify({ text, references, composing, report }) : null);
+export function saveConversationDraft(server: ServerStore | null, key: string, { text, references, composing, report, pendingRecipient }: SavedDraft) {
+  server?.conversations?.saveDraft(key, text || report ? JSON.stringify({ text, references, composing, report, pendingRecipient }) : null);
 }
