@@ -2209,6 +2209,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const { x: ROUNDTABLE_VIEWER_X, z: ROUNDTABLE_VIEWER_Z } = ROUNDTABLE_VIEWER;
   let roundtableFocusActive = false;
   let roundtableFocusBlend = 0;
+  let roundtableBearing = 0;
+  let roundtableTargetBearing = 0;
+  let roundtableHasOuterRing = false;
   const roundtableCamPosScratch = new Vector3();
   const roundtableCamTargetScratch = new Vector3();
   let admiralHandoffHidden = false;
@@ -3174,18 +3177,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && !pondViewOpen
       && !playerCtrl.isOverviewMode()
     ) {
-      // 북쪽 열린 초원에서의 3/4 부감 프레이밍(yaw=2.71, pitch=0.34, dist=10.0):
-      // 좌측 드로어 오른쪽 가시 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
-      // 주변 수목·우물(PLAZA_LAYOUT.well)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
-      const rtCamYaw = 2.71;
-      const rtCamPitch = 0.34;
-      const rtCamDist = 10.0;
+      // 바깥 줄은 통행 가능한 바닥까지 밀려난 자리와 이름표도 함께 담는다.
+      const rtCamPitch = 0.37;
+      const rtCamDist = roundtableHasOuterRing ? 22 : 10.5;
+      const cosPitch = Math.cos(rtCamPitch);
       const rtGy = Math.max(-0.05, meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z));
       // 드로어 실측 경계가 아직 없으면 기본 드로어 폭 비율(~560px)로 가시 영역 중심을 추정한다.
       const fallbackCenterNdc = Math.min(0.48, 560 / Math.max(640, cssWidth)) * 0.96;
       const rtCenterNdc = drawerEdgePx > 0 ? drawerScreenCenterNdc : fallbackCenterNdc;
       const halfWidthAtTarget = rtCamDist * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
       const rightShift = -halfWidthAtTarget * rtCenterNdc;
+      // 드로어 보정으로 카메라까지 옆으로 이동한다. 원탁 중심에서 본 실제 방위는 유지한다.
+      roundtableBearing += angleDelta(roundtableTargetBearing, roundtableBearing)
+        * (reduceMotionNow ? 1 : 1 - Math.exp(-dt * 3));
+      const rtCamYaw = roundtableBearing - Math.atan2(rightShift, rtCamDist * cosPitch);
       const rightX = Math.cos(rtCamYaw);
       const rightZ = -Math.sin(rtCamYaw);
       roundtableCamTargetScratch.set(
@@ -3193,7 +3198,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         rtGy + 1.42,
         WORLD_ROUNDTABLE_POS.z + rightZ * rightShift,
       );
-      const cosPitch = Math.cos(rtCamPitch);
       roundtableCamPosScratch.set(
         roundtableCamTargetScratch.x + Math.sin(rtCamYaw) * cosPitch * rtCamDist,
         roundtableCamTargetScratch.y + Math.sin(rtCamPitch) * rtCamDist,
@@ -6478,6 +6482,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       roundtableBusyActorIds.clear();
       if (active) {
         for (const p of participants) roundtableBusyActorIds.add(p.actorId);
+        roundtableHasOuterRing = participants.length > WORLD_ROUNDTABLE_POS.stoolCount;
+        // 세 명까지는 남쪽 반원을 정면에서, 만석일 때는 발언자를 맞은편 등 너머로 본다.
+        // 외곽까지 물러날 때는 사령부 벽을 피해 북동쪽 광장에 카메라를 둔다.
+        const speaker = participants.find(p => p.isLatestSpeaker);
+        if (participants.length <= 3) roundtableTargetBearing = 2.92;
+        else if (roundtableHasOuterRing || !speaker) roundtableTargetBearing = 2.3;
+        else roundtableTargetBearing = speaker.seat.facingYaw + 0.26;
+        if (!roundtableFocusActive) roundtableBearing = roundtableTargetBearing;
       }
       activityRuntime.reconcileLeases();
       director.syncRoundtableParticipants(participants, active);
