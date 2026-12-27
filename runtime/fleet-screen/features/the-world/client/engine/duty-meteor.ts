@@ -31,7 +31,9 @@ export function sampleDutyArc(arc: DutyArc, t: number, out: Vector3) {
 }
 
 // 한 인스턴스에 궤적, 별가루, 선두의 별을 묶는다. 안개의 영향을 받지 않되 지형 깊이는 지킨다.
-const HISTORY_SIZE = 202;
+// 초당 20개 위치와 연속 이동 때 경계마다 반복하는 양 끝점을 함께 보관한다.
+const HISTORY_SIZE = 320;
+const CURVE_STEPS = 5;
 const vertexShader = /* glsl */ `
 #ifdef ADMIRAL
 uniform highp sampler2D historyMap;
@@ -71,6 +73,12 @@ void main() {
   vec4 b = readPoint(i);
   vec4 c = readPoint(i + 1);
   vec4 e = readPoint(i + 2);
+  // 음수 시각은 두 비행 사이의 경계다. 이 구간은 폭과 빛을 모두 0으로 만든다.
+  bool gap = b.w < 0. || c.w < 0.;
+  a.w = abs(a.w);
+  b.w = abs(b.w);
+  c.w = abs(c.w);
+  e.w = abs(e.w);
   vec4 c0 = (a + 4. * b + c) / 6.;
   vec4 c1 = (c - a) * 0.5;
   vec4 c2 = (a - 2. * b + c) * 0.5;
@@ -81,7 +89,7 @@ void main() {
   float t = samplePoint.w / flight;
   float arc = 1.;
   float seed = floor(b.w * 100.) * 1.317;
-  if (kind > 0.5 && (cursor >= float(count) || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
+  if (kind > 0.5 && kind < 1.5 && (gap || cursor >= float(count) || age >= ${AFTERGLOW_SECONDS.toFixed(1)})) {
     gl_Position = vec4(2., 2., 2., 1.);
     return;
   }
@@ -133,8 +141,9 @@ void main() {
     float width = min(d * 0.06, (1.2 + 10.6 * rise) * (unit + 0.54));
     #ifdef ADMIRAL
     width = min(width, d * mix(0.015, 0.051, smoothstep(1., 8., d)));
+    if (gap) width = visibility = 0.;
     width *= 1. - 0.86 * smoothstep(0.35, 9.5, age);
-    visibility *= smoothstep(0.015, 0.095, age) * smoothstep(0., 0.18, now - readPoint(count - 1).w);
+    visibility *= smoothstep(0.015, 0.095, age) * smoothstep(0., 0.18, now - abs(readPoint(count - 1).w));
     #else
     visibility *= smoothstep(0., 0.032, min(t, 1. - t));
     #endif
@@ -225,7 +234,7 @@ void main() {
 }
 `;
 
-function fillMeteorGeometry(geometry: BufferGeometry, segments: number, stars: number) {
+function fillMeteorGeometry(geometry: BufferGeometry, segments: number, stars: number, newestFirst = false) {
   const vertices: number[] = [];
   const indices: number[] = [];
   const parts: number[] = [];
@@ -242,7 +251,19 @@ function fillMeteorGeometry(geometry: BufferGeometry, segments: number, stars: n
     vertices.push(-1, -1, t, 1, -1, t, -1, 1, t, 1, 1, t);
     parts.push(kind, kind, kind, kind);
   }
-  geometry.setIndex(indices);
+  if (newestFirst) {
+    // 가장 최근의 별 하나와 그 뒤쪽 구간부터 묶어 미사용 이력은 그리지 않는다.
+    const ordered: number[] = [];
+    for (let i = stars; i >= 0; i--) {
+      const star = (segments + i) * 6;
+      const end = i * CURVE_STEPS * 6;
+      ordered.push(...indices.slice(star, star + 6));
+      if (i > 0) ordered.push(...indices.slice(end - CURVE_STEPS * 6, end));
+    }
+    geometry.setIndex(ordered);
+  } else {
+    geometry.setIndex(indices);
+  }
   geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3));
   geometry.setAttribute("kind", new Float32BufferAttribute(parts, 1));
 }
@@ -311,7 +332,7 @@ export function createDutyMeteors(scene: Scene) {
 // 마지막 한 점은 매 프레임 갱신해서 짧은 바로 가기와 급선회도 몸에서 떨어지지 않는다.
 export function createAdmiralMeteor(scene: Scene) {
   const geometry = new BufferGeometry();
-  fillMeteorGeometry(geometry, (HISTORY_SIZE + 1) * 5, HISTORY_SIZE + 1);
+  fillMeteorGeometry(geometry, (HISTORY_SIZE + 1) * CURVE_STEPS, HISTORY_SIZE + 1, true);
   const data = new Float32Array(HISTORY_SIZE * 4);
   const history = new DataTexture(data, HISTORY_SIZE, 1, RGBAFormat, FloatType);
   const uniforms = { historyMap: { value: history }, last: { value: 0 }, count: { value: 0 }, now: { value: 0 }, night: { value: 0 } };
@@ -319,6 +340,17 @@ export function createAdmiralMeteor(scene: Scene) {
   let active = false;
   let nextSample = 0;
   let lastMove = -Infinity;
+
+  function appendPoint(x: number, y: number, z: number, time: number) {
+    uniforms.last.value = (uniforms.last.value + 1) % HISTORY_SIZE;
+    uniforms.count.value = Math.min(HISTORY_SIZE, uniforms.count.value + 1);
+    const offset = uniforms.last.value * 4;
+    data[offset] = x;
+    data[offset + 1] = y;
+    data[offset + 2] = z;
+    data[offset + 3] = time;
+  }
+
   return {
     update(now: number, flying: boolean, enabled: boolean, night: number, x: number, y: number, z: number) {
       if (!enabled) {
@@ -328,26 +360,31 @@ export function createAdmiralMeteor(scene: Scene) {
         return;
       }
       if (flying || active) {
+        const prev = uniforms.last.value * 4;
         if (!active) {
-          uniforms.count.value = 0;
+          if (now - lastMove < AFTERGLOW_SECONDS && uniforms.count.value > 1) {
+            // 스플라인이 땅에서 걸은 거리를 가로지르지 않도록 양쪽 끝을 따로 닫는다.
+            for (let i = 0; i < 2; i++) appendPoint(data[prev]!, data[prev + 1]!, data[prev + 2]!, -lastMove);
+            for (let i = 0; i < 2; i++) appendPoint(x, y, z, -now);
+          } else {
+            uniforms.count.value = 0;
+          }
           nextSample = now;
         }
-        const prev = uniforms.last.value * 4;
         const moved = Math.hypot(x - data[prev]!, y - data[prev + 1]!, z - data[prev + 2]!);
         if (!active || moved > 0.015 || !flying) {
           // 호버의 미세한 상하 움직임이 이륙과 전진 사이에 한 점으로 뭉치지 않게 한다.
           const anchor = ((uniforms.last.value + HISTORY_SIZE - 1) % HISTORY_SIZE) * 4;
           const distance = Math.hypot(x - data[anchor]!, y - data[anchor + 1]!, z - data[anchor + 2]!);
-          if (uniforms.count.value < 2 || (now >= nextSample && distance > 2.6)) {
-            uniforms.last.value = (uniforms.last.value + 1) % HISTORY_SIZE;
-            uniforms.count.value = Math.min(HISTORY_SIZE, uniforms.count.value + 1);
+          if (!active || uniforms.count.value < 2 || (now >= nextSample && distance > 2.6)) {
+            appendPoint(x, y, z, now);
             nextSample = now + 0.05;
+          } else {
+            data[prev] = x;
+            data[prev + 1] = y;
+            data[prev + 2] = z;
+            data[prev + 3] = now;
           }
-          const offset = uniforms.last.value * 4;
-          data[offset] = x;
-          data[offset + 1] = y;
-          data[offset + 2] = z;
-          data[offset + 3] = now;
           history.needsUpdate = true;
           lastMove = now;
         }
@@ -356,6 +393,7 @@ export function createAdmiralMeteor(scene: Scene) {
       uniforms.now.value = now;
       uniforms.night.value = night;
       mesh.visible = uniforms.count.value > 1 && now - lastMove < AFTERGLOW_SECONDS;
+      if (mesh.visible) geometry.setDrawRange(0, (uniforms.count.value + 1) * (CURVE_STEPS + 1) * 6);
     },
     dispose() {
       scene.remove(mesh);
