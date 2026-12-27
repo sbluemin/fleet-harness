@@ -137,6 +137,15 @@
   cursor: pointer;
 }
 
+/* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 채팅에서 본다. */
+.companion-admiral-words button > em {
+  display: block;
+  margin-block: 2px 4px;
+  color: var(--words-quiet);
+  font-size: var(--t-xs);
+  font-style: normal;
+}
+
 .companion-admiral-words .companion-admiral-words-more {
   flex: none;
   padding-block: 8px;

@@ -56,6 +56,19 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
+    name: "물어 둔 답은 말을 걸지 않아도 곁에 뜨고, 새로 보낸 말을 밀어내거나 채팅 위에 겹치지 않는다",
+    steps: [
+      { does: { type: "relayed" }, shows: "away", words: "reply" },
+      { does: { type: "passed" }, shows: "away", words: "passed" },
+      { does: { type: "relayed" }, shows: "away", words: "reply" },
+      { does: { type: "sent" }, shows: "away", words: "sent" },
+      { does: { type: "relayed" }, shows: "away", words: "sent" },
+      { does: { type: "replied" }, shows: "away", words: "reply" },
+      { does: { type: "toggle-chat" }, shows: "chat" },
+      { does: { type: "relayed" }, shows: "chat" },
+    ],
+  },
+  {
     name: "본 답은 지나간 뒤 표시를 남기지 않는다",
     steps: [
       { does: { type: "press" }, shows: "quick" },

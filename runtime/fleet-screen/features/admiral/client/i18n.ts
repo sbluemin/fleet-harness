@@ -211,6 +211,8 @@ const EN = {
   "admiral.ask.showFirst": "Show the first reply",
   "admiral.ask.hideFirst": "Hide the first reply",
   "admiral.ask.fixed": "Corrected from the first reply",
+  "admiral.ask.fixedOne": "Corrected one thing from the first reply",
+  "admiral.ask.fixedMany": "Corrected {n} things from the first reply",
   "admiral.ask.retry": "Ask again",
   "admiral.ask.retryFailed": "Couldn’t ask again. Try again shortly.",
   "admiral.conversation.delegationLabel": "Delegated to {alias}",
@@ -444,6 +446,8 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.ask.showFirst": "첫 답 보기",
   "admiral.ask.hideFirst": "첫 답 접기",
   "admiral.ask.fixed": "첫 답에서 바로잡은 말",
+  "admiral.ask.fixedOne": "첫 답에서 한 가지를 바로잡았어요",
+  "admiral.ask.fixedMany": "첫 답에서 {n}가지를 바로잡았어요",
   "admiral.ask.retry": "다시 묻기",
   "admiral.ask.retryFailed": "다시 묻지 못했어요. 잠시 뒤 다시 눌러 주세요.",
   "admiral.conversation.delegationLabel": "{alias}에게 위임",
@@ -685,4 +689,10 @@ export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage,
   const diffHour = Math.floor(diffMin / 60);
   if (diffHour < 24) return t("admiral.hoursAgo", { n: diffHour });
   return t("admiral.daysAgo", { n: Math.floor(diffHour / 24) });
+}
+
+/** 카드 밖의 짧은 자리에서는 무엇이 틀렸는지 되풀이하지 않고 바로잡았다는 것만 알린다. */
+export function formatAdmiralFixNote(fixes: number | undefined, language: AdmiralLanguage): string | undefined {
+  if (!fixes) return undefined;
+  return fixes === 1 ? getAdmiralT(language)("admiral.ask.fixedOne") : getAdmiralT(language)("admiral.ask.fixedMany", { n: fixes });
 }
