@@ -611,6 +611,13 @@ async function flushUi(ms = 400): Promise<void> {
   });
 }
 
+// The initial screen is Admiral chat. Select the objective once per server so the
+// return switch itself must restore the existing consumer and refresh its data.
+async function showObjective(objectiveId: string, ms: number): Promise<void> {
+  act(() => { setActiveObjective(objectiveId); });
+  await flushUi(ms);
+}
+
 describe("feature-a switch freshness across inactive server mutations", () => {
   let root: HTMLDivElement;
   let activeHandle: ScreenTestMount | null = null;
@@ -735,6 +742,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         { id: ALPHA_OBJECTIVE_DEL_ID, title: "Alpha Record Deleted Inactive" },
       ],
     });
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     expect(getState().objectiveRecords.map((r) => r.title)).toEqual([
       "Alpha Record v1",
       "Alpha Record Deleted Inactive",
@@ -815,9 +823,10 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         sessions: [{ sessionId: ALPHA_OBJECTIVE_ID, cwdLabel: "beta-repo-v1", live: true }],
       },
     );
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     // Warm up Beta so both server buckets are hydrated before testing a non-unmounting switch
     selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(500);
+    await showObjective(ALPHA_OBJECTIVE_ID, 500);
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
 
@@ -1057,11 +1066,12 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         sessions: [{ sessionId: ALPHA_OBJECTIVE_ID, cwdLabel: "beta-repo-v1", live: true }],
       },
     );
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     expect(getQuotaSummarySnapshot().data?.providers.claude.windows?.[0]?.usedPercent).toBe(15);
 
     // Warm up Beta so both buckets are hydrated and composer quota holders stay mounted across A <-> B
     selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(500);
+    await showObjective(ALPHA_OBJECTIVE_ID, 500);
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     const composerBefore = root.querySelector(".group-composer");
@@ -1107,6 +1117,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       { "fleet-console.server-sections-folded": JSON.stringify(["srv-a", "srv-b"]) },
       { autoOpenOnReopen: false, rejectWhileConnecting: true },
     );
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     expect(root.querySelector(".conversation-pill-mark.is-tone-teal")).not.toBeNull();
 
     const selectServer = (id: string) => {
@@ -1115,7 +1126,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     // Warm up Beta so the conversation avatar stays mounted on A <-> B
     selectServer("srv-b");
-    await flushUi(500);
+    await showObjective(ALPHA_OBJECTIVE_ID, 500);
     selectServer("srv-a");
     await flushUi(500);
     const pillMarkBefore = root.querySelector(".conversation-pill-mark");
@@ -1280,9 +1291,8 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     };
     const betaStart = serverB.requests.length;
     selectServer("srv-b");
-    await flushUi(150);
-    act(() => { setActiveObjective(BETA_OBJECTIVE_2_ID); });
-    await flushUi(150);
+    await showObjective(BETA_OBJECTIVE_ID, 150);
+    await showObjective(BETA_OBJECTIVE_2_ID, 150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     serverB.state.interceptRequest = undefined;
     for (const release of betaResolvers.splice(0)) release();
@@ -1299,9 +1309,8 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     };
     const alphaStart = serverA.requests.length;
     selectServer("srv-a");
-    await flushUi(150);
-    act(() => { setActiveObjective(ALPHA_OBJECTIVE_NEW_ID); });
-    await flushUi(150);
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
+    await showObjective(ALPHA_OBJECTIVE_NEW_ID, 150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     serverA.state.interceptRequest = undefined;
     for (const release of alphaResolvers.splice(0)) release();
@@ -1316,12 +1325,13 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
   it("switch freshness — workspace:workbench loads Beta saved layout on first switch and refreshes mutated Alpha layout on return", async () => {
     const { serverA, shell } = await mountTwoServers();
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     expect(getWorkbenchKey()).toBe(`session:commodore:commodore:${ALPHA_COMMODORE_ID}`);
     expect(isWorkbenchEntryShown("alpha-tool-v1")).toBe(true);
 
     // Switch A -> B: Beta's saved workbench layout must load even though App/workbench-host did not remount
     selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(500);
+    await showObjective(BETA_OBJECTIVE_ID, 500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(getWorkbenchKey()).toBe(`session:commodore:commodore:${BETA_COMMODORE_ID}`);
     expect(isWorkbenchEntryShown("beta-tool-v1")).toBe(true);
@@ -1600,7 +1610,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     const startSockets = serverB.connection.sockets.length;
     selectConsole(activeHandle, { label: "Beta Server" });
-    await flushUi(150);
+    await showObjective(BETA_SOLO_ID, 150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(releaseObjectivesState).not.toBeNull();
     // Waiting while unknown: 0 sockets yet
@@ -1646,6 +1656,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       sessions: [{ sessionId: ALPHA_OBJECTIVE_ID, cwdLabel: "alpha-repo-v1", live: false }],
       chatHistoryTexts: { [ALPHA_OBJECTIVE_ID]: ["Alpha timeline v1"] },
     });
+    await showObjective(ALPHA_OBJECTIVE_ID, 150);
     expect(root.textContent).toContain("Alpha timeline v1");
 
     // Switch A -> B

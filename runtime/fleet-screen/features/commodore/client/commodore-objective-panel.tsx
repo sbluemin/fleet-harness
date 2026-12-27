@@ -998,7 +998,6 @@ export function CommanderObjectivePanel({
     hide();
   }, [hide, isDrawerViewport, objectiveId]);
 
-  const openInConsole = host?.openInConsole;
 
   useEffect(() => {
     if (!visible || !focus?.autoFocus || focus.decisionTarget) return;
@@ -1037,7 +1036,6 @@ export function CommanderObjectivePanel({
           autoFocusClose={focus?.autoFocus === true}
           onClose={handleClosePanel}
           onOpenObjective={null}
-          outsideLink={openInConsole ? { label: t("commodore.panel.viewInConsole"), open: () => openInConsole(objectiveId, resolvedCommodoreId) } : undefined}
           onOpenCommodore={resolvedCommodoreId ? handleOpenCommodore : undefined}
           headerAction={(
             <ObjectivePanelClose buttonRef={closeButtonRef} label={t("commodore.panel.closeToggle")} onClose={handleClosePanel} />
@@ -1277,7 +1275,6 @@ export function CommodoreObjectivePanel({
               returnFocus,
               focusFirst,
               ...(host ? { open: (ownerId, id) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
-              ...(host?.openInConsole ? { openInConsole: (ownerId, id) => host.openInConsole?.(id, ownerId) } : {}),
             })}
           />
         </ol>

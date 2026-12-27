@@ -1,8 +1,6 @@
-import { useSyncExternalStore } from "react";
-
 import { enterTheWorld, getWorldStoreSnapshot, subscribeWorldStore, suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { getConversationSurface, isConversationStageEmpty, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { getActiveStageViewId, subscribeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "../integration/store.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
@@ -11,8 +9,10 @@ import { createServerBucket } from "../runtime/server-bucket.js";
  * 지금 가운데에 선 화면. 사람이 그사이 다른 곳으로 옮겼는지 견준다.
  * 대화창이나 빈 곳을 누르면 활성 목표가 잠깐 풀렸다 돌아오므로, 목표는 활성이 아니라 가운데 칸에 선 것을 본다.
  */
-export const readCenterScreen = (): string => JSON.stringify([
-  location.pathname, getActiveStageViewId(), getConversationSurface(), getConversationSubject()?.id ?? getState().activeObjectiveId,
+const readCenterScreen = (): string => JSON.stringify([
+  location.pathname, getActiveStageViewId(), getConversationSurface(),
+  // 화면을 막 걷은 동안 직전 목표의 React 효과가 아직 남아 있을 수 있다.
+  isConversationStageEmpty() ? null : getConversationSubject()?.id ?? getState().activeObjectiveId,
 ]);
 
 interface WorldReturn {
@@ -28,7 +28,7 @@ function release(bucket: WorldReturn): void {
 }
 
 /**
- * 더 월드에서 연 플로우의 돌아갈 길. 창을 닫으면 월드로 돌아가지만, 그사이 콘솔의 다른 화면으로 옮겼거나
+ * 더 월드에서 연 플로우의 돌아갈 길. 플로우를 닫으면 월드로 돌아가지만, 그사이 콘솔의 다른 화면으로 옮겼거나
  * 스스로 월드에 들어갔으면 끌고 가지 않는다. 한 번 놓은 길은 다시 잇지 않는다.
  */
 const worldReturn = createServerBucket<WorldReturn>({
@@ -36,17 +36,9 @@ const worldReturn = createServerBucket<WorldReturn>({
   create: () => ({ screen: null, stop: null }),
   dispose: release,
 });
-const listeners = new Set<() => void>();
-
-function drop(bucket: WorldReturn): void {
-  if (bucket.screen === null) return;
-  release(bucket);
-  for (const listener of [...listeners]) listener();
-}
-
 // 서버를 바꾸면 채팅창은 대화부터 보인다. 돌아와도 예전 월드로 끌고 가지 않는다.
 worldReturn.subscribeActive((next, _reason, previous) => {
-  if (previous && previous !== next) drop(worldReturn.current(previous));
+  if (previous && previous !== next) release(worldReturn.current(previous));
 }, { immediate: false });
 
 /** 월드를 잠시 내리고 돌아갈 길을 남긴다. */
@@ -57,7 +49,7 @@ export function leaveWorldForFlow(): void {
   const screen = readCenterScreen();
   bucket.screen = screen;
   const watch = (): void => {
-    if (readCenterScreen() !== screen || getWorldStoreSnapshot().lifecycle !== "suspended") drop(bucket);
+    if (readCenterScreen() !== screen || getWorldStoreSnapshot().lifecycle !== "suspended") release(bucket);
   };
   const stops = [subscribeConversationSurface(watch), subscribeStageView(watch), subscribeConversationSubject(watch), subscribe(watch), subscribeWorldStore(watch)];
   window.addEventListener("popstate", watch);
@@ -65,25 +57,13 @@ export function leaveWorldForFlow(): void {
     window.removeEventListener("popstate", watch);
     for (const stop of stops) stop();
   };
-  for (const listener of [...listeners]) listener();
 }
 
-/** 창이 다 물러난 뒤에 부른다. 돌아갈 길이 남아 있으면 월드로 돌아간다. */
+/** 돌아갈 길이 남아 있으면 월드로 돌아간다. */
 export function returnToWorldFromFlow(): void {
   const bucket = worldReturn.current();
   if (bucket.screen === null) return;
-  drop(bucket);
+  release(bucket);
   if (getWorldStoreSnapshot().lifecycle !== "suspended") return;
   enterTheWorld({ reducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true });
-}
-
-export function useReturnsToWorld(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    () => worldReturn.current().screen !== null,
-    () => false,
-  );
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
-import { getState, setState } from "../core/client/src/integration/store.js";
+import { getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -403,6 +403,11 @@ async function flushUi(ms = 400): Promise<void> {
   });
 }
 
+async function openObjectiveInUi(id: string): Promise<void> {
+  act(() => setActiveObjective(id));
+  await flushUi();
+}
+
 function openCommodoreInUi(commodoreId: string): void {
   act(() => {
     expect(openCommodoreConversation(commodoreId)).toBe(true);
@@ -542,6 +547,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(serverA.connection.openStreams.size).toBeGreaterThan(0);
 
     // Seed Objective draft + uploaded attachment on Server A (real GroupComposer DOM + standalone composer store)
+    await openObjectiveInUi(SHARED_OBJECTIVE_ID);
     const pngFile = makeTestPng();
     act(() => {
       fillGroupComposerDraft(SHARED_OBJECTIVE_ID, "ALPHA_SAME_ID_OBJ_DRAFT");
@@ -590,13 +596,13 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(serverB.connection.openStreams.size).toBeGreaterThan(0);
 
     // Same-ID Objective composer on Beta (both GroupComposer DOM/store and standalone store) must be empty, never Alpha's
+    await openObjectiveInUi(SHARED_OBJECTIVE_ID);
     const betaObjInput = root.querySelector<HTMLElement>(
       ".group-composer-input, textarea.agent-chat-composer-input",
     );
-    if (betaObjInput) {
-      const betaObjValue = betaObjInput instanceof HTMLTextAreaElement ? betaObjInput.value : betaObjInput.textContent?.trim() ?? "";
-      expect(betaObjValue).toBe("");
-    }
+    expect(betaObjInput).not.toBeNull();
+    const betaObjValue = betaObjInput instanceof HTMLTextAreaElement ? betaObjInput.value : betaObjInput?.textContent?.trim();
+    expect(betaObjValue).toBe("");
     expect(readGroupComposerDraftText(SHARED_OBJECTIVE_ID)).toBe("");
     expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(0);
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().text).toBe("");
@@ -779,6 +785,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     await flushUi(500);
 
     // Begin attachment upload on Alpha via the real GroupComposer file input and confirm HTTP upload is held in-flight
+    await openObjectiveInUi(ALPHA_OBJECTIVE_ID);
     act(() => {
       fillGroupComposerDraft(ALPHA_OBJECTIVE_ID, "ALPHA_INFLIGHT_UPLOAD");
     });
@@ -901,6 +908,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     await flushUi(600);
 
     // Confirm Server A opened live chat socket before switching A -> B
+    await openObjectiveInUi(ALPHA_OBJECTIVE_ID);
     expect(serverA.connection.sockets.some((s) => s.kind === "chat")).toBe(true);
 
     // Clear Server B observations and switch A -> B
@@ -909,6 +917,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     selectConsole(activeHandle, { label: "Beta Sockets" });
     await flushUi(600);
 
+    await openObjectiveInUi(BETA_OBJECTIVE_ID);
     const alphaTokens = [
       ALPHA_COMMODORE_ID,
       ALPHA_OBJECTIVE_ID,

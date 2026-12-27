@@ -10,8 +10,6 @@ export interface ChatAdmiralWays {
   /** 플로우에서 대화로 돌아간다. */
   readonly onTalk?: (() => void) | undefined;
   readonly onFlow?: (() => void) | undefined;
-  /** 콘솔 본 창이 따로 있을 때만 있다. */
-  readonly onConsole?: (() => void) | undefined;
 }
 
 /** 460px 창의 왼쪽에 둘이 나란히 서야 이름표와 닫기 단추를 덮지 않는다. */
@@ -72,8 +70,6 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
     readonly onBlur: (event: FocusEvent<HTMLElement>) => void;
   };
   readonly box: ReactNode;
-  /** 누를 것이 따로 없는 자리에서 바로 편다. */
-  readonly show: () => void;
 } {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -81,7 +77,7 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
   const composing = useRef(false);
   const held = useRef(false);
   const touched = useRef(false);
-  const count = [ways?.onTalk, ways?.onFlow, ways?.onConsole].filter(Boolean).length;
+  const count = [ways?.onTalk, ways?.onFlow].filter(Boolean).length;
   const mayOpen = useCallback((): boolean => {
     const seat = seatRef.current;
     const shell = seat?.closest(".companion-chat-shell");
@@ -138,7 +134,6 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
     if (tracker.current?.isPinned() && !touched.current && !inside(event.relatedTarget)) tracker.current.close();
   };
   return {
-    show: () => tracker.current?.pin(),
     seatProps: {
       onPointerDown(event) {
         const touch = event.pointerType === "touch";
@@ -180,7 +175,6 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
           width={widthOf(count)}
           onTalk={choose(ways.onTalk)}
           onFlow={choose(ways.onFlow)}
-          onConsole={choose(ways.onConsole)}
           onLeave={() => {
             tracker.current?.close(true);
             seatRef.current?.focus({ preventScroll: true });
@@ -189,21 +183,4 @@ export function useChatWays(seatRef: RefObject<HTMLElement | null>, ways: ChatAd
       </span>
     ) : null,
   };
-}
-
-/** 아직 나눈 말이 없는 첫 화면의 가운데 제독. 누를 것이 따로 없으니 누르면 갈래가 펴진다. */
-export function WelcomeWaysSeat({ ways, language, name, children }: {
-  readonly ways: ChatAdmiralWays;
-  readonly language: string;
-  readonly name: string;
-  readonly children: ReactNode;
-}) {
-  const seatRef = useRef<HTMLButtonElement | null>(null);
-  const { seatProps, box, show } = useChatWays(seatRef, ways, language);
-  return (
-    <>
-      <button ref={seatRef} type="button" className="companion-welcome-seat" aria-label={name} data-testid="companion-welcome-seat" onClick={show} {...seatProps}>{children}</button>
-      {box}
-    </>
-  );
 }

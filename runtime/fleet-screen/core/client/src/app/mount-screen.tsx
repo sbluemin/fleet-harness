@@ -1,6 +1,6 @@
-import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { BrowserRouter, useNavigate } from "react-router-dom";
+import { BrowserRouter, MemoryRouter, useNavigate } from "react-router-dom";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 
 import "../styles/theme.css";
@@ -9,7 +9,7 @@ import "../styles/layout.css";
 import "../styles/components.css";
 import "../../../../features/settings/client/settings-pane.css";
 
-import type { MountScreen, ScreenHandle, ScreenSlots, TitleBar } from "../../../../slots/index.js";
+import type { CompanionChatHandle, ScreenHandle, ScreenSlots, ScreenWindowHost, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import {
   failGlobalSettingsLoad,
@@ -125,6 +125,7 @@ import {
   type ServerStore,
   type ServerStoreRegistry,
 } from "../runtime/server-store.js";
+import { createWindowState, type WindowState } from "./window-state.js";
 import { App } from "./app.js";
 import {
   AddServerForm,
@@ -638,9 +639,11 @@ function ScreenRouteBridge() {
 }
 
 function MountedScreenRoot({
+  fixedDocument,
   monitoringNoticeOpen,
   onDismissMonitoringNotice,
 }: {
+  readonly fixedDocument: boolean;
   readonly monitoringNoticeOpen: boolean;
   readonly onDismissMonitoringNotice: () => void;
 }) {
@@ -781,6 +784,15 @@ function MountedScreenRoot({
     </div>
   );
 
+  // 독립 창은 문서 경로로 IPC 권한을 확인한다. 화면을 옮겨도 문서 주소를 바꾸지 않는다.
+  if (fixedDocument) {
+    return (
+      <MemoryRouter initialEntries={["/objectives"]}>
+        <ScreenRouteBridge />
+        {routerContent}
+      </MemoryRouter>
+    );
+  }
   // 라우터 basename은 런타임이 넘긴 `slots.shell.routeBase`만 쓴다(계약 6.2절).
   return (
     <BrowserRouter basename={slots.shell.routeBase || undefined}>
@@ -790,7 +802,10 @@ function MountedScreenRoot({
   );
 }
 
+const ScreenWindowFrame = lazy(() => import("./screen-window-frame.js"));
+
 function MountedScreenShell({
+  windowState,
   screenRoot,
   slots,
   storage,
@@ -799,6 +814,7 @@ function MountedScreenShell({
   serverAccess,
   monitoringNoticeStore,
 }: {
+  readonly windowState: WindowState | null;
   readonly screenRoot: HTMLElement;
   readonly slots: ScreenSlots;
   readonly storage: ReturnType<typeof createScreenStorage>;
@@ -824,28 +840,67 @@ function MountedScreenShell({
     [slots, storage, layoutPolicy, registry, serverAccess],
   );
 
+  const content = (
+    <MountedScreenRoot
+      fixedDocument={windowState !== null}
+      monitoringNoticeOpen={monitoringNoticeNonce !== null}
+      onDismissMonitoringNotice={monitoringNoticeStore.dismiss}
+    />
+  );
   return (
     <ScreenRuntimeProvider value={runtimeValue}>
       <ScreenPopupLayerProvider screenRoot={screenRoot}>
-        <MountedScreenRoot
-          monitoringNoticeOpen={monitoringNoticeNonce !== null}
-          onDismissMonitoringNotice={monitoringNoticeStore.dismiss}
-        />
+        {windowState ? (
+          <Suspense fallback={null}>
+            <ScreenWindowFrame state={windowState}>{content}</ScreenWindowFrame>
+          </Suspense>
+        ) : content}
       </ScreenPopupLayerProvider>
     </ScreenRuntimeProvider>
   );
 }
 
-/**
- * 공용 화면 조립 진입점(계약 6절 `MountScreen`).
- *
- * 웹·Desktop 진입점이 각자의 6자리(`slots`)를 넘기면, 이 함수가 저장소 창구·
- * 서버별 상태 등록부·타이틀바 컷아웃·언어 알림·진짜 `App` 트리를 마운트하고 `unmount()`를 돌려준다.
- */
-export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots): ScreenHandle => {
-  const { unmount } = mountScreenRuntime(root, slots);
-  return { unmount };
-};
+/** 페이지는 주어진 영역을 채운다. 독립 창도 같은 화면을 띄우고 창 배치와 입력만 호스트에 맡긴다. */
+export function mountScreen(root: HTMLElement, slots: ScreenSlots, host: ScreenWindowHost): CompanionChatHandle;
+export function mountScreen(root: HTMLElement, slots: ScreenSlots): ScreenHandle;
+export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: ScreenWindowHost): ScreenHandle | CompanionChatHandle {
+  const state = host ? createWindowState(host) : null;
+  const { unmount, servers, storage } = mountScreenRuntime(root, slots, state);
+  if (!state) return { unmount };
+
+  let disposed = false;
+  // 사이드바와 서버 추가로 옮긴 연결도 호스트가 따르되, 호스트가 보낸 선택은 돌려보내지 않는다.
+  let following = false;
+  const offServer = servers.activeId.subscribe(() => {
+    const id = servers.activeId.get();
+    if (!following && id && state.store.get().form !== "away") state.host.onSelectServer?.(id);
+  });
+  return {
+    setTarget(target) {
+      if (disposed) return;
+      const id = target.connectionId ?? slots.connections.home?.id;
+      following = true;
+      try {
+        if (target.talk.form !== "away" && id && servers.activeId.get() !== id && servers.get(id)) servers.select(id);
+        state.follow(target);
+      } finally {
+        following = false;
+      }
+    },
+    setLocale(locale) {
+      if (!disposed) setDeviceLocale(locale.toLowerCase().startsWith("ko") ? "ko" : "en", storage);
+    },
+    setTheme(theme) {
+      if (!disposed) setActiveTheme(theme);
+    },
+    unmount() {
+      if (disposed) return;
+      disposed = true;
+      offServer();
+      unmount();
+    },
+  };
+}
 
 /** 시험이 마운트한 화면의 서버 등록부를 명시적으로 넘겨받는 핸들. UI 조작이 아니라 런타임 계약(`servers.select`)을 직접 부른다. */
 export interface ScreenTestMount extends ScreenHandle {
@@ -860,7 +915,7 @@ export function mountScreenForTest(root: HTMLElement, slots: ScreenSlots): Scree
   return mountScreenRuntime(root, slots);
 }
 
-function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMount {
+function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: WindowState | null = null): ScreenTestMount & { storage: ReturnType<typeof createScreenStorage> } {
   const storage = createScreenStorage({ backend: slots.shell.storage });
   const resolvedLayout = slots.shell.layout ?? (slots.shell.mobile ? "compact" : "wide");
   const layoutPolicy = createLayoutPolicyStore(resolvedLayout);
@@ -873,6 +928,8 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     screenStorage: storage,
     onMonitoringReadOnly: () => monitoringNoticeStore.notify(),
   });
+  const targetId = windowState?.host.initialTarget.connectionId;
+  if (targetId && serverRegistry.get(targetId)) serverRegistry.select(targetId);
   const activeServerController = createActiveServerController(serverRegistry);
 
   const cleanups: Array<() => void> = [];
@@ -889,11 +946,13 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   resetPaneWidthCache();
   hydrateStoreFromStorage();
 
+  const locale = windowState?.host.initialLocale;
+  if (locale) setDeviceLocale(locale.toLowerCase().startsWith("ko") ? "ko" : "en", storage);
   const initialLocale = resolveDeviceLocale(null, storage);
   if (typeof document !== "undefined") document.documentElement.lang = initialLocale;
   slots.shell.setLocale(initialLocale);
 
-  setActiveTheme(readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
+  setActiveTheme(windowState?.host.initialTheme ?? readServerInjectedTheme() ?? readStoredThemeHint() ?? "dark");
   installMobileAppearance();
   cleanups.push(installModalOpenMarker());
   cleanups.push(syncShellInsetsToDocument(slots.shell.insets));
@@ -926,7 +985,6 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
         openTaskforceInConsole(screen.taskforceId);
         return;
       }
-      // 컴패니언 채팅 모델 칩의 「라우팅 풀 열기」 — 컴패니언 창에는 모델 페이지가 없어 메인 창이 그 서버의 모델 페이지를 연다.
       if (screen?.surface === "models") {
         openModelsPage(screen.section);
         return;
@@ -943,16 +1001,17 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       }
     }));
   }
-  if (slots.shell.companion?.onEnter && slots.shell.companion.alwaysOn !== true) {
+  if (!windowState && slots.shell.companion?.onEnter && slots.shell.companion.alwaysOn !== true) {
     cleanups.push(slots.shell.companion.onEnter(() => {
       markCompanionEntryGuideSeen();
       unloadAllTheWorlds();
     }));
   }
 
+  const routeBase = windowState ? null : slots.shell.routeBase;
   let boundActiveStore = serverRegistry.getActive();
   if (boundActiveStore !== null) {
-    claimInitialServerRoute(boundActiveStore, slots.shell.routeBase);
+    claimInitialServerRoute(boundActiveStore, routeBase);
   }
   hydrateRailStoreFromStorage();
   // 단일 서버별 부팅 등록 자리(`core:boot`): 열려 있는 서버에서만 실행한다(미개봉·닫힌 서버 0건).
@@ -979,7 +1038,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     }
     boundActiveStore = next;
     // 1) 이전 서버의 URL을 `core:route`에 저장하고 다음 서버 위치(미방문 시 홈)로 즉시 옮긴다.
-    switchServerRoute(previous, next, slots.shell.routeBase);
+    switchServerRoute(previous, next, routeBase);
     // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
     activeServerController.suspendForSwitch();
@@ -1039,6 +1098,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   reactRoot.render(
     <StrictMode>
       <MountedScreenShell
+        windowState={windowState}
         screenRoot={root}
         slots={slots}
         storage={storage}
@@ -1071,6 +1131,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       storage.dispose();
       notifyDesktopShellSlotsChanged();
     },
+    storage,
     servers: serverRegistry,
   };
 }

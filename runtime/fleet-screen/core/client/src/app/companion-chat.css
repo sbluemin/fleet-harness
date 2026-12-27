@@ -1,5 +1,4 @@
-/* 제독 대화창. 데스크톱 컴패니언의 별도 창(`mountCompanionChat`)과 콘솔 안의 팝오버가 함께 쓴다.
-   콘솔 안에서는 창보다 작으므로 크기는 화면이 아니라 이 셸을 기준으로 잰다. */
+/* 제독 대화는 페이지나 호스트가 정한 카드의 크기를 따른다. */
 
 .companion-chat-shell {
   container: console-area companion-chat / size;
@@ -32,6 +31,16 @@
     inset 0 0 0 1px rgba(0, 0, 0, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.7);
   --companion-chat-drop: 0 10px 28px rgba(0, 0, 0, 0.14);
+}
+
+.companion-chat-shell:not(.companion-chat-card) {
+  box-shadow: none;
+  border-radius: 0;
+}
+
+/* 퀵 입력과 갑판이 카드에 직접 서는 동안 같은 앱과 연결은 유지한다. */
+.companion-chat-card:not([data-form="chat"]) > .screen-root-frame {
+  display: none;
 }
 
 /* 오른쪽 카드 열은 창을 끄는 영역에서 뺀다. */

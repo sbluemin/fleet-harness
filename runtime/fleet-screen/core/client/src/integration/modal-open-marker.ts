@@ -2,7 +2,6 @@ import type { PopupLayerController } from "@fleet-console/ui/popup-layer";
 
 const MODAL_SELECTOR = '[aria-modal="true"]:not([hidden])';
 const MODAL_OPEN_ATTRIBUTE = "data-modal-open";
-const ADMIRAL_LAYER = ".console-admiral-layer";
 
 /**
  * 차단형 오버레이가 떠 있는지를 `<html data-modal-open>` 한 속성으로 알린다. CSS는 이 속성을 읽는다.
@@ -14,7 +13,6 @@ const ADMIRAL_LAYER = ".console-admiral-layer";
  * - 팝업 층 부품으로 옮겨진 차단형 모달(`PopupPortal mode="modal" blocking`)은 `PopupLayerController` 카운터로 즉시 잡힌다.
  * - 이행 과도기 동안 메인 문서에 아직 직접 붙는 `[aria-modal="true"]`가 남아 있으므로,
  *   메인 문서의 `MutationObserver`와 카운터를 OR로 합쳐 `<html data-modal-open>`을 유지한다.
- * - 제독 창 안(플로우의 새 목표, 옮기기 확인)에만 모달이 떠 있으면 값이 `admiral`이다. 그때 제독 층은 물러나지 않는다.
  */
 let activeController: PopupLayerController | null = null;
 
@@ -63,8 +61,7 @@ export function installModalOpenMarker(
   const sync = () => {
     const byCounter = (source()?.getModalCount() ?? 0) > 0;
     const byDom = documentFor.querySelector(MODAL_SELECTOR) !== null;
-    if (!byCounter && !byDom) root.removeAttribute(MODAL_OPEN_ATTRIBUTE);
-    else root.setAttribute(MODAL_OPEN_ATTRIBUTE, byCounter || hasForeignBlockingModal(documentFor, ADMIRAL_LAYER) ? "" : "admiral");
+    root.toggleAttribute(MODAL_OPEN_ATTRIBUTE, byCounter || byDom);
   };
   const mayCarryModal = (node: Node) =>
     node.nodeType === 1 && ((node as Element).hasAttribute("aria-modal") || (node as Element).querySelector("[aria-modal]") !== null);

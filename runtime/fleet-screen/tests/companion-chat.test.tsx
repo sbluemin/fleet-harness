@@ -2,7 +2,7 @@
 import { expectObjectivePanelReturn } from "./objective-panel.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CommodoreAsk,
   CommodoreStateView,
@@ -21,11 +21,8 @@ import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/workspace/client/command-board/command-board-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
-import {
-  mountCompanionChat,
-  type CompanionChatHandle,
-  type CompanionChatTarget,
-} from "../core/client/src/app/companion-chat.js";
+import { mountScreen } from "../index.js";
+import type { CompanionChatHandle, CompanionChatTarget, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getState } from "../core/client/src/integration/store.js";
@@ -43,7 +40,6 @@ import {
 import {
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
-  hasScreenStorage,
 } from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
@@ -55,11 +51,11 @@ import {
   failGlobalSettingsLoad,
   hydrateGlobalSettings,
 } from "../features/settings/client/global-settings-store.js";
-import { listedObjectiveSummaries, openObjectiveFromCluster, runtimeHydration } from "../features/objectives/client/objectives-state.js";
+import { listedObjectiveSummaries, runtimeHydration } from "../features/objectives/client/objectives-state.js";
 import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
 import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
 import { enterTheWorld, exitTheWorld, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds, unloadTheWorld } from "../features/the-world/client/world-store.js";
-import type { DesktopCompanionControls, ScreenSlots } from "../slots/index.js";
+import { FEATURE_CARDS } from "../features/onboarding/client/feature-cards.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -171,7 +167,51 @@ async function flushUi(ms = 40): Promise<void> {
   });
 }
 
-describe("mountCompanionChat (Admiral chat without the main window)", () => {
+beforeAll(async () => {
+  await Promise.all([
+    loadFeatureRegistry(),
+    import("../core/client/src/app/screen-window-frame.js"),
+    import("../features/workspace/client/objective-records.js").then(({ preloadObjectiveRecordsDesktop }) => preloadObjectiveRecordsDesktop()),
+  ]);
+});
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.history.replaceState(null, "", "/objectives");
+  // No stylesheets or layout in this suite. Avoid jsdom's recursive inherited CSS lookup through the full screen.
+  vi.stubGlobal("getComputedStyle", (node: HTMLElement) => node.style);
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false, media: query, onchange: null, addListener() {}, removeListener() {},
+    addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  }));
+  const previous = Object.getOwnPropertyDescriptor(document, "getAnimations");
+  Object.defineProperty(document, "getAnimations", { configurable: true, value: () => [] });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  // jsdom lacks ResizeObserver/scrollIntoView on HTMLElement by default.
+  if (typeof window.ResizeObserver === "undefined") {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+  }
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = () => undefined;
+  }
+  return () => {
+    canvas.mockRestore();
+    if (previous) Object.defineProperty(document, "getAnimations", previous);
+    else Reflect.deleteProperty(document, "getAnimations");
+    vi.unstubAllGlobals();
+  };
+});
+
+describe("mountScreen in a floating window", () => {
   let root: HTMLDivElement;
   let handle: CompanionChatHandle | null = null;
   let target: CompanionChatTarget;
@@ -185,22 +225,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     handle = null;
     root = document.createElement("div");
     document.body.appendChild(root);
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
-    // jsdom lacks ResizeObserver/scrollIntoView on HTMLElement by default.
-    if (typeof window.ResizeObserver === "undefined") {
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          observe(): void {}
-          unobserve(): void {}
-          disconnect(): void {}
-        },
-      );
-    }
-    if (!HTMLElement.prototype.scrollIntoView) {
-      HTMLElement.prototype.scrollIntoView = () => undefined;
-    }
   });
 
   afterEach(() => {
@@ -211,7 +235,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         closing.unmount();
       });
     }
-    vi.unstubAllGlobals();
     root.remove();
     document.documentElement.removeAttribute("data-theme");
     document.documentElement.removeAttribute("data-view-mode");
@@ -252,7 +275,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
           return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
         }
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [
-          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] },
+          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } },
         ] });
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
         if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
@@ -260,12 +283,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       },
     });
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
-    const onOpenMainWindow = vi.fn();
     act(() => {
       target = openTarget("lab", { type: "chat", openAsk: true });
-      handle = mountCompanionChat(root, slots, {
+      handle = mountScreen(root, slots, {
         initialTarget: target,
-        onTalk: tell, onOpenMainWindow,
+        onTalk: tell,
       });
     });
     await flushUi();
@@ -285,11 +307,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(answers).toEqual([{
       delegationId: "branch", askId: "ask", answers: [{ questionId: "choice", selectedOptionIds: ["yes"], text: "Only for the preview" }],
     }]);
-    // Planning stays in this window: choosing it never opens the main window.
     click('[data-testid="admiral-mode-plan"]');
     await flushUi();
     expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
-    expect(onOpenMainWindow).not.toHaveBeenCalled();
     act(() => remote.emitEvent("admiral", JSON.stringify({
       op: "transcript", entry: { kind: "text", seq: 1, at: Date.now(), text: "Remote report" },
     })));
@@ -316,7 +336,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     click(".admiral-task-commodore-link");
     await flushUi();
     expect(root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label")).toContain("Beta");
-    expect(onOpenMainWindow).not.toHaveBeenCalled();
 
     // Text typed but not sent survives closing and reopening the chat window.
     const draft = readAdmiralDraft();
@@ -366,7 +385,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const focused = () => document.activeElement?.getAttribute("data-testid");
     const reopen = async (event: AdmiralTalkEvent) => {
@@ -422,7 +441,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const planningCalls: boolean[] = [];
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, {
+      handle = mountScreen(root, slots, {
         initialTarget: target,
         onTalk: (event) => {
           if (event.type === "planning") planningCalls.push(event.on);
@@ -430,7 +449,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
           else tell(event);
         },
         onMove,
-        onOpenMainWindow: vi.fn(),
       });
     });
     const resume = () => vi.waitFor(async () => {
@@ -546,12 +564,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         card: { x: 28, y: 600, width: 352, height: 100 },
         measured: true,
       };
-      handle = mountCompanionChat(root, slots, {
+      handle = mountScreen(root, slots, {
         initialTarget: target,
         initialTheme: "light",
         initialLocale: "ko",
         onTalk: tell,
-        onOpenMainWindow: vi.fn(),
       });
     });
 
@@ -610,13 +627,12 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const events: AdmiralTalkEvent[] = [];
     act(() => {
       target = openTarget("home", { type: "chat", mode: "plan" });
-      handle = mountCompanionChat(root, slots, {
+      handle = mountScreen(root, slots, {
         initialTarget: target,
         onTalk: (event) => {
           events.push(event);
           tell(event);
         },
-        onOpenMainWindow: vi.fn(),
       });
     });
     await vi.waitFor(async () => {
@@ -669,8 +685,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
       target = openTarget("lab", { type: "chat", mode: "plan" });
-      handle = mountCompanionChat(root, slots, {
-        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
+      handle = mountScreen(root, slots, {
+        initialTarget: target, onTalk: tell,
       });
     });
     await flushUi();
@@ -704,7 +720,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         }
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
         if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
-        if (id === "lab" && path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] });
+        if (id === "lab" && path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
         if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [objective()], launch: { available: true } });
@@ -722,7 +738,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
       target = openTarget("lab");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const card = () => root.querySelector("[data-notice-id]");
     await vi.waitFor(async () => {
@@ -764,7 +780,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
         if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
         if (path === "/api/v1/commodore/list") {
-          return jsonResponse({ commodores: id === "lab" ? [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] : [] });
+          return jsonResponse({ commodores: id === "lab" ? [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] : [] });
         }
         if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B, arrived ? [question] : []));
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: arrived ? [reviewObjective(["review"])] : [], launch: { available: true } });
@@ -775,7 +791,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
       target = openTarget("lab");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const ready = () => vi.waitFor(async () => {
       await flushUi(20);
@@ -830,7 +846,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const mode = () => root.querySelector('[data-testid^="admiral-mode-"][aria-checked="true"]')?.getAttribute("data-testid");
     const waitForMode = (expected: string) => vi.waitFor(async () => {
@@ -913,8 +929,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const bundle = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
     act(() => {
       target = openTarget("lab");
-      handle = mountCompanionChat(root, bundle.slots, {
-        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
+      handle = mountScreen(root, bundle.slots, {
+        initialTarget: target, onTalk: tell,
         onSelectServer: (connectionId) => tell({ type: "chat" }, connectionId),
       });
     });
@@ -1043,8 +1059,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
     act(() => {
       target = openTarget("lab", { type: "chat", openAsk: true });
-      handle = mountCompanionChat(root, slots, {
-        initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn(),
+      handle = mountScreen(root, slots, {
+        initialTarget: target, onTalk: tell,
       });
     });
     const expandCard = () => vi.waitFor(async () => {
@@ -1188,7 +1204,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         if (path === "/api/v1/approvals/list") return jsonResponse({ requests: approvals });
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
         if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [
-          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] },
+          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } },
         ] });
         if (path === "/api/v1/commodore/state") {
           await viewGate;
@@ -1217,7 +1233,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       target = nextTarget(openTarget("lab"), pick(`${COMMODORE_B}:own`));
       // The window's owner answers after a round trip, so the chosen notice is still there for a few renders.
       const answerLater = (event: AdmiralTalkEvent) => { setTimeout(() => act(() => tell(event)), 5); };
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: answerLater, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: answerLater });
     });
     const shownAsk = () => root.querySelector('[data-testid="admiral-decision-card"]')?.getAttribute("data-admiral-ask-id") ?? null;
     const waitForAsk = (id: string) => vi.waitFor(async () => {
@@ -1297,7 +1313,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       [COMMODORE_B]: [objective("b-running", COMMODORE_B, "Beta running"), objective("b-done", COMMODORE_B, "Beta finished", true)],
     };
     const row = (commodoreId: string, alias: string) => ({
-      commodoreId, alias, label: alias, theaters: [],
+      commodoreId, alias, label: alias, theaters: [], run: { phase: "idle" },
       last: commodoreId === COMMODORE_B ? { from: "commodore", at: 2, text: "Alpha invitation" } : undefined,
     });
     const home = createFakeServerConnection({
@@ -1326,7 +1342,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
     const listed = () => [...root.querySelectorAll("[data-objective-panel-item]")].map((item) => item.getAttribute("data-objective-panel-item"));
@@ -1367,7 +1383,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }
   });
 
-  it("offers a goal's menu: opens its Commander here or in the Console, renames it, archives it and takes that back", async () => {
+  it("offers a goal's menu: opens its Commander in place, renames it, archives it and takes that back", async () => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const goalId = "44444444-4444-4444-8444-444444444444";
     let title = "Alpha goal";
@@ -1391,7 +1407,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
         }
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [{ kind: "text", seq: 1, at: 1, text: "Hello" }], clearedThrough: 0, hasMore: false });
         if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
-        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_A, alias: "Alpha", label: "Alpha", theaters: [] }] });
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_A, alias: "Alpha", label: "Alpha", theaters: [], run: { phase: "idle" } }] });
         if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_A, "Alpha", THEATER_B));
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: archived ? [] : [goal()], launch: { available: true } });
         if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
@@ -1416,10 +1432,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       },
     });
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
-    const onOpenMainWindow = vi.fn();
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     const click = (element: Element | null | undefined) => act(() => { (element as HTMLElement).click(); });
     const until = (check: () => void) => vi.waitFor(async () => { await flushUi(20); check(); });
@@ -1449,17 +1464,15 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     click((await rightClick())[0]);
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeTruthy());
     expect(row()?.closest("[inert]")).toBeTruthy();
-    expect(onOpenMainWindow).not.toHaveBeenCalled();
     click(root.querySelector('[data-testid="companion-partner-back"]'));
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeNull());
     expect(row()?.closest("[inert]")).toBeNull();
 
     click((await rightClick())[1]);
-    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", commodoreId: COMMODORE_A, objectiveId: goalId }]]);
-
-    click((await rightClick())[2]);
     await flushUi();
+    // The same goal can appear in both lists. The panel that opened the menu must receive the editor.
     const input = row()!.querySelector("input")!;
+    expect(document.activeElement).toBe(input);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed goal");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1482,46 +1495,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(root.querySelector(".app-toast--undo")).toBeNull();
   });
 
-  it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
-    const fixture = createCompanionFixture();
-    const { slots } = createFakeScreenSlots({
-      connections: [fixture.connection],
-      home: fixture.connection,
-      preferred: "home",
-      withStorage: false,
-    });
-    expect(slots.shell.storage).toBeNull();
-    expect(hasScreenStorage()).toBe(false);
-
-    const localStorageSetSpy = vi.spyOn(Storage.prototype, "setItem");
-    try {
-      act(() => {
-        target = openTarget("home");
-        handle = mountCompanionChat(root, slots, {
-          initialTarget: target,
-          onOpenMainWindow: () => undefined,
-          initialTheme: "dark",
-          initialLocale: "en",
-          onTalk: tell,
-        });
-      });
-      await flushUi(60);
-
-      expect(hasScreenStorage()).toBe(true);
-      expect(localStorageSetSpy).not.toHaveBeenCalled();
-
-      const closing = handle;
-      handle = null;
-      act(() => {
-        closing?.unmount();
-      });
-      expect(hasScreenStorage()).toBe(false);
-    } finally {
-      localStorageSetSpy.mockRestore();
-    }
-  });
-
-  it("follows which objectives are running on the active server only, over one stream, until it unmounts", async () => {
+  it("keeps active server activity isolated and releases all streams when unmounted", async () => {
     const session = (sessionId: string, modelActivity: "working" | "not-working") => ({
       sessionId, cwdLabel: "beta", status: "running", createdAt: 1, chatActive: true, modelActivity,
     });
@@ -1544,7 +1518,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     await flushUi();
     expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
@@ -1566,7 +1540,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
     expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
-    expect(home.openStreams.size).toBe(0);
+    // The shared screen keeps a home subscription for device settings.
+    expect(home.openStreams.size).toBe(1);
     update(home, "working");
     expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
 
@@ -1591,7 +1566,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(lab.openStreams.size).toBe(0);
   });
 
-  it("knows a goal's Commander and members, not only the goal, and opens a started one in the main window", async () => {
+  it("tracks each server's Commander and member activity during switches", async () => {
     let answer!: () => void;
     const answered = new Promise<void>((resolve) => { answer = resolve; });
     const server = (id: "home" | "lab") => {
@@ -1607,7 +1582,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       return createFakeServerConnection({
         id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
         onRequest: async (path) => {
-          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] });
+          if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [], run: { phase: "idle" } }] });
           if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
           if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [goal], launch: { available: true } });
           if (path === "/api/v1/objectives/records") {
@@ -1627,10 +1602,9 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const home = server("home");
     const lab = server("lab");
     const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
-    const onOpenMainWindow = vi.fn();
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     await flushUi();
     // Until the sessions are read, no one is taken to be resting.
@@ -1640,9 +1614,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(runtimeHydration()).toBe("ready");
     const known = () => listedObjectiveSummaries().map(({ id, ownActivity, activity }) => [id, ownActivity ?? activity]);
     expect(known()).toEqual([["home-goal", "idle"], ["home-member", "running"]]);
-
-    act(() => { openObjectiveFromCluster(THEATER_B, "home-goal"); });
-    expect(onOpenMainWindow.mock.calls).toEqual([[{ connectionId: "home", objectiveId: "home-goal" }]]);
 
     act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
@@ -1685,7 +1656,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
-      handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     await flushUi();
     act(() => tell({ type: "flow" }));
@@ -1727,7 +1698,7 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
       act(() => {
         target = openTarget("home");
-        handle = mountCompanionChat(root, slots, { initialTarget: target, onTalk: tell, onOpenMainWindow: vi.fn() });
+        handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
       });
       act(() => tell({ type: "flow" }));
       await vi.waitFor(async () => {
@@ -1751,9 +1722,8 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     const heard: AdmiralTalkEvent[] = [];
 
     act(() => {
-      handle = mountCompanionChat(root, slots, {
+      handle = mountScreen(root, slots, {
         initialTarget: openTarget("home"),
-        onOpenMainWindow: vi.fn(),
         initialLocale: "ko",
         // Drawing the conversation says that no plan is on stage. Nothing else is said without the person.
         onTalk: (event) => { if (event.type !== "planning" || event.on) heard.push(event); },
@@ -1941,7 +1911,7 @@ function makeGlobalSettingsState(
   return {
     consolePortMode: "dynamic",
     consoleStaticPort: null,
-    seenFeatureTours: ["commissioning"],
+    seenFeatureTours: ["commissioning", ...FEATURE_CARDS.map((card) => card.seenKey)],
     theme: "dark",
     sideBarDoubleClickOpen: false,
     lightMotion: false,
@@ -2018,7 +1988,7 @@ function withCompanionSlot(slots: ScreenSlots, companion: DesktopCompanionContro
   };
 }
 
-describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
+describe("Desktop window and The World", () => {
   let host: HTMLDivElement;
   let reactRoot: Root | null = null;
   const cleanups: Array<() => void> = [];
@@ -2184,18 +2154,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
   });
 
   it("never disables Companion or enables The World automatically when home The World is OFF", async () => {
-    window.history.replaceState(null, "", "/objectives");
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false, media: query, onchange: null, addListener: () => undefined, removeListener: () => undefined,
-      addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
-    }));
-    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
-    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
-    cleanups.push(() => {
-      vi.unstubAllGlobals();
-      Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
-    });
-
     const companion = createFakeCompanionControls(true);
     const puts: string[] = [];
     const homeConn = createFakeServerConnection({
@@ -2236,25 +2194,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
   });
 
   it("P1: companion entry (window close / shortcut / tray) unloads suspended The World across multi-server buckets via closed path while keeping #3008 in-Console suspend intact", async () => {
-    const origGetAnimations = (document as { getAnimations?: () => Animation[] }).getAnimations;
-    if (typeof origGetAnimations !== "function") {
-      (document as { getAnimations?: () => Animation[] }).getAnimations = () => [];
-      cleanups.push(() => { delete (document as { getAnimations?: () => Animation[] }).getAnimations; });
-    }
-    const origMatchMedia = window.matchMedia;
-    if (typeof origMatchMedia !== "function") {
-      window.matchMedia = ((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: () => undefined,
-        removeListener: () => undefined,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-        dispatchEvent: () => false,
-      })) as typeof window.matchMedia;
-      cleanups.push(() => { (window as { matchMedia?: typeof window.matchMedia }).matchMedia = origMatchMedia; });
-    }
     const enterListeners = new Set<() => void>();
     const homeConn = createFakeServerConnection({
       id: "home",
@@ -2445,12 +2384,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
       let chatHandle: CompanionChatHandle | null = null;
       act(() => {
-        chatHandle = mountCompanionChat(host, slots, {
+        chatHandle = mountScreen(host, slots, {
           initialTarget: openTarget("home"),
           initialTheme: "dark",
           initialLocale: "ko",
           onTalk: () => undefined,
-          onOpenMainWindow: () => undefined,
         });
       });
       cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
@@ -2501,12 +2439,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
     let chatHandle: CompanionChatHandle | null = null;
     act(() => {
-      chatHandle = mountCompanionChat(host, bundle.slots, {
+      chatHandle = mountScreen(host, bundle.slots, {
         initialTarget: openTarget("home"),
         initialTheme: "dark",
         initialLocale: "ko",
         onTalk: () => undefined,
-        onOpenMainWindow: () => undefined,
       });
     });
     cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
@@ -2616,12 +2553,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
     let chatHandle: CompanionChatHandle | null = null;
     act(() => {
-      chatHandle = mountCompanionChat(host, slots, {
+      chatHandle = mountScreen(host, slots, {
         initialTarget: openTarget("home"),
         initialTheme: "dark",
         initialLocale: "ko",
         onTalk: () => undefined,
-        onOpenMainWindow: () => undefined,
       });
     });
     cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
@@ -2707,12 +2643,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
 
     let chatHandle: CompanionChatHandle | null = null;
     act(() => {
-      chatHandle = mountCompanionChat(host, slots, {
+      chatHandle = mountScreen(host, slots, {
         initialTarget: openTarget("home"),
         initialTheme: "dark",
         initialLocale: "ko",
         onTalk: () => undefined,
-        onOpenMainWindow: () => undefined,
       });
     });
     cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
@@ -2779,12 +2714,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     let chatHandle: CompanionChatHandle | null = null;
     const initial = openTarget("home");
     act(() => {
-      chatHandle = mountCompanionChat(host, slots, {
+      chatHandle = mountScreen(host, slots, {
         initialTarget: initial,
         initialTheme: "dark",
         initialLocale: "ko",
         onTalk: (event) => { talkEvents.push(event); },
-        onOpenMainWindow: () => undefined,
       });
     });
     cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
@@ -2816,48 +2750,6 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     await flushUi(20);
     expect(isCommandBoardOpen()).toBe(false);
     expect(talkEvents.filter((event) => event.type === "close")).toEqual([]);
-  });
-
-  it("shows update guidance with an Open Console action when the followed server does not support Admiral", async () => {
-    const conn = createFakeServerConnection({
-      id: "legacy",
-      kind: "remote",
-      label: "Legacy Server",
-      status: "open",
-      access: "full",
-      onRequest: async (path) => {
-        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
-        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: false } }));
-        return jsonResponse({ error: "not_found" }, 404);
-      },
-    });
-    const { slots } = createFakeScreenSlots({ connections: [conn], home: conn, preferred: "legacy", withStorage: true });
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    cleanups.push(() => host.remove());
-    const openMain = vi.fn();
-    let chatHandle: CompanionChatHandle | null = null;
-    act(() => {
-      chatHandle = mountCompanionChat(host, slots, {
-        initialTarget: openTarget("legacy"),
-        initialTheme: "dark",
-        initialLocale: "ko",
-        onTalk: () => undefined,
-        onOpenMainWindow: openMain,
-      });
-    });
-    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
-
-    await vi.waitFor(async () => {
-      await flushUi(20);
-      expect(host.querySelector('[data-companion-admiral-state="unsupported"]')).toBeTruthy();
-    });
-    const notice = host.querySelector<HTMLElement>('[data-companion-admiral-state="unsupported"]')!;
-    expect(notice.textContent).toContain("업데이트");
-    const button = notice.querySelector<HTMLButtonElement>("button");
-    expect(button).toBeTruthy();
-    act(() => { button!.click(); });
-    expect(openMain).toHaveBeenCalledTimes(1);
   });
 
   it("syncs settings:motion from the home server live even while viewing a remote server, and ignores remote settings:motion", async () => {
@@ -2895,12 +2787,11 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     cleanups.push(() => host.remove());
     let chatHandle: CompanionChatHandle | null = null;
     act(() => {
-      chatHandle = mountCompanionChat(host, slots, {
+      chatHandle = mountScreen(host, slots, {
         initialTarget: openTarget("remote-1"),
         initialTheme: "dark",
         initialLocale: "ko",
         onTalk: () => undefined,
-        onOpenMainWindow: () => undefined,
       });
     });
     cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });

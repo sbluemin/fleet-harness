@@ -1,3 +1,5 @@
+import { ConsoleChat } from "../../../../core/client/src/app/console-chat.js";
+import { showConsoleChat } from "./show-console-chat.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { createPortal } from "react-dom";
@@ -70,8 +72,6 @@ import { useInlineRename } from "../../../../core/client/src/integration/use-inl
 import { openTaskforceRequest } from "../../../commodore/client/taskforce/nav.js";
 import { closeConversationSurface, getTaskforceOrigin, setTaskforceOrigin, useTaskforceOrigin, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
-import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { ConsoleGlyph } from "../sidebar/sidebar-menu-icons.js";
 import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
 import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
@@ -514,8 +514,7 @@ interface ConversationStageProps {
 }
 
 /**
- * 가운데 칸의 대상 — 활성 Objective. 활성이 풀려도(크롬을 눌러도) 방금 보던 대화는 남긴다. 처음 열었을 때처럼 본 것이 없으면
- * 그 작전구역에서 가장 최근에 움직인 대화를 보인다 — 빈 칸보다 이어서 볼 대화가 먼저다.
+ * 직접 연 목표만 채팅을 덮는다. 도구를 눌러 활성이 풀려도 방금 보던 대화는 남긴다.
  */
 function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | null): ObjectiveRecord | null {
   const activeServerId = useOptionalActiveServerStore()?.id ?? null;
@@ -529,15 +528,13 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
   if (empty) { lastRef.current = null; return null; }
   const objectiveRecordOf = (id: string | null) => id === null ? null : state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id) ?? null;
   if (pendingJump !== null) {
-    // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef·latest) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
+    // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
     // 좌측 목표 행 점프 역시 사령관 1:1 + 우측 공용 상세로 직행하므로 목표 세션 소켓을 미리 열지 않는다.
     lastRef.current = null;
     return null;
   }
   const active = objectiveRecordOf(state.activeObjectiveId);
-  const latest = () => state.objectiveRecords
-    .reduce<ObjectiveRecord | null>((best, objectiveRecord) => (best === null || objectiveRecord.ts.updatedAt > best.ts.updatedAt ? objectiveRecord : best), null);
-  const subject = active ?? objectiveRecordOf(lastRef.current) ?? latest();
+  const subject = active ?? objectiveRecordOf(lastRef.current);
   lastRef.current = subject?.id ?? null;
   return subject;
 }
@@ -617,7 +614,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   // ── 도구 분할 — 목표·구성원도 소유 사령관의 배치·문서·Shell을 그대로 쓴다 ──
   // 브라우저만 지금 대화의 세션을 따른다. 기존 사령관 키를 유지하므로 배치를 옮길 필요는 없다.
   useConversationSurfaceHead(standInId === null && surfaceDescriptor?.sidePanelOpen === undefined ? null : surfaceDescriptor);
-  let toolCommodoreId: string | null = surfaceDescriptor ? null : stageSubject?.commodoreId ?? null;
+  let toolCommodoreId: string | null = surfaceDescriptor ? null : stageSubject?.commodoreId ?? toolContext.commodoreId ?? null;
   if (surfaceDescriptor?.commodoreId && surface) {
     try {
       toolCommodoreId = surfaceDescriptor.commodoreId({ params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id) });
@@ -774,7 +771,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     pendingStageReturnRef.current = false;
     consumeStageComposerReturn(activeStageConversationId, activeServer);
   }, [stageCovered, activeStageConversationId, activeServer]);
-  const hasCommodores = useCommodoreList().length > 0;
   const commanderPanelState = useCommanderObjectivePanelState();
   const stageObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
@@ -812,6 +808,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     }
   }
   const commanderSidePanelOpen = isCommanderObjectiveStage && (commanderPanelState.dockedOpen ?? true);
+  const chatVisible = !worldActive && !stageViewOpen && !surfaceDescriptor && !subject && !pendingJump;
+  const backLabel = language === "ko" ? "채팅으로 돌아가기" : "Back to chat";
   const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
@@ -843,6 +841,20 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
   return (
     <>
+    {!chatVisible && !pendingJump ? (
+      <button
+        className="conversation-chat-action is-back"
+        style={{ left: `calc(var(--objective-panel-sidebar-width, ${insets.left}px) + 8px)` }}
+        type="button"
+        onClick={showConsoleChat}
+        aria-label={backLabel}
+        title={backLabel}
+      >
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 4 3 9l5 5M3 9h12" />
+        </svg>
+      </button>
+    ) : null}
     {/* 맨 위 줄은 작업 영역 전체 폭이다. 오른쪽 끝 묶음(지구본)은 이 줄 오른쪽 끝(Windows 캡션 바로 왼쪽)으로 portal 되며,
         도구 분할은 그 아래만 쓴다. pill 줄은 실제 그 폭 앞에서 drag 상자를 끝낸다. 칩 옆 도구는 pill 줄 안에 선다. */}
     <div
@@ -864,6 +876,9 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     >
       <ConversationDockHost.Provider value={stageElement}>
       <ConversationStageComposerContext.Provider value={activeStageConversationId}>
+      <div className="conversation-chat" hidden={!chatVisible}>
+        <ConsoleChat visible={chatVisible} />
+      </div>
       {activeStageView ? (
         <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
           <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
@@ -904,21 +919,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         <div className="conversation-column">
           <div className="conversation-pill-row">{tools(null)}</div>
         </div>
-      ) : (
-        // 빈 칸에도 같은 머리 줄 도구모음이 선다 — Theater 가 없으면 Theater 도구는 비활성이고 Console 도구(Shell·스킬)만 눌린다.
-        <div className="conversation-column">
-          <div className="conversation-pill-row">{tools(null)}</div>
-          {!server.canCreate ? <div className="conversation-empty">{t(server.statusLabel)}</div> : <div className="conversation-empty">
-            <strong>{t(hasCommodores ? "conversation.empty.title" : "conversation.empty.noCommodoreTitle")}</strong>
-            {hasCommodores ? <span>{t("conversation.empty.body")}</span> : null}
-            {!hasCommodores ? (
-              <button type="button" className="conversation-empty-action" onClick={() => requestCommodoreCreate()}>
-                {t("sidebar.starter.name")}
-              </button>
-            ) : null}
-          </div>}
-        </div>
-      )}
+      ) : null}
       </ConversationStageComposerContext.Provider>
       </ConversationDockHost.Provider>
     </section>

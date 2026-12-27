@@ -9,6 +9,8 @@ import type {
 } from "@fleet-console/protocol/foundation/presence/contract";
 import type { ConsoleAccessPath, ConsoleManagementRelation, ConsoleLifecycleAction, ConsoleManagedLifecycle, ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 
+export type * from "./window-host.js";
+
 export interface ScreenSlots {
   readonly connections: ConnectionSlot;
   readonly shell: ShellSlot;

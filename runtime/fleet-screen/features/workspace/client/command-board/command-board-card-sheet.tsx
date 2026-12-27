@@ -343,8 +343,6 @@ export interface CommandBoardCardSheetProps {
   readonly onClose: () => void;
   /** `null`이면 이미 해당 목표 대화 안에 있으므로 '대화 열기' 버튼을 숨긴다. */
   readonly onOpenObjective?: (() => void) | null;
-  /** 이미 그 대화 안이라 `onOpenObjective`가 없을 때, 같은 자리에 세울 밖으로 나가는 단추. */
-  readonly outsideLink?: { readonly label: string; readonly open: () => void } | undefined;
   readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
   readonly onDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
@@ -655,7 +653,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMemberId, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, outsideLink, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, expandBrief = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -1861,11 +1859,6 @@ function ObjectiveDetailBody({
               <button type="button" className="command-board-sheet-open-link" onClick={openObjectiveAction}>
                 {column === "review" ? ct("commodore.panel.openReview") : t(column === "fresh" ? "commandBoard.card.openStart" : "commandBoard.card.openChat")}
                 <ObjectiveOpensGlyph />
-              </button>
-            ) : outsideLink ? (
-              <button type="button" className="command-board-sheet-open-link" onClick={outsideLink.open}>
-                {outsideLink.label}
-                <ExternalGlyph />
               </button>
             ) : null}
           </div>

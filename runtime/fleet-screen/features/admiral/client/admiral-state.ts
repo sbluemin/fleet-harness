@@ -310,7 +310,7 @@ function emit(): void {
 const unsettledPlanning = new WeakSet<ReturnType<typeof readAdmiralDraft>>();
 
 function update(patch: Partial<AdmiralClientSnapshot>): void {
-  const previous = snapshot.state;
+  const { state: previous, composing } = snapshot;
   snapshot = { ...snapshot, ...patch };
   // 입안을 고른 사이 다른 기기가 전권 위임을 켜면 나중에 고른 쪽을 따른다.
   if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
@@ -319,7 +319,9 @@ function update(patch: Partial<AdmiralClientSnapshot>): void {
   const draft = readAdmiralDraft();
   // 끄지 못했으면 전권 위임에 그대로 머문다.
   if (patch.state && unsettledPlanning.delete(draft) && patch.state.command === "full") snapshot = { ...snapshot, composing: "chat" };
-  draft.composing = snapshot.composing;
+  // 서버 전환 때 초안을 복원하기 전에 설정 구독자가 로딩 상태를 먼저 알릴 수 있다.
+  // 입력 모드를 정한 경우에만 그 서버에 저장해 둔 선택을 바꾼다.
+  if (patch.composing !== undefined || snapshot.composing !== composing) draft.composing = snapshot.composing;
   emit();
 }
 
@@ -1584,7 +1586,7 @@ export interface AdmiralChatRequest {
 
 let openChat: ((request: AdmiralChatRequest) => void) | null = null;
 
-/** 콘솔이 자기 대화창을 여는 법을 맡긴다. 가운데 화면은 바꾸지 않는다. */
+/** 공용 대화 화면이 제독에게 돌아가는 길을 맡긴다. */
 export function bindAdmiralChat(open: (request: AdmiralChatRequest) => void): () => void {
   openChat = open;
   return () => { if (openChat === open) openChat = null; };
@@ -1597,7 +1599,7 @@ export function openAdmiralConversation(request: AdmiralChatRequest = {}): boole
   return true;
 }
 
-/** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. 콘솔과 더 월드가 함께 쓴다. 숨긴 제독은 다시 보인다. */
+/** 하던 입안이나 방금 첫 줄을 보낸 입안을 제독이 선 자리에서 잇는다. 콘솔과 더 월드가 함께 쓴다. */
 export function openAdmiralPlanning(): boolean {
   return openAdmiralConversation({ openMode: "deck" });
 }

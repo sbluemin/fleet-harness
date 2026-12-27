@@ -5,7 +5,7 @@ import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { getMobileDestination, getMobileListTheater, subscribeMobileState } from "../chrome/mobile/mobile-store.js";
 import { readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
 import { readCommodoreList, readMobileCommodoreId, readZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
+import { getChatPartner, getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
 
@@ -61,7 +61,13 @@ export function getViewedTheaterId(): string | null {
     return commodoreId ? theaterOfCommodore(commodoreId, inbox.theaterId) : null;
   }
   const subjectId = getConversationSubject()?.id ?? state.activeObjectiveId;
-  return visibleTheaterOf(state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === subjectId));
+  if (subjectId !== null) return visibleTheaterOf(state.objectiveRecords.find((record) => record.id === subjectId));
+  const partner = getChatPartner();
+  if (partner?.objectiveId) {
+    const objective = state.objectiveRecords.find((record) => record.id === partner.objectiveId);
+    if (objective) return visibleTheaterOf(objective);
+  }
+  return partner?.commodoreId ? theaterOfCommodore(partner.commodoreId, null) : null;
 }
 
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -90,7 +96,10 @@ export function getViewedCommodoreId(): string | null {
   if (surface !== null) return commodoreUuid(surface.params.commodoreId);
   if (readTheaterInboxState() !== null) return commodoreUuid(readZoneCommodore());
   const subjectId = getConversationSubject()?.id ?? state.activeObjectiveId;
-  return commodoreUuid(state.objectiveRecords.find((row) => row.id === subjectId)?.commodoreId);
+  if (subjectId !== null) return commodoreUuid(state.objectiveRecords.find((row) => row.id === subjectId)?.commodoreId);
+  const partner = getChatPartner();
+  const objective = partner?.objectiveId ? state.objectiveRecords.find((row) => row.id === partner.objectiveId) : null;
+  return commodoreUuid(objective?.commodoreId ?? partner?.commodoreId);
 }
 
 export function useViewedCommodoreId(): string | null {

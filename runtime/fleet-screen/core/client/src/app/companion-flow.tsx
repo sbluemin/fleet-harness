@@ -120,7 +120,7 @@ export function useFlowScene(wanted: boolean, chatting: boolean, chat: HTMLEleme
  * 대화로 돌아가는 왼쪽 아래의 제독과, 복사본이 나는 층. 제독은 대화 중에도 자리를 지키며 가려져 있다.
  * 새로 세우면 첫 장이 늦어 제독이 사라지지만, 가린 것을 걷으면 그 자리에서 바로 그려진다.
  */
-export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack, onConsole }: {
+export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown, moving, onBack }: {
   readonly language: AdmiralLanguage;
   readonly admiralFace: AdmiralAvatarProps;
   /** 돌아가면 이어질 대화의 상대. */
@@ -128,12 +128,10 @@ export function CompanionFlowAdmiral({ language, admiralFace, partnerName, shown
   readonly shown: boolean;
   readonly moving: boolean;
   readonly onBack: () => void;
-  /** 콘솔 본 창이 따로 있을 때만 있다. */
-  readonly onConsole: (() => void) | undefined;
 }) {
   const label = TEXT[language === "ko" ? "ko" : "en"].back(partnerName);
   const seatRef = useRef<HTMLButtonElement | null>(null);
-  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack, onConsole }), [onBack, onConsole]);
+  const ways = useMemo<ChatAdmiralWays>(() => ({ onTalk: onBack }), [onBack]);
   const { seatProps, box } = useChatWays(seatRef, ways, language, true);
   return (
     <>

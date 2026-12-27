@@ -407,7 +407,7 @@ function PartnerList({ open, onGone, partners, commanders, partnerId, admiralNam
             const commander = id === null ? undefined : commanderOf.get(id);
             const partner = id === null ? null : byId.get(id) ?? null;
             const state = id === partnerId ? null : partner?.state ?? null;
-            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : commander || id !== null && drafts.has(id) ? text.draft : "";
+            const note = id === partnerId ? text.current : state === "ask" && partner?.members ? text.paused : state && state !== "idle" ? text[state] : commander?.draft || id !== null && drafts.has(id) ? text.draft : "";
             return (
               <div
                 key={id ?? "admiral"}

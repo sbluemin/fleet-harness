@@ -63,8 +63,7 @@ export function CommanderRowMenuLayer({
         anchor={request.anchor}
         actions={{
           onOpen: () => openRow(request.item, objective, request.open ?? onOpenObjective),
-          ...(request.openInConsole ? { onOpenInConsole: () => openRow(request.item, objective, request.openInConsole) } : {}),
-          ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(objective.id, "rename") } : {}),
+          ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(objective.id, "rename", request.returnFocus) } : {}),
           onCloseObjective: () => onArchiveObjective(objective.id),
         }}
         onClose={close}
@@ -79,7 +78,7 @@ export function CommanderRowMenuLayer({
       kind="row"
       anchor={request.anchor}
       actions={{
-        ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(actionId, "rename") } : {}),
+        ...(request.item.row.rename ? { onRename: () => requestSideBarObjectiveAction(actionId, "rename", request.returnFocus) } : {}),
         onArchive: archive,
       }}
       onClose={close}

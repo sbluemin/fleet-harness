@@ -24,8 +24,6 @@ export interface GroupContextMenuChipActions {
   readonly onCloseObjective: () => void;
   /** 「더블클릭으로 열기」를 켠 사이드바만 — 한 번 클릭이 고르기라 메뉴 맨 위에서 연다. */
   readonly onOpen?: () => void;
-  /** 목록이 다른 창에 있을 때만 — 같은 대화를 콘솔 가운데 화면에서 연다. */
-  readonly onOpenInConsole?: () => void;
   /** 사이드바 칩만 — 이름을 그 칩 자리에서 고친다(F2 와 같은 동작). */
   readonly onRename?: () => void;
 }
@@ -154,22 +152,16 @@ function ChipMenuContent({
   onClose: () => void;
 }) {
   const t = useT();
-  const { onOpen, onOpenInConsole, onRename } = actions;
+  const { onOpen, onRename } = actions;
   return (
     <>
       {onOpen || onRename ? (
         <>
           {onOpen ? (
             <button type="button" className="group-context-menu-item" role="menuitem" onClick={() => { onClose(); onOpen(); }}>
-              <span className="group-context-menu-item__glyph" aria-hidden="true">{onOpenInConsole ? <GoalGlyph /> : <OpenGlyph />}</span>
+              <span className="group-context-menu-item__glyph" aria-hidden="true"><OpenGlyph /></span>
               <span className="group-context-menu-item__name">{t("sidebar.groupMenu.open")}</span>
               <kbd className="group-context-menu-item__key" aria-hidden="true">↵</kbd>
-            </button>
-          ) : null}
-          {onOpenInConsole ? (
-            <button type="button" className="group-context-menu-item" role="menuitem" onClick={() => { onClose(); onOpenInConsole(); }}>
-              <span className="group-context-menu-item__glyph" aria-hidden="true"><OpenGlyph /></span>
-              <span className="group-context-menu-item__name">{t("sidebar.groupMenu.openInConsole")}</span>
             </button>
           ) : null}
           {onRename ? <RenameItem onRename={onRename} onClose={onClose} /> : null}
@@ -211,10 +203,6 @@ function RenameItem({ onRename, onClose }: { onRename: () => void; onClose: () =
 
 function OpenGlyph() {
   return <svg viewBox="0 0 14 14"><path d="M5.5 3H3.5a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1H10a1 1 0 0 0 1-1V8.5M8 2.5h3.5V6M11.5 2.5 6.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-}
-
-function GoalGlyph() {
-  return <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.2" /><circle cx="7" cy="7" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>;
 }
 
 function RenameGlyph() {
