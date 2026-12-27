@@ -78,7 +78,8 @@ export function waterline(ctx: SceneContext) {
         float ripple = sin(9.*v - 1.2*t + .5*sin(1.4*x));
         float foam = exp(-v*2.8) * (.56 + .24*ripple + .16*sin(5.*x + t));
         float glint = pow(max(0., cos(1.047*x + .83*ripple + .44*sin(4.*v - t))), 7.) * (.55 + .45*ripple);
-        float light = night * (.47+.43*sin(.56*x)) * glint * (1.-smoothstep(.2,4.8,v));
+        float reach = 3. + 1.7*sin(.43*x + .8);
+        float light = night * (.47+.43*sin(.56*x)) * glint * (1.-smoothstep(.2,reach,v));
         gl_FragColor = vec4(mix(vec3(.59,.91,.96), vec3(1.,.62,.28), light),
           clamp(foam * (1.-.54*night) + .45*light, 0., 1.));
         #include <tonemapping_fragment>

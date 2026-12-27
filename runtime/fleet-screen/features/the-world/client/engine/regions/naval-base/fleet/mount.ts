@@ -1,10 +1,10 @@
 import {
   DoubleSide, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { disposeObjectTree } from "../../../instanced-buckets.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
+import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
 import { moorings, waterline } from "./waterline.js";
 
@@ -30,6 +30,25 @@ function finish(name: string, shared: NavalMaterials, maps: ReturnType<typeof pl
   }
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.67 });
   if (name === "Plating") {
+    // Local-space falloff under the flight deck. One shared shader covers all
+    // three carriers without adding a row of shadow-casting point lights.
+    mat.customProgramCacheKey = () => "naval-plate-lamps";
+    mat.onBeforeCompile = shader => {
+      shader.uniforms["uHullNight"] = ctx.core.meadowNightUniform;
+      shader.vertexShader = "varying vec3 hullPosition;\n" + shader.vertexShader.replace(
+        "#include <begin_vertex>", "#include <begin_vertex>\nhullPosition = position;",
+      );
+      shader.fragmentShader = "uniform float uHullNight; varying vec3 hullPosition;\n" +
+        shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          float drop = 13.7 - hullPosition.y;
+          float lateral = abs(mod(hullPosition.x + 9., 18.) - 9.);
+          float cone = 1. - smoothstep(.35, 1.15 + max(drop, 0.) * .48, lateral);
+          float wall = smoothstep(13., 15., abs(hullPosition.z));
+          float reach = smoothstep(0., .5, drop) * (1. - smoothstep(.3, 8.5, drop));
+          totalEmissiveRadiance += vec3(.48, .30, .15) * uHullNight * cone * wall * reach;
+        `);
+    };
     mat.map = maps.salt;
     mat.normalMap = maps.normal;
     mat.normalScale.y = -1;
@@ -54,7 +73,7 @@ function finish(name: string, shared: NavalMaterials, maps: ReturnType<typeof pl
 
 type Pose = readonly [x: number, z: number, angle: number];
 const parking: Record<string, { jets: Pose[]; lifts: number[] }> = {
-  Center: { jets: [[-72, 14, -0.29], [-54, 14, -0.29], [-35, 14, -0.29], [30, -12, 0.54], [46, -12, 0.54]], lifts: [-58, 15] },
+  Center: { jets: [[-72, 14, -0.29], [-54, 14, -0.29], [-35, 14, -0.29], [-17, 14, -0.29], [-2, 14, -0.29]], lifts: [-58, 15] },
   North: { jets: [[-80, -11, 0.65], [-64, -11, 0.65], [-48, -11, 0.65], [7, 12, -0.35], [25, 12, -0.35], [58, -11, 0.65]], lifts: [-56, 39] },
   South: { jets: [[-68, -12, 0.44], [-47, -12, 0.44], [25, 12, -0.42]], lifts: [-76, -47, 16] },
 };
@@ -97,11 +116,7 @@ function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, ya
 }
 
 export async function mountFleet(ctx: SceneContext, parent: Group, disposed: () => boolean) {
-  const response = await fetch(assets["./ships.glb.gz"]!);
-  if (!response.ok || !response.body) throw new Error(`Fleet model request failed (${response.status})`);
-  const bytes = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-  if (disposed()) return;
-  const { scene } = await new GLTFLoader().parseAsync(bytes, "");
+  const { scene } = await loadNavalModel(assets["./ships.glb.gz"]!);
   if (disposed()) {
     disposeObjectTree(scene);
     return;
