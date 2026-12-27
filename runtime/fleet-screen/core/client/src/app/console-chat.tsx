@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
@@ -11,7 +11,7 @@ import { showConsoleChat } from "../../../../features/workspace/client/conversat
 import { useConsoleState } from "../hooks/use-store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useConsoleLocale } from "../i18n/index.js";
-import { ConversationPresenceSurface, useOptionalActiveServerStore, useServerRegistry } from "../runtime/screen-context.js";
+import { ConversationPresenceSurface, useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
@@ -40,8 +40,6 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
   const form = talk?.form ?? "away";
   const theme = useConsoleState().activeTheme;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const registry = useServerRegistry();
-  const select = useCallback((id: string) => registry.select(id), [registry]);
   useConsoleChatBindings(server, send, form, visible, page.send);
   const enlarge = windowChat?.enlarge;
   const onEnlarge = windowChat?.host.onEnlarge;
@@ -71,7 +69,6 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
         talk={talk}
         onTalk={send}
         onReady={windowChat?.host.onReady}
-        onSelectServer={windowChat?.host.onSelectServer ?? select}
         onQuickHeight={windowChat?.onQuickHeight}
         quickClosing={windowChat?.quickClosing}
         admiralSide={windowChat?.quickSide}

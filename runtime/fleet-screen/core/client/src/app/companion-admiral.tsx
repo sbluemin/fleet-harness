@@ -73,7 +73,6 @@ import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState 
 import { useReviewFold } from "./companion-review-fold.js";
 import { commanderIdOf, commanderKey, CompanionPartnerHeader, type CompanionReturn } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
-import { CompanionServerSwitch } from "./companion-server-switch.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
 import "../../../../features/admiral/client/admiral.css";
@@ -114,7 +113,6 @@ export interface CompanionAdmiralChatProps {
   readonly server: ServerStore;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
   readonly onReady: (() => void) | undefined;
-  readonly onSelectServer: ((connectionId: string) => void) | undefined;
   /** 별도 창의 테마. 주어지면 말풍선이 서버 설정이 아닌 이 창의 테마를 따른다. */
   readonly theme?: "dark" | "light" | undefined;
   /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
@@ -198,7 +196,6 @@ function CompanionAdmiralStageContent({
   onTalk,
   server,
   onReady,
-  onSelectServer,
   theme,
   admiralSide,
   quickClosing,
@@ -673,10 +670,7 @@ function CompanionAdmiralStageContent({
             className="companion-chat-handle"
             inert={drawerOpen || undefined}
             aria-hidden={drawerOpen || undefined}
-          >
-            {/* 제독을 쓸 수 없는 서버에서도 다른 서버로 돌아갈 수 있어야 한다. */}
-            {onSelectServer ? <CompanionServerSwitch active={server} language={language} onSelect={onSelectServer} /> : null}
-          </div>
+          />
           {headed ? (
             <div className="companion-partner-slot" inert={drawerOpen || undefined} aria-hidden={drawerOpen || undefined}>
               <CompanionPartnerHeader
