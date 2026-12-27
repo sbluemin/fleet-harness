@@ -8,7 +8,7 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
+import { applyViewport, capturePreview, endRecordingRender, pendingDialog, releaseTabState, runAction, stopPreview } from "./actions.js";
 import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
 import { assertControl, forgetHandoff, onPreviewPaused, previewPermission, syncHandoff } from "./handoff.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
@@ -62,7 +62,31 @@ const previousTabByParticipant = new Map();
  * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: string, label: string, activity?: string, activityLabel?: string, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
+
+// Emulation ends on debugger detach. Keep only the settings, in memory,
+// while the same participant compares tabs in this turn.
+const viewports = new Map();
+
+function rememberViewport(id, control, input, result) {
+  const settings = { ...viewports.get(id)?.settings };
+  if (result.width != null) {
+    settings.width = result.width;
+    settings.height = result.height;
+    settings.preset = result.preset;
+  } else if (input.preset === "desktop") {
+    delete settings.width;
+    delete settings.height;
+    delete settings.preset;
+  }
+  if (input.colorScheme === "system") delete settings.colorScheme;
+  else if (input.colorScheme) settings.colorScheme = input.colorScheme;
+  const { owner, participant, groupKey } = control;
+  if (settings.width || settings.colorScheme) viewports.set(id, { owner, participant, groupKey, settings });
+  else viewports.delete(id);
+}
+
 onPreviewPaused(id => {
+  viewports.delete(id);
   stopPreview(id);
   const control = controlByChromeTab.get(id);
   if (control) {
@@ -302,6 +326,7 @@ function getOrCreateTabRecord(chromeTabId) {
 }
 
 function dropTabRecord(chromeTabId) {
+  viewports.delete(chromeTabId);
   releaseTabState(chromeTabId);
   forgetFaviconState(chromeTabId);
   const opaqueId = opaqueByChrome.get(chromeTabId);
@@ -466,7 +491,7 @@ function refreshControlOverlay(tab, entry, cursor = null) {
   return pending;
 }
 
-async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
+async function acquireControlAndOverlay(caller, rec, { requireSelection = false, captureQueued = false } = {}) {
   const { owner, participant, groupKey } = caller;
   let tab = await chrome.tabs.get(rec.chromeTabId);
   assertAccess(caller, rec, tab);
@@ -479,6 +504,10 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
   const label = groupByKey.get(groupKey)?.title ?? "Fleet";
   const prev = controlByChromeTab.get(chromeTabId);
+  const saved = viewports.get(chromeTabId);
+  if (saved && (saved.owner !== owner || saved.participant !== participant || saved.groupKey !== groupKey)) {
+    viewports.delete(chromeTabId);
+  }
   const entry = {
     owner,
     participant,
@@ -509,6 +538,14 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     await persistSessionState();
     throw new Error("chrome_tab_outside_group");
   }
+  if (!prev && saved && viewports.get(chromeTabId) === saved) {
+    const restore = () => applyViewport(chromeTabId, saved.settings,
+      () => controlByChromeTab.get(chromeTabId) === entry && viewports.get(chromeTabId) === saved);
+    // Avoid queuing a resize behind its own capture lock.
+    if (captureQueued) await restore();
+    else await withQueue(captureQueues, chromeTabId, restore);
+    if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
+  }
   await refreshControlOverlay(tab, entry);
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
   updateActiveGroupCache();
@@ -523,6 +560,12 @@ async function releaseParticipantTabControl(owner, participant, keepTabIds = nul
     const matchesParticipant = participant === "*" || ctrl.participant === participant;
     return matchesOwner && matchesParticipant;
   };
+  if (!keepTabIds) {
+    // Release also covers tabs that were switched away from before turn end.
+    for (const [id, saved] of viewports) {
+      if (matches(saved)) viewports.delete(id);
+    }
+  }
   for (const [chromeTabId, ctrl] of controlByChromeTab.entries()) {
     if (matches(ctrl) && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
       toRelease.add(chromeTabId);
@@ -902,12 +945,14 @@ async function handlePageAction(caller, action, input) {
       assertPageSelected(caller, rec, tab);
       await ensureAiGroupForTab(caller, input, rec);
     }
-    const control = await acquireControlAndOverlay(caller, rec, true);
+    const control = await acquireControlAndOverlay(caller, rec, { requireSelection: true, captureQueued: queueWithCapture });
 
     let rawResult;
     try {
       const answer = action === "computer" && ["accept_dialog", "dismiss_dialog"].includes(input.action);
-      rawResult = (!answer && pendingDialog(tab.id)) || await runAction(tab.id, action, input ?? {});
+      rawResult = (!answer && pendingDialog(tab.id)) || await runAction(tab.id, action, input ?? {}, {
+        isCurrent: () => controlByChromeTab.get(tab.id) === control,
+      });
     } catch (err) {
       const latestTab = await getChromeTabSafe(tab.id);
       if (
@@ -916,6 +961,7 @@ async function handlePageAction(caller, action, input) {
       ) {
         controlByChromeTab.delete(tab.id);
         persistedControls.delete(tab.id);
+        viewports.delete(tab.id);
         releaseTabState(tab.id);
         void removeOverlay(tab.id);
         void restoreFavicon(tab.id);
@@ -932,6 +978,7 @@ async function handlePageAction(caller, action, input) {
       if (controlByChromeTab.get(tab.id) === control) {
         controlByChromeTab.delete(tab.id);
         persistedControls.delete(tab.id);
+        viewports.delete(tab.id);
         releaseTabState(tab.id);
         await removeOverlay(tab.id);
         void restoreFavicon(tab.id);
@@ -941,6 +988,7 @@ async function handlePageAction(caller, action, input) {
       throw new Error("chrome_tab_outside_group");
     }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error(latestTab ? "chrome_control_released" : "tab_closed");
+    if (action === "resize_window" && value?.ok) rememberViewport(tab.id, control, input, value);
     control.activity = previewActivity(action, input, value);
     control.activityLabel = cursor?.activityLabel;
     if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
@@ -1214,6 +1262,7 @@ function installChromeListeners() {
       if (typeof tabId !== "number") return;
       const ctrl = controlByChromeTab.get(tabId);
       if (!ctrl) return;
+      viewports.delete(tabId);
       controlByChromeTab.delete(tabId);
       persistedControls.delete(tabId);
       void removeOverlay(tabId);
