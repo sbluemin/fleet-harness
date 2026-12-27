@@ -2,6 +2,7 @@
 
 import { Color, Vector3 } from "three";
 
+import type { NavalFootprint } from "../regions/naval-base/structures.js";
 import type { RegionStageContext } from "../regions/region-contract.js";
 import type { ActiveRegion, RegionField } from "../regions/region-field.js";
 import { createRegionStages, type RegionStages } from "../regions/region-stages.js";
@@ -14,6 +15,8 @@ export interface RegionsState {
   regionField: RegionField;
   regionTintScratch: Color;
   regionStages: RegionStages;
+  navalFootprints?: NavalFootprint[];
+  navalReleases?: (() => void)[];
 }
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
@@ -142,4 +145,11 @@ export function updateRegionStages(ctx: SceneContext, frame: SceneFrame): void {
 /** 초원 물체를 놓을 수 있는 땅인지 — 지역 안은 지역이 스스로 꾸민다. */
 export function isMeadowGround(ctx: SceneContext, x: number, z: number): boolean {
   return ctx.regions.regionField.regionAt(x, z) === null;
+}
+
+/** 재건과 최종 종료 모두에서 에포크 소유가 아닌 공유 재질 등의 사용권을 반납한다. */
+export function releaseNavalStructures(ctx: SceneContext): void {
+  for (const release of ctx.regions.navalReleases ?? []) release();
+  delete ctx.regions.navalReleases;
+  delete ctx.regions.navalFootprints;
 }

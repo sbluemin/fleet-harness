@@ -1,6 +1,8 @@
 /** 씬 자원 해제 순서. */
 
 import { disposeObjectTree } from "../instanced-buckets.js";
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
+import { releaseNavalStructures } from "./scene-regions.js";
 import type { SceneContext } from "./scene-context.js";
 import { disposeOutpostEntry, disposeVillageTrophyEntry } from "./scene-dynamic-layers.js";
 import { disposeFauna } from "./scene-fauna.js";
@@ -96,6 +98,7 @@ export function disposeScene(ctx: SceneContext): void {
   disposeObjectTree(dynamicOutpostGroup);
   disposeObjectTree(dynamicTrophyGroup);
   disposeObjectTree(dynamicWorldGroup);
+  if (NAVAL_BASE_ENABLED) releaseNavalStructures(ctx);
   disposeObjectTree(ecosystemButterflyGroup);
   disposeObjectTree(ecosystemKoiGroup);
   districtHitGroup.clear();
