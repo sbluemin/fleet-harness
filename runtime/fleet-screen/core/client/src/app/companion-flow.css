@@ -36,14 +36,16 @@
 .companion-flow-admiral,
 .companion-chat-shell:has(.companion-flow) > .companion-chat-close { will-change: opacity; }
 
-/* 머리 줄. 왼쪽 위에는 닫기 단추가 서고, 빈 곳을 끌면 창이 움직인다. */
+/* 머리 줄. 빈 곳을 끌면 창이 움직인다. */
 .companion-flow .command-board-shell-bar {
   gap: 4px;
-  padding: 0 10px 0 46px;
+  padding: 0 10px 0 var(--space-5);
   border-bottom: 0;
   -webkit-app-region: var(--companion-chat-drag, no-drag);
   user-select: none;
 }
+/* 컴패니언 창에서는 왼쪽 위 닫기 단추만큼 비운다. */
+.companion-chat-card .companion-flow .command-board-shell-bar { padding-left: 46px; }
 .companion-flow .command-board-shell-bar :is(button, input, label) { -webkit-app-region: no-drag; }
 .companion-flow .command-board-shell-mark { display: none; }
 
