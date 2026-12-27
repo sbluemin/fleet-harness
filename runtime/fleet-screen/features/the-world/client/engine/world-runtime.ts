@@ -1,5 +1,5 @@
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
-import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
+import { HALL_FRONT, PLAZA, PLAZA_LAYOUT, ROUNDTABLE_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_NOTICE_BOARD_POS, WORLD_ROUNDTABLE_POS } from "./plaza-layout.js";
 import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
@@ -2197,8 +2197,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let pondViewOpen = false;
   let districtFocusActive = false;
   // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(원탁 구도에서 정자 오른쪽 화면 가장자리 밖)으로 제독 배치
-  const ROUNDTABLE_VIEWER_X = WORLD_ROUNDTABLE_POS.x + (NAVAL_BASE_ENABLED ? 4.2 : -4.2);
-  const ROUNDTABLE_VIEWER_Z = WORLD_ROUNDTABLE_POS.z - (NAVAL_BASE_ENABLED ? 0 : 2.6);
+  const { x: ROUNDTABLE_VIEWER_X, z: ROUNDTABLE_VIEWER_Z } = ROUNDTABLE_VIEWER;
   let roundtableFocusActive = false;
   let roundtableFocusBlend = 0;
   const roundtableCamPosScratch = new Vector3();
@@ -4958,7 +4957,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const ghX = WORLD_GUILD_HALL_POS.x;
       const ghZ = WORLD_GUILD_HALL_POS.z;
       const distToGuild = Math.hypot(p.x - ghX, p.z - ghZ);
-      const ghY = meadow.getGroundHeight(ghX, ghZ) + 5.75;
+      // 기지는 건물 중앙이 아닌 계단 아래에서 E 안내와 상황실 표식을 함께 볼 수 있어야 한다.
+      const ghY = meadow.getGroundHeight(ghX, ghZ) + (NAVAL_BASE_ENABLED ? 2.85 : 5.75);
       tempPos.set(ghX, ghY, ghZ);
       if (
         (inOverview || distToGuild < 10.5)

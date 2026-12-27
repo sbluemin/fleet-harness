@@ -1,5 +1,5 @@
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../engine/regions/naval-base/layout.js";
-import { PLAZA, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
+import { PLAZA, ROUNDTABLE_VIEWER, STANDUP_VIEWER, WORLD_CAMPFIRE_BENCH_POS, WORLD_GUILD_HALL_POS, WORLD_ROUNDTABLE_POS } from "../engine/plaza-layout.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -5757,7 +5757,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playLevelUpFanfare();
     pushCelebrationToast(
       tNow("theWorld.levelUp.toast", {
-        name: "Plaza",
+        name: NAVAL_BASE_ENABLED ? tNow("theWorld.projection.plazaLabel") : "Plaza",
         tier: 5,
         tierName: tNow(TIER_NAME_KEYS[5]),
       }),
@@ -5927,7 +5927,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             { aliases: ["우체통", "우편", "mail", "mailbox"], point: mailbox },
             { aliases: ["종", "소집종", "bell"], point: paradeBell },
             { aliases: ["상황실", "기억서고", "warroom", "archive"], point: entrance },
-            { aliases: ["원탁", "roundtable"], point: roundtable, east: true },
+            { aliases: ["원탁", "roundtable"], point: roundtable, arrival: ROUNDTABLE_VIEWER },
             { aliases: ["모닥불", "벤치", "campfire"], point: campfireSeat, offset: 0 },
             { aliases: ["눈사람", "snowman"], point: snowman },
             { aliases: ["보급상자", "supplycrate"], point: supplyCrate.approach, offset: 0 },
@@ -5938,7 +5938,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           const place = places.find(({ aliases }) => aliases.includes(alias));
           if (place) {
             const { x, z } = place.point;
-            handleWarpTo(x + (place.east ? 3.8 : 0), z + (place.east ? 0 : place.offset ?? 2), arg, {
+            const arrival = place.arrival ?? { x, z: z + (place.offset ?? 2) };
+            handleWarpTo(arrival.x, arrival.z, arg, {
               exactLanding: true, lookAtX: x, lookAtZ: z,
             });
             return true;

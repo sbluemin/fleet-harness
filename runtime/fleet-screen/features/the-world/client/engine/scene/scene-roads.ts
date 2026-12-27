@@ -1,6 +1,5 @@
 /** 길 구간 생성, 길 거리 조회, 길 리본 메쉬, 길가 소품. */
 
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../regions/naval-base/layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -18,6 +17,7 @@ import {
 import type { WorldVillageSpec } from "../../../shared/world-types.js";
 import { markSharedMaterial } from "../instanced-buckets.js";
 import { ROAD_RIBBON_DEPTH_FRAGMENT, ROAD_RIBBON_FRAGMENT, ROAD_RIBBON_VERTEX } from "../meadow-shaders.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../regions/naval-base/layout.js";
 import { nearestMainRoadPoint, WORLD_MAIN_ROADS } from "../world-layout.js";
 import { WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scale.js";
 import {

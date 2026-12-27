@@ -94,6 +94,10 @@ export const PLAZA = NAVAL_BASE_ENABLED ? {
   standup: { x: 0, z: 0 },
 };
 
+export const ROUNDTABLE_VIEWER = NAVAL_BASE_ENABLED
+  ? { x: PLAZA.roundtable.x + 3.8, z: PLAZA.roundtable.z }
+  : { x: PLAZA.roundtable.x - 4.2, z: PLAZA.roundtable.z - 2.6 };
+
 export const HALL_FRONT = NAVAL_BASE_ENABLED ? base.headquarters.door : MEADOW_PROPS.guildHall;
 export const NOTICE_BOARD_YAW = NAVAL_BASE_ENABLED
   ? 0
