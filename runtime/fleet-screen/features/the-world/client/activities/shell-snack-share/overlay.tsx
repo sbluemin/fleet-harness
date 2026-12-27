@@ -379,7 +379,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
               {tab === "share"
                 ? (isEn ? "Share Snacks" : "간식 나누기")
                 : tab === "codex"
-                  ? (isEn ? "Beach & Recipe Book" : "해변·간식 도감")
+                  ? (isEn ? "Shore Finds & Recipes" : "바닷가·간식 도감")
                   : (isEn ? "Campfire Roasting" : "모닥불 간식 굽기")}
             </h2>
             <div className="the-world-shell-snack-subtitle">
@@ -778,7 +778,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
             <div className="the-world-shell-snack-section">
               <div className="the-world-shell-snack-section-head">
                 <span className="the-world-shell-snack-label">
-                  {isEn ? "Harbor Beach Finds" : "등대 항구 조개 · 표류물"}
+                  {isEn ? "Naval Base Slipway Finds" : "해군기지 조개 · 표류물"}
                 </span>
                 <span className="the-world-shell-snack-count">
                   {discoveredBeachCount}/{BEACH_FINDS.length}
@@ -799,12 +799,12 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
                         <span className="the-world-shell-snack-row-title">
                           {discovered
                             ? pickActivityText(find.name, ctx.locale)
-                            : (isEn ? "??? Harbor Find" : "??? 등대 항구 모래밭")}
+                            : (isEn ? "??? Slipway Find" : "??? 회수 경사로")}
                         </span>
                         <span className="the-world-shell-snack-row-desc">
                           {discovered
                             ? pickActivityText(find.description, ctx.locale)
-                            : (isEn ? "Explore the harbor cove beach to find it." : "등대 항구 모래밭을 거닐며 찾아 보세요.")}
+                            : (isEn ? "Search the slipway south of the naval base plaza." : "해군기지 광장 남쪽 회수 경사로에서 찾아보세요.")}
                         </span>
                       </div>
                       {discovered ? (

@@ -2,7 +2,7 @@ import { REGION_PLACEMENTS, WORLD_WATER_Y } from "../region-layout.js";
 import type { RegionPoint } from "../region-contract.js";
 
 /** 완성된 기지와 중앙 마을 이전을 함께 전환한다. 꺼진 동안 새 자산은 로드하지 않는다. */
-export const NAVAL_BASE_ENABLED: boolean = false;
+export const NAVAL_BASE_ENABLED: boolean = true;
 
 const harbor = REGION_PLACEMENTS.harbor;
 

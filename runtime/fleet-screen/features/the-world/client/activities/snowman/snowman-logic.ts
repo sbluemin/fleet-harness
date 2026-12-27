@@ -142,8 +142,8 @@ export const SNOWMAN_TEXT = {
     en: "Removed shell ornament.",
   },
   shellInsufficientToast: {
-    ko: "보유한 조개가 부족해요. 항구 해변에서 더 주워 올 수 있어요.",
-    en: "Not enough shells left. Gather more at the Harbor beach.",
+    ko: "보유한 조개가 부족해요. 해군기지 회수 경사로에서 더 주워 올 수 있어요.",
+    en: "Not enough shells left. Gather more on the naval base slipway.",
   },
   sectionBasic: { ko: "기본 꾸미기", en: "Classic Style" },
   sectionScarf: { ko: "목도리", en: "Scarf" },
@@ -152,8 +152,8 @@ export const SNOWMAN_TEXT = {
   sectionArms: { ko: "팔", en: "Arms" },
   sectionShells: { ko: "조개 장식", en: "Shell Ornaments" },
   shellEmptyHint: {
-    ko: "항구 해변에서 조개를 주우면 눈사람 단추나 브로치로 달 수 있어요.",
-    en: "Collect shells at the Harbor beach to pin them onto your snowman.",
+    ko: "해군기지 회수 경사로에서 조개를 주우면 눈사람 단추나 브로치로 달 수 있어요.",
+    en: "Collect shells on the naval base slipway to pin them onto your snowman.",
   },
   clearSlot: { ko: "장식 빼기", en: "Clear slot" },
   meltingBanner: {
