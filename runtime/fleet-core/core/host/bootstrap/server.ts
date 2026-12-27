@@ -4007,7 +4007,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       });
       consoleAgentOwners.add("objectives");
       const lastBroadcastMode = new Map<string, string | undefined>();
-      for (const board of objectives.listAll()) lastBroadcastMode.set(board.id, board.executionMode);
+      const completedBeforeStartup = new Set<string>();
+      for (const board of objectives.listAll()) {
+        lastBroadcastMode.set(board.id, board.executionMode);
+        if (board.done || board.actionCounts?.complete || board.actionCounts?.reopen) completedBeforeStartup.add(board.id);
+      }
       featureCleanupCallbacks.add(consoleFeaturePorts.events.subscribe(OBJECTIVE_CHANNEL, payload => {
         const event = payload as ObjectiveEvent;
         if (event.op === "remove" || event.objective?.removed) {
@@ -4062,6 +4066,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,
       });
+      featureCleanupCallbacks.add(consoleFeaturePorts.events.subscribe(OBJECTIVE_CHANNEL, payload => {
+        const { op, objective } = payload as ObjectiveEvent;
+        if (op !== "upsert" || !objective?.done || objective.removed || completedBeforeStartup.has(objective.id)) return;
+        // Only the reviewer's persisted completion counts. Handoff, sealed evidence and mission progress do not.
+        if (objective.done.by === "commander" || (objective.actionCounts?.complete ?? 0) !== 1) return;
+        theWorldFeature.awardObjective(objective.id);
+      }));
       const unsubscribeTheWorldTheaters = consoleFeaturePorts.events.subscribe(COMMODORE_CHANNEL, (payload) => {
         const event = payload as CommodoreEvent;
         if (event.op === "removed" || (event.op === "state" && (event.change === "theaters" || event.change === "created"))) {

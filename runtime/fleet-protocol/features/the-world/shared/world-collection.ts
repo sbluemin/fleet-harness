@@ -1,6 +1,8 @@
 import type { WorldWardrobe } from "./world-state-contract.js";
 
-export { WORLD_SEASON_RECIPES } from "./world-season-recipes.js";
+import { WORLD_SEASON_RECIPES } from "./world-season-recipes.js";
+
+export { WORLD_SEASON_RECIPES };
 
 export type WorldPropLevel = 1 | 2 | 3;
 export interface WorldBoxDrop {
@@ -67,16 +69,88 @@ export function getWorldWorkshopRank(collection?: WorldCollection): WorldPropLev
   return collection.collected >= WORLD_WORKSHOP.rank3 && Object.keys(collection.levels).length >= WORLD_WORKSHOP.upgrades ? 3 : 2;
 }
 
-export function getWorldOpenSets(_owned: readonly string[]): readonly string[] {
-  return ["harbor"];
+// Only these pieces can drop. Legendary achievements count towards a set but
+// never enter the draw. The client also uses this table to quote recipes.
+function region(id: string, material: string, pieces: string[], achievements: string[]) {
+  const ids = (names: string[]) => names.map(name => id + "-" + name);
+  return { id, material, blueprints: ids(pieces), required: ids([...pieces, ...achievements]) };
 }
 
-export function getWorldBlueprintPool(_owned: readonly string[]): readonly string[] {
-  return [];
+const regions = [
+  region("harbor", "shell:scallop", [
+    "bucket", "skiff", "ring", "crab", "starfish", "lantern", "scallop", "bottle",
+    "pirate", "creel", "gull", "pearl", "anchor", "jelly", "mask",
+  ], ["captain"]),
+  region("forest-snow", "mushroom:amber", [
+    "scarlet-cap", "pom-hat", "leaf-specs", "glacier-goggles", "dawn-rune", "pinecone",
+    "ridge-pack", "acorn", "echo-horn", "guardian-staff", "resonance", "button",
+  ], ["red-sled", "squirrel"]),
+  region("spa-farm", "bath_salt:yuzu", [
+    "lamb-towel", "yuzu", "sunflower", "marshmallow", "bubble-wand", "pinwheel", "straw-hat",
+    "duck", "bento", "garland", "pail", "glasses", "bell",
+  ], ["citrus-halo"]),
+  region("sky", "drift:driftwood", [
+    "cloud-pack", "rainbow-scarf", "snow-pendant", "moon-pin", "star-specs",
+    "petal-fan", "star-lamp", "telescope", "wizard-hat", "aurora-wings",
+  ], ["diadem", "comet"]),
+];
+
+function openRegions(owned: readonly string[]) {
+  const ids = new Set(owned);
+  let last = 0;
+  for (const [index, set] of regions.entries()) {
+    if (set.required.every(id => ids.has(id))) last = index + 1;
+  }
+  return regions.slice(0, last + 1);
 }
+
+export function getWorldOpenSets(owned: readonly string[]): readonly string[] {
+  return openRegions(owned).map(set => set.id);
+}
+
+export function getWorldBlueprintPool(owned: readonly string[]): readonly string[] {
+  return openRegions(owned).flatMap(set => set.blueprints);
+}
+
+const seasonalItems = new Set([
+  "season:spring", "season:summer", "season:autumn", "season:winter",
+  "night:dew", "weather:rain", "weather:snow", "weather:sakura",
+]);
 
 export function getWorldCollectionCost(
-  _id: string, _snapshot: WorldCollectionSnapshot, _action: "craft" | "upgrade" = "craft",
+  id: string, snapshot: WorldCollectionSnapshot, action: "craft" | "upgrade" = "craft",
 ): WorldCollectionCost | null {
-  return null;
+  const { collection, wardrobe, activityItems } = snapshot;
+  const owned = wardrobe.owned.includes(id);
+  let items: WorldCollectionCost["items"];
+  let fragments = 0;
+  let dust = 0;
+  let rank: WorldPropLevel = 1;
+  if (action === "upgrade") {
+    const level = getWorldPropLevel(id, collection);
+    if (!owned || level === 3) return null;
+    rank = level === 1 ? 2 : 3;
+    dust = WORLD_WORKSHOP.upgradeDust[level - 1]!;
+    const materials = level === 1 ? ["mushroom:violet", "bubble:solution"] : ["mushroom:moonlight", "mushroom:starlight"];
+    items = [{ id: materials[id.length % materials.length]!, count: 1 }];
+  } else if (owned) {
+    return null;
+  } else if (Object.hasOwn(WORLD_SEASON_RECIPES, id)) {
+    items = WORLD_SEASON_RECIPES[id]!;
+  } else {
+    const set = openRegions(wardrobe.owned).find(entry => entry.blueprints.includes(id));
+    if (!set) return null;
+    items = [{ id: set.material, count: 1 }];
+    fragments = WORLD_WORKSHOP.fragments;
+    dust = Math.max(0, fragments - (collection?.fragments[id] ?? 0)) * WORLD_WORKSHOP.substituteDust;
+  }
+  const missing: { id: string; count: number }[] = [];
+  for (const item of items) {
+    const count = item.count - (activityItems[item.id] ?? 0);
+    if (count <= 0) continue;
+    if (seasonalItems.has(item.id)) dust += count * WORLD_WORKSHOP.substituteDust;
+    else missing.push({ id: item.id, count });
+  }
+  const available = !!collection && !missing.length && collection.dust >= dust && getWorldWorkshopRank(collection) >= rank;
+  return { items, fragments, dust, rank, missing, available };
 }

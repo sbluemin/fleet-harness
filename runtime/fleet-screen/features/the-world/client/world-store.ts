@@ -76,7 +76,7 @@ import {
   type WorldVillageLandmark,
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { PropSlot, PropTarget, WorldCollection, WorldWardrobe } from "./props/contract.js";
+import type { PropSlot, PropTarget, WorldCollection, WorldCollectionAction, WorldWardrobe } from "./props/contract.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   subscribeServerConsoleChannel,
@@ -1177,6 +1177,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
     wardrobeRead: !server,
+    collection: undefined,
     wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},
@@ -1259,6 +1260,7 @@ function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
     pinnedDestinations: 0,
     mailboxReadKeys: 0,
     focusDailySessions: 0,
+    collection: 0,
     wardrobe: 0,
     activityItems: 0,
     activityRecords: 0,
@@ -1457,6 +1459,7 @@ function clearLegacyTheWorldField(server: ServerStore, field: TheWorldPersistedF
     case "focusDailySessions":
       clearLegacyServerKey(server, FOCUS_DAILY_SESSIONS_STORAGE_KEY);
       break;
+    case "collection":
     case "wardrobe":
     case "activityItems":
     case "activityRecords":
@@ -1623,7 +1626,7 @@ function hasPendingLegacyWorldMigration(server: ServerStore, bucket: WorldBucket
 }
 
 function isActivityPersistedField(field: TheWorldPersistedField): boolean {
-  return field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes";
+  return field === "collection" || field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes";
 }
 
 function resolveResponseUpdatedAt(
@@ -1773,6 +1776,13 @@ function applyTheWorldFieldsToBucket(
         const todayCount = projectFocusTodaySessions(sanitized);
         if (cur.focusTodaySessions !== todayCount) {
           next.focusTodaySessions = todayCount;
+          changed = true;
+        }
+        break;
+      }
+      case "collection": {
+        if (JSON.stringify(cur.collection) !== JSON.stringify(serverState.collection)) {
+          next.collection = serverState.collection;
           changed = true;
         }
         break;
@@ -2792,16 +2802,24 @@ function notifyPropUnlocks(server: ServerStore, ids: readonly string[], initial:
   for (const listener of propListeners) listener(ids, initial ? "initial" : "play");
 }
 
-async function collectionUnavailable(): Promise<WorldActivityMutationResult> {
-  return { applied: false, reason: "unsupported_host" };
+async function mutateCollection(
+  action: (current: WorldCollection) => WorldCollectionAction,
+): Promise<WorldActivityMutationResult> {
+  const { server, bucket } = resolveBucket();
+  if (!server || !bucket.state.collection) return { applied: false, reason: "unsupported_host" };
+  const collection = action(bucket.state.collection);
+  const result = await mutateWorldActivityState({ collection }, server);
+  if (result.applied && collection.kind === "craft") notifyPropUnlocks(server, [collection.id], false);
+  return result;
 }
 
-export const openWorldBoxes = (_count = 1) => collectionUnavailable();
-export const craftWorldBlueprint = (_id: string) => collectionUnavailable();
-export const upgradeWorldProp = (_id: string) => collectionUnavailable();
-export const setWorldPropColor = (_id: string, _color: number) => collectionUnavailable();
-export const setWorldExhibits = (_ids: readonly string[]) => collectionUnavailable();
-export const setWorldReaction = (_commodoreId: string, _id: string | null, _baseId?: number) => collectionUnavailable();
+export const openWorldBoxes = (count = 1) => mutateCollection(({ opened }) => ({ kind: "open", count, opened }));
+export const craftWorldBlueprint = (id: string) => mutateCollection(() => ({ kind: "craft", id }));
+export const upgradeWorldProp = (id: string) => mutateCollection(({ levels }) => ({ kind: "upgrade", id, level: levels[id] ?? 1 }));
+export const setWorldPropColor = (id: string, color: number) => mutateCollection(() => ({ kind: "color", id, color }));
+export const setWorldExhibits = (ids: readonly string[]) => mutateCollection(() => ({ kind: "exhibit", ids }));
+export const setWorldReaction = (commodoreId: string, id: string | null, baseId?: number) =>
+  mutateCollection(({ reactions }) => ({ kind: "reaction", commodoreId, id, baseId, pending: reactions[commodoreId] }));
 
 export async function craftWorldPropResult(id: string): Promise<"crafted" | "insufficient_items" | "already_owned" | "request_failed"> {
   const { server } = resolveBucket();
@@ -5727,6 +5745,7 @@ export async function mutateWorldActivityState(
     return { applied: false, reason: "request_failed" };
   }
   const activityFields: readonly TheWorldPersistedField[] = [
+    "collection",
     "wardrobe",
     "activityItems",
     "activityRecords",
@@ -5799,6 +5818,7 @@ async function clearWorldActivityStateOnServer(
 ): Promise<void> {
   if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return;
   const activityFields: readonly TheWorldPersistedField[] = [
+    "collection",
     "wardrobe",
     "activityItems",
     "activityRecords",
@@ -5956,6 +5976,7 @@ export function resetWorldProgressData(explicitServer?: ServerStore | null): voi
     mailboxReadKeys: [],
     pinnedDestinations: [],
     focusTodaySessions: 0,
+    collection: undefined,
     wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},

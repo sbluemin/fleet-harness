@@ -1,3 +1,4 @@
+import { afterWardrobeChange, changeCollection, collectionSchema, initialCollection } from "./collection.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -208,6 +209,8 @@ function parseKnownField<K extends TheWorldPersistedField>(
       return parsed(sanitizeWorldMailboxReadKeys(rawValue) ?? undefined);
     case "focusDailySessions":
       return parsed(sanitizeWorldFocusDailySessions(rawValue));
+    case "collection":
+      return parsed(collectionSchema.safeParse(rawValue).data);
     case "wardrobe":
       return parsed(sanitizeWorldWardrobe(rawValue));
     case "activityItems":
@@ -225,6 +228,7 @@ function areWorldFieldValuesEqual<K extends TheWorldPersistedField>(
   b: TheWorldPersistedState[K],
 ): boolean {
   switch (field) {
+    case "collection":
     case "wardrobe":
     case "weatherMode":
     case "auroraEnabled":
@@ -278,13 +282,18 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   const dir = path.join(consoleDataDir, "the-world");
   const stateFile = path.join(dir, "state.json");
 
+  // 지급 이력은 같은 원자 쓰기에 넣되 GET과 실시간 이벤트에는 싣지 않는다.
+  const receipts = new Set<string>();
   const loadSnapshot = (): InternalSnapshot => {
     const raw = readContainedJsonRecord(consoleDataDir, dir, stateFile);
     if (!raw || raw.version !== THE_WORLD_STATE_VERSION) {
       return {
-        state: createDefaultTheWorldPersistedState(now()),
+        state: { ...createDefaultTheWorldPersistedState(now()), collection: initialCollection(0) },
         persistedFields: new Set(),
       };
+    }
+    if (Array.isArray(raw.collectionReceipts)) {
+      for (const id of raw.collectionReceipts) if (typeof id === "string") receipts.add(id);
     }
     const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
       ? raw.updatedAt
@@ -299,6 +308,10 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         persistedFields.add(field);
       }
     }
+    const saved = state as unknown as TheWorldPersistedState;
+    const collected = saved.wardrobe.owned.length;
+    state.collection = saved.collection ? { ...saved.collection, collected }
+      : initialCollection(collected, Object.hasOwn(raw, "collection") ? 0 : 3);
     return {
       state: state as unknown as TheWorldPersistedState,
       persistedFields,
@@ -323,6 +336,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         merged[field] = next[field];
       }
     }
+    if (receipts.size) merged.collectionReceipts = [...receipts];
     merged.updatedAt = next.updatedAt;
     writeFileAtomicContained(consoleDataDir, stateFile, JSON.stringify(merged, null, 2));
     snapshot = { state: next, persistedFields: nextPersistedFields };
@@ -331,6 +345,22 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   return {
     stateFile,
     readState(): TheWorldStateResponse {
+      return buildResponse(snapshot);
+    },
+    awardObjective(id: string): TheWorldStateResponse | null {
+      if (receipts.has(id)) return null;
+      const collection = snapshot.state.collection!;
+      const next = {
+        ...snapshot.state, updatedAt: Math.max(now(), snapshot.state.updatedAt + 1),
+        collection: { ...collection, boxes: collection.boxes + 1 },
+      };
+      receipts.add(id);
+      try {
+        persistState(next, new Set(snapshot.persistedFields).add("collection"));
+      } catch (error) {
+        receipts.delete(id);
+        throw error;
+      }
       return buildResponse(snapshot);
     },
     setState(
@@ -344,7 +374,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
 
       const directPatchFields = patch as Partial<Record<TheWorldPersistedField, unknown>>;
       for (const field of THE_WORLD_PERSISTED_FIELDS) {
-        if (field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes") continue;
+        if (field === "collection" || field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes") continue;
         if (!Object.hasOwn(directPatchFields, field) || directPatchFields[field] === undefined) continue;
         if (setOptions?.ifUnset && snapshot.persistedFields.has(field)) continue;
         const parsed = parseKnownField(field, directPatchFields[field]);
@@ -358,7 +388,26 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         }
       }
 
-      if (patch.activityMutation) {
+      const collection = snapshot.state.collection!;
+      if (patch.activityMutation?.collection) {
+        const outcome = changeCollection({ ...snapshot.state, collection }, patch.activityMutation.collection);
+        if ("reason" in outcome) {
+          activityMutationResult = { applied: false, reason: outcome.reason };
+        } else {
+          nextState.collection = outcome.collection;
+          nextPersistedFields.add("collection");
+          if (outcome.items) {
+            nextState.activityItems = outcome.items;
+            nextPersistedFields.add("activityItems");
+          }
+          if (outcome.wardrobe) {
+            nextState.wardrobe = outcome.wardrobe;
+            nextPersistedFields.add("wardrobe");
+          }
+          activityMutationResult = { applied: true, ...(outcome.drops ? { drops: outcome.drops } : {}) };
+          changed = true;
+        }
+      } else if (patch.activityMutation) {
         const outcome = applyWorldActivityMutation(
           snapshot.state.activityItems,
           snapshot.state.activityRecords,
@@ -371,6 +420,8 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         } else {
           activityMutationResult = { applied: true };
           if (outcome.wardrobe !== snapshot.state.wardrobe) {
+            nextState.collection = afterWardrobeChange(collection, outcome.wardrobe, patch.activityMutation.wardrobe!);
+            nextPersistedFields.add("collection");
             nextState.wardrobe = outcome.wardrobe;
             nextPersistedFields.add("wardrobe");
             changed = true;
@@ -394,6 +445,11 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
       }
 
       if (patch.clearActivityState === true) {
+        if (patch.clearWardrobe) {
+          nextState.collection = initialCollection(0, 0);
+          nextPersistedFields.add("collection");
+          changed = true;
+        }
         if (patch.clearWardrobe && snapshot.state.wardrobe.owned.length) {
           nextState.wardrobe = { owned: [], outfits: {} };
           nextPersistedFields.add("wardrobe");

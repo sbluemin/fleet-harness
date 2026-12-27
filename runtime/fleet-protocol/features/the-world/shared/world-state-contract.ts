@@ -208,6 +208,8 @@ export type WorldActivityMutationRejectionReason =
   | "note_entry_cap"
   | "note_too_long"
   | "insufficient_items"
+  | "stale_collection"
+  | "collection_locked"
   | "unsupported_host"
   | "request_failed";
 
@@ -229,6 +231,7 @@ export const THE_WORLD_PERSISTED_FIELDS = [
   "activityRecords",
   "activityNotes",
   "wardrobe",
+  "collection",
 ] as const;
 
 export type TheWorldPersistedField = (typeof THE_WORLD_PERSISTED_FIELDS)[number];
