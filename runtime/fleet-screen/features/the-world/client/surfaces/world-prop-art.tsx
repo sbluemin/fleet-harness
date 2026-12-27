@@ -25,6 +25,12 @@ const previews = new Map<string, HTMLCanvasElement>();
 
 // Let the list paint first. Only one uncached preview runs at a time.
 let nextPaint = Promise.resolve();
+let resumeAt = 0;
+
+export function pauseThumbnailPainting() {
+  resumeAt = performance.now() + 160;
+}
+
 function waitForPaintSlot() {
   return new Promise<void>(resolve => requestAnimationFrame(() => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 120 });
@@ -69,7 +75,12 @@ function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
       }
       nextPaint = nextPaint.then(async () => {
         if (signal.aborted) return;
-        if (visible) await waitForPaintSlot();
+        while (visible && !signal.aborted) {
+          const delay = resumeAt - performance.now();
+          if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+          await waitForPaintSlot();
+          if (performance.now() >= resumeAt) break;
+        }
         if (!visible || signal.aborted) {
           queued = false;
           return;

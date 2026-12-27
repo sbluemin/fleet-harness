@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { pickActivityText } from "../activities/activity-contract.js";
@@ -25,7 +25,7 @@ import { WorldCollectionClue } from "./world-collection-clue.js";
 import { WorldMaterialBag, materialName } from "./world-material-bag.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldPropGrowth } from "./world-prop-growth.js";
-import { PropArt } from "./world-prop-art.js";
+import { pauseThumbnailPainting, PropArt } from "./world-prop-art.js";
 import "./world-collection.css";
 
 export type CollectionPage = "catalog" | "workshop";
@@ -82,6 +82,13 @@ function WorkshopRank({ collection, en }: { collection: CollectionState; en: boo
 }
 
 export function WorldCollection(props: CollectionProps) {
+  useEffect(() => {
+    const controller = new AbortController();
+    void import("../props/paint-choices.js").then(({ holdWorkshopPreview }) => {
+      holdWorkshopPreview(controller.signal);
+    }).catch(() => { /* Static pictures remain available. */ });
+    return () => controller.abort();
+  }, []);
   return <CollectionBook key={props.initialPropId} {...props} />;
 }
 
@@ -186,7 +193,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
   }
 
   return (
-    <div className="the-world-panel-body the-world-collection" data-workshop={workshop}>
+    <div className="the-world-panel-body the-world-collection" data-workshop={workshop} onScrollCapture={pauseThumbnailPainting}>
       {workshop && <div className="the-world-workshop-bar">
         <div role="group" aria-label={t("theWorld.collection.workshop")}>
           <button type="button" aria-pressed={!bag} disabled={pending} onClick={() => setBag(false)}>

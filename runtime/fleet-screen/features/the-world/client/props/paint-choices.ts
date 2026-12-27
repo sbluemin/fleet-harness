@@ -7,6 +7,29 @@ import { propMaterial } from "./prop-finish.js";
 // Keep the shared shader linked between thumbnails, even when their materials are disposed.
 let preview: { brush: WebGLRenderer; material: ReturnType<typeof propMaterial>; ready: Promise<void> } | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
+let viewers = 0;
+
+function releaseWhenUnused() {
+  if (viewers || !preview) return;
+  clearTimeout(expiry);
+  expiry = setTimeout(() => {
+    preview?.material.dispose();
+    preview?.brush.dispose();
+    preview?.brush.forceContextLoss();
+    preview = undefined;
+  }, 2000);
+}
+
+// Recreating a WebGL context on the first scroll costs more than rendering the visible rows.
+export function holdWorkshopPreview(signal: AbortSignal) {
+  if (signal.aborted) return;
+  clearTimeout(expiry);
+  viewers++;
+  signal.addEventListener("abort", () => {
+    viewers--;
+    releaseWhenUnused();
+  }, { once: true });
+}
 
 // Returning to a recent accessory should not start a renderer just for its three controls.
 const palettes = new Map<string, HTMLCanvasElement[]>();
@@ -55,15 +78,11 @@ export async function paintChoices(
     const { brush, ready } = preview;
     clearTimeout(expiry);
     await ready;
-    clearTimeout(expiry);
-    expiry = setTimeout(() => {
-      preview?.material.dispose();
-      brush.dispose();
-      brush.forceContextLoss();
-      preview = undefined;
-    }, 2000);
+    releaseWhenUnused();
     if (signal.aborted) return;
-    brush.setSize(width, height, false);
+    if (brush.domElement.width !== width || brush.domElement.height !== height) {
+      brush.setSize(width, height, false);
+    }
     targets.forEach((target, color) => {
       const material = propMaterial(prop, { level: 2, color: selected ?? color });
       try {
