@@ -101,14 +101,10 @@ const STAND_LIMIT_MS = 300;
 const WORDS_HANDOFF_MS = 200;
 /** 크게 펼친 카드가 화면에서 원래 크기로 다 줄어들기까지. 화면의 움직임(340ms)이 늦게 시작해도 넉넉하게 둔다. */
 const CHAT_SHRINK_MS = 500;
-/** 높이를 들은 뒤 카드가 그려졌다는 소식을 기다리는 한도. */
-const QUICK_DRAWN_TIMEOUT_MS = 150;
 /** 퀵 입력이 닫히며 물러나는 움직임(240ms)이 끝날 때까지 창을 붙드는 시간. */
 const QUICK_CLOSE_MS = 260;
 /** 왼쪽 사이드바와 대화를 함께 놓는 데스크톱 화면 크기. 퀵 입력의 너비는 별개다. */
 const DEFAULT_SCREEN_SIZE = { width: 1080, height: 760 };
-/** 퀵 입력이 그려졌다는 소식이 이만큼 없으면 그려진 것으로 친다. 연결이 끊긴 안내에는 소식이 없다. */
-const QUICK_SHOWN_TIMEOUT_MS = 1_500;
 /** 담긴 것의 높이를 듣기 전의 퀵 입력. 모드 줄과 입력 한 줄이다. */
 const QUICK_DEFAULT_HEIGHT = 92;
 /** 모니터를 넘긴 창이 그려졌다는 소식을 기다리는 한도. */
@@ -885,7 +881,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (quick && nativeDialogGuardDepth === 0) chatWindow.setAlwaysOnTop(true, "floating");
     else chatWindow.setAlwaysOnTop(false);
     if (platform === "darwin") {
-      chatWindow.setVisibleOnAllWorkspaces?.(quick, { visibleOnFullScreen: quick, skipTransformProcessType: true });
+      // 일반 창의 높이는 유지하되 퀵 입력에서 돌아올 때 이전 Space로 이동하지 않는다.
+      chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: quick, skipTransformProcessType: true });
     }
   };
 
@@ -1119,6 +1116,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const changesLayer = next.form !== "away" && talk.form !== next.form;
     talk = next;
     if (next.form !== "chat") workAreaHome = null;
+    if (changesLayer || next.form === "away") cancelQuickShow();
+    if (changesLayer && next.form === "quick") {
+      quickStage = "waiting";
+      quickMeasured = false;
+      // 닫기 도중 다시 눌러도 화면을 패널로 옮기기 전에 가린다.
+      if (!deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) veilChat(chatWindow);
+    }
     if (changesLayer) applyChatLayer();
     chatOpen = next.form !== "away";
     // 갑판에는 제독도 함께 선다. 다 내려간 뒤에 바탕화면의 제독이 이어 선다.
@@ -1603,7 +1607,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const unveilChat = (): void => {
-    if (chatVeilTimer === null) return;
+    // 다시 쓰는 창에는 지난 대화가 남아 있다. 시간 경과나 앞선 입력창의 준비 신호로 퀵 입력을 드러내지 않는다.
+    if (chatVeilTimer === null || (talk.form === "quick" && quickStage === "waiting")) return;
     clearTimeout(chatVeilTimer);
     chatVeilTimer = null;
     chatShownAt = now();
@@ -1616,7 +1621,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopFold();
     stopQuickFold();
     stopChatHits();
-    unveilChat();
+    if (chatVeilTimer !== null) clearTimeout(chatVeilTimer);
+    chatVeilTimer = null;
+    cancelQuickShow();
     endDeckFold();
     endChatHop();
   };
@@ -1810,10 +1817,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     emitStateChanged();
   };
 
-  const showQuickAfter = (ms: number): void => {
-    if (quickStage !== "waiting") return;
+  const cancelQuickShow = (): void => {
     if (quickShownTimer !== null) clearTimeout(quickShownTimer);
-    quickShownTimer = setTimeout(showQuick, ms);
+    quickShownTimer = null;
   };
 
   const hideChatWindow = (): void => {
@@ -2001,11 +2007,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (chatWindow && !chatWindow.isDestroyed()) {
       const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && overlayVisible;
       const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && !snoozed && !hiddenByWorld;
-      const releases = !deps.showChatInactive && restoreFocus && wasOpen;
-      // 말이 카드를 이어받는 동안에는 카드가 그대로 보여야 한다. macOS의 blur는 창을 접는 연출을 시작하므로 쓰던 앱을 되살리고 창을
-      // 숨기는 것으로 대신하고, Windows의 blur는 창을 잠깐 뒤로 보내므로 쓰지 않는다. 바로 넘기지 못했으면 말이 그려진 뒤로 미룬다.
-      foldReleases = folds && releases && platform === "win32" && deps.passFocusBelow?.(chatWindow) !== true;
-      quickCloseReleases = lowersQuick && releases && platform === "win32" && deps.passFocusBelow?.(chatWindow) !== true;
+      // Windows에서 숨긴 뒤에는 Electron이 초점을 놓아도 숨은 창이 전경에 남을 수 있다.
+      // 아직 전경일 때만 바로 아래 창에 넘긴다. 실패하면 기존 접기 동작에 맞춰 초점을 놓는다.
+      const releases = !deps.showChatInactive && restoreFocus && wasOpen
+        && !(platform === "win32" && nativeDialogGuardDepth === 0 && deps.passFocusBelow?.(chatWindow));
+      foldReleases = folds && releases && platform === "win32";
+      quickCloseReleases = lowersQuick && releases && platform === "win32";
       closeReleases = lowersChat && releases;
       if (releases && !folds && !lowersChat && !lowersQuick) releaseChatFocus();
       if (folds) {
@@ -2221,7 +2228,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopFold();
     stopQuickFold();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
-    if (!skipVeil && !deps.showChatInactive && !chatWindow.isVisible()) veilChat(chatWindow);
+    if (!skipVeil && !deps.showChatInactive && !chatWindow.isVisible() && (talk.form !== "quick" || chatVeilTimer === null)) veilChat(chatWindow);
     else if (platform === "darwin" && !chatWindow.isVisible() && chatVeilTimer === null && deckVeilTimer === null) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") placeDeck();
     else placeCard(bounds, !chatWindow.isVisible());
@@ -2405,16 +2412,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatOverflow = NO_CHAT_OVERFLOW;
       quickBubbles = [];
       quickBubbleVisuals = [];
-      quickStage = "waiting";
-      quickMeasured = false;
-      showQuickAfter(QUICK_SHOWN_TIMEOUT_MS);
     }
     ensureAndShowChatWindow(captureWait, keepBounds, resumingClose);
     return { ok: true };
   };
 
   const syncWorldHidden = (): void => {
-    const nextWorldHidden = worldReportedVisible && mainWindowVisible && !mainWindowMinimized;
+    // Windows에서는 퀵 입력도 같은 창을 쓴다. 이전 월드가 보낸 가시성으로 제독을 숨기면
+    // 채팅으로 넓힐 때 이동이 생략되고 화면과 바탕화면에 제독이 따로 남는다.
+    const nextWorldHidden = talk.form !== "quick" && worldReportedVisible && mainWindowVisible && !mainWindowMinimized;
     if (nextWorldHidden === hiddenByWorld) return;
     hiddenByWorld = nextWorldHidden;
     if (hiddenByWorld) {
@@ -2907,7 +2913,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         quickMeasured = true;
         quickHeight = height;
         // 보이기 전에 높이가 바뀌었으면 그 높이로 그려질 때까지 다시 기다린다.
-        showQuickAfter(QUICK_DRAWN_TIMEOUT_MS);
+        if (quickStage === "waiting") cancelQuickShow();
         placeCard(quickBounds());
         if (platform === "win32") startChatHits();
         emitChatTargetChanged();
@@ -2918,7 +2924,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } else if (visualsChanged) {
         applyChatHits();
       } else applyChatHits();
-      if (drawn) showQuickAfter(DRAWN_MS / 2);
+      if (drawn && quickStage === "waiting" && quickShownTimer === null) {
+        quickShownTimer = setTimeout(showQuick, DRAWN_MS / 2);
+      }
       return { ok: true };
     },
 

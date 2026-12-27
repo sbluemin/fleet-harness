@@ -1252,8 +1252,27 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       });
       const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
       controller.enter();
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: near });
+      controller.prepareScreen();
+      controller.setWorldVisible(true);
+      controller.closeScreen();
+      controller.setMainWindowVisible(false);
+      controller.reportAnchor(near);
+      controller.summonChat();
+      vi.advanceTimersByTime(700);
       const chat = chats[0]!;
+      controller.setMainWindowVisible(true);
+      controller.notifyMainWindowFocused();
+      // Reusing the window for quick input must not revive The World or reveal its last frame.
+      const size = { height: 80, top: 0, right: 0, bottom: 0, left: 0 };
+      controller.setQuickSize({ ...size, drawn: false });
+      vi.advanceTimersByTime(2_000);
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
+      expect(controller.getState().overlayVisible).toBe(true);
+      controller.setQuickSize({ ...size, drawn: true });
+      vi.advanceTimersByTime(100);
+      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
+      controller.summonChat();
+      controller.setWorldVisible(false);
       const openSeq = targets.at(-1)!.hop!.seq;
       expect(targets.at(-1)!.hop?.phase).toBe("open");
       expect(controller.getState().chatAvatarHeld).toBe(false);
@@ -2499,8 +2518,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       controller.setPreferences({ hideOnFullScreen: false });
-      // Chat follows ordinary windows while quick input can cross Spaces.
-      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(false, { visibleOnFullScreen: false, skipTransformProcessType: true });
+      // Both surfaces follow the active desktop. Only quick input joins full-screen apps.
+      expect(chats[0]!.win.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
