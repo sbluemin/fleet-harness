@@ -1583,7 +1583,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             {callbacks?.onSnooze && (
               <>
                 <div className="companion-overlay-menu-sep" role="separator" />
-                {menuItem("snooze", t("companion.menu.snooze"), callbacks.onSnooze)}
+                {menuItem("snooze", t(pointerTarget === "actor" ? "companion.menu.snooze" : "companion.menu.hide"), callbacks.onSnooze)}
               </>
             )}
           </div>

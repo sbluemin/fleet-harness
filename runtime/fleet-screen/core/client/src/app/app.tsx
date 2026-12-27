@@ -27,7 +27,7 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { bindExpandedSurfaceCloseNotifier, closeExpandedSurfacesOf, getExpandedSurfaceState, openExpandedSurface } from "../chrome/expanded-surface/store.js";
-import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, setGlobalSettingsField, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { applyExternalExperiments, getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { useUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { installConsoleGlobalShortcuts, resolvePanelShortcutOutcome } from "../integration/global-shortcuts.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -79,11 +79,6 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
-import {
-  isCompanionPairedWithAdmiral,
-  markCompanionPairedWithAdmiral,
-  setCompanionEnableFailure,
-} from "../runtime/companion-admiral-pairing.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
@@ -155,63 +150,28 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const globalSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const slots = useOptionalScreenSlots();
-  const companion = slots?.shell.companion ?? null;
-  const companionEnabled = useOptionalSlotValue(companion?.enabled ?? null, false);
   const homeConnectionId = slots?.connections.home?.id ?? null;
   const homeServerStore = homeConnectionId !== null ? screenRuntime?.servers.get(homeConnectionId) ?? null : null;
-  // 컴패니언은 시작할 때 고른 서버를 따른다. 고르지 않았으면 홈 서버다.
-  const companionServerId = useOptionalSlotValue(companion?.serverId ?? null, null) ?? homeConnectionId;
-  const companionFollowsHome = companionServerId === homeConnectionId;
-  const companionServerStore = companionServerId !== null ? screenRuntime?.servers.get(companionServerId) ?? null : null;
-  const subscribeCompanionSettings = useCallback(
-    (listener: () => void) => (companionServerStore ? subscribeGlobalSettings(listener, companionServerStore) : () => undefined),
-    [companionServerStore],
-  );
-  const readCompanionSettings = useCallback(
-    () => (companionServerStore ? getGlobalSettingsStoreState(companionServerStore) : null),
-    [companionServerStore],
-  );
-  const companionServerSettings = useSyncExternalStore(subscribeCompanionSettings, readCompanionSettings, readCompanionSettings);
   const activeConnectionId = connectionId ?? activeServer?.id ?? null;
   const isActiveHomeServer = homeConnectionId === null || activeConnectionId === null || activeConnectionId === homeConnectionId;
-  // 홈 서버를 아직 모르면 보고 있는 원격 서버의 설정을 홈 설정으로 여기지 않는다.
-  const activeStandsForHome = isActiveHomeServer && (activeServer === null || activeServer.connection.kind === "home");
-  const companionSettings = companionServerStore ? companionServerSettings : companionFollowsHome && activeStandsForHome ? globalSettings : null;
-  const companionExperiments = companionSettings?.state?.experiments ?? null;
-  const companionExperimentsSaving = companionSettings?.savingFields.has("experiments") === true;
-  const prevCompanionEnabledRef = useRef<boolean>(companionEnabled);
-  /** 사람이 방금 컴패니언을 켰다. 따르는 서버의 설정을 읽을 때까지 기다린다. */
-  const companionTurnedOnRef = useRef<boolean>(false);
-  const companionServerIdRef = useRef(companionServerId);
-  companionServerIdRef.current = companionServerId;
-  /** 지금 함께 켜는 중인 서버. 그 사이 시작 서버가 바뀌면 옛 서버의 결과로 컴패니언을 끄지 않는다. */
-  const syncingCompanionServerRef = useRef<string | null | undefined>(undefined);
-  const companionEnabledRef = useRef<boolean>(companionEnabled);
-  companionEnabledRef.current = companionEnabled;
 
-  // 숨긴 창에서도 따르는 서버의 더 월드 변경과 구버전 서버의 제독 사용 가능 여부를 반영한다.
+  // 외부에서 실험 설정이 바뀌면 숨긴 창에서도 즉시 반영한다.
   useEffect(() => {
-    const targetStore = companionServerStore ?? (companionFollowsHome && isActiveHomeServer ? activeServer : null);
+    const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
     if (!targetStore) return;
     return subscribeServerConsoleChannel(targetStore, "settings:experiments", (raw) => {
       try {
         const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as { readonly experiments?: unknown } | null;
         if (!parsed || typeof parsed !== "object") return;
-        const next = applyExternalExperiments(parsed.experiments, targetStore);
+        applyExternalExperiments(parsed.experiments, targetStore);
         if (!getGlobalSettingsStoreState(targetStore).state) {
           void loadGlobalSettings(undefined, targetStore);
-        }
-        const paired = isCompanionPairedWithAdmiral(companionServerId);
-        const missing = (!next.theWorld && (paired || companionFollowsHome)) || (!next.admiral && paired);
-        if (missing && companion && companionEnabledRef.current && syncingCompanionServerRef.current !== companionServerId) {
-          companionTurnedOnRef.current = false;
-          companion.setEnabled(false);
         }
       } catch {
         // 잘못된 SSE 프레임 무시
       }
     });
-  }, [activeServer, companion, companionFollowsHome, companionServerId, companionServerStore, isActiveHomeServer]);
+  }, [activeServer, homeServerStore, isActiveHomeServer]);
 
   useEffect(() => {
     const targetStore = homeServerStore ?? (isActiveHomeServer ? activeServer : null);
@@ -230,65 +190,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       }
     });
   }, [activeServer, homeServerStore, isActiveHomeServer]);
-
-  // 다른 서버를 보고 있으면 컴패니언이 따르는 서버의 설정을 읽는 쪽이 없다. 직접 한 번 읽는다.
-  const companionServerStatus = useOptionalSlotValue(companionServerStore?.connection.status ?? null, null);
-  const companionSettingsUnread = companionServerStore !== null && companionServerSettings?.state === null;
-  useEffect(() => {
-    if (!companion || !companionServerStore || !companionSettingsUnread || activeServer === companionServerStore) return;
-    if (companionServerStatus !== "open" && companionServerStatus !== "reconnecting") return;
-    void loadGlobalSettings(undefined, companionServerStore);
-  }, [activeServer, companion, companionServerStatus, companionServerStore, companionSettingsUnread]);
-
-  // 컴패니언을 직접 켜거나 새 원격 서버를 처음 따르면 더 월드만 함께 켠다.
-  // 이전에 끈 더 월드는 그대로 둔다. 구서버에서 제독을 쓸 수 없으면 업데이트를 안내한다.
-  useEffect(() => {
-    const prevEnabled = prevCompanionEnabledRef.current;
-    prevCompanionEnabledRef.current = companionEnabled;
-    if (!companion) return;
-    if (!companionEnabled) {
-      companionTurnedOnRef.current = false;
-      return;
-    }
-    if (!prevEnabled) companionTurnedOnRef.current = true;
-    if (companionExperiments === null) return;
-    if (!companionExperiments.admiral && !companionExperimentsSaving) {
-      setCompanionEnableFailure({ serverId: companionServerId, reason: "outdated" });
-      companion.setEnabled(false);
-      return;
-    }
-    if (companionExperiments.theWorld) {
-      companionTurnedOnRef.current = false;
-      if (!companionExperimentsSaving) {
-        markCompanionPairedWithAdmiral(companionServerId);
-        setCompanionEnableFailure(null);
-      }
-      return;
-    }
-    if (syncingCompanionServerRef.current === companionServerId) return;
-
-    const turnedOn = companionTurnedOnRef.current;
-    companionTurnedOnRef.current = false;
-    const turnedOffByPerson = isCompanionPairedWithAdmiral(companionServerId) || companionFollowsHome;
-    if (!turnedOn && turnedOffByPerson) {
-      companion.setEnabled(false);
-      return;
-    }
-    syncingCompanionServerRef.current = companionServerId;
-    const finish = (ok: boolean): void => {
-      if (syncingCompanionServerRef.current === companionServerId) syncingCompanionServerRef.current = undefined;
-      if (companionServerIdRef.current !== companionServerId) return;
-      const saved = getGlobalSettingsStoreState(companionServerStore ?? undefined).state?.experiments;
-      if (saved?.theWorld && saved.admiral) return;
-      setCompanionEnableFailure({ serverId: companionServerId, reason: ok ? "outdated" : "save-failed" });
-      companion.setEnabled(false);
-    };
-    void setGlobalSettingsField(
-      "experiments",
-      { ...companionExperiments, theWorld: true },
-      companionServerStore ?? undefined,
-    ).then(finish, () => finish(false));
-  }, [companion, companionEnabled, companionExperiments, companionExperimentsSaving, companionFollowsHome, companionServerId, companionServerStore]);
   const undoLast = useUndoLastClose(activeServer);
   const { active: activeUndo, enqueueArchive, undo: undoLastClose, canUndo: canUndoLastClose, lastKind: lastUndoKind } = undoLast;
   const t = useT();

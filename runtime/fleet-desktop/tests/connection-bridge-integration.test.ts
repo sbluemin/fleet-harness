@@ -669,6 +669,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.appearanceInvalidated",
       "companion.chatTargetChanged",
       "companion.displayChanged",
+      "companion.flowClosed",
       "companion.focusCommodore",
       "companion.localeChanged",
       "companion.pointerChanged",
@@ -742,16 +743,20 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.suggest",
       "companion.chatHop",
       "companion.chatReady",
+      "companion.closeFlow",
       "companion.displayDrawn",
       "companion.dragToDisplay",
       "companion.enlargeChat",
       "companion.enter",
       "companion.getState",
       "companion.moveChat",
+      "companion.openChat",
       "companion.openExternal",
+      "companion.openFlow",
       "companion.openMainWindow",
       "companion.pickImages",
       "companion.pointerPressed",
+      "companion.reportFlowOpen",
       "companion.resetPosition",
       "companion.resizeChat",
       "companion.savePosition",
@@ -763,6 +768,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setQuickSize",
       "companion.setShortcut",
       "companion.setSnoozed",
+      "companion.setWorldVisible",
       "companion.stood",
       "companion.summonChat",
       "companion.talk",
@@ -1525,6 +1531,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("companion.setShortcut", { enabled: true, accelerator: "Alt+Shift+M" });
     await callAction("companion.enter", {});
     await callAction("companion.summonChat", {});
+    await callAction("companion.openChat", {});
+    await callAction("companion.openFlow", {});
+    await callAction("companion.closeFlow", {});
+    await callAction("companion.setWorldVisible", { visible: false });
+    bridge.emit("companion.flowClosed", { connectionId: null });
     clockMs += 5_000;
     exercisedActions.add("companion.setPointerPassthrough");
     const passthroughResult = await ipc.invokeCall(
@@ -1595,6 +1606,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       {},
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
+    exercisedActions.add("companion.reportFlowOpen");
+    const reportFlowResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "companion.reportFlowOpen",
+      { open: false },
+    );
+    documentBoundSamples.push({ label: "action:companion.reportFlowOpen", value: reportFlowResult });
     exercisedActions.add("companion.setDeck");
     const setDeckResult = await ipc.invokeCall(
       companionChatDoc.contents,

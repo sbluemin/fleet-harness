@@ -215,7 +215,8 @@ export function createSecureCompanionOverlayWindow(
     focusable: false,
     alwaysOnTop: true,
     icon: options.iconPath,
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    // Windows에서 투명 오버레이가 콘솔 창의 Chromium 가림 판정과 스로틀을 건드리지 않도록 WS_EX_TOOLWINDOW를 붙인다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : options.platform === "win32" ? { type: "toolbar" as const } : {}),
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
       backgroundThrottling: false,
@@ -262,8 +263,8 @@ export function createSecureCompanionChatWindow(
     alwaysOnTop: true,
     acceptFirstMouse: true,
     icon: options.iconPath,
-    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 패널이어야 한다.
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 macOS는 panel, Windows는 투명 여백이 콘솔 가림 판정을 건드리지 않게 toolbar(WS_EX_TOOLWINDOW)여야 한다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : options.platform === "win32" ? { type: "toolbar" as const } : {}),
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,
       // 숨긴 상태에서는 Chromium 백그라운드 스로틀을 켜서 유휴 CPU·메모리 낭비를 막는다.

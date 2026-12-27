@@ -46,20 +46,20 @@ describe("desktop state", () => {
     expect(state.window.load()).toBeNull();
   });
 
-  it("defaults companion setting to off and preserves it without clobbering sibling fields", () => {
+  it("defaults companion setting to always-on, persists snoozed state, and preserves sibling fields", () => {
     const file = statePath();
     const state = createDesktopState(file);
-    expect(state.companion.load()).toEqual({ enabled: false });
+    expect(state.companion.load()).toEqual({ enabled: true });
 
     state.zoom.save(1);
-    const prefs = { enabled: true, chatSize: { width: 576, height: 480 } };
+    const prefs = { enabled: true, snoozed: true, chatSize: { width: 576, height: 480 } };
     state.companion.save(prefs);
     expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);
 
-    // An older file keeps only the Admiral's place. Commodore places, "Hide Admiral" and removed settings are ignored.
+    // An older file keeps only the Admiral's place. Commodore places, legacy "Hide Admiral" and removed settings are ignored.
     fs.writeFileSync(file, JSON.stringify({ companion: {
-      enabled: true,
+      enabled: false,
       actorPositions: {
         "comm-1": { xRatio: 0.1, yRatio: 0.1, snappedEdge: "left" },
         "__admiral__": { xRatio: 0.8, yRatio: 0.4, snappedEdge: "right" },
@@ -88,9 +88,9 @@ describe("desktop state", () => {
     fs.writeFileSync(file, JSON.stringify({ companion: { enabled: true, preferences: { ...sized, actorSize: 400 } } }));
     expect(state.companion.load().preferences?.actorSize).toBe("auto");
 
-    // Corrupt companion entry must fail closed to off (false) while preserving zoom.
-    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes" } }));
-    expect(state.companion.load()).toEqual({ enabled: false });
+    // Corrupt companion entry falls back safely to default always-on while preserving zoom.
+    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes", snoozed: "yes" } }));
+    expect(state.companion.load()).toEqual({ enabled: true });
     expect(state.zoom.load()).toBe(2);
   });
 });

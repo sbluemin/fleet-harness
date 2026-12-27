@@ -179,6 +179,18 @@ export interface CompanionQuickSize {
   readonly drawn: boolean;
 }
 
+/** 콘솔 창에서 넘긴 플로우 열기·닫기 요청. `nonce`가 바뀔 때마다 적용한다. */
+export interface CompanionFlowRequestTarget {
+  readonly nonce: number;
+  readonly action?: "open" | "leave";
+  readonly connectionId?: string;
+  readonly commodoreId?: string;
+  readonly searchQuery?: string;
+  readonly clearCommodoreFilter?: boolean;
+  readonly whole?: boolean;
+  readonly direct?: boolean;
+}
+
 /** 창을 가진 쪽이 정한 상태. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
@@ -195,6 +207,8 @@ export interface CompanionChatTarget {
   readonly hop?: CompanionChatHopPlace | null;
   /** 카드를 잠시 크게 펼칠 수 있거나(`can`) 펼쳐 두었다(`on`). */
   readonly enlarge?: "can" | "on" | null;
+  /** 콘솔에서 보낸 플로우 요청. */
+  readonly flowRequest?: CompanionFlowRequestTarget | null;
 }
 
 export interface CompanionChatHopPlace {
@@ -258,6 +272,8 @@ export interface CompanionChatOptions {
   readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
+  /** 플로우 화면이 열리거나 닫힐 때 호스트에 알린다. */
+  readonly onFlowOpenChange?: (open: boolean) => void;
   readonly onOpenMainWindow: OpenMainWindow;
   /** 다른 서버의 제독으로 옮겨 달라고 했다. 받은 쪽이 `setTarget`으로 바꾼다. 없으면 바꿀 길이 없으므로 서버 줄을 세우지 않는다. */
   readonly onSelectServer?: (connectionId: string) => void;
@@ -277,6 +293,7 @@ interface CompanionWindowState {
   readonly deck: CompanionDeckPlace | null;
   readonly hop: CompanionChatHopPlace | null;
   readonly enlarge: "can" | "on" | null;
+  readonly flowRequest: CompanionFlowRequestTarget | null;
   readonly theme: CompanionChatTheme;
   readonly locale: CompanionChatLocale;
   readonly connection: "connecting" | "live" | "offline";
@@ -791,6 +808,7 @@ function CompanionChatApp({
   onEnlarge,
   onChatHop,
   onReady,
+  onFlowOpenChange,
   onOpenMainWindow,
   onSelectServer,
 }: {
@@ -805,6 +823,7 @@ function CompanionChatApp({
   readonly onEnlarge: ((on: boolean) => void) | undefined;
   readonly onChatHop: ((hop: CompanionChatHopEvent) => void | Promise<unknown>) | undefined;
   readonly onReady: (() => void) | undefined;
+  readonly onFlowOpenChange: ((open: boolean) => void) | undefined;
   readonly onOpenMainWindow: OpenMainWindow;
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
 }) {
@@ -892,6 +911,7 @@ function CompanionChatApp({
   const flowOpen = useCommandBoardOpen() && ui.form === "chat";
   const enlargedChat = ui.enlarge === "on" && ui.form === "chat" && !flowOpen;
   useEffect(() => { if (enlargedChat) onEnlarge?.(false); }, [enlargedChat, onEnlarge]);
+  useEffect(() => { onFlowOpenChange?.(flowOpen); }, [flowOpen, onFlowOpenChange]);
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
@@ -1164,6 +1184,7 @@ function CompanionChatApp({
                 store={activeServer}
                 locale={locale}
                 talk={ui}
+                flowRequest={ui.flowRequest}
                 onTalk={uiStore.send}
                 onQuickHeight={setQuickHeight}
                 events={sseHub}
@@ -1267,6 +1288,7 @@ function CompanionServerBody({
   store,
   locale,
   talk,
+  flowRequest,
   onTalk,
   onQuickHeight,
   events,
@@ -1279,6 +1301,7 @@ function CompanionServerBody({
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
   readonly talk: AdmiralTalk;
+  readonly flowRequest?: CompanionFlowRequestTarget | null;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   readonly onQuickHeight: ((height: number) => void) | undefined;
   readonly events: CompanionChatEvents;
@@ -1353,7 +1376,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
 }
 
 /**
@@ -1423,6 +1446,7 @@ export function mountCompanionChat(
     deck: options.initialTarget.deck ?? null,
     hop: options.initialTarget.hop ?? null,
     enlarge: options.initialTarget.enlarge ?? null,
+    flowRequest: options.initialTarget.flowRequest ?? null,
   }, options.onTalk);
   const sseHub = createCompanionSseHub((connection) => {
     uiStore.update({ connection });
@@ -1812,7 +1836,7 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null, hop: next.hop ?? null, enlarge: next.enlarge ?? null });
+    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null, hop: next.hop ?? null, enlarge: next.enlarge ?? null, flowRequest: next.flowRequest ?? null });
     uiStore.follow(next);
   };
 
@@ -1848,6 +1872,7 @@ export function mountCompanionChat(
                 onEnlarge={options.onEnlarge}
                 onChatHop={options.onChatHop}
                 onReady={options.onReady}
+                onFlowOpenChange={options.onFlowOpenChange}
                 onOpenMainWindow={options.onOpenMainWindow}
                 onSelectServer={options.onSelectServer}
               />

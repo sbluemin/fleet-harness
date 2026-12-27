@@ -7,12 +7,22 @@ import type { ServerStore } from "../core/client/src/runtime/server-store.js";
 import type { ConsoleAdmiralUi } from "../core/client/src/app/console-admiral-layer.js";
 import type ConsoleFlowDoor from "../core/client/src/app/console-flow-door.js";
 
-const live = vi.hoisted(() => ({ server: null as unknown, storage: null as unknown, ui: null as unknown, door: null as typeof ConsoleFlowDoor | null }));
+const live = vi.hoisted(() => ({
+  server: null as unknown,
+  storage: null as unknown,
+  slots: null as unknown,
+  admiral: false,
+  ui: null as unknown,
+  door: null as typeof ConsoleFlowDoor | null,
+}));
 vi.mock("../core/client/src/runtime/screen-context.js", async (load) => ({
-  ...await load<object>(), useOptionalActiveServerStore: () => live.server, useScreenStorage: () => live.storage,
+  ...await load<object>(),
+  useOptionalActiveServerStore: () => live.server,
+  useScreenStorage: () => live.storage,
+  useOptionalScreenSlots: () => live.slots,
 }));
 vi.mock("../features/settings/client/global-settings-store.js", async (load) => ({
-  ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: false } } }),
+  ...await load<object>(), useGlobalSettingsStore: () => ({ state: { experiments: { admiral: live.admiral } } }),
 }));
 vi.mock("../core/client/src/app/console-flow-door.js", () => ({
   default: (props: ComponentProps<typeof ConsoleFlowDoor>) => { live.ui = props.ui; return <i data-door={props.ui.form}>{live.door ? <live.door {...props} /> : null}</i>; },
@@ -20,7 +30,8 @@ vi.mock("../core/client/src/app/console-flow-door.js", () => ({
 vi.mock("../core/client/src/app/console-admiral-popover.js", () => ({ ConsoleAdmiralPopover: () => null }));
 
 import { ConsoleAdmiralHost } from "../core/client/src/app/console-admiral.js";
-import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { FeatureRegistryProvider, partialFeatureRegistry } from "../core/client/src/integration/feature-registry-context.js";
+import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, createFakeSlotValue, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
   bindFlowWindow, isCommandBoardOpen, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
@@ -50,6 +61,8 @@ beforeEach(() => {
 
 afterEach(() => {
   live.door = null;
+  live.slots = null;
+  live.admiral = false;
   closeConversationSurface();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   storage.unbind();
@@ -166,5 +179,213 @@ describe("Flow in the chat window", () => {
     expect([form(node), isCommandBoardOpen(server)]).toEqual(["chat", true]);
     await act(async () => { toggleCommandBoard(server); });
     expect([form(node), isCommandBoardOpen(server), getWorldStoreSnapshot().lifecycle]).toEqual(["away", false, "diving"]);
+  });
+
+  it("routes Flow to the always-on Desktop companion for the viewed server and returns to The World on close or open failure", async () => {
+    live.admiral = true;
+    const flowOpen = createFakeSlotValue(false);
+    const flowClosedListeners = new Set<() => void>();
+    let openFlowResult = { ok: true };
+    const openFlow = vi.fn(async () => openFlowResult);
+    const closeFlow = vi.fn();
+    live.slots = {
+      shell: {
+        companion: {
+          alwaysOn: true,
+          flowOpen,
+          openFlow,
+          closeFlow,
+          onFlowClosed: (listener: () => void) => {
+            flowClosedListeners.add(listener);
+            return () => { flowClosedListeners.delete(listener); };
+          },
+        },
+      },
+    };
+    const node = document.createElement("div");
+    document.body.append(node);
+    const root = createRoot(node);
+    cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+    await act(async () => { root.render(<ConsoleAdmiralHost />); });
+
+    // Opening Flow from The World forwards the viewed server's connectionId, and companion close returns to The World.
+    enterTheWorld({ reducedMotion: true });
+    await act(async () => {
+      leaveWorldForFlow();
+      openCommandBoard({ commodoreId: "comm-world" }, server);
+      await Promise.resolve();
+    });
+    expect(openFlow).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "srv-flow-window", commodoreId: "comm-world" }));
+    expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    act(() => {
+      flowOpen.set(true);
+      for (const listener of flowClosedListeners) listener();
+    });
+    expect(isCommandBoardOpen(server)).toBe(false);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+    // If the companion window fails to open Flow, return to The World immediately.
+    openFlowResult = { ok: false };
+    await act(async () => {
+      leaveWorldForFlow();
+      openCommandBoard(undefined, server);
+      await Promise.resolve();
+    });
+    expect(isCommandBoardOpen(server)).toBe(false);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+  });
+
+  it("waits for The World to paint out before revealing the overlay or opening Flow, and never stalls if World re-enters, hides, or unmounts", async () => {
+    live.admiral = true;
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      if (id > 0 && id <= rafQueue.length) rafQueue[id - 1] = () => undefined;
+    }) as typeof window.cancelAnimationFrame;
+    const flushFrame = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const cb of batch) cb(performance.now());
+    };
+    let hidden = false;
+    const origHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    cleanups.push(() => {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      if (origHidden) Object.defineProperty(document, "hidden", origHidden);
+      else delete (document as unknown as { hidden?: boolean }).hidden;
+    });
+
+    let worldContext: "console" | "world" = "world";
+    const worldListeners = new Set<() => void>();
+    const setWorldContext = (next: "console" | "world") => {
+      worldContext = next;
+      for (const l of worldListeners) l();
+    };
+    const registry = partialFeatureRegistry({
+      theWorld: {
+        getContext: () => worldContext,
+        subscribeContext: (l: () => void) => {
+          worldListeners.add(l);
+          return () => { worldListeners.delete(l); };
+        },
+        openAdmiralCommandRoom: vi.fn(),
+        setAdmiralHandoffHidden: vi.fn(),
+        readAdmiralScreenSpot: () => ({ spot: null, sceneHidden: false }),
+        getLastAdmiralScreenSpot: () => null,
+      } as never,
+    });
+
+    const flowOpen = createFakeSlotValue(false);
+    const flowConnectionId = createFakeSlotValue<string | null>(null);
+    const setWorldVisible = vi.fn();
+    const openFlow = vi.fn(async () => ({ ok: true }));
+    const closeFlow = vi.fn();
+    live.slots = {
+      shell: {
+        companion: {
+          alwaysOn: true,
+          flowOpen,
+          flowConnectionId,
+          setWorldVisible,
+          openFlow,
+          closeFlow,
+        },
+      },
+    };
+
+    const worldDom = document.createElement("div");
+    worldDom.className = "the-world-root";
+    document.body.append(worldDom);
+    cleanups.push(() => worldDom.remove());
+
+    const node = document.createElement("div");
+    document.body.append(node);
+    const root = createRoot(node);
+    cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+
+    await act(async () => {
+      root.render(
+        <FeatureRegistryProvider value={registry}>
+          <ConsoleAdmiralHost />
+        </FeatureRegistryProvider>,
+      );
+    });
+    expect(setWorldVisible).toHaveBeenLastCalledWith(true, true);
+    setWorldVisible.mockClear();
+
+    // 1) World -> Flow: while .the-world-root is still visible in DOM, neither setWorldVisible(false) nor openFlow fires.
+    enterTheWorld({ reducedMotion: true });
+    act(() => { openCommandBoard({ commodoreId: "comm-1" }, server); });
+    // Real theWorld.getContext() becomes "console" synchronously when leaveWorldForFlow() suspends the world,
+    // while React has not yet painted .the-world-root.is-suspended.
+    act(() => { setWorldContext("console"); });
+    expect(openFlow).not.toHaveBeenCalled();
+    expect(setWorldVisible).not.toHaveBeenCalledWith(false, false);
+
+    // Even after 1 frame while World DOM is still visible, overlay stays hidden.
+    act(() => { flushFrame(); });
+    expect(openFlow).not.toHaveBeenCalled();
+
+    // Once React marks .the-world-root.is-suspended AND 2 paint frames pass, overlay + openFlow fire cleanly.
+    worldDom.classList.add("is-suspended");
+    act(() => { flushFrame(); });
+    expect(openFlow).not.toHaveBeenCalled();
+    act(() => { flushFrame(); });
+    expect(openFlow).not.toHaveBeenCalled();
+    await act(async () => { flushFrame(); await Promise.resolve(); });
+    expect(setWorldVisible).toHaveBeenCalledWith(false, false);
+    expect(openFlow).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "srv-flow-window", commodoreId: "comm-1" }));
+
+    // 2) Exiting World -> re-entering before paint completes cancels pending reveal.
+    setWorldVisible.mockClear();
+    worldDom.classList.remove("is-suspended");
+    act(() => { setWorldContext("world"); });
+    expect(setWorldVisible).toHaveBeenLastCalledWith(true, true);
+    setWorldVisible.mockClear();
+    worldDom.classList.add("is-suspended");
+    act(() => { setWorldContext("console"); });
+    expect(setWorldVisible).not.toHaveBeenCalled();
+    act(() => { flushFrame(); });
+    expect(setWorldVisible).not.toHaveBeenCalled();
+    // Re-enter World before second frame -> cancels reveal and keeps overlay hidden.
+    worldDom.classList.remove("is-suspended");
+    act(() => { setWorldContext("world"); });
+    act(() => { flushFrame(); flushFrame(); });
+    expect(setWorldVisible).not.toHaveBeenCalledWith(false, false);
+
+    // 3) Window becomes hidden (rAF paused) while waiting for World exit paint -> immediately reveals overlay.
+    setWorldVisible.mockClear();
+    worldDom.classList.add("is-suspended");
+    act(() => { setWorldContext("console"); });
+    expect(setWorldVisible).not.toHaveBeenCalled();
+    hidden = true;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(setWorldVisible).toHaveBeenCalledWith(false, false);
+    hidden = false;
+
+    // 4) Codex P2 #2: Flow open on another server ("other-srv") does not hijack toggleCommandBoard on current server.
+    openFlow.mockClear();
+    closeFlow.mockClear();
+    flowOpen.set(true);
+    flowConnectionId.set("other-srv");
+    await act(async () => {
+      toggleCommandBoard(server);
+      await Promise.resolve();
+    });
+    expect(closeFlow).not.toHaveBeenCalled();
+    expect(openFlow).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "srv-flow-window" }));
+
+    // When Flow IS open for the current server, toggleCommandBoard closes it.
+    openFlow.mockClear();
+    flowConnectionId.set("srv-flow-window");
+    act(() => { toggleCommandBoard(server); });
+    expect(closeFlow).toHaveBeenCalledTimes(1);
+    expect(openFlow).not.toHaveBeenCalled();
   });
 });

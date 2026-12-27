@@ -337,62 +337,28 @@ function createFakeDisplays(initial: CompanionWorkArea) {
   };
 }
 
-describe("companion controller: default off, overlay visibility, click-through, chat focus, and quit/update", () => {
+describe("companion controller: always-on lifecycle, overlay visibility, click-through, chat focus, and quit/update", () => {
   const workArea: CompanionWorkArea = { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 };
 
-  it("stays completely inert while default off and creates zero windows", () => {
+  it("persists hidden (snoozed) state across restarts and opens chat/Flow without unhiding the floating Admiral", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
-    const controller = createCompanionController({
+    const emitted: Array<{ topic: string; payload: unknown }> = [];
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn((topic: string, payload: unknown) => { emitted.push({ topic, payload }); }),
+      emitTopic: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as ScreenBridge;
+    let saved: CompanionPrefs = { enabled: false };
+    const store: CompanionStateStore = {
+      load: () => saved,
+      save: (next) => { saved = next; },
+    };
+    const makeController = () => createCompanionController({
       platform: "darwin",
-      store: createInMemoryCompanionStore(),
-      initialLocale: "ko",
-      initialTheme: "dark",
-      initialHomeConnectionId: "home",
-      displays: displays.source,
-      createOverlayWindow: (area) => {
-        const fake = createFakeOverlayWindow(area);
-        overlays.push(fake);
-        return fake.win;
-      },
-      createChatWindow: (bounds) => {
-        const fake = createFakeChatWindow(bounds);
-        chats.push(fake);
-        return fake.win;
-      },
-      hideMainWindow: vi.fn(),
-      showMainWindow: vi.fn(),
-      getBridge: () => null,
-    });
-
-    controller.enter();
-    expect(controller.isEnabled()).toBe(false);
-    expect(controller.getState().overlayVisible).toBe(false);
-    expect(overlays).toHaveLength(0);
-    expect(chats).toHaveLength(0);
-    expect(displays.listenerCount()).toBe(0);
-
-    // Selecting while disabled is a no-op and spawns no chat window.
-    controller.talk({
-      event: { type: "chat" },
-      anchor: { x: 400, y: 300 },
-    });
-    expect(chats).toHaveLength(0);
-    controller.dispose();
-  });
-
-  it("arms without creating windows, enters the tray on demand, and exits when the main window returns", () => {
-    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
-    const displays = createFakeDisplays(workArea);
-    const hideMainWindow = vi.fn();
-    const showMainWindow = vi.fn();
-    let bridge: ScreenBridge | null = null;
-
-    const controller = createCompanionController({
-      platform: "darwin",
-      store: createInMemoryCompanionStore(),
+      store,
       initialLocale: "ko",
       initialTheme: "dark",
       initialHomeConnectionId: "home",
@@ -408,20 +374,88 @@ describe("companion controller: default off, overlay visibility, click-through, 
         chats.push(fake);
         return fake.win;
       },
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+
+    // Legacy enabled: false upgrades cleanly to always-on companion on start().
+    const first = makeController();
+    expect(first.isEnabled()).toBe(true);
+    first.start();
+    expect(first.getState()).toMatchObject({ enabled: true, snoozed: false, overlayVisible: true, mainWindowVisible: true });
+    expect(overlays).toHaveLength(1);
+
+    // Hiding Admiral persists snoozed: true and survives a restart (including quit/update).
+    first.setSnoozed(true);
+    expect(saved.snoozed).toBe(true);
+    expect(first.getState()).toMatchObject({ snoozed: true, overlayVisible: false });
+    first.prepareForQuit();
+    expect(saved.snoozed).toBe(true);
+    first.dispose();
+
+    const restarted = makeController();
+    restarted.start();
+    expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false });
+    expect(overlays).toHaveLength(1);
+
+    // While hidden, openFlow / openChat / summonChat open only the window and keep the floating Admiral hidden.
+    expect(restarted.openFlow({ connectionId: "home", direct: true })).toEqual({ ok: true });
+    expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false, chatOpen: true, flowOpen: true });
+    expect(overlays).toHaveLength(1);
+    expect(chats).toHaveLength(1);
+    restarted.talk({ event: { type: "close" } });
+    expect(emitted.some((e) => e.topic === "companion.flowClosed")).toBe(true);
+
+    restarted.summonChat();
+    expect(restarted.getState()).toMatchObject({ snoozed: true, overlayVisible: false, chatOpen: true });
+    restarted.talk({ event: { type: "close" } });
+
+    // Unhiding from the menu restores the floating Admiral and clears persisted snoozed.
+    restarted.setSnoozed(false);
+    expect(saved.snoozed).toBeUndefined();
+    expect(restarted.getState()).toMatchObject({ snoozed: false, overlayVisible: true });
+    expect(overlays).toHaveLength(2);
+    restarted.dispose();
+  });
+
+  it("runs always-on alongside the main window, steps back only while The World is visible, and stays visible over own full-screen Console", () => {
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(workArea);
+    const hideMainWindow = vi.fn();
+    const showMainWindow = vi.fn();
+    let bridge: ScreenBridge | null = null;
+    let ownFullScreen = false;
+
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      initialMainWindowVisible: true,
+      displays: displays.source,
+      isOwnMainWindowFullScreenOnDisplay: () => ownFullScreen,
+      createOverlayWindow: (area) => {
+        const fake = createFakeOverlayWindow(area);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
       hideMainWindow,
       showMainWindow,
       getBridge: () => bridge,
     });
 
-    // Enabling arms the entry point without launching the overlay.
-    const enabledState = controller.setEnabled(true);
-    expect(enabledState.enabled).toBe(true);
-    expect(enabledState.overlayVisible).toBe(false);
-    expect(enabledState.mainWindowVisible).toBe(true);
-    expect(overlays).toHaveLength(0);
-    controller.enter();
-    expect(hideMainWindow).toHaveBeenCalledOnce();
-    expect(controller.getState().mainWindowVisible).toBe(false);
+    // Always-on: start() creates the overlay while leaving the main window open.
+    controller.start();
+    expect(hideMainWindow).not.toHaveBeenCalled();
+    expect(controller.getState()).toMatchObject({ enabled: true, overlayVisible: true, mainWindowVisible: true });
     expect(overlays).toHaveLength(1);
 
     const overlay = overlays[0]!;
@@ -458,21 +492,41 @@ describe("companion controller: default off, overlay visibility, click-through, 
       { ignore: true, forward: true },
     ]);
 
-    // Closing/hiding the main window keeps overlay visible and openMainWindow restores main window.
+    // Closing/hiding or showing the main window keeps the single companion overlay alive.
     controller.setMainWindowVisible(false);
     expect(controller.getState().overlayVisible).toBe(true);
     expect(controller.getState().mainWindowVisible).toBe(false);
     controller.openMainWindow({ commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
     expect(showMainWindow).toHaveBeenCalledWith("f2878677-5f2f-4c08-859f-06731367fe32");
+    controller.setMainWindowVisible(true);
+    expect(controller.getState().overlayVisible).toBe(true);
+
+    // Entering The World hides the desktop Admiral; minimizing or hiding Console or exiting World restores it.
+    controller.setWorldVisible(true);
+    expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
+    expect(controller.getOverlayBootstrapData().overlayVisible).toBe(false);
+    controller.setMainWindowMinimized(true);
+    expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
+    controller.setMainWindowMinimized(false);
+    expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
+    controller.setWorldVisible(false);
+    expect(controller.getState()).toMatchObject({ overlayVisible: true, worldHidden: false });
+
+    // Own full-screen Console stays exempted even with hideOnFullScreen enabled.
+    ownFullScreen = true;
+    controller.notifyMainWindowFullScreenChanged();
+    expect(overlay.workspacesCalls.at(-1)).toEqual({ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } });
 
     // Display workArea change resizes overlay immediately.
     displays.setWorkArea({ x: 0, y: 0, width: 1920, height: 1040, scaleFactor: 1 });
     expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
 
-    controller.setMainWindowVisible(true);
-    expect(controller.getState()).toMatchObject({ enabled: true, overlayVisible: false, chatOpen: false });
+    // Explicit quit tears down overlay and releases display subscription.
+    controller.prepareForQuit();
+    expect(controller.getState()).toMatchObject({ overlayVisible: false, chatOpen: false });
     expect(overlay.win.isDestroyed()).toBe(true);
     expect(displays.listenerCount()).toBe(0);
+    controller.dispose();
   });
 
   it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on close", async () => {
@@ -640,14 +694,14 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect([chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length]).toEqual(presented);
     controller.talk({ event: { type: "close" } });
 
-    // Ordinary companion.enter() rejects unexpected resume payloads and keeps admiral select validation intact.
+    // Ordinary companion.enter() rejects unexpected resume payloads, keeps main window visible, and keeps admiral select validation intact.
     controller.setMainWindowVisible(true);
     const main = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
     bridge.attach(main, { role: "main", windowId: "main" });
     await expect(ipc.invokeCall(main, "companion.enter", { resume: { connectionId: "home", target: { kind: "admiral" } } }))
       .rejects.toThrow("bridge_rejected:invalid_args");
     await ipc.invokeCall(main, "companion.enter", {});
-    expect(controller.getState().mainWindowVisible).toBe(false);
+    expect(controller.getState().mainWindowVisible).toBe(true);
     const validate = COMPANION_BRIDGE_ACTIONS.talk.validate;
     const ask = { event: { type: "chat", openAsk: true, mode: "ask" }, connectionId: "home", anchor: { x: 1, y: 2 } };
     expect(validate(ask)).toEqual(ask);
@@ -1541,8 +1595,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(isOverlayIgnoringMouse()).toBe(true);
       expect(await tryOsClickAt(60, 60)).toBe(false);
 
-      // 4) Returning to the main window tears down the overlay and stops all cursor polling.
-      controller.setMainWindowVisible(true);
+      // 4) Hiding/quitting tears down or pauses the overlay and stops all cursor polling.
+      controller.setSnoozed(true);
       const pollsAfterClose = getCursorScreenPoint.mock.calls.length;
       cursorPoint = { x: workArea.x + actor.hitX, y: workArea.y + actor.hitY };
       await vi.advanceTimersByTimeAsync(500);
@@ -1645,6 +1699,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "openExternal",
       "openMainWindow",
       "pickImages",
+      "reportFlowOpen",
       "resizeChat",
       "setDeck",
       "setQuickSize",
@@ -1866,7 +1921,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       { topic: "companion.appearanceInvalidated", payload: { kind: "avatarFuzz" } },
     ]);
 
-    controller.setEnabled(false);
+    controller.setSnoozed(true);
     const afterDisable = overlay.webContents.sent.length;
     controller.invalidateAppearance("avatarFuzz");
     expect(overlay.webContents.sent.length).toBe(afterDisable);
@@ -2001,7 +2056,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.5, yRatio: 0.5 } });
     expect(saved.position).not.toHaveProperty("anchor");
 
-    // D1: tray toggle builds companion menu items and disables cleanly.
+    // D1: tray builds always-on Admiral menu items without legacy enable/switch-mode items.
     const trayTemplates: unknown[] = [];
     const fakeMenu = { buildFromTemplate: vi.fn((tpl: unknown) => { trayTemplates.push(tpl); return tpl; }) };
     const fakeTray = { setContextMenu: vi.fn() };
@@ -2016,21 +2071,20 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       consoleReady: () => true,
       updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
       companion: {
-        isEnabled: () => controller.isEnabled(),
-        isOverlayVisible: () => controller.getState().overlayVisible,
-        toggleEnabled: () => { controller.toggleEnabled(); },
-        toggleSession: () => { controller.enter(); },
+        isSnoozed: () => controller.getState().snoozed === true,
+        toggleSnoozed: () => { controller.toggleSnoozed(); },
         listDisplays: () => controller.listDisplays(),
         selectDisplay: (id) => { controller.selectDisplay(id); },
       },
     });
     const labels = (trayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
-    expect(labels).toContain("Desktop Companion");
-    expect(labels).toContain("Return to Fleet Console");
+    expect(labels).not.toContain("Desktop Companion");
+    expect(labels).not.toContain("Return to Fleet Console");
+    expect(labels).toContain("Hide Admiral");
     expect(labels).toContain("Switch Display");
 
-    controller.toggleEnabled();
-    expect(controller.isEnabled()).toBe(false);
+    controller.setSnoozed(true);
+    expect(controller.getState().snoozed).toBe(true);
     expect(controller.getState().overlayVisible).toBe(false);
 
     // V1 window-policy: around the card the window shows nothing of its own, and only the card's edges resize it.
@@ -2170,42 +2224,36 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.openMainWindow({ surface: "models" });
     expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, undefined, { surface: "models" });
 
-    // Returning to Console must not destroy the source before a matching acknowledgement.
+    // Opening the main window keeps the companion chat window and its draft intact.
     const target = { commodoreId: "comm-1", connectionId: "home-1" };
     controller.talk({ event: { type: "chat", mode: "ask" }, connectionId: "home-1" });
     await controller.openMainWindow({ ...target, askId: "a_pending" });
     expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, "a_pending");
     controller.setMainWindowVisible(true);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
-    expect(chats[0]!.win.isVisible()).toBe(false);
-    controller.enter();
+    expect(chats[0]!.win.isVisible()).toBe(true);
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     expect(chats).toHaveLength(1);
 
-    // 질문 없이 돌아가거나(태스크포스·Dock) 채팅을 먼저 닫아도 쓰던 글이 든 창은 남고, 컴패니언을 끌 때만 없어진다.
+    // 질문 없이 돌아가거나(태스크포스·Dock) 채팅을 먼저 닫아도 쓰던 글이 든 창은 남고, 종료할 때만 없어진다.
     const taskforceId = "f2878677-5f2f-4c08-859f-06731367fe32";
     await controller.openMainWindow({ connectionId: "home-1", surface: "taskforce", taskforceId });
     expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, "home-1", { surface: "taskforce", taskforceId });
     controller.setMainWindowVisible(true);
-    controller.enter();
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     controller.talk({ event: { type: "close" } });
     controller.setMainWindowVisible(true);
     expect(chats).toHaveLength(1);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
-    controller.setEnabled(false);
-    expect(chats[0]!.win.isDestroyed()).toBe(true);
 
     // 화면이 죽은 채팅 창은 남기지 않고 다음에 새로 만든다.
-    controller.setEnabled(true);
-    controller.enter();
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
-    chats[1]!.webContents.emit("render-process-gone");
+    chats[0]!.webContents.emit("render-process-gone");
     expect(controller.getState().chatOpen).toBe(false);
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
-    expect(chats).toHaveLength(3);
+    expect(chats).toHaveLength(2);
 
-    // P3 Korean tray menu labels.
+    // P3 Korean tray menu labels (always-on, Hide Admiral always available).
     const koTrayTemplates: unknown[] = [];
     configureTray(
       { setContextMenu: vi.fn() } as never,
@@ -2222,17 +2270,16 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         getLocale: () => "ko",
         updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
         companion: {
-          isEnabled: () => true,
-          isOverlayVisible: () => true,
-          toggleEnabled: vi.fn(),
-          toggleSession: vi.fn(),
+          isSnoozed: () => false,
+          toggleSnoozed: vi.fn(),
           summonChat: vi.fn(),
         },
       },
     );
     const koLabels = (koTrayTemplates[0] as Array<{ label?: string }>).map((item) => item.label).filter(Boolean);
-    expect(koLabels).toContain("데스크톱 컴패니언");
-    expect(koLabels).toContain("Fleet Console로 돌아가기");
+    expect(koLabels).not.toContain("데스크톱 컴패니언");
+    expect(koLabels).not.toContain("Fleet Console로 돌아가기");
+    expect(koLabels).toContain("제독 숨기기");
     expect(koLabels).toContain("제독 채팅 열기/닫기");
 
     controller.dispose();
@@ -2383,11 +2430,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.talk({ event: { type: "close" } });
       expect(restoreFrontmostApp).toHaveBeenLastCalledWith(999);
 
-      // Phase 4 P3(fix 10): disabling companion while main window is hidden restores the main window instead of 0 visible windows.
-      showMain.mockClear();
-      controller.setEnabled(false);
-      expect(showMain).toHaveBeenCalledTimes(1);
-
       // Phase 4 P3(fix 8): macOS Korean menu uses localized Edit & Quit labels (no English Edit/Quit mix) and exposes preferences.
       const macTemplates: unknown[] = [];
       const FakeMenu = {
@@ -2411,10 +2453,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           getLocale: () => "ko",
           updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
           companion: {
-            isEnabled: () => true,
-            isOverlayVisible: () => true,
-            toggleEnabled: vi.fn(),
-            toggleSession: vi.fn(),
+            isSnoozed: () => false,
+            toggleSnoozed: vi.fn(),
             getPreferences: () => prefSnap.preferences!,
             setPreferences: vi.fn(),
             getLocale: () => "ko",
@@ -2428,6 +2468,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       const appSub = topMenus[0]?.submenu ?? [];
       expect(appSub.some((item) => item.label === "Fleet Console 종료")).toBe(true);
       expect(appSub.some((item) => item.label === "움직임")).toBe(true);
+      expect(appSub.some((item) => item.label === "제독 숨기기")).toBe(true);
 
       controller.dispose();
     } finally {
@@ -2576,10 +2617,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           getLocale: () => "ko",
           updates: { enabled: () => false, stage: () => "idle", version: () => null, check: vi.fn(), download: vi.fn(), restart: vi.fn() },
           companion: {
-            isEnabled: () => true,
-            isOverlayVisible: () => true,
-            toggleEnabled: vi.fn(),
-            toggleSession: vi.fn(),
+            isSnoozed: () => false,
+            toggleSnoozed: vi.fn(),
             getPreferences: () => controller.getPreferences(),
             setPreferences: vi.fn(),
           },
@@ -2938,6 +2977,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         await vi.advanceTimersByTimeAsync(25_000);
         expect(harness.chats[1]!.win.isDestroyed()).toBe(false);
         harness.controller.setMainWindowVisible(true);
+        expect(harness.chats[1]!.win.isDestroyed()).toBe(false);
+        harness.controller.prepareForQuit();
         expect(harness.chats[1]!.win.isDestroyed()).toBe(true);
         harness.controller.dispose();
       }
@@ -2973,5 +3014,68 @@ describe("companion.openMainWindow argument validation", () => {
     expect(validate({ surface: "models", section: "billing" })).toBeNull();
     expect(validate({ surface: 1 })).toBeNull();
     expect(validate({ section: "pool" })).toBeNull();
+  });
+
+  it("hides the overlay synchronously on restore or focus when The World stayed active while minimized or occluded", () => {
+    const store = createInMemoryCompanionStore({ enabled: true });
+    const fakeBridge = {
+      attach: vi.fn(() => () => undefined),
+      emit: vi.fn(),
+    } as unknown as ScreenBridge;
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const controller = createCompanionController({
+      platform: "darwin",
+      store,
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+      createOverlayWindow: (wa) => {
+        const fake = createFakeOverlayWindow(wa);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      getBridge: () => fakeBridge,
+    });
+    try {
+      controller.start();
+      expect(controller.getState().overlayVisible).toBe(true);
+
+      // Enter The World -> overlay hides immediately.
+      controller.setWorldVisible(true, true);
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Minimize console + renderer reports document hidden while World remains active -> overlay returns.
+      controller.setMainWindowMinimized(true);
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().worldHidden).toBe(false);
+      expect(controller.getState().overlayVisible).toBe(true);
+
+      // Restoring console immediately hides the overlay BEFORE renderer visibilitychange IPC arrives.
+      controller.setMainWindowMinimized(false);
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Occluded console reports hidden with active=true -> overlay returns; focusing console hides it immediately.
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().overlayVisible).toBe(true);
+      controller.notifyMainWindowFocused();
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+
+      // Even if focus arrives before restore finishes while minimized, focus hides the overlay immediately.
+      controller.setMainWindowMinimized(true);
+      controller.setWorldVisible(false, true);
+      expect(controller.getState().overlayVisible).toBe(true);
+      controller.notifyMainWindowFocused();
+      expect(controller.getState().worldHidden).toBe(true);
+      expect(controller.getState().overlayVisible).toBe(false);
+    } finally {
+      controller.dispose();
+    }
   });
 });

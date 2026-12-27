@@ -243,6 +243,11 @@ export type OwnScreenCompanionPort = Pick<
   | "setEnabled"
   | "setShortcut"
   | "summonChat"
+  | "openChat"
+  | "openFlow"
+  | "closeFlow"
+  | "reportFlowOpen"
+  | "setWorldVisible"
   | "setSnoozed"
   | "resetPosition"
   | "setPreferences"
@@ -915,6 +920,31 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
+    "companion.openChat": (args) => {
+      if (deps.companion) return deps.companion.openChat(args);
+      return { ok: false as const };
+    },
+
+    "companion.openFlow": (args) => {
+      if (deps.companion) return deps.companion.openFlow(args);
+      return { ok: false as const };
+    },
+
+    "companion.closeFlow": () => {
+      if (deps.companion) return deps.companion.closeFlow();
+      return { ok: true as const };
+    },
+
+    "companion.setWorldVisible": ({ visible, active }) => {
+      if (deps.companion) return deps.companion.setWorldVisible(visible, active);
+      return { ok: true as const };
+    },
+
+    "companion.reportFlowOpen": ({ open }) => {
+      if (deps.companion) return deps.companion.reportFlowOpen(open);
+      return { ok: true as const };
+    },
+
     "companion.setSnoozed": ({ snoozed }): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setSnoozed(snoozed);
       return {
@@ -1050,10 +1080,22 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           enabled: deps.updatesEnabled === true,
           state: deps.updates?.state() ?? { phase: "idle" },
         },
-        companion: {
-          enabled: deps.companion?.isEnabled() ?? false,
-          ...(deps.companion ? { shortcut: deps.companion.getShortcut(), serverConnectionId: deps.companion.getState().serverConnectionId ?? null } : {}),
-        },
+        companion: (() => {
+          const state = deps.companion?.getState() ?? null;
+          return {
+            enabled: deps.companion?.isEnabled() ?? false,
+            ...(deps.companion && state
+              ? {
+                  alwaysOn: true,
+                  snoozed: state.snoozed === true,
+                  flowOpen: state.flowOpen === true,
+                  flowConnectionId: state.flowOpen === true ? (state.chatConnectionId ?? null) : null,
+                  shortcut: deps.companion.getShortcut(),
+                  serverConnectionId: state.serverConnectionId ?? null,
+                }
+              : {}),
+          };
+        })(),
         popupLayer: {
           mode: "view-pool",
           slots: [...POPUP_LAYER_SLOT_IDS],

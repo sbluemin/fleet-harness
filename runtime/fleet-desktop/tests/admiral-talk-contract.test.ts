@@ -53,6 +53,7 @@ function desktopHost() {
     initialLocale: "ko",
     initialTheme: "dark",
     initialHomeConnectionId: "home",
+    initialMainWindowVisible: false,
     displays: { getPrimaryWorkArea: () => WORK_AREA, subscribe: () => () => undefined },
     createOverlayWindow: () => overlay.window as unknown as CompanionOverlayWindowLike,
     createChatWindow: () => chat.window as unknown as CompanionChatWindowLike,
