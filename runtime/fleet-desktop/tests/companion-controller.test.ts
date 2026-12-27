@@ -929,7 +929,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const shapesBeforeSettle = vi.mocked(chat.win.setShape!).mock.calls.length;
       vi.advanceTimersByTime(200);
       expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height });
-      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height });
+      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height - 1 });
       expect(vi.mocked(chat.win.setShape!).mock.calls.length).toBeGreaterThan(shapesBeforeSettle);
 
       // User-moved card stays put when it fits inside the new workArea, clamps only on overflow, and restores on grow-back.
@@ -961,7 +961,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
       controller.talk({ event: { type: "planning", on: true } });
       displays.setWorkArea(shrunk125);
-      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: shrunk125.width, height: shrunk125.height });
+      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: shrunk125.width, height: shrunk125.height - 1 });
       expect(targets.at(-1)?.deck?.area).toEqual({ x: 0, y: 0, width: shrunk125.width, height: shrunk125.height });
       expect(targets.at(-1)?.deck?.anchor?.x).toBeLessThan(shrunk125.width);
 
@@ -1281,8 +1281,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)!.hop?.phase).toBe("open");
       expect(controller.getState().chatAvatarHeld).toBe(false);
       const lastShape = () => vi.mocked(chat.win.setShape!).mock.calls.at(-1)?.[0];
-      expect(lastShape()).toEqual([{ x: 0, y: 0, width: 1440, height: 900 }]);
-      // While the opening hop keeps the full work-area shape on Windows, clicks outside the card pass through.
+      // The Windows host stays short of maximization during flight. Outside clicks still pass through.
+      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 899 });
+      expect(lastShape()).toEqual([chat.getBounds()]);
       cursor = { x: 10, y: 10 };
       vi.advanceTimersByTime(32);
       expect(chat.ignoreCalls.at(-1)).toBe(true);
@@ -1396,6 +1397,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.talk({ event: { type: "chat" }, connectionId: "home" });
       const beforeExpand = targets.at(-1)!.card;
       controller.toggleWorkArea();
+      expect(chat.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1079 });
       expect(targets.at(-1)!.card.width).toBe(1920);
       expect(targets.at(-1)!.enlarge).toBeUndefined();
       controller.enlargeChat({ on: false });

@@ -327,6 +327,7 @@ export interface CompanionController {
   setMainWindowVisible(visible: boolean): void;
   setMainWindowMinimized(minimized: boolean): void;
   notifyMainWindowFocused(): void;
+  matchesChatPlacement(bounds: CompanionBounds): boolean;
   notifyMainWindowFullScreenChanged(fullscreen?: boolean): void;
   toggleWorkArea(): void;
   setHomeConnectionId(connectionId: string | null): void;
@@ -358,12 +359,12 @@ function normalizeWorkArea(area: CompanionWorkArea): CompanionWorkArea {
   };
 }
 
+function sameBounds(a: CompanionBounds, b: CompanionBounds): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
-  return a.x === b.x
-    && a.y === b.y
-    && a.width === b.width
-    && a.height === b.height
-    && a.scaleFactor === b.scaleFactor;
+  return sameBounds(a, b) && a.scaleFactor === b.scaleFactor;
 }
 
 function normalizeCompanionConnections(
@@ -909,35 +910,39 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return { ...cardInRoom, x: room.x + cardInRoom.x, y: room.y + cardInRoom.y };
   };
 
+  /** Windows는 작업 영역과 같은 투명 창을 최대화로 판정한다. 카드의 좌표계는 두고 실제 창만 1 DIP 줄인다. */
+  const chatRoomBounds = (room: CompanionBounds, area: CompanionBounds, needed = room): CompanionBounds => {
+    if (platform !== "win32" || !sameBounds(room, area)) return room;
+    const { x, y, width, height } = area;
+    // 끌면서 넓힌 여백부터 비워 그림자와 고정된 변을 지킨다.
+    if (needed.x + needed.width < x + width) return { ...room, width: width - 1 };
+    if (needed.y + needed.height < y + height) return { ...room, height: height - 1 };
+    if (needed.x > x) return { ...room, x: x + 1, width: width - 1 };
+    if (needed.y > y) return { ...room, y: y + 1, height: height - 1 };
+    return { ...room, height: Math.max(1, height - 1) };
+  };
+
   /** 이동 연출과 퀵 입력은 작업 영역이 필요하다. 평소에는 작업 전환기에 카드와 그림자만 보인다. */
   const placeCard = (card: CompanionBounds, fresh = false): void => {
     if (!chatWindow || chatWindow.isDestroyed() || beforeSystemLayout) return;
     const { x, y, width, height } = workAreaAround(card);
     const area = { x, y, width, height };
     const compact = talk.form === "chat" && chatHopPhase === "idle";
-    let room = area;
+    const needed = compact ? clipBounds(roomAround(card), area) : area;
+    let room = needed;
     if (compact) {
-      room = clipBounds(roomAround(card), area);
       if (placedRoom && chatShrinkTimer !== null && containsBounds(placedRoom, card)) room = placedRoom;
       // Windows는 창 원점을 옮길 때 지난 그림을 한 장 더 보일 수 있다. 끄는 동안은 모자라는 쪽만 넓히고,
       // 놓은 뒤에도 초점을 잃을 때까지 그대로 둔다. 창 모양은 카드와 그림자만 남긴다.
       if (roomHeld && placedRoom) {
-        const needed = room;
         if (resizeStart) room = clipBounds(unionBounds(placedRoom, room), area);
         else if (card.width === cardInRoom.width && card.height === cardInRoom.height) {
           room = clipBounds(unionBounds({ ...placedRoom, x: card.x - cardInRoom.x, y: card.y - cardInRoom.y }, room), area);
         } else roomHeld = false;
-        // 작업 영역과 똑같은 투명 창은 최대화로 판정된다. 카드가 쓰지 않는 쪽을 1px 비워 둔다.
-        if (room.width === width && room.height === height) {
-          if (needed.x + needed.width < x + width) room = { ...room, width: width - 1 };
-          else if (needed.y + needed.height < y + height) room = { ...room, height: height - 1 };
-          else if (needed.x > x) room = { ...room, x: x + 1, width: width - 1 };
-          else if (needed.y > y) room = { ...room, y: y + 1, height: height - 1 };
-        }
       }
     } else roomHeld = false;
-    const current = chatWindow.getBounds();
-    if (fresh || current.x !== room.x || current.y !== room.y || current.width !== room.width || current.height !== room.height) {
+    room = chatRoomBounds(room, area, needed);
+    if (fresh || !sameBounds(chatWindow.getBounds(), room)) {
       applyWindowBounds(chatWindow, room);
     }
     // 창과 뷰를 반대로 옮겨 이전 그림도 다음 그림도 같은 화면 좌표에 둔다.
@@ -949,18 +954,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     applyChatHits();
   };
 
-  /** 갑판의 창은 작업 영역을 모두 덮는다. 제독이 뛰어오르고, 사람이 갑판을 끌고, 말이 쌓여도 잘리지 않는다. */
+  /** 갑판은 작업 영역을 기준으로 그린다. 제독이 뛰어오르고, 사람이 갑판을 끌고, 말이 쌓여도 잘리지 않는다. */
   const placeDeck = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    const { width, height } = workArea;
+    const { x, y, width, height } = workArea;
     // 갑판에서 돌아온 창은 보통 크기로 선다.
     chatHome = null;
     viewport = null;
     roomHeld = false;
     chatWindow.setViewport(null);
-    fillWorkArea(chatWindow);
-    placedRoom = { x: workArea.x, y: workArea.y, width, height };
-    roomSize = { width, height };
+    const room = chatRoomBounds({ x, y, width, height }, workArea);
+    applyWindowBounds(chatWindow, room);
+    placedRoom = room;
+    roomSize = room;
     cardInRoom = { x: 0, y: 0, width, height };
     applyChatHits();
   };
@@ -1521,10 +1527,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (platform !== "win32") return;
     // 배율이 다른 모니터로 옮기거나 배율이 바뀌면 Windows가 옛 배율로 잰 크기를 다시 제안한다. 옮긴 뒤 한 번 더 맞춘다.
     const placed = target.getBounds?.();
-    if (
-      placed
-      && (placed.x !== bounds.x || placed.y !== bounds.y || placed.width !== bounds.width || placed.height !== bounds.height)
-    ) {
+    if (placed && !sameBounds(placed, bounds)) {
       target.setBounds(bounds);
     }
   };
@@ -1570,7 +1573,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     if (chatOpen && chatWindow && !chatWindow.isDestroyed() && placedRoom && !beforeSystemLayout) {
       const placed = chatWindow.getBounds();
-      if (placed.x !== placedRoom.x || placed.y !== placedRoom.y || placed.width !== placedRoom.width || placed.height !== placedRoom.height) {
+      if (!sameBounds(placed, placedRoom)) {
         applyWindowBounds(chatWindow, placedRoom);
       }
       // 배율이 낮아질 때 WM_DPICHANGED가 창 크기와 영역을 되돌린 뒤 새 배율 기준으로 다시 맞춘다.
@@ -2748,7 +2751,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     getChatTarget: currentChatTarget,
 
     getInitialBounds(): CompanionBounds {
-      return clipBounds(roomAround(chatBounds()), workArea);
+      return chatRoomBounds(clipBounds(roomAround(chatBounds()), workArea), workArea);
     },
 
     prepareScreen(): void {
@@ -3426,6 +3429,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       endChatShrink();
       placeCard(restore ?? { x, y, width, height });
       emitChatTargetChanged();
+    },
+
+    matchesChatPlacement(bounds: CompanionBounds): boolean {
+      return placedRoom !== null && sameBounds(bounds, placedRoom);
     },
 
     notifyMainWindowFullScreenChanged(fullscreen = false): void {
