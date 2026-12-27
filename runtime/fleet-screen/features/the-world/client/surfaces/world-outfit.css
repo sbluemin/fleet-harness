@@ -1,11 +1,12 @@
 .the-world-outfit-taste {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: baseline;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
   gap: 5px 10px;
   color: var(--world-hud-ink-strong, var(--text-primary));
-  font-size: var(--t-sm);
+  font-size: var(--t-base);
   line-height: 1.5;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 

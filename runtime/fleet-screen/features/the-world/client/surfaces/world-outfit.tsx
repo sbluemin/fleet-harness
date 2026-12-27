@@ -51,7 +51,7 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
       if (!prop) continue;
       const match = matchOutfitTaste(taste, prop, WORLD_PROP_SETS);
       if (match.set) known.add(pickActivityText(match.set.name, locale));
-      if (match.slot) known.add(t(`theWorld.collection.${taste.slot}`));
+      if (match.slot) known.add(t(`theWorld.collection.favorite.${taste.slot}`));
     }
   }
   const waiting = actor && commodoreId && collection?.reactions[commodoreId] && !isRestingWorldMonggle(actor);
@@ -97,7 +97,9 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
       {taste && (
         <div className="the-world-outfit-taste">
           <strong><WorldIcon name="sparkle" size={15} tone="amber" />{t("theWorld.collection.likes")}</strong>
-          <span>{known.size ? [...known].join(" · ") : t("theWorld.collection.tryGifts")}</span>
+          <div>
+            {known.size ? [...known].map(label => <div key={label}>{label}</div>) : t("theWorld.collection.tryGifts")}
+          </div>
           {waiting && <span className="the-world-outfit-wait"><WorldIcon name="clock" size={14} />{t("theWorld.collection.afterWork")}</span>}
         </div>
       )}
