@@ -191,11 +191,9 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.socketSendPresence": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
-    "pages.attach": () => ({ ok: true }),
     "pages.setBounds": () => ({ ok: true }),
-    "pages.detach": () => ({ ok: true }),
     "pages.selectSpace": () => ({ ok: true }),
-    "pages.focusWindow": () => ({ ok: true }),
+    "pages.openWindow": () => ({ ok: true }),
     "pages.closeWindow": () => ({ ok: true }),
     "pages.setForwardedShortcuts": () => ({ ok: true }),
     "streamSender.reportCapabilities": () => ({ ok: true }),
@@ -414,7 +412,7 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     const ipc = createFakeIpcMain();
     let clockMs = 10_000;
     const observedCallers: Array<{ readonly action: string; readonly caller: ScreenBridgeCaller }> = [];
-    const combinedRegistry = createBridgeActionRegistry([SHELL_BRIDGE_ACTIONS, CHROME_BRIDGE_ACTIONS]);
+    const combinedRegistry = createBridgeActionRegistry([SHELL_BRIDGE_ACTIONS, PAGES_BRIDGE_ACTIONS, CHROME_BRIDGE_ACTIONS]);
     const handlers: Record<string, (args: unknown, caller: ScreenBridgeCaller) => unknown> = {};
     for (const actionName of combinedRegistry.keys()) {
       handlers[actionName] = (_args, caller) => {
@@ -461,14 +459,14 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
 
     // detachedAllowed: false rejected from detached window, allowed from main window
     await expect(
-      ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "chrome.detach", { surface: surfaceA }),
+      ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "pages.openWindow", surfaceA),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(
       ipc.invokeCall(detachedA.contents, detachedA.mainFrame, "shell.storageSet", { entries: [{ key: "a", value: "1" }] }),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(
-      ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "chrome.detach", { surface: surfaceA }),
-    ).resolves.toEqual({ ok: true, action: "chrome.detach" });
+      ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "pages.openWindow", surfaceA),
+    ).resolves.toEqual({ ok: true, action: "pages.openWindow" });
 
     // Topic emit audience & surface/window isolation:
     // 1. Main-only topic NEVER reaches detached windows.
@@ -674,7 +672,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
     });
     const chromeBundle = createChromeBridgeHandlers({
       resolver: { find: () => null },
-      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      pageEvents: { emitAttachment: () => {} },
       lang: () => "en",
     });
     const openLocalPath = vi.fn(async () => "");
@@ -803,11 +801,9 @@ describe("--own-screen boot sequence and home-server seam", () => {
     const popupPools = createPopupLayerPoolRegistry<never>();
     const pageSlots = createPageSlotController<never>({
       popupPools,
-      getMainWindow: () => null,
       events: {
         emitViewportChanged: () => {},
         emitPresentationChanged: () => {},
-        emitHostRequest: () => {},
         emitAttachment: () => {},
       },
     });
@@ -819,7 +815,6 @@ describe("--own-screen boot sequence and home-server seam", () => {
       fetchManagedConsole: async () => new Response(null, { status: 404 }),
       createRemoteFetch: () => (async () => new Response(null, { status: 404 })) as typeof fetch,
       getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-      emitHostRequest: () => {},
       emitAttachment: () => {},
       openExternal: () => {},
     });

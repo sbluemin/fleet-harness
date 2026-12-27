@@ -1,9 +1,5 @@
 import type { DeviceStorage } from "../../../../slots/index.js";
 
-/** Fleet Browser 칸 폭 기기 키 (데스크톱 레인 약속, CSS px 정수 문자열). */
-export const BROWSER_COLUMN_WIDTH_KEY = "fleet-console.browser.columnWidth";
-/** Fleet Browser 칸 기본 폭 (CSS px, 옛 셸 메모리 기본값과 동일). */
-export const DEFAULT_BROWSER_COLUMN_WIDTH_PX = 560;
 /** 사령관 목표 패널 폭 기기 키 (CSS px 정수 문자열). */
 export const OBJECTIVE_PANEL_WIDTH_KEY = "fleet-console.commodore.objectivePanelWidth";
 /** 사령관 목표 패널 도킹 열림 여부 기기 키 (`"1" | "0"`). */
@@ -33,7 +29,7 @@ export const LEGACY_SERVER_STORAGE_MIGRATED_KEY = "fleet-console.storage.legacy-
 
 /**
  * 접두 없이 옛 출처(`localStorage`)에 저장되던 서버별 영속 키 단일 목록.
- * 기기 설정 키(`fleet-console.locale`, `fleet-console.theme-hint`, `fleet-console.browser.columnWidth` 등)는 제외한다.
+ * 기기 설정 키(`fleet-console.locale`, `fleet-console.theme-hint` 등)는 제외한다.
  */
 export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet-console.rail.activePanelId",

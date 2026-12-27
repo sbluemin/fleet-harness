@@ -204,13 +204,10 @@ describe("main-process RemoteFrameHub (D1 FRS1 pass-through remote stream)", () 
       patchUi: () => {},
       notify: () => {},
       getSuggestSettings: () => null,
-      detachToWindow: () => {},
-      reattachToPane: () => {},
+      closeWindow: () => {},
       openExternal: () => {},
     });
     const pageEvents: ChromeBridgePageEvents = {
-      emitPresentationChanged: () => {},
-      emitHostRequest: () => {},
       emitAttachment: () => {},
     };
     const surfaceAObj = makeSurface(surfaceA, "view-only");

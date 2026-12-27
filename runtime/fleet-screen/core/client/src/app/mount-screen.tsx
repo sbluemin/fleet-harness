@@ -55,7 +55,7 @@ import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js
 import { openTaskforceInConsole, syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
 import { suspendTheWorld, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
-import { openBrowserPane, selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
+import { openBrowserWindow, selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { subscribeConsoleReconnect, subscribeServerConsoleChannel, subscribeServerConsoleReconnect, cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
@@ -1029,7 +1029,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (resolvedCommodoreId) {
         selectBrowserSpaceForCommodore(resolvedCommodoreId);
       }
-      openBrowserPane();
+      openBrowserWindow();
     }));
   }
 

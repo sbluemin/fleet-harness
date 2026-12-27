@@ -353,10 +353,10 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
       }),
     ).toBeNull();
 
-    // attach, selectSpace, setForwardedShortcuts, attachmentResult
+    // openWindow, selectSpace, setForwardedShortcuts, attachmentResult
     expect(
-      PAGES_BRIDGE_ACTIONS.attach.validate({ connectionId: "home", surfaceId: "global", bounds: null }),
-    ).toEqual({ connectionId: "home", surfaceId: "global", bounds: null });
+      PAGES_BRIDGE_ACTIONS.openWindow.validate({ connectionId: "home", surfaceId: "global" }),
+    ).toEqual({ connectionId: "home", surfaceId: "global" });
     expect(
       PAGES_BRIDGE_ACTIONS.selectSpace.validate({ connectionId: "home", surfaceId: "global", spaceId: "default" }),
     ).toEqual({ connectionId: "home", surfaceId: "global", spaceId: "default" });
@@ -407,11 +407,11 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
     await expect(invoke(mainDoc.contents, mainDoc.mainFrame, "pages.setBounds", validBoundsArgs)).resolves.toEqual({ ok: true });
     await expect(invoke(mainDoc.contents, mainDoc.mainFrame, "popups.setSlots", validSlotsArgs)).resolves.toEqual({ ok: true });
 
-    // Detached app-scheme browser-window mainFrame succeeds on detachedAllowed channels, rejected on pages.attach
+    // Detached app-scheme browser-window mainFrame succeeds on detachedAllowed channels, rejected on pages.openWindow
     await expect(invoke(detachedDoc.contents, detachedDoc.mainFrame, "pages.setBounds", validBoundsArgs)).resolves.toEqual({ ok: true });
     await expect(invoke(detachedDoc.contents, detachedDoc.mainFrame, "popups.setSlots", validSlotsArgs)).resolves.toEqual({ ok: true });
     await expect(
-      invoke(detachedDoc.contents, detachedDoc.mainFrame, "pages.attach", { connectionId: "home", surfaceId: "global", bounds: null }),
+      invoke(detachedDoc.contents, detachedDoc.mainFrame, "pages.openWindow", { connectionId: "home", surfaceId: "global" }),
     ).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
     // Subframe, foreign origin, and unregistered webContents are ALL rejected on both coordinate channels
@@ -451,7 +451,7 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
     expect(merged.has("pages.setBounds")).toBe(true);
     expect(merged.has("pages.closeWindow")).toBe(true);
     expect(merged.has("popups.setSlots")).toBe(true);
-    expect(PAGES_BRIDGE_ACTIONS_BY_NAME.size).toBe(8);
+    expect(PAGES_BRIDGE_ACTIONS_BY_NAME.size).toBe(6);
     expect(PAGES_BRIDGE_ACTIONS.closeWindow.detachedAllowed).toBe(false);
     expect(PAGES_BRIDGE_ACTIONS.closeWindow.validate({ connectionId: "home", surfaceId: "s-1" })).toEqual({
       connectionId: "home",

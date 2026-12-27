@@ -550,7 +550,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
 
     const chromeBundle = createChromeBridgeHandlers({
       resolver: { find: () => null },
-      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      pageEvents: { emitAttachment: () => {} },
       lang: () => "en",
     });
 

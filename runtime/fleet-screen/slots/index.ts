@@ -512,29 +512,14 @@ export interface PageAttachment {
 }
 
 export interface PageSlot {
-  /**
-   * Put the surface where `host` is. The screen lays `host` out with ordinary CSS and keeps it mounted
-   * while the surface should show. Returns detach.
-   */
-  attach(surface: PageSurface, host: HTMLElement): () => void;
-  /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
+  /** Size of the page area in the independent browser window, or null when closed. */
   readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
-  /**
-   * Choose which space of a surface is shown, whether or not the surface is attached. A detached browser window follows it,
-   * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
-   */
+  /** Select the space for the current or next browser window. */
   selectSpace(surface: PageSurface, spaceId: string): void;
-  /** Where the surface is shown now: in a host the screen attached, in a detached window the runtime owns, or nowhere. */
-  presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
-  /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
-  focusWindow(surface: PageSurface): void;
-  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
+  presentation(surface: PageSurface): SlotValue<"detached" | "none">;
+  /** Open the window or bring the existing one to the front. */
+  openWindow(surface: PageSurface): void;
   closeWindow(surface: PageSurface): void;
-  /**
-   * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
-   * calling the detach function. Returns unsubscribe.
-   */
-  onHostRequest(listener: (request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void): () => void;
   /**
    * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
    * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.

@@ -39,8 +39,6 @@ function createMockActions(deliverResult: { readonly delivered: boolean } = { de
     closeTab: make(),
     selectSpace: make(),
     setStripPrefs: make(),
-    detach: make(),
-    reattach: make(),
     requestHide: make(),
     openExternal: make(),
     setDraft: make(),
@@ -245,9 +243,8 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     expect(host.querySelector(".fc-chrome")?.getAttribute("data-mode")).toBe("window");
     const pads = host.querySelectorAll<HTMLElement>(".fc-strip > .fc-pad");
     expect(pads[0]?.style.width).toBe("76px");
-    // Detached managed window hides close-view button (native window close handles it) and shows reattach glyph.
+    // Detached managed window hides close-view button (native window close handles it).
     expect(host.querySelector(".fc-close-view")).toBeNull();
-    expect(host.querySelector(".fc-detach")?.textContent).toBe("↙");
 
     // MoreMenu still mounts onto PopupLayerSlot in detached window mode.
     act(() => host.querySelector<HTMLButtonElement>(".fc-more-button")!.click());

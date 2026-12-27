@@ -255,8 +255,6 @@ export interface AddressBarModel {
   readonly urlValue: string;
   readonly inputDisabled: boolean;
   readonly inputReadOnly: boolean;
-  readonly detachLabel: string;
-  readonly detachGlyph: "↗" | "↙";
   readonly showClose: boolean;
   readonly closeLabel: string;
   readonly viewBadge: string | null;
@@ -279,8 +277,6 @@ export interface AddressBarModel {
   readonly agentViewport: { readonly width: number; readonly height: number; readonly preset: string } | null;
   /** C2: Agent is actively working in another tab of the currently viewed space. */
   readonly bgActiveAction: { readonly count: number; readonly number: number; readonly tabId: string; readonly actor: string; readonly summary: string } | null;
-  /** V2/Defect #8: Windows docked chrome needs visual separation from OS window captions. */
-  readonly winDockedCloseSep: boolean;
 }
 
 export type AddressBarDensity = "normal" | "compact" | "tight";
@@ -290,8 +286,6 @@ export interface AddressBarOverflowLayout {
   readonly availablePx: number;
   /** Icon/gap density selected for the current usable toolbar width. */
   readonly density: AddressBarDensity;
-  /** True when the detach/reattach button (`↗`/`↙`) is collapsed into `⋮` (`MoreMenu`). */
-  readonly collapseDetach: boolean;
   /** True when the spaces button (`🏠`/initial) is collapsed into `⋮` (`MoreMenu`). */
   readonly collapseSpaces: boolean;
   /** True when back/forward (`←`/`→`) are collapsed into `⋮` (`MoreMenu`). */
@@ -347,7 +341,6 @@ export function shouldAutoCollapseRail(stripWidthPx: number | null, horizontal: 
 const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
   availablePx: Number.POSITIVE_INFINITY,
   density: "normal",
-  collapseDetach: false,
   collapseSpaces: false,
   collapseBackForward: false,
   collapseReload: false,
@@ -376,10 +369,9 @@ function requiredStripMainWidth(params: {
  * into the native leading/trailing cutout spacers at any pane or window width.
  *
  * Collapse priority (least critical first; `⋮` and `×` never collapse):
- * 1. `↗`/`↙` detach/reattach
- * 2. `🏠` spaces
- * 3. `←`/`→` back & forward (when navigation buttons are shown)
- * 4. `↻` reload + unrestricted URL shrink (extreme widths)
+ * 1. `🏠` spaces
+ * 2. `←`/`→` back & forward (when navigation buttons are shown)
+ * 3. `↻` reload + unrestricted URL shrink (extreme widths)
  */
 export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): AddressBarOverflowLayout {
   if (input.stripWidthPx === null || !Number.isFinite(input.stripWidthPx) || input.stripWidthPx <= 0) {
@@ -391,7 +383,7 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
   const extraChip = Math.max(0, input.extraChipPx ?? 0);
   const navCount = input.showNav ? 3 : 0;
   const fixedTailCount = 1 /* more */ + (input.showClose ? 1 : 0);
-  const allButtons = navCount + 2 /* detach + spaces */ + fixedTailCount;
+  const allButtons = navCount + 1 /* spaces */ + fixedTailCount;
 
   // Normal density (30px buttons, 4px gap, 16px horizontal padding, 112px min URL)
   const normalNeeded = requiredStripMainWidth({
@@ -415,22 +407,11 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
     showViewMark: input.showViewMark,
   });
 
-  // Tier 1: collapse detach/reattach into `⋮`
-  const compactNoDetachNeeded = requiredStripMainWidth({
-    iconPx: 28,
-    gapPx: 2,
-    padTotalPx: 12,
-    urlMinPx: 96,
-    viewMarkMinPx: 72,
-    buttonCount: allButtons - 1,
-    showViewMark: input.showViewMark,
-  });
-
   // V1: Compress background-action chip to the count and destination and viewport chip to `WxH ×` whenever the full
-  // chips would force Tier 2+ collapse or crowd out the URL host in narrow docked panes (960x720).
+  // chips would force Tier 1+ collapse or crowd out the URL host in narrow windows (960x720).
   const rawMainPx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
   const compactViewportChip = Boolean(input.hasViewportChip)
-    && rawMainPx - VIEWPORT_CHIP_FULL_PX - (input.hasBgChip ? BG_CHIP_COMPACT_PX : 0) < compactNoDetachNeeded;
+    && rawMainPx - VIEWPORT_CHIP_FULL_PX - (input.hasBgChip ? BG_CHIP_COMPACT_PX : 0) < compactAllNeeded;
   const viewportChipPx = input.hasViewportChip
     ? (compactViewportChip ? VIEWPORT_CHIP_COMPACT_PX : VIEWPORT_CHIP_FULL_PX)
     : 0;
@@ -441,14 +422,13 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
   const bgChipPx = input.hasBgChip && !collapseBgChip ? (compactBgChip ? BG_CHIP_COMPACT_PX : BG_CHIP_FULL_PX) : 0;
   const availablePx = Math.max(0, baseAvailablePx - bgChipPx);
 
-  function layout(density: AddressBarDensity, tier: 0 | 1 | 2 | 3 | 4): AddressBarOverflowLayout {
+  function layout(density: AddressBarDensity, tier: 0 | 1 | 2 | 3): AddressBarOverflowLayout {
     return {
       availablePx,
       density,
-      collapseDetach: tier >= 1,
-      collapseSpaces: tier >= 2,
-      collapseBackForward: tier === 4 ? input.showNav : tier === 3,
-      collapseReload: tier === 4 && input.showNav,
+      collapseSpaces: tier >= 1,
+      collapseBackForward: tier >= 2 && input.showNav,
+      collapseReload: tier === 3 && input.showNav,
       compactBgChip,
       collapseBgChip,
       compactViewportChip,
@@ -458,23 +438,20 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
 
   if (availablePx >= normalNeeded) return layout("normal", 0);
   if (availablePx >= compactAllNeeded) return layout("compact", 0);
-  if (availablePx >= compactNoDetachNeeded) return layout("compact", 1);
 
-  // Tier 2 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 116px min URL):
-  // collapse detach + spaces into `⋮` while preserving host readability; narrow Windows
-  // docked panes (356px - 138px = 218px) advance to Tier 3 so the URL field keeps ~126px.
-  const tightNoDetachNoSpacesNeeded = requiredStripMainWidth({
+  // Tier 1 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 116px min URL):
+  const tightNoSpacesNeeded = requiredStripMainWidth({
     iconPx: 26,
     gapPx: 2,
     padTotalPx: 8,
     urlMinPx: 116,
     viewMarkMinPx: 56,
-    buttonCount: allButtons - 2,
+    buttonCount: allButtons - 1,
     showViewMark: input.showViewMark,
   });
-  if (availablePx >= tightNoDetachNoSpacesNeeded) return layout("tight", 2);
+  if (availablePx >= tightNoSpacesNeeded) return layout("tight", 1);
 
-  // Tier 3: also collapse back/forward into `⋮` (covers 356px / 320px / 296px pane with 138px cutout).
+  // Tier 2: also collapse back/forward into `⋮` (covers 356px / 320px / 296px pane with 138px cutout).
   if (input.showNav) {
     const tightReloadOnlyNeeded = requiredStripMainWidth({
       iconPx: 26,
@@ -485,12 +462,12 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
       buttonCount: 1 /* reload */ + fixedTailCount,
       showViewMark: input.showViewMark,
     });
-    if (availablePx >= tightReloadOnlyNeeded) return layout("tight", 3);
+    if (availablePx >= tightReloadOnlyNeeded) return layout("tight", 2);
   }
 
-  // Tier 4 (extreme narrow fallback): collapse reload as well and allow URL to shrink to 0
+  // Tier 3 (extreme narrow fallback): collapse reload as well and allow URL to shrink to 0
   // so `⋮` and `×` stay visible strictly before the trailing cutout.
-  return layout("tight", 4);
+  return layout("tight", 3);
 }
 
 export function deriveAddressBarModel(
@@ -569,8 +546,7 @@ export function deriveAddressBarModel(
         summary: formatActiveActionStatus(bgAction.action, t),
       }
     : null;
-  const showClose = state.mode === "pane" || viewing;
-  const winDockedCloseSep = state.platform === "win32" && state.mode === "pane" && showClose;
+  const showClose = viewing;
 
   return {
     leadingPx: topStrip ? state.leading : 0,
@@ -587,8 +563,6 @@ export function deriveAddressBarModel(
     urlValue,
     inputDisabled: viewLocked ? false : !available || agentLocked,
     inputReadOnly: viewLocked,
-    detachLabel: t(state.mode === "window" ? "reattach" : "detach"),
-    detachGlyph: state.mode === "window" ? "↙" : "↗",
     showClose,
     closeLabel: viewing ? t(state.viewOnly?.control ? "remote.close" : "viewOnly.close") : t("close"),
     viewBadge: state.viewOnly ? (state.viewOnly.control ? t("remote.badge") : t("viewOnly")) : null,
@@ -608,7 +582,6 @@ export function deriveAddressBarModel(
     activeViewport,
     agentViewport,
     bgActiveAction,
-    winDockedCloseSep,
   };
 }
 
@@ -812,7 +785,7 @@ export interface CrossSpaceHandoffModel {
 /**
  * C1/C2: Finds the most urgent cross-space user handoff (`control === "user"` in a space other
  * than `state.spaceId`) so the browser chrome can display a 1-line jump banner right below
- * the address bar in both docked and detached windows. Unexpired handoffs sort before expired
+ * the address bar in browser windows. Unexpired handoffs sort before expired
  * ones, and `pendingCount` preserves the total number of waiting spaces.
  */
 export function deriveCrossSpaceHandoff(

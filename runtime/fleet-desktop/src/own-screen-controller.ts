@@ -206,11 +206,9 @@ export interface OwnScreenUpdatesPort {
 
 export type OwnScreenPagesPorts = Pick<
   PageSlotController<any>,
-  | "attach"
   | "setBounds"
-  | "detach"
   | "selectSpace"
-  | "focusWindow"
+  | "openWindow"
   | "closeWindow"
   | "setForwardedShortcuts"
   | "attachmentResult"
@@ -738,12 +736,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "pages.attach": (args, caller) => {
-      if (deps.pages) return deps.pages.attach(args, caller);
-      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
-      return { ok: true as const };
-    },
-
     "pages.setBounds": (args, caller) => {
       if (deps.pages) return deps.pages.setBounds(args, caller);
       if (caller.role === "detached") {
@@ -758,20 +750,14 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "pages.detach": (args, caller) => {
-      if (deps.pages) return deps.pages.detach(args, caller);
-      if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
-      return { ok: true as const };
-    },
-
     "pages.selectSpace": (args, caller) => {
       if (deps.pages) return deps.pages.selectSpace(args, caller);
       if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
       return { ok: true as const };
     },
 
-    "pages.focusWindow": (args, caller) => {
-      if (deps.pages) return deps.pages.focusWindow(args, caller);
+    "pages.openWindow": (args, caller) => {
+      if (deps.pages) return deps.pages.openWindow(args, caller);
       if (caller.role !== "main") throw bridgeRejectionError("unauthorized_frame");
       return { ok: true as const };
     },

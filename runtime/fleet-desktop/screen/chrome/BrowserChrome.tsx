@@ -1,7 +1,4 @@
 /**
- * Top-level Fleet Browser React chrome surface mounted inside `PageSlot`'s `host` element
- * (or inside `browser-window.html` for a detached browser window).
- *
  * All menus, popovers, dialogs, toasts, annotator, and control guard portal into the
  * contract `PopupLayerSlot` via `@fleet-console/ui/popup-layer`.
  */
@@ -73,7 +70,6 @@ import type {
   PopupLayerSlot,
   RemoteFrameSource,
 } from "./types.js";
-import { DOCK_CHROME_PAINT } from "./types.js";
 import "./chrome.css";
 
 const HOVER_LEAVE_MS = 160;
@@ -428,27 +424,21 @@ function BrowserChromeInner({
     }
   }, [openTabs]);
 
-  const hasMainWindowToast = useCallback((): boolean => {
-    if (state.mode !== "pane") return false;
-    const doc = (chromeRootEl ?? chromeRootRef.current)?.ownerDocument;
-    return Boolean(doc?.querySelector(".app-toast"));
-  }, [state.mode, chromeRootEl]);
-
   const handleAttachScreenshot = useCallback(() => {
     void Promise.resolve(actions.deliverAttachment({ surface: state.surface, kind: "screenshot", capture: true }))
       .then((result) => {
         if (!mountedRef.current) return;
         if (result?.delivered === true) {
           showLocalToast("info", t("deliveredChat"));
-        } else if (!stateNoticeRef.current && !hasMainWindowToast()) {
+        } else if (!stateNoticeRef.current) {
           showLocalToast("error", t("attachFailed"));
         }
       })
       .catch(() => {
-        if (!mountedRef.current || stateNoticeRef.current || hasMainWindowToast()) return;
+        if (!mountedRef.current || stateNoticeRef.current) return;
         showLocalToast("error", t("attachFailed"));
       });
-  }, [actions, state.surface, showLocalToast, hasMainWindowToast, t]);
+  }, [actions, state.surface, showLocalToast, t]);
 
   const handleOpenAnnotate = useCallback(() => {
     annotateSessionIdRef.current += 1;
@@ -619,21 +609,13 @@ function BrowserChromeInner({
         leadingPx: horizontal ? 0 : state.leading,
         trailingPx: horizontal ? 0 : state.trailing,
         showNav: !viewLocked,
-        showClose: state.mode === "pane" || viewing,
+        showClose: viewing,
         showViewMark: viewing,
         hasBgChip,
         hasViewportChip,
       }),
-    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing, hasBgChip, hasViewportChip],
+    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, viewing, hasBgChip, hasViewportChip],
   );
-
-  const handleToggleDetach = useCallback(() => {
-    if (state.mode === "window") {
-      void actions.reattach({ surface: state.surface });
-    } else {
-      void actions.detach({ surface: state.surface });
-    }
-  }, [actions, state.mode, state.surface]);
 
   // Determine active surface card according to legacy bar.ts priority:
   // popover/local modal > local password prompt > local password picker > page dialog > remote cards.
@@ -909,15 +891,6 @@ function BrowserChromeInner({
       data-remote-control={state.viewOnly?.control === true ? "true" : "false"}
       data-agent-locked={agentLocked ? "true" : "false"}
     >
-      {state.mode === "pane" && (
-        <span
-          {...{ elementtiming: DOCK_CHROME_PAINT }}
-          className="fc-dock-paint-probe"
-          aria-hidden="true"
-        >
-          .
-        </span>
-      )}
       {horizontal ? (
         <>
           {tabStrip}
@@ -1014,7 +987,6 @@ function BrowserChromeInner({
           onNavigate={handleNavigate}
           onClose={closePopover}
           onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
-          onToggleDetach={handleToggleDetach}
           onAttachScreenshot={handleAttachScreenshot}
           onOpenAnnotate={handleOpenAnnotate}
           onChooseProfile={handleChooseProfile}
@@ -1110,7 +1082,7 @@ function BrowserChromeInner({
             }}
             onDeliverFailed={() => {
               if (annotateSessionIdRef.current !== sessionId) return;
-              if (!stateNoticeRef.current && !hasMainWindowToast()) {
+              if (!stateNoticeRef.current) {
                 showLocalToast("error", t("attachFailed"));
               }
             }}

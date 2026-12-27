@@ -34,7 +34,6 @@ import {
   publishBrowserHandoffReturnStrip,
   useBrowserHandoffReturnCue,
   useBrowserHandoffReturnStrip,
-  useDockedBrowserTabId,
   type BrowserHandoffReturnAction,
   type BrowserHandoffReturnCue,
 } from "./browser-surface.js";
@@ -461,7 +460,7 @@ function BrowserTabPreviewItem({
  * 사령관 채팅 전용 실시간 브라우저 탭 미리보기 카드 묶음(로컬 관리 Desktop 한정).
  *
  * - 공용 `FloatingShareCard`(SSOT)로 컴퓨터 유스 화면공유 카드와 동일한 틀·빈 공간 쪽 리사이즈·이동·최대화·상태 칩 인터페이스를 공유한다.
- * - 이 사령관(`commodore:<id>`)과 소속 목표의 모든 활성 세션을 조작자별 카드로 함께 보여 주고, 도킹 칸이 표시 중인 `tabId` 카드만 제외한다.
+ * - 이 사령관(`commodore:<id>`)과 소속 목표의 모든 활성 세션을 조작자별 카드로 함께 보여 준다.
  * - 각 카드가 실제로 보이는 동안에만 내장 탭 스트림을 구독하거나 Chrome 프레임을 요청하고 숨김·도킹·종료 시 즉시 해제한다.
  */
 export function BrowserTabPreviewCard({
@@ -497,13 +496,8 @@ export function BrowserTabPreviewCard({
       return remaining.length === ids.length ? ids : remaining;
     });
   }, [rawPreviews]);
-  const previews = useMemo(() => rawPreviews.filter((item) => item.source !== "chrome"
+  const visiblePreviews = useMemo(() => rawPreviews.filter((item) => item.source !== "chrome"
     || (activeServerStatus === "open" && !endedChrome.includes(item.tabId))), [rawPreviews, activeServerStatus, endedChrome]);
-  const dockedTabId = useDockedBrowserTabId();
-  const visiblePreviews = useMemo(
-    () => (dockedTabId === null ? previews : previews.filter((item) => item.source === "chrome" || item.tabId !== dockedTabId)),
-    [previews, dockedTabId],
-  );
   const resolvedActors = useMemo(
     () => (visiblePreviews.length === 0 ? [] : resolveActors(visiblePreviews)),
     [resolveActors, visiblePreviews],

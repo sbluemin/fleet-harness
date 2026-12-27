@@ -486,7 +486,7 @@ describe("legacy device storage migration", () => {
   it("enforces deterministic 5 MiB tier + size eviction priority", () => {
     const raw = new Map<string, string>([
       ["fleet-console.theme-hint", "light"], // Tier 1
-      ["fleet-console.browser.columnWidth", "560"], // Tier 1
+      ["fleet-console.glass-hint", "560"], // Tier 1
       ["fleet-plugin.terminal.font", "Menlo"], // Tier 2 (small)
       ["fleet.theWorld.huge", "x".repeat(200)], // Tier 2 (large)
       ["fleet-console.canvas.theater-1", "chat"], // Tier 3 (small)
@@ -496,7 +496,7 @@ describe("legacy device storage migration", () => {
     // Budget fits Tier 1 (~65B) + small Tier 2 (~31B) + small Tier 3 (~34B), drops huge Tier 2 & huge Tier 3.
     const capped = capLegacyStorageEntries(raw, 160);
     expect(capped.entries["fleet-console.theme-hint"]).toBe("light");
-    expect(capped.entries["fleet-console.browser.columnWidth"]).toBe("560");
+    expect(capped.entries["fleet-console.glass-hint"]).toBe("560");
     expect(capped.entries["fleet-plugin.terminal.font"]).toBe("Menlo");
     expect(capped.entries["fleet-console.canvas.theater-1"]).toBe("chat");
     expect(capped.entries["fleet-console.conversation.taskforce.lastTab"]).toBeUndefined();

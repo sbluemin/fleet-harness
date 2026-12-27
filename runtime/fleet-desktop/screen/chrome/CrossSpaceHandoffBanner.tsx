@@ -1,7 +1,7 @@
 /**
  * C1: 1-line cross-space handoff banner shown directly beneath the address bar whenever
  * another browser space (`space.id !== state.spaceId`) is waiting for user action
- * (`control === "user"`). Works identically in docked and detached windows.
+ * (`control === "user"`).
  */
 
 import { useEffect, useState, type ReactElement } from "react";

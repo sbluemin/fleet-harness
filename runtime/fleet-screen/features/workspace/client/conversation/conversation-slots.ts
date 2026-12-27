@@ -155,7 +155,7 @@ export interface ConversationBodyContext {
   readonly defaultBody: ReactNode;
   /** 기본 본문 대신 세운 글의 파일 링크 열기 — 기본 본문(Objective 본문)이 받는 것과 같은 창구. */
   readonly navigate: ClientNavigateCapability;
-  /** 이 대화의 Objective 브라우저 칸을 연다(여는 일만) — 기본 본문의 링크 카드 「Objective 브라우저」 행과 같은 자리. 본문 Objective 이 브라우저를 내주지 않으면 없다. */
+  /** 이 대화의 Objective 브라우저 창을 연다(여는 일만) — 기본 본문의 링크 카드 「Objective 브라우저」 행과 같은 자리. 본문 Objective 이 브라우저를 내주지 않으면 없다. */
   readonly openObjectiveBrowser?: () => void;
 }
 

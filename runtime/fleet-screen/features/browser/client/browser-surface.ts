@@ -27,14 +27,13 @@ import {
   createBrowserPageSurface,
   type CapturedTab,
   selectBrowserSpaceForSurface,
-  triggerBrowserSurfaceAction,
   usePagePresentation,
 } from "./browser-page-slot.js";
 
 /**
- * 플릿 브라우저 표면(메인 창 오른쪽 칸 또는 독립 창)의 화면 쪽 손잡이(계약 6.4).
+ * 플릿 브라우저 표면(독립 창)의 화면 쪽 손잡이(계약 6.4).
  *
- * - 표면 표시(`attached` · `detached` · `none`), 창 포커스, 스페이스 선택은 `slots.pages`(`PageSlot`) 단일 경계를 탄다.
+ * - 표면 표시(`detached` · `none`), 창 포커스, 스페이스 선택은 `slots.pages`(`PageSlot`) 단일 경계를 탄다.
  * - 에이전트 구동 여부(`driving`), 활성 탭(`activeTabId`), 핸드오프 대기(`handoffs`)는 서버의 `browser:state` 채널과 `GET .../state`로 서버별로 유지한다.
  * - `slots.pages === null`(웹)이면 표면은 항상 `null`이고 네이티브 열기·포커스 동작은 실행되지 않는다.
  */
@@ -45,15 +44,6 @@ const BROWSER_SURFACE_RETAIN_KEY = "browser-surface";
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOOP_UNSUBSCRIBE = () => undefined;
 
-// ---------- 활성 서버의 PageSurface 식별 및 칸 열림 상태(서버별 `PageSurface` 키) ----------
-
-const columnOpenBySurface = new Map<string, boolean>();
-const columnOpenListeners = new Set<() => void>();
-
-function pageSurfaceKey(surface: PageSurface): string {
-  return `${surface.connectionId}\0${surface.surfaceId}`;
-}
-
 /**
  * 현재 활성 서버의 기본 Fleet Browser 표면(`{ connectionId, surfaceId }`)을 한 곳에서 정한다.
  * 여러 서버가 붙을 때도 표면 식별은 `PageSurface.connectionId`로 구분한다.
@@ -62,42 +52,6 @@ export function resolveActiveBrowserPageSurface(): PageSurface | null {
   const server = getActiveServer();
   if (server === null) return null;
   return createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
-}
-
-export function isBrowserColumnOpen(surface: PageSurface | null): boolean {
-  if (surface === null) return false;
-  return columnOpenBySurface.get(pageSurfaceKey(surface)) === true;
-}
-
-export function setBrowserColumnOpen(surface: PageSurface | null, open: boolean): void {
-  if (surface === null) return;
-  const key = pageSurfaceKey(surface);
-  const previous = columnOpenBySurface.get(key) === true;
-  if (previous === open) return;
-  if (open) columnOpenBySurface.set(key, true);
-  else {
-    columnOpenBySurface.delete(key);
-    surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
-  }
-  for (const listener of columnOpenListeners) listener();
-}
-
-export function useBrowserColumnOpen(surface: PageSurface | null): boolean {
-  const connectionId = surface?.connectionId ?? null;
-  const surfaceId = surface?.surfaceId ?? null;
-  const subscribeColumn = React.useCallback(
-    (listener: () => void) => {
-      if (connectionId === null || surfaceId === null) return NOOP_UNSUBSCRIBE;
-      columnOpenListeners.add(listener);
-      return () => { columnOpenListeners.delete(listener); };
-    },
-    [connectionId, surfaceId],
-  );
-  const getSnapshot = React.useCallback(
-    () => (connectionId === null || surfaceId === null ? false : columnOpenBySurface.get(`${connectionId}\0${surfaceId}`) === true),
-    [connectionId, surfaceId],
-  );
-  return React.useSyncExternalStore(subscribeColumn, getSnapshot, () => false);
 }
 
 // ---------- C2: 다른 사령관 핸드오프 반환 뒤 대화 상단 복귀 스트립 ----------
@@ -150,10 +104,6 @@ export function useBrowserHandoffReturnStrip(): BrowserHandoffReturnStripState |
 
 export function resetBrowserSurfaceStateForTests(): void {
   surfaceBuckets.current()?.clearHandoffReturn("reset");
-  if (columnOpenBySurface.size > 0) {
-    columnOpenBySurface.clear();
-    for (const listener of columnOpenListeners) listener();
-  }
   if (returnStripState !== null) {
     returnStripState = null;
     notifyReturnStrip();
@@ -224,7 +174,6 @@ interface PendingHandoffVisit {
 
 interface ServerBrowserSurfaceStore {
   readonly surface: PageSurface;
-  readonly paneSurface: DesktopBrowserSurface;
   readonly windowSurface: DesktopBrowserSurface;
   driving: boolean;
   readonly activeTabId: string | null;
@@ -445,19 +394,7 @@ function sameReturnCue(a: BrowserHandoffReturnCue | null, b: BrowserHandoffRetur
 }
 
 function isSurfaceCurrentlyOpen(surface: PageSurface): boolean {
-  const pages = getScreenSlots()?.pages ?? null;
-  if (pages === null) return false;
-  const presentation = pages.presentation(surface).get();
-  if (presentation === "detached") return true;
-  if (presentation === "attached") return isBrowserColumnOpen(surface);
-  return false;
-}
-
-function isSurfaceOpenOrOpening(surface: PageSurface): boolean {
-  const pages = getScreenSlots()?.pages ?? null;
-  if (pages === null) return false;
-  const presentation = pages.presentation(surface).get();
-  return presentation === "detached" || isBrowserColumnOpen(surface);
+  return getScreenSlots()?.pages?.presentation(surface).get() === "detached";
 }
 
 interface BrowserMetaFrame {
@@ -471,7 +408,6 @@ interface BrowserMetaFrame {
 
 function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurfaceStore {
   const surface = createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
-  const paneSurface: DesktopBrowserSurface = { id: surface.surfaceId, browserId: BROWSER_GLOBAL_ID, mode: "pane" };
   const windowSurface: DesktopBrowserSurface = { id: surface.surfaceId, browserId: BROWSER_GLOBAL_ID, mode: "window" };
   const listeners = new Set<() => void>();
   const tabNumberRegistry = createStableTabNumberRegistry();
@@ -526,7 +462,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       if (!stillPending) {
         const visit = pendingHandoffVisit;
         pendingHandoffVisit = null;
-        const browserStillOpen = isSurfaceOpenOrOpening(surface);
+        const browserStillOpen = isSurfaceCurrentlyOpen(surface);
         if (!browserStillOpen) {
           nextReturnCue = null;
         } else if (visit.previous.kind === "close") {
@@ -561,7 +497,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       const helpedChanged = nextReturnCue.helpedTabId !== null
         && next.activeTabId !== null
         && next.activeTabId !== nextReturnCue.helpedTabId;
-      if (helpedChanged || !isSurfaceOpenOrOpening(surface)) {
+      if (helpedChanged || !isSurfaceCurrentlyOpen(surface)) {
         nextReturnCue = null;
       } else if (nextReturnCue.kind === "tab") {
         const targetTabId = nextReturnCue.tabId;
@@ -617,7 +553,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
 
   const store: ServerBrowserSurfaceStore = {
     surface,
-    paneSurface,
     windowSurface,
     get activeTabId() { return activeTabId; },
     get tabs() { return tabs; },
@@ -712,7 +647,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       unsubscribeReconnect?.();
       unsubscribeReconnect = null;
       listeners.clear();
-      setBrowserColumnOpen(surface, false);
     },
   };
 
@@ -842,13 +776,6 @@ export function useCommodoreBrowserTabs(commodoreId: string | null, untitled: st
   }, [ready, tabs, activeTabId, duplicateNumbers, commodoreId, untitled]);
 }
 
-/** 사람의 선택과 실제 칸의 표시가 모두 확인돼야 채팅의 미리보기를 감춘다. */
-export function useDockedBrowserTabId(): string | null {
-  const surface = useBrowserSurface();
-  const activeTabId = useServerBrowserMeta(selectActiveTabId, null);
-  return surface?.mode === "pane" ? activeTabId : null;
-}
-
 const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
 const selectHandoffs = (store: ServerBrowserSurfaceStore): readonly BrowserHandoffItem[] => store.handoffs;
 const selectHandoffReturnCue = (store: ServerBrowserSurfaceStore): BrowserHandoffReturnCue | null => store.handoffReturnCue;
@@ -860,9 +787,7 @@ export function useBrowserSurface(): DesktopBrowserSurface | null {
   const store = pages !== null ? activeStore : null;
 
   const presentation = usePagePresentation(pages, store?.surface ?? null);
-  const columnOpen = useBrowserColumnOpen(store?.surface ?? null);
   if (pages === null || store === null) return null;
-  if (presentation === "attached") return columnOpen ? store.paneSurface : null;
   if (presentation === "detached") return store.windowSurface;
   return null;
 }
@@ -872,7 +797,7 @@ export function useBrowserDriving(): boolean {
   return useServerBrowserMeta(selectDriving, false);
 }
 
-/** C1: 지금 사람 조치를 기다리는 플릿 브라우저 핸드오프 목록(칸이 닫혀 있거나 다른 화면이어도 즉시 반영). */
+/** C1: 지금 사람 조치를 기다리는 플릿 브라우저 핸드오프 목록(창이 닫혀 있거나 다른 화면이어도 즉시 반영). */
 export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
   return useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS);
 }
@@ -905,7 +830,7 @@ export function useBrowserHandoffReturnCue(): BrowserHandoffReturnCue | null {
 }
 
 async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<void> {
-  openBrowserPane();
+  openBrowserWindow();
   const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages !== null && surface !== null && spaceId) {
@@ -922,7 +847,7 @@ async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<
   } catch { /* 탭 전환 실패는 다음 시도에 맡긴다 */ }
 }
 
-/** 지정한 스페이스와 탭으로 플릿 브라우저 칸을 연다. */
+/** 지정한 스페이스와 탭으로 플릿 브라우저 창을 연다. */
 export async function openBrowserTab(spaceId: string, tabId?: string): Promise<void> {
   surfaceBuckets.current()?.clearHandoffReturn("manual-nav");
   await openBrowserTabInternal(spaceId, tabId);
@@ -981,64 +906,22 @@ export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBro
   }
 }
 
-/** 열려 있는 독립 창을 앞으로 부른다. 표면이 없거나 칸이면 아무것도 하지 않고 false. */
-export function focusBrowserWindow(): boolean {
-  const pages = getScreenSlots()?.pages ?? null;
+/** 서버별 독립 창을 열거나 이미 열린 창을 앞으로 부른다. */
+export function openBrowserWindow(): void {
   const surface = resolveActiveBrowserPageSurface();
-  if (pages === null || surface === null) return false;
-  if (pages.presentation(surface).get() !== "detached") return false;
-  pages.focusWindow(surface);
-  return true;
-}
-
-/** 지구본·링크는 기본 셸 칸을 연다(`detached` 창이면 포커스). `pages === null`이면 열지 않는다. */
-export function openBrowserPane(): void {
-  const pages = getScreenSlots()?.pages ?? null;
-  const surface = resolveActiveBrowserPageSurface();
-  if (pages === null || surface === null) return;
-  const presentation = pages.presentation(surface).get();
-  if (presentation === "detached") {
-    pages.focusWindow(surface);
-    return;
-  }
-  if (presentation === "attached" && isBrowserColumnOpen(surface)) return;
-  setBrowserColumnOpen(surface, true);
+  if (surface) getScreenSlots()?.pages?.openWindow(surface);
 }
 
 export function closeBrowserSurface(): void {
-  const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
-  if (pages === null || surface === null) return;
+  if (!surface) return;
   surfaceBuckets.current()?.clearHandoffReturn("surface-closed");
-  if (pages.presentation(surface).get() === "detached") {
-    pages.closeWindow(surface);
-    return;
-  }
-  setBrowserColumnOpen(surface, false);
-}
-
-export function toggleBrowserPane(): void {
-  const pages = getScreenSlots()?.pages ?? null;
-  const surface = resolveActiveBrowserPageSurface();
-  if (pages === null || surface === null) return;
-  const presentation = pages.presentation(surface).get();
-  if (presentation === "none" && isBrowserColumnOpen(surface)) {
-    setBrowserColumnOpen(surface, false);
-    return;
-  }
-  if (presentation === "attached" && !isBrowserColumnOpen(surface)) {
-    setBrowserColumnOpen(surface, true);
-    return;
-  }
-  triggerBrowserSurfaceAction(pages, surface, {
-    openColumn: () => setBrowserColumnOpen(surface, true),
-    closeColumn: () => setBrowserColumnOpen(surface, false),
-  });
+  getScreenSlots()?.pages?.closeWindow(surface);
 }
 
 /**
  * 좌측 사이드바나 명령 팔레트(⌘K)에서 사령관·지휘관을 골랐을 때 플릿 브라우저를 그 사령관 스페이스로 옮긴다.
- * 열려 있거나 독립 창이거나 닫혀 있어도 `PageSlot.selectSpace`로 전달한다(닫혀 있으면 다음 열 때 그 스페이스로 연다).
+ * 창이 닫혀 있어도 `PageSlot.selectSpace`로 전달한다(닫혀 있으면 다음 열 때 그 스페이스로 연다).
  */
 export function selectBrowserSpaceForCommodore(commodoreId: string): void {
   if (!COMMODORE_UUID.test(commodoreId)) return;
@@ -1053,7 +936,7 @@ export function selectBrowserSpaceForCommodore(commodoreId: string): void {
 export async function openBrowserLink(url: string, commodoreId?: string): Promise<void> {
   const server = getActiveServer();
   if (server === null || (commodoreId !== undefined && !COMMODORE_UUID.test(commodoreId))) return;
-  openBrowserPane();
+  openBrowserWindow();
   try {
     // 사람이 만든 탭은 서버가 바로 선택하고 Desktop은 그 탭의 스페이스를 따라간다.
     const spaceId = commodoreId === undefined ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : commodoreBrowserSpaceId(commodoreId);

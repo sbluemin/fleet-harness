@@ -55,8 +55,7 @@ describe("chrome pure view-model projections", () => {
     expect(m.agentLocked).toBe(false);
     expect(m.backDisabled).toBe(false);
     expect(m.forwardDisabled).toBe(true);
-    expect(m.detachGlyph).toBe("↗");
-    expect(m.showClose).toBe(true);
+    expect(m.showClose).toBe(false);
     expect(m.elsewhere).toBe(true);
     expect(m.needsYou).toBe(true); // commodore:beta has control === "user"
     expect(m.working).toBe(false); // attention overrides working pulse
@@ -93,7 +92,6 @@ describe("chrome pure view-model projections", () => {
     expect(vm.viewLocked).toBe(true);
     expect(vm.inputReadOnly).toBe(true);
     expect(vm.inputDisabled).toBe(false);
-    expect(vm.detachGlyph).toBe("↙");
     expect(vm.leadingPx).toBe(0); // horizontal strip takes top cutouts instead of address bar
     expect(vm.viewBadge).toBe("View only");
     expect(vm.viewPlace).toBe("Managing Desktop");
@@ -211,8 +209,6 @@ describe("chrome pure view-model projections", () => {
     expect(isSafeFrameSrc("/s/conn-1/api/v1/browser/viewer/frame?tabId=1")).toBe(true);
     expect(isSafeFrameSrc("https://remote.example/frame.jpg")).toBe(false);
     expect(isSafeFrameSrc("data:text/html;base64,PHNjcmlwdD4=")).toBe(false);
-    expect(tEn("detachFailed")).not.toBe("detachFailed");
-    expect(tKo("detachFailed")).not.toBe("detachFailed");
   });
 });
 
@@ -312,7 +308,6 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     ).toMatchObject({
       availablePx: 368,
       density: "normal",
-      collapseDetach: false,
       collapseSpaces: false,
       collapseBackForward: false,
       collapseReload: false,
@@ -330,7 +325,7 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       }),
     ).toMatchObject({
       availablePx: 356,
-      density: "compact",
+      density: "normal",
       hasCollapsed: false,
       compactBgChip: false,
     });
@@ -355,7 +350,7 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     });
 
     // 2. Narrow Windows single-server pane (960x720 -> 356px pane, 138px trailing cutout -> 218px usable):
-    //    V1 collapses detach, spaces, and back/forward into MoreMenu so the URL field retains ~126px
+    //    V1 collapses spaces, and back/forward into MoreMenu so the URL field retains ~126px
     //    for domain/port readability instead of clipping to 6 characters.
     expect(
       deriveAddressBarOverflowLayout({
@@ -369,7 +364,6 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     ).toMatchObject({
       availablePx: 218,
       density: "tight",
-      collapseDetach: true,
       collapseSpaces: true,
       collapseBackForward: true,
       collapseReload: false,
@@ -392,7 +386,6 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
       ).toMatchObject({
         availablePx: width - 138,
         density: "tight",
-        collapseDetach: true,
         collapseSpaces: true,
         collapseBackForward: true,
         collapseReload: false,
@@ -413,7 +406,6 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     ).toMatchObject({
       availablePx: 218,
       density: "tight",
-      collapseDetach: true,
       collapseSpaces: true,
       collapseBackForward: true,
       collapseReload: false,
@@ -432,9 +424,8 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     ).toMatchObject({
       availablePx: 280,
       density: "compact",
-      collapseDetach: true,
       collapseSpaces: false,
-      hasCollapsed: true,
+      hasCollapsed: false,
     });
   });
 

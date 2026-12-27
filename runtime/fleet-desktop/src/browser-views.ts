@@ -94,7 +94,7 @@ export interface ManagedBrowserChrome extends DesktopBrowserChrome {
   readonly incomplete?: boolean;
 }
 
-/** 브라우저 표면(칸·독립 창)과 그 크롬을 그리는 쪽. 페이지가 놓일 자리는 이 표면이 정한다 — 서버나 Console 이 아니다. */
+/** 브라우저 독립 창과 그 크롬을 그리는 쪽. 페이지가 놓일 자리는 이 표면이 정한다 — 서버나 Console 이 아니다. */
 export interface BrowserSurfaceHost {
   /** `viewOnly` 는 보기 전용 셸이 자기 표면을 세울 때만 싣는다 — 관리 세션은 싣지 않는다. */
   apply(surface: DesktopBrowserSurface | null, chrome: ManagedBrowserChrome | null, origin: string | null, viewOnly?: ChromeViewOnly | null): void;
@@ -116,7 +116,7 @@ export interface BrowserSurfaceHost {
 
 export interface DesktopBrowserViewsDeps {
   readonly shell: () => PageHost | null;
-  /** 메인 창의 Console 렌더러 — 등록 단축키를 눌렀을 때 입력을 돌려보낸다. */
+  /** 전역 단축키를 받는 화면 렌더러 — 등록 단축키를 눌렀을 때 입력을 돌려보낸다. */
   readonly consoleContents: () => WebContents | null;
   readonly surface: BrowserSurfaceHost;
   /**
@@ -1326,7 +1326,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (!presented && (presentationChanged || viewIsAgentTab(entry.spec) || (!entry.sleeping && entry.idleTimer === null))) {
       reconcileRendering(entry);
     }
-    // Parked behind Console but still holding focus leaves keyboard input on an invisible page.
+    // A parked view holding focus leaves keyboard input on an invisible page.
     if (reclaimFocus) {
       try { host.reclaimFocus(); } catch { /* window gone */ }
     }
@@ -1387,9 +1387,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         else event.preventDefault();
         return;
       }
-      event.preventDefault();
       const target = deps.consoleContents();
       if (!target || target.isDestroyed() || target === contents) return;
+      event.preventDefault();
       target.focus();
       const keyCode = codeToKeyCode(input.code);
       const modifiers = beforeInputModifiers(input);

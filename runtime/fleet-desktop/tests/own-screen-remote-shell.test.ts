@@ -34,7 +34,7 @@ const REMOTE_ORIGIN = "https://remote-lab.example:44443";
 const REMOTE_SURFACE: ChromeSurfaceRef = { connectionId: "conn-remote-1", surfaceId: "global" };
 const MANAGED_SURFACE: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
 const PAGE_MAIN_CALLER = { sender: {}, role: "main" as const, windowId: "main", surface: null };
-const CHROME_MAIN_CALLER = { kind: "screen" as const, windowId: "main" };
+const BROWSER_CALLER = { kind: "detached-window" as const, windowId: "detached-1", surface: REMOTE_SURFACE };
 
 function stubPageHost(width = 1440, height = 900) {
   return {
@@ -140,17 +140,9 @@ function createTestHarness(options: {
 
   const pageSlots = createPageSlotController<object>({
     popupPools,
-    getMainWindow: () => ({
-      windowId: "main",
-      pageHost: stubPageHost(1440, 900),
-      getContentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
-      getZoomFactor: () => 1,
-      isDestroyed: () => false,
-    }),
     events: {
       emitViewportChanged: () => {},
       emitPresentationChanged: () => {},
-      emitHostRequest: () => {},
       emitAttachment: () => {},
     },
     createDetachedWindow: ({ windowId, surface, onClosed }) => {
@@ -229,7 +221,6 @@ function createTestHarness(options: {
     createRemoteFetch: options.remoteFetch ?? (() => (async () => new Response("{}", { status: 200 })) as typeof fetch),
     ...(options.openRemoteStreamSocket ? { openRemoteStreamSocket: options.openRemoteStreamSocket } : {}),
     getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-    emitHostRequest: () => {},
     emitAttachment: () => {},
     openExternal: () => {},
     ...(options.viewerQualityStore ? { viewerQualityStore: options.viewerQualityStore } : {}),
@@ -241,19 +232,12 @@ function createTestHarness(options: {
       : {}),
   });
 
-  const detachMain = chromeCtrl.attachMainWindow("main", (_topic, snap) => {
-    const list = snapshotsByWindow.get("main") ?? [];
-    list.push(snap);
-    snapshotsByWindow.set("main", list);
-  });
-
   return {
     pageSlots,
     chromeCtrl,
     snapshotsByWindow,
     latestFor: (windowId: string) => snapshotsByWindow.get(windowId)?.at(-1) ?? null,
     dispose: () => {
-      detachMain();
       for (const cleanup of detachedCleanup.values()) cleanup();
       chromeCtrl.dispose();
       pageSlots.dispose();
@@ -340,14 +324,11 @@ describe("own-screen remote browser shell", () => {
     });
 
     try {
-      harness.pageSlots.attach(
-        { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
-        PAGE_MAIN_CALLER,
-      );
+      harness.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
-        expect(harness.latestFor("main")?.viewOnly?.control).toBe(true);
+        expect(harness.latestFor("detached-1")?.viewOnly?.control).toBe(true);
       });
-      const snap = harness.latestFor("main")!;
+      const snap = harness.latestFor("detached-1")!;
       expect(snap.viewOnly?.passwordPrompt).toEqual({
         kind: "save-prompt",
         id: "password-tab-1",
@@ -361,11 +342,11 @@ describe("own-screen remote browser shell", () => {
 
       await harness.chromeCtrl.byActionName["chrome.navigate"](
         { surface: REMOTE_SURFACE, url: "https://example.com/next" },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       await harness.chromeCtrl.byActionName["chrome.answerPasswordPrompt"](
         { surface: REMOTE_SURFACE, decision: "save", promptId: "password-tab-1", tabId: "tab-1" },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
 
       const navCall = seen.find((c) => c.contractPath === "/api/v1/browser/objectives/global/navigate");
@@ -382,7 +363,7 @@ describe("own-screen remote browser shell", () => {
           seq: 1,
           events: [{ kind: "mouse", type: "down", x: 10, y: 20, button: "left", modifiers: { alt: false, ctrl: false, meta: false, shift: false } }],
         },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       const p2 = harness.chromeCtrl.byActionName["chrome.sendRemoteInput"](
         {
@@ -391,7 +372,7 @@ describe("own-screen remote browser shell", () => {
           seq: 2,
           events: [{ kind: "mouse", type: "up", x: 10, y: 20, button: "left", modifiers: { alt: false, ctrl: false, meta: false, shift: false } }],
         },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       await vi.waitFor(() => {
         expect(releaseFirstInput).toBeTypeOf("function");
@@ -463,12 +444,9 @@ describe("own-screen remote browser shell", () => {
     });
 
     try {
-      harness.pageSlots.attach(
-        { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
-        PAGE_MAIN_CALLER,
-      );
+      harness.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
-        expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1");
+        expect(harness.latestFor("detached-1")?.chrome?.activeTabId).toBe("tab-1");
       });
       // D1 viewer must NOT subscribe with temporary empty codecs before renderer confirms capabilities.
       expect(openedTabs).toEqual([]);
@@ -480,7 +458,7 @@ describe("own-screen remote browser shell", () => {
           action: "capabilities",
           capabilities: { codecs: ["h264"], jpeg: true },
         },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       await vi.waitFor(() => {
         expect(
@@ -506,25 +484,25 @@ describe("own-screen remote browser shell", () => {
           [{ capabilities: firstViewerCaps, quality: "balanced" }],
         ),
       ).toEqual({ mode: "h264" });
-      expect(harness.latestFor("main")?.viewOnly?.control).toBeUndefined();
+      expect(harness.latestFor("detached-1")?.viewOnly?.control).toBeUndefined();
 
       // View-only drops write actions silently without hitting remote REST routes.
       await harness.chromeCtrl.byActionName["chrome.navigate"](
         { surface: REMOTE_SURFACE, url: "https://example.com/nope" },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       await harness.chromeCtrl.byActionName["chrome.setViewport"](
         { surface: REMOTE_SURFACE, preset: "responsive", width: 500, height: 850 },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       expect(requests.some((u) => u.includes("/navigate") || u.includes("/viewport"))).toBe(false);
 
       // Local tab switching updates viewedTabId without writing to the remote server.
       await harness.chromeCtrl.byActionName["chrome.selectTab"](
         { surface: REMOTE_SURFACE, tabId: "tab-2" },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
-      expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-2");
+      expect(harness.latestFor("detached-1")?.chrome?.activeTabId).toBe("tab-2");
       expect(requests.some((u) => u.includes("/tabs/"))).toBe(false);
       await vi.waitFor(() => {
         expect(openedTabs).toContain("tab-2");
@@ -533,7 +511,7 @@ describe("own-screen remote browser shell", () => {
       // Quality change persists preference and forwards set-quality=high on tab-2's WS.
       await harness.chromeCtrl.byActionName["chrome.setViewerQuality"](
         { surface: REMOTE_SURFACE, quality: "high" },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       await vi.waitFor(() => {
         expect(
@@ -581,11 +559,11 @@ describe("own-screen remote browser shell", () => {
       },
     });
     try {
-      harness.pageSlots.attach({ ...REMOTE_SURFACE, bounds: { x: 0, y: 0, width: 800, height: 600 } }, PAGE_MAIN_CALLER);
-      await vi.waitFor(() => expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1"));
-      await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"]({ surface: REMOTE_SURFACE, tabId: "tab-1", action: "capabilities", capabilities: { codecs: ["h264"], jpeg: true } }, CHROME_MAIN_CALLER);
+      harness.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
+      await vi.waitFor(() => expect(harness.latestFor("detached-1")?.chrome?.activeTabId).toBe("tab-1"));
+      await harness.chromeCtrl.byActionName["chrome.remoteStreamControl"]({ surface: REMOTE_SURFACE, tabId: "tab-1", action: "capabilities", capabilities: { codecs: ["h264"], jpeg: true } }, BROWSER_CALLER);
       expect(opened).toEqual(["tab-1"]);
-      await harness.chromeCtrl.byActionName["chrome.selectTab"]({ surface: REMOTE_SURFACE, tabId: "tab-2" }, CHROME_MAIN_CALLER);
+      await harness.chromeCtrl.byActionName["chrome.selectTab"]({ surface: REMOTE_SURFACE, tabId: "tab-2" }, BROWSER_CALLER);
       await vi.waitFor(() => expect(subscribed).toEqual(["tab-2"]));
       finishFirst();
       await vi.waitFor(() => expect(closed).toEqual(["tab-1"]));
@@ -645,20 +623,17 @@ describe("own-screen remote browser shell", () => {
       remoteFetch: makeFetch,
     });
     try {
-      h1.pageSlots.attach(
-        { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 640, height: 480 } },
-        PAGE_MAIN_CALLER,
-      );
+      h1.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
-        expect(h1.latestFor("main")?.viewOnly?.control).toBe(true);
+        expect(h1.latestFor("detached-1")?.viewOnly?.control).toBe(true);
       });
       await h1.chromeCtrl.byActionName["chrome.setViewport"](
         { surface: REMOTE_SURFACE, preset: "responsive", width: 500, height: 850 },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       expect(viewports).toEqual([{ preset: "responsive", width: 500, height: 850, spaceId: "default" }]);
 
-      h1.pageSlots.detach({ connectionId: "conn-remote-1", surfaceId: "global" }, PAGE_MAIN_CALLER);
+      h1.pageSlots.closeWindow({ connectionId: "conn-remote-1", surfaceId: "global" }, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
         expect(viewports.some((v) => v.clearRemoteFit === true && v.spaceId === "default")).toBe(true);
       });
@@ -676,21 +651,18 @@ describe("own-screen remote browser shell", () => {
       remoteFetch: makeFetch,
     });
     try {
-      h2.pageSlots.attach(
-        { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 640, height: 480 } },
-        PAGE_MAIN_CALLER,
-      );
+      h2.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
-        expect(h2.latestFor("main")?.viewOnly?.control).toBe(true);
+        expect(h2.latestFor("detached-1")?.viewOnly?.control).toBe(true);
         expect(pushSse).not.toBeNull();
       });
       await h2.chromeCtrl.byActionName["chrome.setViewport"](
         { surface: REMOTE_SURFACE, preset: "responsive", width: 500, height: 850 },
-        CHROME_MAIN_CALLER,
+        BROWSER_CALLER,
       );
       pushSse!(viewerSnapshot(false, "manager_disconnected"));
       await vi.waitFor(() => {
-        expect(h2.latestFor("main")?.viewOnly?.status).toBe("manager_disconnected");
+        expect(h2.latestFor("detached-1")?.viewOnly?.status).toBe("manager_disconnected");
       });
       expect(viewports.filter((v) => v.clearRemoteFit === true)).toHaveLength(0);
     } finally {
@@ -775,16 +747,11 @@ describe("own-screen remote browser shell", () => {
     });
 
     try {
-      harness.pageSlots.attach(
-        { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
-        PAGE_MAIN_CALLER,
-      );
+      harness.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
-        expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1");
+        expect(harness.latestFor("detached-1")?.chrome?.activeTabId).toBe("tab-1");
       });
 
-      // Detach remote surface -> detached window receives mode:"window" snapshot.
-      await harness.chromeCtrl.byActionName["chrome.detach"]({ surface: REMOTE_SURFACE }, CHROME_MAIN_CALLER);
       const detachedWinId = harness.pageSlots.getSurfaceWindowId(REMOTE_SURFACE);
       expect(detachedWinId).toBeTruthy();
       expect(detachedWinId).not.toBe("main");
@@ -891,7 +858,7 @@ describe("own-screen remote browser shell", () => {
     }
   });
 
-  it("synchronizes managed server surface leases across attach, detach, and close", async () => {
+  it("synchronizes managed server surface leases on window open and close", async () => {
     const leaseCalls: Array<{ path: string; body: unknown }> = [];
     const closedLeases: Array<{ surface: ChromeSurfaceRef; leaseId: string }> = [];
 
@@ -903,7 +870,7 @@ describe("own-screen remote browser shell", () => {
         leaseCalls.push({ path: contractPath, body: init?.body });
         if (contractPath.endsWith("/surface")) {
           return new Response(
-            JSON.stringify({ surface: { id: "lease-home-1", browserId: "global", mode: "pane" } }),
+            JSON.stringify({ surface: { id: "lease-home-1", browserId: "global", mode: "window" } }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -915,22 +882,11 @@ describe("own-screen remote browser shell", () => {
     });
 
     try {
-      harness.pageSlots.attach(
-        { connectionId: "home", surfaceId: "global", bounds: { x: 0, y: 0, width: 640, height: 480 } },
-        PAGE_MAIN_CALLER,
-      );
+      harness.pageSlots.openWindow(MANAGED_SURFACE, PAGE_MAIN_CALLER);
       await vi.waitFor(() => {
         expect(leaseCalls).toContainEqual({
           path: "/api/v1/browser/objectives/global/surface",
-          body: { action: "open", mode: "pane" },
-        });
-      });
-
-      await harness.chromeCtrl.byActionName["chrome.detach"]({ surface: MANAGED_SURFACE }, CHROME_MAIN_CALLER);
-      await vi.waitFor(() => {
-        expect(leaseCalls).toContainEqual({
-          path: "/api/v1/browser/objectives/global/surface",
-          body: { action: "mode", id: "lease-home-1", mode: "window" },
+          body: { action: "open", mode: "window" },
         });
       });
 
@@ -1005,12 +961,9 @@ describe("own-screen remote browser shell", () => {
       });
 
       try {
-        harness.pageSlots.attach(
-          { connectionId: "conn-remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
-          PAGE_MAIN_CALLER,
-        );
+        harness.pageSlots.openWindow(REMOTE_SURFACE, PAGE_MAIN_CALLER);
         await vi.waitFor(() => {
-          expect(harness.latestFor("main")?.chrome?.activeTabId).toBe("tab-1");
+          expect(harness.latestFor("detached-1")?.chrome?.activeTabId).toBe("tab-1");
           expect(timers.filter((t) => !t.cancelled && t.delayMs === 1_500)).toHaveLength(1);
         });
         expect(openedTabs).toEqual([]);

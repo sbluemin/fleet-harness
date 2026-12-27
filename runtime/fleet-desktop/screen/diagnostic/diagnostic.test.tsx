@@ -368,24 +368,16 @@ describe("Diagnostic screen", () => {
         },
       },
       pages: {
-        async attach(args) {
-          realCalls.push({ method: "pages.attach", args });
-          return { ok: true };
-        },
         async setBounds(args) {
           realCalls.push({ method: "pages.setBounds", args });
-          return { ok: true };
-        },
-        async detach(args) {
-          realCalls.push({ method: "pages.detach", args });
           return { ok: true };
         },
         async selectSpace(args) {
           realCalls.push({ method: "pages.selectSpace", args });
           return { ok: true };
         },
-        async focusWindow(args) {
-          realCalls.push({ method: "pages.focusWindow", args });
+        async openWindow(args) {
+          realCalls.push({ method: "pages.openWindow", args });
           return { ok: true };
         },
         async closeWindow(args) {
@@ -465,7 +457,6 @@ describe("Diagnostic screen", () => {
         connectionsSocketClosed: () => () => {},
         pagesViewportChanged: () => () => {},
         pagesPresentationChanged: () => () => {},
-        pagesHostRequest: () => () => {},
         pagesAttachment: () => () => {},
         chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},

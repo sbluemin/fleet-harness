@@ -65,7 +65,6 @@ export interface MoreMenuProps {
   readonly onNavigate?: (url: string) => void;
   readonly onClose: () => void;
   readonly onOpenSpaces?: () => void;
-  readonly onToggleDetach?: () => void;
   readonly onAttachScreenshot: () => void;
   readonly onOpenAnnotate: () => void;
   readonly onChooseProfile: (profile: "default" | null) => void;
@@ -85,7 +84,6 @@ export function MoreMenu({
   onNavigate,
   onClose,
   onOpenSpaces,
-  onToggleDetach,
   onAttachScreenshot,
   onOpenAnnotate,
   onChooseProfile,
@@ -116,9 +114,8 @@ export function MoreMenu({
   const showCollapsedBackForward = !viewLocked && overflow?.collapseBackForward === true;
   const showCollapsedReload = !viewLocked && overflow?.collapseReload === true;
   const showCollapsedSpaces = overflow?.collapseSpaces === true;
-  const showCollapsedDetach = overflow?.collapseDetach === true;
   const hasCollapsedControls =
-    showCollapsedBackForward || showCollapsedReload || showCollapsedSpaces || showCollapsedDetach;
+    showCollapsedBackForward || showCollapsedReload || showCollapsedSpaces;
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -295,30 +292,6 @@ export function MoreMenu({
                 <span className="fc-menu-body">
                   <strong>{t("spaces.title")}</strong>
                   <span className="fc-help">{addressModel.spaceDisplayName}</span>
-                </span>
-              </button>
-            )}
-
-            {showCollapsedDetach && (
-              <button
-                className="fc-menu-item"
-                type="button"
-                role="menuitem"
-                data-fc-overflow-item="detach"
-                onClick={() => {
-                  onClose();
-                  if (onToggleDetach) {
-                    onToggleDetach();
-                  } else if (state.mode === "window") {
-                    void actions.reattach({ surface: state.surface });
-                  } else {
-                    void actions.detach({ surface: state.surface });
-                  }
-                }}
-              >
-                <span className="fc-menu-glyph" aria-hidden="true">{addressModel.detachGlyph}</span>
-                <span className="fc-menu-body">
-                  <strong>{addressModel.detachLabel}</strong>
                 </span>
               </button>
             )}

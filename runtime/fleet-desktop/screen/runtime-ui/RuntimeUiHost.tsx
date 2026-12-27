@@ -68,9 +68,7 @@ export interface RuntimeUiHostProps {
  * - Decides ONCE when the dialog opens (never relocating while open).
  * - If `.console-area` fits the dialog comfortably, renders inline inside `.console-area-popup-root`
  *   without acquiring `slots.popups.hold()`.
- * - If `.console-area` is too narrow/short (e.g. browser pane open in a 1000–1200px window where
- *   `.console-area` sits at 600px) or absent, escalates onto `slots.popups` (`primary` slot, `hold()`)
- *   so the dialog floats cleanly across the Console / native browser page boundary.
+ * - If `.console-area` is too small or absent, use the primary popup slot.
  */
 export function RuntimeUiHost({
   bridge,

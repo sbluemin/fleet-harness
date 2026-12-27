@@ -17,7 +17,6 @@ import type {
   ChromeBridgeClient,
   ChromeLang,
   ChromeSnapshot,
-  ChromeSurfaceMode,
 } from "../../../bridge/chrome.js";
 import { BrowserChrome } from "../BrowserChrome.js";
 import type { ChromeLocalModalRequest, ChromePopoverRequest, PopupLayerSlot, RemoteFramePacket } from "../types.js";
@@ -50,10 +49,10 @@ const SAMPLE_SCREEN_POPUPS: readonly SamplePopupSpec[] = [
   {
     id: "popup-01-conversation-dock",
     title: "앱 메뉴 (#sidebar-emblem-menu)",
-    subtitle: "Console 상단에서 열려 브라우저 칸 경계(880px) 위로 겹침",
+    subtitle: "Console 상단에서 열려 미리보기 경계(880px) 위로 겹침",
     isModal: false,
     rect: { left: 740, top: 56, width: 248 },
-    items: ["새 사령관 만들기", "원격 Console 연결", "브라우저 칸 토글", "설정"],
+    items: ["새 사령관 만들기", "원격 Console 연결", "브라우저 열기", "설정"],
   },
   {
     id: "popup-02-quota-summary",
@@ -199,7 +198,7 @@ function readInitialParams(): {
       ["active", "agent-locked", "empty", "unavailable-shared", "disconnected"] as const,
       resolved?.options?.scenario ?? "active",
     ),
-    surfaceMode: pick("surface", ["pane", "window"] as const, resolved?.options?.surfaceMode ?? "pane"),
+    surfaceMode: "window",
     lang: pick("lang", ["ko", "en"] as const, "ko"),
     platform: pick("platform", ["darwin", "win32"] as const, resolved?.options?.platform ?? "darwin"),
     spaceId: resolved?.options?.spaceId ?? "default",
@@ -338,10 +337,6 @@ export function ChromePreviewApp(): ReactElement {
       } else if (key === "selectSpace") {
         const { spaceId } = args as { spaceId: string };
         setOptions((prev) => ({ ...prev, spaceId }));
-      } else if (key === "detach") {
-        setOptions((prev) => ({ ...prev, surfaceMode: "window" }));
-      } else if (key === "reattach") {
-        setOptions((prev) => ({ ...prev, surfaceMode: "pane" }));
       } else if (key === "suggest") {
         return {
           suggestions: PREVIEW_SUGGESTIONS,
@@ -382,8 +377,6 @@ export function ChromePreviewApp(): ReactElement {
       closeTab: mockCall("closeTab"),
       selectSpace: mockCall("selectSpace"),
       setStripPrefs: mockCall("setStripPrefs"),
-      detach: mockCall("detach"),
-      reattach: mockCall("reattach"),
       requestHide: mockCall("requestHide"),
       openExternal: mockCall("openExternal"),
       setDraft: mockCall("setDraft"),
@@ -459,7 +452,7 @@ export function ChromePreviewApp(): ReactElement {
         mode: resolved.options?.mode ?? "managed",
         layout: resolved.options?.layout ?? "vertical-collapsed",
         scenario: resolved.options?.scenario ?? "active",
-        surfaceMode: resolved.options?.surfaceMode ?? "pane",
+        surfaceMode: "window",
         lang: prev.lang,
         platform: resolved.options?.platform ?? prev.platform,
         spaceId: resolved.options?.spaceId ?? "default",
@@ -545,19 +538,6 @@ export function ChromePreviewApp(): ReactElement {
                 <option value="empty">Empty Space</option>
                 <option value="unavailable-shared">Unavailable (Shared)</option>
                 <option value="disconnected">Remote Disconnected</option>
-              </select>
-            </label>
-
-            <label>
-              Surface
-              <select
-                value={options.surfaceMode}
-                onChange={(event) =>
-                  setOptions((prev) => ({ ...prev, surfaceMode: event.currentTarget.value as ChromeSurfaceMode }))
-                }
-              >
-                <option value="pane">Pane</option>
-                <option value="window">Detached Window</option>
               </select>
             </label>
 

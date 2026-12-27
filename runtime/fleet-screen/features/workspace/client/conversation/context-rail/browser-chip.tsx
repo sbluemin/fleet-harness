@@ -9,11 +9,10 @@ import { getActiveServer } from "../../../../../core/client/src/runtime/server-b
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
 import {
-  toggleBrowserPane,
+  openBrowserWindow,
   useBrowserDriving,
   useBrowserSurface,
 } from "../../../../browser/client/browser-surface.js";
-import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../../browser/client/browser-viewer-shell.js";
 import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../../components/caption-actions.js";
 
@@ -28,7 +27,7 @@ export interface BrowserRailChipModel {
   readonly label: string;
   /** 말풍선 한 줄 — 지금 상태, 또는 쓸 수 없는 까닭. */
   readonly detail: string;
-  /** 칸이나 독립 창으로 열려 있다(활성 하이라이트). */
+  /** 독립 창으로 열려 있다(활성 하이라이트). */
   readonly open: boolean;
   /** 에이전트가 브라우저를 쓰는 중이다(오로라 점). */
   readonly driving: boolean;
@@ -42,7 +41,7 @@ export interface BrowserRailChipModel {
 }
 
 /**
- * 대화 우측 레일 맨 아래의 플릿 브라우저 칩 상태. 옛 사이드바 둥근 단추와 같은 판정이다 — 누르면 칸을 여닫고(독립 창이면 앞으로 부른다),
+ * 대화 우측 레일 맨 아래의 플릿 브라우저 칩 상태. 옛 사이드바 둥근 단추와 같은 판정이다 — 누르면 독립 창을 열거나 앞으로 부르고,
  * 원격 Desktop에서는 보기·원격 셸을 열며, 네이티브 페이지 슬롯이 없는 웹에서는 비활성으로 잠그지 않고 Fleet Desktop 진입 경로 안내를 연다.
  */
 export function useBrowserRailChip(): BrowserRailChipModel {
@@ -50,23 +49,21 @@ export function useBrowserRailChip(): BrowserRailChipModel {
   const engine = useBrowserEngine();
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
-  // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const hasPageSlot = (useOptionalScreenSlots()?.pages ?? null) !== null;
+  const hasPageSlot = useOptionalScreenSlots()?.pages != null;
   const desktopEntry = !hasPageSlot;
-  const viewerShell = useBrowserViewerShell();
   const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const remoteOffline = engine?.surfaceMode === "remote" && !engine.available;
   const open = surface !== null;
-  const unavailable = desktopEntry ? false : (engineMissing || (streamedShell && !viewerShell));
+  const unavailable = !desktopEntry && engineMissing;
   const detail = desktopEntry
     ? t("terminal.browser.desktopEntry.bubble")
     : viewer || remoteOffline
-    ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : open ? "terminal.browser.state.open" : "terminal.browser.state.viewer")
+    ? t(!hasPageSlot ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : open ? "terminal.browser.state.open" : "terminal.browser.state.viewer")
     : engineMissing
     ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
-    : t(surface?.mode === "window" ? "terminal.browser.state.window" : open ? "terminal.browser.state.open" : driving ? "terminal.browser.agentUsing" : "terminal.browser.state.closed");
+    : t(open ? "terminal.browser.state.window" : driving ? "terminal.browser.agentUsing" : "terminal.browser.state.closed");
   return {
     title: t("terminal.browser.title"),
     label: t("terminal.browser.chip"),
@@ -78,8 +75,7 @@ export function useBrowserRailChip(): BrowserRailChipModel {
     executionStatus: engine?.executionHost.status ?? null,
     toggle: () => {
       if (desktopEntry || unavailable) return;
-      if (streamedShell) toggleBrowserViewerShell();
-      else toggleBrowserPane();
+      openBrowserWindow();
     },
   };
 }

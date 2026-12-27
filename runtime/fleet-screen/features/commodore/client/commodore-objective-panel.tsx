@@ -112,10 +112,6 @@ function isViewportResizing(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.viewportResizing === "true";
 }
 
-function isBrowserPanelMotion(): boolean {
-  return typeof document !== "undefined" && document.documentElement.dataset.browserPanelMotion === "true";
-}
-
 /** 같은 목록 안에서 상세로 이동할 때만 초점을 옮긴다. 소유자가 달라지면 스크롤과 복귀할 행을 버린다. */
 export function useObjectivePanelList(
   owner: string,
@@ -395,7 +391,7 @@ export interface ObjectivePanelShellTab {
 
 /**
  * 사령관·지휘관·제독 우측 패널의 공용 외곽 셸.
- * 도킹 분할선·임계 감쇠 스프링·드로어 스크림·1024px 사이드바 동반 축소·브라우저 동반 전환·Escape 닫기를 공유한다.
+ * 도킹 분할선·임계 감쇠 스프링·드로어 스크림·1024px 사이드바 동반 축소·Escape 닫기를 공유한다.
  */
 export function ObjectivePanelShell({
   contextKey,
@@ -466,7 +462,6 @@ export function ObjectivePanelShell({
   }, [isDrawerViewport]);
 
   const [mountedForExit, setMountedForExit] = useState(visible);
-  const browserMotionRevealRef = useRef(false);
   const springRef = useRef<PanelSpringRuntime>({
     p: visible ? 1 : 0,
     v: 0,
@@ -606,25 +601,6 @@ export function ObjectivePanelShell({
       settleSpring(visible ? 1 : 0, false);
       setMountedForExit(visible);
       if (host) host.inert = !visible;
-      return;
-    }
-
-    if (isBrowserPanelMotion() && modeChanged && !isDrawerViewport && visible) {
-      // 브라우저 닫힘 전환이 좁은 폭(드로어)에서 넓은 폭(도킹)으로 복귀할 때는
-      // 독립 스프링 대신 BrowserColumn 스프링이 0px → 정착 폭까지 한 박자로 펼친다.
-      browserMotionRevealRef.current = true;
-      springRef.current.p = 1;
-      springRef.current.v = 0;
-      springRef.current.target = 1;
-      springRef.current.from = 1;
-      springRef.current.speed = 0;
-      springRef.current.active = false;
-      setMountedForExit(true);
-      if (splitRef.current) {
-        splitRef.current.setAttribute("data-browser-motion-reveal", "true");
-        splitRef.current.classList.add("is-animating");
-        splitRef.current.inert = false;
-      }
       return;
     }
 
@@ -810,14 +786,7 @@ export function ObjectivePanelShell({
   const shouldRender = contextSwitched ? visible : (visible || mountedForExit);
   if (!shouldRender) return null;
 
-  const browserMotionActive = isBrowserPanelMotion();
-  if (!browserMotionActive || isDrawerViewport || !visible || contextSwitched) {
-    browserMotionRevealRef.current = false;
-  } else if (prevContextRef.current.isDrawerViewport) {
-    browserMotionRevealRef.current = true;
-  }
-  const browserMotionReveal = browserMotionRevealRef.current;
-  const isEnteringOrClosing = !contextSwitched && !browserMotionReveal && visible !== prevContextRef.current.visible;
+  const isEnteringOrClosing = !contextSwitched && visible !== prevContextRef.current.visible;
   const instantTransition = prefersReducedMotion() || isViewportResizing() || widthSplit.dragging || typeof requestAnimationFrame !== "function";
   const renderAnimating = !contextSwitched && (springRef.current.active || (isEnteringOrClosing && !instantTransition));
   const renderP = contextSwitched
@@ -826,7 +795,7 @@ export function ObjectivePanelShell({
   const closing = !visible;
 
   const holdClosedRender = closing && !renderAnimating && renderP <= 0;
-  const lockMotionRender = renderAnimating || holdClosedRender || browserMotionReveal;
+  const lockMotionRender = renderAnimating || holdClosedRender;
   const openingGuardRender = visible && renderAnimating && renderP < OPENING_POINTER_GUARD_THRESHOLD;
 
   const drawerStyle: CSSProperties | undefined = isDrawerViewport && lockMotionRender
@@ -897,18 +866,14 @@ export function ObjectivePanelShell({
     </div>
   );
 
-  const splitStyle: CSSProperties | undefined = browserMotionReveal
-    ? undefined
-    : renderAnimating
+  const splitStyle: CSSProperties | undefined = renderAnimating
       ? { width: `${renderP * settledSplitWidth}px` }
       : holdClosedRender
         ? { width: "0px" }
         : undefined;
   const trackStyle: CSSProperties = {
     width: `${settledSplitWidth}px`,
-    ...(browserMotionReveal
-      ? {}
-      : renderAnimating
+    ...(renderAnimating
         ? { opacity: objectivePanelOpacity(renderP) }
         : holdClosedRender
           ? { opacity: 0 }
@@ -941,7 +906,6 @@ export function ObjectivePanelShell({
           className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}${lockMotionRender ? " is-animating" : ""}`}
           style={splitStyle}
           data-objective-panel-split=""
-          data-browser-motion-reveal={browserMotionReveal ? "true" : undefined}
           data-closing={closing ? "true" : undefined}
           data-opening-guard={openingGuardRender ? "true" : undefined}
           aria-hidden={closing ? "true" : undefined}

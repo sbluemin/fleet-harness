@@ -222,7 +222,7 @@ export interface ColumnSplitDividerProps {
   readonly label: string;
   /** `useColumnSplitWidth`가 반환한 분할 상태. */
   readonly split: UseColumnSplitWidthResult;
-  /** 호출부 식별용 추가 클래스(예: `browser-column-divider`). */
+  /** 호출부 식별용 추가 클래스(예: `objective-panel-divider`). */
   readonly className?: string;
 }
 

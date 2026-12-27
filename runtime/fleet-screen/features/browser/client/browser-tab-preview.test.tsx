@@ -37,7 +37,7 @@ const emitChannel = (channel: string, payload: unknown) => {
 const { ComputerScreenShareProvider } = await import("../../computer-use/client/computer-screen-share.js");
 const {
   openBrowserHandoffTab,
-  openBrowserPane,
+  openBrowserWindow,
   resetBrowserSurfaceStateForTests,
   resolveActiveBrowserPageSurface,
 } = await import("./browser-surface.js");
@@ -612,31 +612,14 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".fc-share-stack-lightbox-backdrop")).toBeNull();
     expect(mem1Card.querySelector("canvas.browser-tab-preview-canvas")).toBe(mem1Canvas);
 
-    // Partial docking: dock tab-cmd -> unsubscribes ONLY tab-cmd; remaining 3 tabs stay subscribed
-    const surface = selectSpaceSpy.mock.calls[0]![0];
+    // Independent windows leave conversation previews subscribed.
     act(() => {
-      pages!.setPresentation(surface, "attached");
+      pages!.setPresentation(selectSpaceSpy.mock.calls[0]![0], "detached");
       emitChannel("browser:state", { browserId: "global", activeTabId: "tab-cmd" });
     });
     await flushMicrotasks(10);
-
-    expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).toBeNull();
-    expect(unsubscribedTabs()).toContain("tab-cmd");
-    expect(unsubscribedTabs()).not.toContain("tab-self");
-    expect(unsubscribedTabs()).not.toContain("tab-mem-1");
-    expect(unsubscribedTabs()).not.toContain("tab-mem-2");
-
-    // Undocking restores tab-cmd card and re-subscribes it at high quality
-    act(() => {
-      pages!.setPresentation(surface, "none");
-    });
-    await flushMicrotasks(10);
     expect(node.querySelector('[data-browser-preview-tab="tab-cmd"]')).not.toBeNull();
-    act(() => {
-      for (const observer of FakeIntersectionObserver.instances) observer.trigger(true);
-    });
-    await flushMicrotasks(10);
-    expect(subscribedTabs().filter((s) => s.targetId === "tab-cmd")).toHaveLength(2);
+    expect(unsubscribedTabs()).toEqual([]);
 
     // Terminate ONLY memberTwo -> unsubscribes tab-mem-2 while remaining 3 cards keep live stream canvases
     act(() => {
@@ -1043,8 +1026,8 @@ describe("BrowserTabPreviewCard", () => {
     // 1. Browser was open on Alpha's example.org (different from Alpha's working tab example.com).
     const surface = resolveActiveBrowserPageSurface()!;
     act(() => {
-      openBrowserPane();
-      pages!.setPresentation(surface, "attached");
+      openBrowserWindow();
+      pages!.setPresentation(surface, "detached");
       emitChannel("browser:state", {
         browserId: "global",
         driving: true,
@@ -1242,7 +1225,7 @@ describe("BrowserTabPreviewCard", () => {
     });
     expect(node.querySelector('[data-browser-return-action]')).toBeNull();
 
-    // 3. When browser was originally closed, returning offers Chat only and closes the pane on click.
+    // 3. When browser was originally closed, returning offers Chat only and closes the window on click.
     act(() => {
       pages!.setPresentation(surface, "none");
     });
@@ -1251,7 +1234,7 @@ describe("BrowserTabPreviewCard", () => {
       await openBrowserHandoffTab(`commodore:${CMD_2}`, "tab-beta");
     });
     act(() => {
-      pages!.setPresentation(surface, "attached");
+      pages!.setPresentation(surface, "detached");
       emitChannel("browser:state", {
         browserId: "global",
         driving: true,

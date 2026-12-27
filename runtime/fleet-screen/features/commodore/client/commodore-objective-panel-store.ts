@@ -1,7 +1,7 @@
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { OpenObjectiveDetailRequest } from "../../objectives/client/unified-detail-nav.js";
 import { useSyncExternalStore } from "react";
-import { getConsoleAreaWidth, useConsoleAreaMotionTargetWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
 import type { ColumnSplitWidthSpec } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
@@ -138,26 +138,10 @@ export function useObjectivePanelDrawerMode(): {
   readonly dockStageWidth: number;
   readonly areaWidth: number;
 } {
-  const rectAreaWidth = useConsoleAreaRect().width;
-  const motionTargetAreaWidth = useConsoleAreaMotionTargetWidth();
-  const { width: measuredStageWidth, left: stageLeft } = useConversationStageGeometry();
+  const areaWidth = useConsoleAreaRect().width;
+  const { width: stageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
-  const areaWidth = motionTargetAreaWidth ?? rectAreaWidth;
-  // 브라우저 닫힘 복귀 목표 폭이 예고된 경우 BrowserColumn의 자동 사이드바 축소(< 1140px)와 동일한 목표 폭으로
-  // 스테이지를 계산해 1024px 구간에서 이미 축소된 사이드바 때문에 드로어 모드에 갇히지 않게 한다.
-  const targetSidebarWidth = motionTargetAreaWidth !== null
-    ? (
-      motionTargetAreaWidth < OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.manualCompact
-        ? sideBar.compactWidth
-        : sideBar.width
-    )
-    : 0;
-  const stageWidth = motionTargetAreaWidth !== null
-    ? Math.max(0, motionTargetAreaWidth - targetSidebarWidth)
-    : measuredStageWidth;
-  const reclaimPx = motionTargetAreaWidth !== null
-    ? 0
-    : sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
+  const reclaimPx = sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
   return {
     isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,

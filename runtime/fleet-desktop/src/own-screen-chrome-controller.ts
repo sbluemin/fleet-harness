@@ -25,7 +25,6 @@ import {
   type ChromeRemoteStreamControlInput,
   type ChromeSnapshot,
   type ChromeSuggestSettings,
-  type ChromeSurfaceMode,
   type ChromeSurfaceRef,
   type ChromeTabsOrientation,
   type ChromeViewportPanInput,
@@ -66,8 +65,7 @@ import type { PageSlotController } from "./page-slot-controller.js";
  * Unified `--own-screen` Fleet Browser chrome & remote shell controller.
  *
  * Drives the SAME React `BrowserChrome` (+ `RemoteFrameStage`) across all 3 operating modes
- * (`managed`, `remote-control`, `view-only`) and both presentations (main pane + detached
- * `browser-window.html`), with:
+ * (`managed`, `remote-control`, `view-only`) in `browser-window.html`, with:
  * - zero chrome coordinate math (all bounds flow through `pages.setBounds` / `popups.setSlots`),
  * - zero injected legacy chrome documents or console-message IPC,
  * - strict per-window / per-surface isolation on `chrome.snapshot` and `/chrome-frames/...`,
@@ -115,8 +113,7 @@ export interface OwnScreenChromeControllerDeps extends ChromePresenceHooks {
     PageSlotController<any>,
     | "getPresentation"
     | "getSurfaceWindowId"
-    | "openDetachedWindow"
-    | "reattachToPane"
+    | "getDetachedWindow"
   >;
   readonly getConnectionInfo: (connectionId: string) => OwnScreenChromeConnectionInfo | null;
   /** Authenticated Console fetch for a locally managed connection (includes lock token & owner headers). */
@@ -143,11 +140,6 @@ export interface OwnScreenChromeControllerDeps extends ChromePresenceHooks {
     readonly onClose: (event: { readonly code: number; readonly reason: string }) => void;
   }) => Promise<RemoteViewerStreamOpenResult>;
   readonly getWindowMetrics: (windowId: string) => OwnScreenChromeWindowMetrics;
-  readonly emitHostRequest: (payload: {
-    readonly connectionId: string;
-    readonly surfaceId: string;
-    readonly action: "show" | "hide";
-  }) => void;
   readonly emitAttachment: (payload: ChromeAttachmentEventPayload) => void;
   readonly openExternal: (url: string) => void;
   readonly stripStore?: OwnScreenChromeStripStore;
@@ -194,18 +186,13 @@ export interface OwnScreenChromeController {
     request: Request,
     options?: { readonly allowedWindowId?: string; readonly disallowedWindowId?: string },
   ): Response;
-  /** Register main screen document target for `chrome.snapshot` delivery. */
-  attachMainWindow(
-    windowId: string,
-    send: (topic: ChromeBridgeTopic, snapshot: ChromeSnapshot) => void,
-  ): () => void;
   /** Register a detached browser window document target for its single bound surface. */
   attachDetachedWindow(
     windowId: string,
     surface: ChromeSurfaceRef,
     send: (topic: ChromeBridgeTopic, snapshot: ChromeSnapshot) => void,
   ): () => void;
-  /** Sync surface lifecycle after `pages.attach`, `pages.detach`, detach/reattach, or OS close. */
+  /** Sync surface lifecycle after a browser window opens or closes. */
   syncSurfacePresentation(surface: ChromeSurfaceRef): void;
   /** Update managed browser snapshot pushed by `browserHost` / `browser-views.ts`. */
   applyManagedSurface(
@@ -756,7 +743,6 @@ interface SurfaceEntry {
   readonly ref: ChromeSurfaceRef;
   readonly key: string;
   readonly spaces: BrowserSpaceView;
-  mode: ChromeSurfaceMode;
   browserId: string;
   managedChrome: ManagedBrowserChrome | null;
   managedOrigin: string | null;
@@ -848,7 +834,7 @@ export function createOwnScreenChromeController(
     const remote = entry.remote;
     if (!remote) return;
     const presentation = deps.pageSlots.getPresentation(entry.ref);
-    const visible = presentation === "attached" || presentation === "detached";
+    const visible = presentation === "detached";
     const wantTabId =
       visible && remote.active && remote.snapshot?.executionHost.status === "connected"
         ? remote.viewedTabId
@@ -896,7 +882,6 @@ export function createOwnScreenChromeController(
         ref: { connectionId: ref.connectionId, surfaceId: ref.surfaceId },
         key,
         spaces: createBrowserSpaceView(),
-        mode: deps.pageSlots.getPresentation(ref) === "detached" ? "window" : "pane",
         browserId: VIEWER_BROWSER_ID,
         managedChrome: null,
         managedOrigin: null,
@@ -925,8 +910,6 @@ export function createOwnScreenChromeController(
     if (disposed) return;
     const windowId = deps.pageSlots.getSurfaceWindowId(entry.ref);
     if (!windowId) return;
-    const presentation = deps.pageSlots.getPresentation(entry.ref);
-    entry.mode = presentation === "detached" ? "window" : "pane";
 
     const chrome = derivedChromeFor(entry);
     const spaceRequest = entry.spaces.observe(chrome);
@@ -937,10 +920,7 @@ export function createOwnScreenChromeController(
     const pendingSpaceId = pendingSelectedSpaces.get(entry.key);
     if (pendingSpaceId !== undefined && chrome && chrome.spaces.some((space) => space.id === pendingSpaceId)) {
       pendingSelectedSpaces.delete(entry.key);
-      const caller =
-        presentation === "detached"
-          ? ({ kind: "detached-window", windowId, surface: entry.ref } as const)
-          : ({ kind: "screen", windowId } as const);
+      const caller = { kind: "detached-window", windowId, surface: entry.ref } as const;
       void bundle.handlers.selectSpace({ surface: entry.ref, spaceId: pendingSpaceId }, caller);
       return;
     }
@@ -981,7 +961,7 @@ export function createOwnScreenChromeController(
       surface: entry.ref,
       lang: deps.lang(),
       platform: deps.platform,
-      mode: entry.mode,
+      mode: "window",
       chrome: effectiveChrome,
       spaceId: entry.spaces.current(),
       pinned: entry.pinned,
@@ -1014,8 +994,8 @@ export function createOwnScreenChromeController(
     const presentation = deps.pageSlots.getPresentation(entry.ref);
     const surfacePath = `/api/v1/browser/objectives/${encodeURIComponent(entry.browserId)}/surface`;
 
-    if (presentation === "attached" || presentation === "detached") {
-      const wantMode: "pane" | "window" = presentation === "detached" ? "window" : "pane";
+    if (presentation === "detached") {
+      const wantMode = "window";
       if (entry.managedSurfaceLeaseId === null) {
         if (entry.managedSurfaceLeaseSyncInFlight) return;
         entry.managedSurfaceLeaseSyncInFlight = true;
@@ -1047,7 +1027,7 @@ export function createOwnScreenChromeController(
             entry.managedSurfaceLeaseSyncInFlight = false;
             if (disposed) return;
             const latestPresentation = deps.pageSlots.getPresentation(entry.ref);
-            const latestMode = latestPresentation === "detached" ? "window" : latestPresentation === "attached" ? "pane" : null;
+            const latestMode = latestPresentation === "detached" ? "window" : null;
             if (latestMode === null && entry.managedSurfaceLeaseId !== null) {
               syncManagedSurfaceLease(entry);
             } else if (
@@ -1159,9 +1139,6 @@ export function createOwnScreenChromeController(
       if (!entry) return null;
       const windowId = deps.pageSlots.getSurfaceWindowId(ref);
       if (!windowId) return null;
-      const presentation = deps.pageSlots.getPresentation(ref);
-      const mode: ChromeSurfaceMode = presentation === "detached" ? "window" : "pane";
-      entry.mode = mode;
       const kind = surfaceKindOf(entry);
       const chrome = derivedChromeFor(entry);
       const latest = publisher.getLatest(ref);
@@ -1172,7 +1149,7 @@ export function createOwnScreenChromeController(
         ref: entry.ref,
         windowId,
         kind,
-        mode,
+        mode: "window",
         browserId: chrome?.browserId ?? entry.browserId,
         chrome,
         spaceId: entry.spaces.current(),
@@ -1248,19 +1225,8 @@ export function createOwnScreenChromeController(
           if (kind !== "managed") return;
           deps.onViewportPanInput?.(entry.ref, input);
         },
-        detachToWindow() {
-          deps.hidePasswordRevealForSurface?.(entry.ref);
-          const opened = deps.pageSlots.openDetachedWindow(entry.ref);
-          if (opened.ok) {
-            entry.mode = "window";
-            publishEntry(entry);
-          }
-        },
-        reattachToPane() {
-          deps.hidePasswordRevealForSurface?.(entry.ref);
-          deps.pageSlots.reattachToPane(entry.ref);
-          entry.mode = "pane";
-          publishEntry(entry);
+        closeWindow() {
+          deps.pageSlots.getDetachedWindow(windowId)?.close();
         },
         getLocalPasswordPrompt: () => (kind === "managed" ? entry.localPasswordPrompt : null),
         runLocalPasswordAction:
@@ -1320,24 +1286,9 @@ export function createOwnScreenChromeController(
     },
   };
 
-  // `PageSlotController` is the sole authority for `pages.presentationChanged` and
-  // `reattachToPane`'s `pages.hostRequest("show")`, so chrome handlers only emit `hide`
-  // host requests and attachments (preventing duplicate presentation/show events).
   const bundle = createChromeBridgeHandlers({
     resolver,
-    pageEvents: {
-      emitPresentationChanged() {
-        // Owned by `PageSlotController` (`openDetachedWindow` / `reattachToPane` / OS close).
-      },
-      emitHostRequest(payload) {
-        if (payload.action === "hide") {
-          deps.emitHostRequest(payload);
-        }
-      },
-      emitAttachment(payload) {
-        deps.emitAttachment(payload);
-      },
-    },
+    pageEvents: { emitAttachment: deps.emitAttachment },
     lang: deps.lang,
     issueRemoteFrameTicket: ({ surface, tabId, windowId }) =>
       remoteFrames.issueTicket({ surface, tabId, windowId }),
@@ -1376,14 +1327,6 @@ export function createOwnScreenChromeController(
     remoteFrames,
     handleChromeFramesRequest,
 
-    attachMainWindow(windowId, send) {
-      const unregister = publisher.registerTarget({ kind: "screen", windowId, send });
-      return () => {
-        unregister();
-        remoteFrames.closeWindow(windowId);
-      };
-    },
-
     attachDetachedWindow(windowId, surface, send) {
       const unregister = publisher.registerTarget({
         kind: "detached-window",
@@ -1421,7 +1364,6 @@ export function createOwnScreenChromeController(
       }
 
       const entry = ensureSurface(surface);
-      entry.mode = presentation === "detached" ? "window" : "pane";
       const conn = deps.getConnectionInfo(surface.connectionId);
       if (conn && !conn.managed) {
         startRemoteSessionIfNeeded(entry);
@@ -1516,11 +1458,7 @@ export function createOwnScreenChromeController(
       const chrome = derivedChromeFor(entry);
       if (!chrome || !chrome.spaces.some((space) => space.id === spaceId)) return;
       pendingSelectedSpaces.delete(key);
-      const presentation = deps.pageSlots.getPresentation(surface);
-      const caller =
-        presentation === "detached"
-          ? ({ kind: "detached-window", windowId, surface } as const)
-          : ({ kind: "screen", windowId } as const);
+      const caller = { kind: "detached-window", windowId, surface } as const;
       void bundle.handlers.selectSpace({ surface, spaceId }, caller);
     },
 

@@ -40,7 +40,7 @@ import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, 
 import { useAvatarAccent } from "../avatar-accent.js";
 import { pluginRuntimeState } from "../../../execution/client/objective-activity.js";
 import { BROWSER_COMPANION_ID } from "../../../execution/client/agent/browser-companion.js";
-import { openBrowserPane, closeBrowserSurface, useBrowserSurface } from "../../../browser/client/browser-surface.js";
+import { openBrowserWindow, closeBrowserSurface, useBrowserSurface } from "../../../browser/client/browser-surface.js";
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import {
@@ -714,7 +714,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const activeStageView = activeStageViewId === null ? null : stageViews.find((view) => view.id === activeStageViewId) ?? null;
   const stageViewOpen = activeStageView !== null;
   useEffect(() => onStageViewOpen(() => { theWorld.suspend(); }), [theWorld]);
-  useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
+  useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0);
   const origin = useTaskforceOrigin();
   useEffect(() => {
     if (origin && !surface && stageSubject && stageSubject.id !== origin.objectiveId) setTaskforceOrigin(null);
@@ -1050,7 +1050,7 @@ function sameHiddenTools(a: readonly HiddenTool[], b: readonly HiddenTool[]): bo
  * - 칩 옆 묶음: pill(칩) 오른쪽에 바로 이어 선다 — 도구(Theater 도구 → 구분선 → Console 도구), 「⋯」, 승인 종 순서. 칩은 줄의
  *   가운데에 그대로 남는다(묶음은 폭 0 의 자리 표식에서 오른쪽으로 뻗고, 그 폭만큼 줄의 양쪽 여백이 같이 예약된다). 순서·켜짐·배지·말풍선·
  *   단축키 표기는 레일 도구(RailToolIcons · RailIcon) 그대로이고, 문맥은 보이는 대화의 Theater 라 도구를 누르면 그 Theater 로 열린다.
- * - 오른쪽 끝 묶음: 지구본(브라우저 문)과 그 앞의 브라우저 칸 자리. 작업 영역 맨 위 줄(.conversation-band)의 오른쪽 끝(Windows 캡션
+ * - 오른쪽 끝 묶음: 지구본(브라우저 문)과 그 앞의 브라우저 도구 자리. 작업 영역 맨 위 줄(.conversation-band)의 오른쪽 끝(Windows 캡션
  *   바로 왼쪽)에 선다 — 도구 분할이 열리고 닫혀도 같은 자리다.
  * 줄은 한 줄이다: 자리가 모자라면 칩 옆 묶음의 도구를 오른쪽 끝부터 걷어 「⋯」 메뉴에 모은다. 이름 pill 은 도구가 모두 걷힌 다음에야
  * 말줄임이 시작되고, 승인 종·지구본은 걷히지 않는다(승인 종이 가장 나중까지 남는다).
@@ -1058,7 +1058,7 @@ function sameHiddenTools(a: readonly HiddenTool[], b: readonly HiddenTool[]): bo
 function ConversationToolbar({ context, lead = null, tail = null, band }: { readonly context: RailToolContext; readonly lead?: ReactNode; readonly tail?: ReactNode; readonly band: HTMLDivElement | null }) {
   const t = useT();
   const toolsRef = useRef<HTMLSpanElement | null>(null);
-  // 오른쪽 끝 묶음(지구본 + 브라우저 칸 자리)과 그 안의 지구본 자리 — 줄의 오른쪽 예약을 이 폭으로 센다.
+  // 오른쪽 끝 묶음(지구본 + 브라우저 도구 자리)과 그 안의 지구본 자리 — 줄의 오른쪽 예약을 이 폭으로 센다.
   const endRef = useRef<HTMLSpanElement | null>(null);
   const leadRef = useRef<HTMLSpanElement | null>(null);
   const itemsRef = useRef<HTMLSpanElement | null>(null);
@@ -1658,19 +1658,19 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
 
   const activate = useCallback(() => setActiveObjective(objectiveRecord.id), [objectiveRecord.id]);
 
-  // ── 브라우저 — 메인 창 오른쪽 셸 칸 또는 독립 창에 선다 ──
+  // ── 브라우저 — 독립 창에 선다 ──
   const offersBrowser = descriptor?.companions?.some((panel) => panel.id === BROWSER_COMPANION_ID) === true;
-  // 칸이 여는 브라우저의 주인은 늘 이 대화의 루트다 — 구성원(자식 세션)은 Objective 이 아니라 루트의 브라우저를 함께 쓰므로,
+  // 독립 창의 브라우저의 주인은 늘 이 대화의 루트다 — 구성원(자식 세션)은 Objective 이 아니라 루트의 브라우저를 함께 쓰므로,
   // 구성원에 초점이 있을 때 링크로 열어도 그룹채팅과 같은 탭 집합이 열린다.
   // 브라우저 표면은 Console 전역 수명이므로 대화를 바꿔도 유지한다.
-  const openObjectiveBrowser = useCallback(() => { openBrowserPane(); }, []);
+  const openObjectiveBrowser = useCallback(() => { openBrowserWindow(); }, []);
   const closeBrowser = useCallback(() => { closeBrowserSurface(); }, []);
   const onCaptionCompanion = useCallback((companionPanelId: string, visible: boolean) => {
     if (companionPanelId !== BROWSER_COMPANION_ID) return;
     if (!visible) { closeBrowser(); return; }
     openObjectiveBrowser();
   }, [closeBrowser, openObjectiveBrowser]);
-  // 본문(채팅·CLI 링크 카드)의 「Objective 브라우저」 행은 묻지 않고 바로 칸에 연다 — 이미 고른 답이다.
+  // 본문(채팅·CLI 링크 카드)의 「Objective 브라우저」 행은 묻지 않고 바로 독립 창에 연다 — 이미 고른 답이다.
   const onBodyCompanion = useCallback((companionPanelId: string, visible: boolean) => {
     if (companionPanelId !== BROWSER_COMPANION_ID) return;
     if (visible) openObjectiveBrowser();

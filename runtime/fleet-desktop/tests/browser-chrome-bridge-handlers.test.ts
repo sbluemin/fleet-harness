@@ -1,3 +1,4 @@
+import { fakeBrowserWindow } from "./fixtures/browser-window.js";
 import { describe, expect, it, vi } from "vitest";
 import type { DesktopBrowserChrome } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { RemoteBrowserUploadFile } from "@fleet-console/protocol/desktop/browser-remote";
@@ -12,7 +13,6 @@ import {
   CHROME_BRIDGE_ACTION_LIST,
   CHROME_BRIDGE_ACTIONS_BY_NAME,
   CHROME_BRIDGE_TOPICS,
-  DETACHED_WINDOW_CHROME_ACTIONS,
   type ChromeControl,
   type ChromeCssRect,
   type ChromeInfoNotice,
@@ -42,13 +42,10 @@ import {
   createChromeAttachmentBroker,
   createChromeBridgeHandlers,
   createSingleConsoleSurfaceResolver,
-  notifyDetachedWindowClosed,
   type ChromeAttachmentEventPayload,
   type ChromeBridgeCaller,
   type ChromeBridgePageEvents,
   type ChromeConsoleRequestInit,
-  type ChromeHostRequestPayload,
-  type ChromePresentationChangedPayload,
   type ChromeSurfaceKind,
   type ChromeSurfaceUiPatch,
   type ResolvedChromeSurface,
@@ -92,8 +89,7 @@ interface FakeSurfaceHarness {
   readonly viewerQualities: string[];
   readonly localPasswordCalls: Array<{ readonly action: string; readonly username?: string; readonly origin?: string }>;
   readonly revealCalls: Array<{ readonly promptId: string; readonly rect: ChromeCssRect | null }>;
-  detachCount: number;
-  reattachCount: number;
+  closeCount: number;
   setControl(next: ChromeControl | null): void;
   setMode(next: ChromeSurfaceMode): void;
   setFetchHandler(handler: (path: string, init?: ChromeConsoleRequestInit) => Promise<Response> | Response): void;
@@ -161,14 +157,7 @@ function createFakeSurface(options: {
       setViewerQuality(quality) {
         viewerQualities.push(quality);
       },
-      detachToWindow() {
-        harness.detachCount += 1;
-        mode = "window";
-      },
-      reattachToPane() {
-        harness.reattachCount += 1;
-        mode = "pane";
-      },
+      closeWindow() { harness.closeCount += 1; },
       async runLocalPasswordAction(action, username, origin) {
         localPasswordCalls.push({ action, username, origin });
       },
@@ -194,8 +183,7 @@ function createFakeSurface(options: {
     viewerQualities,
     localPasswordCalls,
     revealCalls,
-    detachCount: 0,
-    reattachCount: 0,
+    closeCount: 0,
     setControl(next) { control = next; },
     setMode(next) { mode = next; },
     setFetchHandler(handler) { fetchHandler = handler; },
@@ -206,15 +194,11 @@ function createFakeSurface(options: {
 }
 
 function createFakePageEvents() {
-  const presentations: ChromePresentationChangedPayload[] = [];
-  const hostRequests: ChromeHostRequestPayload[] = [];
   const attachments: ChromeAttachmentEventPayload[] = [];
   const events: ChromeBridgePageEvents = {
-    emitPresentationChanged: (p) => presentations.push(p),
-    emitHostRequest: (r) => hostRequests.push(r),
     emitAttachment: (a) => attachments.push(a),
   };
-  return { events, presentations, hostRequests, attachments };
+  return { events, attachments };
 }
 
 describe("browser chrome bridge handler table & surface authorization", () => {
@@ -265,10 +249,6 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
     // Wrong screen window cannot touch another window's surface.
     await expect(bundle.dispatch("chrome.newTab", { surface: ref }, otherScreenCaller)).rejects.toThrow("bridge_rejected:unauthorized_frame");
-
-    // Detached window cannot call disallowed action (`chrome.detach`).
-    expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.detach")).toBe(false);
-    await expect(bundle.dispatch("chrome.detach", { surface: ref }, detachedOwn)).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
     // Detached window cannot act on a surface in pane mode or a different surface ref.
     await expect(bundle.dispatch("chrome.newTab", { surface: ref }, detachedOwn)).rejects.toThrow("bridge_rejected:unauthorized_frame");
@@ -394,7 +374,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
 
-    const { events, attachments, presentations, hostRequests } = createFakePageEvents();
+    const { events, attachments } = createFakePageEvents();
     const broker = createChromeAttachmentBroker({
       emitAttachment: (payload) => events.emitAttachment(payload),
       timeoutMs: 2_000,
@@ -444,24 +424,8 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     await expect(captured).resolves.toEqual({ delivered: true });
     expect(attachments[0]!.source).toBeUndefined();
 
-    // Host requests & presentation transitions follow Contract 6.4 (zero legacy POST :base/surface calls).
     await bundle.dispatch("chrome.requestHide", { surface: ref }, caller);
-    expect(hostRequests).toEqual([{ connectionId: "home", surfaceId: "s-1", action: "hide" }]);
-
-    await bundle.dispatch("chrome.detach", { surface: ref }, caller);
-    expect(fake.detachCount).toBe(1);
-    expect(presentations).toEqual([{ connectionId: "home", surfaceId: "s-1", presentation: "detached" }]);
-
-    const detachedCaller: ChromeBridgeCaller = { kind: "detached-window", windowId: "win-main", surface: ref };
-    await bundle.dispatch("chrome.reattach", { surface: ref }, detachedCaller);
-    expect(fake.reattachCount).toBe(1);
-    expect(presentations[1]).toEqual({ connectionId: "home", surfaceId: "s-1", presentation: "none" });
-    expect(hostRequests[1]).toEqual({ connectionId: "home", surfaceId: "s-1", action: "show" });
-
-    // OS close helper emits the exact same Contract 6.4 sequence.
-    notifyDetachedWindowClosed(ref, events);
-    expect(presentations[2]).toEqual({ connectionId: "home", surfaceId: "s-1", presentation: "none" });
-    expect(hostRequests[2]).toEqual({ connectionId: "home", surfaceId: "s-1", action: "show" });
+    expect(fake.closeCount).toBe(1);
     expect(fake.consoleCalls.some((c) => c.path.includes("/surface"))).toBe(false);
   });
 
@@ -833,8 +797,6 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     await expect(invoke(mainEvent, "chrome.navigate", { surface: ref, url: 42 })).rejects.toThrow("bridge_rejected:invalid_args");
     // Unknown action produces bridge_rejected:unknown_action.
     await expect(invoke(mainEvent, "chrome.notRegistered", { surface: ref })).rejects.toThrow("bridge_rejected:unknown_action");
-    // Detached window blocked from detachedAllowed=false action (`chrome.detach`) with bridge_rejected:unauthorized_frame.
-    await expect(invoke(detachedEvent, "chrome.detach", { surface: ref })).rejects.toThrow("bridge_rejected:unauthorized_frame");
     // Detached window allowed for detachedAllowed=true action (`chrome.setStripPrefs`).
     await invoke(detachedEvent, "chrome.setStripPrefs", { surface: ref, autoExpand: false });
     expect(fake.uiPatches).toContainEqual({ autoExpand: false });
@@ -884,25 +846,10 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     let controller!: ReturnType<typeof createOwnScreenChromeController>;
     const pageSlots = createPageSlotController<object>({
       popupPools,
-      getMainWindow: () => ({
-        windowId: "main",
-        pageHost: {
-          isDestroyed: () => false,
-          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-          scale: () => 1,
-          present: () => {},
-          park: () => {},
-          remove: () => {},
-          reclaimFocus: () => {},
-        },
-        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-        getZoomFactor: () => 1,
-        isDestroyed: () => false,
-      }),
+      createDetachedWindow: fakeBrowserWindow,
       events: {
         emitViewportChanged: () => {},
         emitPresentationChanged: () => {},
-        emitHostRequest: () => {},
         emitAttachment: () => {},
       },
       onSurfaceChanged: (surface) => {
@@ -921,7 +868,6 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       fetchManagedConsole,
       createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
       getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-      emitHostRequest: () => {},
       emitAttachment: () => {},
       openExternal: () => {},
       log: (msg) => logs.push(msg),
@@ -929,15 +875,12 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
     try {
       const remoteSurface: ChromeSurfaceRef = { connectionId: "remote-1", surfaceId: "global" };
-      pageSlots.attach(
-        { connectionId: "remote-1", surfaceId: "global", bounds: { x: 0, y: 0, width: 800, height: 600 } },
-        { sender: {}, role: "main", windowId: "main", surface: null },
-      );
+      pageSlots.openDetachedWindow(remoteSurface);
       controller.applyManagedSurface(remoteSurface, null, makeChrome(), "https://remote-peer.example:44443");
       expect(logs.some((line) => line.includes("non-managed"))).toBe(true);
       await controller.byActionName["chrome.navigate"](
         { surface: remoteSurface, url: "https://example.com" },
-        { kind: "screen", windowId: "main" },
+        { kind: "detached-window", windowId: "detached-1", surface: remoteSurface },
       );
       expect(shellNetworkFetch).toHaveBeenCalledTimes(0);
     } finally {
@@ -979,25 +922,10 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     const popupPools = createPopupLayerPoolRegistry<object>();
     const pageSlots = createPageSlotController<object>({
       popupPools,
-      getMainWindow: () => ({
-        windowId: "main",
-        pageHost: {
-          isDestroyed: () => false,
-          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-          scale: () => 1,
-          present: () => {},
-          park: () => {},
-          remove: () => {},
-          reclaimFocus: () => {},
-        },
-        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-        getZoomFactor: () => 1,
-        isDestroyed: () => false,
-      }),
+      createDetachedWindow: fakeBrowserWindow,
       events: {
         emitViewportChanged: () => {},
         emitPresentationChanged: () => {},
-        emitHostRequest: () => {},
         emitAttachment: () => {},
       },
     });
@@ -1023,28 +951,20 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       fetchManagedConsole,
       createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
       getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-      emitHostRequest: () => {},
       emitAttachment: () => {},
       openExternal: () => {},
       log: (msg) => logs.push(msg),
     });
 
-    const detachMain = controller.attachMainWindow("main", (_topic, snap) => {
+    const { windowId } = pageSlots.openDetachedWindow(WSL_SURFACE);
+    const detachBrowser = controller.attachDetachedWindow(windowId!, WSL_SURFACE, (_topic, snap) => {
       const list = snapshots.get(snap.surface.connectionId) ?? [];
       list.push(snap);
       snapshots.set(snap.surface.connectionId, list);
     });
 
     try {
-      // Attach both home and WSL surfaces.
-      pageSlots.attach(
-        { connectionId: "home", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
-        { sender: {}, role: "main", windowId: "main", surface: null },
-      );
-      pageSlots.attach(
-        { connectionId: "wsl-ubuntu", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
-        { sender: {}, role: "main", windowId: "main", surface: null },
-      );
+      pageSlots.openDetachedWindow(HOME_SURFACE);
 
       // 1. Unknown origin resolves to null (logs once, never falls back to home, attaches to no surface).
       expect(router.resolveSurfaceForOrigin(UNKNOWN_ORIGIN)).toBeNull();
@@ -1077,7 +997,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       // 3. Chrome action on WSL surface hits ONLY WSL_ORIGIN (never HOME_ORIGIN).
       await controller.byActionName["chrome.navigate"](
         { surface: WSL_SURFACE, url: "https://wsl.internal/next" },
-        { kind: "screen", windowId: "main" },
+        { kind: "detached-window", windowId: windowId!, surface: WSL_SURFACE },
       );
       expect(fetchedUrls.some((u) => u.startsWith(`${WSL_ORIGIN}/api/v1/browser/objectives/global/navigate`))).toBe(true);
       expect(fetchedUrls.some((u) => u.startsWith(HOME_ORIGIN))).toBe(false);
@@ -1111,7 +1031,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       expect(snapshots.get("wsl-ubuntu")?.at(-1)?.passwordPrompt).toBeNull();
       expect(snapshots.get("home") ?? []).toHaveLength(0);
     } finally {
-      detachMain();
+      detachBrowser();
       router.clear();
       controller.dispose();
       pageSlots.dispose();
@@ -1157,8 +1077,6 @@ describe("browser chrome bridge handler table & surface authorization", () => {
         find: (surface) => (surface.connectionId === "conn-a" ? fakeA.surface : surface.connectionId === "conn-b" ? fakeB.surface : null),
       },
       pageEvents: {
-        emitPresentationChanged: () => {},
-        emitHostRequest: () => {},
         emitAttachment: () => {},
       },
     });
@@ -1299,7 +1217,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     bundle.dispose();
   });
 
-  it("applies a space selected while the browser column was closed once the surface attaches and receives spaces", () => {
+  it("applies a space selected while the browser window was closed once the surface attaches and receives spaces", () => {
     const HOME_ORIGIN = "http://127.0.0.1:41001";
     const HOME_SURFACE: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
     const TARGET_SPACE = "commodore:11111111-2222-3333-4444-555555555555";
@@ -1308,25 +1226,10 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     const popupPools = createPopupLayerPoolRegistry<object>();
     const pageSlots = createPageSlotController<object>({
       popupPools,
-      getMainWindow: () => ({
-        windowId: "main",
-        pageHost: {
-          isDestroyed: () => false,
-          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-          scale: () => 1,
-          present: () => {},
-          park: () => {},
-          remove: () => {},
-          reclaimFocus: () => {},
-        },
-        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
-        getZoomFactor: () => 1,
-        isDestroyed: () => false,
-      }),
+      createDetachedWindow: fakeBrowserWindow,
       events: {
         emitViewportChanged: () => {},
         emitPresentationChanged: () => {},
-        emitHostRequest: () => {},
         emitAttachment: () => {},
       },
     });
@@ -1340,25 +1243,20 @@ describe("browser chrome bridge handler table & surface authorization", () => {
       fetchManagedConsole: async () => new Response("{}", { status: 200 }),
       createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
       getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
-      emitHostRequest: () => {},
       emitAttachment: () => {},
       openExternal: () => {},
     });
 
-    const detachMain = controller.attachMainWindow("main", (_topic, snap) => {
-      snapshots.push({ spaceId: snap.spaceId });
-    });
 
     try {
       // 1) Select Commodore space while browser surface is still closed (presentation === "none").
       controller.handleSelectSpace(HOME_SURFACE, TARGET_SPACE);
       expect(snapshots).toHaveLength(0);
 
-      // 2) Open browser column and receive managed chrome snapshot containing that Commodore space.
-      pageSlots.attach(
-        { connectionId: "home", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
-        { sender: {}, role: "main", windowId: "main", surface: null },
-      );
+      const { windowId } = pageSlots.openDetachedWindow(HOME_SURFACE);
+      controller.attachDetachedWindow(windowId!, HOME_SURFACE, (_topic, snap) => {
+        snapshots.push({ spaceId: snap.spaceId });
+      });
       controller.syncSurfacePresentation(HOME_SURFACE);
       controller.applyManagedSurface(
         HOME_SURFACE,
@@ -1376,7 +1274,6 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
       expect(snapshots.at(-1)?.spaceId).toBe(TARGET_SPACE);
     } finally {
-      detachMain();
       controller.dispose();
     }
   });

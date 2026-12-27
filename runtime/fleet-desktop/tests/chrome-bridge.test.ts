@@ -24,8 +24,6 @@ describe("chrome bridge contract", () => {
       expect(spec.budget.capacity).toBeGreaterThan(0);
       expect(spec.budget.refillPerSecond).toBeGreaterThan(0);
     }
-    expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.detach")).toBe(false);
-    expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.reattach")).toBe(true);
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.requestHide")).toBe(true);
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.setPasswordRevealRect")).toBe(true);
     expect(DETACHED_WINDOW_CHROME_ACTIONS.has("chrome.openRemoteFrames")).toBe(true);
