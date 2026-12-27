@@ -537,6 +537,7 @@ export interface WorldRuntimeHandle {
   spawnCourierBetweenActors(fromActorId: string, targetName: string): void;
   spawnCourierBetweenVillages(fromVillage: WorldVillageSpec, toVillage: WorldVillageSpec): void;
   runChoreography(cmd: WorldChoreographyCommand): boolean;
+  isActorSettled(actorId: string): boolean;
   playEmote(actorId: string, emote: WorldActorEmote): void;
   triggerCommandReaction(
     actorId: string,
@@ -6806,6 +6807,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     runChoreography(cmd) {
       return director.handleCommand(cmd);
+    },
+    isActorSettled(actorId) {
+      const actor = director.motions.get(actorId);
+      return !!actor && !actor.moving && actor.flightAlt === 0;
     },
     playEmote(actorId, emote) {
       playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);

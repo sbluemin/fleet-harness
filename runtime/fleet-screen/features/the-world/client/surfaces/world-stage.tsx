@@ -59,6 +59,7 @@ import {
   CAMPFIRE_SEAT_SPEC,
   createActivityStorageReader,
   formatActivityInteractPrompt,
+  isRestingWorldMonggle,
   pickActivityText,
   resolveWorldSeason,
   selectRestingWorldMonggles,
@@ -279,6 +280,7 @@ import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.j
 import { renderOutfits } from "../../shared/prop-outfit.js";
 import type { PropTarget, WorldProp } from "../props/contract.js";
 import { WorldSupplyBox } from "./world-supply-box.js";
+import { WorldOutfitReaction } from "./world-outfit-reaction.js";
 import { WorldPropUnlock } from "./world-outfit.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
@@ -2669,6 +2671,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const frame = () => {
       const left = Number.parseFloat(getComputedStyle(root).getPropertyValue("--world-sidebar-inset")) || 0;
       const centerX = (left + sheet.offsetLeft) / Math.max(1, root.clientWidth) - 1;
+      root.style.setProperty("--world-outfit-center", `${(left + sheet.offsetLeft) / 2}px`);
       runtimeRef.current?.setCustomizerMode?.(true, customizerFocusActorId, centerX);
     };
     frame();
@@ -5846,7 +5849,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const previewProp = (prop: WorldProp, actor?: WorldActorSpec) => {
     handlePreviewAdmiralChange(prop.slot === "back" ? "back" : "front");
-    if (actor && actor.state !== "running") {
+    if (!store.collection && actor && isRestingWorldMonggle(actor) && runtimeRef.current?.isActorSettled(actor.id)) {
       runtimeRef.current?.playEmote(actor.id, "cheer");
       pushToast(t("theWorld.collection.thanks", { name: actor.name }));
     }
@@ -7944,6 +7947,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onWorkshop={openWorkshop}
             />
           ) : null}
+          {store.collection && commodoreActors.map(actor => (
+            <WorldOutfitReaction key={`${actor.id}:${actor.baseId}`} actor={actor}
+              pending={store.collection?.reactions[actor.commodoreId!]} wardrobe={store.wardrobe}
+              runtime={runtimeRef} locale={locale} reducedMotion={reducedMotion}
+              focused={customizerFocusActorId === actor.id} />
+          ))}
           <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
             <WorldStampBook
