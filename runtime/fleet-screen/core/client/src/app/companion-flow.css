@@ -34,6 +34,7 @@
   padding: 0 10px 0 46px;
   border-bottom: 0;
   -webkit-app-region: var(--companion-chat-drag, no-drag);
+  user-select: none;
 }
 .companion-flow .command-board-shell-bar :is(button, input, label) { -webkit-app-region: no-drag; }
 .companion-flow .command-board-shell-mark { display: none; }

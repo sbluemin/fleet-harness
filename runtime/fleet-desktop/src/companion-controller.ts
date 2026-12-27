@@ -13,6 +13,7 @@ import {
   COMPANION_CHAT_DEFAULT_HEIGHT,
   COMPANION_CHAT_DEFAULT_WIDTH,
   ADMIRAL_WAYS_SIZE,
+  carryCompanionHome,
   computeAdmiralQuickBounds,
   computeAdmiralWaysPlacement,
   computeCompanionChatBounds,
@@ -545,6 +546,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
   let resizeStart: CompanionBounds | null = null;
   let moveStart: CompanionBounds | null = null;
+  /** 옮기기 시작할 때의 `chatHome`. */
+  let moveHome: CompanionBounds | null = null;
   /** 사람이 끌어 옮긴 채팅 카드의 화면 좌표. 옮기지 않았거나 닫으면 `null`이다. */
   let chatPlaced: { readonly x: number; readonly y: number } | null = null;
   let windowsDisplaySettleTimers: ReturnType<typeof setTimeout>[] = [];
@@ -1527,6 +1530,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatAnchor = null;
     resizeStart = null;
     moveStart = null;
+    moveHome = null;
     chatHome = null;
     chatPlaced = null;
     endChatShrink();
@@ -2744,11 +2748,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     moveChat({ x, y, phase, dragging }: CompanionMoveChatInput): { readonly ok: true } {
-      // 크게 펼친 카드는 돌아갈 자리가 있어 옮기지 않는다.
-      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed() || chatHome !== null) return { ok: true };
+      if (talk.form !== "chat" || !chatWindow || chatWindow.isDestroyed()) return { ok: true };
       const cur = cardBounds();
       if (phase === "start") {
         moveStart = cur;
+        moveHome = chatHome;
         applyChatHits();
         return { ok: true };
       }
@@ -2769,10 +2773,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - cur.width), workArea.x + x));
       const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - cur.height), workArea.y + y));
-      chatPlaced = { x: nextX, y: nextY };
+      // 크게 펼친 카드는 돌아갈 자리도 함께 옮긴다. 사람이 놓은 자리는 돌아갈 자리다.
+      if (chatHome !== null && moveHome !== null && moveStart !== null) chatHome = carryCompanionHome(workArea, moveHome, moveStart, { x: nextX, y: nextY });
+      const placed = chatHome ?? { x: nextX, y: nextY };
+      chatPlaced = { x: placed.x, y: placed.y };
       placeCard({ x: nextX, y: nextY, width: cur.width, height: cur.height }, crossed);
       if (phase === "end") {
         moveStart = null;
+        moveHome = null;
         applyChatHits();
       }
       emitChatTargetChanged();

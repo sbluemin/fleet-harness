@@ -1306,6 +1306,16 @@ describe("companion controller: default off, overlay visibility, click-through, 
       controller.enlargeChat({ on: false });
       expect(targets.at(-1)!.card).toEqual(flow.card);
       expect(saved.chatSize).toBeUndefined();
+      // The enlarged card moves too, and shrinks back as far from its first place as it was moved.
+      controller.enlargeChat({ on: true });
+      const wide = targets.at(-1)!.card;
+      controller.moveChat({ x: wide.x, y: wide.y, phase: "start" });
+      controller.moveChat({ x: wide.x - 9_999, y: wide.y, phase: "move" });
+      controller.moveChat({ x: wide.x - 60, y: wide.y - 40, phase: "end" });
+      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { ...wide, x: wide.x - 60, y: wide.y - 40 } });
+      controller.enlargeChat({ on: false });
+      expect(targets.at(-1)!.card).toEqual({ ...flow.card, x: flow.card.x - 60, y: flow.card.y - 40 });
+      vi.advanceTimersByTime(1_000);
       // Windows clips what is drawn outside the window shape, so the shape waits for the card to finish shrinking on screen.
       controller.chatHop({ phase: "drawn", seq: flow.hop!.seq });
       controller.chatHop({ phase: "landed", seq: flow.hop!.seq });

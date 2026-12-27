@@ -50,6 +50,7 @@ import { pictureOf } from "./companion-partner-header.js";
 import { avatarSpotIn, CompanionChatHop, type ChatAvatarHopPhase, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMoves, useWidened } from "./companion-chat-card.js";
+import { startsChatMove } from "./companion-chat-drag.js";
 import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { CompanionObjectiveMenu } from "./companion-objective-menu.js";
 import { admiralChatShouldClose } from "./companion-chat-escape.js";
@@ -775,8 +776,6 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
   );
 }
 
-const HANDLE_SELECTOR = ".companion-chat-handle, .companion-chat-empty, .companion-flow .command-board-shell-bar";
-const CONTROL_SELECTOR = "button, a, input, textarea, select, canvas, [contenteditable], [role='button'], [role='tab'], [tabindex]";
 const CHAT_CROSS_PX = 8;
 const CHAT_CROSS_AGAIN_MS = 250;
 
@@ -920,9 +919,7 @@ function CompanionChatApp({
     const shell = shellRef.current;
     const move = onMoveRef.current;
     if (!shell || !move || event.button !== 0 || uiStore.get().form !== "chat") return;
-    const target = event.target;
-    if (!(target instanceof Element) || target.closest(CONTROL_SELECTOR) || !target.closest(HANDLE_SELECTOR)) return;
-    event.preventDefault();
+    if (!startsChatMove(event)) return;
     const { pointerId } = event;
     const readCursor = (ev: Pick<globalThis.PointerEvent, "clientX" | "clientY" | "screenX" | "screenY" | "pointerType">) => {
       const area = hopPlaceRef.current?.area;

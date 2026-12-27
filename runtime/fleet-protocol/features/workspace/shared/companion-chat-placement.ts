@@ -291,6 +291,23 @@ export function enlargeCompanionBounds(area: CompanionPlacementArea, bounds: Com
   };
 }
 
+/** 크게 펼친 창을 옮긴 뒤 원래 크기로 돌아갈 자리. 옮긴 만큼 함께 옮기고 작업 영역 안에 둔다. */
+export function carryCompanionHome(
+  area: CompanionPlacementArea,
+  home: CompanionBounds,
+  from: Pick<CompanionBounds, "x" | "y">,
+  to: Pick<CompanionBounds, "x" | "y">,
+): CompanionBounds {
+  const width = Math.min(home.width, area.width);
+  const height = Math.min(home.height, area.height);
+  return {
+    x: Math.max(area.x, Math.min(area.x + area.width - width, home.x + to.x - from.x)),
+    y: Math.max(area.y, Math.min(area.y + area.height - height, home.y + to.y - from.y)),
+    width,
+    height,
+  };
+}
+
 /** 창이 여백을 두고 작업 영역 안에 들어오게 옮긴다. 넘치는 쪽만 줄인다. */
 export function fitCompanionBounds(workArea: CompanionPlacementArea, bounds: CompanionBounds): CompanionBounds {
   const margin = COMPANION_CHAT_EDGE_MARGIN;
