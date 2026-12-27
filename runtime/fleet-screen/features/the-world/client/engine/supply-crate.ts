@@ -20,21 +20,26 @@ export function createSupplyCrate(meadow: MeadowSceneHandle, delivery: SupplyCra
   root.position.set(x, y, z);
   meadow.group.add(root);
 
-  let requested = false;
+  let model: "idle" | "loading" | "ready" | "unavailable" = "idle";
   let boxes = 0;
   let age = 1;
   return {
     root,
     labelHeight: height + 0.2,
     inRange(player: { x: number; z: number }) {
-      return root.visible && Math.hypot(player.x - x, player.z - z) < 15;
+      return root.visible && model !== "loading" && Math.hypot(player.x - x, player.z - z) < 15;
     },
     setCount(count: number) {
-      if (count > 0 && !requested) {
-        requested = true;
+      if (count > 0 && model === "idle") {
+        model = "loading";
         meadow.getAssetRegistry().mountSlot({
           slot: "supply-crate", container: root, targetHeight: height, mountFallback: () => {},
-          onMounted: () => { age = 0; },
+          onMounted: () => {
+            model = "ready";
+            age = 0;
+          },
+          // GLB를 불러오지 못해도 표식으로 상자를 열 수 있다.
+          onUnavailable: () => { model = "unavailable"; },
         });
       }
       if (count > boxes) age = 0;
@@ -42,7 +47,7 @@ export function createSupplyCrate(meadow: MeadowSceneHandle, delivery: SupplyCra
       root.visible = count > 0;
     },
     update(dt: number, reducedMotion: boolean) {
-      if (!root.visible || age >= 1) return;
+      if (!root.visible || model !== "ready" || age >= 1) return;
       age = reducedMotion ? 1 : Math.min(1, age + dt / 0.6);
       const fall = age / 0.66;
       const bounce = (age - 0.66) / 0.34;
