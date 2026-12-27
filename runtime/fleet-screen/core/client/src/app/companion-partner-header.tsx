@@ -221,15 +221,20 @@ function PartnerList({ open, onGone, partners, partnerId, admiralName, admiralFa
   const byId = useMemo(() => new Map(partners.map((partner) => [partner.id, partner])), [partners]);
   const ids = useMemo(() => {
     const known = new Set(order);
-    const all: (string | null)[] = [null, ...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
-    return all.filter((id) => {
-      if (id === null) return matchesPartnerText(admiralName, query);
+    const all = [...order, ...partners.filter(({ id }) => !known.has(id)).map(({ id }) => id)];
+    const names: (string | null)[] = matchesPartnerText(admiralName, query) ? [null] : [];
+    const messages: string[] = [];
+    for (const id of all) {
       const partner = byId.get(id);
-      return partner && (matchesPartnerText(partner.name, query) || matchesPartnerText(partner.last, query));
-    });
+      if (!partner) continue;
+      if (matchesPartnerText(partner.name, query)) names.push(id);
+      else if (matchesPartnerText(partner.last, query)) messages.push(id);
+    }
+    return [...names, ...messages];
   }, [admiralName, byId, order, partners, query]);
-  // 답을 기다리는 사람이 먼저이므로, 지금 상대가 아닌 첫 줄이 곧 다음에 갈 사람이다.
-  const chosen = active !== undefined && ids.includes(active) ? active : ids.find((id) => id !== partnerId) ?? ids[0];
+  // 검색 중에는 지금 상대라도 첫 결과를 고른다. 이름 대신 다른 상대의 마지막 말로 넘어가지 않게 한다.
+  const preferred = query.trim() ? ids[0] : ids.find((id) => id !== partnerId) ?? ids[0];
+  const chosen = active !== undefined && ids.includes(active) ? active : preferred;
   const domId = (id: string | null): string => `companion-partner-${id ?? "admiral"}`;
 
   const clip = (from: Element | null): string => {

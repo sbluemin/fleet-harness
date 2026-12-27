@@ -1153,7 +1153,10 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       [COMMODORE_A]: [objective("a-running", COMMODORE_A, "Alpha running"), objective("a-done", COMMODORE_A, "Alpha finished", true)],
       [COMMODORE_B]: [objective("b-running", COMMODORE_B, "Beta running"), objective("b-done", COMMODORE_B, "Beta finished", true)],
     };
-    const row = (commodoreId: string, alias: string) => ({ commodoreId, alias, label: alias, theaters: [] });
+    const row = (commodoreId: string, alias: string) => ({
+      commodoreId, alias, label: alias, theaters: [],
+      last: commodoreId === COMMODORE_B ? { from: "commodore", at: 2, text: "Alpha invitation" } : undefined,
+    });
     const home = createFakeServerConnection({
       id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
       onRequest: async (path, init) => {
@@ -1184,20 +1187,27 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     });
     const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
     const listed = () => [...root.querySelectorAll("[data-objective-panel-item]")].map((item) => item.getAttribute("data-objective-panel-item"));
-    const pick = async (commodoreId: string) => {
+    const pick = async (query: string) => {
       await vi.waitFor(async () => {
         await flushUi(20);
         expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy();
       });
       click('[data-testid="companion-partner-avatar"]');
       await flushUi();
-      click(`[data-partner-id="${commodoreId}"]`);
+      const input = root.querySelector<HTMLInputElement>('[data-testid="companion-partner-find"]')!;
+      root.querySelector<HTMLElement>('[role="listbox"]')!.scrollTo = vi.fn();
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
       await flushUi();
       if (!root.querySelector(".commodore-objective-panel-list")) click('[data-edge-chip="goals"]');
     };
 
-    for (const [commodoreId, prefix, title] of [[COMMODORE_A, "a", "Alpha running"], [COMMODORE_B, "b", "Beta running"]] as const) {
-      await pick(commodoreId);
+    // Beta is newer and mentions Alpha. Enter must still open Alpha by name, then Beta by preview.
+    for (const [query, prefix, title] of [["Alpha", "a", "Alpha running"], ["invitation", "b", "Beta running"]] as const) {
+      await pick(query);
       await vi.waitFor(async () => {
         await flushUi(20);
         expect(listed()).toContain(`${prefix}-running`);
