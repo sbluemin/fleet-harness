@@ -267,6 +267,12 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       ...worldDisk,
       auroraEnabled: "not-a-boolean",
       operationFlag: { broken: true },
+      wardrobe: { owned: ["dawn-lantern"], outfits: {} },
+      collection: {
+        boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2, broken: 8 },
+        fragments: { "harbor-gull": 4, bad: -1 },
+        lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"], dustPropIds: [], dust: 0, materialOverflow: false }],
+      },
     }), "utf8");
     const partiallyRecovered = createTheWorldFeature({
       isEnabled: () => true,
@@ -288,6 +294,13 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     });
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("auroraEnabled");
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("operationFlag");
+    // Re-save a past draw table and a partially damaged map without losing progress.
+    partiallyRecovered.stateStore!.setState({ weatherMode: "rain" });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).collection).toMatchObject({
+      boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2 }, fragments: { "harbor-gull": 4 },
+      lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"] }],
+    });
+    expect(partiallyRecovered.stateStore!.readState().state.collection!.levels).not.toHaveProperty("broken");
     partiallyRecovered.dispose();
 
     // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
@@ -513,6 +526,8 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
 
     // 2. Reject invalid IDs (e.g. "constructor" / missing prefix:name) and reject mixing activityMutation with other fields or ifUnset.
     for (const badBody of [
+      { activityMutation: { collection: { kind: "open", count: 5, opened: 0 } } },
+      { activityMutation: { collection: { kind: "open", count: 1, opened: 0 }, itemDeltas: [{ id: "shell:scallop", delta: 1 }] } },
       { activityMutation: { itemDeltas: [{ id: "constructor", delta: 1 }] } },
       { activityMutation: { itemDeltas: [{ id: "no_colon_id", delta: 1 }] } },
       { weatherMode: "rain", activityMutation: { itemDeltas: [{ id: "mushroom:red", delta: 1 }] } },
@@ -732,6 +747,36 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     nextBody = { clearActivityState: true, clearWardrobe: true };
     await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });
+    // Two clients try to open the same delivery. A restart must preserve exactly the
+    // committed receipt and reset cannot replay the welcome boxes.
+    cappedFeature.awardObjective("first");
+    cappedFeature.awardObjective("first");
+    expect(cappedFeature.stateStore!.readState().state.collection?.boxes).toBe(1);
+    nextBody = { activityMutation: { collection: { kind: "open", count: 1, opened: 0 } } };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const opened = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(opened.activityMutationResult).toEqual({ applied: true, drops: opened.state.collection!.lastDrops });
+    expect(opened.state.collection).toMatchObject({ boxes: 0, opened: 1 });
     cappedFeature.dispose();
+    const resumed = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    resumed.awardObjective("first");
+    const route = resumed.routes.find(r => r.path === THE_WORLD_STATE_PATH)!;
+    await route.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const stale = writes.at(-1)?.body as TheWorldStateResponse;
+    expect(stale.activityMutationResult).toEqual({ applied: false, reason: "stale_collection" });
+    expect(stale.state).toEqual(opened.state);
+    expect(stale.state).not.toHaveProperty("collectionReceipts");
+    // A failed state rename must not strand an already confirmed objective on restart.
+    fs.renameSync(worldStateFile, worldStateFile + ".saved");
+    fs.mkdirSync(worldStateFile);
+    resumed.awardObjective("second");
+    resumed.dispose();
+    fs.rmdirSync(worldStateFile);
+    fs.renameSync(worldStateFile + ".saved", worldStateFile);
+    const recovered = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    expect(recovered.stateStore!.readState().state.collection?.boxes).toBe(1);
+    recovered.awardObjective("second");
+    expect(recovered.stateStore!.readState().state.collection?.boxes).toBe(1);
+    recovered.dispose();
   });
 });

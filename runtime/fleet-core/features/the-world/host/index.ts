@@ -32,7 +32,9 @@ import {
   WORLD_WEATHER_MODES,
   type TheWorldEvent,
   type TheWorldStatePatch,
+  type TheWorldStateResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { collectionActionSchema } from "./collection.js";
 import { createTheWorldStateStore, type TheWorldStateStore } from "./state-store.js";
 import {
   createTheaterMetricsScanner,
@@ -120,6 +122,7 @@ const activityIdSchema = z.string().refine(isValidWorldActivityId, "invalid_acti
 
 const propId = z.string().regex(WORLD_PROP_ID);
 const activityMutationSchema = z.object({
+  collection: collectionActionSchema.optional(),
   wardrobe: z.union([
     z.object({ acquire: z.array(propId).min(1).max(MAX_ACTIVITY_MUTATION_OPS) }).strict(),
     z.object({
@@ -146,6 +149,7 @@ const activityMutationSchema = z.object({
   }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
 }).strict().refine((m) => {
   const total = (m.itemDeltas?.length ?? 0) + (m.recordOps?.length ?? 0) + (m.noteOps?.length ?? 0);
+  if (m.collection) return Object.keys(m).length === 1;
   if (m.wardrobe) {
     if (m.recordOps || m.noteOps) return false;
     return "acquire" in m.wardrobe
@@ -216,6 +220,39 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     ? deps.events.registerSseChannel(THE_WORLD_CHANNEL)
     : null;
 
+  function publishState(response: TheWorldStateResponse) {
+    const { state, persisted, persistedFields, updatedAt } = response;
+    const event: TheWorldEvent = { op: "state", state, persisted, persistedFields, updatedAt };
+    deps.events?.publish(THE_WORLD_CHANNEL, event);
+  }
+
+  // 상태 쓰기가 실패하면 미지급 목표만 따로 남겨 다음 조회나 재시작 때 다시 시도한다.
+  // 지급 뒤 대기 파일 정리에 실패해도 상태 파일의 지급 이력이 중복을 막는다.
+  const pending = new Set(stateStore?.readPendingAwards());
+  let hasPendingFile = pending.size > 0;
+  function flushAwards() {
+    if (!stateStore) return;
+    for (const id of pending) {
+      try {
+        const response = stateStore.awardObjective(id);
+        pending.delete(id);
+        if (response) publishState(response);
+      } catch {
+        console.warn("[the-world] objective_award_write_failed");
+        break;
+      }
+    }
+    if (pending.size || hasPendingFile) {
+      try {
+        stateStore.savePendingAwards(pending);
+        hasPendingFile = pending.size > 0;
+      } catch {
+        console.warn("[the-world] pending_awards_write_failed");
+      }
+    }
+  }
+  if (pending.size && deps.isEnabled?.() !== false) flushAwards();
+
   const handleMetrics: RouteHandler = async ({ req, res, pathname }) => {
     if (pathname !== THE_WORLD_METRICS_PATH) return false;
     if (req.method !== "GET") {
@@ -263,6 +300,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     }
     // GET은 experiments.theWorld 꺼짐/켜짐 모두 안전하게 응답해 콘솔·컴패니언이 403 없이 동기화한다.
     if (req.method === "GET") {
+      if (pending.size && deps.isEnabled?.() !== false) flushAwards();
       deps.http.writeJson(res, 200, stateStore.readState());
       return true;
     }
@@ -283,16 +321,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
         patch,
         ifUnset ? { ifUnset: true } : undefined,
       );
-      if (changed && deps.events) {
-        const event: TheWorldEvent = {
-          op: "state",
-          state: response.state,
-          persisted: response.persisted,
-          persistedFields: response.persistedFields,
-          updatedAt: response.updatedAt,
-        };
-        deps.events.publish(THE_WORLD_CHANNEL, event);
-      }
+      if (changed) publishState(response);
       deps.http.writeJson(res, 200, response);
     } catch (error) {
       const code = error instanceof Error ? error.message : "world_state_write_failed";
@@ -327,6 +356,11 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
   return {
     routes,
     stateStore,
+    awardObjective(id: string) {
+      if (!stateStore || deps.isEnabled?.() === false) return;
+      pending.add(id);
+      flushAwards();
+    },
     invalidatePath: scanner.invalidatePath,
     dispose() {
       releaseChannel?.();

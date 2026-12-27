@@ -1,0 +1,197 @@
+import { randomInt } from "node:crypto";
+import { z } from "zod";
+
+import {
+  getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel,
+  WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
+  type WorldBoxDrop, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
+} from "@fleet-console/protocol/features/the-world/shared/world-collection";
+import {
+  applyWorldActivityMutation, isValidWorldActivityId, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES,
+  MAX_ACTIVITY_MUTATION_OPS, WORLD_PROP_ID,
+  type WorldActivityMutation, type WorldActivityMutationRejectionReason, type WorldWardrobe,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+
+const prop = z.string().regex(WORLD_PROP_ID);
+const owner = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).refine(id => !Object.hasOwn(Object.prototype, id));
+const count = z.number().int().nonnegative();
+const level = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+const color = count.max(2);
+const exhibits = z.array(prop).max(8).refine(ids => new Set(ids).size === ids.length);
+
+export const collectionActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("open"), count: count.min(1).max(WORLD_BOX_BATCH), opened: count }).strict(),
+  z.object({ kind: z.literal("craft"), id: prop }).strict(),
+  z.object({ kind: z.literal("upgrade"), id: prop, level }).strict(),
+  z.object({ kind: z.literal("color"), id: prop, color }).strict(),
+  z.object({ kind: z.literal("exhibit"), ids: exhibits }).strict(),
+  z.object({
+    kind: z.literal("reaction"), commodoreId: owner, id: prop.nullable(),
+    baseId: count.max(255).optional(), pending: prop.optional(),
+  }).strict(),
+]);
+
+// Old receipts describe what was delivered, independently of today's draw table.
+// A damaged entry must not invalidate other props or the player's balance.
+function savedMap<T>(key: z.ZodType<string>, value: z.ZodType<T>) {
+  return z.record(z.string(), z.unknown()).catch({}).transform(entries => {
+    const valid: Record<string, T> = {};
+    for (const [id, raw] of Object.entries(entries)) {
+      if (!key.safeParse(id).success) continue;
+      const item = value.safeParse(raw);
+      if (item.success) valid[id] = item.data;
+    }
+    return valid;
+  }).default({});
+}
+
+const savedDrops = z.array(z.object({
+  materialId: z.string().refine(isValidWorldActivityId),
+  propIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
+  dustPropIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
+  dust: count, materialOverflow: z.boolean(),
+})).max(MAX_ACTIVITY_MUTATION_OPS);
+
+export const collectionSchema = z.object({
+  boxes: count.catch(0).default(0), opened: count.catch(0).default(0), dust: count.catch(0).default(0),
+  crafted: count.catch(0).default(0), collected: count.catch(0).default(0),
+  lastDrops: savedDrops.catch([]).default([]),
+  fragments: savedMap(prop, count.max(MAX_ACTIVITY_ITEM_STACK)),
+  levels: savedMap(prop, level), colors: savedMap(prop, color), exhibits: exhibits.catch([]).default([]),
+  reactions: savedMap(owner, prop),
+  tastes: savedMap(owner, savedMap(z.string().regex(/^\d{1,3}$/), z.array(prop).max(1024))),
+});
+
+export function initialCollection(collected: number, boxes = 3): WorldCollection {
+  return {
+    boxes, opened: 0, lastDrops: [], dust: 0, fragments: {}, levels: {}, colors: {},
+    crafted: 0, collected, exhibits: [], reactions: {}, tastes: {},
+  };
+}
+
+type Change = {
+  collection: WorldCollection;
+  items?: Readonly<Record<string, number>>;
+  wardrobe?: WorldWardrobe;
+  drops?: readonly WorldBoxDrop[];
+} | { reason: WorldActivityMutationRejectionReason };
+
+type Snapshot = WorldCollectionSnapshot & { collection: WorldCollection };
+
+function openBoxes({ wardrobe, activityItems, collection }: Snapshot, amount: number): Change {
+  const pool = getWorldBlueprintPool(wardrobe.owned);
+  const owned = new Set(wardrobe.owned);
+  const items = { ...activityItems };
+  const fragments = { ...collection.fragments };
+  const drops: WorldBoxDrop[] = [];
+  let dust = collection.dust;
+  for (let i = 0; i < amount; i++) {
+    const materialId = WORLD_BOX_MATERIALS[randomInt(WORLD_BOX_MATERIALS.length)]!;
+    const quantity = items[materialId] ?? 0;
+    const materialOverflow = quantity >= MAX_ACTIVITY_ITEM_STACK
+      || (!quantity && Object.keys(items).length >= MAX_ACTIVITY_ITEM_TYPES);
+    if (!materialOverflow) items[materialId] = quantity + 1;
+    const propIds = Array.from({ length: WORLD_BOX_FRAGMENTS }, () => pool[randomInt(pool.length)]!);
+    const dustPropIds: string[] = [];
+    for (const id of propIds) {
+      const held = fragments[id] ?? 0;
+      if (owned.has(id) || held >= WORLD_WORKSHOP.fragments) dustPropIds.push(id);
+      else fragments[id] = held + 1;
+    }
+    const converted = dustPropIds.length + Number(materialOverflow);
+    dust += converted;
+    drops.push({ materialId, materialOverflow, propIds, dustPropIds, dust: converted });
+  }
+  return {
+    items, drops,
+    collection: {
+      ...collection, boxes: collection.boxes - amount, opened: collection.opened + amount,
+      lastDrops: drops, fragments, dust,
+    },
+  };
+}
+
+// Discoveries and legacy crafting share the same inventory as blueprints.
+export function afterWardrobeChange(
+  collection: WorldCollection, wardrobe: WorldWardrobe, op: NonNullable<WorldActivityMutation["wardrobe"]>,
+): WorldCollection {
+  if ("acquire" in op) {
+    const fragments = { ...collection.fragments };
+    let dust = collection.dust;
+    for (const id of op.acquire) {
+      if (!Object.hasOwn(fragments, id)) continue;
+      dust += fragments[id]!;
+      delete fragments[id];
+    }
+    return { ...collection, collected: wardrobe.owned.length, fragments, dust };
+  }
+  if (!op.target.startsWith("commodore:")) return collection;
+  const key = op.target.slice("commodore:".length);
+  if (!owner.safeParse(key).success) return collection;
+  const reactions = { ...collection.reactions };
+  if (op.id) reactions[key] = op.id;
+  else if (!Object.values(wardrobe.outfits[op.target] ?? {}).includes(reactions[key]!)) delete reactions[key];
+  return { ...collection, reactions };
+}
+
+export function changeCollection(state: Snapshot, action: WorldCollectionAction): Change {
+  const { wardrobe, activityItems, collection } = state;
+  switch (action.kind) {
+    case "open":
+      if (action.opened !== collection.opened) return { reason: "stale_collection" };
+      if (action.count > collection.boxes) return { reason: "insufficient_items" };
+      return openBoxes(state, action.count);
+    case "exhibit":
+      if (action.ids.some(id => !wardrobe.owned.includes(id))) return { reason: "not_owned" };
+      return { collection: { ...collection, exhibits: action.ids } };
+    case "reaction": {
+      const { commodoreId, id, baseId } = action;
+      const reactions = { ...collection.reactions };
+      const pending = reactions[commodoreId];
+      if (pending !== action.pending) return { reason: "stale_collection" };
+      if (id) {
+        if (!Object.values(wardrobe.outfits["commodore:" + commodoreId] ?? {}).includes(id)) return { reason: "not_owned" };
+        reactions[commodoreId] = id;
+      } else {
+        delete reactions[commodoreId];
+      }
+      const tastes = { ...collection.tastes };
+      if (!id && pending && baseId !== undefined) {
+        const history = tastes[commodoreId] ?? {};
+        const seen = new Set(history[baseId]);
+        seen.add(pending);
+        tastes[commodoreId] = { ...history, [baseId]: [...seen] };
+      }
+      return { collection: { ...collection, reactions, tastes } };
+    }
+    case "color":
+      if (!wardrobe.owned.includes(action.id)) return { reason: "not_owned" };
+      if (getWorldPropLevel(action.id, collection) < 2) return { reason: "collection_locked" };
+      return { collection: { ...collection, colors: { ...collection.colors, [action.id]: action.color } } };
+    case "upgrade":
+    case "craft": {
+      const { id } = action;
+      if (action.kind === "upgrade" && getWorldPropLevel(id, collection) !== action.level) return { reason: "stale_collection" };
+      if (action.kind === "craft" && wardrobe.owned.includes(id)) return { reason: "already_owned" };
+      const cost = getWorldCollectionCost(id, state, action.kind);
+      if (!cost) return { reason: "collection_locked" };
+      if (!cost.available) return { reason: cost.missing.length || cost.dust > collection.dust ? "insufficient_items" : "collection_locked" };
+      const result = applyWorldActivityMutation(activityItems, {}, {}, {
+        wardrobe: action.kind === "craft" ? { acquire: [id] } : undefined,
+        itemDeltas: cost.items.map(item => ({ id: item.id, delta: -Math.min(item.count, activityItems[item.id] ?? 0) })),
+      }, wardrobe);
+      if (!result.ok) return { reason: result.reason };
+      const paid = { ...collection, dust: collection.dust - cost.dust };
+      if (action.kind === "upgrade") {
+        const levels = { ...collection.levels, [id]: action.level === 1 ? 2 as const : 3 as const };
+        return { items: result.items, collection: { ...paid, levels } };
+      }
+      const fragments = { ...collection.fragments };
+      delete fragments[id];
+      return {
+        items: result.items, wardrobe: result.wardrobe,
+        collection: { ...paid, crafted: paid.crafted + 1, collected: result.wardrobe.owned.length, fragments },
+      };
+    }
+  }
+}
