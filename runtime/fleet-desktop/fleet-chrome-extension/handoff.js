@@ -7,9 +7,27 @@ const ready = globalThis.chrome?.storage?.session?.get(null).then(data => {
   }
 });
 
+// Invalidate even an in-flight capture that finishes after a quick return.
+const previewEpochs = new Map();
+let stopSharing;
+export function onPreviewPaused(stop) {
+  stopSharing = stop;
+}
+
+export async function previewPermission(id) {
+  await ready;
+  if (modes.get(id) === "paused") return null;
+  const epoch = previewEpochs.get(id);
+  return () => modes.get(id) !== "paused" && previewEpochs.get(id) === epoch;
+}
+
 async function setMode(id, mode) {
   if (mode) {
     modes.set(id, mode);
+    if (mode === "paused") {
+      previewEpochs.set(id, Symbol());
+      stopSharing?.(id);
+    }
     await chrome.storage.session.set({ [key(id)]: mode });
   } else if (modes.delete(id)) await chrome.storage.session.remove(key(id));
 }
@@ -22,6 +40,7 @@ globalThis.chrome?.runtime?.onMessage?.addListener((message, sender, reply) => {
 });
 
 export function forgetHandoff(id) {
+  previewEpochs.delete(id);
   void ready.then(() => setMode(id, null));
 }
 
@@ -54,7 +73,7 @@ function installHandoff(mode, ko) {
   host.style.cssText = "all:initial;position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:96vw;width:max-content;pointer-events:none";
   const root = host.attachShadow({ mode: "closed" });
   const bar = document.createElement("div");
-  bar.style.cssText = "display:flex;align-items:center;gap:14px;padding:8px 10px 8px 16px;border:1px solid #c6dfe0;background:#f6fafa;color:#006b72;font:600 14px/1.4 system-ui;border-radius:12px;box-shadow:0 3px 12px #001a2426;color-scheme:light";
+  bar.style.cssText = "pointer-events:auto;display:flex;align-items:center;gap:14px;padding:8px 10px 8px 16px;border:1px solid #c6dfe0;background:#f6fafa;color:#006b72;font:600 14px/1.4 system-ui;border-radius:12px;box-shadow:0 3px 12px #001a2426;color-scheme:light";
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   const button = document.createElement("button");

@@ -491,6 +491,48 @@ function domBuildSnapshot(opts) {
   const exactRows = [];
   // Reuse a ref only while the exact element is still alive in this document.
   const byElement = window.__fleetChromeElements ??= new WeakMap();
+  // Virtual lists recycle connected nodes. Keep identity in the isolated world,
+  // never in page attributes. Report control names without copying whole rows.
+  const identities = window.__fleetChromeIdentities ??= new WeakMap();
+  function rowContext(row) {
+    if (!row) return null;
+    // Compare item text, never a draft or a ticking clock. Keep bare numbers:
+    // the only difference between two orders can be a single numeric cell.
+    const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (nodes.nextNode()) {
+      const parent = nodes.currentNode.parentElement;
+      const text = nodes.currentNode.data.trim().replace(/\s+/g, " ");
+      if (!text || parent.isContentEditable || parent.closest("textarea,script,style,[hidden],[role=timer],[role=progressbar]")) continue;
+      if (/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(text)) continue;
+      if (/^\d+\s*(?:자|characters?|\/\s*\d+)$/i.test(text) && row.querySelector("textarea,[contenteditable],[role=textbox]")) continue;
+      parts.push(text);
+    }
+    return parts;
+  }
+  function identity(el, role, name) {
+    const row = el.closest("tr, [role=row], li, [role=listitem], article");
+    // An unlabelled contenteditable's accessible name falls back to its current draft.
+    const label = el.isContentEditable ? el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby") : name;
+    return JSON.stringify([role, label, row?.getAttribute("aria-rowindex"), rowContext(row)]);
+  }
+  window.__fleetCheckRef = (target) => {
+    for (let t = target; t; t = t.within) {
+      if (!t.ref) continue;
+      const el = window.__fleetChromeRefs.get(t.ref);
+      if (!el?.isConnected) return "chrome_target_not_found";
+      const expected = identities.get(el);
+      const name = accessibleName(el);
+      if (!expected) return "chrome_target_not_found";
+      if (expected !== identity(el, inferRole(el), name)) {
+        const [role, previous] = JSON.parse(expected);
+        const context = role === "button" && inferRole(el) === "button" && previous !== name
+          ? " Expected " + JSON.stringify(previous) + ", found " + JSON.stringify(name) + "." : "";
+        return "chrome_ref_row_changed: Target or row changed. No input sent." + context +
+          " Observe again. For live rows, target the role and name within a row identified by stable cells.";
+      }
+    }
+  };
   const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
   for (const [ref, el] of window.__fleetChromeRefs) {
     if (!el.isConnected) window.__fleetChromeRefs.delete(ref);
@@ -515,10 +557,15 @@ function domBuildSnapshot(opts) {
     if (include) {
       let refStr = "";
       if (interactive) {
+        const current = identity(el, role, name);
+        if (identities.get(el) !== current) {
+          window.__fleetChromeRefs.delete(byElement.get(el));
+          byElement.delete(el);
+          identities.set(el, current);
+        }
         const refId = byElement.get(el) ?? `ref_${prefix}_${++nextRefNum}`;
         byElement.set(el, refId);
         window.__fleetChromeRefs.set(refId, el);
-        if (el.tagName === "INPUT" && el.type === "file") el.setAttribute("data-fleet-ref", refId);
         refStr = ` [ref=${refId}]`;
       }
       const extras = [];
@@ -529,7 +576,8 @@ function domBuildSnapshot(opts) {
       if (el.tagName === "INPUT" && (el.type === "checkbox" || el.type === "radio")) {
         extras.push(`checked=${el.checked}`);
       }
-      if (el.disabled) extras.push("disabled");
+      if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) extras.push("disabled");
+      if (el.readOnly || el.matches('[aria-readonly="true"]')) extras.push("readonly");
       const indent = "  ".repeat(Math.min(depth, 8));
       const labelPart = name ? ` "${name}"` : "";
       const extraPart = extras.length ? ` ${extras.join(" ")}` : "";
@@ -574,7 +622,7 @@ function domBuildSnapshot(opts) {
 }
 
 // Runs inside the page via chrome.scripting.executeScript.
-function domResolveAndReadElement(target, attributes, textCheck, observed = false) {
+function domResolveAndReadElement(target, attributes, textCheck, observed = false, upload = null) {
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     const style = window.getComputedStyle(el);
@@ -652,10 +700,26 @@ function domResolveAndReadElement(target, attributes, textCheck, observed = fals
     return [];
   }
 
+  const changed = window.__fleetCheckRef?.(target);
+  if (changed) return { error: changed };
   const matches = resolveAll(target, document);
   if (matches.length === 0) return { error: "chrome_target_not_found" };
   if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
   const el = matches[0];
+  if (upload) {
+    if (el.tagName !== "INPUT" || el.type !== "file" || (!el.multiple && upload.count > 1)) {
+      return { error: "chrome_target_invalid: Choose a file input that accepts the requested file count." };
+    }
+    if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) {
+      return { error: "chrome_ref_disabled: File input disabled. No files attached." };
+    }
+    const blocked = window.__fleetHandoff?.check(el);
+    if (blocked) return { error: blocked };
+    // Bridge the unique, scoped match to CDP without re-running an unscoped selector.
+    (window.__fleetUploadTargets ??= new Map()).set(upload.token, el);
+    el.setAttribute("data-fleet-upload", upload.token);
+    return { ok: true };
+  }
   const rect = el.getBoundingClientRect();
   if (observed) window.__fleetHandoff?.remember(el);
   const attrs = {};
@@ -673,7 +737,8 @@ function domResolveAndReadElement(target, attributes, textCheck, observed = fals
     name: accessibleName(el),
     visible: isVisible(el),
     focused: document.activeElement === el,
-    enabled: !el.disabled,
+    enabled: !el.matches(":disabled") && !el.closest('[inert],[aria-disabled="true"]'),
+    readOnly: !!el.readOnly || el.matches('[aria-readonly="true"]'),
     checked: typeof el.checked === "boolean" ? el.checked : null,
     value: el.value !== undefined && el.type !== "password" ? String(el.value) : null,
     text: (el.innerText || el.textContent || "").trim().slice(0, 500),
@@ -767,7 +832,19 @@ function domPerformAction(opts) {
 
   const el = matches[0];
   const guard = window.__fleetHandoff;
-  const blocked = guard?.check(el);
+  function checkTarget() {
+    const blocked = guard?.check(el) || window.__fleetCheckRef?.(target);
+    if (blocked) return blocked;
+    if (!el.isConnected) return "chrome_target_not_found";
+    if (action === "hover" || action === "scroll_to") return;
+    if (el.matches(":disabled") || el.closest('[inert],[aria-disabled="true"]')) {
+      return "chrome_ref_disabled: No action taken. Observe again and choose an enabled control.";
+    }
+    if (action !== "click" && (el.readOnly || el.matches('[aria-readonly="true"]'))) {
+      return "chrome_ref_disabled: Read-only field. Value unchanged.";
+    }
+  }
+  const blocked = checkTarget();
   if (blocked) return { error: blocked };
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
@@ -789,24 +866,41 @@ function domPerformAction(opts) {
   }
   const activityLabel = previewLabel();
 
-  function dispatchKey(keyName) {
+  function dispatchKey(keyName, submit = false) {
     const init = { key: keyName, bubbles: true, cancelable: true };
-    el.dispatchEvent(new KeyboardEvent("keydown", init));
-    el.dispatchEvent(new KeyboardEvent("keypress", init));
-    el.dispatchEvent(new KeyboardEvent("keyup", init));
-    if (keyName === "Enter" && el.form && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
-      if (typeof el.form.requestSubmit === "function") el.form.requestSubmit();
-      else el.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const allowed = el.dispatchEvent(new KeyboardEvent("keydown", init)) &&
+      el.dispatchEvent(new KeyboardEvent("keypress", init));
+    if (allowed && keyName === "Enter") {
+      if (el.tagName === "TEXTAREA" && !submit) {
+        const edit = { bubbles: true, inputType: "insertLineBreak" };
+        if (el.dispatchEvent(new InputEvent("beforeinput", { ...edit, cancelable: true }))) {
+          el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+          el.dispatchEvent(new InputEvent("input", edit));
+          guard?.remember(el);
+        }
+      } else if (el.form && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        el.form.requestSubmit();
+      }
     }
+    el.dispatchEvent(new KeyboardEvent("keyup", init));
   }
 
+  if (action === "click" || action === "fill" || action === "press") {
+    el.focus?.();
+    const changed = checkTarget();
+    if (changed) return { error: changed };
+  }
   switch (action) {
     case "click":
-      el.focus?.();
       el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      const stale = checkTarget();
+      if (stale) {
+        return { error: "chrome_click_interrupted: Pointer and mouse events were sent before the target changed. " +
+          "The final click was withheld. Check the result without repeating the input." };
+      }
       el.click();
       guard?.trackFocus();
       return { ok: true, action: "click", activityLabel, x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
@@ -817,7 +911,6 @@ function domPerformAction(opts) {
       return { ok: true, action: "hover", x: center.x, y: center.y };
     case "fill": {
       const next = value === undefined || value === null ? "" : String(value);
-      el.focus?.();
       const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
       if (el.isContentEditable) el.textContent = next;
@@ -826,7 +919,7 @@ function domPerformAction(opts) {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       guard?.remember(el);
-      if (submitKey) dispatchKey(String(submitKey));
+      if (submitKey) dispatchKey(String(submitKey), true);
       return { ok: true, action: "fill", activityLabel, x: center.x, y: center.y, submitted: Boolean(submitKey) };
     }
     case "select": {
@@ -834,6 +927,12 @@ function domPerformAction(opts) {
       if (el.tagName !== "SELECT") return { error: "chrome_target_invalid", message: "Element is not a <select>" };
       const option = Array.from(el.options).find((o) => o.value === want || o.text.trim() === want);
       if (!option) return { error: "chrome_target_not_found", message: `Option not found: ${want}` };
+      if (option.matches(":disabled") || option.closest('[inert],[aria-disabled="true"]')) {
+        const available = Array.from(el.options)
+          .filter(o => !o.matches(":disabled") && !o.closest('[inert],[aria-disabled="true"]'))
+          .slice(0, 10).map(o => o.label.slice(0, 60));
+        return { error: "chrome_ref_disabled: Option disabled. Selection unchanged. Available: " + JSON.stringify(available) };
+      }
       el.value = option.value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -855,7 +954,6 @@ function domPerformAction(opts) {
       return { error: "chrome_target_invalid", message: "Element is not a checkbox/radio" };
     }
     case "press":
-      el.focus?.();
       dispatchKey(String(value ?? "Enter"));
       return { ok: true, action: "press", key: String(value ?? "Enter"), x: center.x, y: center.y };
     case "scroll_to":
@@ -1212,17 +1310,36 @@ async function handleAct(tabId, input, hooks) {
     const files = Array.isArray(input.files) ? input.files.map(String) : [];
     if (files.length === 0) throw new Error("chrome_arguments_invalid");
     await ensureDebugger(tabId);
-    const elem = await runScript(tabId, domResolveAndReadElement, [target, []]);
-    if (elem?.error) throw new Error(elem.error);
-    const selector = target.selector || (/^ref_[a-z0-9]+_\d+$/u.test(target.ref) ? `[data-fleet-ref="${target.ref}"]` : null);
-    if (!selector) throw new Error("chrome_upload_failed");
-    const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
-    const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
-    if (!node?.nodeId) throw new Error("chrome_target_not_found");
-    await assertControl(tabId);
-    await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: node.nodeId, files });
-    const out = { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
-    return out;
+    const token = crypto.randomUUID();
+    const selector = `[data-fleet-upload="${token}"]`;
+    const elem = await runScript(tabId, domResolveAndReadElement, [target, [], null, false, { token, count: files.length }]);
+    if (elem?.error === "chrome_target_ambiguous") throw new Error("chrome_target_ambiguous: Confirm the file input using a unique ref.");
+    if (!elem?.ok) throw new Error(elem?.error || "chrome_upload_failed");
+    let attached = false;
+    try {
+      const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
+      const { nodeIds } = await cdpSend(tabId, "DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector });
+      if (nodeIds?.length !== 1) throw new Error("chrome_target_not_found");
+      const valid = await runScript(tabId, (token, selector, target) => {
+        const el = window.__fleetUploadTargets?.get(token);
+        return !!el && el === document.querySelector(selector) && el.type === "file" &&
+          !window.__fleetCheckRef?.(target) &&
+          !el.matches(":disabled") && !el.closest('[inert],[aria-disabled="true"]') && !window.__fleetHandoff?.check(el);
+      }, [token, selector, target]);
+      if (!valid) throw new Error("chrome_upload_failed: File input changed. Observe again.");
+      await assertControl(tabId);
+      if (hooks.isCurrent && !hooks.isCurrent()) throw new Error("chrome_control_released");
+      await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: nodeIds[0], files });
+      attached = true;
+      return { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
+    } finally {
+      await runScript(tabId, (token, count) => {
+        const el = window.__fleetUploadTargets?.get(token);
+        window.__fleetUploadTargets?.delete(token);
+        if (el?.getAttribute("data-fleet-upload") === token) el.removeAttribute("data-fleet-upload");
+        if (count && el?.files?.length === count) window.__fleetHandoff?.remember(el);
+      }, [token, attached ? files.length : 0]).catch(() => {});
+    }
   }
 
   const perform = () => runScript(tabId, domPerformAction, [{
@@ -1512,7 +1629,7 @@ function waitForCapturePaint() {
 }
 
 async function handleCapture(tabId, input) {
-  if (input.hideOverlay !== true) return capturePage(tabId, input);
+  if (input.hideOverlay === false) return capturePage(tabId, input);
   // Keep the live control and cursor intact. User-origin CSS also covers a
   // replacement overlay installed by onUpdated while the screenshot runs.
   const style = {
@@ -1755,7 +1872,57 @@ async function trackFocus(tabId, afterKey = false) {
   await runScript(tabId, (key) => window.__fleetHandoff?.trackFocus(key), [afterKey]).catch(() => {});
 }
 
-async function handleComputer(tabId, input, hooks) {
+// Keep the original scroll chain in the isolated world. A different row
+// can be under the pointer by the time Chrome commits the wheel event.
+function beginWheel(coordinate, token) {
+  const x = coordinate?.[0] ?? Math.floor(innerWidth / 2);
+  const y = coordinate?.[1] ?? Math.floor(innerHeight / 2);
+  const chain = [];
+  let node = document.elementFromPoint(x, y);
+  while (node?.shadowRoot) {
+    const child = node.shadowRoot.elementFromPoint(x, y);
+    if (!child || child === node) break;
+    node = child;
+  }
+  const frame = node instanceof HTMLIFrameElement;
+  while (node) {
+    chain.push({ ref: new WeakRef(node), left: node.scrollLeft, top: node.scrollTop });
+    node = node.parentElement ?? node.getRootNode().host;
+  }
+  window.__fleetWheel = { token, chain, frame };
+  return { x, y, token, hidden: document.hidden };
+}
+
+async function readWheel(token, painted) {
+  const sample = window.__fleetWheel;
+  if (!sample || sample.token !== token) return null;
+  delete window.__fleetWheel;
+  if (!sample.chain.length) return null;
+  if (!document.hidden) {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+  let deltaX = 0;
+  let deltaY = 0;
+  for (const { ref, left, top } of sample.chain) {
+    const node = ref.deref();
+    if (!node?.isConnected) return null;
+    deltaX += node.scrollLeft - left;
+    deltaY += node.scrollTop - top;
+  }
+  // Hidden documents may still be waiting for a frame. Do not claim a
+  // stationary page when we cannot see the result or the child frame.
+  if (!deltaX && !deltaY && ((document.hidden && !painted) || sample.frame)) return null;
+  return { deltaX, deltaY };
+}
+
+async function measureWheel(tabId, sample) {
+  // A hidden tab can acknowledge input before applying it. Request a
+  // compositor frame without activating the tab or retaining the pixels.
+  if (sample.hidden) await cdpSend(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 1 });
+  return runScript(tabId, readWheel, [sample.token, sample.hidden]);
+}
+
+async function handleComputer(tabId, input, hooks, tab) {
   const action = String(input.action ?? "");
   if (action === "screenshot") return handleCapture(tabId, {});
   if (action === "zoom") return handleCapture(tabId, { region: input.region });
@@ -1878,14 +2045,24 @@ async function handleComputer(tabId, input, hooks) {
   }
 
   if (action === "scroll") {
-    const [x, y] = Array.isArray(input.coordinate) ? input.coordinate.map(Math.round) : [640, 360];
+    const coordinate = Array.isArray(input.coordinate) ? input.coordinate.map(Math.round) : null;
+    const sample = await runScript(tabId, beginWheel, [coordinate, crypto.randomUUID()]);
+    const x = sample?.x ?? coordinate?.[0] ?? Math.floor(tab.width / 2);
+    const y = sample?.y ?? coordinate?.[1] ?? Math.floor(tab.height / 2);
     const amount = (typeof input.scroll_amount === "number" ? input.scroll_amount : 3) * 100;
     const dir = input.scroll_direction ?? "down";
     const deltaX = dir === "left" ? -amount : dir === "right" ? amount : 0;
     const deltaY = dir === "up" ? -amount : dir === "down" ? amount : 0;
     await notifyCursor(hooks, { tabId, x, y, action, phase: "scroll" });
+    await assertControl(tabId);
     await dispatchMouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
-    return { ok: true, action, deltaX, deltaY, __cursor: { x, y, kind: "move", label: "scroll" } };
+    // Preserve requested deltas. Measurement is best effort and must never
+    // cause a second wheel event, even if the document stops painting.
+    const actual = sample?.token ? await Promise.race([
+      measureWheel(tabId, sample).catch(() => null),
+      new Promise(resolve => setTimeout(() => resolve(null), 120)),
+    ]) : null;
+    return { ok: true, action, x, y, deltaX, deltaY, actual, __cursor: { x, y, kind: "move", label: "scroll" } };
   }
 
   throw new Error("chrome_action_invalid");
@@ -2025,13 +2202,18 @@ async function handleJavaScript(tabId, input) {
   return { value: value === undefined ? null : value };
 }
 
-async function handleResizeWindow(tabId, input) {
+export async function applyViewport(tabId, input, isCurrent) {
+  await assertControl(tabId);
+  if (!isCurrent()) throw new Error("chrome_control_released");
   await ensureDebugger(tabId);
+  await assertControl(tabId);
+  if (!isCurrent()) throw new Error("chrome_control_released");
   let device = null;
   const presets = { mobile: [375, 812], tablet: [768, 1024] };
-  if (input.preset === "desktop" && typeof input.width !== "number" && typeof input.height !== "number") {
+  const hasSize = typeof input.width === "number" || typeof input.height === "number";
+  if (input.preset === "desktop" && !hasSize) {
     await cdpSend(tabId, "Emulation.clearDeviceMetricsOverride");
-  } else {
+  } else if (input.preset || hasSize || !input.colorScheme) {
     const [pw, ph] = presets[input.preset] ?? [1280, 720];
     const width = clampInt(input.width, 200, 4096, pw);
     const height = clampInt(input.height, 200, 4096, ph);
@@ -2043,6 +2225,7 @@ async function handleResizeWindow(tabId, input) {
       mobile: input.preset === "mobile",
     });
   }
+  if (!isCurrent()) throw new Error("chrome_control_released");
   if (input.colorScheme === "light" || input.colorScheme === "dark") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-color-scheme", value: input.colorScheme }],
@@ -2050,6 +2233,11 @@ async function handleResizeWindow(tabId, input) {
   } else if (input.colorScheme === "system") {
     await cdpSend(tabId, "Emulation.setEmulatedMedia", { features: [] });
   }
+  return device;
+}
+
+async function handleResizeWindow(tabId, input, isCurrent) {
+  const device = await applyViewport(tabId, input, isCurrent);
   // A page without a mobile viewport may lay out at desktop width even after emulation.
   const page = await runScript(tabId, () => ({
     width: window.innerWidth, height: window.innerHeight,
@@ -2097,13 +2285,13 @@ export async function runAction(tabId, action, input = {}, hooks = {}) {
     case "get_page_text": return handleGetPageText(tabId);
     case "act": return handleAct(tabId, input, hooks);
     case "form_input": return handleFormInput(tabId, input, hooks);
-    case "computer": return handleComputer(tabId, input, hooks);
+    case "computer": return handleComputer(tabId, input, hooks, current);
     case "wait_for": return handleWaitFor(tabId, input);
     case "capture": return handleCapture(tabId, input);
     case "read_console_messages": return handleConsoleMessages(tabId, input);
     case "read_network_requests": return handleNetworkRequests(tabId, input);
     case "javascript_tool": return handleJavaScript(tabId, input);
-    case "resize_window": return handleResizeWindow(tabId, input);
+    case "resize_window": return handleResizeWindow(tabId, input, hooks.isCurrent ?? (() => true));
     case "page_dimensions": return handlePageDimensions(tabId);
     default: throw new Error("chrome_action_invalid");
   }

@@ -50,6 +50,14 @@
   pointer-events: none;
 }
 
+.browser-tab-preview-placeholder.is-paused {
+  color: var(--text-primary);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--warn) 82%, transparent);
+}
+
 .browser-tab-preview-placeholder.is-error {
   color: var(--warn-ink, var(--text-secondary));
 }

@@ -31,6 +31,8 @@ export interface FleetChromeCommand {
 }
 
 export interface FleetChromeResult {
+  /** Sampling finished before a tab change. Stop still retrieves the clip. */
+  recordingPreserved?: true;
   value?: unknown;
   error?: string;
 }

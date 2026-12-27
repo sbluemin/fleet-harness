@@ -14,6 +14,8 @@ type Job = {
   readonly cancel: AbortController;
   readonly stop: AbortController;
   result: Promise<Clip | Error>;
+  retrieving?: boolean;
+  finishOnNextFrame?: boolean;
   expiry?: NodeJS.Timeout;
 };
 
@@ -24,7 +26,11 @@ export interface DesktopRecorder {
 }
 
 // A channel owns its capture callbacks and results. No process-wide lookup by agent-supplied id.
-export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES } = {}): DesktopRecorder {
+export function createRecorder({
+  splitOnResize = false, maxBytes = DESKTOP_RECORD_MAX_BYTES, onDiscard,
+}: { splitOnResize?: boolean; maxBytes?: number; onDiscard?: (id: string) => void } = {}): DesktopRecorder & {
+  finishCapture(id: string, afterNextFrame?: boolean): Promise<void>;
+} {
   const jobs = new Map<string, Job>();
   let active: Job | undefined;
   let disposed = false;
@@ -32,6 +38,7 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
   function discard(id: string, job: Job) {
     if (jobs.get(id) !== job) return;
     jobs.delete(id);
+    onDiscard?.(id);
     clearTimeout(job.expiry);
     job.cancel.abort();
     job.stop.abort();
@@ -53,7 +60,8 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
     }
     if (disposed) throw new Error("record_disconnected");
     if (command.action === "stop") {
-      if (!current || current.stop.signal.aborted) throw new Error("record_not_found");
+      if (!current || current.retrieving) throw new Error("record_not_found");
+      current.retrieving = true;
       current.stop.abort();
       const result = await current.result;
       if (jobs.get(id) !== current) throw new Error("record_cancelled");
@@ -160,6 +168,8 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
           // Bound both frame count and memory. Drop ticks under sustained load, not
           // timestamps: the resulting animation still plays at the original speed.
           if (queued < 8 && pendingBytes < MAX_PENDING_BYTES) {
+            // A frame already in flight can predate the last action of a Chrome batch.
+            const lastFrame = job.finishOnNextFrame;
             let image: Buffer;
             try {
               image = await capture();
@@ -177,6 +187,7 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
               append(image, Math.max(1, at));
               previous = image;
             }
+            if (lastFrame) break;
           }
           const wait = Math.min(at + DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_MS) - (performance.now() - start);
           if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {});
@@ -225,6 +236,17 @@ export function createRecorder({ splitOnResize = false, maxBytes = DESKTOP_RECOR
   return {
     busyError,
     run,
+    // End sampling without consuming the result. Normal retention, cancellation
+    // and the single authorized stop still govern retrieval.
+    async finishCapture(id, afterNextFrame = false) {
+      const job = jobs.get(id);
+      if (!job) throw new Error("record_not_found");
+      if (afterNextFrame) job.finishOnNextFrame = true;
+      else job.stop.abort();
+      const result = await job.result;
+      if (result instanceof Error) throw result;
+      if (jobs.get(id) !== job) throw new Error("record_cancelled");
+    },
     dispose() {
       disposed = true;
       for (const [id, job] of jobs) discard(id, job);
