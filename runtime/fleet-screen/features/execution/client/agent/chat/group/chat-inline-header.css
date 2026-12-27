@@ -49,7 +49,8 @@
 .chat-inline-header-item.is-tone-rose { --chat-inline-header-tone: var(--id-rose); --chat-inline-header-face: var(--mongle-rose); }
 .chat-inline-header-item.is-tone-amber { --chat-inline-header-tone: var(--id-amber); --chat-inline-header-face: var(--mongle-amber); }
 
-:root[data-theme="light"] .chat-inline-header-item {
+:root[data-theme="light"]:not(:where([data-view-mode="mobile"][data-mobile-scheme])) .chat-inline-header-item,
+:root:where([data-view-mode="mobile"])[data-mobile-scheme="light"] .chat-inline-header-item {
   --chat-inline-header-ink: color-mix(in oklch, var(--chat-inline-header-tone) 82%, var(--text-primary));
   --chat-inline-header-highlight: color-mix(in oklch, var(--chat-inline-header-tone) 13%, transparent);
 }
