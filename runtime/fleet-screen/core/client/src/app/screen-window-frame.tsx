@@ -370,11 +370,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   // 퀵 입력과 갑판에서는 대화 본문이 숨는다. 팝업과 좌표 기준은 항상 실제 창의 카드다.
-  useLayoutEffect(() => {
-    const unbindArea = bindConsoleAreaElement(shellRef.current);
-    const unbindPopup = bindConsoleAreaPopupRoot(popupRootRef.current);
-    return () => { unbindPopup(); unbindArea(); };
-  }, []);
+  useLayoutEffect(() => bindConsoleAreaPopupRoot(popupRootRef.current), []);
+  // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
+  useLayoutEffect(() => bindConsoleAreaElement(shellRef.current), [ui.form]);
   const standRef = useRef<ChatHopStand | null>(null);
   const quick = ui.form === "quick";
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
@@ -459,6 +457,18 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (quickHeight > 0 && ui.measured));
   const widened = useWidened(ui.form);
+  // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
+  const [placing, setPlacing] = useState(true);
+  useLayoutEffect(() => {
+    if (ui.form !== "chat") {
+      setPlacing(true);
+      return;
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPlacing(false));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ui.form]);
   const [resizing, setResizing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const handleResize = (resize: CompanionChatResize): void => {
@@ -657,6 +667,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           data-placed={(placed || closingChat || holdingQuick) || undefined}
           data-quick-closing={closingQuick ? "true" : undefined}
           data-widened={widened}
+          data-placing={(placing && ui.form === "chat") || undefined}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
           data-pointer-move={onMove ? "true" : undefined}
           inert={(closingChat || holdingQuick) || undefined}

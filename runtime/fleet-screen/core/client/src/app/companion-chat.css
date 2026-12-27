@@ -548,8 +548,13 @@
 .companion-chat-shell.companion-chat-card { transition: none; }
 .companion-chat-shell.companion-chat-card[data-form="quick"] { justify-content: flex-end; }
 
+.companion-chat-card[data-placing] :is(.objective-records-side-bar, .conversation-stage, .conversation-band) {
+  transition: none;
+}
+.companion-chat-card[data-placing][data-widened] > .screen-root-frame { opacity: 0; }
+
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened] > .console-shell {
+  :root:not([data-reduce-motion="on"]) .companion-chat-card[data-widened]:not([data-placing]) > .screen-root-frame {
     animation: companion-chat-unfold 140ms ease-out;
   }
 }
