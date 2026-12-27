@@ -23,7 +23,7 @@ export function useCommodoreUnread({
   const [target, setTarget] = useState<AgentConversationProps["reveal"]>(null);
   const nonce = useRef(0);
   const reveal = useCallback((entryId: string, align: "top", applied: () => void) => {
-    setTarget({ entryId, align, nonce: --nonce.current, applied: () => { setTarget(null); applied(); } });
+    setTarget({ entryId, align, followAtEnd: true, nonce: --nonce.current, applied: () => { setTarget(null); applied(); } });
   }, []);
   const liveId = rows.find((row) => row.kind === "message" && row.streaming && row.speaker.kind === "commodore")?.id;
   // 작성 중인 글은 자리를 잡을 때만 쓴다. 확정되면 같은 경계 뒤의 실제 기록 순번으로 읽는다.
