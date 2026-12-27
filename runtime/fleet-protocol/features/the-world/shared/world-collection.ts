@@ -6,6 +6,7 @@ export type WorldPropLevel = 1 | 2 | 3;
 export interface WorldBoxDrop {
   readonly materialId: string;
   readonly propIds: readonly string[];
+  readonly dustPropIds: readonly string[];
   readonly dust: number;
   readonly materialOverflow: boolean;
 }
