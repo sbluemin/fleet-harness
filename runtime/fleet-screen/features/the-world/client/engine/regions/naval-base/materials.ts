@@ -10,6 +10,12 @@ export const NAVAL_TILE_METRES = {
 export type NavalSurface = keyof typeof NAVAL_TILE_METRES;
 export type NavalMaterials = Readonly<Record<NavalSurface, MeshStandardMaterial>>;
 
+// Multipliers for the blue channel of each ORM. Oxidation and marine paint
+// leave little bare metal under the meadow's low-intensity environment light.
+const metalness: Record<NavalSurface, number> = {
+  limestone: 0, paving: 0, steel: 0.14, copper: 0.18, oak: 0, brass: 0.68, glass: 0, trim: 0.55,
+};
+
 function loadMaterials(): NavalMaterials {
   const loader = new TextureLoader();
   function surface(name: NavalSurface): MeshStandardMaterial {
@@ -26,8 +32,9 @@ function loadMaterials(): NavalMaterials {
     const orm = map("orm");
     const material = new MeshStandardMaterial({
       name, map: map("color"), normalMap: map("normal"),
-      aoMap: orm, roughnessMap: orm, metalnessMap: orm, metalness: 1, roughness: 1,
+      aoMap: orm, roughnessMap: orm, metalnessMap: orm, metalness: metalness[name], roughness: 1,
     });
+    if (name === "limestone") material.color.setRGB(1.075, 1.055, 1.065);
     // glTF UVs start at the top of the image.
     material.normalScale.y = -1;
     return material;
@@ -42,7 +49,8 @@ function loadMaterials(): NavalMaterials {
 let shared: NavalMaterials | undefined;
 let users = 0;
 
-/** Acquire inside the enabled stage. Clone for per-object tints or emission. */
+/** Acquire inside the enabled stage. The maps supply the full base color.
+ * Keep vertexColors off for painted GLBs. Enable on a clone only for white-based shading. */
 export function acquireNavalMaterials() {
   const materials = shared ??= loadMaterials();
   users++;
