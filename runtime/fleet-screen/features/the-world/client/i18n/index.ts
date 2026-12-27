@@ -611,7 +611,7 @@ export const theWorldEn = {
   "theWorld.admiral.trail.sakura": "Sakura",
   "theWorld.admiral.trail.rainbow": "Rainbow",
   "theWorld.admiral.giftGivenToast": "Gifted {hat} to {name}!",
-  "theWorld.admiral.giftClearedToast": "Restored {name}'s default look",
+  "theWorld.admiral.giftClearedToast": "Restored {name}'s default headwear",
   "theWorld.guide.urgentDesc": "Focus Commodore needing attention",
   "theWorld.guide.cinemaDesc": "Companion Cinema Mode",
   // Sprint 14: Shooting Star Flight & Meteor Dive
@@ -2308,7 +2308,7 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.admiral.trail.sakura": "벚꽃 잎",
   "theWorld.admiral.trail.rainbow": "무지개",
   "theWorld.admiral.giftGivenToast": "{name}에게 {hat}{{을를}} 선물했습니다!",
-  "theWorld.admiral.giftClearedToast": "{name}의 기본 외형으로 복원했습니다",
+  "theWorld.admiral.giftClearedToast": "{name}의 기본 모자로 돌아왔어요",
   "theWorld.guide.urgentDesc": "확인 필요 사령관 즉시 포커스",
   "theWorld.guide.cinemaDesc": "관전 / 작업 동반자 모드",
   // Sprint 14: 별똥별 자유 비행 & 유성 급강하 착지

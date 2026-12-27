@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   WORLD_BASIC_PROPS, WORLD_PROP_SLOTS, requiredWorldStamps, type WorldBasicProp,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { WorldActorSpec, WorldAdmiralHat } from "../../shared/world-types.js";
 import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
@@ -42,17 +42,22 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
   const { wardrobe, collection, admiralStyle, commodoreGifts, unlockedStamps, wardrobeRead } = useWorldStore();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const options: { value: PropTarget; label: string; actor?: WorldActorSpec }[] = [
-    { value: "admiral", label: t("theWorld.collection.admiral") },
-  ];
-  for (const actor of actors) {
-    const { name, commodoreId } = actor;
-    if (actor.role !== "commodore" || !commodoreId) continue;
-    options.push({ value: `commodore:${commodoreId}`, label: t("theWorld.collection.commodore", { name }), actor });
-    if (actors.some(a => a.role === "commander" && a.commodoreId === commodoreId)) {
-      options.push({ value: `commanders:${commodoreId}`, label: t("theWorld.collection.commanders", { name }) });
+  // Keep the select's active option stable while the world ticks and the list is scrolled.
+  const options = useMemo(() => {
+    const owners = new Set(actors.filter(actor => actor.role === "commander").map(actor => actor.commodoreId));
+    const choices: { value: PropTarget; label: string; actor?: WorldActorSpec }[] = [
+      { value: "admiral", label: t("theWorld.collection.admiral") },
+    ];
+    for (const actor of actors) {
+      const { name, commodoreId } = actor;
+      if (actor.role !== "commodore" || !commodoreId) continue;
+      choices.push({ value: `commodore:${commodoreId}`, label: t("theWorld.collection.commodore", { name }), actor });
+      if (owners.has(commodoreId)) {
+        choices.push({ value: `commanders:${commodoreId}`, label: t("theWorld.collection.commanders", { name }) });
+      }
     }
-  }
+    return choices;
+  }, [actors, t]);
   const recipient = options.find(o => o.value === target);
   const actor = recipient?.actor;
   const commodoreId = actor?.commodoreId;
