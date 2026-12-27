@@ -277,8 +277,9 @@ export const WorldMinimap = memo(
       const { mx, my } = projectToMap(x, z, m);
       // Three.js yaw: 0은 +Z(남쪽), π는 -Z(북쪽), +π/2는 +X(동쪽). SVG는 위가 -Y(북쪽).
       const deg = 180 - (yaw * 180) / Math.PI;
+      const prev = lastScreenPoseRef.current;
       const goal = targetRef.current;
-      if (goal && cluePin.current) {
+      if (goal && cluePin.current && (force || prev.mx !== mx || prev.my !== my)) {
         const dx = goal.x - x;
         const dz = goal.z - z;
         const meters = Math.hypot(dx, dz);
@@ -292,7 +293,6 @@ export const WorldMinimap = memo(
         const translate = `translate(${pt.mx.toFixed(1)},${pt.my.toFixed(1)})`;
         if (cluePin.current.getAttribute("transform") !== translate) cluePin.current.setAttribute("transform", translate);
       }
-      const prev = lastScreenPoseRef.current;
       if (
         !force
         && !Number.isNaN(prev.mx)

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { resolveWorldSeason } from "../activities/activity-contract.js";
 import { isMushroomNight } from "../activities/mushroom-codex/catalog.js";
 import { getActiveRainbowSession } from "../activities/rainbow-end/rainbow-logic.js";
 import { collectionClues, collectionInvitation, type ClueConditions } from "../props/collection-clues.js";
 import { setMinimapMode, type WorldStoreSnapshot } from "../world-store.js";
 
-export function useCollectionClue(store: WorldStoreSnapshot, villages: readonly WorldVillageSpec[]) {
+export function useCollectionClue(store: WorldStoreSnapshot) {
   const { wardrobe, wardrobeRead, collection, activityItems, activityRecords, caughtFishCounts, weatherMode, companionActorIds } = store;
   const [pinned, setPinned] = useState<string | null>(null);
   const [env, setEnv] = useState<ClueConditions>(() => ({
@@ -25,7 +24,7 @@ export function useCollectionClue(store: WorldStoreSnapshot, villages: readonly 
   }, []);
   const { choices, suggested } = useMemo(() => collectionClues({
     wardrobe, collection, activityItems, activityRecords, caughtFishCounts, weatherMode, companionActorIds,
-  }, villages, env), [wardrobe, collection, activityItems, activityRecords, caughtFishCounts, weatherMode, companionActorIds, villages, env]);
+  }, env), [wardrobe, collection, activityItems, activityRecords, caughtFishCounts, weatherMode, companionActorIds, env]);
   const invitation = useMemo(() => collectionInvitation(wardrobe.owned), [wardrobe.owned]);
   useEffect(() => {
     if (pinned && wardrobe.owned.includes(pinned)) setPinned(null);

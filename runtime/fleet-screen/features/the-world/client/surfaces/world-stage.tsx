@@ -1108,7 +1108,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }, FLIGHT_LANDED_BANNER_MS);
   }, []);
 
-  const { sample: sampleClueConditions, control: clueControl, clue, invitation } = useCollectionClue(store, snapshot.villages);
+  const { sample: sampleClueConditions, control: clueControl, clue, invitation } = useCollectionClue(store);
   const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);

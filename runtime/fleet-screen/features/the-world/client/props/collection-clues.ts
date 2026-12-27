@@ -1,4 +1,3 @@
-import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { CAMPFIRE_SEAT_SPEC, resolveActivitySpotWorldPos, type WorldSeason } from "../activities/activity-contract.js";
 import { BATH_SALTS } from "../activities/bath-salts/catalog.js";
 import { CANYON_ECHO_SPOTS } from "../activities/canyon-echo/data.js";
@@ -94,7 +93,7 @@ function targetFor(id: string, state: ClueState, env: ClueConditions): Target | 
   return spot ? { place, x: spot.worldX, z: spot.worldZ } : null;
 }
 
-function nextStep(prop: WorldProp, state: ClueState, villages: readonly WorldVillageSpec[], env: ClueConditions): CollectionClue | null {
+function nextStep(prop: WorldProp, state: ClueState, env: ClueConditions): CollectionClue | null {
   const { unlock } = prop;
   if (unlock.kind === "complete") return null;
   const cost = state.collection && getWorldCollectionCost(prop.id, state);
@@ -127,7 +126,7 @@ function nextStep(prop: WorldProp, state: ClueState, villages: readonly WorldVil
   let progress = 0;
   for (const rule of rules) {
     if (rule.source === "world" || rule.source === "stamp") return null;
-    const { met, min, value } = getPropRecordProgress(rule, state, villages);
+    const { met, min, value } = getPropRecordProgress(rule, state, []);
     progress += met ? 1 : Math.min(1, value / Math.max(1, min));
     if (target || met) continue;
     target = rule.source === "fish" ? { place: destinationAt(STARLIGHT_POND_POS), ...STARLIGHT_POND_POS } : targetFor(rule.id, state, env);
@@ -135,7 +134,7 @@ function nextStep(prop: WorldProp, state: ClueState, villages: readonly WorldVil
   return target ? { prop, target, progress: progress / rules.length } : null;
 }
 
-const routes: Readonly<Record<string, WorldRegionId>> = {
+const routes: Readonly<Partial<Record<string, WorldRegionId>>> = {
   harbor: "harbor", "forest-snow": "forest", "spa-farm": "springs", sky: "maple",
 };
 
@@ -157,28 +156,34 @@ export function collectionInvitation(owned: readonly string[]): CollectionInvita
   return { key: `collection:${next}`, from: previous.name, region };
 }
 
-export function collectionClues(state: ClueState, villages: readonly WorldVillageSpec[], env: ClueConditions) {
+export function collectionClues(state: ClueState, env: ClueConditions) {
   const { owned } = state.wardrobe;
   const open = getWorldOpenSets(owned);
   const choices = new Map<string, CollectionClue>();
   let suggested: CollectionClue | null = null;
-  let best = -1;
+  let best: readonly number[] = [];
   for (const set of WORLD_PROP_SETS) {
     if (set.id === "uniforms") continue;
     const { count, total, complete } = getWorldSetProgress(set, owned);
     if (complete) continue;
+    const home = routes[set.id];
+    const unlocked = open.includes(set.id);
     for (const prop of set.props) {
       if (owned.includes(prop.id)) continue;
-      const step = nextStep(prop, state, villages, env);
+      const step = nextStep(prop, state, env);
       if (!step) continue;
       choices.set(prop.id, step);
       // 도감의 직접 선택은 기존 획득 경로도 허용한다. 자동 추천만 지역 순서를 따른다.
-      if (routes[set.id] && !open.includes(set.id)) continue;
-      const score = set.id === "dawn" ? 10 : step.progress * 4 + count / total
-        + (open.includes(set.id) ? 1 : 0) + (prop.unlock.kind === "discover" ? 0.25 : 0);
-      if (score > best) {
+      if (home && !unlocked) continue;
+      // 입문 이후에는 소품과 세트 진행도를 먼저 본다. 동률이면 초대 지역에서 바로 찾을 수 있는 소품부터.
+      const priority = [
+        Number(set.id === "dawn"), step.progress, count / total, Number(unlocked),
+        Number(home !== undefined && step.target?.place === home), Number(prop.unlock.kind === "discover"),
+      ];
+      const difference = priority.findIndex((value, index) => value !== best[index]);
+      if (difference >= 0 && priority[difference]! > (best[difference] ?? -1)) {
         suggested = step;
-        best = score;
+        best = priority;
       }
     }
   }
