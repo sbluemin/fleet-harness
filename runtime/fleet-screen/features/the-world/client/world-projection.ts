@@ -147,6 +147,7 @@ function buildSessionWorkTicker(
 }
 
 const NOOP_SUBSCRIBE = () => () => {};
+const NO_RUNTIME = () => undefined;
 
 const { x: PLAZA_X, z: PLAZA_Z } = PLAZA.warp;
 export const PLAZA_ZONE_RADIUS = 20.0;
@@ -517,9 +518,35 @@ export function buildWorldSnapshot(
   const trophyRollups = deps.readTrophyVillageRollups?.() ?? {};
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
   const clusters = allClusters.filter((cluster) => cluster.row?.glyph !== "done");
-  const onWatch = (cluster: (typeof clusters)[number]) => !!cluster.row && cluster.row.glyph !== "fresh";
   const records = deps.readObjectiveRecords();
   const recordById = new Map(records.map((rec) => [rec.id, rec]));
+  // 구성원 활동을 합친 목표 상태로는 쉬는 지휘관까지 항만에 서므로 각 세션을 따로 본다.
+  const runtime = deps.readOwnObjectiveRuntime?.();
+  const working = (id: string, running: boolean) => {
+    const session = runtime?.[id];
+    if (session) return session.lifecycle === "live" && (session.activity === "running" || session.activity === "background");
+    return running || deps.getSessionWorkStep?.(id).working === true;
+  };
+  type Cluster = (typeof clusters)[number];
+  const commanderWorking = (cluster: Cluster) => !!cluster.root && !!cluster.row
+    && cluster.row.glyph !== "fresh" && cluster.row.glyph !== "review" && cluster.row.personTurnAt === undefined
+    && working(cluster.root, recordById.get(cluster.root)?.status === "running");
+  const memberWorking = (member: Cluster["members"][number]) =>
+    !member.pending && member.progress !== "done" && !member.awaitingInput && member.progress !== "awaiting"
+    && working(member.objectiveId, member.progress === "running");
+  const workByCluster = new Map<Cluster, string | null>();
+  for (const cluster of clusters) {
+    if (!cluster.row || cluster.row.glyph === "fresh") continue;
+    const commander = cluster.root && commanderWorking(cluster) ? cluster.root : null;
+    const members = cluster.members.filter(memberWorking);
+    if (!commander && !members.length) continue;
+    let step = commander ? deps.getSessionWorkStep?.(commander).step : null;
+    for (const member of members) {
+      if (step) break;
+      step = deps.getSessionWorkStep?.(member.objectiveId).step;
+    }
+    workByCluster.set(cluster, step ?? null);
+  }
 
   const zones: WorldZoneSpec[] = [
     {
@@ -565,32 +592,8 @@ export function buildWorldSnapshot(
         || cluster.row?.glyph === "review"
         || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
     );
-    let runningObjectiveCount = 0;
-    let teamLiveStep: string | null = null;
-    for (const cluster of commodoreClusters) {
-      let clusterHasRunningSession = false;
-      const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
-      const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-      if (rootRec?.status === "running" || rootLive?.working === true) {
-        clusterHasRunningSession = true;
-        if (!teamLiveStep && rootLive?.step) {
-          teamLiveStep = rootLive.step;
-        }
-      }
-      for (const member of cluster.members) {
-        if (member.pending || member.progress === "done") continue;
-        const memLive = deps.getSessionWorkStep?.(member.objectiveId);
-        if (member.progress === "running" || memLive?.working === true) {
-          clusterHasRunningSession = true;
-          if (!teamLiveStep && memLive?.step) {
-            teamLiveStep = memLive.step;
-          }
-        }
-      }
-      if (clusterHasRunningSession) {
-        runningObjectiveCount += 1;
-      }
-    }
+    const runningObjectiveCount = commodoreClusters.filter((cluster) => workByCluster.has(cluster)).length;
+    const teamLiveStep = commodoreClusters.map((cluster) => workByCluster.get(cluster)).find(Boolean) ?? null;
     const hasRunningTeam = runningObjectiveCount > 0;
 
     // 사령관 본인의 상태는 본인 턴·오류·재시도와 사람 차례만 반영한다(소속 팀 작업은 마을/담당자에 분리 보존).
@@ -705,24 +708,12 @@ export function buildWorldSnapshot(
       for (const cluster of matchedClusters) {
         if (cluster.root) matchedObjectiveIdSet.add(cluster.root);
         matchedObjectiveIdSet.add(cluster.id);
-        const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
-        const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-        if (rootRec?.status === "running" || rootLive?.working === true) {
+        if (workByCluster.has(cluster)) {
           hasRunningCluster = true;
-          if (!clusterLiveStep && rootLive?.step) {
-            clusterLiveStep = rootLive.step;
-          }
+          clusterLiveStep ??= workByCluster.get(cluster) ?? null;
         }
         for (const member of cluster.members) {
-          if (member.pending || member.progress === "done") continue;
-          matchedObjectiveIdSet.add(member.objectiveId);
-          const memLive = deps.getSessionWorkStep?.(member.objectiveId);
-          if (member.progress === "running" || memLive?.working === true) {
-            hasRunningCluster = true;
-            if (!clusterLiveStep && memLive?.step) {
-              clusterLiveStep = memLive.step;
-            }
-          }
+          if (!member.pending && member.progress !== "done") matchedObjectiveIdSet.add(member.objectiveId);
         }
       }
       const clusterNeedsAttention = matchedClusters.some(
@@ -859,8 +850,7 @@ export function buildWorldSnapshot(
 
     actors.push({
       ...sharedCommodore,
-      // 세션이 잠시 쉬거나 검토를 기다리는 동안에도 기지 근무는 이어진다.
-      onDuty: commodoreClusters.some(onWatch),
+      onDuty: hasRunningTeam,
       isRetrying,
       workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
@@ -941,10 +931,7 @@ export function buildWorldSnapshot(
       || cluster.row?.glyph === "review"
       || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting"));
     if (needsTurn) return 0;
-    const isActive =
-      (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
-      || cluster.members.some((m) => !m.pending && m.progress === "running");
-    return isActive ? 1 : 2;
+    return workByCluster.has(cluster) ? 1 : 2;
   };
   const visibleClusters = clusters.length <= MAX_VISIBLE_OUTPOSTS
     ? clusters
@@ -964,7 +951,7 @@ export function buildWorldSnapshot(
 
   // 전초 기지와 구성원 표시 한도는 그대로 둔다. 한도 밖이어도 실제 근무 중인 지휘관은 항만에 선다.
   const dutyClusters = NAVAL_BASE_ENABLED && clusters.length > visibleClusters.length
-    ? clusters.filter(c => c.root && onWatch(c) && !visibleClusters.includes(c))
+    ? clusters.filter(c => commanderWorking(c) && !visibleClusters.includes(c))
     : [];
   [...visibleClusters, ...dutyClusters].forEach((cluster, cIdx) => {
     const overflow = cIdx >= visibleClusters.length;
@@ -991,7 +978,6 @@ export function buildWorldSnapshot(
     const zoneId = overflow ? ownerVillage?.id ?? "plaza-main" : `outpost:${cluster.id}`;
     const cmdrObjId = cluster.root ?? cluster.avatarObjectiveId ?? cluster.id;
     const cmdrLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(cmdrObjId), null);
-    const cmdrRec = cluster.root ? recordById.get(cluster.root) : undefined;
     const awaitingReview = cluster.row?.glyph === "review";
     const personDecision = cluster.row?.personTurnAt !== undefined || awaitingReview;
 
@@ -1016,7 +1002,7 @@ export function buildWorldSnapshot(
     }));
 
     const cmdrLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-    const cmdrWorking = cmdrRec?.status === "running" || cmdrLive?.working === true;
+    const cmdrWorking = commanderWorking(cluster);
     const cmdrState = mongleStateOf({
       session: cluster.root !== undefined,
       activity: cmdrWorking ? "running" : "idle",
@@ -1039,7 +1025,7 @@ export function buildWorldSnapshot(
     actors.push({
       id: `commander:${cmdrObjId}`,
       role: "commander",
-      ...(NAVAL_BASE_ENABLED && cluster.root && onWatch(cluster) ? { onDuty: true } : {}),
+      ...(NAVAL_BASE_ENABLED && cmdrRunning ? { onDuty: true } : {}),
       name: cmdrName,
       subtitle: `${t("theWorld.role.commander")} · ${cluster.title}`,
       zoneId,
@@ -1097,7 +1083,7 @@ export function buildWorldSnapshot(
       const memLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(member.objectiveId), null);
       const awaiting = member.awaitingInput === true || member.progress === "awaiting";
       const memLive = deps.getSessionWorkStep?.(member.objectiveId);
-      const running = member.progress === "running" || memLive?.working === true;
+      const running = memberWorking(member);
       const done = member.progress === "done";
       const memState: MongleState = awaiting ? "awaiting" : running ? "running" : done ? "done" : "idle";
       const memStep = running ? (memLive?.step ?? null) : null;
@@ -1155,7 +1141,7 @@ export function buildWorldSnapshot(
     villages,
     actors,
     routines: projectedRoutines,
-    ...(NAVAL_BASE_ENABLED ? { navalObjectiveCount: clusters.filter(onWatch).length } : {}),
+    ...(NAVAL_BASE_ENABLED ? { navalObjectiveCount: workByCluster.size } : {}),
     activeCount,
     totalPopulation: actors.length,
     attentionCount,
@@ -1190,6 +1176,11 @@ export function useWorldSnapshot(
     active ? deps.subscribeObjectiveRecords : NOOP_SUBSCRIBE,
     deps.readObjectiveRecords,
     deps.readObjectiveRecords,
+  );
+  const runtime = useSyncExternalStore(
+    active ? deps.subscribeObjectiveRecords : NOOP_SUBSCRIBE,
+    deps.readOwnObjectiveRuntime ?? NO_RUNTIME,
+    deps.readOwnObjectiveRuntime ?? NO_RUNTIME,
   );
   const theaterMetrics = useSyncExternalStore(
     active ? deps.subscribeTheaterMetrics : NOOP_SUBSCRIBE,
@@ -1320,7 +1311,7 @@ export function useWorldSnapshot(
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·trophyRollupsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
-    [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, admiralOpenAsksByCommodoreId, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
+    [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, admiralOpenAsksByCommodoreId, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, runtime, theaterMetrics],
   );
   lastSnapshotRef.current = nextSnapshot;
   useEffect(() => {

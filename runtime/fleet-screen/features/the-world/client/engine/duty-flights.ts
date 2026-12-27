@@ -22,6 +22,7 @@ const HARBOR_LAYOUT: DutyFlightLayout = {
   clearance: 20,
 };
 
+const RETURN_DELAY_MS = 3 * 60_000;
 const CHARGE = 0.72;
 const LAND = 0.56;
 const GAP = 0.66;
@@ -29,6 +30,7 @@ const GAP = 0.66;
 interface Deployment {
   slot: number;
   atBase: boolean;
+  returnAt?: number;
   trip?: { arc: DutyArc; start: number; returning: boolean; launched: boolean; landed: boolean };
 }
 
@@ -85,8 +87,11 @@ export function createDutyFlights(
         m.speechTimer = 0;
       }
     }
+    // 첫 휴식부터 센다. 다른 목표의 갱신은 대기를 늘리지 않고, 작업 재개는 귀환을 취소한다.
+    if (active) delete duty.returnAt;
+    else duty.returnAt ??= Date.now() + RETURN_DELAY_MS;
     // 도중에 목표가 끝나거나 재개돼도 진행 중인 비행을 마친 뒤 반대편으로 향한다.
-    if (!duty.trip) m.dutyPhase = active ? duty.atBase ? "stationed" : "outbound" : "returning";
+    if (!duty.trip) m.dutyPhase = duty.atBase ? "stationed" : "outbound";
   }
 
   function update(
@@ -95,7 +100,7 @@ export function createDutyFlights(
   ): void {
     if (watch && m.spec.role === "commander") return watch.update(m, dt, focused, reduced, ground);
     const duty = deployments.get(m.spec.id)!;
-    const active = !!m.spec.onDuty;
+    const active = !!m.spec.onDuty || (duty.returnAt !== undefined && Date.now() < duty.returnAt);
     m.gazeTargetX = m.gazeTargetZ = null;
     m.carrying = false;
 

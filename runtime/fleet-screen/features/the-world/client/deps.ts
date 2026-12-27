@@ -1,3 +1,4 @@
+import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
@@ -104,6 +105,7 @@ export interface TheWorldCoreDeps {
   readonly subscribeCommodores: (listener: () => void) => () => void;
   readonly clusters: ObjectiveClusterSource;
   readonly readObjectiveRecords: () => readonly ObjectiveRecord[];
+  readonly readOwnObjectiveRuntime?: () => Readonly<Record<string, ObjectiveRuntimeState>>;
   readonly subscribeObjectiveRecords: (listener: () => void) => () => void;
   readonly getViewedCommodoreId: () => string | null;
   readonly getActiveObjectiveId: () => string | null;

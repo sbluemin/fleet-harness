@@ -711,7 +711,7 @@ describe("fleet routine projection and structured command directives", () => {
     const boriVillage = findVillage("cmd-bori");
     const boriActor = findCommodore("cmd-bori");
     expect(boriActor.state).toBe("idle");
-    expect(boriActor.onDuty).toBe(true);
+    expect(boriActor.onDuty).toBe(false);
     expect(boriVillage.workStep).toBeNull();
     expect(boriVillage.teamWorking).toBe(false);
     expect(resolveVillageWorkSource(boriVillage, snapshot.actors)).toBe("none");
@@ -722,6 +722,9 @@ describe("fleet routine projection and structured command directives", () => {
     const toriActor = findCommodore("cmd-tori");
     const toriMember = snapshot.actors.find((a) => a.id === "member:mem-tori-run")!;
     expect(toriActor.state).toBe("idle");
+    expect(toriActor.onDuty).toBe(true);
+    expect(snapshot.actors.find((a) => a.id === "commander:obj-tori-team")!.onDuty).toBeFalsy();
+    expect(snapshot.navalObjectiveCount).toBe(2);
     expect(toriActor.workStep).toBeNull();
     expect(toriMember.state).toBe("running");
     expect(toriVillage.commodoreRunning).toBe(false);

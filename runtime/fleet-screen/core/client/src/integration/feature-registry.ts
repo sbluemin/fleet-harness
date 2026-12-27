@@ -36,7 +36,7 @@ import {
 } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
-import { getState, subscribe } from "./store.js";
+import { getState, ownObjectiveRuntime, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { MobileCommodoreSessions, useMobileCommodoreAttentionCount } from "../chrome/mobile/mobile-commodore-sessions.js";
 import { openCommodoreDeleteSheet, openCommodoreLookSheet } from "../chrome/mobile/mobile-sheet-host.js";
@@ -81,6 +81,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     subscribeCommodores: subscribeCommodoreList,
     clusters: objectiveRecordClusters,
     readObjectiveRecords: () => getState().objectiveRecords,
+    readOwnObjectiveRuntime: ownObjectiveRuntime,
     subscribeObjectiveRecords: subscribe,
     getViewedCommodoreId,
     getActiveObjectiveId: () => getState().activeObjectiveId,
