@@ -17,6 +17,7 @@ import {
 import type { WorldVillageSpec } from "../../../shared/world-types.js";
 import { markSharedMaterial } from "../instanced-buckets.js";
 import { ROAD_RIBBON_DEPTH_FRAGMENT, ROAD_RIBBON_FRAGMENT, ROAD_RIBBON_VERTEX } from "../meadow-shaders.js";
+import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../regions/naval-base/layout.js";
 import { nearestMainRoadPoint, WORLD_MAIN_ROADS } from "../world-layout.js";
 import { WORLD_SPATIAL_GRID_HALF_EXTENT } from "../world-scale.js";
 import {
@@ -413,10 +414,20 @@ export function buildRoadNetwork(ctx: SceneContext, pass: WorldRebuildPass): voi
   }
 
   for (const road of WORLD_MAIN_ROADS) {
+    const endX = NAVAL_BASE_ENABLED && road.id === "trunk-harbor"
+      ? NAVAL_BASE_LAYOUT.gateApproach.endX - 1.28 * roadRibbonHalfWidth(road.width)
+      : Infinity;
     for (let i = 1; i < road.points.length; i += 1) {
       const a = road.points[i - 1]!;
       const b = road.points[i]!;
-      ctx.roads.roadSegments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, width: road.width, curveAmp: 0, curvePhase: 0 });
+      // 흙길의 끝단이 반폭 이상 연장되므로 서문 석재 포장 앞에서 미리 자른다.
+      if (a.x >= endX) break;
+      const t = b.x > endX
+        ? (endX - a.x) / (b.x - a.x) : 1;
+      ctx.roads.roadSegments.push({
+        ax: a.x, az: a.z, bx: t === 1 ? b.x : endX, bz: t === 1 ? b.z : a.z + (b.z - a.z) * t,
+        width: road.width, curveAmp: 0, curvePhase: 0,
+      });
     }
   }
 

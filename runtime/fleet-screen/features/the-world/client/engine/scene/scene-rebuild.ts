@@ -174,6 +174,13 @@ function resetWorldEpoch(ctx: SceneContext, pass: WorldRebuildPass): void {
 
 function buildNavalStructures(ctx: SceneContext, buckets: InstancedBucketBuilder, parent: Group): void {
   for (const structure of NAVAL_BASE_STRUCTURES) {
+    try {
+      const release = structure.build(ctx, buckets, parent);
+      if (release) (ctx.regions.navalReleases ??= []).push(release);
+    } catch (error) {
+      console.warn("[the-world] Naval structure build failed", structure, error);
+      continue;
+    }
     for (const box of structure.footprints ?? []) {
       (ctx.regions.navalFootprints ??= []).push(box);
       const { x0, x1, z0, z1 } = box;
@@ -183,8 +190,6 @@ function buildNavalStructures(ctx: SceneContext, buckets: InstancedBucketBuilder
     for (const o of structure.occluders ?? []) {
       addCameraOccluder(ctx, o.x, o.z, o.radius, o.height, o.minY, o.kind);
     }
-    const release = structure.build(ctx, buckets, parent);
-    if (release) (ctx.regions.navalReleases ??= []).push(release);
   }
 }
 

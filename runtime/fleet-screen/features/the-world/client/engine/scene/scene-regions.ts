@@ -149,7 +149,13 @@ export function isMeadowGround(ctx: SceneContext, x: number, z: number): boolean
 
 /** 재건과 최종 종료 모두에서 에포크 소유가 아닌 공유 재질 등의 사용권을 반납한다. */
 export function releaseNavalStructures(ctx: SceneContext): void {
-  for (const release of ctx.regions.navalReleases ?? []) release();
+  for (const release of ctx.regions.navalReleases ?? []) {
+    try {
+      release();
+    } catch (error) {
+      console.warn("[the-world] Naval structure cleanup failed", error);
+    }
+  }
   delete ctx.regions.navalReleases;
   delete ctx.regions.navalFootprints;
 }

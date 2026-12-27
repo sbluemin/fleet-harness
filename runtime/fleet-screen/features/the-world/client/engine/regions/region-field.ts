@@ -49,12 +49,18 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       const p = active[i]!.placement;
       const dx = x - p.x;
       const dz = z - p.z;
-      if (dx * dx + dz * dz < p.radius * p.radius) return active[i]!;
+      const ground = active[i]!.definition.ground;
+      if (ground.coverage ? ground.coverage(dx, dz) > 0 : dx * dx + dz * dz < p.radius * p.radius) {
+        return active[i]!;
+      }
     }
     return null;
   }
 
-  function weight(p: RegionPlacement, x: number, z: number): number {
+  function weight(region: ActiveRegion, x: number, z: number): number {
+    const p = region.placement;
+    const ground = region.definition.ground;
+    if (ground.coverage) return ground.coverage(x - p.x, z - p.z);
     const t = Math.min(1, (p.radius - Math.hypot(x - p.x, z - p.z)) / REGION_BLEND);
     return t * t * (3 - 2 * t);
   }
@@ -73,7 +79,7 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       const region = find(x, z);
       if (!region) return y;
       const p = region.placement;
-      return y + (region.definition.ground.height(x - p.x, z - p.z, y) - y) * weight(p, x, z);
+      return y + (region.definition.ground.height(x - p.x, z - p.z, y) - y) * weight(region, x, z);
     },
     deckHeight(x, z) {
       const region = find(x, z);
@@ -127,14 +133,14 @@ export function createRegionField(definitions: readonly WorldRegionDefinition[],
       if (!region) return 1;
       const p = region.placement;
       const inside = region.definition.ground.meadow?.(x - p.x, z - p.z) ?? 0;
-      return 1 - weight(p, x, z) * (1 - inside);
+      return 1 - weight(region, x, z) * (1 - inside);
     },
     tint(x, z, y, color, scratch) {
       const region = find(x, z);
       if (!region?.definition.ground.tint) return;
       const p = region.placement;
       const amount = region.definition.ground.tint(x - p.x, z - p.z, y, scratch);
-      if (amount > 0) color.lerp(scratch, Math.min(1, amount) * weight(p, x, z));
+      if (amount > 0) color.lerp(scratch, Math.min(1, amount) * weight(region, x, z));
     },
   };
 }
