@@ -6,7 +6,7 @@ import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
-import { getLiveMobileBar, useMobileBar, type MobileBarState } from "./mobile-store.js";
+import { getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileDestination, useMobileBar, type MobileBarState } from "./mobile-store.js";
 import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
 import { ConversationPill } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
 
@@ -19,7 +19,9 @@ const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "
 export function MobileTopBar() {
   const t = useT();
   const claimed = useMobileBar();
+  const returnTo = taskforceMemberReturn(useMobileDestination());
   const bar = claimed ?? DEFAULT_BAR;
+  const showMenu = bar.leading === "menu" && !returnTo;
   const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const [menuOpen, setMenuOpen] = useState(false);
@@ -29,6 +31,10 @@ export function MobileTopBar() {
   if (bar.hidden) return null;
 
   const back = () => {
+    if (returnTo && bar.leading === "menu") {
+      setMobileDestination(returnTo);
+      return;
+    }
     const live = getLiveMobileBar();
     if (live?.onBack) live.onBack();
     else window.history.back();
@@ -66,8 +72,8 @@ export function MobileTopBar() {
 
   return (
     <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : bar.variant === "portrait" ? ` is-portrait${bar.portrait?.compactLandscape ? " is-compact-landscape" : ""}` : ""}${bar.round ? " is-round" : ""}`}>
-      <button type="button" className="mobile-bar-button" onClick={bar.leading === "menu" ? openMobileDrawer : back} aria-label={t(bar.leading === "menu" ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
-        <MobileIcon name={bar.leading === "menu" ? "menu" : "back"} />
+      <button type="button" className="mobile-bar-button" onClick={showMenu ? openMobileDrawer : back} aria-label={t(showMenu ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
+        <MobileIcon name={showMenu ? "menu" : "back"} />
       </button>
       {title}
       {(bar.variant === "centered" || bar.variant === "portrait") && actionsCount === 0 ? <span className="mobile-bar-spacer" aria-hidden="true" /> : null}

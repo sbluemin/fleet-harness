@@ -775,3 +775,10 @@
 .taskforce-sheet-cards .context-rail-chip[aria-pressed="true"] { background: var(--m-selected); }
 .taskforce-mobile-screen .taskforce-details, [data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 16px 16px; }
 /* MobileSheet(z 51) 안에서 여는 턴 상한 선택 목록은 기본 --z-select-popover(40) 위에 서야 시트에 가려지지 않는다. */
+
+.taskforce-member-chat { display: inline-flex; flex: none; align-items: center; margin-inline-start: auto; color: var(--text-secondary); font-size: var(--t-sm); }
+.taskforce-member-open strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.taskforce-editing-topic { color: var(--text-secondary); font-size: var(--t-sm); }
+.taskforce-name-choices { display: grid; width: 100%; max-height: min(26dvh, 192px); overflow-y: auto; }
+.taskforce-name-choices button.taskforce-tray-action { min-height: 38px; padding-block: 6px; text-align: start; overflow-wrap: anywhere; }
+.taskforce-name-choices button:focus-visible { box-shadow: var(--focus-face); outline: none; }

@@ -62,6 +62,7 @@ import {
   type TaskforceMemberStatus,
   type TaskforceMemberStatusKind,
 } from "./display-model.js";
+import { memberCaption } from "./pasted-member.js";
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
@@ -422,16 +423,16 @@ export function TaskforceHost() {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
     if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
   }, [rows, selection, mobile, releaseMobileTaskforce]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
 }
 
-function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
+function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonly showMembers: boolean; readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
   const t = taskforceT(language);
   const coreT = useT();
   const splitWidth = useMobileSplitWidth();
   const isSplit = splitWidth !== null;
-  const [details, setDetails] = useState(false);
-  const [card, setCard] = useState<TaskforceCard>("settings");
+  const [details, setDetails] = useState(showMembers);
+  const [card, setCard] = useState<TaskforceCard>(showMembers ? "members" : "settings");
   const [leaving, setLeaving] = useState(false);
   const leaveTimerRef = useRef<number | null>(null);
   const screenRef = useRef<HTMLDivElement | null>(null);
@@ -521,7 +522,10 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
           <span className="context-rail-extra-icon" aria-hidden="true">{icon}</span><span className="context-rail-extra-val">{t(label)}</span>
         </button>)}
       </div>
-      <TaskforceDetails key={`${id}:${card}`} id={id} tab={card} language={language} onOpenCommodore={(member) => openCommodoreMobile("log", member)} />
+      <TaskforceDetails id={id} tab={card} language={language} onOpenCommodore={(member) => {
+        setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: member }, fromTaskforce: id });
+        openCommodoreMobile("log", member);
+      }} />
     </MobileSheet> : null}
   </div>;
 }
@@ -1257,14 +1261,15 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     : null;
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t(failure === "resumed" && !snapshot.error ? "taskforce.alreadyResumed" : "taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
     {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
-      topSlot={(references) => {
+      topSlot={(references, recipientAction, pendingName) => {
         const mentions = taskforceMentions(references, state.members);
         const names = mentions.length === 0 || mentions.length === state.members.length
           ? t("taskforce.allRecipients", { count: state.members.length })
-          : mentions.map((id) => memberName(id, language)).join(", ");
+          : mentions.map((id) => memberCaption(id, memberName(id, language), state.members, language)).join(", ");
+        const prompt = pendingName ? t("taskforce.chooseName", { name: pendingName }) : null;
         return {
-          tray: <TaskforceComposerTray content={{ ...trayContent, recipients: t("taskforce.to", { names }) }} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />,
-          sendTitle: t("taskforce.sendTo", { names }),
+          tray: <TaskforceComposerTray content={{ ...trayContent, recipientAction, recipients: prompt ?? t("taskforce.to", { names }) }} onJumpToUnread={jumpToFirstUnread} onCancelSupersede={() => setSupersedesSeq(null)} />,
+          sendTitle: prompt ?? t("taskforce.sendTo", { names }),
         };
       }}
       trailingActions={trailingActions}
@@ -1356,6 +1361,9 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
   const commodores = useCommodoreList(); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (tab === "settings") { setAdding(false); setRemoving(null); }
+  }, [tab]);
   const topicBase = useRef(""); const topicPreview = useRef<HTMLButtonElement>(null);
   const closeTopic = () => { setEditingTopic(false); window.requestAnimationFrame(() => topicPreview.current?.focus({ preventScroll: true })); };
   useEffect(() => { void loadTaskforce(id); }, [id]);
@@ -1368,8 +1376,9 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
   if (!state) return <p>{t("taskforce.loading")}</p>;
   return <div className="taskforce-details workspace-avatar-panel" style={taskforceAccent}>
     <div className="taskforce-overview">
+      {tab === "members" && editingTopic ? <span className="taskforce-editing-topic">{t("taskforce.editingTopic")}</span> : null}
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}
-      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong></button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
+      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" aria-label={t("taskforce.activity.openCommodore", { name: memberName(member, language) })} onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong>{onOpenCommodore ? <span className="taskforce-member-chat">{t("taskforce.chat")}<MobileIcon name="right" size={16} /></span> : null}</button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
       {tab !== "members" ? <TaskforceChainLimitRow value={state.chain.limit} language={language} onChange={(chainLimit) => void run("update", { chainLimit })} /> : null}
     </div>
     {(tab === "overview" || tab === "settings") && snapshot.hasMore ? <button type="button" className="taskforce-link" disabled={busy} onClick={() => { setBusy(true); void loadTaskforce(id, true).finally(() => setBusy(false)); }}>{t("taskforce.older")}</button> : null}

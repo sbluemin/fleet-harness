@@ -40,7 +40,7 @@ import {
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { closeMobileConversationInfo, closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
+import { taskforceMemberReturn, consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, setMobileSplitWidth, syncMobileDestinationUrl } from "./mobile-store.js";
 import "../../styles/mobile.css";
 import "./mobile-transition.css";
 
@@ -203,7 +203,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
       if (currentDest.kind === "info") closeMobileConversationInfo();
       else {
         const returnTo = currentDest.kind === "plugin" && currentDest.entryId === "objectives" ? consumeMobileReturnDestination() : null;
-        setMobileDestination(returnTo ?? { kind: "home" });
+        setMobileDestination(returnTo ?? taskforceMemberReturn(currentDest) ?? { kind: "home" });
       }
       if (path !== "/objectives") navigate("/objectives", { replace: true });
       return true;

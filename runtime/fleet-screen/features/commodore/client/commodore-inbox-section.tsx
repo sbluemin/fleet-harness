@@ -39,6 +39,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
+import { changePastedMember, hasPastedMember, pastedMember, PastedMemberActions, type PastedMember } from "./taskforce/pasted-member.js";
 import { canAppendReferences, CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
@@ -360,6 +361,7 @@ export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, 
 }
 
 interface CommodoreComposerDraft {
+  readonly pasted?: PastedMember | null;
   /** 본문 — 지휘관 참조 토큰 자리마다 표식 글자 하나(`commodore-reference-input.tsx`). */
   readonly text: string;
   /** 본문 속 지휘관 참조 — 표식 글자가 나온 순서. */
@@ -402,6 +404,9 @@ function createCommodoreDraft(server: ServerStore | null, theaterId: string, por
     update: (patch: Partial<CommodoreComposerDraft>) => {
       if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
+      if (current.pasted && patch.text !== undefined && !hasPastedMember(current, current.pasted)) {
+        current = { ...current, pasted: null };
+      }
       if (patch.text !== undefined || patch.references !== undefined) saveConversationDraft(server, key, current);
       for (const listener of listeners) listener();
     },
@@ -734,7 +739,7 @@ interface CommodoreComposerProps {
    * 캡슐 안 맨 위(인용·첨부 줄 앞)에 꽂는 선택 트레이 — 태스크포스의 수신자·새 답변 이동·활성 대체 표시가 쓴다.
    * 트레이는 스스로 `fc-composer-top-tray` 뿌리를 그리고, 보일 것이 없으면 아무것도 그리지 않아 캡슐이 원래 모양 그대로 남는다.
    */
-  readonly topSlot?: (references: readonly CommodoreOutgoingReference[]) => { readonly tray: ReactNode; readonly sendTitle: string };
+  readonly topSlot?: (references: readonly CommodoreOutgoingReference[], action: ReactNode, pendingName?: string) => { readonly tray: ReactNode; readonly sendTitle: string };
 }
 
 export function CommodoreComposer(props: CommodoreComposerProps) {
@@ -757,7 +762,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(storageKey, attachmentPort, attachmentLimits, server);
   const delivery = useMessageDelivery(sender || isTaskforce ? null : "commodore:" + storageKey);
-  const { text, references, sending: draftSending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, references, sending: draftSending, budgetNotice, pasted } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const sending = draftSending || !!delivery?.busy;
   // CLI 문은 사령관 1:1 대화만 세운다 — TaskForce·Inbox의 같은 캡슐은 이번 범위 밖이다.
   const cli = useCommodoreCliStatus(theaterId, cliGate, cliFailure, cliModel);
@@ -898,7 +903,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const uploading = attachments.some((item) => item.uploading);
   // /clear 는 사령관 입력창만의 길이다 — 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
   const isClear = !isTaskforce && text.trim() === "/clear";
-  const armed = (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
+  const pendingName = pasted && !pasted.selected && !pasted.plain ? pasted.name : undefined;
+  const armed = !pendingName && (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
   // 그룹 채팅 입력창(`group-composer.tsx`)처럼 턴 진행 중이고 보낼 내용(글·첨부·인용)이 없을 때만 한 자리 버튼을 정지로 바꾼다.
   const stopMode = running && !text.trim() && attachments.length === 0 && quotes.length === 0 && !sending && !clear.busy;
   const attachQuoteFromClipboard = () => {
@@ -932,6 +938,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     if (draft.read().sending || delivery?.busy || uploading || clear.busy) return;
     inputRef.current?.flush();
     const sent = draft.read();
+    if (sent.pasted && !sent.pasted.selected && !sent.pasted.plain) return;
     const typed = sent.text.trim();
     const sentQuotes = draft.quotes.read();
     // 인용은 문면 끝 줄로 합성된다 — 사령관 기록은 그 줄을 떼어 칩으로 세운다(`commodore-chat.ts`).
@@ -1003,7 +1010,23 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       if (mounted.current) inputRef.current?.focus({ preventScroll: true });
     });
   };
-  const preview = topSlot?.(references.map(outgoingReference));
+  const choosePastedMember = (id: string | null) => {
+    inputRef.current?.flush();
+    const current = draft.read();
+    if (!pasted || current.pasted !== pasted || current.sending) return;
+    if (!id && !pasted.selected) {
+      draft.update({ pasted: { ...pasted, plain: !pasted.plain } });
+      return;
+    }
+    const next = changePastedMember(current, pasted, id);
+    if (next === current || !canAppendReferences(next.references)) return;
+    draft.update({ ...next, pasted: { ...pasted, selected: id, plain: !id }, textRevision: current.textRevision + 1 });
+    inputRef.current?.focus({ preventScroll: true });
+  };
+  const action = pasted && allowedCommodoreIds
+    ? <PastedMemberActions paste={pasted} members={allowedCommodoreIds} language={commodoreLanguage() ?? "en"} hasRecipients={references.some((item) => item.kind === "commodore")} choose={choosePastedMember} />
+    : null;
+  const preview = topSlot?.(references.map(outgoingReference), action, pendingName);
   const capsule = (
     <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       {preview?.tray}
@@ -1032,6 +1055,18 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
         disabled={clear.busy || (sending && !delivery)}
+        pastedRecipientName={pasted && !pasted.selected ? pasted.name : undefined}
+        mapPlainPaste={isTaskforce && allowedCommodoreIds && topSlot ? (plain, before, after) => {
+          if (pendingName) return null;
+          const paste = pastedMember(plain, before, after, allowedCommodoreIds);
+          if (!paste) return null;
+          const token = "@" + paste.name;
+          const ref = { kind: "commodore" as const, id: paste.ids[0]!, title: paste.name };
+          const existing = draft.read().references;
+          if (!canAppendReferences([...existing, ref]) || existing.some((item) => item.kind === "commodore" && paste.ids.includes(item.id))) return null;
+          draft.update({ pasted: paste });
+          return paste.selected ? { text: plain.replace(token, CONVERSATION_REFERENCE_MARK), references: [ref] } : null;
+        } : undefined}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
         onAttachImage={() => fileRef.current?.click()}
