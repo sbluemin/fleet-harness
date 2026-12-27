@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
+import { createCompanionScreen } from "../src/companion-window.js";
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
 import {
   applyOwnScreenWindowPolicy,
@@ -13,7 +14,7 @@ import {
 } from "../src/window-policy.js";
 
 describe("secure window policy", () => {
-  it("creates a BaseWindow shell with sandboxed Console view and no Node privilege", () => {
+  it("creates a switchable companion screen with a transparent, sandboxed view and no Node privilege", () => {
     const baseCtor = vi.fn(function BaseWindow(this: Record<string, unknown>) {
       this.getContentBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
       this.contentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
@@ -23,13 +24,26 @@ describe("secure window policy", () => {
       this.setBounds = vi.fn();
       this.webContents = {};
     });
-    const shell = createSecureShellWindow(baseCtor as never, viewCtor as never, { iconPath: "/assets/icon.png", platform: "darwin" });
-    expect(baseCtor).toHaveBeenCalledWith({ show: false, title: "Fleet Console", icon: "/assets/icon.png", backgroundColor: "#121212", width: 1440, height: 900, minWidth: 900, minHeight: 560, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 19 } });
-    expect(viewCtor).toHaveBeenCalledWith({ webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } });
-    expect(shell.consoleView.setBackgroundColor).toHaveBeenCalledWith("#121212");
+    const session = {};
+    const shell = createCompanionScreen(baseCtor as never, viewCtor as never, {
+      iconPath: "/assets/icon.png",
+      platform: "darwin",
+      bounds: { x: 12, y: 28, width: 1100, height: 780 },
+      screenSession: session as never,
+      screenPreloadPath: "/preload.cjs",
+    });
+    expect(baseCtor).toHaveBeenCalledWith(expect.objectContaining({
+      frame: false, transparent: true, skipTaskbar: false, minimizable: true, fullscreenable: true,
+    }));
+    expect(baseCtor).not.toHaveBeenCalledWith(expect.objectContaining({ type: "panel" }));
+    expect(viewCtor).toHaveBeenCalledWith({ webPreferences: {
+      nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
+      backgroundThrottling: true, session, preload: "/preload.cjs",
+    } });
+    expect(shell.consoleView.setBackgroundColor).toHaveBeenCalledWith("#00000000");
   });
 
-  it("applies Windows title-bar overlay on the BaseWindow shell", () => {
+  it("keeps the Windows title-bar overlay on the independent browser", () => {
     const baseCtor = vi.fn(function BaseWindow(this: Record<string, unknown>) {
       this.getContentBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
       this.contentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
