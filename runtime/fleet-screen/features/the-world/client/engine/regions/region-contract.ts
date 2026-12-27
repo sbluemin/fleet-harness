@@ -43,6 +43,8 @@ export interface RegionOuterGround {
 export type RegionSurface = "grass" | "stone" | "wood";
 
 export interface RegionGround {
+  /** 원형 기본 경계와 혼합 띠 대신 쓰는 지역 점유율(0~1). 길게 뻗은 부두·진입로도 포함한다. */
+  coverage?(lx: number, lz: number): number;
   /** 땅 메쉬의 최대 격자 간격(m). 좁은 선반이나 골짜기가 있으면 줄인다. 기본값 2. */
   readonly meshStep?: number | undefined;
   /** 땅 높이. `baseY`는 지역이 없을 때의 초원 높이이며, 가장자리에서는 틀이 둘을 섞는다. */
