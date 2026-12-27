@@ -120,12 +120,12 @@ import {
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
+import { createScreenSession } from "./screen-session.js";
 import { createRemoteStreamPublisher, type RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedSshPort, createManagedWslPort, joinManagedPorts } from "./managed-lifecycle-bridge.js";
 import {
   createOwnScreenController,
-  createOwnScreenStartNavigationHandler,
   toBridgeAppUpdateState,
   toBridgeConnectionRecords,
   toCompanionConnections,
@@ -2062,8 +2062,16 @@ async function boot(): Promise<void> {
       platform: process.platform,
       selfPid: process.pid,
     });
-    const streamConsoleContents = () =>
-      window && !window.isDestroyed() && !window.consoleContents.isDestroyed() ? window.consoleContents : null;
+    const screenSession = createScreenSession({
+      capture: ownScreenComputerCapture,
+      markDocumentNotReady: () => {
+        ownScreenExternalAdd.markDocumentNotReady();
+        ownScreenBrowserOpenHandoff.markDocumentNotReady();
+        companionFocusReady = false;
+      },
+      cancelAllRelays: () => ownScreenRelay.cancelAll(),
+      closeSenderSockets: (sender) => ownScreenSocketRelay.closeForSender(sender),
+    });
     const ownScreenRemoteStreamPublisher = createRemoteStreamPublisher({
       openPublisherSocket: (params) => openManagedPublisherWebSocket({
         ...params,
@@ -2086,21 +2094,18 @@ async function boot(): Promise<void> {
           .listInternal()
           .find((rec) => rec.managedKey !== null && !rec.requiresJoin && rec.approved && !rec.closed && rec.origin === origin)
           ?.id ?? null,
-      getConsoleContents: streamConsoleContents,
+      getConsoleContents: screenSession.contents,
       getBrowserView: (origin, viewId) => browserHost.getViewForStream(origin, viewId),
       setBrowserJpegFallback: (origin, viewId, options) => browserHost.setStreamJpegFallback(origin, viewId, options),
       emitCommand: (command) => {
-        const sender = streamConsoleContents();
+        const sender = screenSession.contents();
         if (sender) screenBridge?.emit("streamSender.command", command, { sender });
       },
       emitRawFrame: (frame) => {
-        const sender = streamConsoleContents();
+        const sender = screenSession.contents();
         if (sender) screenBridge?.emit("streamSender.frame", frame, { sender });
       },
-      userAgent: () =>
-        window && !window.isDestroyed() && !window.consoleContents.isDestroyed()
-          ? window.consoleContents.getUserAgent()
-          : app.userAgentFallback,
+      userAgent: () => screenSession.contents()?.getUserAgent() ?? app.userAgentFallback,
       fetch: consoleFetch,
       log: (message) => logger.info(message),
     });
@@ -2448,8 +2453,6 @@ async function boot(): Promise<void> {
       }
       return ownScreenRegistry.listInternal().find((entry) => entry.origin === connection.origin)?.id ?? null;
     };
-    let detachScreenBridge: (() => void) | null = null;
-    let detachOwnScreenCapture: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
       onStartupEntryDismissed = null;
@@ -2465,6 +2468,7 @@ async function boot(): Promise<void> {
       ownScreenResolveManagedConnectionIdHook = null;
       ownScreenManagedLifecycle.dispose();
       ownScreenDetachedPresence?.dispose();
+      screenSession.detach();
       ownScreenSocketRelay.dispose();
       ownScreenRelay.dispose();
       ownScreenHomeObserveHook = null;
@@ -2472,10 +2476,6 @@ async function boot(): Promise<void> {
       ownScreenHomeRepublisher.dispose();
       ownScreenRemoteShellPublisher.dispose();
       unsubOwnScreenRegistry();
-      detachScreenBridge?.();
-      detachScreenBridge = null;
-      detachOwnScreenCapture?.();
-      detachOwnScreenCapture = null;
       ownScreenComputerCapture.dispose();
       ownScreenRemoteStreamPublisher.dispose();
       if (ownScreenStreamPublisher === ownScreenRemoteStreamPublisher) {
@@ -2585,16 +2585,7 @@ async function boot(): Promise<void> {
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
-          ownScreenExternalAdd.markDocumentNotReady();
-          ownScreenBrowserOpenHandoff.markDocumentNotReady();
-          companionFocusReady = false;
-          ownScreenRelay.cancelAll();
-          ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
-          detachOwnScreenCapture?.();
-          detachOwnScreenCapture = null;
-          ownScreenComputerCapture.clear();
-          detachScreenBridge?.();
-          detachScreenBridge = null;
+          screenSession.detach();
           ownScreenPasswordReveal?.clearForWindow(ownScreenMainWindowId);
           unbindOwnScreenWindow?.();
           unbindOwnScreenWindow = null;
@@ -2640,31 +2631,8 @@ async function boot(): Promise<void> {
           isCompanionChatContents: (wc) => companionControllerRef?.isChatWebContents(wc) === true,
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
         });
-        detachOwnScreenCapture?.();
-        detachOwnScreenCapture = ownScreenComputerCapture.attach(createdWindow.consoleContents);
-        detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, {
-          role: "main",
-          windowId: ownScreenMainWindowId,
-        });
+        screenSession.attach(createdWindow.consoleContents, screenBridge, ownScreenMainWindowId);
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
-        createdWindow.consoleContents.on("did-start-navigation", createOwnScreenStartNavigationHandler({
-          clearComputerCapture: () => { ownScreenComputerCapture.clear(); },
-          markDocumentNotReady: () => {
-            ownScreenExternalAdd.markDocumentNotReady();
-            ownScreenBrowserOpenHandoff.markDocumentNotReady();
-            companionFocusReady = false;
-          },
-          cancelAllRelays: () => { ownScreenRelay.cancelAll(); },
-          closeSenderSockets: () => { ownScreenSocketRelay.closeForSender(createdWindow.consoleContents); },
-        }));
-        createdWindow.consoleContents.on("render-process-gone", () => {
-          ownScreenComputerCapture.clear();
-          ownScreenExternalAdd.markDocumentNotReady();
-          ownScreenBrowserOpenHandoff.markDocumentNotReady();
-          companionFocusReady = false;
-          ownScreenRelay.cancelAll();
-          ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
-        });
         createdWindow.consoleContents.on("did-navigate", (_event, url) => {
           if (isDesktopAppOrigin(url)) controls.onConsoleCommitted(createdWindow.consoleContents);
         });
