@@ -41,7 +41,7 @@ const {
   resetBrowserSurfaceStateForTests,
   resolveActiveBrowserPageSurface,
 } = await import("./browser-surface.js");
-const { BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
+const { BrowserHandoffReturnStrip, BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
 const { resolveCommodoreBrowserPreviewSpeakers } = await import("../../commodore/client/commodore-conversation.js");
 const { getT: getBrowserT } = await import("./i18n.js");
 
@@ -1034,6 +1034,7 @@ describe("BrowserTabPreviewCard", () => {
     const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
+        <BrowserHandoffReturnStrip commodoreId={CMD_1} />
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
       </ComputerScreenShareProvider>,
     );
@@ -1093,12 +1094,19 @@ describe("BrowserTabPreviewCard", () => {
 
     expect(tabSelectBodies).toHaveLength(0);
     expect(node.querySelector(".fc-share-stack-anchor")?.classList.contains("has-visible-caption")).toBe(true);
-    // A pending Fleet Browser return cue must never be attached to an external Chrome handoff.
-    act(() => emitChannel("objective-use:state", { browserPreviews: [
-      { ...alphaPreview, source: "chrome", tabId: "external", action: "handoff" },
-    ] }));
-    expect(node.querySelector('[data-browser-preview-tab="external"]')).not.toBeNull();
-    expect(node.querySelector('[data-browser-return-action], .browser-tab-preview-open')).toBeNull();
+    // Don't hide the return cue on a different tab behind an external Chrome card.
+    const chrome = { ...alphaPreview, source: "chrome", tabId: "external", action: "handoff" };
+    const matched = { ...alphaPreview, tabId: "tab-alpha-prev" };
+    for (const action of [null, "handoff"]) {
+      act(() => emitChannel("objective-use:state", { browserPreviews: [matched, { ...chrome, action }] }));
+      expect(node.querySelector('.browser-tab-preview-open[data-browser-return-tab="tab-alpha-prev"]')).not.toBeNull();
+    }
+    for (const browserPreviews of [[chrome], [chrome, alphaPreview]]) {
+      act(() => emitChannel("objective-use:state", { browserPreviews }));
+      expect(node.querySelector('[data-browser-preview-tab="external"]')).not.toBeNull();
+      expect(node.querySelector('[data-browser-return-strip] [data-browser-return-tab="tab-alpha-prev"]')).not.toBeNull();
+      expect(node.querySelector(".browser-tab-preview-open")).toBeNull();
+    }
     act(() => emitChannel("objective-use:state", { browserPreviews: [alphaPreview] }));
     const returnBtn = node.querySelector<HTMLButtonElement>('[data-browser-return-action="tab"]');
     expect(returnBtn).not.toBeNull();
