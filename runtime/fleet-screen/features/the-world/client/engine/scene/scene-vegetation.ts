@@ -16,6 +16,7 @@ import {
 import tuft from "../../assets/models/grass/meadow.json";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
+import { queueMeadowTree } from "../meadow-tree-models.js";
 import {
   WORLD_FLOWER_TILE_SPAN,
   WORLD_FOOTHILL_GROVE_COUNT,
@@ -427,14 +428,14 @@ function createWildflowerGeometry(): BufferGeometry {
 }
 
 // 외곽 지평선 원경 수목 띠 (r = 182..248m, 앞층 132·뒤층 104 = 최대 236그루, 충돌체 0, 공유 InstancedMesh 3 draw calls, 0-GC)
-/** 원경 침엽수: 아래로 벌어진 세 단의 치마. 둥근 수관과 같은 크기 틀(높이 약 2.5, 반경 약 1.1)을 쓴다. */
+/** 원경 침엽수: 아래로 벌어진 네 단의 치마. 둥근 수관과 같은 크기 틀(높이 약 2.5, 반경 약 1.1)을 쓴다. */
 function createHorizonConiferGeometry(): BufferGeometry {
   // 톱니가 한 칸씩 번갈아 나오므로 짝수여야 둘레의 처음과 끝이 맞는다.
-  const segs = 8;
+  const segs = 12;
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
-  const tiers = [[0.0, 1.12, 1.12], [0.62, 1.78, 0.84], [1.24, 2.56, 0.56]] as const;
+  const tiers = [[0.0, 1.05, 1.03], [0.48, 1.54, 0.86], [0.98, 2.05, 0.71], [1.52, 2.54, 0.48]] as const;
   for (let t = 0; t < tiers.length; t += 1) {
     const [y0, y1, r] = tiers[t]!;
     const skirt = positions.length / 3;
@@ -444,7 +445,7 @@ function createHorizonConiferGeometry(): BufferGeometry {
       const rim = r * (i % 2 === 0 ? 1.0 : 0.84);
       const rimY = y0 + (i % 2 === 0 ? -0.07 : 0.05);
       positions.push(Math.cos(a) * rim, rimY, Math.sin(a) * rim, Math.cos(a) * 0.04, y1, Math.sin(a) * 0.04);
-      normals.push(Math.cos(a) * 0.96, 0.28, Math.sin(a) * 0.96, Math.cos(a) * 0.80, 0.60, Math.sin(a) * 0.80);
+      normals.push(Math.cos(a) * 0.88, 0.49, Math.sin(a) * 0.88, Math.cos(a) * 0.80, 0.60, Math.sin(a) * 0.80);
     }
     for (let i = 0; i < segs; i += 1) {
       const a = skirt + i * 2;
@@ -475,56 +476,30 @@ function createHorizonCanopyGeometry(): BufferGeometry {
   const indices: number[] = [];
   let vertCursor = 0;
 
-  // 둥글고 비대칭적인 동화풍 다층 수관(오프셋 3단 클러스터) — 원뿔 실루엣 탈피
-  const pushRoundedCluster = (
-    ox: number,
-    oz: number,
-    baseY: number,
-    topY: number,
-    maxR: number,
-    segs: number,
-  ) => {
-    const rings: readonly [number, number][] = [
-      [0.0, 0.52],
-      [0.26, 1.0],
-      [0.58, 0.90],
-      [0.84, 0.54],
-      [1.0, 0.0],
-    ];
-    const ringStarts: number[] = [];
-    for (let ri = 0; ri < rings.length; ri += 1) {
-      const [t, rFrac] = rings[ri]!;
-      const y = baseY + (topY - baseY) * t;
-      const r = maxR * rFrac;
-      ringStarts.push(vertCursor);
-      for (let i = 0; i <= segs; i += 1) {
-        const a = (i / segs) * Math.PI * 2;
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        const lobe = 1.0 + 0.10 * Math.sin(a * 3.0 + ox * 4.0) + 0.06 * Math.cos(a * 5.0 - oz * 3.0);
-        const fringe = (1 - t) * Math.cos(3 * a + baseY * 4);
-        positions.push(ox + c * r * lobe + t * 0.12, y - fringe * 0.14, oz + s * r * lobe);
-        const ny = 0.28 + t * 0.70;
-        const nr = Math.max(0.18, 1.0 - t * 0.68);
-        const nLen = Math.hypot(nr, ny);
-        normals.push((c * nr) / nLen, ny / nLen, (s * nr) / nLen);
+  // 바깥쪽 네 가지에 잎 뭉치를 붙이고 가운데 왕관은 한쪽으로 기울인다.
+  for (let k = 0; k < 5; k += 1) {
+    const angle = k * 2.4;
+    const ox = k === 4 ? -0.12 : Math.cos(angle) * 0.54;
+    const oz = k === 4 ? 0.1 : Math.sin(angle) * 0.54;
+    const cy = k === 4 ? 1.54 : 0.73 + k * 0.12;
+    const radius = k === 4 ? 0.88 : 0.72;
+    const start = vertCursor;
+    for (const [y, r] of [[-1, 0], [-0.38, 0.96], [0.42, 0.89], [1, 0]] as const) {
+      for (let i = 0; i < (r ? 7 : 1); i += 1) {
+        const a = angle + i * Math.PI * 2 / 7;
+        const x = r * Math.cos(a);
+        const z = r * Math.sin(a);
+        positions.push(ox + x * radius, cy + radius * y, oz + z * radius);
+        normals.push(x, y, z);
         vertCursor += 1;
       }
     }
-    for (let ri = 0; ri < rings.length - 1; ri += 1) {
-      const a0 = ringStarts[ri]!;
-      const b0 = ringStarts[ri + 1]!;
-      for (let i = 0; i < segs; i += 1) {
-        indices.push(a0 + i, b0 + i + 1, a0 + i + 1);
-        indices.push(a0 + i, b0 + i, b0 + i + 1);
-      }
+    for (let i = 0; i < 7; i += 1) {
+      const u = start + 1 + i;
+      const v = start + 1 + (i + 1) % 7;
+      indices.push(start, u, v, u, u + 7, v, v, u + 7, v + 7, v + 7, u + 7, start + 15);
     }
-  };
-
-  // 부드러운 다층 유기 수관 클러스터 (원경 경량 3단 · 1 draw call)
-  pushRoundedCluster(0.0, 0.0, 0.0, 1.56, 1.14, 6);
-  pushRoundedCluster(0.39, -0.18, 0.61, 1.92, 0.91, 6);
-  pushRoundedCluster(-0.24, 0.16, 1.08, 2.52, 0.69, 6);
+  }
 
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
@@ -553,7 +528,7 @@ export function setupHorizonForest(ctx: SceneContext): void {
     roughness: 0.92,
     metalness: 0.0,
   })));
-  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v4";
+  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v5";
   horizonCanopyMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
@@ -585,7 +560,7 @@ export function setupHorizonForest(ctx: SceneContext): void {
         /* glsl */ `
         #include <color_fragment>
         float hLeaf = horizonLeaf(vHorizonWorldPos);
-        diffuseColor.rgb *= mix(0.52, 1.16, smoothstep(-0.45, 0.90, vHorizonNormalY)) * (1.0 + hLeaf * 0.17);
+        diffuseColor.rgb *= mix(0.78, 1.20, smoothstep(-0.45, 0.90, vHorizonNormalY)) * (1.0 + hLeaf * 0.17);
         if (uSnow > 0.005) {
           float hLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 frostedCanopy = mix(
@@ -659,7 +634,7 @@ export function plantHorizonForest(ctx: SceneContext): void {
     }
 
     // 침엽 첨탑 · 중간 가문비 · 둥근 활엽 3종 실루엣을 근경 수목과 어울리는 크기로 축소하고 앞뒤 층 스케일 분리
-    const shapeRoll = hash2(i * 7.13, 2.17);
+    const shapeRoll = 0.64 * hash2(i * 7.13, 2.17) + 0.36 * hash2(Math.floor(layerIdx / 4), 6.2);
     const isBroad = shapeRoll > 0.64;
     const isSlenderSpire = shapeRoll < 0.28;
     const sizeBoost = isBackLayer
@@ -679,8 +654,8 @@ export function plantHorizonForest(ctx: SceneContext): void {
     horizonDummy.updateMatrix();
     horizonTrunkInst.setMatrixAt(horizonPlanted, horizonDummy.matrix);
 
-    const baseW = isBroad ? 1.85 : isSlenderSpire ? 1.10 : 1.45;
-    const baseH = isBroad ? 1.80 : isSlenderSpire ? 2.55 : 2.18;
+    const baseW = isBroad ? 2.06 : isSlenderSpire ? 1.22 : 1.64;
+    const baseH = isBroad ? 1.97 : isSlenderSpire ? 2.68 : 2.35;
     const canopyW = baseW * sizeBoost * widthJitter;
     const canopyH = baseH * sizeBoost * heightJitter;
     const canopyDepth = canopyW * (0.88 + hash2(i * 2.19, 7.31) * 0.24);
@@ -723,27 +698,26 @@ export function plantHorizonForest(ctx: SceneContext): void {
 
 /** 단순 모델로 바뀔 때 윤곽과 색이 튀지 않도록 `addTree`가 만드는 수관의 높이와 가운데 색에 맞춘다. */
 const FAR_TREE_LOOKS = {
-  oak: { shape: "round", height: 3.05, color: 0x559e58 },
-  blossom: { shape: "round", height: 2.95, color: 0xebb0c5 },
-  autumn: { shape: "round", height: 3.1, color: 0xd97a32 },
-  birch: { shape: "round", height: 3.45, color: 0x72ad6e },
-  willow: { shape: "round", height: 2.85, color: 0x73ab6e },
-  pine: { shape: "pointed", height: 3.95, color: 0x3e7e53 },
-  "snow-pine": { shape: "pointed", height: 3.95, color: 0x528890 },
-  cypress: { shape: "pointed", height: 3.85, color: 0x4c885f },
+  oak: { shape: "round", height: 3.56, color: 0x62a958 },
+  blossom: { shape: "round", height: 3.35, color: 0xf2a1bd },
+  autumn: { shape: "round", height: 3.4, color: 0xe98736 },
+  birch: { shape: "round", height: 3.88, color: 0x8cbe64 },
+  willow: { shape: "round", height: 3.3, color: 0x83ba61 },
+  pine: { shape: "pointed", height: 4.16, color: 0x46965d },
+  "snow-pine": { shape: "pointed", height: 4.2, color: 0x99bdba },
+  cypress: { shape: "pointed", height: 4.12, color: 0x579962 },
 } as const satisfies Record<string, Pick<FarTree, "shape" | "height" | "color">>;
 
 export function addTree(
   ctx: SceneContext,
   b: InstancedBucketBuilder,
-  _parent: Group,
+  parent: Group,
   tx: number,
   tz: number,
   scale: number,
   kind: "oak" | "pine" | "blossom" | "autumn" | "snow-pine" | "birch" | "cypress" | "willow",
   addCollider = true,
 ): void {
-  const { matBarkBirch, matCrown, matSnowCap, matTreeBark } = ctx.materials;
   const gy = getTerrainBaseHeight(ctx, tx, tz);
   if (gy < 0.08) return;
   const rotY = hash2(tx, tz) * Math.PI * 2;
@@ -751,163 +725,18 @@ export function addTree(
   const crownTiltX = (hash2(tx * 0.73, tz * 1.13) - 0.5) * 0.08;
   const crownTiltZ = (hash2(tz * 0.89, tx * 1.41) - 0.5) * 0.08;
 
+  // 경사면에 뿌리가 드러나지 않도록 근경과 원경의 밑동을 함께 내린다.
+  const rootY = gy - 0.11 * scale;
   // 위치 시드로 생장 방향과 수관 폭을 따로 정해 같은 숲 안에서도 윤곽이 겹치지 않게 한다.
-  const lean = crownTiltZ * 4.5;
-  const fullness = 0.91 + 0.18 * hash2(tz + 4.1, tx - 8.8);
-  // 176m 확장 초원 전 수종을 하나의 은은한 동화풍 회화 질감(부드러운 다층 수관·자연 수피·야간 감광)으로 통일
-  b.withRange("tree", () => b.withFrame(tx, gy, tz, rotY, scale, () => {
-    if (kind === "pine" || kind === "snow-pine") {
-      const isSnowPine = kind === "snow-pine";
-      // 뿌리 플레어 + 자연 테이퍼링 수피 기둥
-      b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.56, 0.42, 0.56], undefined, { castShadow: true, receiveShadow: true });
-      b.add("treeBough", matTreeBark, [0, 0.92, 0], [0.36, 1.72, 0.36], [crownTiltX * 0.5, 0, crownTiltZ * 0.5], { castShadow: true, receiveShadow: true });
+  queueMeadowTree(ctx, parent, kind, FAR_TREE_LOOKS[kind].height, {
+    x: tx, y: rootY, z: tz, rotationY: rotY, scale,
+    fullness: 0.92 + 0.16 * hash2(tz + 4.1, tx - 8.8),
+    tiltX: crownTiltX, tiltZ: crownTiltZ, toneSeed,
+  });
+  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: rootY, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
 
-      // 단색 원뿔 대신 다층 유기적 잎 클러스터로 겹쳐 쌓은 부드러운 침엽 수관 (삼각형·그림자 예산 절제)
-      const basePal = isSnowPine
-        ? [0x35646c, 0x42757e, 0x528890, 0x679ca4] as const
-        : toneSeed > 0.5
-          ? [0x326b49, 0x3e7e53, 0x4e915e, 0x62a46b] as const
-          : [0x2f6448, 0x3b7854, 0x4c8b60, 0x5e9d6c] as const;
-
-      const pineClusters: readonly [number, number, number, number, number, number, number, boolean][] = [
-        [0.0, 1.34, 0.0, 2.08, 1.10, 2.00, 0, true],
-        [0.34, 1.82, 0.22, 1.56, 0.94, 1.50, 1, false],
-        [-0.24, 2.18, -0.18, 1.54, 0.96, 1.48, 1, true],
-        [0.10, 2.86, 0.08, 1.18, 0.88, 1.14, 2, false],
-        [0.0, 3.46, 0.0, 0.74, 0.86, 0.74, 3, true],
-      ];
-      for (let ci = 0; ci < pineClusters.length; ci += 1) {
-        const [px, py, pz, sx, sy, sz, palIdx, castS] = pineClusters[ci]!;
-        b.add("pineSkirt", matCrown,
-          [px + lean * ci * 0.25, py, pz],
-          [sx * fullness, sy * 1.23, sz],
-          [px * 0.25, ci * 0.85 + toneSeed, pz * 0.25 - lean * 0.5],
-          { color: basePal[palIdx]!, castShadow: castS, receiveShadow: true },
-        );
-        if (isSnowPine && (ci === 0 || ci === 2 || ci === 4)) {
-          b.addDodeca(
-            matSnowCap,
-            [px + lean * ci * 0.25, py + sy * 0.32, pz],
-            [sx * fullness * 0.58, sy * 0.47, sz * 0.58],
-            [px * 0.25, ci * 0.7, pz * 0.25 - lean * 0.5],
-            { flat: true, receiveShadow: true },
-          );
-        }
-      }
-    } else if (kind === "cypress") {
-      // 부드러운 화염형 다층 사이프러스 (경량 3단 클러스터)
-      b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.42, 0.40, 0.42], undefined, { castShadow: true, receiveShadow: true });
-      b.add("treeBough", matTreeBark, [0, 0.72, 0], [0.26, 1.15, 0.26], undefined, { castShadow: true, receiveShadow: true });
-      const cPal = toneSeed > 0.5
-        ? [0x35644a, 0x4c885f, 0x66a170] as const
-        : [0x3b694c, 0x528d63, 0x6ea676] as const;
-      const stacks: readonly [number, number, number, number, number, number, boolean][] = [
-        [0.0, 1.32, 0.0, 1.24, 1.32, 0, true],
-        [0.06, 2.34, -0.05, 1.00, 1.26, 1, true],
-        [0.0, 3.30, 0.0, 0.62, 0.96, 2, false],
-      ];
-      for (const [px, py, pz, rXZ, rY, ci, castS] of stacks) {
-        b.add("pineSkirt", matCrown, [px + lean * ci * 0.45, py, pz], [rXZ * fullness, rY * 1.26, rXZ * 0.94], [px * 1.2, ci * 0.9, pz * 1.2], {
-          color: cPal[ci]!,
-          castShadow: castS,
-          receiveShadow: true,
-        });
-      }
-    } else if (kind === "willow") {
-      // 시냇가 수양버들: 살짝 기울어진 수피 기둥 + 둥근 상단 수관 + 부드럽게 늘어진 버들잎 커튼
-      b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.68, 0.42, 0.68], undefined, { castShadow: true, receiveShadow: true });
-      b.add("treeBough", matTreeBark, [0.06, 0.84, 0.02], [0.44, 1.56, 0.44], [0.06, 0, -0.09], { castShadow: true, receiveShadow: true });
-      b.add("treeBough", matTreeBark, [0.36, 1.42, 0.10], [0.20, 0.88, 0.20], [0.08, 0, -0.58]);
-      b.add("treeBough", matTreeBark, [-0.28, 1.38, -0.14], [0.18, 0.82, 0.18], [-0.08, 0, 0.56]);
-
-      const topCrowns: readonly [number, number, number, number, number, number][] = [
-        [0.08, 2.28, 0.02, 1.88, 1.12, 0x82b87a],
-        [0.52, 2.02, 0.26, 1.40, 0.92, 0x73ab6e],
-        [-0.46, 2.00, -0.26, 1.38, 0.92, 0x6ca468],
-      ];
-      for (const [px, py, pz, rXZ, rY, hex] of topCrowns) {
-        b.add("leafCrown", matCrown, [px, py, pz], [rXZ * fullness, rY, rXZ * 0.96], [px, pz, 0], {
-          color: hex,
-          castShadow: true,
-          receiveShadow: true,
-        });
-      }
-      // 늘어진 버들가지 잎 커튼 3줄
-      for (let di = 0; di < 3; di += 1) {
-        const ang = (di / 3) * Math.PI * 2 + 0.42;
-        const dx = 0.08 + Math.cos(ang) * 0.86;
-        const dz = 0.02 + Math.sin(ang) * 0.84;
-        const drapeH = 1.35 + 0.46 * hash2(tx + di, tz);
-        b.add("leafCrown", matCrown,
-          [dx, 2.18 - drapeH * 0.5, dz],
-          [0.58 * fullness, drapeH, 0.52],
-          [Math.sin(ang) * 0.12, ang, -Math.cos(ang) * 0.12],
-          { color: di % 2 === 0 ? 0x6ba56a : 0x7cb476, receiveShadow: true },
-        );
-      }
-    } else {
-      // 벚나무(blossom) · 활엽수(oak) · 자작나무(birch) · 단풍나무(autumn) 통합 동화풍 다층 수관
-      const isBirch = kind === "birch";
-      const isBlossom = kind === "blossom";
-      const isAutumn = kind === "autumn";
-      const trunkMat = isBirch ? matBarkBirch : matTreeBark;
-
-      const trunkW = isBirch ? 0.34 : 0.48;
-      const rootW = isBirch ? 0.50 : 0.72;
-      const trunkH = isBirch ? 1.66 : 1.48;
-      b.add("treeBough", trunkMat, [0, 0.18, 0], [rootW, 0.42, rootW], undefined, { castShadow: true, receiveShadow: true });
-      b.add("treeBough", trunkMat, [0, trunkH * 0.52, 0], [trunkW, trunkH, trunkW], [crownTiltX, 0, crownTiltZ], { castShadow: true, receiveShadow: true });
-      b.add("treeBough", trunkMat, [0.30, trunkH * 0.84, 0.11], [trunkW * 0.38, 0.98, trunkW * 0.38], [0.22, 0, -0.72 + lean * 0.5]);
-      b.add("treeBough", trunkMat, [-0.27, trunkH * 0.81, -0.13], [trunkW * 0.36, 0.93, trunkW * 0.36], [-0.26, 0, 0.63 + lean * 0.5]);
-      b.add("treeBough", trunkMat, [0.04, trunkH * 0.80, -0.22], [trunkW * 0.32, 0.64, trunkW * 0.32], [-0.58, 0, 0.08]);
-
-      // 은은한 회화 3단 수관 톤 (하단 깊은 음영 → 중간 본색 → 상단 햇살 하이라이트)
-      let baseHex: number;
-      let midHex: number;
-      let topHex: number;
-      if (isBlossom) {
-        baseHex = toneSeed > 0.5 ? 0xda8ea9 : 0xd689a4;
-        midHex = toneSeed > 0.5 ? 0xebb0c5 : 0xe9aac0;
-        topHex = toneSeed > 0.5 ? 0xf6d3df : 0xf4cddb;
-      } else if (isAutumn) {
-        baseHex = toneSeed > 0.5 ? 0xb54b2c : 0xbd5330;
-        midHex = toneSeed > 0.5 ? 0xd97a32 : 0xdd8538;
-        topHex = toneSeed > 0.5 ? 0xebae4a : 0xefb956;
-      } else if (isBirch) {
-        baseHex = toneSeed > 0.5 ? 0x558f5a : 0x5e9860;
-        midHex = toneSeed > 0.5 ? 0x72ad6e : 0x7bb474;
-        topHex = toneSeed > 0.5 ? 0x94c686 : 0x9bcc8d;
-      } else {
-        // oak
-        baseHex = toneSeed > 0.5 ? 0x3e8249 : 0x45884d;
-        midHex = toneSeed > 0.5 ? 0x559e58 : 0x5ca45c;
-        topHex = toneSeed > 0.5 ? 0x77ba6c : 0x80c072;
-      }
-
-      const squashY = (isBlossom ? 0.58 : isBirch ? 1.02 : isAutumn ? 0.82 : 0.74) / fullness;
-      const spreadXZ = (isBlossom ? 1.12 : isBirch ? 0.76 : isAutumn ? 0.96 : 1.02) * fullness;
-      const crownLift = isBirch ? 0.20 : 0.0;
-
-      // 4개 비대칭 겹침 유기 클러스터로 풍성하고 부드러운 동화풍 다층 수관 구성 (삼각형·그림자 패스 경량화)
-      const puffs: readonly [number, number, number, number, number, boolean][] = [
-        [lean, 2.36 + crownLift + (toneSeed - 0.5) * 0.28, 0.0, 1.78, topHex, true],
-        [0.67 * spreadXZ, 1.82 + crownLift - lean, 0.24 * spreadXZ, 1.42, midHex, true],
-        [-0.61 * spreadXZ, 1.91 + crownLift + lean, -0.29 * spreadXZ, 1.52, midHex, false],
-        [-0.14 * spreadXZ, 1.71 + crownLift, 0.56 * spreadXZ, 1.32, baseHex, false],
-      ];
-      for (const [px, py, pz, diam, hex, castS] of puffs) {
-        b.add("leafCrown", matCrown,
-          [px, py, pz],
-          [diam * 1.12 * spreadXZ, diam * squashY, diam * 1.06 * spreadXZ],
-          [pz * 0.42, pz * 1.5 + toneSeed * 2, px * 0.27 + lean],
-          { color: hex, castShadow: castS, receiveShadow: true },
-        );
-      }
-    }
-  }));
-  addFarTree(ctx, { ...FAR_TREE_LOOKS[kind], x: tx, y: gy, z: tz, rotationY: rotY, height: FAR_TREE_LOOKS[kind].height * scale });
-
-  addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale);
+  // 높은 그림자 평면이 돌출된 뿌리를 가로질러 검게 자르지 않도록 지면에 붙인다.
+  addContactShadow(ctx, b, tx, tz, 1.44 * scale, 1.44 * scale, 0, 0.004);
   addGrassClearZone(ctx, tx, tz, 1.22 * scale);
   // 줄기 + 실측 다층 수관(하단 수관 치마~상단 왕관) 전체를 차폐 대상으로 등록해 카메라 수관 침범 원천 차단
   addCameraOccluder(ctx, tx, tz, 0.44 * scale, 1.65 * scale, 0, "tree");

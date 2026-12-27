@@ -17,7 +17,7 @@ const RANGE_SPAN = 22;
 /** 이만큼 움직일 때마다 담긴 구획을 다시 고른다. */
 const REFILL_DISTANCE = 11;
 /** 등급별로 원래 모델을 그리는 거리. */
-const RANGE_DISTANCE: Readonly<Record<InstanceRange, number>> = { tree: 120, detail: 150 };
+const RANGE_DISTANCE: Readonly<Record<InstanceRange, number>> = { tree: 72, detail: 150 };
 /** 나무 단순 모델을 그리는 거리. */
 const FAR_TREE_DISTANCE = 520;
 

@@ -667,7 +667,7 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
 /** 구획 번호 한 쌍을 숫자 하나로 묶는다. 구획 번호의 절댓값은 이 절반보다 훨씬 작다. */
 const TILE_KEY_ROW = 65536;
 
-function sortIntoTiles(mesh: InstancedMesh, range: InstanceRange, anchors: readonly number[], span: number): RangedInstances {
+export function sortIntoTiles(mesh: InstancedMesh, range: InstanceRange, anchors: readonly number[], span: number): RangedInstances {
   const count = mesh.count;
   const byTile = new Map<number, number[]>();
   for (let i = 0; i < count; i += 1) {

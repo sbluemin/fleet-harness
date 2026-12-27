@@ -30,14 +30,15 @@ import {
   disposeObjectTree,
   markSharedMaterial,
 } from "./instanced-buckets.js";
+import { createTreeMaterial, mountTreeBatch } from "./meadow-tree-models.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StreetlampPoleAnchor } from "./meadow-scene.js";
 
 /**
- * 「더 월드」 크리스마스 시즌 장식 3D 모듈 (눈 날씨 전용 · 단일 InstancedBucketBuilder 배칭).
+ * 「더 월드」 크리스마스 시즌 장식 3D 모듈 (눈 날씨 전용 · 수종·장식별 배칭).
  *
  * - 5종 장식(광장 큰 트리+보조/마을 트리, 집·가로등 전구, 문 리스, 눈사람, 선물 상자)을
- *   공용 단위 지오메트리 풀 + 6개 공유 머티리얼로 배칭해 월드 전체 드로콜 증가를 12개 내외로 억제한다.
+ *   공용 단위 지오메트리 풀 + 7개 공유 머티리얼로 배칭해 월드 전체 드로콜 증가를 12개 내외로 억제한다.
  * - `weather === "snow"`일 때만 `rootGroup.visible = true`로 표시하고, 그 외 날씨에서는 숨긴다.
  * - `brook-geometry.ts`의 시냇물·목교 클리어존을 검사해 강/얼음 수로 위 배치를 원천 차단한다.
  */
@@ -306,7 +307,7 @@ export function createChristmasDecorations(
   rootGroup.visible = false;
   scene.add(rootGroup);
 
-  // 공유 머티리얼 6종만 사용해 전체 장식 버킷(드로콜)을 12개 내외로 억제한다.
+  // 공유 머티리얼 7종만 사용해 전체 장식 버킷(드로콜)을 12개 내외로 억제한다.
   // markSharedMaterial 표시로 disposeObjectTree가 리빌드 시 머티리얼을 지우지 않도록 보호하고,
   // 최종 dispose()에서 명시적으로 해제한다.
   const matMatte = markSharedMaterial(
@@ -374,7 +375,10 @@ export function createChristmasDecorations(
     }),
   );
 
-  const ownedMaterials = [matMatte, matOrnament, matWire, matBulbA, matBulbB, matStar];
+  const treeNight = { value: 0 };
+  // 장식이 가지와 어긋나지 않도록 트리의 바람 시간은 고정한다.
+  const matFir = markSharedMaterial(createTreeMaterial({ uTime: { value: 0 }, uNight: treeNight, uSnow: { value: 0 } }));
+  const ownedMaterials = [matFir, matMatte, matOrnament, matWire, matBulbA, matBulbB, matStar];
 
   let currentWeather: WorldWeatherMode = "clear";
   let lastLayoutSig = "";
@@ -643,6 +647,7 @@ export function createChristmasDecorations(
       }
     }
 
+    const firs: { x: number; y: number; z: number; scale: number; rotationY: number }[] = [];
     /** 눈 덮인 크리스마스 트리 (대형/중형/보조 공용, 별 탑퍼·오너먼트·층별 전구 띠·트리 스커트). */
     function addChristmasTree(
       tx: number,
@@ -673,36 +678,17 @@ export function createChristmasDecorations(
           low: true,
         });
 
-        // 원목 기둥 (단일 cylinder 버킷 공유)
-        b.addCylinder(matMatte, [0, 0.62, 0], [0.54, 1.24, 0.54], undefined, {
-          color: 0x5c3a21,
-          receiveShadow: true,
-        });
-
-        // 4단 전나무 수관 + 각 단 눈 덮임 레이어 (단일 cone 버킷 공유, 그림자 투사)
+        firs.push({ x: tx, y: gy, z: tz, scale, rotationY: hash2(tx, tz) * Math.PI * 2 });
+        // Blender 전나무 네 단의 원래 장식 위치를 유지한다.
         const tiers = [
-          { y: 1.72, r: 2.95, h: 1.85, hex: 0x116247, bulbs: isHero ? 14 : 6, baubles: isHero ? 9 : 4 },
-          { y: 2.84, r: 2.44, h: 1.70, hex: 0x147a50, bulbs: isHero ? 11 : 5, baubles: isHero ? 7 : 3 },
-          { y: 3.86, r: 1.85, h: 1.48, hex: 0x198954, bulbs: isHero ? 9 : 4, baubles: isHero ? 6 : 3 },
-          { y: 4.72, r: 1.22, h: 1.16, hex: 0x22975b, bulbs: isHero ? 6 : 3, baubles: isHero ? 4 : 2 },
+          { y: 1.72, r: 2.95, h: 1.85, bulbs: isHero ? 14 : 6, baubles: isHero ? 9 : 4 },
+          { y: 2.84, r: 2.44, h: 1.70, bulbs: isHero ? 11 : 5, baubles: isHero ? 7 : 3 },
+          { y: 3.86, r: 1.85, h: 1.48, bulbs: isHero ? 9 : 4, baubles: isHero ? 6 : 3 },
+          { y: 4.72, r: 1.22, h: 1.16, bulbs: isHero ? 6 : 3, baubles: isHero ? 4 : 2 },
         ];
 
         for (let ti = 0; ti < tiers.length; ti += 1) {
           const tier = tiers[ti]!;
-          b.addCone(matMatte, [0, tier.y, 0], [tier.r, tier.h, tier.r], [0, ti * 0.42, 0], {
-            color: tier.hex,
-            castShadow: true,
-            receiveShadow: true,
-          });
-          // 눈 쌓인 상단 캡 (외곽 초록 원뿔 안쪽에 포함되어 그림자 기여 0 → castShadow 제거로 그림자 패스 축소 및 프러스텀 컬링 편입)
-          b.addCone(
-            matMatte,
-            [0, tier.y + tier.h * 0.19, 0],
-            [tier.r * 0.74, tier.h * 0.68, tier.r * 0.74],
-            [0, ti * 0.42 + 0.12, 0],
-            { color: 0xecf7ff, receiveShadow: true },
-          );
-
           // 눈턱 밑을 따라 처지는 전구 띠와 그 아래 엇갈린 유리 방울. 팔각 단면의 평균 반경에 맞춘다.
           const start = ti * 1.18 + seed * 0.7;
           for (let bi = 0; bi < tier.bulbs; bi += 1) {
@@ -1231,12 +1217,13 @@ export function createChristmasDecorations(
       if (spatialBucket) spatialBuckets.push(spatialBucket);
     }
     rootGroup.add(compiledGroup);
+    mountTreeBatch(compiledGroup, "christmas", 5.34, firs, matFir);
 
     const bucketStats = b.getStats();
     stats = {
       visible: rootGroup.visible,
-      bucketCount: bucketStats.bucketCount,
-      totalInstances: bucketStats.totalInstances,
+      bucketCount: bucketStats.bucketCount + (firs.length ? 1 : 0),
+      totalInstances: bucketStats.totalInstances + firs.length,
       treeCount,
       snowmanCount,
       wreathCount,
@@ -1312,6 +1299,7 @@ export function createChristmasDecorations(
     if (disposed || !rootGroup.visible) return;
     const night = Math.max(0, Math.min(1, nightFactor));
     // 낮에는 선명한 원색(블룸 임계값 이하), 밤에는 UnrealBloom 임계값(~1.08) 위로 올려 따뜻한 발광+교대 반짝임
+    treeNight.value = night;
     const baseGlow = 0.86 + night * 1.16;
     const pulse = Math.sin(elapsed * 2.2) * (0.04 + night * 0.22);
     matBulbA.color.setScalar(baseGlow + pulse);
