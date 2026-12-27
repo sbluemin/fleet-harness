@@ -1,3 +1,5 @@
+import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { PropAttachments } from "../props/attachments.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   BackSide,
@@ -773,7 +775,7 @@ vec3 mapScene(vec3 p, AnimRig rig) {
     vec3 m2 = vec3(cos(t * 2.2 + 3.14159) * 0.25, -sin(t * 2.7) * 0.042 - 0.02, sin(t * 2.2 + 3.14159) * 0.25);
     float motes = min(sdSphere(sp - m1, 0.033), sdSphere(sp - m2, 0.024));
     res = opU(res, vec2(motes * sMin, 10.0));
-  } else {
+  } else if (uHat != 6) {
     float hatY = (uHat == 4) ? 0.46 : ((uHat == 1) ? 0.52 : 0.49);
     res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
   }
@@ -810,7 +812,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     res = mapSantaHat(res, pq - vec3(0.0, 0.39, 0.0), rig.hatBounce, sMin, t, santaPop);
   } else if (uHat == 5) {
     res = mapCommanderGarrisonCap(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin);
-  } else {
+  } else if (uHat != 6) {
     res = mapAdmiralHats(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin, uHat);
   }
   if (uRainUmbrella > 0.02) {
@@ -841,7 +843,9 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float santaPop = smoothstep(0.02, 0.45, clamp(uSnowWeather, 0.0, 1.0));
     res = mapSantaHat(res, q - vec3(0.0, topY - 0.04, 0.0), rig.hatBounce, sMin, t, santaPop);
   }
-  if (!santaActive && uGiftHat >= 0 && uGiftHat != 3) {
+  if (uGiftHat == 6) {
+    // GLB 모자가 기본 모자와 안테나를 대신한다.
+  } else if (!santaActive && uGiftHat >= 0 && uGiftHat != 3) {
     // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
     float topY = shapeCrownY(uShape);
     float giftY = (uGiftHat == 1) ? (topY + 0.01) : ((uGiftHat == 4) ? (topY - 0.01) : (topY - 0.03));
@@ -1948,6 +1952,7 @@ export interface MongleActorRigParams {
 }
 
 export interface MongleActorRig {
+  setOutfit(outfit: WorldOutfit | undefined): void;
   readonly group: Group;
   /** 제독 아바타 바디 톤 · 모자 · 망토를 실시간 변경한다. */
   setAdmiralStyle(tone: IdentityTone, hat: WorldAdmiralHat, cape?: WorldAdmiralCape): void;
@@ -3244,8 +3249,24 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let workKind: AdmiralWorkKind | null = null;
   let workSlot: number | null = null;
 
+  let baseHat = isQuaker ? QUAKER_DEFAULT_HAT_CODE : 0;
+  let baseGiftHat = -1;
+  let baseCape = 0;
+  let props: PropAttachments | undefined;
   return {
     group,
+    setOutfit(outfit) {
+      if (!outfit || !Object.keys(outfit).length) {
+        props?.dispose();
+        props = undefined;
+        return;
+      }
+      // mapScene과 shapeCrownY의 모자 원점을 캐릭터별로 맞춘다.
+      const crown = isStarlight || isQuaker ? .49
+        : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
+      props ??= new PropAttachments(group, params.scale, crown);
+      props.set(outfit);
+    },
     setAdmiralStyle(tone, hat, cape) {
       const baseCol = mat.uniforms["uBaseCol"]!.value as Vector3;
       if (isStarlight) {
@@ -3260,28 +3281,28 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
           rgb[2] * 0.80 + 0.20,
         );
       }
-      mat.uniforms["uHat"]!.value = ADMIRAL_HAT_CODE[hat] ?? 0;
+      baseHat = ADMIRAL_HAT_CODE[hat] ?? 0;
       if (cape !== undefined) {
-        mat.uniforms["uCape"]!.value = ADMIRAL_CAPE_CODE[cape] ?? 0;
+        baseCape = ADMIRAL_CAPE_CODE[cape] ?? 0;
       }
     },
     setCape(cape) {
-      mat.uniforms["uCape"]!.value = ADMIRAL_CAPE_CODE[cape] ?? 0;
+      baseCape = ADMIRAL_CAPE_CODE[cape] ?? 0;
     },
     setHat(hat) {
       if (isStarlight) {
-        mat.uniforms["uHat"]!.value = hat === null ? 0 : (ADMIRAL_HAT_CODE[hat] ?? 0);
-        mat.uniforms["uGiftHat"]!.value = -1;
+        baseHat = hat === null ? 0 : (ADMIRAL_HAT_CODE[hat] ?? 0);
+        baseGiftHat = -1;
       } else if (params.quaker) {
-        mat.uniforms["uHat"]!.value = hat === null
+        baseHat = hat === null
           ? QUAKER_DEFAULT_HAT_CODE
           : (ADMIRAL_HAT_CODE[hat] ?? QUAKER_DEFAULT_HAT_CODE);
-        mat.uniforms["uGiftHat"]!.value = -1;
+        baseGiftHat = -1;
       } else {
         const code = hat === null ? -1 : (ADMIRAL_HAT_CODE[hat] ?? -1);
-        mat.uniforms["uGiftHat"]!.value = code;
+        baseGiftHat = code;
         if (code >= 0) {
-          mat.uniforms["uHat"]!.value = code;
+          baseHat = code;
         }
       }
     },
@@ -3559,6 +3580,11 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       wingFwd.set(rigCurr.wingFwdL, rigCurr.wingFwdR);
       rig4.set(rigCurr.fightPose, rigCurr.legStride, rigCurr.auraBoost, rigCurr.blushAdd);
 
+      props?.update(charCenter, opts.yaw, rig0, rig1, rig2.x, rig3.z, elapsed, opts.groundY, opts.liftY);
+      const head = props?.has("head");
+      mat.uniforms["uHat"]!.value = head ? 6 : baseHat;
+      mat.uniforms["uGiftHat"]!.value = head ? 6 : baseGiftHat;
+      mat.uniforms["uCape"]!.value = props?.has("back") ? 3 : baseCape;
       mat.uniforms["uViewProj"]!.value = opts.viewProj;
       mat.uniforms["uCharYaw"]!.value = opts.yaw;
       mat.uniforms["uTime"]!.value = elapsed;
@@ -3632,6 +3658,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       return workGain > 0;
     },
     dispose() {
+      props?.dispose();
       mat.dispose();
       contactMat.dispose();
       beaconRigMat.dispose();

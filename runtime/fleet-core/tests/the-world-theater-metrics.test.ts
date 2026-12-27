@@ -597,6 +597,23 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(failedCraft.state.activityItems["snack:skewer"]).toBe(1);
     expect(failedCraft.state.activityRecords["recipe:should_not_commit"]).toBeUndefined();
     expect(published.length).toBe(eventsBeforeFail);
+    // Wardrobe ownership and ingredient consumption must commit together, including on replay.
+    const craftProp = async (quantity: number) => {
+      nextBody = { activityMutation: {
+        itemDeltas: [{ id: "future:unknown_orb", delta: -quantity }],
+        wardrobe: { acquire: ["orb-lantern"] },
+      } };
+      await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+      return writes.at(-1)?.body as TheWorldStateResponse;
+    };
+    const insufficient = await craftProp(3);
+    expect(insufficient.state.wardrobe.owned).toEqual([]);
+    expect(insufficient.state.activityItems["future:unknown_orb"]).toBe(2);
+    expect((await craftProp(1)).state.wardrobe.owned).toEqual(["orb-lantern"]);
+    expect((await craftProp(1)).activityMutationResult).toEqual({ applied: false, reason: "already_owned" });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8"))).toMatchObject({
+      activityItems: { "future:unknown_orb": 1 }, wardrobe: { owned: ["orb-lantern"] },
+    });
     feature.dispose();
 
     // 5. Caps enforced on ADD only; pre-existing disk values above cap are NOT truncated on READ,

@@ -1,3 +1,4 @@
+import type { WorldWardrobe } from "../props/contract.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   ACESFilmicToneMapping,
@@ -434,6 +435,7 @@ export interface WorldRuntimeHandle {
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   setWeather(mode: WorldWeatherMode): void;
   triggerRainbow(durationSec?: number): void;
+  setOutfits(outfits: WorldWardrobe["outfits"]): void;
   setAdmiralStyle(style: WorldAdmiralStyle): void;
   setAdmiralStyle(
     tone: IdentityTone,
@@ -1959,7 +1961,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
   };
   const getWorldInspect = () => ({
+    weather: currentWeather,
+    timeMode: currentTimeMode,
     camera: {
+      view: camera.matrixWorldInverse.toArray(),
+      projection: camera.projectionMatrix.toArray(),
       x: Math.round(camera.position.x * 100) / 100,
       y: Math.round(camera.position.y * 100) / 100,
       z: Math.round(camera.position.z * 100) / 100,
@@ -2029,6 +2035,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return {
         id: m.spec.id,
         name: m.spec.name,
+        avatar: [m.spec.baseId, m.spec.shape, m.spec.tone, m.spec.quaker],
         role: m.spec.role,
         state: m.spec.state,
         x: Math.round(m.x * 100) / 100,
@@ -2316,6 +2323,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     return (Math.round(rgb[0] * 255) << 16)
       | (Math.round(rgb[1] * 255) << 8)
       | Math.round(rgb[2] * 255);
+  };
+
+  let outfits: WorldWardrobe["outfits"] = {};
+  const applyOutfit = (spec: WorldActorSpec, rig: MongleActorRig) => {
+    if (spec.role === "commodore") rig.setOutfit(outfits[`commodore:${spec.commodoreId ?? spec.id}`]);
+    if (spec.role === "commander") rig.setOutfit(outfits[`commanders:${spec.commodoreId}`]);
   };
 
   const applyGiftHatForSpec = (
@@ -5648,6 +5661,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const existing = actorRigs.get(spec.id);
     if (existing && existing.sig === sig) {
       applyGiftHatForSpec(spec, existing.rig);
+      applyOutfit(spec, existing.rig);
       return;
     }
     if (existing) {
@@ -5663,6 +5677,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       scale: roleScale,
     });
     applyGiftHatForSpec(spec, rig);
+    applyOutfit(spec, rig);
     scene.add(rig.group);
     actorRigs.set(spec.id, {
       sig,
@@ -6099,6 +6114,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (trail !== undefined) {
           currentAdmiralTrail = trail;
         }
+      }
+    },
+    setOutfits(next) {
+      outfits = next;
+      playerRig.setOutfit(outfits.admiral);
+      for (const { spec } of director.motions.values()) {
+        const actor = actorRigs.get(spec.id);
+        if (actor) applyOutfit(spec, actor.rig);
       }
     },
     setCommodoreGifts(gifts) {

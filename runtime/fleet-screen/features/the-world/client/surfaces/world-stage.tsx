@@ -120,6 +120,7 @@ import {
   deactivateChat,
   enterTheWorld,
   exitTheWorld,
+  checkWorldProps,
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
   markMailboxRead,
@@ -1095,12 +1096,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }, FLIGHT_LANDED_BANNER_MS);
   }, []);
 
+  const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
 
     const px = positions.playerWorldX;
     const pz = positions.playerWorldZ;
+    const now = performance.now();
+    if (now >= nextPropCheck.current) {
+      nextPropCheck.current = now + 250;
+      void checkWorldProps(villagesRef.current, px, pz);
+    }
     playerWorldPosRef.current.x = px;
     playerWorldPosRef.current.z = pz;
     if (overviewModeRef.current) {
@@ -2242,6 +2249,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     const initial = getWorldStoreSnapshot();
     runtime.setWeather(initial.weatherMode);
+    runtime.setOutfits(initial.wardrobe.outfits);
     runtime.setAdmiralStyle(initial.admiralStyle);
     runtime.setCommodoreGifts(initial.commodoreGifts);
     runtime.setCinemaMode(initial.cinemaMode);
@@ -2541,6 +2549,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     runtimeRef.current?.setWeather(store.weatherMode);
   }, [store.weatherMode]);
+
+  useEffect(() => {
+    runtimeRef.current?.setOutfits(store.wardrobe.outfits);
+  }, [store.wardrobe]);
 
   useEffect(() => {
     runtimeRef.current?.setAdmiralStyle(store.admiralStyle);

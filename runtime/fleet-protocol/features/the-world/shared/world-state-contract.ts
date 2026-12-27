@@ -151,13 +151,54 @@ export interface WorldActivityNoteOp {
   readonly value: string | null;
 }
 
+export const WORLD_PROP_SLOTS = ["head", "face", "neck", "back", "hand", "buddy", "halo", "trail"] as const;
+export type WorldPropSlot = typeof WORLD_PROP_SLOTS[number];
+export type WorldOutfit = Readonly<Partial<Record<WorldPropSlot, string>>>;
+export interface WorldWardrobe {
+  readonly owned: readonly string[];
+  readonly outfits: Readonly<Record<string, WorldOutfit>>;
+}
+
+export const WORLD_PROP_ID = /^[a-z][a-z0-9-]{0,63}$/;
+export const WORLD_OUTFIT_TARGET = /^(admiral|(?:commodore|commanders):[a-zA-Z0-9_-]{1,128})$/;
+const MAX_OWNED_PROPS = 1024;
+const MAX_OUTFITS = 2048;
+
+export function sanitizeWorldWardrobe(raw: unknown): WorldWardrobe {
+  const owned = new Set<string>();
+  const outfits: Record<string, WorldOutfit> = {};
+  if (raw && typeof raw === "object" && "owned" in raw && Array.isArray(raw.owned)) {
+    for (const id of raw.owned) {
+      if (typeof id === "string" && WORLD_PROP_ID.test(id)) owned.add(id);
+      if (owned.size >= MAX_OWNED_PROPS) break;
+    }
+    if ("outfits" in raw && raw.outfits && typeof raw.outfits === "object") {
+      for (const [target, value] of Object.entries(raw.outfits)) {
+        if (!WORLD_OUTFIT_TARGET.test(target) || !value || typeof value !== "object") continue;
+        const outfit: Partial<Record<WorldPropSlot, string>> = {};
+        for (const slot of WORLD_PROP_SLOTS) {
+          if (owned.has(value[slot])) outfit[slot] = value[slot];
+        }
+        if (Object.keys(outfit).length) outfits[target] = outfit;
+        if (Object.keys(outfits).length >= MAX_OUTFITS) break;
+      }
+    }
+  }
+  return { owned: [...owned], outfits };
+}
+
 export interface WorldActivityMutation {
+  readonly wardrobe?: { readonly acquire: readonly string[] }
+    | { readonly target: string; readonly slot: WorldPropSlot; readonly id: string | null } | undefined;
   readonly itemDeltas?: readonly WorldActivityItemDelta[] | undefined;
   readonly recordOps?: readonly WorldActivityRecordOp[] | undefined;
   readonly noteOps?: readonly WorldActivityNoteOp[] | undefined;
 }
 
 export type WorldActivityMutationRejectionReason =
+  | "already_owned"
+  | "not_owned"
+  | "wardrobe_full"
   | "item_type_cap"
   | "item_stack_cap"
   | "record_entry_cap"
@@ -185,6 +226,7 @@ export const THE_WORLD_PERSISTED_FIELDS = [
   "activityItems",
   "activityRecords",
   "activityNotes",
+  "wardrobe",
 ] as const;
 
 export type TheWorldPersistedField = (typeof THE_WORLD_PERSISTED_FIELDS)[number];
@@ -465,6 +507,7 @@ export type WorldActivityMutationOutcome =
       readonly items: Record<string, number>;
       readonly records: Record<string, number>;
       readonly notes: Record<string, string>;
+      readonly wardrobe: WorldWardrobe;
       readonly itemsChanged: boolean;
       readonly recordsChanged: boolean;
       readonly notesChanged: boolean;
@@ -485,7 +528,30 @@ export function applyWorldActivityMutation(
   currentRecords: Readonly<Record<string, number>>,
   currentNotes: Readonly<Record<string, string>>,
   mutation: WorldActivityMutation,
+  currentWardrobe: WorldWardrobe = { owned: [], outfits: {} },
 ): WorldActivityMutationOutcome {
+  let wardrobe = currentWardrobe;
+  const op = mutation.wardrobe;
+  if (op && "acquire" in op) {
+    // 소유권 확인과 재료 차감은 반드시 같은 디스크 쓰기에 포함한다.
+    const owned = new Set(currentWardrobe.owned);
+    for (const id of op.acquire) {
+      if (owned.has(id)) return { ok: false, reason: "already_owned" };
+      owned.add(id);
+    }
+    if (owned.size > MAX_OWNED_PROPS) return { ok: false, reason: "wardrobe_full" };
+    wardrobe = { ...wardrobe, owned: [...owned] };
+  } else if (op) {
+    if (op.id !== null && !wardrobe.owned.includes(op.id)) return { ok: false, reason: "not_owned" };
+    const outfits = { ...wardrobe.outfits };
+    const outfit = { ...outfits[op.target] };
+    if (op.id === null) delete outfit[op.slot];
+    else outfit[op.slot] = op.id;
+    if (Object.keys(outfit).length) outfits[op.target] = outfit;
+    else delete outfits[op.target];
+    if (Object.keys(outfits).length > MAX_OUTFITS) return { ok: false, reason: "wardrobe_full" };
+    wardrobe = { ...wardrobe, outfits };
+  }
   const nextItems: Record<string, number> = { ...currentItems };
   const nextRecords: Record<string, number> = { ...currentRecords };
   const nextNotes: Record<string, string> = { ...currentNotes };
@@ -610,7 +676,8 @@ export function applyWorldActivityMutation(
     itemsChanged,
     recordsChanged,
     notesChanged,
-    changed: itemsChanged || recordsChanged || notesChanged,
+    wardrobe,
+    changed: itemsChanged || recordsChanged || notesChanged || wardrobe !== currentWardrobe,
   };
 }
 
@@ -681,6 +748,7 @@ export interface TheWorldPersistedState {
   readonly pinnedDestinations: readonly string[];
   readonly mailboxReadKeys: readonly string[];
   readonly focusDailySessions: WorldFocusDailySessions | null;
+  readonly wardrobe: WorldWardrobe;
   readonly activityItems: Readonly<Record<string, number>>;
   readonly activityRecords: Readonly<Record<string, number>>;
   readonly activityNotes: Readonly<Record<string, string>>;
@@ -699,6 +767,7 @@ export function createDefaultTheWorldPersistedState(updatedAt: number): TheWorld
     pinnedDestinations: [],
     mailboxReadKeys: [],
     focusDailySessions: null,
+    wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},
     activityNotes: {},
