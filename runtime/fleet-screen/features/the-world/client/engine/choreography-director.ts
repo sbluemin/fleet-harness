@@ -57,6 +57,7 @@ import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+import { createDutyFlights, type DutyFlightLayout } from "./duty-flights.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
@@ -88,6 +89,8 @@ export interface LiveActorMotion {
   blush: number;
   gazeTargetX: number | null;
   gazeTargetZ: number | null;
+  /** 출발 대기부터 마을 복귀 착지까지 소품 반응과 자율 활동을 보류한다. */
+  dutyPhase?: "outbound" | "stationed" | "returning";
   /** 동행 하늘 순찰 비행 고도(0=지상) 및 윙맨 뱅킹/피치 기울기. */
   flightAlt: number;
   flightRoll: number;
@@ -97,6 +100,7 @@ export interface LiveActorMotion {
 }
 
 export interface CompanionFlightContext {
+  readonly reducedMotion?: boolean;
   readonly playerYaw: number;
   readonly playerTakeoffPhase: "none" | "charge" | "ascend";
   readonly playerTakeoffProgress: number;
@@ -330,7 +334,7 @@ export interface ChoreographyDirector {
   readonly motions: Map<string, LiveActorMotion>;
   celebratingTimer: number;
   hasActiveFx(): boolean;
-  syncActors(specs: readonly WorldActorSpec[]): void;
+  syncActors(specs: readonly WorldActorSpec[], initial?: boolean): void;
   /** 사령관별 마을 중앙 광장 ↔ Theater 구역 입구 산책·현장 출근 경로 및 위성 캠프 좌표를 동기화한다. */
   syncVillagePatrols(villages: readonly WorldVillageSpec[], zones?: readonly WorldZoneSpec[]): void;
   /** 씬 콜라이더·시냇물에서 베이크된 2D NavGrid(A* + 여유공간 비용맵)를 연결한다. */
@@ -439,12 +443,14 @@ export interface ChoreographyDirector {
   dispose(): void;
 }
 
+const flatGround = () => 0;
 const MAX_PARTICLES = 384;
 
-export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
+export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayout): ChoreographyDirector {
   const fxGroup = new Group();
   scene.add(fxGroup);
 
+  const dutyFlights = createDutyFlights(scene, spawnBurst, layout);
   const motions = new Map<string, LiveActorMotion>();
   let motionList: LiveActorMotion[] = [];
   const villagePatrolPlans = new Map<string, VillagePatrolPlan>();
@@ -1721,7 +1727,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
   function rallyAllToPlaza(): void {
     standupDismissals.clear();
-    const commodores = motionList.filter((m) => m.spec.role === "commodore");
+    const commodores = motionList.filter((m) => m.spec.role === "commodore" && !m.dutyPhase);
     if (commodores.length === 0) return;
 
     const count = commodores.length;
@@ -1790,6 +1796,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const idleCommodores = motionList.filter(
       (m) =>
         m.spec.role === "commodore"
+        && !m.dutyPhase
         && m.spec.state !== "running"
         && m.spec.activity === null
         && !m.spec.needsAttention,
@@ -2128,7 +2135,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     let best: LiveActorMotion | null = null;
     let bestDist = Infinity;
     for (const m of motionList) {
-      if (m.spec.role !== "commodore") continue;
+      if (m.spec.role !== "commodore" || m.dutyPhase) continue;
       const d = Math.hypot(m.x - playerX, m.z - playerZ);
       if (d < bestDist) {
         bestDist = d;
@@ -3230,10 +3237,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     hasActiveFx() {
       return projectiles.length > 0 || skyLanterns.length > 0 || director.celebratingTimer > 0;
     },
-    syncActors(specs) {
+    syncActors(specs, initial = false) {
       const nextIds = new Set(specs.map((s) => s.id));
       for (const id of [...motions.keys()]) {
         if (!nextIds.has(id)) {
+          dutyFlights.remove(id);
           motions.delete(id);
           patrolStates.delete(id);
           crewNavStates.delete(id);
@@ -3255,6 +3263,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (existing) {
           const prevSpec = existing.spec;
           existing.spec = spec;
+          dutyFlights.sync(existing, initial);
+          if (existing.dutyPhase && welcomeBriefing?.actorId === spec.id) welcomeBriefing = null;
           const reaction = resolveActorStateTransitionReaction(prevSpec, spec);
           if (reaction?.kind === "emote") {
             triggerActorEmote(spec.id, reaction.emote, reaction.durationSec);
@@ -3290,6 +3300,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             flightPitch: 0,
             seatYOffset: 0,
           });
+          dutyFlights.sync(motions.get(spec.id)!, true);
         }
       }
       motionList = [...motions.values()];
@@ -3305,6 +3316,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       // 씬 리빌드·초기 베이크 직후 장애물 콜라이더나 좁은 틈 안에 놓인 캐릭터는 가장 가까운 열린 셀로 즉시 구출한다.
       for (let i = 0; i < motionList.length; i += 1) {
         const m = motionList[i]!;
+        if (m.dutyPhase) continue;
         if (roundtableActive && roundtableParticipants.get(m.spec.id)?.state.seat.seatKind === "stool") {
           continue;
         }
@@ -3408,7 +3420,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     },
     placeActivityActor(actorId, x, z, faceX, faceZ) {
       const m = motions.get(actorId);
-      if (!m) return false;
+      if (!m || m.dutyPhase) return false;
       m.x = x;
       m.z = z;
       m.tx = x;
@@ -3617,6 +3629,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return false;
     },
     update(dt, elapsed, nightFactor, playerPos, focusedActorId, isWalkable, resolveMovement, companionCtx) {
+      dutyFlights.tick(elapsed, !!companionCtx?.reducedMotion);
       lastPlayerX = playerPos.x;
       lastPlayerZ = playerPos.z;
       if (director.celebratingTimer > 0) {
@@ -3741,6 +3754,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           // 대화/상호작용 포커스 대상은 기존 길거리 잡담 말풍선을 즉시 정리해 3D 얼굴·이름표 가림을 방지한다
           m.speech = "";
           m.speechTimer = 0;
+        }
+
+        if (m.dutyPhase && !(standupActive && standupParticipants.has(m.spec.id))
+          && !standupDismissals.has(m.spec.id) && !(roundtableActive && roundtableParticipants.has(m.spec.id))) {
+          const companion = companionActorIds.indexOf(m.spec.id);
+          if (companion >= 0) {
+            companionActorIds.splice(companion, 1);
+            companionStates.delete(m.spec.id);
+            companionCtx?.onCompanionDutyReturn?.(m.spec);
+          }
+          patrolStates.delete(m.spec.id);
+          dutyFlights.update(m, dt, elapsed, isFocused, !!companionCtx?.reducedMotion,
+            companionCtx?.getGroundHeight ?? flatGround, navGrid);
+          continue;
         }
 
         // 공용 활동 틀이 대여한 쉬는 몽글의 이동·표정 처리(대화 포커스나 점호·원탁 시 양보)
@@ -5805,6 +5832,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const standupLocked = standupActive && standupParticipants.has(actorId);
         lockedFormationFlags[i] =
           (roundtableActive && roundtableParticipants.has(actorId))
+          || !!actor.dutyPhase
           || standupLocked
           || (sittingAtCampfire && hasActiveCompanions && !actor.moving && companionActorIds.includes(actorId))
             ? 1
@@ -6064,6 +6092,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return nearestId;
     },
     dispose() {
+      dutyFlights.dispose();
       for (const id of pendingTimers) window.clearTimeout(id);
       pendingTimers.clear();
       villagePatrolPlans.clear();

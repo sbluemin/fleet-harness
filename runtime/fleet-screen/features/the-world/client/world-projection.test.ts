@@ -701,6 +701,7 @@ describe("fleet routine projection and structured command directives", () => {
     const doriVillage = findVillage("cmd-dori");
     const doriActor = findCommodore("cmd-dori");
     expect(doriActor.state).toBe("idle");
+    expect(doriActor.onDuty).toBe(false);
     expect(doriVillage.workStep).toBeNull();
     expect(doriVillage.teamWorking).toBe(false);
     expect(resolveVillageWorkSource(doriVillage, snapshot.actors)).toBe("none");
@@ -710,6 +711,7 @@ describe("fleet routine projection and structured command directives", () => {
     const boriVillage = findVillage("cmd-bori");
     const boriActor = findCommodore("cmd-bori");
     expect(boriActor.state).toBe("idle");
+    expect(boriActor.onDuty).toBe(true);
     expect(boriVillage.workStep).toBeNull();
     expect(boriVillage.teamWorking).toBe(false);
     expect(resolveVillageWorkSource(boriVillage, snapshot.actors)).toBe("none");

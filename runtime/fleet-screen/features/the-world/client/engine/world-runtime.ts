@@ -113,6 +113,7 @@ import {
 import { createWorldActivityRuntime } from "../activities/activity-runtime.js";
 import { WORLD_ACTIVITIES } from "../activities/index.js";
 import type { WorldRegionId } from "./regions/region-contract.js";
+import type { DutyFlightLayout } from "./duty-flights.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -342,6 +343,7 @@ export interface WorldRuntimeBootProgress {
 
 export interface WorldRuntimeConfig {
   readonly supplyPlacement: SupplyCratePlacement;
+  readonly dutyFlightLayout?: DutyFlightLayout;
   readonly canvas: HTMLCanvasElement;
   readonly getFuzz: () => number;
   readonly isReducedMotion: () => boolean;
@@ -358,8 +360,8 @@ export interface WorldRuntimeConfig {
   readonly onCampfireStandUp?: (() => void) | undefined;
   /** 관전/작업 동반자 시네마 모드의 현재 스포트라이트 대상이 바뀔 때 메타 정보를 전달한다. */
   readonly onCinemaSpotlight?: ((info: WorldCinemaSpotlightInfo | null) => void) | undefined;
-  /** 동행 사령관이 실제 작업/확인 필요 상태에 돌입해 마을로 자동 복귀할 때 호출된다. */
-  readonly onCompanionDutyReturn?: ((actorId: string, actorName: string) => void) | undefined;
+  /** 동행 해제 시 호출한다. 목표 비행에는 별도 대사나 알림을 띄우지 않는다. */
+  readonly onCompanionDutyReturn?: ((actorId: string, actorName: string, silent: boolean) => void) | undefined;
   /** 하늘 순찰 중 별빛 링을 통과할 때 누적 콤보와 부스트 발동 여부를 전달한다. */
   readonly onSkyRingPass?: ((combo: number, boostTrigger: boolean) => void) | undefined;
   /** 별똥별 유성 급강하로 지면에 착지한 순간 호출된다 (`fromSky === true`일 때만 실제 하늘 비행 착지). */
@@ -1094,7 +1096,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const supplyCrate = createSupplyCrate(meadow, config.supplyPlacement);
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
-  const director = createChoreographyDirector(scene);
+  const director = createChoreographyDirector(scene, config.dutyFlightLayout);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
   const liveActorPosScratch = { x: 0, z: 0 };
   const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
@@ -1137,6 +1139,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     if (roundtableBusyActorIds.size > 0) {
       for (const id of roundtableBusyActorIds) busyActorIdsScratch.add(id);
+    }
+    for (const m of director.motions.values()) {
+      if (m.dutyPhase) busyActorIdsScratch.add(m.spec.id);
     }
     return busyActorIdsScratch;
   };
@@ -1828,9 +1833,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const getCameraOccludersFn = (): readonly CameraOccluder[] =>
     meadow.getCameraOccluders?.() ?? EMPTY_OCCLUDERS;
   const handleCompanionDutyReturn = (actor: WorldActorSpec): void => {
-    config.onCompanionDutyReturn?.(actor.id, actor.name);
+    config.onCompanionDutyReturn?.(actor.id, actor.name, !!actor.onDuty);
   };
   const companionFlightCtxScratch = {
+    reducedMotion: false,
     playerYaw: 0,
     playerTakeoffPhase: "none" as "none" | "charge" | "ascend",
     playerTakeoffProgress: 0,
@@ -3411,6 +3417,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     prevPlayerX = playerCtrl.player.x;
     prevPlayerZ = playerCtrl.player.z;
 
+    companionFlightCtxScratch.reducedMotion = reduceMotionNow;
     companionFlightCtxScratch.playerYaw = playerCtrl.player.yaw;
     companionFlightCtxScratch.playerTakeoffPhase = playerCtrl.player.takeoffPhase;
     companionFlightCtxScratch.playerTakeoffProgress = playerCtrl.player.takeoffProgress;
@@ -4331,12 +4338,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const isHoveredNow = hoveredActorId === m.spec.id && currentLifecycle === "open" && currentInteractionMode === "closed";
       const isLodPriority = isSelected || isNearPlayer || isHoveredNow || m.spec.needsAttention || m.speechTimer > 0;
       const isFlightLod = p.flying || p.flightAlt > 5.0;
-      const actorCamDist = Math.hypot(m.x - camera.position.x, m.z - camera.position.z);
+      const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
+      const meteor = !!m.dutyPhase && m.flightAlt > 0;
+      const actorCamDist = Math.hypot(
+        m.x - camera.position.x, m.z - camera.position.z, meteor ? gy + m.flightAlt - camera.position.y : 0,
+      );
       entry.camDist = actorCamDist;
       const actorFarProxyDist = isFlightLod ? 96 : 122;
-      const useFarProxy = !isLodPriority && actorCamDist > actorFarProxyDist;
+      const useFarProxy = (!isLodPriority || meteor) && actorCamDist > actorFarProxyDist;
 
-      const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       const roleScale = m.spec.role === "commodore" ? 0.96 : m.spec.role === "commander" ? 0.82 : 0.70;
       const lift = computeActorLiftInto(
         m.moving && m.flightAlt < 0.6,
@@ -4354,7 +4364,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         // 원거리 캐릭터: 무거운 레이마칭 리그 대신 1-drawcall 경량 컬러 프록시로 몸체를 항상 표시(이름표와 100% 동반 가시)
         entry.rig.group.visible = false;
         entry.poseInitialized = false;
-        if (farProxyCount < MAX_FAR_ACTOR_PROXIES) {
+        // 비행 중에는 별빛 자체가 원거리 몸체다. 구체가 별 한가운데를 가리지 않게 한다.
+        if (!meteor && farProxyCount < MAX_FAR_ACTOR_PROXIES) {
           const bob = Math.sin(elapsed * 2.4 + idx * 1.1) * 0.04;
           aoPos.set(m.x, gy + totalLift + 0.56 * roleScale + bob, m.z);
           aoScale.set(1.06 * roleScale, 0.94 * roleScale, 1.06 * roleScale);
@@ -4581,6 +4592,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (
           topOk
           && bodyOk
+          && !meteor
           && !director.isActorLabelHidden(m.spec.id)
           && projTop.w < maxLabelDist
           && projTop.y >= TOP_ACTOR_LABEL_SAFE_Y
@@ -5762,7 +5774,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.campfireGroundAnchors,
       meadow.windowGroundAnchors,
     );
-    director.syncActors(snapshot.actors);
+    director.syncActors(snapshot.actors, !firstFrameNotified || currentLifecycle !== "open");
     director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 
     // 실시간 작업 중 사령관 마을 상공 홀로그램 설계도 + 공방 불꽃 FX 동기화

@@ -2162,8 +2162,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           pushToast(text);
         },
         onCinemaSpotlight: (info) => setCinemaSpotlight(info),
-        onCompanionDutyReturn: (actorId, actorName) => {
+        onCompanionDutyReturn: (actorId, actorName, silent) => {
           removeCompanionActorId(actorId);
+          if (silent) return;
           const tNow = getWorldT(deps.commodore.language());
           pushActorSpeech(actorId, tNow("theWorld.companion.dutyReturnSpeech"));
           pushToast(tNow("theWorld.companion.dutyReturnToast", { name: actorName }));
@@ -5422,7 +5423,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     for (const actor of snapshot.actors) {
       if (actor.role !== "commodore" || !actor.commodoreId) continue;
       if (activeIds.has(actor.id)) continue;
-      const busy = actor.state === "running" || actor.needsAttention;
+      const busy = !!actor.onDuty || actor.state === "running" || actor.needsAttention;
       items.push({ actor, busy });
     }
     items.sort((a, b) => Number(a.busy) - Number(b.busy));
