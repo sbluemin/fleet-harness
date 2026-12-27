@@ -255,6 +255,8 @@ import {
   WorldMailbox,
   type WorldMailboxItem,
 } from "./world-mailbox.js";
+import { CollectionClueContext } from "./world-collection-clue.js";
+import { useCollectionClue } from "./use-collection-clue.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
 import { guardDrawerDraft, WorldPanelModal } from "./world-panel-modal.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
@@ -1106,6 +1108,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }, FLIGHT_LANDED_BANNER_MS);
   }, []);
 
+  const { sample, control, clue, invitation } = useCollectionClue(store, snapshot.villages);
   const nextPropCheck = useRef(0);
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);
@@ -1122,6 +1125,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const now = performance.now();
     if (now >= nextPropCheck.current) {
       nextPropCheck.current = now + 250;
+      sample(runtimeRef.current?.getNightFactor() ?? 0, getWorldStoreSnapshot().timeMode);
       void checkWorldProps(villagesRef.current, px, pz);
     }
     playerWorldPosRef.current.x = px;
@@ -1277,7 +1281,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         lastRingGuideVisibleRef.current = false;
       }
     }
-  }, [deps]);
+  }, [deps, sample]);
 
   const pushToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -7826,6 +7830,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           <WorldMinimap
             ref={minimapRef}
+            clue={clue}
+            onFollowClue={(step, label) => {
+              if (step.target) handleWarpTo(step.target.x, step.target.z, label);
+              else handleOpenStampBookFromCustomizer("workshop");
+            }}
+            onBrowseClues={() => handleOpenStampBookFromCustomizer("catalog")}
             visible={minimapVisible}
             mode={store.minimapMode}
             villages={snapshot.villages}
@@ -7945,6 +7955,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
           {store.stampBookOpen ? (
+            <CollectionClueContext.Provider value={control}>
             <WorldStampBook
               collection={{
                 villages: snapshot.villages,
@@ -7966,6 +7977,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onPondSplash={playPondSplash}
               onClose={handleCloseStampBook}
             />
+            </CollectionClueContext.Provider>
           ) : null}
           {store.admiralCustomizerOpen ? (
             <WorldAdmiralCustomizer
@@ -8107,6 +8119,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         <>
           {store.mailboxOpen ? (
             <WorldMailbox
+              invitation={invitation}
+              onVisitRegion={handleWarpToRegion}
               open
               locale={locale}
               questData={questBoardData}

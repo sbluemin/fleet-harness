@@ -18,6 +18,9 @@ import type {
 import { normalizeWorldObjectiveId } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
+import { pickActivityText } from "../activities/activity-contract.js";
+import { WORLD_REGION_SITES, type WorldRegionSite } from "../engine/world-layout.js";
+import type { CollectionInvitation } from "../props/collection-clues.js";
 import { getWorldT } from "../i18n/index.js";
 import {
   activateChat,
@@ -65,6 +68,8 @@ export interface WorldMailboxProps {
   readonly reportItems?: readonly WorldMailboxItem[] | undefined;
   readonly consoleReadWatermarks?: ReadonlyMap<string, number> | undefined;
   readonly onAnswerAsk?: ((ask: WorldQuestAskSummary, answerText: string) => Promise<boolean> | boolean | void) | undefined;
+  readonly invitation?: CollectionInvitation | null;
+  readonly onVisitRegion?: (region: WorldRegionSite) => void;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onOpenDialogue?: ((actorId: string) => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
@@ -262,6 +267,8 @@ export const WorldMailbox = memo(function WorldMailbox({
   reportItems,
   consoleReadWatermarks,
   onAnswerAsk: _onAnswerAsk,
+  invitation,
+  onVisitRegion,
   onWarpToVillage,
   onOpenDialogue,
   onOpenWarRoom,
@@ -372,10 +379,13 @@ export const WorldMailbox = memo(function WorldMailbox({
     return list;
   }, [consoleReadWatermarks, questData.completedMissions, readKeySet, reportItems, t]);
 
-  const unreadNewsKeys = useMemo(
-    () => newsEntries.filter((entry) => entry.unread).map((entry) => entry.item.key),
-    [newsEntries],
-  );
+  // 초대장은 우체통 안의 필터와 읽음 처리에만 포함한다. 업무 알림과 보고 목록에는 보내지 않는다.
+  const unreadInvitation = invitation && !readKeySet.has(invitation.key) ? invitation.key : null;
+  const unreadNewsKeys = useMemo(() => {
+    const keys = newsEntries.filter((entry) => entry.unread).map((entry) => entry.item.key);
+    if (unreadInvitation) keys.unshift(unreadInvitation);
+    return keys;
+  }, [newsEntries, unreadInvitation]);
 
   const visibleNewsEntries = useMemo(
     () => (filter === "unread" ? newsEntries.filter((entry) => entry.unread) : newsEntries),
@@ -383,7 +393,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   );
 
   const unreadNewsCount = unreadNewsKeys.length;
-  const isEmpty = newsEntries.length === 0;
+  const isEmpty = !invitation && newsEntries.length === 0;
   const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
 
   if (!open) return null;
@@ -448,7 +458,7 @@ export const WorldMailbox = memo(function WorldMailbox({
               <div className="the-world-dialogue-name-row">
                 <h2 className="the-world-dialogue-name">{t("theWorld.mailbox.title")}</h2>
                 <div className="the-world-mailbox-badges">
-                  {newsEntries.length > 0 ? (
+                  {!isEmpty ? (
                     <span
                       className={`the-world-dialogue-badge${unreadNewsCount > 0 ? " is-unread" : " is-clear"}`}
                       data-mailbox-badge="unread-news"
@@ -603,6 +613,13 @@ export const WorldMailbox = memo(function WorldMailbox({
             </div>
           ) : (
             <>
+              {invitation && (filter === "all" || unreadInvitation) && (
+                <RegionInvitation invitation={invitation} locale={locale} unread={!!unreadInvitation}
+                  visit={region => {
+                    onClose();
+                    onVisitRegion?.(region);
+                  }} />
+              )}
               {/* 도착 보고 & 완료 소식 */}
               {visibleNewsEntries.length > 0 ? (
                 <section className="the-world-mailbox-section">
@@ -808,3 +825,49 @@ export const WorldMailbox = memo(function WorldMailbox({
       </div>
     );
   });
+
+function RegionInvitation({ invitation, locale, unread, visit }: {
+  invitation: CollectionInvitation;
+  locale: ConsoleLocale | undefined;
+  unread: boolean;
+  visit: (region: WorldRegionSite) => void;
+}) {
+  const t = getWorldT(locale);
+  const site = WORLD_REGION_SITES.find(s => s.id === invitation.region)!;
+  const place = t(`theWorld.region.${site.id}`);
+  const set = pickActivityText(invitation.from, locale);
+  const read = () => markMailboxRead([invitation.key]);
+  return (
+    <article className={`the-world-mailbox-item${unread ? " is-unread" : ""}`} data-mailbox-item-key={invitation.key}
+      data-mailbox-unread={unread} onClick={unread ? read : undefined}>
+      <div className="the-world-mailbox-item-main">
+        <div className="the-world-mailbox-item-head">
+          {unread && <span className="the-world-mailbox-unread-dot" aria-hidden="true" />}
+          <WorldIcon name="mail" size={19} tone="amber" />
+          <span className="the-world-mailbox-item-title">
+            {locale === "en" ? `An invitation from ${place}` : `${place}에서 온 초대장`}
+          </span>
+        </div>
+        <p className="the-world-mailbox-item-summary">
+          {locale === "en"
+            ? `You completed the ${set} set! Come visit us in ${place}.`
+            : `‘${set}’ 세트를 완성하셨군요! ${place}에서 기다릴게요.`}
+        </p>
+      </div>
+      <div className="the-world-mailbox-item-actions">
+        {unread && <button type="button" className="the-world-btn" onClick={event => {
+          event.stopPropagation();
+          read();
+        }}>{t("theWorld.mailbox.markRead")}</button>}
+        <button type="button" className="the-world-btn is-active" onClick={event => {
+          event.stopPropagation();
+          if (unread) read();
+          visit(site);
+        }}>
+          <WorldIcon name="compass" size={14} tone="teal" />
+          {t("theWorld.collection.visit", { place })}
+        </button>
+      </div>
+    </article>
+  );
+}

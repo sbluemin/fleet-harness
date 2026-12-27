@@ -15,6 +15,9 @@ import {
 import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
 import { WORLD_MAIN_ROADS, WORLD_REGION_SITES, type WorldRegionSite } from "../engine/world-layout.js";
 import { WORLD_PLAY_RADIUS } from "../engine/world-scale.js";
+import { pickActivityText } from "../activities/activity-contract.js";
+import type { CollectionClue } from "../props/collection-clues.js";
+import "./world-clue.css";
 import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import {
@@ -148,6 +151,9 @@ export interface WorldMinimapProps {
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
   readonly locale: ConsoleLocale | undefined;
+  readonly clue?: CollectionClue | null;
+  readonly onFollowClue?: (clue: CollectionClue, label: string) => void;
+  readonly onBrowseClues?: () => void;
   readonly onChangeMode: (mode: WorldMinimapMode) => void;
   readonly onWarpToPlaza: () => void;
   readonly onWarpToVillage: (village: WorldVillageSpec) => void;
@@ -169,6 +175,9 @@ export const WorldMinimap = memo(
       pinnedDestinations = [],
       operationFlag = null,
       locale,
+      clue,
+      onFollowClue,
+      onBrowseClues,
       onChangeMode,
       onWarpToPlaza,
       onWarpToVillage,
@@ -188,6 +197,11 @@ export const WorldMinimap = memo(
     const metricsRef = useRef<MapMetrics>(metrics);
     metricsRef.current = metrics;
 
+    const target = clue?.target;
+    const targetRef = useRef(target);
+    targetRef.current = target;
+    const cluePin = useRef<SVGGElement | null>(null);
+    const distance = useRef<HTMLSpanElement | null>(null);
     const playerMarkerRef = useRef<SVGGElement | null>(null);
     const mapWorldRef = useRef<SVGGElement | null>(null);
     const lastWorldPoseRef = useRef({ x: 0, z: 0, yaw: 0, initialized: false });
@@ -263,6 +277,21 @@ export const WorldMinimap = memo(
       const { mx, my } = projectToMap(x, z, m);
       // Three.js yaw: 0은 +Z(남쪽), π는 -Z(북쪽), +π/2는 +X(동쪽). SVG는 위가 -Y(북쪽).
       const deg = 180 - (yaw * 180) / Math.PI;
+      const goal = targetRef.current;
+      if (goal && cluePin.current) {
+        const dx = goal.x - x;
+        const dz = goal.z - z;
+        const meters = Math.hypot(dx, dz);
+        const label = Math.round(meters) + " m";
+        if (distance.current && distance.current.textContent !== label) distance.current.textContent = label;
+        // 바로 옆의 실마리도 화살표에 묻히지 않도록 소형 지도에서만 최소 간격을 둔다.
+        const radius = Math.min(COMPACT_EDGE_RADIUS, Math.max(14, meters * m.drawRadius / m.worldRadius));
+        const pt = m === COMPACT_METRICS
+          ? { mx: m.center + radius * dx / (meters || 1), my: m.center + radius * dz / (meters || 1) }
+          : projectToMap(goal.x, goal.z, m);
+        const translate = `translate(${pt.mx.toFixed(1)},${pt.my.toFixed(1)})`;
+        if (cluePin.current.getAttribute("transform") !== translate) cluePin.current.setAttribute("transform", translate);
+      }
       const prev = lastScreenPoseRef.current;
       if (
         !force
@@ -578,11 +607,11 @@ export const WorldMinimap = memo(
     }, [pickerVisible]);
 
     // 소형 ↔ 확장 전환 또는 마을·깃발 표식 변경 직후 플레이어 화살표 좌표를 새 좌표계에 즉시 재동기화
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!visible || collapsed) return;
       const pose = lastWorldPoseRef.current;
       applyPlayerMarker(pose.initialized ? pose.x : 0, pose.initialized ? pose.z : 0, pose.yaw, true);
-    }, [visible, collapsed, metrics, mappedVillages, opFlagPt]);
+    }, [visible, collapsed, metrics, mappedVillages, opFlagPt, target]);
 
     const attentionCountLabel = attentionCount === 1
       ? t("theWorld.minimap.filterAttentionCountOne")
@@ -761,6 +790,33 @@ export const WorldMinimap = memo(
     // 소형 레이더에서는 화면 밖 표식까지 초점이 가지 않게 하고, 키보드 이동은 확장 지도에서 한다.
     const pinTabIndex = expanded ? 0 : -1;
     const clipId = expanded ? "the-world-minimap-clip-expanded" : "the-world-minimap-clip-compact";
+
+    const place = !target ? t("theWorld.collection.workshop") : target.place === "plaza"
+      ? t("theWorld.projection.plazaLabel") : t(`theWorld.region.${target.place}`);
+    const clueName = clue && pickActivityText(clue.prop.name, locale);
+    const clueBar = clue && (
+      <div className="the-world-clue" data-clue={clue.prop.id}>
+        <button type="button" className="the-world-clue-follow"
+          title={target ? t("theWorld.collection.visit", { place }) : t("theWorld.collection.view")}
+          onClick={() => {
+            if (expanded) onChangeMode("compact");
+            onFollowClue?.(clue, place);
+          }}>
+          <strong>
+            <WorldIcon name={target ? "sparkle" : "tool"} size={14} tone="amber" />
+            {clueName}
+            {target && <span ref={distance} className="the-world-clue-distance" />}
+          </strong>
+          <span>{!target ? t("theWorld.collection.view") : clue.material
+            ? `${place} · ${pickActivityText(clue.material, locale)}`
+            : pickActivityText(clue.prop.hint, locale)}</span>
+        </button>
+        <button type="button" onClick={onBrowseClues} title={t("theWorld.collection.catalog")}
+          aria-label={pickActivityText({ ko: "도감에서 실마리 바꾸기", en: "Change clue in collection" }, locale)}>
+          <WorldIcon name="scroll" size={16} tone="teal" />
+        </button>
+      </div>
+    );
 
     const svgMap = (
       <svg
@@ -1182,6 +1238,11 @@ export const WorldMinimap = memo(
           </g>
         ) : null}
 
+        {target && (
+          <g ref={cluePin} className="the-world-clue-pin" pointerEvents="none">
+            <path d="M0 -7 Q1 -1 7 0 Q1 1 0 7 Q-1 1 -7 0 Q-1 -1 0 -7Z" />
+          </g>
+        )}
         {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지). 이름표에 가리지 않게 맨 위에 그린다. */}
         <g
           ref={playerMarkerRef}
@@ -1478,6 +1539,7 @@ export const WorldMinimap = memo(
             ) : null}
           </div>
 
+          {clueBar}
           <div className="the-world-minimap-tactical-canvas">
             <div className="the-world-minimap-svg-stage">
               {svgMap}
@@ -1584,6 +1646,7 @@ export const WorldMinimap = memo(
           </button>
         </div>
 
+        {clueBar}
         <div className="the-world-minimap-dial">
           {svgMap}
           <span className="the-world-minimap-north" aria-hidden="true">N</span>
