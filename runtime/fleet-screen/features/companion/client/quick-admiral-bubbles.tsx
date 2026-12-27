@@ -91,12 +91,13 @@ function QuickBubbleBody({ item, speakerName, language }: {
   const [conclusion, rest] = fixed ? splitConclusion(item.text) : [item.text, ""];
   return (
     <>
-      {speakerName ? <b>{speakerName}</b> : null}
-      {item.lines?.map((line) => {
+      {speakerName && !item.lines ? <b>{speakerName}</b> : null}
+      {item.lines?.map((line, index) => {
         const stateLabel = line.state && admiralLineLabel(line.state, language);
         const pastLabel = line.past && admiralLineLabel(line.past, language);
         return (
           <span key={line.id} className="companion-quick-bubble-line">
+            {speakerName && index === 0 ? <b>{speakerName}</b> : null}
             {line.objectiveId ? <ChatGoalLine id={line.objectiveId} title={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} />
               : line.emoji ? <AdmiralOperationLine title={line.title} emoji={line.emoji} state={line.state} language={language} />
                 : <ChatInlineHeaderItem glyph={null} label={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} tone="amber" />}

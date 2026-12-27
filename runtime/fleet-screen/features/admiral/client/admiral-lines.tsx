@@ -236,7 +236,8 @@ export function AdmiralReportLines({ report, lines, membersOf, language, receive
     <>
       {report.rows.map((row) => {
         const live = lines.delegationOf(row.delegationId);
-        const ask = report.plain && live?.excludedAt === undefined ? live?.openAsks?.[0] : undefined;
+        // 질문을 전한 보고에만 둔다. 그 뒤에 온 질문은 입력창 위의 카드가 알린다.
+        const ask = row.state === "waiting" && live?.excludedAt === undefined ? live?.openAsks?.[0] : undefined;
         return (
           <div key={row.delegationId} className="admiral-lines" data-testid="admiral-report-lines">
             <AdmiralTargetLine row={row} members={row.taskforceId ? membersOf(row.taskforceId) : []} lines={lines} language={language} receivedAt={receivedAt} />

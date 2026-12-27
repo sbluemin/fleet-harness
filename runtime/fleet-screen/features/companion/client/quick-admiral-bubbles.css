@@ -154,7 +154,9 @@
 }
 
 /* 보고와 개시 알림의 목표·작전 줄. 누르는 일은 말풍선이 받는다. */
-.companion-quick-bubble-line { display: block; pointer-events: none; }
+.companion-quick-bubble-line { display: flex; min-width: 0; pointer-events: none; }
+/* 말한 이는 첫 줄 앞에 붙인다. 따로 한 줄을 차지하면 두 줄짜리 말풍선에서 둘째 목표가 잘린다. */
+.companion-quick-bubble-line > b { flex: none; }
 .companion-quick-bubble-line .chat-inline-header-item { padding: 0; font-size: inherit; line-height: inherit; vertical-align: top; }
 .companion-quick-bubble-line .chat-inline-header-glyph-wrap { margin-top: 4px; }
 
