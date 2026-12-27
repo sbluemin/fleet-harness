@@ -127,8 +127,15 @@ export const west: NavalBaseStructure = {
       ctx.architecture.lampGroundAnchors.push(new Vector3(gate.x - 5, plazaY, gate.z + sign * 5));
     }
     let disposed = false;
-    const url = new URL("../../../assets/models/naval-base/west.glb", import.meta.url).href;
-    void new GLTFLoader().loadAsync(url).then(({ scene }) => {
+    const controller = new AbortController();
+    async function mount() {
+      const url = new URL("../../../assets/models/naval-base/west.glb.gz", import.meta.url);
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok || !response.body) throw new Error(`West gate request failed (${response.status})`);
+      const bytes = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      if (disposed) return;
+      const { scene } = await new GLTFLoader().parseAsync(bytes, "");
+
       try {
         if (disposed) return;
         const root = assemble(ctx, scene, materials);
@@ -137,9 +144,13 @@ export const west: NavalBaseStructure = {
       } finally {
         disposeObjectTree(scene);
       }
-    }).catch((error: unknown) => console.warn("[the-world] West gate", error));
+    }
+    void mount().catch((error: unknown) => {
+      if (!disposed) console.warn("[the-world] West gate", error);
+    });
     return () => {
       disposed = true;
+      controller.abort();
       release();
     };
   },
