@@ -56,11 +56,11 @@
   flex: none;
   width: 30px;
   height: 30px;
-  color: var(--world-ink-amber);
+  color: var(--world-ink-amber, var(--warn));
 }
 .the-world-outfit-heading .the-world-btn:not(.is-icon-only) {
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-chip);
+  border: 1px solid var(--world-read-border, var(--surface-rim));
+  background: var(--world-read-chip, var(--surface-glass));
   padding: 6px 8px;
 }
 .the-world-outfit {
@@ -69,7 +69,7 @@
   min-height: 0;
   padding: 0 12px;
   font-size: var(--t-sm);
-  color: var(--world-hud-ink-strong);
+  color: var(--world-hud-ink-strong, var(--text-primary));
 }
 .the-world-outfit-target {
   flex: none;
@@ -88,7 +88,7 @@
 }
 .the-world-outfit .the-world-qb-select-text { margin-right: auto; }
 
-.the-world-outfit [role=alert] { color: var(--world-ink-rose); }
+.the-world-outfit [role=alert] { color: var(--world-ink-rose, var(--coral)); }
 .the-world-admiral-swatches {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -107,7 +107,7 @@
   color: var(--text-primary);
 }
 .the-world-admiral-swatches [aria-pressed=true] .the-world-admiral-swatch-dot {
-  outline: 2px solid var(--world-ink-amber);
+  outline: 2px solid var(--world-ink-amber, var(--warn));
   outline-offset: 2px;
 }
 .the-world-admiral-swatches [aria-pressed=true] .the-world-admiral-swatch-dot::after,
@@ -131,11 +131,11 @@
   grid-template-columns: 42px minmax(0, 1fr);
   gap: 5px;
   padding: 4px 0;
-  border-top: 1px solid var(--world-read-border-subtle);
+  border-top: 1px solid var(--world-read-border-subtle, var(--hairline));
 }
 .the-world-outfit-list section > strong { padding: 20px 0 0 3px; }
 .the-world-outfit-list section > span {
-  color: var(--world-hud-ink-muted);
+  color: var(--world-hud-ink-muted, var(--text-secondary));
   padding: 10px 0;
 }
 .the-world-outfit-list section:has(> span) { align-items: center; }
@@ -157,7 +157,7 @@
   gap: 1px;
   color: inherit;
   font-weight: var(--weight-medium);
-  background: var(--world-read-card);
+  background: var(--world-read-card, var(--surface-glass));
   letter-spacing: -.04em;
 }
 .the-world-outfit-grid .the-world-prop-art {
@@ -167,8 +167,8 @@
 }
 .the-world-outfit-grid img.the-world-prop-art { filter: drop-shadow(0 2px 2px rgb(0 0 0 / 16%)); }
 .the-world-outfit .the-world-outfit-grid button[aria-pressed=true] {
-  border-color: var(--world-ink-amber);
-  background: color-mix(in oklab, var(--world-ink-amber) 12%, var(--world-read-card));
+  border-color: var(--world-ink-amber, var(--warn));
+  background: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 12%, var(--world-read-card, var(--surface-glass)));
   font-weight: var(--weight-bold);
 }
 .the-world-outfit-check, .the-world-outfit-grid small {
@@ -183,23 +183,23 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--world-ink-amber);
-  color: oklch(from var(--world-read-glass-strong) l c h / 1);
+  background: var(--world-ink-amber, var(--warn));
+  color: oklch(from var(--world-read-glass-strong, var(--surface-panel)) l c h / 1);
 }
 .the-world-outfit .the-world-outfit-grid button[data-locked=true] {
   border-style: dashed;
-  border-color: var(--world-read-border);
+  border-color: var(--world-read-border, var(--surface-rim));
 }
 .the-world-outfit-grid [data-locked=true] img {
   opacity: .72;
   transform: translate(-7px, 3px) scale(.9);
 }
 .the-world-outfit-grid small {
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   padding: 1px 3px;
   gap: 2px;
-  background: color-mix(in oklab, var(--world-ink-amber) 13%, var(--world-read-glass-strong));
-  color: var(--world-ink-amber);
+  background: color-mix(in oklab, var(--world-ink-amber, var(--warn)) 13%, var(--world-read-glass-strong, var(--surface-panel)));
+  color: var(--world-ink-amber, var(--warn));
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
 }
@@ -207,6 +207,6 @@
   padding: 8px;
   font-size: var(--t-sm);
   text-align: center;
-  border-top: 1px solid var(--world-read-border-subtle);
-  color: var(--world-hud-ink-muted);
+  border-top: 1px solid var(--world-read-border-subtle, var(--hairline));
+  color: var(--world-hud-ink-muted, var(--text-secondary));
 }

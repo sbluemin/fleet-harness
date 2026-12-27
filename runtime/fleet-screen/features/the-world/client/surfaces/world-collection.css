@@ -307,7 +307,7 @@
   z-index: 49;
 }
 .the-world-prop-pop:has(~ .the-world-customizer-sheet) {
-  left: var(--world-outfit-center);
+  left: var(--world-outfit-center, 50%);
   width: min(400px, calc(var(--activity-space) - 512px));
 }
 @container (max-width: 1120px) {
