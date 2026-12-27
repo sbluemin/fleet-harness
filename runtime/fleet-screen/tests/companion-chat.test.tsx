@@ -474,6 +474,65 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
   });
 
+  it("never emits sent when the planning deck folds before the first planning message request settles", async () => {
+    let releasePost = () => {};
+    const pendingPost = new Promise<void>((resolve) => { releasePost = resolve; });
+    const home = createFakeServerConnection({
+      id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [] });
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 },
+            run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/admiral/message") {
+          await pendingPost;
+          return jsonResponse({ entry: { seq: 1, at: 1, kind: "message", text: "항로 정비", planId: "plan-1" } });
+        }
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
+    const events: AdmiralTalkEvent[] = [];
+    act(() => {
+      target = openTarget("home", { type: "chat", mode: "plan" });
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: target,
+        onTalk: (event) => {
+          events.push(event);
+          tell(event);
+        },
+        onOpenMainWindow: vi.fn(),
+      });
+    });
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-mode-plan"]')?.getAttribute("aria-checked")).toBe("true");
+    }, { timeout: 5000 });
+
+    act(() => { readAdmiralDraft().set({ text: "항로 정비", references: [] }); });
+    await flushUi(20);
+    const sendButton = root.querySelector<HTMLButtonElement>('[data-testid="admiral-send-button"]')!;
+    expect(sendButton.disabled).toBe(false);
+    act(() => { sendButton.click(); });
+    await vi.waitFor(() => { expect(target.talk.form).toBe("deck"); }, { timeout: 5000 });
+
+    // Fold the deck before POST /api/v1/admiral/message returns.
+    act(() => { tell({ type: "press" }); });
+    expect(target.talk.form).toBe("away");
+    expect(target.talk.words).toBeNull();
+
+    // Now let the server accept the planning line. No `sent` event may follow.
+    releasePost();
+    await flushUi(60);
+    expect(events.filter((e) => e.type === "sent")).toEqual([]);
+    expect(target.talk.words).toBeNull();
+  });
+
   it("never starts planning on a server the person moved to while the first one was still answering", async () => {
     const commands: string[] = [];
     let release = () => {};

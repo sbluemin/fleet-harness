@@ -1148,6 +1148,108 @@ describe("desktop companion Admiral", () => {
     }
   });
 
+  it("never renders an empty words pill across planning deck transitions, preserves waiting sent text, and keeps AdmiralBerth visible when words are empty", async () => {
+    const prevResizeObserver = globalThis.ResizeObserver;
+    if (typeof globalThis.ResizeObserver === "undefined") {
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+    }
+    const container = document.body.appendChild(document.createElement("div"));
+    const socket = createFakeCompanionEventsSocket();
+    const pushAdmiral = (payload: unknown): Promise<void> => act(async () => {
+      socket.push(`event: admiral\ndata: ${JSON.stringify(payload)}\n\n`);
+    });
+    const activePlan = {
+      id: "plan-1",
+      rev: 1,
+      name: "항로 정비",
+      aim: "항로 정비",
+      ships: [],
+      aside: [],
+      moves: [],
+      talk: [{ id: "l1", at: 1000, by: "person", text: "항로 정비" }],
+    };
+    const baseProps = {
+      homeConnectionId: "home-1",
+      workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+      visible: true,
+      theme: "dark" as const,
+      locale: "ko",
+      talk: ADMIRAL_TALK_AWAY,
+    };
+    const talks: unknown[] = [];
+    let runtimeHandle: Companion3dRuntimeHandle | null = null;
+    let mounted!: ReturnType<typeof mountCompanionOverlay>;
+    try {
+      await act(async () => {
+        mounted = mountCompanionOverlay(container, baseProps, {
+          transport: {
+            async request(_connectionId, route) {
+              if (route === "/api/v1/settings/global") return Response.json({ experiments: { admiral: true } });
+              return Response.json(route === "/api/v1/admiral/state" ? { star: { state: "idle" }, delegations: [], planning: activePlan } : { commodores: [] });
+            },
+            async openEventsSocket() { return socket.socket; },
+          },
+          initialRoamDelayMs: 60_000,
+          onRuntimeReady: (runtime) => { runtimeHandle = runtime; },
+          callbacks: { onTalk: (event) => { talks.push(event); } },
+        });
+      });
+      // Give the overlay an anchor so AdmiralWords and AdmiralBerth can place themselves.
+      await act(async () => {
+        runtimeHandle!.syncAdmiral(makeAdmiral());
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      const wordsEl = () => container.querySelector('[data-testid="companion-admiral-words"]');
+      const berthEl = () => container.querySelector('[data-testid="companion-admiral-berth"]');
+
+      // 1) Empty sent / whitespace-only reply never renders an empty pill and does not hide AdmiralBerth.
+      act(() => { mounted.update({ ...baseProps, talk: { ...ADMIRAL_TALK_AWAY, words: { phase: "sent", seen: false } } }); });
+      expect(wordsEl()).toBeNull();
+      expect(berthEl()?.textContent).toContain("항로 정비");
+
+      act(() => { mounted.update({ ...baseProps, talk: { ...ADMIRAL_TALK_AWAY, words: { phase: "reply", seen: false } } }); });
+      expect(wordsEl()).toBeNull();
+      expect(berthEl()?.textContent).toContain("항로 정비");
+
+      // 2) Path 1: waiting for a normal reply -> open planning deck -> fold deck keeps the sent text (no empty pill) and receives the reply.
+      await pushAdmiral({ op: "transcript", entry: { seq: 1, kind: "message", text: "현재 함대 상태 알려줘" } });
+      act(() => { mounted.update({ ...baseProps, talk: { ...ADMIRAL_TALK_AWAY, words: { phase: "sent", seen: false } } }); });
+      expect(wordsEl()?.textContent).toContain("현재 함대 상태 알려줘");
+      expect(berthEl()).toBeNull();
+
+      // Open deck, then fold deck while still waiting.
+      act(() => { mounted.update({ ...baseProps, onDeck: true, talk: { ...ADMIRAL_TALK_AWAY, form: "deck", words: { phase: "sent", seen: false } } }); });
+      act(() => { mounted.update({ ...baseProps, onDeck: false, talk: { ...ADMIRAL_TALK_AWAY, form: "away", words: { phase: "sent", seen: false } } }); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+      expect(wordsEl()?.textContent).toContain("현재 함대 상태 알려줘");
+
+      // Reply arrives and transitions cleanly.
+      await pushAdmiral({ op: "transcript", entry: { seq: 2, kind: "text", turnId: "t1", text: "모두 정상 항해 중입니다." } });
+      await pushAdmiral({ op: "transcript", entry: { seq: 3, kind: "result", turnId: "t1", outcome: "ok" } });
+      expect(talks).toContainEqual({ type: "replied" });
+      act(() => { mounted.update({ ...baseProps, talk: { ...ADMIRAL_TALK_AWAY, form: "away", words: { phase: "reply", seen: false } } }); });
+      expect(wordsEl()?.textContent).toContain("모두 정상 항해 중입니다.");
+
+      // Passed indicator and AdmiralBerth coexist.
+      act(() => { mounted.update({ ...baseProps, talk: { ...ADMIRAL_TALK_AWAY, form: "away", words: { phase: "passed", seen: false } } }); });
+      expect(wordsEl()?.getAttribute("data-phase")).toBe("passed");
+      expect(berthEl()?.textContent).toContain("항로 정비");
+
+      // Older server launch with no launched text does not replay previous reply as an empty pill.
+      act(() => { mounted.update({ ...baseProps, onDeck: true, talk: { ...ADMIRAL_TALK_AWAY, form: "deck", words: null } }); });
+      act(() => { mounted.update({ ...baseProps, onDeck: false, talk: { ...ADMIRAL_TALK_AWAY, form: "away", words: { phase: "reply", seen: false } } }); });
+      expect(wordsEl()).toBeNull();
+    } finally {
+      await act(async () => { mounted.unmount(); });
+      globalThis.ResizeObserver = prevResizeObserver;
+      container.remove();
+    }
+  });
+
   it("keeps hover, click, chat anchor, drag, menu, and resize in OS DIP across non-default overlay zoom levels (120% and 83.3%)", async () => {
     const workArea: CompanionWorkArea = { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 };
     const passthroughLog: boolean[] = [];

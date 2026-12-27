@@ -81,7 +81,7 @@ async function consoleHost() {
         else if (event.type === "close" && store.get().form === "chat") element.querySelector<HTMLButtonElement>(".companion-chat-close")!.click();
         // 대화 화면이 알리는 일과 제독이 알리는 일은 들어오는 문이 다르다.
         else if (store.get().form === "deck" && (event.type === "close" || event.type === "launched" || event.type === "press" || event.type === "toggle-chat")) given.deck?.(event);
-        else if (event.type === "sent" || event.type === "shown" || event.type === "planning") given.chat?.onTalk(event);
+        else if ((event.type === "sent" || event.type === "shown" || event.type === "planning") && store.get().form !== "away") given.chat?.onTalk(event);
         else given.stage?.callbacks?.onTalk?.(event, PLACE);
       });
       await render();

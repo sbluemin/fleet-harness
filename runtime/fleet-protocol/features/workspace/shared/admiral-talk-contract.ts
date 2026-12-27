@@ -149,6 +149,18 @@ export const ADMIRAL_TALK_CONTRACT: readonly AdmiralTalkContractCase[] = [
     ],
   },
   {
+    name: "답을 기다리는 중에 입안을 열었다 접어도 기다리던 답을 잃지 않는다",
+    steps: [
+      { does: { type: "press" }, shows: "quick" },
+      { does: { type: "sent" }, shows: "away", words: "sent" },
+      { does: { type: "planning", on: true }, shows: "deck", words: "sent" },
+      { does: { type: "press" }, shows: "away", words: "sent" },
+      { does: { type: "replied" }, shows: "away", words: "reply" },
+      { does: { type: "seen" }, shows: "away", words: "reply" },
+      { does: { type: "passed" }, shows: "away" },
+    ],
+  },
+  {
     name: "Esc는 팝오버, 퀵 입력의 순서로 하나씩 닫는다",
     steps: [
       { does: { type: "press" }, shows: "quick" },

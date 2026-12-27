@@ -41,7 +41,7 @@ import {
   type CompanionRoamConfig,
 } from "./companion-roam-simulation.js";
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
-import { admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
+import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
 import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
@@ -429,9 +429,19 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const [anchor, setAnchor] = useState<CompanionPlacementAnchor | null>(null);
   const anchorRef = useRef<CompanionPlacementAnchor | null>(null);
   const [speech, setSpeech] = useState({ said: "", reply: "" });
-  // 1.374 이하의 서버는 개시를 알리는 말을 남기지 않는다. 빈 말은 띄우지 않는다.
-  const showsWords = visible && !chatOpen && talk.words !== null && (talk.words.phase !== "reply" || speech.reply !== "");
-  useEffect(() => { if (talk.form === "deck") setSpeech({ said: "", reply: "" }); }, [talk.form]);
+  // 내용이 없는 말풍선은 띄우지 않는다(1.374 이하 서버의 개시 알림·전달 전 상태 포함).
+  const hasWords = useMemo(() => {
+    if (talk.words === null) return false;
+    if (talk.words.phase === "passed") return true;
+    if (talk.words.phase === "sent") return speech.said.trim() !== "";
+    const answer = admiralReplyText(speech.reply);
+    return answer.text.trim() !== "" || answer.hasCard;
+  }, [speech.reply, speech.said, talk.words]);
+  const showsWords = visible && !chatOpen && hasWords;
+  // 갑판에서 개시할 때 이전 답이 남지 않게 답만 비운다. 기다리던 보낸 말은 그대로 둔다.
+  useEffect(() => {
+    if (talk.form === "deck") setSpeech((current) => current.reply === "" ? current : { ...current, reply: "" });
+  }, [talk.form]);
   const [berth, setBerth] = useState<AdmiralBerthPlan | null>(null);
   const [wordsBounds, setWordsBounds] = useState<CompanionBounds | null>(null);
   const tell = (event: AdmiralTalkEvent): void => {
@@ -1179,6 +1189,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     sourceRef.current?.setServerConnectionId(serverConnectionId);
     if (shownServerRef.current === followedServerId) return;
     shownServerRef.current = followedServerId;
+    setSpeech({ said: "", reply: "" });
     finishedRef.current.clear();
   }, [serverConnectionId, followedServerId]);
 
@@ -1429,14 +1440,14 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           />
         </div>
       )}
-      {berth && visible && !folding && anchor && talk.form === "away" && talk.words?.phase !== "sent" && talk.words?.phase !== "reply" && (
+      {berth && visible && !folding && anchor && talk.form === "away" && (!hasWords || talk.words?.phase === "passed") && (
         <div {...noticeHover}>
           <AdmiralBerth
             plan={berth}
             tone={theme}
             anchor={scaled(anchor, toCss)}
             workArea={scaled(bubbleArea, toCss)}
-            raised={talk.words !== null}
+            raised={hasWords}
             t={t}
             onOpen={() => { runtimeRef.current?.setBadgeHovering(false); tell({ type: "planning", on: true }); }}
           />
