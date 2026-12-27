@@ -632,6 +632,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     }
     fs.writeFileSync(worldStateFile, JSON.stringify({
       ...legacyDisk,
+      wardrobe: { owned: ["orb-lantern"], outfits: { admiral: { hand: "orb-lantern" } } },
       activityItems: overCapItems,
       activityRecords: overCapRecords,
       activityNotes: overCapNotes,
@@ -692,6 +693,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     // 6. clearActivityState must be standalone (400 when mixed) and clears only the 3 activity fields
     // while keeping existing world fields and unknown top-level disk fields intact.
     const mixedClearBodies: unknown[] = [
+      { clearWardrobe: true },
       { clearActivityState: true, weatherMode: "clear" },
       { clearActivityState: true, ifUnset: true },
       { clearActivityState: true, activityMutation: { itemDeltas: [{ id: "item:k_0", delta: -1 }] } },
@@ -726,6 +728,10 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect(finalDisk.activityRecords).toEqual({});
     expect(finalDisk.activityNotes).toEqual({});
     expect(finalDisk.futureTopLevel).toEqual({ preserved: true });
+    expect(finalDisk.wardrobe).toEqual({ owned: ["orb-lantern"], outfits: { admiral: { hand: "orb-lantern" } } });
+    nextBody = { clearActivityState: true, clearWardrobe: true };
+    await cappedRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).wardrobe).toEqual({ owned: [], outfits: {} });
     cappedFeature.dispose();
   });
 });

@@ -787,8 +787,10 @@ export interface TheWorldStatePatch {
   readonly focusDailySessions?: WorldFocusDailySessions | null | undefined;
   /** 활동 물건·기록·글은 통째 덮어쓰기 대신 호스트가 합치는 델타 요청으로만 갱신한다. */
   readonly activityMutation?: WorldActivityMutation | undefined;
-  /** 초원 기록 초기화 시 활동 물건·기록·글 3필드만 단독으로 비운다. */
+  /** 초원 기록 초기화 시 활동 물건·기록·글을 비운다. */
   readonly clearActivityState?: true | undefined;
+  /** 전체 초기화에서만 활동 기록과 함께 소유한 소품과 복장을 지운다. */
+  readonly clearWardrobe?: true | undefined;
 }
 
 export interface TheWorldStateResponse {
