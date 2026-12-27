@@ -25,6 +25,9 @@ import {
   THE_WORLD_CHANNEL,
   THE_WORLD_STATE_PATH,
   WORLD_FISH_IDS,
+  WORLD_OUTFIT_TARGET,
+  WORLD_PROP_ID,
+  WORLD_PROP_SLOTS,
   WORLD_STAMP_IDS,
   WORLD_WEATHER_MODES,
   type TheWorldEvent,
@@ -115,7 +118,16 @@ const focusDailySessionsSchema = z.object({
 
 const activityIdSchema = z.string().refine(isValidWorldActivityId, "invalid_activity_id");
 
+const propId = z.string().regex(WORLD_PROP_ID);
 const activityMutationSchema = z.object({
+  wardrobe: z.union([
+    z.object({ acquire: z.array(propId).min(1).max(MAX_ACTIVITY_MUTATION_OPS) }).strict(),
+    z.object({
+      target: z.string().regex(WORLD_OUTFIT_TARGET),
+      slot: z.enum(WORLD_PROP_SLOTS),
+      id: propId.nullable(),
+    }).strict(),
+  ]).optional(),
   itemDeltas: z.array(z.object({
     id: activityIdSchema,
     delta: z.number().int().min(-MAX_ACTIVITY_ITEM_STACK).max(MAX_ACTIVITY_ITEM_STACK),
@@ -134,6 +146,12 @@ const activityMutationSchema = z.object({
   }).strict()).max(MAX_ACTIVITY_MUTATION_OPS).optional(),
 }).strict().refine((m) => {
   const total = (m.itemDeltas?.length ?? 0) + (m.recordOps?.length ?? 0) + (m.noteOps?.length ?? 0);
+  if (m.wardrobe) {
+    if (m.recordOps || m.noteOps) return false;
+    return "acquire" in m.wardrobe
+      ? !m.itemDeltas || (m.wardrobe.acquire.length === 1 && m.itemDeltas.every(({ delta }) => delta < 0))
+      : !m.itemDeltas;
+  }
   return total >= 1 && total <= MAX_ACTIVITY_MUTATION_OPS;
 }, "invalid_activity_mutation_ops");
 

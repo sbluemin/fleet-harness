@@ -44,6 +44,8 @@ import {
   resolveEffectiveCommodoreHat,
   sanitizeCommodoreDistrictNotes,
   sanitizeCommodoreDistrictStyles,
+  MAX_ACTIVITY_MUTATION_OPS,
+  sanitizeWorldWardrobe,
   sanitizeWorldActivityItems,
   sanitizeWorldActivityNotes,
   sanitizeWorldActivityRecords,
@@ -74,6 +76,8 @@ import {
   type WorldVillageLandmark,
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type { PropSlot, PropTarget, WorldWardrobe } from "./props/contract.js";
+import { earnedWorldProps, getWorldProp } from "./props/index.js";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   subscribeServerConsoleChannel,
@@ -127,6 +131,7 @@ import type {
   WorldQuestBoardTab,
   WorldTimeMode,
   WorldTrophyHallSection,
+  WorldVillageSpec,
 } from "../shared/world-types.js";
 import {
   WORLD_FISH_SPECS,
@@ -937,6 +942,7 @@ export interface WorldStoreSnapshot {
   readonly releasedFishIds: readonly WorldFishId[];
   readonly mailboxReadKeys: readonly string[];
   readonly pinnedDestinations: readonly string[];
+  readonly wardrobe: WorldWardrobe;
   readonly activityItems: Readonly<Record<string, number>>;
   readonly activityRecords: Readonly<Record<string, number>>;
   readonly activityNotes: Readonly<Record<string, string>>;
@@ -1169,6 +1175,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     releasedFishIds: readInitialReleasedFishIds(serverStore),
     mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
+    wardrobe: { owned: [], outfits: {} },
     activityItems: {},
     activityRecords: {},
     activityNotes: {},
@@ -1250,6 +1257,7 @@ function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
     pinnedDestinations: 0,
     mailboxReadKeys: 0,
     focusDailySessions: 0,
+    wardrobe: 0,
     activityItems: 0,
     activityRecords: 0,
     activityNotes: 0,
@@ -1313,6 +1321,8 @@ interface WorldBucket {
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
   activityStateUpdatedAt: number;
   activityClearGen: number;
+  propCheckPending: boolean;
+  checkedInitialProps: boolean;
   activityWriteChain: Promise<void>;
   pendingSseWorldState: PendingSseWorldState | null;
   worldStateLoadPromise: Promise<TheWorldPersistedState | null> | null;
@@ -1444,6 +1454,7 @@ function clearLegacyTheWorldField(server: ServerStore, field: TheWorldPersistedF
     case "focusDailySessions":
       clearLegacyServerKey(server, FOCUS_DAILY_SESSIONS_STORAGE_KEY);
       break;
+    case "wardrobe":
     case "activityItems":
     case "activityRecords":
     case "activityNotes":
@@ -1609,7 +1620,7 @@ function hasPendingLegacyWorldMigration(server: ServerStore, bucket: WorldBucket
 }
 
 function isActivityPersistedField(field: TheWorldPersistedField): boolean {
-  return field === "activityItems" || field === "activityRecords" || field === "activityNotes";
+  return field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes";
 }
 
 function resolveResponseUpdatedAt(
@@ -1759,6 +1770,14 @@ function applyTheWorldFieldsToBucket(
         const todayCount = projectFocusTodaySessions(sanitized);
         if (cur.focusTodaySessions !== todayCount) {
           next.focusTodaySessions = todayCount;
+          changed = true;
+        }
+        break;
+      }
+      case "wardrobe": {
+        const val = sanitizeWorldWardrobe(serverState.wardrobe);
+        if (JSON.stringify(cur.wardrobe) !== JSON.stringify(val)) {
+          next.wardrobe = val;
           changed = true;
         }
         break;
@@ -2542,6 +2561,8 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     worldFieldInflight: createZeroWorldFieldRecord(),
     activityStateUpdatedAt: -1,
     activityClearGen: 0,
+    propCheckPending: false,
+    checkedInitialProps: false,
     activityWriteChain: Promise.resolve(),
     pendingSseWorldState: null,
     worldStateLoadPromise: null,
@@ -2747,6 +2768,70 @@ function nextNonce(): number {
 
 export function getWorldStoreSnapshot(server?: ServerStore | null): WorldStoreSnapshot {
   return resolveBucket(server).bucket.state;
+}
+
+type UnlockListener = (ids: readonly string[], origin: "initial" | "play") => void;
+const propListeners = new Set<UnlockListener>();
+
+export function subscribeWorldPropUnlocks(listener: UnlockListener): () => void {
+  propListeners.add(listener);
+  return () => { propListeners.delete(listener); };
+}
+
+function notifyPropUnlocks(server: ServerStore, ids: readonly string[], initial: boolean) {
+  if (server !== getActiveServer()) return;
+  for (const listener of propListeners) listener(ids, initial ? "initial" : "play");
+}
+
+export async function craftWorldPropResult(id: string): Promise<"crafted" | "insufficient_items" | "already_owned" | "request_failed"> {
+  const { server } = resolveBucket();
+  const recipe = getWorldProp(id)?.unlock;
+  if (!server || recipe?.kind !== "craft") return "request_failed";
+  const result = await mutateWorldActivityState({
+    wardrobe: { acquire: [id] },
+    itemDeltas: recipe.costs.map(c => ({ id: c.id, delta: -c.count })),
+  }, server);
+  if (!result.applied) {
+    return result.reason === "insufficient_items" || result.reason === "already_owned" ? result.reason : "request_failed";
+  }
+  notifyPropUnlocks(server, [id], false);
+  return "crafted";
+}
+
+export async function craftWorldProp(id: string): Promise<boolean> {
+  return (await craftWorldPropResult(id)) === "crafted";
+}
+
+export async function equipWorldProp(target: PropTarget, slot: PropSlot, id: string | null): Promise<boolean> {
+  if (id !== null && getWorldProp(id)?.slot !== slot) return false;
+  return (await mutateWorldActivityState({ wardrobe: { target, slot, id } })).applied;
+}
+
+// 첫 접속의 기존 기록과 방금 도착한 장소의 발견은 따로 알린다.
+export async function checkWorldProps(villages: readonly WorldVillageSpec[], x: number, z: number): Promise<void> {
+  const { bucket, server } = resolveBucket();
+  if (!server || !bucket.worldStateLoaded || bucket.propCheckPending || bucket.state.lifecycle !== "open"
+    || !server.isOpen() || server.isReadOnly()) return;
+  bucket.propCheckPending = true;
+  try {
+    const initial = !bucket.checkedInitialProps;
+    const { records, discoveries, rewards } = earnedWorldProps(bucket.state, villages, x, z);
+    const acquire = async (ids: string[], fromHistory: boolean) => {
+      for (let i = 0; i < ids.length; i += MAX_ACTIVITY_MUTATION_OPS) {
+        const batch = ids.slice(i, i + MAX_ACTIVITY_MUTATION_OPS);
+        const result = await mutateWorldActivityState({ wardrobe: { acquire: batch } }, server);
+        if (!result.applied) return false;
+        notifyPropUnlocks(server, batch, fromHistory);
+      }
+      return true;
+    };
+    if (!await acquire([...records, ...rewards], initial)) return;
+    if (records.length && !await acquire(earnedWorldProps(bucket.state, villages, x, z).rewards, initial)) return;
+    bucket.checkedInitialProps = true;
+    await acquire(discoveries, false);
+  } finally {
+    bucket.propCheckPending = false;
+  }
 }
 
 export function subscribeWorldStore(listener: () => void): () => void {
@@ -5602,6 +5687,7 @@ export async function mutateWorldActivityState(
     return { applied: false, reason: "request_failed" };
   }
   const activityFields: readonly TheWorldPersistedField[] = [
+    "wardrobe",
     "activityItems",
     "activityRecords",
     "activityNotes",

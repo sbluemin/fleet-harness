@@ -7,6 +7,7 @@ import {
   createDefaultTheWorldPersistedState,
   isWorldWeatherMode,
   sanitizeWorldActivityItems,
+  sanitizeWorldWardrobe,
   sanitizeWorldActivityNotes,
   sanitizeWorldActivityRecords,
   sanitizeWorldCaughtFishCounts,
@@ -207,6 +208,8 @@ function parseKnownField<K extends TheWorldPersistedField>(
       return parsed(sanitizeWorldMailboxReadKeys(rawValue) ?? undefined);
     case "focusDailySessions":
       return parsed(sanitizeWorldFocusDailySessions(rawValue));
+    case "wardrobe":
+      return parsed(sanitizeWorldWardrobe(rawValue));
     case "activityItems":
       return parsed(sanitizeWorldActivityItems(rawValue) ?? undefined);
     case "activityRecords":
@@ -222,6 +225,7 @@ function areWorldFieldValuesEqual<K extends TheWorldPersistedField>(
   b: TheWorldPersistedState[K],
 ): boolean {
   switch (field) {
+    case "wardrobe":
     case "weatherMode":
     case "auroraEnabled":
       return a === b;
@@ -340,7 +344,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
 
       const directPatchFields = patch as Partial<Record<TheWorldPersistedField, unknown>>;
       for (const field of THE_WORLD_PERSISTED_FIELDS) {
-        if (field === "activityItems" || field === "activityRecords" || field === "activityNotes") continue;
+        if (field === "wardrobe" || field === "activityItems" || field === "activityRecords" || field === "activityNotes") continue;
         if (!Object.hasOwn(directPatchFields, field) || directPatchFields[field] === undefined) continue;
         if (setOptions?.ifUnset && snapshot.persistedFields.has(field)) continue;
         const parsed = parseKnownField(field, directPatchFields[field]);
@@ -360,11 +364,17 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
           snapshot.state.activityRecords,
           snapshot.state.activityNotes,
           patch.activityMutation,
+          snapshot.state.wardrobe,
         );
         if (!outcome.ok) {
           activityMutationResult = { applied: false, reason: outcome.reason };
         } else {
           activityMutationResult = { applied: true };
+          if (outcome.wardrobe !== snapshot.state.wardrobe) {
+            nextState.wardrobe = outcome.wardrobe;
+            nextPersistedFields.add("wardrobe");
+            changed = true;
+          }
           if (outcome.itemsChanged) {
             nextState.activityItems = outcome.items;
             nextPersistedFields.add("activityItems");
