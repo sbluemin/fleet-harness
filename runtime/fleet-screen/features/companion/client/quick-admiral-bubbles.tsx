@@ -223,7 +223,7 @@ export function QuickAdmiralBubbleStack({
         setLayout((prev) => prev.visibleCount === 0 ? prev : { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false });
         return;
       }
-      const areaHeight = area?.clientHeight ?? 0;
+      const areaHeight = area?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 0);
       if (!card || areaHeight <= 0) {
         setLayout((prev) =>
           prev.placement === "above" && prev.visibleCount === messages.length && !prev.compact
@@ -259,9 +259,11 @@ export function QuickAdmiralBubbleStack({
     if (area) resizeObserver.observe(area);
     const attrObserver = new MutationObserver(compute);
     attrObserver.observe(card, { attributes: true, attributeFilter: ["style", "data-placed"] });
+    window.addEventListener("resize", compute);
     return () => {
       resizeObserver.disconnect();
       attrObserver.disconnect();
+      window.removeEventListener("resize", compute);
     };
   }, [messages, measureVersion]);
 

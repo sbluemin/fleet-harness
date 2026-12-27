@@ -58,11 +58,25 @@
   transform: translateY(-10px) scale(0.95);
 }
 
+/* 카드 자체가 함께 투명해지는 닫힘에서는 불투명도를 이중으로 곱하지 않고 살짝만 안으로 모아 준다. */
+.companion-chat-card[data-quick-closing="true"] .companion-quick-bubbles[data-closing="true"],
+.harness-quick-card[data-closing="true"] .companion-quick-bubbles[data-closing="true"] {
+  opacity: 1;
+  transform: translateY(4px) scale(0.98);
+}
+
+.companion-chat-card[data-quick-closing="true"] .companion-quick-bubbles[data-placement="below"][data-closing="true"],
+.harness-quick-card[data-closing="true"] .companion-quick-bubbles[data-placement="below"][data-closing="true"] {
+  opacity: 1;
+  transform: translateY(-4px) scale(0.98);
+}
+
 .companion-quick-bubbles[data-closing="true"] * {
   pointer-events: none;
 }
 
 .companion-quick-bubble {
+  --tone: var(--identity-admiral-star-ink);
   max-width: min(332px, 100%);
 }
 

@@ -65,12 +65,14 @@ function placeBesideAdmiral(
  * 콘솔 위에 뜨는 퀵 입력과 제독 대화창. 속은 바탕화면 컴패니언의 창과 같은 `CompanionAdmiralChat`이고,
  * 여기서는 운영체제 창이 하던 일(자리, 크기, 옮기기, 닫기)만 맡는다.
  */
-export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, fading = false, hideClosingAvatars = false }: {
+export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, onQuickOccupied, language, theWorld, area, anchor, initialSize, initialPosition, onPlaced, onClose, outerRef, closing = false, quickClosing = false, fading = false, hideClosingAvatars = false }: {
   readonly server: ServerStore;
   readonly talk: AdmiralTalk;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   /** 퀵 입력이 선 자리. 채팅이 되거나 닫히면 `null`이다. */
   readonly onQuickBounds: (bounds: CompanionBounds | null) => void;
+  /** 퀵 입력 카드와 위 말풍선까지 합친 자리. 완료 두 줄이 말풍선을 덮지 않게 한다. */
+  readonly onQuickOccupied?: ((bounds: CompanionBounds | null) => void) | undefined;
   readonly language: "en" | "ko";
   /** 월드 위에 떠 있을 때만 있다. */
   readonly theWorld: TheWorldClient | null;
@@ -85,6 +87,8 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   readonly outerRef?: RefObject<HTMLElement | null> | undefined;
   /** 닫히는 비행 동안 흐려지며 입력을 받지 않고 제자리에 남는다. */
   readonly closing?: boolean | undefined;
+  /** 퀵 입력이 닫히며 말풍선과 함께 물러나는 중이다. */
+  readonly quickClosing?: boolean | undefined;
   /** 날아갈 제독 없이 흐려지기만 한다. */
   readonly fading?: boolean | undefined;
   /** 바탕 제독이 이미 복귀한 닫기 마무리 프레임 동안 카드·플로우 안의 아바타를 숨겨 겹침을 막는다. */
@@ -105,9 +109,53 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
     [anchor, area, quick, quickHeight],
   );
   useLayoutEffect(() => {
-    onQuickBounds(quickBounds);
+    onQuickBounds(quickClosing ? null : quickBounds);
     return () => onQuickBounds(null);
-  }, [onQuickBounds, quickBounds]);
+  }, [onQuickBounds, quickBounds, quickClosing]);
+
+  useEffect(() => {
+    if (!onQuickOccupied) return undefined;
+    if (!quick || quickClosing || !quickBounds) {
+      onQuickOccupied(null);
+      return undefined;
+    }
+    const shell = shellRef.current;
+    const layer = shell?.offsetParent instanceof HTMLElement ? shell.offsetParent : null;
+    if (!shell || !layer) {
+      onQuickOccupied(quickBounds);
+      return undefined;
+    }
+    let frame = 0;
+    const measure = (): void => {
+      frame = 0;
+      const origin = layer.getBoundingClientRect();
+      let minX = quickBounds.x;
+      let minY = quickBounds.y;
+      let maxX = quickBounds.x + quickBounds.width;
+      let maxY = quickBounds.y + quickBounds.height;
+      for (const bubble of shell.querySelectorAll<HTMLElement>("[data-companion-quick-hit]:not([data-exiting])")) {
+        const box = bubble.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) continue;
+        minX = Math.min(minX, Math.floor(box.left - origin.left));
+        minY = Math.min(minY, Math.floor(box.top - origin.top));
+        maxX = Math.max(maxX, Math.ceil(box.right - origin.left));
+        maxY = Math.max(maxY, Math.ceil(box.bottom - origin.top));
+      }
+      onQuickOccupied({ x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) });
+    };
+    const later = (): void => { frame ||= requestAnimationFrame(measure); };
+    const observer = new MutationObserver(later);
+    observer.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-exiting", "data-placement", "style"] });
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
+    resize?.observe(shell);
+    measure();
+    return () => {
+      observer.disconnect();
+      resize?.disconnect();
+      cancelAnimationFrame(frame);
+      onQuickOccupied(null);
+    };
+  }, [onQuickOccupied, quick, quickBounds, quickClosing]);
   const [chatBounds, setBounds] = useState(() => positionRef.current
     ? keepVisible(area, { ...positionRef.current, ...sizeRef.current })
     : placeBesideAdmiral(area, anchor, sizeRef.current));
@@ -249,6 +297,11 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
   const placed = !quick || quickHeight > 0;
   const moves = useCardMoves(placed);
   const widened = useWidened(talk.form);
+  const admiralSide: "left" | "right" | "center" = quickBounds && anchor
+    ? Math.abs(anchor.x - (quickBounds.x + quickBounds.width / 2)) <= 36
+      ? "center"
+      : anchor.x > quickBounds.x + quickBounds.width / 2 ? "right" : "left"
+    : "right";
   const t = getAdmiralT(language);
   const tc = useT();
   const returnsToWorld = useReturnsToWorld();
@@ -259,14 +312,15 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
       role="region"
       aria-label={flowOpen ? tc("commandBoard.title") : t(quick ? "admiral.quick.aria" : "admiral.popover.aria")}
       data-form={talk.form}
-      data-placed={placed || undefined}
-      data-moves={closing ? undefined : moves}
+      data-placed={(placed || quickClosing) || undefined}
+      data-moves={closing || quickClosing ? undefined : moves}
+      data-quick-closing={quickClosing ? "true" : undefined}
       data-widened={widened}
       data-testid="console-admiral-popover"
       data-gesture={gesture ?? undefined}
       data-fading={fading || undefined}
       data-closing-handoff={hideClosingAvatars || undefined}
-      inert={closing || undefined}
+      inert={(closing || quickClosing) || undefined}
       style={{
         left: bounds.x,
         top: bounds.y,
@@ -282,7 +336,7 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           language={language}
           talk={talk}
           onTalk={onTalk}
-          onQuickHeight={setQuickHeight}
+          onQuickHeight={quickClosing ? undefined : setQuickHeight}
           navigation={navigation}
           flowNavigation={flowNavigation}
           server={server}
@@ -290,10 +344,11 @@ export function ConsoleAdmiralPopover({ server, talk, onTalk, onQuickBounds, lan
           onReady={undefined}
           onSelectServer={undefined}
           host="console"
-          admiralSide={quickBounds && anchor ? (anchor.x >= quickBounds.x + quickBounds.width / 2 ? "right" : "left") : "left"}
+          admiralSide={admiralSide}
+          quickClosing={quickClosing}
         />
       </ContextRailZone.Provider>
-      {quick || closing ? null : <CompanionChatControls language={language} label={returnsToWorld ? tc("commandBoard.returnToWorld") : undefined} onClose={onClose} onResize={onResize} />}
+      {quick || closing || quickClosing ? null : <CompanionChatControls language={language} label={returnsToWorld ? tc("commandBoard.returnToWorld") : undefined} onClose={onClose} onResize={onResize} />}
     </section>
   );
 }

@@ -177,6 +177,8 @@ export interface CompanionQuickSize {
   readonly left: number;
   /** 이 높이의 카드가 화면에 그려졌다. */
   readonly drawn: boolean;
+  /** 카드 밖에 띄운 말풍선 각각의 자리(창 왼쪽 위 DIP). */
+  readonly bubbles?: readonly CompanionBounds[];
 }
 
 /** 콘솔 창에서 넘긴 플로우 열기·닫기 요청. `nonce`가 바뀔 때마다 적용한다. */
@@ -197,6 +199,12 @@ export interface CompanionChatTarget {
   readonly connectionId: string | null;
   /** 투명한 창 안에서 카드가 설 자리. */
   readonly card: CompanionBounds;
+  /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
+  readonly quickSide?: "left" | "right" | "center";
+  /** 퀵 입력이 닫히며 물러나는 중이다. */
+  readonly quickClosing?: boolean;
+  /** 접힌 퀵 입력의 카드가 제독 곁의 말과 이어지는 중이다. */
+  readonly folding?: boolean;
   /** 키보드로 펴는 두 갈래가 설 자리. 퀵 입력일 때만 있다. */
   readonly ways?: AdmiralWaysPlacement | null;
   /** `card`가 여기서 잰 높이로 정해졌다. */
@@ -288,6 +296,9 @@ export interface CompanionChatHandle extends ScreenHandle {
 /** 별도 창 문서가 대상과 함께 들고 있는 것. */
 interface CompanionWindowState {
   readonly card: CompanionBounds;
+  readonly quickSide: "left" | "right" | "center";
+  readonly quickClosing: boolean;
+  readonly folding: boolean;
   readonly waysPlacement: AdmiralWaysPlacement | null;
   readonly measured: boolean;
   readonly deck: CompanionDeckPlace | null;
@@ -626,13 +637,27 @@ function useQuickOverflow(
         right = Math.max(right, box.right - card.right);
         left = Math.max(left, card.left - box.left);
       }
-      const size = {
+      const bubbles: CompanionBounds[] = [];
+      for (const bubble of shell.querySelectorAll<HTMLElement>("[data-companion-quick-hit]:not([data-exiting])")) {
+        const box = bubble.getBoundingClientRect();
+        if (box.width === 0 || box.height === 0) continue;
+        const x = Math.max(0, Math.floor(box.left * zoom));
+        const y = Math.max(0, Math.floor(box.top * zoom));
+        bubbles.push({
+          x,
+          y,
+          width: Math.max(1, Math.ceil(box.right * zoom) - x),
+          height: Math.max(1, Math.ceil(box.bottom * zoom) - y),
+        });
+      }
+      const size: CompanionQuickSize = {
         height,
         top: Math.ceil(top * zoom),
         right: Math.ceil(right * zoom),
         bottom: Math.ceil(bottom * zoom),
         left: Math.ceil(left * zoom),
         drawn,
+        ...(bubbles.length > 0 ? { bubbles } : {}),
       };
       const key = JSON.stringify(size);
       if (key === told) return;
@@ -648,10 +673,25 @@ function useQuickOverflow(
       });
     }) : 0;
     const changes = new MutationObserver(later);
-    changes.observe(shell.parentElement!, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-open"] });
+    changes.observe(shell.parentElement!, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side"],
+    });
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
+    sizes?.observe(shell);
+    const bubbleStack = shell.querySelector<HTMLElement>("[data-testid='companion-quick-bubbles']");
+    if (bubbleStack) sizes?.observe(bubbleStack);
+    shell.addEventListener("animationend", later, true);
+    shell.addEventListener("transitionend", later, true);
     measure();
     return () => {
       changes.disconnect();
+      sizes?.disconnect();
+      shell.removeEventListener("animationend", later, true);
+      shell.removeEventListener("transitionend", later, true);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(drawing);
     };
@@ -885,6 +925,39 @@ function CompanionChatApp({
     }
   } else if (heldChat && !open && (!hopPlace || hopPlace.phase !== "close")) {
     setHeldChat(null);
+  }
+  /** 닫히거나 제독 곁의 말로 이어지는 퀵 입력은 전환이 끝날 때까지 제자리에 남는다. */
+  const [heldQuick, setHeldQuick] = useState<{
+    readonly server: ServerStore;
+    readonly talk: AdmiralTalk;
+    readonly card: CompanionBounds;
+    readonly side: "left" | "right" | "center";
+  } | null>(null);
+  const closingQuick = !open && ui.quickClosing && heldQuick !== null;
+  const foldingQuick = !open && ui.folding && heldQuick !== null;
+  if (open && ui.form === "quick" && isTargetActive && activeServer) {
+    const liveTalk: AdmiralTalk = {
+      form: ui.form,
+      words: ui.words,
+      ways: ui.ways,
+      openAsk: ui.openAsk,
+      openPlan: ui.openPlan,
+      openFlow: ui.openFlow,
+      openComposer: ui.openComposer,
+      notice: ui.notice,
+      selectionNonce: ui.selectionNonce,
+    };
+    if (
+      !heldQuick
+      || heldQuick.server !== activeServer
+      || heldQuick.talk.selectionNonce !== liveTalk.selectionNonce
+      || heldQuick.card !== ui.card
+      || heldQuick.side !== ui.quickSide
+    ) {
+      setHeldQuick({ server: activeServer, talk: liveTalk, card: ui.card, side: ui.quickSide });
+    }
+  } else if (heldQuick && !open && !ui.quickClosing && !ui.folding) {
+    setHeldQuick(null);
   }
   useLayoutEffect(() => {
     if (ui.form === "chat") return;
@@ -1127,9 +1200,10 @@ function CompanionChatApp({
     if (open && !isTargetActive) onReady?.();
   }, [isTargetActive, onReady, open]);
 
-  const cardShown = open || closingChat;
-  const shownCard = closingChat && heldChat ? heldChat.card : ui.card;
-  const shownForm = deckPlace ? "deck" : closingChat ? "chat" : ui.form;
+  const holdingQuick = closingQuick || foldingQuick;
+  const cardShown = open || closingChat || holdingQuick;
+  const shownCard = closingChat && heldChat ? heldChat.card : holdingQuick && heldQuick ? heldQuick.card : ui.card;
+  const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
   const hopRequest = useMemo(() => ({
     phase: hopPlace?.phase ?? "idle" as const,
     seq: hopPlace?.seq ?? 0,
@@ -1149,12 +1223,13 @@ function CompanionChatApp({
             width: shownCard.width / zoom,
             height: shownCard.height / zoom,
           }}
-          data-placed={(placed || closingChat) || undefined}
-          data-moves={(moves && !closingChat) || undefined}
+          data-placed={(placed || closingChat || holdingQuick) || undefined}
+          data-moves={(moves && !closingChat && !holdingQuick) || undefined}
+          data-quick-closing={closingQuick ? "true" : undefined}
           data-widened={widened}
           data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
           data-pointer-move={onMove ? "true" : undefined}
-          inert={closingChat || undefined}
+          inert={(closingChat || holdingQuick) || undefined}
           role="region"
           aria-label={strings.chatRegionLabel}
           data-companion-chat-root="true"
@@ -1165,7 +1240,7 @@ function CompanionChatApp({
           onClick={handleShellClick}
         >
           <ConversationPresenceSurface.Provider value={open && isTargetActive ? "companion" : null}>
-            {((open && !decking) || closingChat) && (closingChat && heldChat ? (
+            {((open && !decking) || closingChat || holdingQuick) && (closingChat && heldChat ? (
               <CompanionServerBody
                 store={heldChat.server}
                 locale={locale}
@@ -1178,6 +1253,22 @@ function CompanionChatApp({
                 onSelectServer={onSelectServer}
                 enlarge={ui.enlarge}
                 onEnlarge={onEnlarge}
+              />
+            ) : holdingQuick && heldQuick ? (
+              <CompanionServerBody
+                store={heldQuick.server}
+                locale={locale}
+                talk={heldQuick.talk}
+                onTalk={uiStore.send}
+                onQuickHeight={undefined}
+                events={sseHub}
+                onReady={undefined}
+                onOpenMainWindow={onOpenMainWindow}
+                onSelectServer={onSelectServer}
+                enlarge={null}
+                onEnlarge={undefined}
+                admiralSide={heldQuick.side}
+                quickClosing
               />
             ) : isTargetActive ? (
               <CompanionServerBody
@@ -1193,6 +1284,7 @@ function CompanionChatApp({
                 onSelectServer={onSelectServer}
                 enlarge={ui.enlarge}
                 onEnlarge={onEnlarge}
+                admiralSide={ui.quickSide}
               />
             ) : (
               <CompanionChatNotice state="no-connection" onQuickHeight={quick ? setQuickHeight : undefined}>
@@ -1297,6 +1389,8 @@ function CompanionServerBody({
   onSelectServer,
   enlarge,
   onEnlarge,
+  admiralSide,
+  quickClosing,
 }: {
   readonly store: ServerStore;
   readonly locale: CompanionChatLocale;
@@ -1310,6 +1404,8 @@ function CompanionServerBody({
   readonly onSelectServer: ((connectionId: string) => void) | undefined;
   readonly enlarge: "can" | "on" | null;
   readonly onEnlarge: ((on: boolean) => void) | undefined;
+  readonly admiralSide?: "left" | "right" | "center" | undefined;
+  readonly quickClosing?: boolean | undefined;
 }) {
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
@@ -1376,7 +1472,7 @@ function CompanionServerBody({
     );
   }
 
-  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" />;
+  return <CompanionAdmiralChat key={store.id} language={locale} talk={talk} flowRequest={flowRequest} onTalk={onTalk} onQuickHeight={onQuickHeight} server={store} events={events} onReady={onReady} onSelectServer={onSelectServer} navigation={navigation} flowNavigation={flowNavigation} onOpenConsole={openConsole} host="desktop" admiralSide={admiralSide} quickClosing={quickClosing} />;
 }
 
 /**
@@ -1441,6 +1537,9 @@ export function mountCompanionChat(
     locale: initialLocale,
     connection: "connecting",
     card: options.initialTarget.card,
+    quickSide: options.initialTarget.quickSide ?? "left",
+    quickClosing: options.initialTarget.quickClosing === true,
+    folding: options.initialTarget.folding === true,
     waysPlacement: options.initialTarget.ways ?? null,
     measured: options.initialTarget.measured === true,
     deck: options.initialTarget.deck ?? null,
@@ -1620,7 +1719,7 @@ export function mountCompanionChat(
   const syncAdmiral = (): void => {
     const ui = uiStore.get();
     const active = activeServerController.active();
-    const store = (ui.form !== "away" || ui.words !== null || ui.hop?.phase === "close") && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
+    const store = (ui.form !== "away" || ui.words !== null || ui.hop?.phase === "close" || ui.quickClosing || ui.folding) && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
     if (store === installedFor) return;
     releaseAdmiral?.();
     releaseAdmiral = undefined;
@@ -1836,7 +1935,18 @@ export function mountCompanionChat(
   const setTarget = (next: CompanionChatTarget): void => {
     if (unmounted) return;
     if (next.talk.form !== "away") syncActiveServerForConnection(next.connectionId);
-    uiStore.update({ card: next.card, waysPlacement: next.ways ?? null, measured: next.measured === true, deck: next.deck ?? null, hop: next.hop ?? null, enlarge: next.enlarge ?? null, flowRequest: next.flowRequest ?? null });
+    uiStore.update({
+      card: next.card,
+      quickSide: next.quickSide ?? uiStore.get().quickSide,
+      quickClosing: next.quickClosing === true,
+      folding: next.folding === true,
+      waysPlacement: next.ways ?? null,
+      measured: next.measured === true,
+      deck: next.deck ?? null,
+      hop: next.hop ?? null,
+      enlarge: next.enlarge ?? null,
+      flowRequest: next.flowRequest ?? null,
+    });
     uiStore.follow(next);
   };
 

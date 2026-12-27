@@ -187,6 +187,12 @@ export interface CompanionChatTarget {
   readonly card: CompanionBounds;
   /** 퀵 입력이 선 자리. 작업 영역 왼쪽 위에서 잰다. */
   readonly quickBounds?: CompanionBounds;
+  /** 퀵 입력 카드와 위 말풍선까지 합친 자리. 제독 머리 위 완료 글이 비켜 서는 데 쓴다. */
+  readonly quickOccupied?: CompanionBounds;
+  /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
+  readonly quickSide?: "left" | "right" | "center";
+  /** 퀵 입력이 닫히며 물러나는 중이다. 창을 숨기기 전에 부드럽게 걷는다. */
+  readonly quickClosing?: true;
   /** 키보드로 펴는 두 갈래가 설 자리. 창 왼쪽 위에서 잰다. */
   readonly ways?: AdmiralWaysPlacement;
   /** `card`가 안쪽에서 잰 높이로 정해졌다. 그전의 퀵 카드는 보이지 않는다. */
@@ -260,6 +266,8 @@ export interface CompanionQuickSizeInput {
   readonly left: number;
   /** 이 높이의 카드가 화면에 그려졌다. */
   readonly drawn: boolean;
+  /** 카드 밖에 띄운 말풍선 각각의 자리(창 왼쪽 위 DIP). 빈 곳 클릭 통과와 Windows 창 모양에 쓴다. */
+  readonly bubbles?: readonly CompanionBounds[];
 }
 
 export interface CompanionPickedImages {
@@ -596,10 +604,21 @@ const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is numb
 
 function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { height, top, right, bottom, left, drawn } = raw;
-  return isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left) && typeof drawn === "boolean"
-    ? { height: Math.ceil(height), top: Math.ceil(top), right: Math.ceil(right), bottom: Math.ceil(bottom), left: Math.ceil(left), drawn }
-    : null;
+  const { height, top, right, bottom, left, drawn, bubbles } = raw;
+  if (!(isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left) && typeof drawn === "boolean")) {
+    return null;
+  }
+  const validBubbles = bubbles === undefined ? undefined : readShape(bubbles, 16);
+  if (bubbles !== undefined && validBubbles === null) return null;
+  return {
+    height: Math.ceil(height),
+    top: Math.ceil(top),
+    right: Math.ceil(right),
+    bottom: Math.ceil(bottom),
+    left: Math.ceil(left),
+    drawn,
+    ...(validBubbles ? { bubbles: validBubbles } : {}),
+  };
 }
 
 function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {

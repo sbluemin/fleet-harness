@@ -38,7 +38,7 @@
 
 .admiral-speech-bubble b {
   margin-right: 7px;
-  color: color-mix(in oklab, var(--tone, var(--identity-admiral-star-ink)) 72%, var(--admiral-deck-strong));
+  color: color-mix(in oklab, var(--tone, currentColor) 72%, var(--admiral-deck-strong));
   font-size: var(--t-sm);
   font-weight: var(--weight-bold);
 }
