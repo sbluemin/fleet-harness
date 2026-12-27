@@ -1116,14 +1116,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const setTalk = (next: AdmiralTalk): void => {
     const changesLayer = next.form !== "away" && talk.form !== next.form;
+    const enteringQuick = changesLayer && next.form === "quick";
+    const wideningQuick = platform === "darwin" && talk.form === "quick" && next.form === "chat";
     talk = next;
     if (next.form !== "chat") workAreaHome = null;
     if (changesLayer || next.form === "away") cancelQuickShow();
-    if (changesLayer && next.form === "quick") {
+    if (enteringQuick) {
       quickStage = "waiting";
       quickMeasured = false;
-      // 닫기 도중 다시 눌러도 화면을 패널로 옮기기 전에 가린다.
-      if (!deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) veilChat(chatWindow);
+    }
+    // 닫는 도중 퀵 입력을 다시 열면 지난 화면이, macOS에서 넓히면 사라지는 패널에 새 채팅이 비친다.
+    // 창을 옮기기 전에 가려 두 창이 투명한 상태로 인계하고, 새 화면의 준비 신호로 드러낸다.
+    if ((enteringQuick || wideningQuick) && !deps.showChatInactive && chatWindow && !chatWindow.isDestroyed()) {
+      veilChat(chatWindow);
     }
     if (changesLayer) applyChatLayer();
     chatOpen = next.form !== "away";
