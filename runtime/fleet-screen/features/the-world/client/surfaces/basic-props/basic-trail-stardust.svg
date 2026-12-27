@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56">
+  <g fill="#f8b522">
+    <g transform="translate(32 28) scale(1.7) translate(-32 -27)">
+      <path d="M32 17l3.2 6.4 7.2 1.1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1.1z"/>
+    </g>
+    <g transform="translate(11 39) scale(0.69) translate(-32 -27)">
+      <path d="M32 17l3.2 6.4 7.2 1.1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1.1z"/>
+    </g>
+    <g transform="translate(52 12) scale(0.77) translate(-32 -27)">
+      <path d="M32 17l3.2 6.4 7.2 1.1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1.1z"/>
+    </g>
+    <g transform="translate(53 35) scale(0.49) translate(-32 -27)">
+      <path d="M32 17l3.2 6.4 7.2 1.1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1.1z"/>
+    </g>
+    <g transform="translate(12 18) scale(0.38) translate(-32 -27)">
+      <path d="M32 17l3.2 6.4 7.2 1.1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1.1z"/>
+    </g>
+  </g>
+  <g fill="#d38b0e">
+    <circle cx="22" cy="7" r="2"/>
+    <circle cx="46" cy="47" r="2.6"/>
+    <circle cx="8" cy="28" r="2.4"/>
+  </g>
+</svg>

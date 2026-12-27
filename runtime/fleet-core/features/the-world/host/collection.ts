@@ -7,7 +7,7 @@ import {
   type WorldBoxDrop, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import {
-  applyWorldActivityMutation, isValidWorldActivityId, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES,
+  applyWorldActivityMutation, isValidWorldActivityId, worldBasicProp, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES,
   MAX_ACTIVITY_MUTATION_OPS, WORLD_PROP_ID,
   type WorldActivityMutation, type WorldActivityMutationRejectionReason, type WorldWardrobe,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -129,7 +129,7 @@ export function afterWardrobeChange(
   const key = op.target.slice("commodore:".length);
   if (!owner.safeParse(key).success) return collection;
   const reactions = { ...collection.reactions };
-  if (op.id) reactions[key] = op.id;
+  if (op.id && !worldBasicProp(op.id)) reactions[key] = op.id;
   else if (!Object.values(wardrobe.outfits[op.target] ?? {}).includes(reactions[key]!)) delete reactions[key];
   return { ...collection, reactions };
 }
@@ -150,7 +150,7 @@ export function changeCollection(state: Snapshot, action: WorldCollectionAction)
       const pending = reactions[commodoreId];
       if (pending !== action.pending) return { reason: "stale_collection" };
       if (id) {
-        if (!Object.values(wardrobe.outfits["commodore:" + commodoreId] ?? {}).includes(id)) return { reason: "not_owned" };
+        if (!wardrobe.owned.includes(id) || !Object.values(wardrobe.outfits["commodore:" + commodoreId] ?? {}).includes(id)) return { reason: "not_owned" };
         reactions[commodoreId] = id;
       } else {
         delete reactions[commodoreId];

@@ -42,6 +42,7 @@ import type { MemoryConsolidationRequestResult } from "./memory-consolidation-ty
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  requiredWorldStamps,
   MAX_COMMODORE_WORLD_DISTRICTS,
   MAX_DISTRICT_NOTE_LEN,
   MAX_WORLD_DISTRICT_KEY_LEN,
@@ -71,6 +72,7 @@ import type { CommodoreStateView } from "@fleet-console/protocol/features/commod
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
 export interface CommodoreRouteHooks {
+  readonly worldStampCount?: (() => number) | undefined;
   readonly composerTools?: ComposerTools;
   readonly models?: Pick<ModelRosterHost, "personModel">;
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
@@ -293,7 +295,12 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         || data.districtNote !== undefined,
       "empty_world_patch",
     ), ({ commodoreId, ifUnset, ...worldPatch }) => {
-      read(commodoreId);
+      const current = read(commodoreId);
+      const hat = worldPatch.giftHat;
+      if (!ifUnset && hat && hat !== current.world?.giftHat && hooks.worldStampCount
+        && hooks.worldStampCount() < requiredWorldStamps(hat)) {
+        throw new CommodoreStoreError("invalid_request");
+      }
       const { state, changed } = store.setWorld(commodoreId, worldPatch, ifUnset ? { ifUnset: true } : undefined);
       return { ...view(commodoreId, state), changed };
     }, false) },

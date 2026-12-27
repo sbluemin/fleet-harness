@@ -1,4 +1,5 @@
-import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { propFit } from "../../shared/prop-outfit.js";
+import { worldBasicProp, WORLD_PROP_SLOTS, type WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { PropAttachments } from "../props/attachments.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
@@ -106,6 +107,8 @@ uniform int uCape;
 #if ACTOR_KIND == 2
 uniform int uAdmiralState; // -1은 기존 월드 플레이어
 uniform int uTrail;
+#else
+uniform float uCapeOffset;
 #endif
 uniform int uWorldAnim;
 uniform int uPrevWorldAnim;
@@ -328,6 +331,7 @@ float sdMarioStar(vec3 q, AnimRig rig) {
   d = smin(d, legR, 0.22);
   return d;
 }
+#endif
 
 // 비행 중에도 자수가 천의 실제 폭과 밑단을 따르도록 거리장과 재질에 같은 재단선을 쓴다.
 struct CapeDrape {
@@ -368,7 +372,6 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
   vec3 cp = vec3(q.x, q.y - midY, q.z - curveZ);
   return sdRoundBox(cp, vec3(cape.halfW, halfH, 0.005), 0.032) * 0.65;
 }
-#endif
 
 // 직물에 고정한 짧은 결은 가까울 때만 남겨 원경에서 점무늬가 튀지 않게 한다.
 float clothNap(vec3 weave, float camDist) {
@@ -832,7 +835,6 @@ vec2 mapScene(vec3 p, AnimRig rig) {
       : ((uHat == 0) ? 0.62 : 0.48))));
     res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
-  return res;
 #else
   vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
   if (uBaseId == 5) {
@@ -889,8 +891,12 @@ vec2 mapScene(vec3 p, AnimRig rig) {
         : ((uRole == 1) ? 0.28 : 0.0));
     res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
-  return res;
 #endif
+  if (uCape != 3) {
+    vec3 cloth = q - vec3(0.0, 0.0, uCapeOffset);
+    res = opU(res, vec2(sdStarlightCape(cloth, t, rig) * sMin, 9.0));
+  }
+  return res;
 }
 #endif
 
@@ -1466,7 +1472,6 @@ void main() {
         coreCol = toLinear(vec3(0.54, 0.33, 0.17)) * (0.36 + 0.80 * wrap)
           + vec3(0.35, 0.22, 0.10) * (spec * 0.09 + rim * 0.18);
       }
-#if ACTOR_KIND == 2
       else if (mId == 9) {
         // 4종 벨벳/오로라 미니 망토 (0=별빛 딥네이비 · 1=영웅 진홍 · 2=숲 에메랄드 · 4=오로라 별빛)
         // 망토 곡면 UV에 맞춘 절차적 별·자수 문양 + 부드러운 주름 천 음영
@@ -1550,7 +1555,6 @@ void main() {
         coreCol = mix(coreCol, sparkCol, clamp(max(ringMask * 0.75, sparks), 0.0, 1.0));
         coreCol = mix(coreCol, goldEmbossed, clamp(max(goldTrim, backStarMask), 0.0, 1.0));
       }
-#endif
       else if (mId == 10) {
         // 부유 별빛 반짝임 입자 (제독 모자 없음 궤도 입자 + 사령관 소형 참 위성 반짝임 공용, 호버 외곽선 제외)
         float pulse = 0.92 + 0.12 * sin(tAnim * 3.4);
@@ -1958,6 +1962,7 @@ export interface MongleActorRigParams {
 
 export interface MongleActorRig {
   readonly propLabelHeight: number;
+  readonly basicTrail: WorldAdmiralTrail;
   projectPropBounds: PropAttachments["projectBounds"];
   setOutfit(outfit: WorldOutfit | undefined): void;
   readonly group: Group;
@@ -3063,6 +3068,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   const group = new Group();
   const isStarlight = params.starlight === true;
   const isQuaker = !isStarlight && Boolean(params.quaker);
+  const body = isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape;
   const actorKind = isStarlight ? 2 : isQuaker ? 1 : 0;
   const consoleAura = isStarlight && params.consoleAura === true;
   const phaseVal = params.baseId * 1.73;
@@ -3131,7 +3137,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uRole: { value: MONGLE_ROLE_CODE[params.role] },
       uHat: { value: isQuaker ? QUAKER_DEFAULT_HAT_CODE : 0 },
       uGiftHat: { value: -1 },
-      uCape: { value: 0 },
+      uCape: { value: isStarlight ? 0 : 3 },
+      // 제독 등판(-.396)을 기준으로 같은 망토를 체형별 등판에 맞춘다.
+      uCapeOffset: { value: propFit[body][2] - propFit.admiral[2] },
       uAdmiralState: { value: -1 },
       uTrail: { value: 0 },
       uWorldAnim: { value: 0 },
@@ -3261,17 +3269,27 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
   let baseHat = isQuaker ? QUAKER_DEFAULT_HAT_CODE : 0;
   let baseGiftHat = -1;
-  let baseCape = 0;
+  let baseCape = isStarlight ? 0 : 3;
+  let basicTrail: WorldAdmiralTrail = "none";
   let props: PropAttachments | undefined;
   let outfitVersion = 0;
   let propLabelHeight = 0;
   return {
     group,
     get propLabelHeight() { return propLabelHeight; },
+    get basicTrail() { return basicTrail; },
     projectPropBounds(view, add) { props?.projectBounds(view, add); },
     setOutfit(outfit) {
       const version = ++outfitVersion;
-      if (!outfit || !Object.keys(outfit).length) {
+      if (!isStarlight) {
+        const hat = worldBasicProp(outfit?.head);
+        const cape = worldBasicProp(outfit?.back);
+        const trail = worldBasicProp(outfit?.trail);
+        if (params.role === "commander") this.setHat(hat?.slot === "head" ? hat.value : null);
+        this.setCape(cape?.slot === "back" ? cape.value : "none");
+        basicTrail = trail?.slot === "trail" ? trail.value : "none";
+      }
+      if (!outfit || !WORLD_PROP_SLOTS.some(slot => outfit[slot] && !worldBasicProp(outfit[slot]))) {
         props?.dispose();
         props = undefined;
         return;
@@ -3281,7 +3299,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
       void import("../props/attachments.js").then(async ({ PropAttachments }) => {
         if (version !== outfitVersion) return;
-        props ??= new PropAttachments(group, params.scale, crown, isStarlight ? "admiral" : isQuaker ? "quaker" : params.shape);
+        props ??= new PropAttachments(group, params.scale, crown, body);
         await props.set(outfit);
         if (version === outfitVersion) params.onPropsReady?.();
       }).catch(() => { /* 소품을 읽지 못해도 기본 외형은 남긴다. */ });
@@ -3377,7 +3395,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const nextActivityCode = activity ? MONGLE_ACTIVITY_CODE[activity] : 0;
       const star = isStarlight ? opts.admiralStarState : undefined;
       mat.uniforms["uAdmiralState"]!.value = star ? STAR_CODE[star] : -1;
-      mat.uniforms["uTrail"]!.value = star ? TRAIL_CODE[opts.admiralTrail ?? "stardust"] : 0;
+      mat.uniforms["uTrail"]!.value = star && !props?.has("trail") ? TRAIL_CODE[opts.admiralTrail ?? "stardust"] : 0;
       // 제독의 spin/wave는 기존 월드 동작 위에 중첩하지 않고 기본 포즈에서 한 번만 합성한다.
       const baseAnim = star && (opts.worldAnim === "spin" || opts.worldAnim === "wave") ? "idle" : opts.worldAnim;
       const nextWorldAnimCode = baseAnim ? WORLD_ANIM_CODE[baseAnim] : 0;

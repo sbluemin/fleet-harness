@@ -12,6 +12,7 @@ import { createAdmiralStore } from "./store.js";
 export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 
 export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
+  readonly worldStampCount?: () => number;
   readonly attachments?: AttachmentHost | undefined;
   readonly consoleDataDir: string;
   readonly finishInitialPause?: () => void;
@@ -62,6 +63,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   else if (pauseOnStartup) deps.recordFailure?.("admiral_pause_incomplete", new Error("admiral_ledger_unreadable"));
 
   const routes = createAdmiralRoutes({
+    worldStampCount: deps.worldStampCount,
     consoleDataDir: deps.consoleDataDir,
     store,
     runtime,

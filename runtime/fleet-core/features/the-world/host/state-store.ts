@@ -422,6 +422,7 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
           snapshot.state.activityNotes,
           patch.activityMutation,
           snapshot.state.wardrobe,
+          snapshot.state.unlockedStamps.length,
         );
         if (!outcome.ok) {
           activityMutationResult = { applied: false, reason: outcome.reason };
@@ -456,9 +457,6 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
         if (patch.clearWardrobe) {
           nextState.collection = initialCollection(0, 0);
           nextPersistedFields.add("collection");
-          changed = true;
-        }
-        if (patch.clearWardrobe && snapshot.state.wardrobe.owned.length) {
           nextState.wardrobe = { owned: [], outfits: {} };
           nextPersistedFields.add("wardrobe");
           changed = true;

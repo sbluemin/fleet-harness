@@ -133,7 +133,7 @@ export function WorldRadialMenu({
                   if (onOpenGiftTab) {
                     onOpenGiftTab(targetCommodoreId);
                   } else {
-                    openAdmiralCustomizer({ tab: "gifts", focusCommodoreId: targetCommodoreId });
+                    openAdmiralCustomizer(`commodore:${targetCommodoreId}`);
                   }
                 },
               },

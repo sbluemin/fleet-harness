@@ -3823,7 +3823,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         tab: (id: string) => browserService.referenceTab(id),
         computerStatus: async (req: http.IncomingMessage) => isLoopbackListener(req) && computerUse.status().enabled ? computerUse.readStatus({ freshPermissions: true }) : null,
       };
+      const worldStampCount = () => theWorldFeature.stateStore?.readState().state.unlockedStamps.length ?? 0;
       commodore = createCommodoreFeature({
+        worldStampCount,
         composerTools,
         approvals,
         // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
@@ -4098,6 +4100,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         executionApiCatalog.push(...route.catalog);
       }
       const admiralFeature = createAdmiralFeature({
+        worldStampCount,
         ...(consoleSettingsStore.load().admiralPausePending ? {
           finishInitialPause: () => consoleSettingsStore.update(({ admiralPausePending: _done, ...settings }) => settings),
         } : {}),

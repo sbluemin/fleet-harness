@@ -16,6 +16,9 @@ import type {
   CommodoreWorldState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
+  COSMETIC_UNLOCK_THRESHOLDS,
+  requiredWorldStamps,
+  worldBasicProp,
   DEFAULT_WORLD_AURORA_ENABLED,
   DEFAULT_WORLD_WEATHER_MODE,
   MAX_DISTRICT_NOTE_LEN,
@@ -271,23 +274,8 @@ function updateDevicePref<K extends keyof DeviceWorldPrefs>(key: K, value: Devic
   devicePrefsRevision += 1;
 }
 
-export type WorldUnlockableCosmeticKind = "flower_crown" | "aurora" | "rainbow";
-
-export const COSMETIC_UNLOCK_THRESHOLDS: Readonly<Record<WorldUnlockableCosmeticKind, number>> = {
-  flower_crown: 2,
-  aurora: 4,
-  rainbow: 6,
-};
-
-export function isCosmeticUnlocked(
-  unlockedCount: number,
-  kind: WorldUnlockableCosmeticKind | string,
-): boolean {
-  if (kind === "flower_crown") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.flower_crown;
-  if (kind === "aurora") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.aurora;
-  if (kind === "rainbow") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.rainbow;
-  return true;
-}
+export { COSMETIC_UNLOCK_THRESHOLDS };
+export type WorldUnlockableCosmeticKind = keyof typeof COSMETIC_UNLOCK_THRESHOLDS;
 
 function readDeviceFlag(store: KeyValueStore | null, key: string): boolean {
   try {
@@ -892,8 +880,7 @@ export interface WorldStoreSnapshot {
   readonly pendingDetailReturnFocus: WorldDetailReturnFocus | null;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
-  readonly admiralCustomizerTab: "self" | "gifts" | "props";
-  readonly admiralCustomizerFocusCommodoreId: string | null;
+  readonly outfitTarget: PropTarget;
   readonly gazetteOpen: boolean;
   readonly stampBookOpen: boolean;
   readonly mailboxOpen: boolean;
@@ -1057,8 +1044,7 @@ const WORLD_SESSION_RESET = {
   questBoardInitialTab: null,
   questBoardInitialCommodoreId: null,
   questBoardInitialSection: null,
-  admiralCustomizerTab: "self",
-  admiralCustomizerFocusCommodoreId: null,
+  outfitTarget: "admiral",
   ...ROUNDTABLE_MEETING_RESET,
   ...STANDUP_RESET,
   focusTimerOpen: false,
@@ -1136,8 +1122,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     pendingDetailReturnFocus: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
-    admiralCustomizerTab: "self",
-    admiralCustomizerFocusCommodoreId: null,
+    outfitTarget: "admiral",
     gazetteOpen: false,
     stampBookOpen: false,
     mailboxOpen: false,
@@ -2841,11 +2826,39 @@ export async function craftWorldProp(id: string): Promise<boolean> {
   return (await craftWorldPropResult(id)) === "crafted";
 }
 
+// 수집품은 로딩 중에도 이전 외형이 보이도록 그 위에 입힌다. 벗길 때는 아래쪽 저장이
+// 확인된 뒤에만 덮개를 지워, 어느 요청이 실패해도 빈칸이나 중복 착용이 보이지 않게 한다.
 export async function equipWorldProp(target: PropTarget, slot: PropSlot, id: string | null): Promise<boolean> {
-  const { server } = resolveBucket();
-  const { getWorldProp } = await import("./props/index.js");
-  if (!server || (id !== null && getWorldProp(id)?.slot !== slot)) return false;
-  return (await mutateWorldActivityState({ wardrobe: { target, slot, id } }, server)).applied;
+  const { server, bucket } = resolveBucket();
+  if (!server || bucket.disposed || !server.isOpen() || server.isReadOnly()) return false;
+  const basic = worldBasicProp(id);
+  const generation = bucket.activityClearGen;
+  const active = () => !bucket.disposed && bucket.activityClearGen === generation && resolveBucket().bucket === bucket;
+  const saveSlot = (value: string | null) => mutateWorldActivityState({ wardrobe: { target, slot, id: value } }, server);
+  if (id && !basic) {
+    const { getWorldProp } = await import("./props/index.js");
+    return active() && getWorldProp(id)?.slot === slot && (await saveSlot(id)).applied;
+  }
+  if (basic && (basic.slot !== slot || requiredWorldStamps(basic.value) > bucket.state.unlockedStamps.length)) return false;
+  const covered = bucket.state.wardrobe.outfits[target]?.[slot];
+  if (target === "admiral" && (slot === "head" || slot === "back" || slot === "trail")) {
+    const field = slot === "head" ? "hat" : slot === "back" ? "cape" : "trail";
+    const value = basic?.value ?? "none";
+    const saved = await updateAdmiralStyle({ [field]: value }, { waitForSave: true });
+    if (saved[field] !== value) return false;
+  } else if (target.startsWith("commodore:") && slot === "head") {
+    const key = target.slice("commodore:".length);
+    const giftHat = basic?.slot === "head" ? basic.value : null;
+    if ((bucket.state.commodoreGifts[key] ?? null) !== giftHat) {
+      bumpCommodoreWorldSeq(bucket, key, "giftHat");
+      const { response } = await persistCommodoreWorldPatchToServer(server, bucket, key, { giftHat });
+      if (!response || (response.state.world?.giftHat ?? null) !== giftHat) return false;
+    }
+  } else {
+    return (await saveSlot(id)).applied;
+  }
+  if (!active() || bucket.state.wardrobe.outfits[target]?.[slot] !== covered) return false;
+  return !covered || (await saveSlot(null)).applied;
 }
 
 // 첫 접속의 기존 기록과 방금 도착한 장소의 발견은 따로 알린다.
@@ -4543,36 +4556,16 @@ export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | nul
   }
 }
 
-export function setAdmiralCustomizerTab(tab: "self" | "gifts" | "props"): void {
-  if (storeRef.state.admiralCustomizerTab === tab) return;
-  storeRef.state = {
-    ...storeRef.state,
-    admiralCustomizerTab: tab,
-    ...(tab === "self" ? { admiralCustomizerFocusCommodoreId: null } : {}),
-  };
+export function setOutfitTarget(target: PropTarget): void {
+  if (storeRef.state.outfitTarget === target) return;
+  storeRef.state = { ...storeRef.state, outfitTarget: target };
   emit();
 }
 
-export function setAdmiralCustomizerFocusCommodoreId(commodoreId: string | null): void {
-  const next = commodoreId && commodoreId.length > 0 ? commodoreId : null;
-  if (storeRef.state.admiralCustomizerFocusCommodoreId === next) return;
-  storeRef.state = {
-    ...storeRef.state,
-    admiralCustomizerFocusCommodoreId: next,
-  };
-  emit();
-}
-
-export function openAdmiralCustomizer(options?: {
-  readonly tab?: "self" | "gifts" | "props";
-  readonly focusCommodoreId?: string | null;
-}): void {
-  const nextTab = options?.tab ?? "self";
-  const nextFocusId = options?.focusCommodoreId ?? null;
+export function openAdmiralCustomizer(target: PropTarget = "admiral"): void {
   if (
     storeRef.state.admiralCustomizerOpen
-    && storeRef.state.admiralCustomizerTab === nextTab
-    && storeRef.state.admiralCustomizerFocusCommodoreId === nextFocusId
+    && storeRef.state.outfitTarget === target
     && !hasOpenHudPopover(storeRef.state)
     && hasNoWorldSelection()
     && !storeRef.state.questBoardOpen
@@ -4588,8 +4581,7 @@ export function openAdmiralCustomizer(options?: {
     ...OPEN_MODAL_RESET,
     ...ROUNDTABLE_MEETING_RESET,
     admiralCustomizerOpen: true,
-    admiralCustomizerTab: nextTab,
-    admiralCustomizerFocusCommodoreId: nextFocusId,
+    outfitTarget: target,
   };
   emit();
 }
@@ -4599,7 +4591,7 @@ export function closeAdmiralCustomizer(): void {
   storeRef.state = {
     ...storeRef.state,
     admiralCustomizerOpen: false,
-    admiralCustomizerFocusCommodoreId: null,
+    outfitTarget: "admiral",
   };
   emit();
 }
@@ -5117,7 +5109,7 @@ export function closeActorInteraction(): void {
     emoteWheelOpen: false,
     skyQuickMenu: null,
     ...CLOSED_WORLD_MODALS,
-    admiralCustomizerFocusCommodoreId: null,
+    outfitTarget: "admiral",
     ...ROUNDTABLE_MEETING_RESET,
   };
   emit();
