@@ -1,54 +1,17 @@
 import { createInstancedBucketBuilder, type InstancedBucketBuilder } from "../../instanced-buckets.js";
+import { landmark } from "../landmark-model.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { COLONIES, DECK, FENCE, FENCE_SPANS, GIANTS, LAMPS, POOLS, POSTS, ROCKS, random } from "./springs-layout.js";
 
-// Split out the snowy tiled roof only in the near stage.
 export function pavilion(ctx: RegionStageContext, near: boolean) {
-  const b = createInstancedBucketBuilder();
-  const mat = ctx.materials.accent;
-  const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, pitch = 0) =>
-    b.addBox(near && pitch ? ctx.materials.roof : mat, [x, DECK.y + y, z], [w, h, d], [pitch, 0, 0],
-      { color, castShadow: near, receiveShadow: true });
-  const { x, z } = DECK;
-  const lacquer = 0xbd4221;
-  const cedar = 0x733527;
-  for (const p of POSTS) box(p.x, 2.15, p.z, 0.46, 5.1, 0.46, lacquer);
-  for (const s of [-1, 1]) {
-    box(x + s * 3.6, 4.4, z, 0.42, 0.5, 10, cedar);
-    box(x, 4.1, z + s * 3.4, 10.2, 0.4, 0.42, lacquer);
-    box(x, 4.39, z + s * 3.4, 10.4, 0.13, 0.47, 0xffb63f);
-    // The pitch flattens into the eaves, with a raised lip at the end.
-    let y = 7.45;
-    for (let i = 0; i < 10; i++) {
-      const drop = 0.52 - 0.06 * i;
-      box(x, y - drop / 2, z + s * (i + 0.5) * 0.55, 10.6 + i * 0.12, 0.32,
-        Math.hypot(0.55, drop) + 0.09, i % 2 ? 0x126063 : 0x187678, s * Math.atan2(drop, 0.55));
-      y -= drop;
-    }
-    box(x, y - 0.2, z + s * 5.4, 11.8, 0.3, 0.34, lacquer);
-    box(x, y, z + s * 5.53, 11.85, 0.12, 0.19, 0xffb63f);
-    box(x + s * 4.8, 5.7, z, 0.3, 2.9, 0.34, cedar);
-    box(x + s * 4.8, 5.25, z, 0.32, 0.26, 6.2, lacquer);
-    box(x + s * 5.32, 7.8, z, 0.42, 0.66, 0.48, 0xffb735);
-  }
-  box(x, 7.54, z, 11.2, 0.44, 0.54, 0x143c49);
-  box(x, 7.8, z, 11.3, 0.11, 0.32, 0xfcb338);
-  return b.build("springs-pavilion");
+  const root = landmark(ctx, near ? "Bath" : "BathFar", !near);
+  root.position.set(DECK.x, DECK.y, DECK.z);
+  return root;
 }
 
 function deck(b: InstancedBucketBuilder, ctx: RegionStageContext) {
   const { wood, timber, brass, lanternGlass, accent } = ctx.materials;
-  const { x, z, y, depth, width } = DECK;
-  for (let i = 0; i < 25; i++) {
-    b.addBox(wood, [x, y - 0.1, z - depth / 2 + (i + 0.5) * 0.4], [width, 0.2, 0.388], undefined, { receiveShadow: true });
-  }
-  for (const side of [-1, 1]) {
-    b.addBox(timber, [x + side * 4.2, y - 0.33, z], [0.38, 0.46, depth]);
-    b.addBox(timber, [x + side * 4.2, y + 1, z], [0.21, 0.18, 9.4]);
-    for (let i = -4; i <= 4; i++) {
-      b.addBox(timber, [x + side * 4.2, y + 0.5, z + i], [0.14, 1, 0.14]);
-    }
-  }
+  const { x, z, y } = DECK;
   // A wooden pail, a ladle and folded towels on the waterside corners.
   b.withFrame(x - 3.2, y, z - 4.1, 0.7, 1, () => {
     b.addCylinder(wood, [0, 0.29, 0], [0.8, 0.58, 0.8]);

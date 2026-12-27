@@ -8,6 +8,7 @@ import type {
   RegionStage,
   RegionStageContext,
 } from "./region-contract.js";
+import { pendingLandmarkMounts } from "./landmark-model.js";
 import { pendingTreeMounts } from "./region-tree-loader.js";
 import type { ActiveRegion } from "./region-field.js";
 
@@ -99,8 +100,8 @@ export function createRegionStages(
     const stage = slot.region.definition.createNear?.(slot.ctx);
     if (!stage) return;
     slot.near = mount(slot.region, stage, "near");
-    const trees = pendingTreeMounts(stage.root);
-    if (!compile && !trees.length) {
+    const pending = [...pendingTreeMounts(stage.root), ...pendingLandmarkMounts(slot.ctx)];
+    if (!compile && !pending.length) {
       slot.nearReady = true;
       return;
     }
@@ -109,8 +110,8 @@ export function createRegionStages(
     const ready = (): void => {
       if (!disposed) slot.nearReady = true;
     };
-    if (trees.length) {
-      void Promise.allSettled(trees)
+    if (pending.length) {
+      void Promise.allSettled(pending)
         .then(() => disposed ? undefined : compile?.(stage.root))
         .then(ready, ready);
     } else if (compile) {

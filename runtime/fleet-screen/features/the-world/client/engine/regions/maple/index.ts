@@ -3,18 +3,18 @@ import { createInstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { addGrove, addShrubs, fallenLeaves } from "./grove.js";
 import { addLookout } from "./lookout.js";
-import { COLLIDERS, FRONT, GROUND, hill, LAMPS, OCCLUDERS, PATHS, TOWER } from "./maple-layout.js";
-import { addHall, addSkyline, createDome } from "./observatory.js";
+import { COLLIDERS, GROUND, hill, LAMPS, OCCLUDERS, PATHS } from "./maple-layout.js";
+import { observatory } from "./observatory.js";
 
 // 근경 컴파일이 끝나 실제 그려지는 프레임에만 원경 대역을 숨긴다.
 const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  const b = createInstancedBucketBuilder();
-  b.withFrame(TOWER.x, ctx.groundHeight(TOWER.x, TOWER.z), TOWER.z, FRONT, 1, () => addSkyline(b, ctx.materials));
-  const skyline = b.build("maple-skyline");
+  const skyline = new Group();
+  skyline.name = "maple-skyline";
   addGrove(skyline, ctx, true);
+  skyline.add(observatory(ctx, true).root);
   root.add(skyline);
   return {
     root,
@@ -26,20 +26,14 @@ function createFar(ctx: RegionStageContext): RegionStage {
 
 function createNear(ctx: RegionStageContext): RegionStage {
   const b = createInstancedBucketBuilder();
-  const top = ctx.groundHeight(TOWER.x, TOWER.z);
   addShrubs(b, ctx);
-  addLookout(b, ctx);
-  b.withFrame(TOWER.x, top, TOWER.z, FRONT, 1, () => addHall(b, ctx.materials));
+  const deck = addLookout(b, ctx);
   const root = b.build();
   addGrove(root, ctx, false);
   const leaves = fallenLeaves(ctx);
-  const dome = createDome(ctx.materials);
-  dome.position.x = TOWER.x;
-  dome.position.y += top;
-  dome.position.z = TOWER.z;
-  dome.rotation.y += FRONT;
+  const { root: building, dome } = observatory(ctx, false);
   const home = dome.rotation.y;
-  root.add(dome, leaves);
+  root.add(building, deck, leaves);
   let phase = 0;
   return {
     root,

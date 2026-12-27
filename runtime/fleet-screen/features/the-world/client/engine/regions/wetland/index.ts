@@ -1,4 +1,5 @@
 import { Group, Mesh } from "three";
+import { landmark } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createPaintKit, createPaintMaterial, type PaintKit } from "../harbor/harbor-paint.js";
 import { boardwalk, skyline } from "./boardwalk.js";
@@ -27,11 +28,14 @@ function createFar(ctx: RegionStageContext): RegionStage {
   skyline(pier);
   const silhouette = new Group();
   addWillows(ctx, silhouette, true);
-  root.add(painted(pier, paint), silhouette);
+  const hall = landmark(ctx, "LotusFar", true);
+  hall.position.set(HALL.u, 0, HALL.v);
+  root.add(painted(pier, paint), silhouette, hall);
   return {
     root,
     update(frame) {
       silhouette.visible = !nearRoots.get(ctx)?.visible;
+      hall.visible = silhouette.visible;
       if (!lake) {
         lake = createLake(ctx);
         root.add(lake.mesh);
@@ -50,7 +54,9 @@ function createNear(ctx: RegionStageContext): RegionStage {
   boardwalk(kit);
   const floating = grove(ctx, root, kit);
   const swarm = fireflies(ctx);
-  root.add(painted(kit, paint), swarm.points);
+  const hall = landmark(ctx, "Lotus");
+  hall.position.set(HALL.u, 0, HALL.v);
+  root.add(painted(kit, paint), swarm.points, hall);
   return {
     root,
     update(frame) {
