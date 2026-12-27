@@ -5618,6 +5618,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
 
+  // 실마리는 마을 입구가 아닌 발견·채집 지점이다. 착지 시 충돌만 보정한다.
+  const handleFollowClue = useCallback((x: number, z: number, label: string) => {
+    handleWarpTo(x, z, label, { exactLanding: true });
+  }, [handleWarpTo]);
+
   const handleWarpToPlaza = useCallback(() => {
     handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"));
   }, [handleWarpTo, t]);
@@ -7831,7 +7836,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldMinimap
             ref={minimapRef}
             clue={clue}
-            onFollowClue={handleWarpTo}
+            onFollowClue={handleFollowClue}
             onClueBook={handleOpenStampBookFromCustomizer}
             visible={minimapVisible}
             mode={store.minimapMode}
