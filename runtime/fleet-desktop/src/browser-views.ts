@@ -12,6 +12,7 @@ import {
   DESKTOP_BROWSER_PATH,
   DESKTOP_BROWSER_RECORD,
   DESKTOP_BROWSER_RECORD_CAPABILITY,
+  DESKTOP_RECORD_MAX_EDGE,
   DESKTOP_BROWSER_RELAY_PATH,
   DESKTOP_BROWSER_SHELL_VIEW,
   DESKTOP_BROWSER_VIEW_HEADER,
@@ -1866,9 +1867,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         return;
       }
       if (command.action === "stop") {
-        activeRecordings.delete(command.id);
-        const result = await rec.run(command);
-        reply({ result }, result.status === "stopped");
+        try {
+          const result = await rec.run(command);
+          reply({ result }, result.status === "stopped");
+        } finally {
+          activeRecordings.delete(command.id);
+        }
         return;
       }
       if (command.action !== "start") { reply({ error: "record_invalid_arguments" }); return; }
@@ -1884,6 +1888,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       if (busy) { reply({ error: busy }); return; }
       activeRecordings.set(command.id, viewId);
       let scaledCommand: DesktopRecordCommand = command;
+      let regionScale: number | null = null;
       if (command.region) {
         let scale = entry.lastScale && entry.lastScale > 0 ? entry.lastScale : 1;
         try {
@@ -1899,16 +1904,95 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         }
         if (!activeRecordings.has(command.id)) { reply({ error: "record_cancelled" }); return; }
         if (!isLiveView()) { activeRecordings.delete(command.id); reply({ error: "record_target_closed" }); return; }
+        regionScale = scale;
         scaledCommand = { ...command, region: scaleRecordRegion(command.region, scale) };
       }
       // 녹화가 수락된 동안에만 주차된 탭의 렌더링을 유지한다.
       let release: (() => void) | undefined;
+      // 네이티브 합성 표면을 직접 읽는 `webContents.capturePage()`는 3D WebGL 장면에서 CDP
+      // `Page.captureScreenshot`의 렌더러 프레임 커밋 대기(300~1400ms+)와 에뮬레이션 배율 깜빡임을
+      // 피한다. 단 `capturePage()`는 뷰 bounds 안만 그리므로(bounds보다 큰 에뮬레이션 뷰포트에서는
+      // 바깥이 검게 잘린다), 레이아웃 뷰포트와 뷰 bounds가 일치하고 1:1 팬이 없을 때만 쓴다.
+      const matchesNativeBounds = (): boolean => {
+        if (entry.appliedViewportOffset !== null) return false;
+        if (!entry.deviceMetrics) return true;
+        const bounds = typeof entry.view.getBounds === "function" ? entry.view.getBounds() : entry.lastBounds;
+        if (!bounds) return false;
+        return Math.abs(bounds.width - entry.deviceMetrics.width) <= 1
+          && Math.abs(bounds.height - entry.deviceMetrics.height) <= 1;
+      };
+      let captureMode: "auto" | "capturePage" | "cdp" =
+        typeof entry.view.webContents.capturePage === "function" ? "auto" : "cdp";
+      let nativePreResized = false;
+      const captureViaNativePage = async (): Promise<Buffer | null> => {
+        if (!matchesNativeBounds() || typeof entry.view.webContents.capturePage !== "function") {
+          return null;
+        }
+        // 진행 중인 다른 CDP `Page.captureScreenshot`이 에뮬레이션 배율을 일시 해제한 순간은 피한다.
+        while (entry.screenshotInFlight && isLiveView() && activeRecordings.has(command.id)) {
+          await withTimeout(entry.screenshotInFlight, RECORD_FRAME_TIMEOUT_MS, "record_capture_timeout");
+        }
+        if (!isLiveView() || !activeRecordings.has(command.id)) throw new Error("record_cancelled");
+        if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
+        const image = await withTimeout(
+          entry.view.webContents.capturePage({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: false, stayAwake: true }),
+          RECORD_FRAME_TIMEOUT_MS,
+          "record_capture_timeout",
+        );
+        if (session !== token) throw new Error("record_disconnected");
+        if (!isLiveView()) throw new Error("record_target_closed");
+        if (!image || image.isEmpty()) return null;
+        const size = image.getSize();
+        if (size.width < 1 || size.height < 1) return null;
+        if (captureMode === "auto" && entry.deviceMetrics) {
+          const expected = entry.deviceMetrics;
+          const aspectDelta = Math.abs(size.width * expected.height - size.height * expected.width);
+          if (size.width < expected.width || size.height < expected.height
+            || aspectDelta > Math.max(size.width, size.height) * 2) {
+            return null;
+          }
+          if (regionScale !== null) {
+            const expectedW = Math.round(expected.width * regionScale);
+            const expectedH = Math.round(expected.height * regionScale);
+            if (Math.abs(size.width - expectedW) > 4 || Math.abs(size.height - expectedH) > 4) {
+              return null;
+            }
+          }
+        }
+        // region 크롭이 없으면 코덱 상한(DESKTOP_RECORD_MAX_EDGE)에 맞춰 네이티브에서 먼저 축소해
+        // 고DPI(2560×1600 등) JPEG·base64·WebP 디코드 부하를 줄인다.
+        const longest = Math.max(size.width, size.height);
+        const shouldResize = !command.region && longest > DESKTOP_RECORD_MAX_EDGE;
+        const output = shouldResize
+          ? image.resize({
+              width: Math.max(1, Math.round(size.width * (DESKTOP_RECORD_MAX_EDGE / longest))),
+              height: Math.max(1, Math.round(size.height * (DESKTOP_RECORD_MAX_EDGE / longest))),
+              quality: "good",
+            })
+          : image;
+        const jpeg = output.toJPEG(80);
+        if (jpeg.length === 0) return null;
+        if (shouldResize) nativePreResized = true;
+        return jpeg;
+      };
       const capture = async (): Promise<Buffer> => {
         if (!isLiveView()) throw new Error("record_target_closed");
         release ??= hold(entry, true);
         if (entry.repaint) await entry.repaint.ready;
         if (!isLiveView() || !activeRecordings.has(command.id)) throw new Error("record_cancelled");
         if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
+        if (captureMode !== "cdp") {
+          const nativeJpeg = await captureViaNativePage();
+          if (nativeJpeg) {
+            captureMode = "capturePage";
+            return nativeJpeg;
+          }
+          if (captureMode === "auto") {
+            captureMode = "cdp";
+          } else if (nativePreResized) {
+            throw new Error(!matchesNativeBounds() ? "record_target_resized" : "record_capture_failed");
+          }
+        }
         // 에뮬레이션 배율이 걸린 탭에서 `Page.captureScreenshot` 과 `Input.*` 이 겹치면 Chromium 이
         // 캡처 중 디바이스 에뮬레이션 스케일을 일시 해제해 포인터 좌표가 어긋난다. 대기 중인 입력이 끝난 뒤 캡처한다.
         while (entry.inputPending > 0 && isLiveView() && activeRecordings.has(command.id)) {

@@ -13,10 +13,13 @@ import { createRecorder } from "../src/recorder.js";
 
 // Run the real channel and recorder without an Electron renderer or access to a real window.
 vi.mock("../src/record-webp.js", () => ({
-  createWebpEncoder: async () => ({
-    addFrame: async () => {}, dispose() {},
-    finish: (durationMs: number) => ({ bytes: Buffer.alloc(30), frames: 1, width: 10, height: 10, durationMs }),
-  }),
+  createWebpEncoder: async () => {
+    let frames = 0;
+    return {
+      addFrame: async () => { frames += 1; }, dispose() {},
+      finish: (durationMs: number) => ({ bytes: Buffer.alloc(30), frames: Math.max(1, frames), width: 10, height: 10, durationMs }),
+    };
+  },
 }));
 
 const HOME = { key: "home", origin: "http://127.0.0.1:4679", token: "test-lock", ownerId: "test-owner", accessPath: "loopback" } satisfies ManagedBrowserConnection;
@@ -247,6 +250,49 @@ describe("Desktop-owned computer use", () => {
     await expect(recorder.run({ action: "start", id: "r4" }, async () => frame)).rejects.toThrow("record_busy_full");
     await expect(recorder.run({ action: "stop", id: "r1" })).resolves.toMatchObject({ status: "stopped" });
     await expect(recorder.run({ action: "start", id: "r4" }, async () => frame)).resolves.toEqual({ status: "started" });
+    recorder.dispose();
+  });
+
+  it("preserves encoded frames as a truncated clip on mid-recording capture timeout while still failing on initial timeout or target close", async () => {
+    vi.useRealTimers();
+    const recorder = createRecorder();
+
+    // Initial-frame timeout still rejects start (no frames recorded yet).
+    await expect(
+      recorder.run({ action: "start", id: "init-timeout" }, async () => { throw new Error("record_capture_timeout"); }),
+    ).rejects.toThrow("record_capture_timeout");
+
+    // Mid-recording capture timeout saves prior frames, marks truncation, and frees the active slot.
+    let n = 0;
+    await expect(
+      recorder.run({ action: "start", id: "mid-timeout" }, async () => {
+        n += 1;
+        if (n === 3) throw new Error("record_capture_timeout");
+        return Buffer.from(`frame-${n}`);
+      }),
+    ).resolves.toEqual({ status: "started" });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(recorder.busyError?.("next")).toBeNull();
+    const partial = await recorder.run({ action: "stop", id: "mid-timeout" });
+    expect(partial).toMatchObject({
+      status: "stopped",
+      truncated: true,
+      truncatedReason: "capture_timeout",
+    });
+    if (partial.status === "stopped") {
+      expect(partial.frames).toBeGreaterThanOrEqual(2);
+      expect(partial.previousSegments).toBeUndefined();
+    }
+
+    // Target close still fails and discards rather than returning a partial clip.
+    let closedN = 0;
+    await recorder.run({ action: "start", id: "closed" }, async () => {
+      closedN += 1;
+      if (closedN === 2) throw new Error("record_target_closed");
+      return Buffer.from(`closed-${closedN}`);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await expect(recorder.run({ action: "stop", id: "closed" })).rejects.toThrow("record_target_closed");
     recorder.dispose();
   });
 

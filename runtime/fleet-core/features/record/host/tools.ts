@@ -6,6 +6,7 @@ import {
   DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS,
   DESKTOP_RECORD_MAX_RETAINED, DESKTOP_RECORD_RETAIN_MS,
   isDesktopRecordReply, type DesktopRecordCaptureGap, type DesktopRecordCommand, type DesktopRecordReply,
+  type DesktopRecordTruncatedReason,
 } from "@fleet-console/protocol/desktop";
 import type { ChromeRecording } from "../../browser/host/mcp.js";
 import type { BrowserCaller, BrowserService } from "../../browser/host/service.js";
@@ -86,8 +87,15 @@ function formatRecordWarning(
   frames: number,
   maxCaptureGapMs?: number,
   captureGaps?: readonly DesktopRecordCaptureGap[],
+  truncated?: true,
+  truncatedReason?: DesktopRecordTruncatedReason,
 ): string | undefined {
   const parts: string[] = [];
+  if (truncated) {
+    parts.push(truncatedReason === "capture_timeout"
+      ? "Recording stopped early because frame capture timed out. Only frames captured before the stall were saved; later actions are not included."
+      : "Recording stopped early because the recording limit was reached. Only earlier frames were saved.");
+  }
   if (frames === 1) parts.push("No motion captured. Check the target and timing.");
   const gaps = captureGaps ?? [];
   const maxGap = maxCaptureGapMs ?? (gaps.length > 0 ? Math.max(...gaps.map((g) => g.durationMs)) : undefined);
@@ -103,7 +111,23 @@ function formatRecordWarning(
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordReply): Promise<Record<string, unknown>> {
+function truncatedNotice(truncated?: true, truncatedReason?: DesktopRecordTruncatedReason): Record<string, unknown> {
+  if (!truncated) return {};
+  return {
+    truncated: true,
+    ...(truncatedReason ? { truncatedReason } : {}),
+    reason: truncatedReason === "capture_timeout"
+      ? "Frame capture timed out. Only frames captured before the stall were saved."
+      : "Recording limit reached. Only earlier segments were saved.",
+  };
+}
+
+async function save(
+  deps: RecordToolDeps,
+  ctx: RecordToolCtx,
+  result: DesktopRecordReply,
+  options?: { readonly truncated?: true; readonly truncatedReason?: DesktopRecordTruncatedReason },
+): Promise<Record<string, unknown>> {
   if (!isDesktopRecordReply(result) || result.status !== "stopped") throw new Error("record_invalid_result");
   const { webpBase64, width, height, frames, durationMs, maxCaptureGapMs, captureGaps } = result;
   const data = Buffer.from(webpBase64, "base64");
@@ -121,7 +145,7 @@ async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRec
     writeFileSync(file, data, { flag: "wx", mode: 0o600 });
     // Display history takes a copy of these validated bytes. It never reopens the temporary file.
     try { await ctx.onRecorded?.(data); } catch { /* The recording itself is already saved. */ }
-    const warning = formatRecordWarning(frames, maxCaptureGapMs, captureGaps);
+    const warning = formatRecordWarning(frames, maxCaptureGapMs, captureGaps, options?.truncated, options?.truncatedReason);
     return {
       path: file, bytes: data.length, width, height, frames, durationMs,
       ...(maxCaptureGapMs !== undefined ? { maxCaptureGapMs } : {}),
@@ -423,15 +447,27 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
         const notice = job.target === "chrome" && result.status === "stopped" && result.beforeTabChange === true
           ? { recording: "Only frames from before the tab change were saved. Returning to the original tab did not resume recording." }
           : {};
-        if (result.status !== "stopped" || !result.previousSegments) return { ...await save(deps, ctx, result), ...notice };
+        if (result.status !== "stopped" || !result.previousSegments) {
+          const truncation = result.status === "stopped" ? truncatedNotice(result.truncated, result.truncatedReason) : {};
+          return {
+            ...await save(deps, ctx, result, result.status === "stopped" ? { truncated: result.truncated, truncatedReason: result.truncatedReason } : undefined),
+            ...truncation,
+            ...notice,
+          };
+        }
         if (!isDesktopRecordReply(result)) throw new Error("record_invalid_result");
         const segments = [];
         for (const clip of [...result.previousSegments, result]) {
           segments.push(await save(deps, ctx, clip));
         }
-        return { ...segments[0], ...notice, segments, reason: result.truncated
-          ? "Recording limit reached. Only earlier segments were saved."
-          : "Capture dimensions changed. Files are in chronological order." };
+        const truncation = truncatedNotice(result.truncated, result.truncatedReason);
+        return {
+          ...segments[0],
+          ...truncation,
+          ...notice,
+          segments,
+          reason: truncation.reason ?? "Capture dimensions changed. Files are in chronological order.",
+        };
       },
     },
     {

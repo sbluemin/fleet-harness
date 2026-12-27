@@ -133,7 +133,7 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
       calls.push({ participantId, ownerId, action: command.action });
       if (command.action !== "stop") return { status: command.action === "start" ? "started" : "cancelled" };
       return participantId === "member"
-        ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 717, captureGaps: [{ atMs: 120, durationMs: 717 }] }
+        ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 717, captureGaps: [{ atMs: 120, durationMs: 717 }], truncated: true, truncatedReason: "capture_timeout" }
         : { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 65 };
     } },
   });
@@ -170,6 +170,10 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   expect(clip.path).toBe(path.join(shared, clip.evidencePath));
   expect(clip.maxCaptureGapMs).toBe(717);
   expect(clip.captureGaps).toEqual([{ atMs: 120, durationMs: 717 }]);
+  expect(clip.truncated).toBe(true);
+  expect(clip.truncatedReason).toBe("capture_timeout");
+  expect(clip.reason).toContain("timed out");
+  expect(clip.warning).toContain("timed out");
   expect(clip.warning).toContain("717ms at 120ms");
   expect(clips).toEqual([{ id: "member", bytes: Buffer.from(webpBase64, "base64"), signal: turns.get("member")!.signal }]);
   const poster = recordingPoster(clips[0]!.bytes);

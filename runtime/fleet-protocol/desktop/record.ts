@@ -21,12 +21,18 @@ export interface DesktopRecordCaptureGap {
   readonly atMs: number;
   readonly durationMs: number;
 }
+export type DesktopRecordTruncatedReason = "capture_timeout" | "limit";
 export type DesktopRecordCommand =
   | { readonly action: "start"; readonly id: string; readonly region?: DesktopRecordRegion }
   | { readonly action: "stop" | "cancel"; readonly id: string };
 export type DesktopRecordReply =
   | { readonly status: "started" | "cancelled" }
-  | (DesktopRecordClip & { readonly previousSegments?: readonly DesktopRecordClip[]; readonly truncated?: true; readonly beforeTabChange?: true });
+  | (DesktopRecordClip & {
+      readonly previousSegments?: readonly DesktopRecordClip[];
+      readonly truncated?: true;
+      readonly truncatedReason?: DesktopRecordTruncatedReason;
+      readonly beforeTabChange?: true;
+    });
 
 export interface DesktopRecordClip {
   readonly status: "stopped";
@@ -64,7 +70,10 @@ export function isDesktopRecordReply(input: unknown): input is DesktopRecordRepl
   const reply = input as Partial<DesktopRecordReply>;
   if (reply.status !== "stopped") return reply.status === "started" || reply.status === "cancelled";
   return (reply.beforeTabChange === undefined || reply.beforeTabChange === true)
-    && (reply.truncated === undefined || reply.truncated === true) && validClip(reply) && (reply.previousSegments === undefined ||
+    && (reply.truncated === undefined || reply.truncated === true)
+    && (reply.truncatedReason === undefined
+      || (reply.truncated === true && (reply.truncatedReason === "capture_timeout" || reply.truncatedReason === "limit")))
+    && validClip(reply) && (reply.previousSegments === undefined ||
     (Array.isArray(reply.previousSegments) && reply.previousSegments.length < DESKTOP_RECORD_MAX_SEGMENTS &&
       reply.previousSegments.every((clip) => clip?.status === "stopped" && clip.previousSegments === undefined && validClip(clip))));
 }

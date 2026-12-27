@@ -1743,4 +1743,168 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
 
     views.stop();
   });
+
+  it("uses native capturePage only when layout matches view bounds and keeps activeRecordings live while stop finishes an in-flight frame", async () => {
+    const encoder = new TextEncoder();
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const relays: DesktopBrowserRelay[] = [];
+    const cdpJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+    const nativeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10, 0x4e, 0x41, 0x54, 0x56]);
+    const resizedJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10, 0x52, 0x53, 0x5a, 0x44]);
+    let cdpShots = 0;
+    let capturePageCalls = 0;
+    let resizeCalls = 0;
+    let releaseCapturePage: (() => void) | null = null;
+    let holdNextCapturePage = false;
+
+    const snapshot: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "native-rec-epoch",
+      views: [{ id: "view-native", objectiveId: "op-1", partition: "p1", visible: false, url: "https://example.test/", agent: true }],
+      commands: [],
+    };
+    const fetch = async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes(DESKTOP_BROWSER_EVENTS_PATH)) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            streams.push(controller);
+            controller.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(snapshot)}\n\n`));
+          },
+        }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.includes(DESKTOP_BROWSER_RELAY_PATH) && init?.body) {
+        relays.push(JSON.parse(String(init.body)) as DesktopBrowserRelay);
+      }
+      return new Response("{}", { status: 200 });
+    };
+
+    const captures: Array<() => Promise<Buffer>> = [];
+    let pendingStopCapture: Promise<Buffer> | null = null;
+    const createRecorder = () => ({
+      async run(command: DesktopRecordCommand, capture?: () => Promise<Buffer>): Promise<DesktopRecordReply> {
+        if (command.action === "start") {
+          captures.push(capture!);
+          await capture!();
+          return { status: "started" };
+        }
+        if (command.action === "stop") {
+          if (pendingStopCapture) await pendingStopCapture;
+          return {
+            status: "stopped",
+            webpBase64: Buffer.from("RIFF0000WEBPVP8Xanimated-webp").toString("base64"),
+            width: 1020,
+            height: 532,
+            frames: 2,
+            durationMs: 200,
+          };
+        }
+        return { status: "cancelled" };
+      },
+      dispose() {},
+    });
+
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; sent?: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter }> = [];
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1020, height: 584 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 2, reclaimFocus: vi.fn() } satisfies PageHost;
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: {
+        apply: vi.fn(),
+        target: () => null,
+        lastPage: () => null,
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => {
+        const fake = fakeView(partition, created);
+        const origSend = fake.webContents.debugger.sendCommand.bind(fake.webContents.debugger);
+        fake.webContents.debugger.sendCommand = (method: string, params?: Record<string, unknown>) => {
+          if (method === "Page.captureScreenshot") {
+            cdpShots += 1;
+            return Promise.resolve({ data: cdpJpeg.toString("base64") });
+          }
+          return origSend(method, params);
+        };
+        (fake.webContents as unknown as { capturePage: () => Promise<unknown> }).capturePage = () => {
+          capturePageCalls += 1;
+          const makeImg = () => ({
+            isEmpty: () => false,
+            getSize: () => ({ width: 2040, height: 1064 }),
+            resize: () => {
+              resizeCalls += 1;
+              return { toJPEG: () => resizedJpeg };
+            },
+            toJPEG: () => nativeJpeg,
+          });
+          if (holdNextCapturePage) {
+            holdNextCapturePage = false;
+            return new Promise((resolve) => {
+              releaseCapturePage = () => resolve(makeImg());
+            });
+          }
+          return Promise.resolve(makeImg());
+        };
+        return fake;
+      },
+      product: () => "Chrome/150",
+      userAgent: () => "Mozilla/5.0",
+      createRecorder,
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    });
+
+    await views.start("http://127.0.0.1:47470");
+    await vi.waitFor(() => expect(created).toHaveLength(1));
+    const pushDelta = (delta: DesktopBrowserCommandsDelta) => {
+      streams[0]!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify(delta)}\n\n`));
+    };
+    const allResults = () => relays.flatMap((batch) => batch.results ?? []);
+
+    // 1. Native bounds (no deviceMetrics): uses capturePage + pre-resize without CDP captureScreenshot.
+    pushDelta({
+      generation: 2,
+      epoch: "native-rec-epoch",
+      commands: [{ id: 1, viewId: DESKTOP_BROWSER_SHELL_VIEW, method: DESKTOP_BROWSER_RECORD, params: { viewId: "view-native", command: { action: "start", id: "rec-native" } } }],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 1)).toEqual({ id: 1, result: { status: "started" } }));
+    expect(capturePageCalls).toBe(1);
+    expect(resizeCalls).toBe(1);
+    expect(cdpShots).toBe(0);
+
+    // 2. Calling stop while an in-flight capture finishes must NOT fail with record_cancelled.
+    holdNextCapturePage = true;
+    pendingStopCapture = captures[0]!();
+    await new Promise((r) => setTimeout(r, 10));
+    pushDelta({
+      generation: 3,
+      epoch: "native-rec-epoch",
+      commands: [{ id: 2, viewId: DESKTOP_BROWSER_SHELL_VIEW, method: DESKTOP_BROWSER_RECORD, params: { command: { action: "stop", id: "rec-native" } } }],
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    releaseCapturePage!();
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 2)).toMatchObject({ id: 2, result: { status: "stopped" } }));
+    pendingStopCapture = null;
+
+    // 3. Emulated viewport (1280x800) larger than parked bounds (1020x532): falls back to CDP captureScreenshot.
+    pushDelta({
+      generation: 4,
+      epoch: "native-rec-epoch",
+      commands: [
+        { id: 3, viewId: "view-native", method: "Emulation.setDeviceMetricsOverride", params: { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false } },
+      ],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 3)).toBeDefined());
+    const cpBeforeEmul = capturePageCalls;
+    pushDelta({
+      generation: 5,
+      epoch: "native-rec-epoch",
+      commands: [{ id: 4, viewId: DESKTOP_BROWSER_SHELL_VIEW, method: DESKTOP_BROWSER_RECORD, params: { viewId: "view-native", command: { action: "start", id: "rec-emul" } } }],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 4)).toEqual({ id: 4, result: { status: "started" } }));
+    expect(capturePageCalls).toBe(cpBeforeEmul);
+    expect(cdpShots).toBe(1);
+
+    views.stop();
+  });
 });
