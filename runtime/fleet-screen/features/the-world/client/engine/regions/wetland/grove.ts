@@ -2,6 +2,7 @@ import {
   BufferAttribute, CircleGeometry, Color, DodecahedronGeometry, InstancedMesh, Object3D, OctahedronGeometry,
   type Group,
 } from "three";
+import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { createPaintKit, type PaintKit } from "../harbor/harbor-paint.js";
 import { PIER, WATER, centerV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
@@ -126,33 +127,6 @@ function plants(ctx: RegionStageContext, kit: PaintKit, locations: Plant[], shad
   return mesh;
 }
 
-function willowCrown(): PaintKit {
-  const kit = createPaintKit();
-  kit.ball(0x81cc50, [0, 10.25, 0], [10.4, 5.2, 9.9], 10);
-  for (let i = 0; i < 10; i++) {
-    const angle = TAU * i / 10;
-    const y = 8 + noise(i, 7) * 1.8;
-    kit.frame(0, y, 0, angle, () => {
-      const r = 3.8 + noise(i, 9);
-      kit.ball(i % 3 === 0 ? 0x81c74b : 0x59b957, [r, 0, 0], [4.6, 4.9, 5.3], 8, [0, 0, -0.48]);
-      // Uneven cascades of slender sprays, brightest at the leaf tips.
-      for (let j = 0; j < 4; j++) {
-        const length = 2.7 + noise(4 * i + j, 11) * 4.15;
-        const z = (j - 1.5) * 0.93;
-        const x = r + 1.4 + noise(i, j) * 0.6;
-        kit.cylinder(j % 2 ? 0x60b942 : 0x43a456, [x, -length / 2, z], 0.62, 0.075, length, 5, [0, 0, 0.05]);
-        for (let k = 0; k < 6; k++) {
-          const t = (k + 0.75) / 6;
-          kit.geometry(new OctahedronGeometry(1), k > 4 ? 0xadcf48 : 0x8ad042,
-            [x + 0.42, -t * length, z + (k % 2 ? 0.16 : -0.16)],
-            [k % 2 ? 0.52 : -0.52, 0, 0.22], [0.17, 0.68, 0.27]);
-        }
-      }
-    });
-  }
-  return kit;
-}
-
 function reeds(): PaintKit {
   const kit = createPaintKit();
   for (let i = 0; i < 10; i++) {
@@ -200,42 +174,24 @@ function rock(kit: PaintKit, u: number, y: number, v: number, size: number): voi
   kit.geometry(new DodecahedronGeometry(1), 0x88b844, [u, y + size * 0.48, v], [0, u, -0.13], [size * 0.85, size * 0.42, size * 0.71]);
 }
 
-export function distantWillows(ctx: RegionStageContext, kit: PaintKit): void {
-  const topPalette = [0x74be4a, 0x5fb85a, 0x80bd43] as const;
-  const skirtPalette = [0x4fa647, 0x3d9954, 0x5da93d] as const;
-  for (const [i, tree] of willows.entries()) {
-    const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
-    const topColor = topPalette[i % topPalette.length]!;
-    const skirtColor = skirtPalette[i % skirtPalette.length]!;
-    kit.frame(tree.u, y, tree.v, tree.yaw, () => {
-      kit.cylinder(0x754329, [0, 3.2, 0], 0.62, 0.98, 7.2, 5);
-      kit.ball(topColor, [0, 10.1, 0], [10.4, 5.2, 10.0], 6);
-      for (let j = 0; j < 7; j++) {
-        const a = j * TAU / 7;
-        kit.cylinder(j % 2 ? topColor : skirtColor, [4.35 * Math.cos(a), 6.2, 4.35 * Math.sin(a)], 1.65, 0.45, 5.8, 4);
-      }
-    }, tree.scale);
-  }
+export function addWillows(ctx: RegionStageContext, root: Group, far: boolean): void {
+  if (far) preloadTrees("wetland-willow-near");
+  const trees = willows.map((tree, i) => ({
+    x: tree.u, z: tree.v, y: Math.max(WATER, ctx.groundHeight(tree.x, tree.z)),
+    yaw: tree.yaw, scale: tree.scale, color: [0xe9ffcf, 0xbbfffe, 0xffef98][i % 3]!,
+  }));
+  plantTrees(root, far ? "wetland-willow-far" : "wetland-willow-near", treeMaterials(ctx), trees, !far);
 }
 
 export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): FloatingFloraHandle {
-  const trees = willows.map((tree, i) => {
+  addWillows(ctx, root, false);
+  for (const tree of willows) {
     const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
     kit.frame(tree.u, y, tree.v, tree.yaw, () => {
-      kit.cylinder(0x774229, [0, 2, 0], 0.79, 1.03, 5.8, 9);
-      for (let j = 0; j < 6; j++) {
-        kit.frame(0, 0, 0, j * TAU / 6, () => {
-          kit.rod(0x794631, [0, 3.5, 0], [1.85, 7, 0], 0.42, 7);
-          kit.rod(0x8b5232, [1.85, 7, 0], [4.8, 8.58, 0], 0.26, 6);
-          kit.rod(0x693920, [0.44, 1.55, 0], [2.12, -0.26, 0], 0.36, 6);
-        });
-      }
       rock(kit, 1.54, 0, 0.24, 1.12);
       rock(kit, 1.32, 0, 1.2, 0.68);
     }, tree.scale);
-    return { ...tree, y, color: [0xe9ffcf, 0xbbfffe, 0xffef98][i % 3]! };
-  });
-  root.add(plants(ctx, willowCrown(), trees, true));
+  }
 
   const rushes: Plant[] = [];
   const pads: Plant[] = [];

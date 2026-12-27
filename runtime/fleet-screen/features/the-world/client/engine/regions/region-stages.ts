@@ -8,6 +8,7 @@ import type {
   RegionStage,
   RegionStageContext,
 } from "./region-contract.js";
+import { pendingTreeMounts } from "./region-tree-loader.js";
 import type { ActiveRegion } from "./region-field.js";
 
 /** 지역 가장자리까지 이 거리 안에 들어오면 근경을 켠다. */
@@ -98,7 +99,8 @@ export function createRegionStages(
     const stage = slot.region.definition.createNear?.(slot.ctx);
     if (!stage) return;
     slot.near = mount(slot.region, stage, "near");
-    if (!compile) {
+    const trees = pendingTreeMounts(stage.root);
+    if (!compile && !trees.length) {
       slot.nearReady = true;
       return;
     }
@@ -107,7 +109,13 @@ export function createRegionStages(
     const ready = (): void => {
       if (!disposed) slot.nearReady = true;
     };
-    void compile(stage.root).then(ready, ready);
+    if (trees.length) {
+      void Promise.allSettled(trees)
+        .then(() => disposed ? undefined : compile?.(stage.root))
+        .then(ready, ready);
+    } else if (compile) {
+      void compile(stage.root).then(ready, ready);
+    }
   }
 
   return {

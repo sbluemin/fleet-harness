@@ -1,46 +1,18 @@
-import { BufferAttribute, BufferGeometry, Color, InstancedMesh, Object3D } from "three";
+import { BufferAttribute, BufferGeometry, Color, type Group, InstancedMesh, Object3D } from "three";
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
+import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { LAMPS, noise, PATHS, TREES } from "./maple-layout.js";
 
 const shadow = { castShadow: true, receiveShadow: true };
 
-export function addGrove(b: InstancedBucketBuilder, ctx: RegionStageContext, far: boolean): void {
-  const m = ctx.materials;
-  const highlight = new Color(0xffb51b), shade = new Color(0xc21722);
-  const tint = new Color();
-  for (const [i, tree] of TREES.entries()) {
-    const { x, z, yaw, scale, color } = tree;
-    const ground = ctx.groundHeight(x, z);
-    b.withFrame(x, ground, z, yaw, scale, () => {
-      if (far) {
-        b.addSphere(m.foliage, [0, 6.85, 0], [7.8, 5.6, 7.6], undefined, { color, low: true });
-        tint.setHex(color).lerp(highlight, 0.14);
-        b.addSphere(m.foliage, [2.35, 5.15, 0.9], [5.4, 4.3, 5.2], undefined, { color: tint, low: true });
-        tint.setHex(color).lerp(shade, 0.14);
-        b.addSphere(m.foliage, [-2.25, 4.95, -1.05], [5.2, 4.1, 5.1], undefined, { color: tint, low: true });
-        b.addOctahedron(m.accent, [0, 2.1, 0], [1.4, 6.4, 1.4], undefined, { color: 0x6d3821 });
-        return;
-      }
-      b.add("treeBough", m.treeBark, [0, 1.8, 0], [0.93, 4.6, 0.94], [0, 0, -0.1], shadow);
-      b.add("treeBough", m.treeBark, [-0.11, 0.32, 0], [1.48, 1.62, 1.32], undefined, shadow);
-      b.add("leafCrown", m.crown, [0, 7.28, 0], [5.6, 4.5, 5.4], undefined, { color, ...shadow });
-      // 가지 사이로 하늘이 보이게 낮은 잎 다발과 높은 잎 다발을 번갈아 둔다.
-      for (let j = 0; j < 6; j++) {
-        const high = j % 2;
-        const y = 4.55 + high * 1.56 + noise(i, 30 + j) * 0.8;
-        const width = 3.44 + noise(i, 40 + j) * 1.65;
-        tint.setHex(color).lerp(high ? highlight : shade, 0.1 + noise(i, 70 + j) * 0.14);
-        b.withFrame(0, 0, 0, j * Math.PI / 3, 1, () => {
-          b.add("treeBough", m.treeBark, [0, 3.28 + high * 0.64, 1.02], [0.44, 3.55 + high, 0.48], [0.72 - high * 0.22, 0, 0], shadow);
-          b.add("leafCrown", m.crown, [0, y, 2.27 - high * 0.32], [width, 3.48, width * 0.91], [0.16, 0, 0.04], { color: tint, ...shadow });
-          b.add("leafCrown", m.crown, [0.63, y - 0.52, 3.53], [2.05, 1.85, 2.24], undefined, { color, ...shadow });
-        });
-      }
-    });
-  }
-  if (far) return;
+export function addGrove(root: Group, ctx: RegionStageContext, far: boolean): void {
+  if (far) preloadTrees("maple-near");
+  plantTrees(root, far ? "maple-far" : "maple-near", treeMaterials(ctx),
+    TREES.map((tree) => ({ ...tree, y: ctx.groundHeight(tree.x, tree.z) })), !far);
+}
 
+export function addShrubs(b: InstancedBucketBuilder, ctx: RegionStageContext): void {
   for (let i = 0; i < TREES.length; i += 2) {
     const { x, z, yaw } = TREES[i]!;
     addShrub(b, ctx, x + 2 * Math.sin(yaw), z + 2 * Math.cos(yaw), i);

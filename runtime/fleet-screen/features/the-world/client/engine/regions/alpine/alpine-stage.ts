@@ -18,11 +18,11 @@ import {
   Vector3,
   type Material,
 } from "three";
+import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
 import {
   buildHornGeometry,
   buildIceGeometry,
-  buildSpruceGeometry,
   PaintedMeshBuilder,
   paintSnowRock,
   SNOW,
@@ -667,15 +667,18 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
   return geo;
 }
 
+const nearDrawnAt = new WeakMap<RegionStageContext, number>();
+
 export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const solid = createAlpineSolidMaterial();
   const ice = createAlpineIceMaterial(ctx.uniforms);
 
+  const trees = treeMaterials(ctx);
   for (const variant of [0, 1]) {
-    const geo = buildSpruceGeometry(variant);
     for (const list of byQuadrant(ALPINE_TREES.filter((t) => t.variant === variant))) {
-      root.add(instanced(geo, solid, list, (t, m) => transformOf(t.x, ctx.groundHeight(t.x, t.z) - 0.25, t.z, t.yaw, t.scale, t.scale, t.scale, 0, 0, m), true));
+      plantTrees(root, variant === 0 ? "alpine-spruce-a" : "alpine-spruce-b", trees,
+        list.map((t) => ({ ...t, y: ctx.groundHeight(t.x, t.z) - 0.25 })), true);
     }
   }
   root.add(solidMesh(buildCliffGeometry(ctx), solid));
@@ -727,6 +730,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   return {
     root,
     update(frame) {
+      nearDrawnAt.set(ctx, frame.elapsed);
       (waterMat.uniforms["uSunDir"]!.value as Vector3).copy(frame.sunDir);
       // 땅 재질처럼 밤에 푸르게 가라앉혀 길만 떠 보이지 않게 한다.
       trailMat.color.setHex(0xffffff).lerp(TRAIL_NIGHT, frame.night * 0.72);
@@ -736,6 +740,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
 
 /** 멀리서 보이는 실루엣: 정상 바위 왕관, 전망대 깃대와 종각 지붕, 듬성한 숲과 암벽. */
 export function createAlpineFar(ctx: RegionStageContext): RegionStage {
+  preloadTrees("alpine-spruce-a", "alpine-spruce-b");
   const root = new Group();
   const solid = createAlpineSolidMaterial();
 
@@ -752,13 +757,12 @@ export function createAlpineFar(ctx: RegionStageContext): RegionStage {
   root.add(solidMesh(crown.build(), solid));
 
   const forestGeo = new PaintedMeshBuilder();
-  for (let i = 0; i < ALPINE_TREES.length; i += 3) {
-    const t = ALPINE_TREES[i]!;
-    const y = ctx.groundHeight(t.x, t.z);
-    forestGeo.add(new ConeGeometry(2.0 * t.scale, 6.6 * t.scale, 5, 1, true), transformOf(t.x, y + 3.6 * t.scale, t.z, t.yaw), (_x, py, _z, _nx, _ny, _nz, out) => {
-      out.setHex(py > y + 4 * t.scale ? 0xdfeefa : 0x2b8373);
-    });
-  }
+  const spruces = new Group();
+  plantTrees(spruces, "alpine-spruce-far", treeMaterials(ctx),
+    ALPINE_TREES.filter((_, i) => i % 3 === 0).map((t) => ({
+      ...t, y: ctx.groundHeight(t.x, t.z) - 0.25,
+    })), false);
+  root.add(spruces);
   addFarCliffs(forestGeo, ctx);
   const forest = solidMesh(forestGeo.build(), solid, false);
   root.add(forest);
@@ -778,6 +782,7 @@ export function createAlpineFar(ctx: RegionStageContext): RegionStage {
       // 근경이 켜지는 거리(120)보다 안쪽에서 바꿔 빈 순간이 생기지 않게 한다.
       const showFar = frame.edgeDistance > 100;
       forest.visible = showFar;
+      spruces.visible = nearDrawnAt.get(ctx) !== frame.elapsed;
       beaconMesh.visible = showFar;
     },
   };

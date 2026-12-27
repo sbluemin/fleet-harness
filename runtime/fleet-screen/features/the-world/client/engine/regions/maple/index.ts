@@ -1,7 +1,7 @@
 import { Group } from "three";
 import { createInstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
-import { addGrove, fallenLeaves } from "./grove.js";
+import { addGrove, addShrubs, fallenLeaves } from "./grove.js";
 import { addLookout } from "./lookout.js";
 import { COLLIDERS, FRONT, GROUND, hill, LAMPS, OCCLUDERS, PATHS, TOWER } from "./maple-layout.js";
 import { addHall, addSkyline, createDome } from "./observatory.js";
@@ -12,9 +12,9 @@ const nearDrawnAt = new WeakMap<RegionStageContext, number>();
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const b = createInstancedBucketBuilder();
-  addGrove(b, ctx, true);
   b.withFrame(TOWER.x, ctx.groundHeight(TOWER.x, TOWER.z), TOWER.z, FRONT, 1, () => addSkyline(b, ctx.materials));
   const skyline = b.build("maple-skyline");
+  addGrove(skyline, ctx, true);
   root.add(skyline);
   return {
     root,
@@ -27,10 +27,11 @@ function createFar(ctx: RegionStageContext): RegionStage {
 function createNear(ctx: RegionStageContext): RegionStage {
   const b = createInstancedBucketBuilder();
   const top = ctx.groundHeight(TOWER.x, TOWER.z);
-  addGrove(b, ctx, false);
+  addShrubs(b, ctx);
   addLookout(b, ctx);
   b.withFrame(TOWER.x, top, TOWER.z, FRONT, 1, () => addHall(b, ctx.materials));
   const root = b.build();
+  addGrove(root, ctx, false);
   const leaves = fallenLeaves(ctx);
   const dome = createDome(ctx.materials);
   dome.position.x = TOWER.x;

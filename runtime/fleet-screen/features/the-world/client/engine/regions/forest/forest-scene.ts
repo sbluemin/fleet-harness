@@ -13,26 +13,23 @@ import {
 } from "three";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
+import { preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
 import {
   buildBush,
   buildFallenGiantGrowth,
-  buildFallenGiantTrunk,
   buildFarTower,
-  buildFarTree,
-  buildForestTree,
   buildGlowGeometry,
   buildGlowMushroom,
   buildGlowPools,
   buildLightShafts,
   buildRuinsGeometry,
   buildTowerGeometry,
-  buildTowerTreeCrown,
-  buildTowerTreeTrunk,
 } from "./forest-geometry.js";
 import { FOREST_LAMPS } from "./forest-ground.js";
 import {
   BOULDERS,
   BUSHES,
+  FALLEN_GIANT,
   FALLEN_LOGS,
   FERNS,
   GIANT_TREES,
@@ -81,45 +78,6 @@ function ruinStone(ctx: RegionStageContext): MeshStandardMaterial {
       {
         float ruinCap = smoothstep(0.42, 0.72, vStoneSnowNormalY) * uSnow * 0.88;
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.93, 0.96, 1.0), vec3(0.70, 0.80, 0.94), uNight), ruinCap);
-      }
-      `,
-    );
-  };
-  return material;
-}
-
-/**
- * 원경 침엽수 전용 잎 재질. 공유 재질은 눈을 면의 기울기로 얹는데, 원뿔은 기울기가 한 가지라 나무 전체가 희어진다.
- * 공유 눈은 끄고, 근경의 치마 단처럼 높이에 따라 단마다 윗부분에만 얹는다. 눈이 없을 때의 색은 공유 재질과 같다.
- */
-function farConiferLeaves(ctx: RegionStageContext): MeshStandardMaterial {
-  const source = ctx.materials.crown;
-  const material = source.clone();
-  material.userData = {};
-  material.customProgramCacheKey = () => "the-world-forest-far-conifer-v1";
-  material.onBeforeCompile = (shader, renderer) => {
-    source.onBeforeCompile(shader, renderer);
-    shader.uniforms["uSnow"] = { value: 0 };
-    shader.uniforms["uTierSnow"] = ctx.uniforms.uSnow;
-    // 나무 키를 1로 둔 높이.
-    shader.vertexShader = `varying float vTreeY;\nvarying vec2 vTreeSide;\n${shader.vertexShader}`.replace(
-      "#include <begin_vertex>",
-      "#include <begin_vertex>\nvTreeY = position.y;\nvTreeSide = position.xz;",
-    );
-    shader.fragmentShader = `uniform float uTierSnow;\nvarying float vTreeY;\nvarying vec2 vTreeSide;\n${shader.fragmentShader}`.replace(
-      "#include <emissivemap_fragment>",
-      /* glsl */ `
-      #include <emissivemap_fragment>
-      {
-        // 단의 가장자리가 자로 그은 줄이 되지 않게 둘레를 따라 오르내린다.
-        float around = atan(vTreeSide.y, vTreeSide.x);
-        float drape = sin(around * 3.0 + vTreeY * 17.0) * 0.016 + sin(around * 5.0 - vTreeY * 31.0) * 0.010;
-        float tier = fract((vTreeY + drape - 0.28) / 0.145);
-        float patchy = 0.72 + 0.28 * sin(around * 2.0 + floor((vTreeY + drape - 0.28) / 0.145) * 2.4);
-        float cap = max(smoothstep(0.40, 0.82, tier) * (1.0 - smoothstep(0.90, 1.0, tier)) * patchy, smoothstep(0.92, 0.98, vTreeY));
-        float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(luma) * mix(vec3(0.95, 0.97, 1.01), vec3(0.76, 0.84, 0.96), uNight), 0.14 * uTierSnow);
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.91, 0.95, 0.99), vec3(0.70, 0.80, 0.93), uNight), cap * 0.74 * uTierSnow);
       }
       `,
     );
@@ -185,26 +143,25 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   const detail = new Group();
   root.add(detail);
   const ground = ctx.groundHeight;
-  const bark = ctx.materials.treeBark;
-  const leaves = ctx.materials.crown;
+  const { bark, crown } = treeMaterials(ctx);
   const stone = ruinStone(ctx);
-
   for (const kind of ["broad", "conifer"] as const satisfies readonly GiantKind[]) {
-    const giant = buildForestTree(kind, true);
-    for (const trees of quadrants(GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement))) {
-      root.add(instanced(giant.trunk, bark, trees, ground, true, false));
-      root.add(instanced(giant.crown, leaves, trees, ground, true, true));
-    }
-    const young = buildForestTree(kind, false);
-    const isConifer = kind === "conifer";
-    const trees = UNDERSTORY_TREES
-      .filter((t) => (t.kind === "pine" || t.kind === "cypress") === isConifer)
-      .map(youngPlacement);
-    root.add(instanced(young.trunk, bark, trees, ground, false, false));
-    root.add(instanced(young.crown, leaves, trees, ground, false, true));
+    withTree(root, `forest-${kind}-giant`, (giant) => {
+      for (const trees of quadrants(GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement))) {
+        root.add(instanced(giant.trunk, bark, trees, ground, true, false));
+        if (giant.crown) root.add(instanced(giant.crown, crown, trees, ground, true, true));
+      }
+    });
+    withTree(root, `forest-${kind}-young`, (young) => {
+      const trees = UNDERSTORY_TREES
+        .filter((t) => (t.kind === "pine" || t.kind === "cypress") === (kind === "conifer"))
+        .map(youngPlacement);
+      root.add(instanced(young.trunk, bark, trees, ground, false, false));
+      if (young.crown) root.add(instanced(young.crown, crown, trees, ground, false, true));
+    });
   }
 
-  detail.add(instanced(buildBush(), leaves, BUSHES.map((b) => ({
+  detail.add(instanced(buildBush(), ctx.materials.crown, BUSHES.map((b) => ({
     x: b.x, z: b.z, yaw: b.yaw, width: b.scale, height: b.scale, tone: hash2(b.x, b.z),
   })), ground, false, true));
 
@@ -220,14 +177,32 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     return mesh;
   };
   const towerY = ground(TOWER.x, TOWER.z);
-  for (const mesh of [
-    solid(buildTowerGeometry(), stone),
-    solid(buildTowerTreeTrunk(), bark),
-    solid(buildTowerTreeCrown(), leaves),
-  ]) mesh.position.set(TOWER.x, towerY, TOWER.z);
+  solid(buildTowerGeometry(), stone).position.set(TOWER.x, towerY, TOWER.z);
+  withTree(root, "forest-tower", (tree) => {
+    solid(tree.trunk, bark).position.set(TOWER.x, towerY, TOWER.z);
+    if (tree.crown) solid(tree.crown, crown).position.set(TOWER.x, towerY, TOWER.z);
+  });
   solid(buildRuinsGeometry(ground), stone);
-  solid(buildFallenGiantTrunk(ground), bark);
-  solid(buildFallenGiantGrowth(ground), leaves, false);
+  withTree(root, "forest-fallen-giant", ({ trunk }) => {
+    // 모델의 +X 축을 쓰러진 방향에 맞추고 기존 새순·버섯처럼 지면을 따라 굽힌다.
+    const { ax, az, bx, bz, radiusA, radiusB } = FALLEN_GIANT;
+    const length = Math.hypot(bx - ax, bz - az);
+    const log = trunk.clone();
+    log.userData = {};
+    const pos = log.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.min(1, Math.max(0, pos.getX(i) / length));
+      const y = ground(ax + (bx - ax) * t, az + (bz - az) * t);
+      pos.setY(i, pos.getY(i) + y + (radiusA + (radiusB - radiusA) * t) * 0.78);
+    }
+    log.computeVertexNormals();
+    log.computeBoundingSphere();
+    log.computeBoundingBox();
+    const mesh = solid(log, bark);
+    mesh.rotation.y = Math.atan2(az - bz, bx - ax);
+    mesh.position.set(ax, 0, az);
+  });
+  solid(buildFallenGiantGrowth(ground), ctx.materials.crown, false);
   solid(buildGlowGeometry(ground), ctx.materials.window, false);
 
   const mountProps = (slot: WorldModelSlot, props: readonly ForestProp[], height: number, parent: Group, shadow: boolean): void => {
@@ -283,18 +258,26 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
 }
 
 export function createForestFar(ctx: RegionStageContext): RegionStage {
+  preloadTrees("forest-broad-giant", "forest-conifer-giant", "forest-broad-young", "forest-conifer-young", "forest-fallen-giant");
   const root = new Group();
-  const leaves = ctx.materials.crown;
+  const { bark, crown } = treeMaterials(ctx);
   for (const kind of ["broad", "conifer"] as const) {
-    const trees = GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement);
-    root.add(instanced(buildFarTree(kind), kind === "conifer" ? farConiferLeaves(ctx) : leaves, trees, ctx.groundHeight, false, true));
+    withTree(root, `forest-${kind}-far`, (tree) => {
+      const trees = GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement);
+      root.add(instanced(tree.trunk, bark, trees, ctx.groundHeight, false, false));
+      if (tree.crown) root.add(instanced(tree.crown, crown, trees, ctx.groundHeight, false, true));
+    });
   }
-  const stone = ruinStone(ctx);
   const towerY = ctx.groundHeight(TOWER.x, TOWER.z);
-  for (const mesh of [new Mesh(buildFarTower(), stone), new Mesh(buildTowerTreeCrown(), leaves)]) {
-    mesh.position.set(TOWER.x, towerY, TOWER.z);
-    root.add(mesh);
-  }
+  const tower = new Mesh(buildFarTower(), ruinStone(ctx));
+  tower.position.set(TOWER.x, towerY, TOWER.z);
+  root.add(tower);
+  withTree(root, "forest-tower", (tree) => {
+    if (!tree.crown) return;
+    const leaves = new Mesh(tree.crown, crown);
+    leaves.position.copy(tower.position);
+    root.add(leaves);
+  });
   return {
     root,
     update(frame) {
