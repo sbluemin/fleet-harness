@@ -1330,6 +1330,20 @@ describe("companion controller: default off, overlay visibility, click-through, 
       expect(lastShape()).toEqual(large);
       vi.advanceTimersByTime(1_000);
       expect(lastShape()).toEqual(small);
+      // On a smaller display the enlarged card still fits, and so does the size it shrinks back to.
+      const [firstArea] = areas;
+      areas[0] = { ...firstArea!, width: 1024, height: 700 };
+      controller.enlargeChat({ on: true });
+      const far = targets.at(-1)!.card;
+      cursor = { x: 900, y: 200 };
+      controller.moveChat({ x: far.x, y: far.y, phase: "start" });
+      controller.moveChat({ x: -500, y: 120, phase: "move", dragging: true });
+      controller.moveChat({ x: 300, y: 120, phase: "end" });
+      const inside = ({ x, y, width, height }: CompanionBounds) => x >= 0 && y >= 0 && x + width <= 1024 && y + height <= 700;
+      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: expect.toSatisfy(inside) });
+      controller.enlargeChat({ on: false });
+      expect(targets.at(-1)!.card).toEqual(expect.toSatisfy(inside));
+      areas[0] = firstArea!;
       controller.enlargeChat({ on: true });
       controller.talk({ event: { type: "planning", on: true } });
       controller.talk({ event: { type: "flow" } });

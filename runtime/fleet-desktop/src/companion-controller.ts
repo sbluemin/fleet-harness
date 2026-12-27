@@ -2771,13 +2771,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           }
         }
       }
-      const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - cur.width), workArea.x + x));
-      const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - cur.height), workArea.y + y));
+      // 크게 펼친 카드는 넘어간 모니터가 작으면 거기에 맞춘다. 넘치면 되돌리는 단추가 화면 밖에 놓인다.
+      const { width, height } = chatHome === null ? cur : { width: Math.min(cur.width, workArea.width), height: Math.min(cur.height, workArea.height) };
+      const nextX = Math.max(workArea.x, Math.min(workArea.x + Math.max(0, workArea.width - width), workArea.x + x));
+      const nextY = Math.max(workArea.y, Math.min(workArea.y + Math.max(0, workArea.height - height), workArea.y + y));
       // 크게 펼친 카드는 돌아갈 자리도 함께 옮긴다. 사람이 놓은 자리는 돌아갈 자리다.
       if (chatHome !== null && moveHome !== null && moveStart !== null) chatHome = carryCompanionHome(workArea, moveHome, moveStart, { x: nextX, y: nextY });
       const placed = chatHome ?? { x: nextX, y: nextY };
       chatPlaced = { x: placed.x, y: placed.y };
-      placeCard({ x: nextX, y: nextY, width: cur.width, height: cur.height }, crossed);
+      placeCard({ x: nextX, y: nextY, width, height }, crossed);
       if (phase === "end") {
         moveStart = null;
         moveHome = null;
