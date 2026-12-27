@@ -163,8 +163,8 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
 
   function ingredient({ id, count }: { id: string; count: number }) {
     const have = state.activityItems[id] ?? 0;
-    const covered = seasonal && cost.available;
-    return <div key={id} data-met={have >= count || covered}>
+    const met = have >= count ? true : seasonal ? undefined : false;
+    return <div key={id} data-met={met}>
       <button type="button" disabled={pending} onClick={() => openBag(id)}>{materialName(id, locale)}</button>
       <b>{costLabel(count, have)}</b>
     </div>;
@@ -283,7 +283,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
           <div className="the-world-recipe">
             <strong>{seasonal ? (en ? "Seasonal materials" : "계절 재료") : en ? "Craft from blueprint" : "설계도로 만들기"}</strong>
             {cost.items.map(ingredient)}
-            {!seasonal && <div>
+            {!seasonal && <div data-met={fragments >= cost.fragments || undefined}>
               <span>{fragmentLabel}</span><b>{costLabel(cost.fragments, fragments)}</b>
             </div>}
             {cost.dust > 0 && <>
