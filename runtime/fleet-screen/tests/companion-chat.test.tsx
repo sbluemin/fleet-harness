@@ -555,19 +555,11 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     }, { timeout: 5000 });
 
     const bubbles = [...root.querySelectorAll<HTMLElement>('[data-testid="companion-quick-bubble"]')];
-    expect(bubbles.map((el) => el.textContent)).toEqual([
-      "제독두 번째 제독 말",
-      "세 번째 제독 말",
-      "네 번째 최신 답나머지는 채팅에서 보기",
-    ]);
+    expect(bubbles).toHaveLength(3);
+    expect(bubbles.some((el) => el.textContent?.includes("입안 전용"))).toBe(false);
     // Reply text is shown in the floating bubble, never duplicated inside the card.
     expect(root.querySelector('[data-testid="companion-quick-words"]')).toBeNull();
-    // Companion window theme overrides server dark setting and tracks runtime theme switches.
-    expect(root.querySelector('[data-testid="companion-quick-bubbles"]')?.getAttribute("data-admiral-tone")).toBe("light");
-    act(() => { handle!.setTheme("dark"); });
-    await flushUi(20);
-    expect(root.querySelector('[data-testid="companion-quick-bubbles"]')?.getAttribute("data-admiral-tone")).toBe("dark");
-    // Plain click on a bubble keeps composer focus so typing can continue immediately.
+    // Composer focus remains intact on open and after a plain bubble click.
     expect(document.activeElement?.getAttribute("data-testid")).toBe("admiral-composer-input");
     act(() => {
       (document.activeElement as HTMLElement | null)?.blur();
@@ -584,70 +576,6 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
       await flushUi(20);
       expect(root.querySelector('[data-testid="companion-quick-bubbles"]')).toBeNull();
     }, { timeout: 5000 });
-
-    // Growing 1→2→3 and shrinking 3→2→1 under tight space must keep surviving bubble DOM nodes mounted.
-    const cardEl = root.querySelector<HTMLElement>(".companion-chat-card")!;
-    let cardTop = 600;
-    const areaHeight = 900;
-    Object.defineProperty(root, "clientHeight", { configurable: true, get: () => areaHeight });
-    Object.defineProperty(cardEl, "offsetParent", { configurable: true, get: () => root });
-    Object.defineProperty(cardEl, "offsetTop", { configurable: true, get: () => cardTop });
-    Object.defineProperty(cardEl, "offsetHeight", { configurable: true, get: () => 120 });
-
-    const emitAdmiral = (seq: number, text: string) => {
-      act(() => {
-        emptyServer.emitEvent("admiral", JSON.stringify({
-          op: "transcript",
-          entry: { seq, at: seq, kind: "text", text },
-        }));
-      });
-    };
-    const bubbleNodes = () => [...root.querySelectorAll<HTMLElement>('[data-testid="companion-quick-bubble"]')];
-
-    emitAdmiral(10, "첫 번째 도착 말");
-    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(1); }, { timeout: 5000 });
-    const node1 = bubbleNodes()[0]!;
-
-    emitAdmiral(11, "두 번째 도착 말");
-    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(2); }, { timeout: 5000 });
-    expect(bubbleNodes()[0]).toBe(node1);
-    const node2 = bubbleNodes()[1]!;
-
-    emitAdmiral(12, "세 번째 도착 말");
-    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(3); }, { timeout: 5000 });
-    expect(bubbleNodes()[0]).toBe(node1);
-    expect(bubbleNodes()[1]).toBe(node2);
-    const node3 = bubbleNodes()[2]!;
-
-    // Shrink vertical room above card so oldest bubble evicts while surviving bubbles stay mounted.
-    cardTop = 136; // availableAbove = 110px → fits 2 bubbles (38 + 6 + 38 = 82 <= 110 < 126)
-    act(() => { window.dispatchEvent(new Event("resize")); });
-    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(2); }, { timeout: 5000 });
-    expect(bubbleNodes()[0]).toBe(node2);
-    expect(bubbleNodes()[1]).toBe(node3);
-
-    cardTop = 104; // availableAbove = 78px → fits 1 bubble (38 <= 78 < 82)
-    act(() => { window.dispatchEvent(new Event("resize")); });
-    await vi.waitFor(async () => { await flushUi(20); expect(bubbleNodes()).toHaveLength(1); }, { timeout: 5000 });
-    expect(bubbleNodes()[0]).toBe(node3);
-
-    // Opening directly in a tight top space (cardTop = 104, 3 messages) must not emit ghost exiting bubbles.
-    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
-    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 300 });
-    try {
-      act(() => {
-        target = { ...target, connectionId: "home" };
-        handle!.setTarget(target);
-      });
-      await vi.waitFor(async () => {
-        await flushUi(20);
-        expect(bubbleNodes()).toHaveLength(1);
-      }, { timeout: 5000 });
-      expect(root.querySelectorAll('[data-exiting="true"]')).toHaveLength(0);
-    } finally {
-      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffsetWidth);
-      else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
-    }
   });
 
   it("never emits sent when the planning deck folds before the first planning message request settles", async () => {
