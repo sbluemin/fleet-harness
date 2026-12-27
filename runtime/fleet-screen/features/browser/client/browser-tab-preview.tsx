@@ -424,7 +424,7 @@ function BrowserTabPreviewItem({
       restoreLabel={t("terminal.browser.preview.restore")}
       onMaximizeChange={handleMaximizeChange}
       status={status}
-      urgent={isHandoff}
+      urgent={isHandoff && !isChrome}
       keepCaptionVisible={isChrome || returnAction !== null}
       language={language}
     >
@@ -519,9 +519,14 @@ export function BrowserTabPreviewCard({
     [effectiveReturnCue, t],
   );
 
-  // 보이는 내장 브라우저 카드가 없을 때만 복귀 동작을 대화 상단 스트립으로 넘긴다. 카드가 보이면 카드 캡션이 복귀 버튼을 싣는다.
-  const firstBuiltIn = visiblePreviews.findIndex((item) => item.source !== "chrome");
-  const returnStripAction = enabled && firstBuiltIn === -1 ? returnAction : null;
+  // 대상 탭이 없으면 내장 카드만 있을 때에 한해 첫 카드로 대체한다.
+  // Chrome이 섞인 스택에서는 앞 카드와 무관하게 대화 위에 복귀 버튼을 유지한다.
+  const matchingTab = returnAction?.tabId
+    ? visiblePreviews.findIndex((item) => item.source !== "chrome" && item.tabId === returnAction.tabId)
+    : -1;
+  const builtInOnly = visiblePreviews.length > 0 && visiblePreviews.every((item) => item.source !== "chrome");
+  const returnTargetIndex = matchingTab === -1 && builtInOnly ? 0 : matchingTab;
+  const returnStripAction = enabled && returnTargetIndex === -1 ? returnAction : null;
   useEffect(() => {
     if (returnStripAction === null) {
       clearBrowserHandoffReturnStrip(ownerKey);
@@ -535,7 +540,7 @@ export function BrowserTabPreviewCard({
   }, [ownerKey]);
 
   const [streamHost, setStreamHost] = useState<BrowserPreviewStreamHost | null>(null);
-  const hasVisibleBuiltInPreviews = enabled && firstBuiltIn !== -1;
+  const hasVisibleBuiltInPreviews = enabled && visiblePreviews.some((item) => item.source !== "chrome");
   useEffect(() => {
     if (!hasVisibleBuiltInPreviews || !serverCanFetch || !activeServer) {
       setStreamHost(null);
@@ -605,11 +610,6 @@ export function BrowserTabPreviewCard({
   }, [hasVisibleBuiltInPreviews, serverCanFetch, activeServer]);
 
   if (!enabled || visiblePreviews.length === 0) return null;
-
-  const matchingTab = returnAction?.tabId
-    ? visiblePreviews.findIndex((item) => item.source !== "chrome" && item.tabId === returnAction.tabId)
-    : -1;
-  const returnTargetIndex = matchingTab === -1 ? firstBuiltIn : matchingTab;
 
   const items = visiblePreviews.map((preview, index) => {
     const actor = resolvedActors[index]!;
