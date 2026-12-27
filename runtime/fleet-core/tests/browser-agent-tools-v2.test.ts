@@ -3467,6 +3467,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       _value: string;
       value: string;
       isContentEditable?: boolean;
+      readOnly?: boolean;
+      matches: (selector: string) => boolean;
+      closest: (selector: string) => null;
       focused: boolean;
       events: string[];
       focus: () => void;
@@ -3482,6 +3485,8 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         _value: spec.initial ?? "",
         get value() { return this._value; },
         set value(v: string) { this._value = spec.accept ? spec.accept(v) : v; },
+        matches: () => false,
+        closest: () => null,
         focused: false,
         events: [],
         focus() { this.focused = true; },
@@ -3575,6 +3580,17 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(selectErr.error).toBe("browser_control_invalid");
       expect(String(selectErr.message)).toContain("Free");
       expect(String(selectErr.message)).toContain("Pro");
+
+      // A focus handler can lock a field after the initial check but before the native setter.
+      const field = elements.obj_num!;
+      const focus = field.focus;
+      field.focus = () => { field.readOnly = true; };
+      const locked = await formTool.execute({ ref: "ref_num", value: 42, tabId: tab.id }, ctx) as { content: { type: string; text: string }[] };
+      expect(parseJson(locked)).toMatchObject({ error: "browser_ref_readonly", dispatched: false });
+      expect(field.value).toBe("");
+      expect(field.events).toEqual([]);
+      field.focus = focus;
+      field.readOnly = false;
 
       // Browser-rejected date & number values return isError: true
       const badDate = await formTool.execute({ ref: "ref_date", value: "12/22/2026", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
