@@ -2686,7 +2686,7 @@ describe("Desktop window and The World", () => {
     expect(getViewModeSnapshot().effective).toBe("mobile");
   });
 
-  it("applies forwarded Flow direct=false before auto-entry so leaving Flow returns to an already-open conversation", async () => {
+  it("returns to an existing chat but closes a window opened directly for Flow", async () => {
     const conn = createFakeServerConnection({
       id: "home",
       kind: "home",
@@ -2750,6 +2750,18 @@ describe("Desktop window and The World", () => {
     await flushUi(20);
     expect(isCommandBoardOpen()).toBe(false);
     expect(talkEvents.filter((event) => event.type === "close")).toEqual([]);
+
+    const direct = { ...initial.talk, openFlow: true, selectionNonce: initial.talk.selectionNonce + 2 };
+    act(() => chatHandle!.setTarget({
+      ...initial, talk: direct,
+      flowRequest: { nonce: 3, action: "open", connectionId: "home", whole: true, direct: true },
+    }));
+    expect(isCommandBoardOpen()).toBe(true);
+    act(() => chatHandle!.setTarget({
+      ...initial, talk: direct,
+      flowRequest: { nonce: 4, action: "leave" },
+    }));
+    expect(talkEvents.filter((event) => event.type === "close")).toHaveLength(1);
   });
 
   it("syncs settings:motion from the home server live even while viewing a remote server, and ignores remote settings:motion", async () => {

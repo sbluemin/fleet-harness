@@ -749,6 +749,9 @@ function CompanionAdmiralStageContent({
                       ? "이 서버를 최신 버전으로 업데이트한 뒤 다시 이용해 주세요."
                       : "Update this server to the latest version to use Admiral."}
                   </p>
+                  <button type="button" className="companion-chat-action-btn" onClick={() => quick ? onTalk({ type: "flow" }) : openWholeCommandBoard()}>
+                    {language === "ko" ? "플로우 열기" : "Open Flow"}
+                  </button>
                 </section>
               )}
             </div>
@@ -775,7 +778,7 @@ function CompanionAdmiralStageContent({
               : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
         </div>
         {(flowScene.drawn || flowKept.current) && flowHost
-          ? createPortal(<CompanionFlow navigation={flow} shown={flowOpen} onLeave={leaveCommandBoard} />, flowHost)
+          ? createPortal(<CompanionFlow navigation={flow} shown={visible && flowOpen} onLeave={leaveCommandBoard} />, flowHost)
           : null}
         </BehindConversationContext.Provider>
         {commander ? <CommanderObjectivePanel key={commander.objectiveId} objectiveId={commander.objectiveId} commodoreId={commander.commodoreId} language={language === "ko" ? "ko" : "en"} /> : null}
@@ -825,13 +828,17 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
       </ConversationDockHost.Provider>
     </div>
     <div ref={setFlowEl} className="companion-flow-host" />
-    {/* 제독이 없는 서버에는 돌아갈 대화도 없다. */}
+    {props.visible && flowOpen && (!enabled || !snap.installed) ? (
+      <button type="button" className="companion-flow-close companion-chat-action-btn" onClick={leaveCommandBoard}>
+        {props.language === "ko" ? "닫기" : "Close"}
+      </button>
+    ) : null}
     {chatForm && enabled && snap.installed && wayBack ? (
       <CompanionFlowAdmiral
         language={props.language}
         admiralFace={readAdmiralFace(snap)}
         partnerName={wayBack.name}
-        shown={flowOpen}
+        shown={props.visible && flowOpen}
         moving={flowScene.moving}
         onBack={wayBack.go}
       />

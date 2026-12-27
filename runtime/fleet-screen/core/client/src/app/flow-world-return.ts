@@ -60,10 +60,11 @@ export function leaveWorldForFlow(): void {
 }
 
 /** 돌아갈 길이 남아 있으면 월드로 돌아간다. */
-export function returnToWorldFromFlow(): void {
+export function returnToWorldFromFlow(): boolean {
   const bucket = worldReturn.current();
-  if (bucket.screen === null) return;
+  if (bucket.screen === null) return false;
   release(bucket);
-  if (getWorldStoreSnapshot().lifecycle !== "suspended") return;
+  if (getWorldStoreSnapshot().lifecycle !== "suspended") return false;
   enterTheWorld({ reducedMotion: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true });
+  return true;
 }

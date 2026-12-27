@@ -1,3 +1,4 @@
+import { getState } from "../integration/store.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
@@ -174,22 +175,23 @@ export function CompanionFlow({ navigation, shown, onLeave }: {
   const leave = useRef(onLeave);
   leave.current = onLeave;
   useEffect(() => {
+    if (!shown) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const root = rootRef.current;
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !root) return;
       const focused = document.activeElement;
-      if (root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
+      if (getState().objectiveRecordSearchOpen || root.inert || focused !== null && focused !== document.body && !root.contains(focused) && !focused.matches(".companion-flow-admiral")) return;
       if (getConsoleAreaPopupRoot()?.childElementCount || root.querySelector("[data-holds-escape]")) return;
       event.preventDefault();
       leave.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [shown]);
 
   return (
     <div ref={rootRef} className="companion-flow" tabIndex={-1} data-testid="companion-flow" data-behind-chat={!shown || undefined} inert={!shown || undefined}>
-      <CommandBoardStage navigation={navigation} />
+      <CommandBoardStage navigation={navigation} visible={shown} />
     </div>
   );
 }

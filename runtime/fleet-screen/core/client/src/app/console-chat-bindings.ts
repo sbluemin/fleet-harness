@@ -1,13 +1,30 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef } from "react";
 import type { AdmiralTalkEvent, AdmiralTalkForm } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 import { bindAdmiralChat, setAdmiralComposing } from "../../../../features/admiral/client/admiral-state.js";
 import { bindFlowWindow, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { getConversationSurface, openConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
+import { getActiveStageViewId, openStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { focusObjective } from "../integration/store.js";
 import { showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalScreenSlots } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import { WindowChatContext } from "./window-chat-context.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "./flow-world-return.js";
+
+/** 구성원 본문이나 도구처럼 채팅의 상대 선택 밖에서 플로우로 들어온 경우의 복귀 경로. */
+function captureDestination(server: ServerStore): () => void {
+  const surface = getConversationSurface(server);
+  const subjectId = getConversationSubject()?.id;
+  const stage = getActiveStageViewId();
+  return () => {
+    if (surface) openConversationSurface(surface.surfaceId, surface.params, server);
+    else if (subjectId) focusObjective(subjectId, { keepBody: true });
+    if (stage) openStageView(stage);
+  };
+}
 
 /** 페이지와 창 모두 지금 보고 있는 서버의 대화에서 링크와 단축키를 받는다. */
 export function useConsoleChatBindings(
@@ -16,8 +33,16 @@ export function useConsoleChatBindings(
   form: AdmiralTalkForm = "chat",
   visible = true,
 ): void {
+  const floating = useContext(WindowChatContext) !== null;
   const world = useProvidedFeatureRegistry()?.theWorld;
   const companion = useOptionalScreenSlots()?.shell.companion;
+  const returnFromFlow = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    if (!visible) {
+      returnFromFlow.current = null;
+      closeCommandBoard(server);
+    }
+  }, [server, visible]);
 
   useEffect(() => {
     if (!companion?.setWorldVisible || !world) return;
@@ -61,13 +86,17 @@ export function useConsoleChatBindings(
     isShown: () => visible && form === "chat" && world?.getContext() !== "world",
     show: () => {
       const fromWorld = world?.getContext() === "world";
-      showConsoleChat();
+      returnFromFlow.current = !visible && !fromWorld ? captureDestination(server) : null;
+      if (!visible || fromWorld) showConsoleChat();
       if (fromWorld) leaveWorldForFlow();
       if (form !== "chat") send({ type: "flow" });
     },
     close: () => {
       closeCommandBoard(server);
-      returnToWorldFromFlow();
+      const restore = returnFromFlow.current;
+      returnFromFlow.current = null;
+      if (restore) restore();
+      else if (!returnToWorldFromFlow() && floating) send({ type: "close" });
     },
-  }), [form, send, server, visible, world]);
+  }), [floating, form, send, server, visible, world]);
 }

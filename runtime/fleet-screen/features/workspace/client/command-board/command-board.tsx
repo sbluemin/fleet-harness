@@ -1,3 +1,4 @@
+import { getState as getConsoleState } from "../../../../core/client/src/integration/store.js";
 import { getT as getObjectiveT } from "../../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
@@ -700,7 +701,7 @@ function useBoardPopupDismiss(
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
-export function CommandBoardStage({ navigation }: { readonly navigation: FlowNavigation }) {
+export function CommandBoardStage({ navigation, visible = true }: { readonly navigation: FlowNavigation; readonly visible?: boolean }) {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
@@ -963,9 +964,9 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
 
   // 전역 키보드: 팝업 층이 모두 닫힌 뒤의 인라인 빠른 추가·검색 Esc + `/` 검색 열기
   useEffect(() => {
+    if (!visible || !store.open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      // 대화 뒤에 물러나 있는 동안에는 듣지 않는다.
-      if (event.defaultPrevented || !store.open) return;
+      if (event.defaultPrevented || getConsoleState().objectiveRecordSearchOpen) return;
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();
@@ -990,7 +991,7 @@ export function CommandBoardStage({ navigation }: { readonly navigation: FlowNav
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard, store.open]);
+  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard, store.open, visible]);
 
   const inTriage = store.viewMode === "triage";
   // Grouped lanes still share the board unless filtered to one owner.
