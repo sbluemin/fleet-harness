@@ -32,7 +32,7 @@ import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDial
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
 import { chooseWindowsStartup, type StartupChoices } from "./windows-startup.js";
-import { chooseStartupConsole, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
+import { chooseStartupConsole, pushEntrySnapshot, waitForEntryAction, waitForEntryClose, type EntryPalette } from "./entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
@@ -1127,6 +1127,7 @@ async function boot(): Promise<void> {
     });
     // 시작·종료 판은 수동적이다. Console 위에 합성할 뿐 항해·팝업·브리지 통로는 없다.
     view.setBackgroundColor("#00000000");
+    view.setBorderRadius(12);
     view.webContents.on("will-navigate", (event) => event.preventDefault());
     view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     return view;
@@ -2239,6 +2240,7 @@ async function boot(): Promise<void> {
           layout();
           current.base.on("resize", layout);
           current.stack.presentVeil(choice);
+          void waitForEntryClose(contents, lang).then((clicked) => { if (clicked) cancel(); });
           contents.focus();
           return await chooseStartupConsole(contents, { ...choices, lang, switching: true });
         } finally {
@@ -2615,6 +2617,15 @@ async function boot(): Promise<void> {
         // attached/nonzero 뷰에서 먼저 적재해야 프레임이 멎지 않는다. 최상단 판이 아래 Console로의 입력을 막는다.
         createdWindow.stack.presentVeil(startupEntry);
         await startupEntry.webContents.loadFile(desktopResources.entryPagePath);
+        const entry = startupEntry;
+        const listenForClose = (): void => {
+          void waitForEntryClose(entry.webContents, entryLanguage).then((clicked) => {
+            if (!clicked || quitting || startupEntry !== entry || createdWindow.isDestroyed()) return;
+            createdWindow.base.close();
+            listenForClose();
+          });
+        };
+        listenForClose();
         if (!startInactive) startupEntry.webContents.focus();
         return createdWindow;
       },

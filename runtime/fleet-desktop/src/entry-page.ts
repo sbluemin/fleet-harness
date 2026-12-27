@@ -465,3 +465,18 @@ export function clampProgress(progress: number): number {
 function serializeSnapshot(snapshot: unknown): string {
   return JSON.stringify(snapshot).replace(/[<>&\u2028\u2029]/g, (character) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" })[character] ?? character);
 }
+
+/** 진입 문서에는 브리지를 붙이지 않는다. 이 문서가 살아 있는 동안 한 번의 닫기만 받는다. */
+export async function waitForEntryClose(contents: WebContents, lang: string): Promise<boolean> {
+  try {
+    return await contents.executeJavaScript(`new Promise(resolve => {
+      const close = document.getElementById("entry-close");
+      if (!close) return resolve(false);
+      close.setAttribute("aria-label", ${lang === "ko" ? '"닫기"' : '"Close"'});
+      close.hidden = false;
+      close.addEventListener("click", () => resolve(true), { once: true });
+    })`) === true;
+  } catch {
+    return false;
+  }
+}

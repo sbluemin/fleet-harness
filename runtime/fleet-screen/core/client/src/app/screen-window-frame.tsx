@@ -678,6 +678,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           data-form={shownForm}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
           onPointerDown={handleShellPointerDown}
+          onDoubleClick={(event) => {
+            if (ui.form === "chat" && shell.window && startsChatMove(event)) shell.window.toggleMaximize();
+          }}
           onClick={handleShellClick}
         >
           <WindowChatContext.Provider value={{
