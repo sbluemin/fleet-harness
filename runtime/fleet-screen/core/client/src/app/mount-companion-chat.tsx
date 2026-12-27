@@ -179,6 +179,8 @@ export interface CompanionQuickSize {
   readonly drawn: boolean;
   /** 카드 밖에 띄운 말풍선 각각의 자리(창 왼쪽 위 DIP). */
   readonly bubbles?: readonly CompanionBounds[];
+  /** 움직임 중 출발·도착·사라지는 말풍선까지 포함한 표시 영역(창 왼쪽 위 DIP). */
+  readonly bubbleVisuals?: readonly CompanionBounds[];
 }
 
 /** 콘솔 창에서 넘긴 플로우 열기·닫기 요청. `nonce`가 바뀔 때마다 적용한다. */
@@ -637,18 +639,73 @@ function useQuickOverflow(
         right = Math.max(right, box.right - card.right);
         left = Math.max(left, card.left - box.left);
       }
-      const bubbles: CompanionBounds[] = [];
-      for (const bubble of shell.querySelectorAll<HTMLElement>("[data-companion-quick-hit]:not([data-exiting])")) {
-        const box = bubble.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) continue;
-        const x = Math.max(0, Math.floor(box.left * zoom));
-        const y = Math.max(0, Math.floor(box.top * zoom));
-        bubbles.push({
+      const toDipRect = (left: number, top: number, right: number, bottom: number): CompanionBounds | null => {
+        if (right <= left || bottom <= top) return null;
+        const x = Math.max(0, Math.floor(left * zoom));
+        const y = Math.max(0, Math.floor(top * zoom));
+        return {
           x,
           y,
-          width: Math.max(1, Math.ceil(box.right * zoom) - x),
-          height: Math.max(1, Math.ceil(box.bottom * zoom) - y),
-        });
+          width: Math.max(1, Math.ceil(right * zoom) - x),
+          height: Math.max(1, Math.ceil(bottom * zoom) - y),
+        };
+      };
+      const readTranslateY = (el: HTMLElement): number => {
+        const raw = window.getComputedStyle(el).transform;
+        if (!raw || raw === "none") return 0;
+        if (typeof DOMMatrixReadOnly === "function") {
+          try {
+            const v = new DOMMatrixReadOnly(raw).m42;
+            return Number.isFinite(v) ? v : 0;
+          } catch {
+            return 0;
+          }
+        }
+        return 0;
+      };
+      const bubbles: CompanionBounds[] = [];
+      const bubbleVisuals: CompanionBounds[] = [];
+      let hasTransientVisual = false;
+      const stack = shell.querySelector<HTMLElement>("[data-testid='companion-quick-bubbles']");
+      const stackRect = stack?.getBoundingClientRect() ?? null;
+      const stackShiftY = stack ? readTranslateY(stack) : 0;
+      const stackRestingLeft = stackRect ? stackRect.left : 0;
+      const stackRestingTop = stackRect ? stackRect.top - stackShiftY : 0;
+
+      for (const bubble of shell.querySelectorAll<HTMLElement>("[data-companion-quick-hit]:not([data-exiting])")) {
+        const currentBox = bubble.getBoundingClientRect();
+        if (currentBox.width === 0 || currentBox.height === 0) continue;
+        // 변환 전 도착 자리(resting)를 클릭 영역으로 삼고, 움직이는 중에는 출발·도착 자리를 모두 표시 영역에 넣어 잘림을 막는다.
+        const resting = stackRect && bubble.offsetWidth > 0 && bubble.offsetHeight > 0
+          ? toDipRect(
+              stackRestingLeft + bubble.offsetLeft,
+              stackRestingTop + bubble.offsetTop,
+              stackRestingLeft + bubble.offsetLeft + bubble.offsetWidth,
+              stackRestingTop + bubble.offsetTop + bubble.offsetHeight,
+            )
+          : toDipRect(currentBox.left, currentBox.top, currentBox.right, currentBox.bottom);
+        const current = toDipRect(currentBox.left, currentBox.top, currentBox.right, currentBox.bottom);
+        if (resting) {
+          bubbles.push(resting);
+          bubbleVisuals.push(resting);
+        }
+        if (current && resting && (
+          Math.abs(current.x - resting.x) > 1
+          || Math.abs(current.y - resting.y) > 1
+          || Math.abs(current.width - resting.width) > 1
+          || Math.abs(current.height - resting.height) > 1
+        )) {
+          hasTransientVisual = true;
+          bubbleVisuals.push(current);
+        }
+      }
+      for (const ghost of shell.querySelectorAll<HTMLElement>(".companion-quick-bubble[data-exiting='true']")) {
+        const box = ghost.getBoundingClientRect();
+        const rect = toDipRect(box.left, box.top - 16, box.right, box.bottom + 16);
+        if (rect) {
+          hasTransientVisual = true;
+          bubbleVisuals.push(rect);
+        }
       }
       const size: CompanionQuickSize = {
         height,
@@ -658,6 +715,7 @@ function useQuickOverflow(
         left: Math.ceil(left * zoom),
         drawn,
         ...(bubbles.length > 0 ? { bubbles } : {}),
+        ...(hasTransientVisual && bubbleVisuals.length > 0 ? { bubbleVisuals } : {}),
       };
       const key = JSON.stringify(size);
       if (key === told) return;
@@ -686,12 +744,14 @@ function useQuickOverflow(
     if (bubbleStack) sizes?.observe(bubbleStack);
     shell.addEventListener("animationend", later, true);
     shell.addEventListener("transitionend", later, true);
+    shell.addEventListener("fleet-quick-bubbles-settled", later, true);
     measure();
     return () => {
       changes.disconnect();
       sizes?.disconnect();
       shell.removeEventListener("animationend", later, true);
       shell.removeEventListener("transitionend", later, true);
+      shell.removeEventListener("fleet-quick-bubbles-settled", later, true);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(drawing);
     };

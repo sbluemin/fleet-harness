@@ -354,6 +354,7 @@ export function QuickAdmiralBubbleStack({
         activeAnimsRef.current.set(id, anim);
         const cleanup = (): void => {
           if (activeAnimsRef.current.get(id) === anim) activeAnimsRef.current.delete(id);
+          root.dispatchEvent(new CustomEvent("fleet-quick-bubbles-settled", { bubbles: true }));
         };
         anim.onfinish = cleanup;
         anim.oncancel = cleanup;
@@ -380,6 +381,7 @@ export function QuickAdmiralBubbleStack({
           stackAnimRef.current = anim;
           const cleanup = (): void => {
             if (stackAnimRef.current === anim) stackAnimRef.current = null;
+            root.dispatchEvent(new CustomEvent("fleet-quick-bubbles-settled", { bubbles: true }));
           };
           anim.onfinish = cleanup;
           anim.oncancel = cleanup;

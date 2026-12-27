@@ -581,6 +581,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let chatOverflow: CompanionChatOverflow = NO_CHAT_OVERFLOW;
   /** 퀵 입력 카드 밖에 띄운 말풍선 각각의 자리(창 왼쪽 위 DIP). 빈 곳 클릭 통과와 Windows 창 모양에 쓴다. */
   let quickBubbles: readonly CompanionBounds[] = [];
+  /** 움직임 중 출발·도착·사라지는 말풍선까지 포함한 Windows 창 모양 영역. */
+  let quickBubbleVisuals: readonly CompanionBounds[] = [];
   /** 창 왼쪽 위에서 잰 카드의 자리. 창을 끌면 카드도 함께 간다. */
   let roomSize = { width: 0, height: 0 };
   let cardInRoom: CompanionBounds = { x: 0, y: 0, width: 0, height: 0 };
@@ -923,9 +925,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return pointInRects(x - room.x, y - room.y, quickBubbles);
   };
 
-  /** Windows 창 모양에 넣을 말풍선 영역. 그림자와 여닫기 움직임이 잘리지 않게 둘레 여유를 둔다. */
-  const quickBubbleShapes = (roomWidth: number, roomHeight: number): CompanionBounds[] =>
-    quickBubbles.map((rect) => {
+  /** Windows 창 모양에 넣을 말풍선 영역. 움직임 중 출발·도착·사라지는 말풍선과 그림자가 잘리지 않게 둘레 여유를 둔다. */
+  const quickBubbleShapes = (roomWidth: number, roomHeight: number): CompanionBounds[] => {
+    const rects = quickBubbleVisuals.length > 0 ? quickBubbleVisuals : quickBubbles;
+    return rects.map((rect) => {
       const x = Math.max(0, rect.x - DECK_RIM);
       const y = Math.max(0, rect.y - DECK_RIM);
       return {
@@ -935,6 +938,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         height: Math.max(1, Math.min(roomHeight, rect.y + rect.height + DECK_RIM) - y),
       };
     });
+  };
 
   /** 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
   const applyChatHits = (): void => {
@@ -1853,6 +1857,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const shouldRelease = quickCloseReleases;
     stopQuickFold();
     quickBubbles = [];
+    quickBubbleVisuals = [];
     if (!chatOpen && deckFoldTimer === null && chatFoldTimer === null && foldTimer === null) {
       hideChatWindow();
       if (shouldRelease) releaseChatFocus();
@@ -1864,6 +1869,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (foldTimer === null) return;
     stopFold();
     quickBubbles = [];
+    quickBubbleVisuals = [];
     emitChatTargetChanged();
     if (foldReleases) releaseChatFocus();
     // 안쪽이 스스로 비운 뒤에 숨긴다. 그림이 남은 채 숨기면 다음에 뜰 때 비친다.
@@ -2014,12 +2020,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyChatHits();
       } else {
         quickBubbles = [];
+        quickBubbleVisuals = [];
         endDeckFold();
         endChatHop();
         hideChatWindow();
       }
     } else {
       quickBubbles = [];
+      quickBubbleVisuals = [];
       endChatHop();
     }
     // macOS에서는 app.hide()를 호출하면 app.isHidden()=true가 되어 overlayWindow까지 OS 레벨에서
@@ -2426,7 +2434,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setTalk(next);
     if (next.form !== "deck") chatPlanning = false;
     if (next.form !== "chat") chatPlaced = null;
-    if (next.form !== "quick") quickBubbles = [];
+    if (next.form !== "quick") {
+      quickBubbles = [];
+      quickBubbleVisuals = [];
+    }
     chatMayHoldDraft = true;
     chatConnectionId = connectionId;
     if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
@@ -2463,6 +2474,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       quickHeight = QUICK_DEFAULT_HEIGHT;
       chatOverflow = NO_CHAT_OVERFLOW;
       quickBubbles = [];
+      quickBubbleVisuals = [];
       quickStage = "waiting";
       quickMeasured = false;
       showQuickAfter(QUICK_SHOWN_TIMEOUT_MS);
@@ -2928,16 +2940,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       });
     },
 
-    setQuickSize({ height, drawn, bubbles, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
+    setQuickSize({ height, drawn, bubbles, bubbleVisuals, ...overflow }: CompanionQuickSizeInput): { readonly ok: true } {
       if (talk.form !== "quick") return { ok: true };
       chatOverflow = overflow;
       const nextBubbles = bubbles ?? [];
-      const bubblesChanged = nextBubbles.length !== quickBubbles.length
-        || nextBubbles.some((b, i) => {
-          const prev = quickBubbles[i]!;
-          return b.x !== prev.x || b.y !== prev.y || b.width !== prev.width || b.height !== prev.height;
+      const nextVisuals = bubbleVisuals ?? [];
+      const sameRects = (a: readonly CompanionBounds[], b: readonly CompanionBounds[]): boolean =>
+        a.length === b.length && a.every((r, i) => {
+          const prev = b[i]!;
+          return r.x === prev.x && r.y === prev.y && r.width === prev.width && r.height === prev.height;
         });
+      const bubblesChanged = !sameRects(nextBubbles, quickBubbles);
+      const visualsChanged = !sameRects(nextVisuals, quickBubbleVisuals);
       quickBubbles = nextBubbles;
+      quickBubbleVisuals = nextVisuals;
       const first = !quickMeasured && height > 0;
       if (first || (height > 0 && height !== quickHeight)) {
         quickMeasured = true;
@@ -2949,6 +2965,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       } else if (bubblesChanged) {
         applyChatHits();
         emitChatTargetChanged();
+      } else if (visualsChanged) {
+        applyChatHits();
       } else applyChatHits();
       if (drawn) showQuickAfter(DRAWN_MS / 2);
       return { ok: true };

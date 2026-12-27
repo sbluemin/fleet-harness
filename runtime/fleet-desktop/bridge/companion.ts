@@ -268,6 +268,8 @@ export interface CompanionQuickSizeInput {
   readonly drawn: boolean;
   /** 카드 밖에 띄운 말풍선 각각의 자리(창 왼쪽 위 DIP). 빈 곳 클릭 통과와 Windows 창 모양에 쓴다. */
   readonly bubbles?: readonly CompanionBounds[];
+  /** 움직임 중 출발·도착·사라지는 말풍선까지 포함한 표시 영역(창 왼쪽 위 DIP). Windows 창 모양이 움직임을 자르지 않게 쓴다. */
+  readonly bubbleVisuals?: readonly CompanionBounds[];
 }
 
 export interface CompanionPickedImages {
@@ -608,12 +610,14 @@ const isSpan = (value: unknown, limit = MAX_QUICK_SPAN, from = 0): value is numb
 
 function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { height, top, right, bottom, left, drawn, bubbles } = raw;
+  const { height, top, right, bottom, left, drawn, bubbles, bubbleVisuals } = raw;
   if (!(isSpan(height) && isSpan(top) && isSpan(right) && isSpan(bottom) && isSpan(left) && typeof drawn === "boolean")) {
     return null;
   }
   const validBubbles = bubbles === undefined ? undefined : readShape(bubbles, 16);
   if (bubbles !== undefined && validBubbles === null) return null;
+  const validVisuals = bubbleVisuals === undefined ? undefined : readShape(bubbleVisuals, 32);
+  if (bubbleVisuals !== undefined && validVisuals === null) return null;
   return {
     height: Math.ceil(height),
     top: Math.ceil(top),
@@ -622,6 +626,7 @@ function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
     left: Math.ceil(left),
     drawn,
     ...(validBubbles ? { bubbles: validBubbles } : {}),
+    ...(validVisuals ? { bubbleVisuals: validVisuals } : {}),
   };
 }
 
