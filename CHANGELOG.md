@@ -5,6 +5,30 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.381.0] - 2026-12-27
+
+### fleet-console
+
+#### Changed
+- The World's alpine trail now winds through snow-laden firs past a timber lodge, a bell tower and more detailed trail markers.
+- The World's snowy mountain now has deep blue glacial ice, hanging icicles and footprints in packed snow.
+- The Admiral greets you from the center of an empty conversation again.
+
+#### Fixed
+- In The World, Commodores return to their villages after three minutes without active work, and only working Commanders stay at the harbor.
+
+### fleet-desktop
+
+#### Changed
+- The desktop window is the Admiral's chat again. It opens beside the Admiral at the familiar chat size instead of the size of the old main window, and remembers the size you choose.
+- Chat stays above other apps again, including full-screen apps on Mac. Double-click the top of the chat to fill the screen when you want other windows to be able to cover it.
+
+#### Fixed
+- On Mac, the opposite edge of the Companion chat window now stays in place when you resize it. On Windows, it stays in place while you shrink the window, but can still shift briefly when you enlarge it from the top or left.
+- Opening chat from the Admiral's Chat button no longer jumps sideways or briefly shows the previous chat.
+- On Mac, chat no longer flickers when it opens from the Admiral or quick input. Quick input grows into the chat in one motion.
+- On Windows, Companion chat now reopens at its original size and returns to its previous size and position when you double-click the header again.
+
 ## [1.380.1] - 2026-12-27
 
 ### fleet-console
