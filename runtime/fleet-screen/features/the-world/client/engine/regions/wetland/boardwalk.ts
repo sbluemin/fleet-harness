@@ -4,7 +4,6 @@ import { BANK, DECK, HALF_WIDTH, HALL, PIER, centerV, columns, deckY, lamps, noi
 
 const BEAM = 0x733e27;
 const GOLD = 0xffb647;
-const TEAL = 0x167879;
 const ROOF = 0x234c70;
 const PLANKS = [0xd88c4a, 0xe6a15b, 0xc47a43, 0xd99654];
 
@@ -13,7 +12,7 @@ function ringPoint(i: number, radius: number, y: number): Vec3 {
   return [HALL.u + Math.cos(a) * radius, y, HALL.v + Math.sin(a) * radius];
 }
 
-/** Keep the octagonal pavilion and the stringers in view during the approach. */
+/** Keep the deck stringers in view during the approach. */
 export function skyline(kit: PaintKit): void {
   for (let u = -BANK; u < BANK; u += 2) {
     const dv = centerV(u + 2) - centerV(u);
@@ -22,20 +21,6 @@ export function skyline(kit: PaintKit): void {
   }
   kit.box(BEAM, [PIER.u, DECK - 0.34, 17], [5.6, 0.32, 11.8]);
   kit.box(BEAM, [HALL.u, DECK - 0.34, HALL.v], [13.8, 0.32, 13.8]);
-  for (const { u, v } of columns) kit.cylinder(0xa64828, [u, 3.5, v], 0.24, 0.34, 7.2, 8);
-
-  kit.frame(HALL.u, 0, HALL.v, Math.PI / 8, () => {
-    kit.cylinder(BEAM, [0, 6.9, 0], 8.95, 7.4, 0.55, 8);
-    kit.cylinder(GOLD, [0, 7.22, 0], 9.1, 9, 0.13, 8);
-    kit.cylinder(TEAL, [0, 7.65, 0], 5.6, 9.1, 0.75, 8);
-    kit.cylinder(ROOF, [0, 8.88, 0], 2.6, 5.6, 1.72, 8);
-    kit.cylinder(BEAM, [0, 10.15, 0], 2.3, 2.6, 0.85, 8);
-    kit.cylinder(GOLD, [0, 10.62, 0], 4.15, 3.8, 0.16, 8);
-    kit.cylinder(TEAL, [0, 11.12, 0], 2.35, 4.15, 0.84, 8);
-    kit.cone(ROOF, [0, 12.64, 0], 2.35, 2.2, 8);
-    kit.ball(GOLD, [0, 13.7, 0], [1, 1.35, 1]);
-    kit.cone(GOLD, [0, 14.55, 0], 0.25, 1.55, 6);
-  });
 }
 
 function lantern(kit: PaintKit, u: number, y: number, v: number): void {
@@ -47,24 +32,11 @@ function lantern(kit: PaintKit, u: number, y: number, v: number): void {
 }
 
 function pavilion(kit: PaintKit): void {
-  columns.forEach(({ u, v, angle }, i) => {
-    for (const y of [1.25, 6.26]) kit.cylinder(TEAL, [u, y, v], 0.46, 0.46, 0.42);
-    for (const y of [1.51, 5.99]) kit.cylinder(GOLD, [u, y, v], 0.4, 0.4, 0.1);
-    kit.rod(BEAM, ringPoint(i, 5.9, 6.41), ringPoint(i + 1, 5.9, 6.41), 0.25, 8);
-    kit.rod(BEAM, [u, 5.3, v], ringPoint(i, 7.65, 6.8), 0.17);
-    kit.rod(TEAL, ringPoint(i, 2.5, 9.83), ringPoint(i, 5.6, 8.1), 0.18);
-    kit.rod(TEAL, ringPoint(i, 5.6, 8.1), ringPoint(i, 9.25, 7.37), 0.18);
-    kit.rod(GOLD, ringPoint(i, 9.15, 7.37), ringPoint(i, 9.95, 7.92), 0.14);
+  columns.forEach(({ angle }, i) => {
     const [x, , z] = ringPoint(i, 8.25, 0);
     kit.rod(BEAM, [x, 6.97, z], [x, 6.04, z], 0.04);
     lantern(kit, x, 5.42, z);
     kit.box(0xd03924, [x, 4.49, z], [0.11, 0.72, 0.11], [0, -angle, 0]);
-    if (i === 3 || i === 7) return;
-    for (const y of [1.48, 2.23]) kit.rod(BEAM, ringPoint(i, 5.9, y), ringPoint(i + 1, 5.9, y), 0.1);
-    for (let j = 1; j < 7; j++) {
-      const next = columns[(i + 1) % 8]!;
-      kit.box(0xab5928, [u + (next.u - u) * j / 7, 1.85, v + (next.v - v) * j / 7], [0.1, 0.74, 0.1]);
-    }
   });
   kit.rod(BEAM, [HALL.u, 6.94, HALL.v], [HALL.u, 5.65, HALL.v], 0.06);
   lantern(kit, HALL.u, 5.1, HALL.v);

@@ -12,18 +12,18 @@ import {
   type MeshStandardMaterial,
 } from "three";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
+import { landmark } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
 import { preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
 import {
   buildBush,
   buildFallenGiantGrowth,
-  buildFarTower,
   buildGlowGeometry,
   buildGlowMushroom,
   buildGlowPools,
   buildLightShafts,
-  buildRuinsGeometry,
-  buildTowerGeometry,
+  buildRuins,
+  buildTowerRubble,
 } from "./forest-geometry.js";
 import { FOREST_LAMPS } from "./forest-ground.js";
 import {
@@ -177,12 +177,14 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     return mesh;
   };
   const towerY = ground(TOWER.x, TOWER.z);
-  solid(buildTowerGeometry(), stone).position.set(TOWER.x, towerY, TOWER.z);
+  const tower = landmark(ctx, "Keep");
+  tower.position.set(TOWER.x, towerY, TOWER.z);
+  root.add(tower, buildRuins(ctx));
   withTree(root, "forest-tower", (tree) => {
     solid(tree.trunk, bark).position.set(TOWER.x, towerY, TOWER.z);
     if (tree.crown) solid(tree.crown, crown).position.set(TOWER.x, towerY, TOWER.z);
   });
-  solid(buildRuinsGeometry(ground), stone);
+  solid(buildTowerRubble(ground), stone);
   withTree(root, "forest-fallen-giant", ({ trunk }) => {
     // 모델의 +X 축을 쓰러진 방향에 맞추고 기존 새순·버섯처럼 지면을 따라 굽힌다.
     const { ax, az, bx, bz, radiusA, radiusB } = FALLEN_GIANT;
@@ -269,7 +271,7 @@ export function createForestFar(ctx: RegionStageContext): RegionStage {
     });
   }
   const towerY = ctx.groundHeight(TOWER.x, TOWER.z);
-  const tower = new Mesh(buildFarTower(), ruinStone(ctx));
+  const tower = landmark(ctx, "KeepFar", true);
   tower.position.set(TOWER.x, towerY, TOWER.z);
   root.add(tower);
   withTree(root, "forest-tower", (tree) => {

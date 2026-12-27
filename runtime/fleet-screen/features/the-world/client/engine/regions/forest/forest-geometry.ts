@@ -3,18 +3,19 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   Euler,
+  Group,
   Matrix4,
   Quaternion,
   SphereGeometry,
   Vector3,
 } from "three";
 import { getUnitGeometries } from "../../instanced-buckets.js";
+import { landmark } from "../landmark-model.js";
+import type { RegionStageContext } from "../region-contract.js";
 import {
   AVENUE_COLUMNS,
-  AVENUE_COLUMN_R,
   FALLEN_GIANT,
   GATE,
   GATE_PILLAR_OFFSET,
@@ -112,14 +113,12 @@ class PartMerger {
 
 /** 임시 프리미티브를 만들고, 합친 뒤 버린다. */
 function withPrimitives<T>(
-  assemble: (prim: { box: BufferGeometry; drum: BufferGeometry; ball: BufferGeometry; cap: BufferGeometry; cone: BufferGeometry }) => T,
+  assemble: (prim: { box: BufferGeometry; drum: BufferGeometry; cap: BufferGeometry }) => T,
 ): T {
   const prim = {
     box: new BoxGeometry(1, 1, 1),
     drum: new CylinderGeometry(0.5, 0.5, 1, 12),
-    ball: new SphereGeometry(0.5, 16, 11),
     cap: new SphereGeometry(0.5, 9, 6),
-    cone: new ConeGeometry(0.5, 1, 7),
   };
   try {
     return assemble(prim);
@@ -156,59 +155,9 @@ export function buildBush(): BufferGeometry {
 // ─── 고대 탑 ───────────────────────────────────────────────────────────────
 
 const STONE_TONES = [0xcbc3a4, 0xb3b59f, 0xd9cda8, 0xa2ab98] as const;
-const COURSE = 1.35;
-const BLOCKS = 15;
-/** 무너진 꼭대기에 나무가 뿌리내린 높이. */
 
-/** 각도별로 남은 벽 높이. 남서쪽이 크게 무너져 멀리서도 비스듬한 윤곽이 남는다. */
-function wallTop(angle: number): number {
-  return 38 + 3.8 * Math.cos(angle - 0.9) + 0.9 * Math.sin(angle * 3);
-}
 function towerRadius(y: number): number {
   return 5.9 - 0.034 * y;
-}
-
-export function buildTowerGeometry(): BufferGeometry {
-  return withPrimitives(({ box, drum, cone }) => {
-    const parts = new PartMerger();
-    parts.add(drum, [0, 0.1, 0], [13.6, 1.6, 13.6], { color: 0xb9bdb2, moss: 0.75 });
-    parts.add(drum, [0, 1.15, 0], [12.7, 0.7, 12.7], { color: 0xd0cfc0, moss: 0.6 });
-    // 블록 사이로 하늘이 비치지 않게 막는 안쪽 심
-    parts.add(drum, [0, 17.2, 0], [8.1, 32.4, 8.1], { color: 0x77827c });
-    for (let row = 0; row * COURSE + 1.5 < 43; row += 1) {
-      const y = 1.5 + (row + 0.5) * COURSE;
-      const band = row === 5 || row === 11 || row === 17 || row === 23;
-      const radius = towerRadius(y) + (band ? 0.32 : 0);
-      for (let i = 0; i < BLOCKS; i += 1) {
-        const angle = ((i + (row % 2) * 0.5) / BLOCKS) * Math.PI * 2;
-        const roll = hash2(i * 3.1 + row, row * 1.7);
-        if (y > wallTop(angle) - roll * 1.6) continue;
-        // 남쪽(+z) 문 자리
-        if (row < 3 && Math.abs(Math.atan2(Math.cos(angle), Math.sin(angle))) < 0.33) continue;
-        const depth = 1.5 + roll * 0.22;
-        parts.add(
-          box,
-          [Math.cos(angle) * (radius - depth * 0.5 + roll * 0.16), y, Math.sin(angle) * (radius - depth * 0.5 + roll * 0.16)],
-          [depth, COURSE * 0.94, ((Math.PI * 2 * radius) / BLOCKS) * (0.925 + roll * 0.04)],
-          {
-            color: band ? 0xe0d3aa : STONE_TONES[Math.floor(roll * STONE_TONES.length)]!,
-            rotation: [0, -angle + (roll - 0.5) * 0.05, (roll - 0.5) * 0.03],
-            moss: 0.42 + 0.4 * (1 - smoothstep(2, 9, y)),
-          },
-        );
-      }
-    }
-    // 문틀과 상인방, 그 위 박공돌
-    parts.add(box, [0, 3.1, 4.75], [3.4, 4.0, 0.9], { color: 0x6b4a30 });
-    for (const x of [-0.75, 0, 0.75]) parts.add(box, [x, 3.0, 5.22], [0.66, 3.5, 0.14], { color: 0x8a6240 });
-    for (const side of [-1, 1]) {
-      parts.add(box, [side * 1.55, 3.0, 5.95], [0.8, 3.5, 1.1], { color: 0xe0d3aa, moss: 0.4 });
-    }
-    parts.add(box, [0, 5.05, 5.95], [4.5, 0.85, 1.25], { color: 0xe0d3aa, moss: 0.8 });
-    parts.add(cone, [0, 6.05, 5.75], [3.2, 1.3, 1.2], { color: 0xd9d6c4, rotation: [0, Math.PI / 7, 0], moss: 0.7 });
-    parts.add(box, [0, 0.55, 6.9], [4.2, 0.5, 1.2], { color: 0xcac8b8, moss: 0.5 });
-    return parts.build();
-  });
 }
 
 /** 밤에 따뜻하게 빛나는 문 안쪽과 창. 탑과 비석이 함께 쓴다. */
@@ -236,71 +185,31 @@ export function buildGlowGeometry(ground: GroundHeight): BufferGeometry {
   });
 }
 
-/** 원경 탑: 무너진 윤곽과 색만 남긴다. */
-export function buildFarTower(): BufferGeometry {
-  return withPrimitives(({ box, drum }) => {
-    const parts = new PartMerger();
-    parts.add(drum, [0, 16.5, 0], [11, 33, 11], { color: 0xd3d1c0, moss: 0.4 });
-    for (let i = 0; i < 8; i += 1) {
-      const angle = (i / 8) * Math.PI * 2;
-      const top = wallTop(angle);
-      parts.add(box, [Math.cos(angle) * 4, (32.5 + top) * 0.5, Math.sin(angle) * 4], [1.4, top - 32.5, 3.4], {
-        color: STONE_TONES[i % STONE_TONES.length]!, rotation: [0, -angle, 0], moss: 0.4,
-      });
-    }
-    return parts.build();
-  });
+/** 돌문과 수호상은 지형에 맞춰 놓고, 같은 모양의 기둥과 비석은 각각 한 번에 그린다. */
+export function buildRuins(ctx: RegionStageContext): Group {
+  const root = new Group();
+  const ground = ctx.groundHeight;
+  const gate = landmark(ctx, "Gate");
+  const gateY = Math.min(
+    ground(GATE.x - GATE_PILLAR_OFFSET, GATE.z), ground(GATE.x + GATE_PILLAR_OFFSET, GATE.z)) - 0.25;
+  gate.position.set(GATE.x, gateY, GATE.z);
+  gate.rotation.y = GATE.yaw;
+  const guardian = landmark(ctx, "Guardian");
+  guardian.position.set(GUARDIAN.x, ground(GUARDIAN.x, GUARDIAN.z), GUARDIAN.z);
+  guardian.rotation.y = GUARDIAN.yaw;
+  const columns = landmark(ctx, "Column", false, AVENUE_COLUMNS.map(({ x, z, yaw, scale }) =>
+    new Matrix4().makeRotationY(yaw).scale(new Vector3(1, (0.38 + Math.round(scale / 0.95) * 0.95) / 3.15, 1))
+      .setPosition(x, ground(x, z), z)));
+  const tablets = landmark(ctx, "Tablet", false, STELE_STONES.map(({ x, z, yaw, scale }) =>
+    new Matrix4().makeRotationY(yaw).scale(new Vector3(scale, scale, scale)).setPosition(x, ground(x, z), z)));
+  root.add(gate, guardian, columns, tablets);
+  return root;
 }
 
-// ─── 돌문 · 옛길 · 비석 · 수호상 ───────────────────────────────────────────
-
-export function buildRuinsGeometry(ground: GroundHeight): BufferGeometry {
-  return withPrimitives(({ box, drum, ball }) => {
+export function buildTowerRubble(ground: GroundHeight): BufferGeometry {
+  return withPrimitives(({ box }) => {
     const parts = new PartMerger();
     const tone = (seed: number): number => STONE_TONES[Math.floor(hash2(seed, 4.2) * STONE_TONES.length)]!;
-
-    // 돌문: 왼쪽은 아치가 살아 있고 오른쪽은 어깨까지만 남았다.
-    const gateY = Math.min(
-      ground(GATE.x - GATE_PILLAR_OFFSET, GATE.z), ground(GATE.x + GATE_PILLAR_OFFSET, GATE.z)) - 0.25;
-    const gate = new Matrix4().makeRotationY(GATE.yaw).setPosition(GATE.x, gateY, GATE.z);
-    for (const side of [-1, 1]) {
-      const x = side * GATE_PILLAR_OFFSET;
-      parts.add(box, [x, 0.4, 0], [2.9, 0.9, 2.7], { color: 0xb9bdb2, moss: 0.8 }, gate);
-      for (let k = 0; k < 5; k += 1) {
-        const roll = hash2(k * 2.3, side * 3.1);
-        parts.add(box, [x + (roll - 0.5) * 0.14, 1.4 + k * 1.02, (0.5 - roll) * 0.12], [2.3 - k * 0.05, 1.0, 2.05 - roll * 0.1], {
-          color: tone(k + side * 7), rotation: [0, (roll - 0.5) * 0.09, 0], moss: 0.5,
-        }, gate);
-      }
-      parts.add(box, [x, 6.2, 0], [2.75, 0.55, 2.45], { color: 0xe0d3aa, moss: 0.85 }, gate);
-    }
-    for (let k = 0; k < 11; k += 1) {
-      // k = 0 이 왼쪽 어깨. 7~9번 홍예석은 떨어져 나갔다.
-      if (k >= 7 && k <= 9) continue;
-      const a = Math.PI - ((k + 0.5) / 11) * Math.PI;
-      const sag = k === 6 ? -0.18 : 0;
-      parts.add(box, [Math.cos(a) * GATE_PILLAR_OFFSET, 6.5 + Math.sin(a) * 3.9 + sag, 0], [1.55, 1.24, 1.9], {
-        color: k === 5 ? 0xe0d3aa : tone(k * 1.9), rotation: [0, 0, a + (k === 6 ? -0.14 : 0)], moss: 0.7,
-      }, gate);
-    }
-    // 떨어진 홍예석은 기둥 바깥에 두어 통로를 막지 않는다.
-    for (const [x, z, turn] of [[6.9, 1.2, 0.7], [6.6, -1.3, 1.9], [-6.7, 1.0, 0.3]] as const) {
-      parts.add(box, [x, 0.6, z], [1.45, 1.1, 1.6], { color: tone(x), rotation: [0.25, turn, 0.18], moss: 0.85 }, gate);
-    }
-
-    for (const column of AVENUE_COLUMNS) {
-      const y = ground(column.x, column.z);
-      const d = AVENUE_COLUMN_R * 2;
-      parts.add(box, [column.x, y + 0.14, column.z], [d * 1.35, 0.5, d * 1.35], { color: 0xb9bdb2, rotation: [0, column.yaw, 0], moss: 0.85 });
-      const drums = Math.max(1, Math.round(column.scale / 0.95));
-      for (let k = 0; k < drums; k += 1) {
-        const last = k === drums - 1;
-        parts.add(drum, [column.x + (hash2(k, column.x) - 0.5) * 0.1, y + 0.38 + (k + 0.5) * 0.95, column.z], [d * (1 - k * 0.02), 0.93, d * (1 - k * 0.02)], {
-          color: tone(k + column.x), rotation: [last ? 0.1 : 0, column.yaw + k, last ? -0.09 : 0], moss: last ? 0.95 : 0.4,
-        });
-      }
-    }
-
     for (const stone of TOWER_RUBBLE) {
       const s = stone.scale;
       const y = ground(stone.x, stone.z);
@@ -313,29 +222,6 @@ export function buildRuinsGeometry(ground: GroundHeight): BufferGeometry {
       }
     }
 
-    for (const stone of STELE_STONES) {
-      const s = stone.scale;
-      const frame = new Matrix4().makeRotationFromEuler(new Euler(0, stone.yaw, 0)).setPosition(stone.x, ground(stone.x, stone.z), stone.z);
-      parts.add(box, [0, 0.12, 0], [s * 0.62, 0.42, s * 0.42], { color: 0xaeb5ab, moss: 0.9 }, frame);
-      parts.add(box, [0, s * 0.43, 0], [s * 0.42, s * 0.88, s * 0.24], { color: tone(stone.x), moss: 0.45 }, frame);
-      parts.add(drum, [0, s * 0.87, 0], [s * 0.42, s * 0.24, s * 0.42], { color: tone(stone.x), rotation: [Math.PI / 2, 0, 0], moss: 0.9 }, frame);
-    }
-
-    // 반쯤 묻혀 잠든 돌 수호상. 북서쪽 길을 바라본다.
-    const guardian = new Matrix4().makeRotationY(GUARDIAN.yaw).setPosition(GUARDIAN.x, ground(GUARDIAN.x, GUARDIAN.z), GUARDIAN.z);
-    const body = 0xcfcfbf;
-    parts.add(ball, [0, 0.9, 0], [5.2, 4.6, 4.6], { color: body, moss: 0.75 }, guardian);
-    parts.add(ball, [0, 3.7, 0.25], [3.9, 3.3, 3.5], { color: 0xdad8c6, moss: 0.85 }, guardian);
-    for (const side of [-1, 1]) {
-      parts.add(ball, [side * 1.25, 5.15, 0.1], [1.0, 1.25, 0.8], { color: body, moss: 0.8 }, guardian);
-      parts.add(ball, [side * 1.75, 1.35, 1.6], [1.3, 1.9, 1.3], { color: body, rotation: [0.5, 0, side * 0.35], moss: 0.5 }, guardian);
-      // 감은 눈: 가운데가 처진 세 토막
-      for (let k = -1; k <= 1; k += 1) {
-        parts.add(box, [side * 0.72 + k * 0.2, 3.62 + Math.abs(k) * 0.07, 1.93 - Math.abs(side * 0.72 + k * 0.2) * 0.14], [0.24, 0.09, 0.14], {
-          color: 0x59645f, rotation: [0, side * 0.3, k * 0.32],
-        }, guardian);
-      }
-    }
     return parts.build();
   });
 }
