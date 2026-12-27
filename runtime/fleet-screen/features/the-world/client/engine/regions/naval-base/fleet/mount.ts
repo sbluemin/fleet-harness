@@ -86,21 +86,37 @@ function deckInstances(source: Mesh, poses: readonly Pose[], height: number) {
   return mesh;
 }
 
+// Keep one unrendered assembly in the epoch so the regular tree disposal
+// releases the extended tips along with the shared airframe and wheels.
+function flightTemplate(parts: Map<string, Mesh[]>) {
+  const template = new Group();
+  template.name = "deck-jet-template";
+  template.visible = false;
+  const gear = new Group();
+  gear.name = "LandingGear";
+  gear.visible = false;
+  for (const part of ["Jet0", "Flight0", "Gear0"]) {
+    for (const piece of parts.get(part) ?? []) {
+      piece.castShadow = true;
+      piece.receiveShadow = true;
+      (part === "Gear0" ? gear : template).add(piece);
+    }
+  }
+  template.add(gear);
+  return template;
+}
+
 /**
- * Origin at the wheel contact plane, nose along +X. Pass the mounted naval-fleet
- * group. Operations moves and removes this jet, the fleet owns and disposes
- * the shared geometry and materials. Parked instances stay in place.
+ * Pass the mounted naval-fleet group. Wheel contact is at y=0, nose along +X.
+ * The jet starts with wings extended. Show LandingGear only during the roll.
+ * Operations moves and removes the group. Fleet owns its geometry and materials.
  */
 export function makeDeckJet(fleet: Group): Group {
-  const jet = new Group();
+  const template = fleet.getObjectByName("deck-jet-template");
+  if (!(template instanceof Group)) throw new Error("Deck jet requires a mounted fleet");
+  const jet = template.clone();
   jet.name = "deck-jet";
-  fleet.getObjectByName("Center")?.traverse(source => {
-    if (!(source instanceof InstancedMesh) || !source.name.startsWith("Jet0_")) return;
-    const piece = new Mesh(source.geometry, source.material);
-    piece.castShadow = true;
-    piece.receiveShadow = true;
-    jet.add(piece);
-  });
+  jet.visible = true;
   return jet;
 }
 
@@ -129,6 +145,10 @@ function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, ya
     if (arrangement) {
       mount("Hull");
       mount("Jet", arrangement.jets, layout.carrier.deckHeight);
+      if (level === 0) {
+        mount("Tips", arrangement.jets, layout.carrier.deckHeight);
+        mount("Gear", arrangement.jets, layout.carrier.deckHeight);
+      }
       mount("Lift", arrangement.lifts.map(dx => [dx, 0, 0]));
     }
     lod.addLevel(group, distance, 0.09);
@@ -170,7 +190,7 @@ export async function mountFleet(ctx: SceneContext, parent: Group, disposed: () 
   }
   for (const berth of layout.destroyers) fleet.add(ship(parts, "Escort", berth.x, berth.z));
   for (const berth of layout.submarines) fleet.add(ship(parts, "Sub", berth.x, berth.z));
-  fleet.add(moorings(), waterline(ctx));
+  fleet.add(moorings(), waterline(ctx), flightTemplate(parts));
   parent.add(fleet);
   fleet.updateMatrixWorld(true);
   ctx.core.options?.onAssetMounted?.(fleet);
