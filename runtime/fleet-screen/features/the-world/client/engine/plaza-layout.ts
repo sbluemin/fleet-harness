@@ -106,6 +106,8 @@ export const WORLD_NOTICE_BOARD_POS = { ...PLAZA.noticeBoard, radius: 1.95 };
 export const WORLD_GUILD_HALL_POS = { ...PLAZA.entrance, radius: 3.4 };
 export const WORLD_CAMPFIRE_BENCH_POS = {
   ...PLAZA.campfireSeat,
+  // 거리 벤치의 나무 좌판 윗면. 기존 광장은 바닥에 앉는다.
+  seatHeight: NAVAL_BASE_ENABLED ? 0.55 : 0,
   faceX: PLAZA_LAYOUT.campfire.x,
   faceZ: PLAZA_LAYOUT.campfire.z,
   radius: 2.3,

@@ -120,6 +120,7 @@ export const CAMPFIRE_SEAT_SPEC: WorldSeatSpec = {
   kind: "campfire",
   x: WORLD_CAMPFIRE_BENCH_POS.x,
   z: WORLD_CAMPFIRE_BENCH_POS.z,
+  yOffset: WORLD_CAMPFIRE_BENCH_POS.seatHeight,
   faceX: WORLD_CAMPFIRE_BENCH_POS.faceX,
   faceZ: WORLD_CAMPFIRE_BENCH_POS.faceZ,
   pose: "sit",

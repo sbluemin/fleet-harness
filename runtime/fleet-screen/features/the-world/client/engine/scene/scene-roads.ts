@@ -484,6 +484,8 @@ export function placeRoadsideProps(ctx: SceneContext, pass: WorldRebuildPass): v
       const offset = road.width + 1.15;
       const lx = x - dirZ * offset * side;
       const lz = z + dirX * offset * side;
+      // 초원에서 서문 아치가 보이도록 마지막 길가 가로등은 생략한다.
+      if (NAVAL_BASE_ENABLED && road.id === "trunk-harbor" && lx > NAVAL_BASE_LAYOUT.gate.x - lampGap) return;
       if (getTerrainBaseHeight(ctx, lx, lz) < 0.16 || isInBrookChannel(lx, lz, 1.4) || !isMeadowGround(ctx, lx, lz)) return;
       if (Math.hypot(lx, lz) < 15.5) return;
       if (zones.some((zone) => zone.kind !== "plaza" && Math.hypot(lx - zone.x, lz - zone.z) < zone.radius + 2.0)) return;

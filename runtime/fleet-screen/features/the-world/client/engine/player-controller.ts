@@ -4621,7 +4621,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const seat = activeSeat ?? CAMPFIRE_SEAT_SPEC;
         if (seat.id === CAMPFIRE_SEAT_ID) {
           desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
-          desiredTargetY = gy + (campfireWithCompanions ? 0.85 : 0.92);
+          desiredTargetY = gy + (seat.yOffset ?? 0) * 0.5 + (campfireWithCompanions ? 0.85 : 0.92);
           desiredTargetZ = campfireWithCompanions
             ? CAMPFIRE_BENCH_Z * 0.35 + CAMPFIRE_FIRE_Z * 0.65
             : (CAMPFIRE_BENCH_Z + CAMPFIRE_FIRE_Z) * 0.5;
