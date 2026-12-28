@@ -61,3 +61,52 @@ it("gives each machine a connection through the server, and never lets a machine
   machines.dispose();
   parent.dispose();
 });
+
+it("brings the server back when a person reconnects a machine, and asks for a new link once the pairing is gone", async () => {
+  let access: "open" | "ended" | "removed" = "open";
+  const transport: ConnectionTransport = {
+    async join() {
+      if (access === "removed") return { kind: "pairing-needed" as const };
+      access = "open";
+      return { kind: "joined" as const, access: "full" as const };
+    },
+    async request(path) {
+      if (access !== "open") return json(401, { error: "unauthorized", reason: "session_ended" });
+      if (path === "/api/v1/machines") return json(200, { reported: true, machines: [{ id: "m1", name: "build-box", kind: "ssh", state: "on" }] });
+      if (path === "/api/v1/machines/m1/attach") return json(200, { access: "full" });
+      return json(200, contract);
+    },
+    openSocket: async () => { throw new Error("no socket"); },
+    mediaUrl: (path) => path,
+    closedFlag: { get: () => false, set: () => undefined },
+  };
+  const parent = createConnection(transport, { id: "parent", kind: "remote", label: slot("Mac"), detail: slot(null), mark: slot(null), reconnect: { baseMs: 5, maxMs: 5 } });
+  const machines = createMachineConnections(parent, transport, { reconnect: { baseMs: 5, maxMs: 5 } });
+  await vi.waitFor(() => expect(machines.connections.get()[0]?.status.get()).toBe("open"));
+  const child = machines.connections.get()[0]!;
+  const states = () => [parent.status.get(), child.status.get()];
+
+  access = "ended";
+  await child.request("/api/v1/x").catch(() => undefined);
+  await vi.waitFor(() => expect(states()).toEqual(["closed", "closed"]));
+  child.reopen();
+  await vi.waitFor(() => expect(states()).toEqual(["open", "open"]));
+
+  access = "ended";
+  await parent.request("/api/v1/x").catch(() => undefined);
+  await vi.waitFor(() => expect(states()).toEqual(["closed", "closed"]));
+  parent.reopen();
+  await vi.waitFor(() => expect(states()).toEqual(["open", "open"]));
+
+  access = "ended";
+  await child.request("/api/v1/x").catch(() => undefined);
+  await vi.waitFor(() => expect(states()).toEqual(["closed", "closed"]));
+  access = "removed";
+  child.reopen();
+  await vi.waitFor(() => expect(states()).toEqual(["unauthorized", "unauthorized"]));
+  access = "open";
+  parent.paired();
+  await vi.waitFor(() => expect(states()).toEqual(["open", "open"]));
+  machines.dispose();
+  parent.dispose();
+});

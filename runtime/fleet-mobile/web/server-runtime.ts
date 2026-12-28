@@ -170,6 +170,8 @@ export function createMobileServerRuntime(
     const rec = byId.get(id);
     if (!rec) return;
     rec.connection.paired();
+    // A new link also reopens a server whose owner had ended the session.
+    rec.connection.reopen();
     options.onPaired?.(id);
   };
 
