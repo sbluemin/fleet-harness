@@ -40,8 +40,8 @@ export const DESKTOP_DETACHED_WINDOW_PARTITION = "fleet-desktop-detached";
  * 특권 스킴 설정의 단일 정의.
  * - Electron 43.1.0 macOS 실측 결과 `corsEnabled` 없이도 중첩 ES 모듈(`<script type="module">`)과
  *   공개 읽기 주소 `fetch`가 정상 동작하므로 `corsEnabled`는 넣지 않는다.
- * - `codeCache`는 지금 켜지 않는다. 실제 화면 번들이 실린 뒤 두 번째 기동 적재 시간을
- *   `codeCache: true`와 비교 실측할 때 이 한 곳만 바꿔 잰다.
+ * - `codeCache`는 두 번째 기동부터 화면 번들을 다시 컴파일하지 않게 한다. Chromium이 원문 내용으로 대조하므로
+ *   앱을 업데이트해 같은 주소의 파일이 바뀌어도 옛 코드는 실행되지 않는다(길이가 같은 변경까지 실측).
  */
 export const DESKTOP_APP_PRIVILEGED_SCHEME = {
   scheme: DESKTOP_APP_SCHEME,
@@ -50,6 +50,7 @@ export const DESKTOP_APP_PRIVILEGED_SCHEME = {
     secure: true,
     supportFetchAPI: true,
     stream: true,
+    codeCache: true,
   },
 } as const;
 
