@@ -1,5 +1,7 @@
 import {
   createConnection,
+  createMachineConnections,
+  type MachineConnections,
   type ManagedConnection,
   type RawSocket,
 } from "@fleet-console/screen/connection";
@@ -57,6 +59,8 @@ interface InternalServerRecord {
   readonly nativeStateSlot: MutableSlotValue<NativeServerState>;
   readonly transport: MobileServerTransport;
   readonly connection: ManagedConnection;
+  /** The machines of that server's fleet, each a connection through it. */
+  readonly machines: MachineConnections;
   readonly publicRecord: MobileServerRecord;
 }
 
@@ -196,6 +200,9 @@ export function createMobileServerRuntime(
       mark,
     });
 
+    const machines = createMachineConnections(connection, transport);
+    machines.connections.subscribe(() => publishConnections());
+
     const publicRecord: MobileServerRecord = {
       id: entry.id,
       kind: "remote",
@@ -215,15 +222,23 @@ export function createMobileServerRuntime(
       nativeStateSlot,
       transport,
       connection,
+      machines,
       publicRecord,
     };
+  };
+
+  const publishConnections = (): void => {
+    if (disposed) return;
+    connectionsSlot.set(Object.freeze(recordsSlot.get().flatMap(({ id }) => {
+      const rec = byId.get(id);
+      return rec ? [rec.connection, ...rec.machines.connections.get()] : [];
+    })));
   };
 
   const applySnapshot = (raw: unknown): string | null => {
     const snapshot = normalizeServersSnapshot(raw);
     const nextIds = new Set<string>();
     const nextRecords: MobileServerRecord[] = [];
-    const nextConnections: ServerConnection[] = [];
     const newlyPairedIds: string[] = [];
 
     for (const entry of snapshot.servers) {
@@ -249,18 +264,18 @@ export function createMobileServerRuntime(
         }
       }
       nextRecords.push(existing.publicRecord);
-      nextConnections.push(existing.connection);
     }
 
     for (const [id, rec] of [...byId.entries()]) {
       if (!nextIds.has(id)) {
         byId.delete(id);
+        rec.machines.dispose();
         rec.connection.dispose();
       }
     }
 
     recordsSlot.set(Object.freeze(nextRecords));
-    connectionsSlot.set(Object.freeze(nextConnections));
+    publishConnections();
 
     for (const id of newlyPairedIds) {
       notifyPaired(id);
@@ -402,6 +417,7 @@ export function createMobileServerRuntime(
       deferredExternalSuccesses.length = 0;
       management.dispose();
       for (const rec of byId.values()) {
+        rec.machines.dispose();
         rec.connection.dispose();
       }
       byId.clear();

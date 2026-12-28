@@ -44,6 +44,8 @@ export interface ServerConnection {
    */
   readonly machineId?: string;
   readonly accessPath?: ConsoleAccessPath;
+  /** Set for a machine reached through another server: that server's `id`. The machine belongs to its fleet, and has no pairing of its own to rename or forget. */
+  readonly fleetId?: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
   /**

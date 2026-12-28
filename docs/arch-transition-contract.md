@@ -177,6 +177,8 @@ export interface ServerConnection {
    * Carries no origin, host, port, path, or fingerprint. When omitted, the screen falls back to `id`.
    */
   readonly machineId?: string;
+  /** Set for a machine reached through another server: that server's `id` ([section 7.3](#73-machines-behind-a-server)). It has no pairing of its own to rename or forget. */
+  readonly fleetId?: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
   /**
@@ -704,6 +706,18 @@ Refusals of the ticket request, as `{"error": …}`:
 
 After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 chat_unavailable` (nothing to attach to) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
 
+### 7.3 Machines behind a server
+
+A fleet is one Desktop's Consoles. A device paired with the fleet's home Console also reaches the SSH and WSL Consoles that Desktop manages, through that one pairing: device → home Console → Desktop → machine. Literals and the path parser are in `runtime/fleet-protocol/remote/machines.ts`.
+
+- **List.** `GET /api/v1/machines` answers `{ machines: [{ id, name, kind, state }], reported }` to a remote session, and 404 on loopback. Never an address, a port or a token: an SSH machine carries the name its own computer gives itself. `state` is `on`, `off`, or `outdated` (its Console lacks `machine-relay-v1`; nothing is sent to it). `reported: false` means no Desktop has told yet, so a screen keeps what it had. `machines:changed` on the events stream says to read again.
+- **Requests.** `/api/v1/machines/<id>` followed by a contract path is that path on the machine, tickets and WebSockets included. `POST /api/v1/machines/<id>/attach` stands for the join. An outdated machine answers 404 (the screen reads `incompatible`), one that is off 503. A machine's own 401 arrives as 424 `machine_session_lost`, because a 401 would be the home Console's.
+- **Who.** Only a live remote session of the home Console, judged where every remote request is. A `monitoring` session is held to the same reads and tickets by its path on the machine, and by the machine. Loopback, a relayed request and a Console reached by access link never lead on to a machine.
+- **As whom.** Desktop opens a remote-grade session on the machine for each device (`POST /api/v1/relay-sessions`) and sends every request in it, marked `x-fleet-relayed`. The mark makes the machine judge a loopback request as a remote one. It only takes rights away. What a device may not do on the home Console it may not do on a machine.
+- **Until when.** When the device's session ends, by disconnecting, unpairing, expiry or turning remote access off, the home Console closes its requests and sockets, which closes the ones on the machine, and Desktop ends its sessions there.
+- **Tunnel.** Desktop dials the home Console (`/api/v1/desktop/machines`, managing Desktop only) and takes requests inside that connection over HTTP/2. Desktop opens no listener. While there is no tunnel every machine is `off`; the pairing with the home Console is unaffected.
+- **Screen.** `createMachineConnections` in `fleet-screen` gives each machine a `ServerConnection` with `fleetId` set to the home Console's connection, for every runtime. An older home Console, Desktop or app has no machines and shows the home Console alone.
+
 ## 8. Concurrent access rules
 
 Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
@@ -886,3 +900,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.61 | 2026-12-20 | Section 6.2 retires `DesktopCompanionControls.resume(CompanionResumeRequest)` and `@fleet-console/protocol/desktop/companion-resume`. Ordinary `enter()` and Companion-to-Console return stay unchanged. |
 | v0.62 | 2026-12-23 | Section 6.2: `DesktopCompanionMainWindowScreen`, the `screen` argument of `DesktopCompanionControls.onFocusCommodore`, adds `{ surface: "taskforce"; taskforceId }` so the Companion opens a TaskForce in the Console main window. Existing arguments and screens stay unchanged. |
 | v0.63 | 2026-12-28 | Section 6.2: `managed.openAddManaged` and the `build-tools` failure are retired. WSL distributions are added through `managed.servers`, whose places carry `via` (`ssh` or `wsl`), as SSH servers are. |
+| v0.64 | 2026-12-28 | New section 7.3: a paired device reaches the SSH and WSL machines of the fleet through the home Console and its Desktop. Capability `machine-relay-v1`, paths under `/api/v1/machines`, and the optional `ServerConnection.fleetId`. |

@@ -280,6 +280,10 @@ export class WslConsoleManager {
   }
 
   has(key: string): boolean { return this.records.some((record) => record.id === key); }
+  /** Every registration, running or not, with the key its managed connection is hosted under. */
+  machines(): readonly { readonly id: string; readonly address: string; readonly connectionKey: string }[] {
+    return this.records.map(({ id, distro }) => ({ id, address: distro, connectionKey: this.connectionKey(id) }));
+  }
   protected find(address: string): WslConsoleRecord | undefined { return this.records.find((record) => record.distro === address); }
 
   /**

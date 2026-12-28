@@ -187,6 +187,7 @@ export interface DesktopBridgeClient {
       readonly id: string;
       readonly kind: BridgeSocketKind;
       readonly fields: Readonly<Record<string, string>>;
+      readonly machine?: string;
     }): Promise<BridgeSocketOpenResult>;
     socketSend(input: { readonly socketId: string; readonly data: string | Uint8Array }): Promise<{ readonly ok: boolean }>;
     socketAck(input: { readonly socketId: string; readonly bytes: number }): Promise<{ readonly ok: true }>;

@@ -1,4 +1,5 @@
 import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
+import { machinePath } from "@fleet-console/protocol/remote/machines";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createSocketOpenError,
@@ -290,7 +291,7 @@ export function createMobileServerTransport(
     },
   };
 
-  const openSocket: ConnectionTransport["openSocket"] = (kind, fields) => {
+  const openSocket: ConnectionTransport["openSocket"] = (kind, fields, machine) => {
     if (options.openSocket) {
       return options.openSocket(socketPrimitives, kind, fields);
     }
@@ -299,11 +300,12 @@ export function createMobileServerTransport(
       : kind === "events"
         ? EVENTS_WS_PATH
         : AGENT_WS_PATH;
+    const at = (path: string): string => machine === undefined ? path : machinePath(machine, path);
     return openTicketedSocket(
       {
-        requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(ticketPath, body),
+        requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(at(ticketPath), body),
         openWithTicket: (ticket) =>
-          socketPrimitives.openWebSocket(`${wsPath}?ticket=${encodeURIComponent(ticket)}`),
+          socketPrimitives.openWebSocket(`${at(wsPath)}?ticket=${encodeURIComponent(ticket)}`),
       },
       kind,
       fields,

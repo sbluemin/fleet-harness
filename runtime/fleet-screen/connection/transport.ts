@@ -110,7 +110,8 @@ export interface ConnectionTransport {
    * becomes `unauthorized`.
    * The returned socket keeps frames and a close that arrive before `onmessage` and `onclose` are set.
    */
-  openSocket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  /** `machine`: open it on that machine behind this server, whose ticket and socket paths are the server's `machinePath` of the usual ones. */
+  openSocket(kind: SocketKind, fields: Readonly<Record<string, string>>, machine?: string): Promise<OpenedSocket>;
   /**
    * An address the document may open directly for a contract path: <img>, downloads. It lies under the document's own
    * origin (web) or is the runtime's relay address; it never carries another console's origin, host or port.
@@ -124,6 +125,7 @@ export interface CreateConnectionOptions {
   readonly id: string;
   /** Optional `ServerConnection.machineId` shared with the home Console's unified sidebar layout. */
   readonly machineId?: string;
+  readonly fleetId?: ServerConnection["fleetId"];
   readonly accessPath?: ServerConnection["accessPath"];
   readonly kind: ServerConnection["kind"];
   /** Display values the runtime owns. The shared part passes them through untouched. */

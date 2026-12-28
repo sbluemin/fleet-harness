@@ -5,6 +5,7 @@ import type tls from "node:tls";
 import WebSocket, { type RawData } from "ws";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
+import { machinePath } from "@fleet-console/protocol/remote/machines";
 import {
   EVENTS_TICKET_PATH,
   EVENTS_WS_PATH,
@@ -53,6 +54,8 @@ export interface SocketOpenRequest {
   readonly id: string;
   readonly kind: SocketRelayKind;
   readonly fields: Readonly<Record<string, string>>;
+  /** A machine behind a paired server: the same ticket and socket, at the server's path for that machine. */
+  readonly machine?: string;
 }
 
 export type SocketOpenResult =
@@ -683,6 +686,8 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "unauthorized" };
     }
 
+    // This computer's own servers know no machines: those have connections of their own here.
+    if (input.machine !== undefined && !isRemote) return { ok: false, kind: "refused", code: "invalid_fields" };
     const bodyFields = filterTicketFields(input.kind, input.fields);
     if (!bodyFields) {
       return { ok: false, kind: "refused", code: "invalid_fields" };
@@ -719,6 +724,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       : input.kind === "events"
         ? EVENTS_WS_PATH
         : CHAT_WS_PATH;
+    const at = (path: string): string => input.machine === undefined ? path : machinePath(input.machine, path);
     const effectiveMaxIncomingBytes = input.kind === "remote-stream"
       ? Math.max(maxIncomingMessageBytes, REMOTE_STREAM_MAX_PACKET_BYTES)
       : maxIncomingMessageBytes;
@@ -730,7 +736,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
         origin: connection.origin,
         expectedFingerprint: isRemote ? connection.fingerprint : null,
         method: "POST",
-        pathWithSearch: ticketPath,
+        pathWithSearch: at(ticketPath),
         headers: ticketHeaders,
         body: JSON.stringify(bodyFields),
         agent: false,
@@ -810,7 +816,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
         connectionId: connection.id,
         origin: freshConn.origin,
         expectedFingerprint: isRemote ? freshConn.fingerprint : null,
-        pathWithQuery: `${wsPath}?ticket=${encodeURIComponent(ticket)}`,
+        pathWithQuery: `${at(wsPath)}?ticket=${encodeURIComponent(ticket)}`,
         cookieHeader: isRemote ? (freshCreds?.cookieHeader ?? null) : null,
         requestProfile: "viewer",
         extraHeaders: { ...(resolvedUserAgent ? { "User-Agent": resolvedUserAgent } : {}), ...(!isRemote && freshCreds?.localKey ? { [LOCAL_KEY_HEADER]: freshCreds.localKey } : {}) },

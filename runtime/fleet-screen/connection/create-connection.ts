@@ -1440,6 +1440,7 @@ export const createConnection: CreateConnection = (
   return {
     id: options.id,
     ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
+    ...(options.fleetId !== undefined ? { fleetId: options.fleetId } : {}),
     kind: options.kind,
     accessPath: options.accessPath,
     label: options.label,
