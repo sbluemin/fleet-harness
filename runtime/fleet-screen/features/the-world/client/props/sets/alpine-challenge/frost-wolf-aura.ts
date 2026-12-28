@@ -1,7 +1,7 @@
 import { CylinderGeometry, Group, Mesh, PlaneGeometry } from "three";
 import type { PropSignature } from "../../contract.js";
 
-/** 발밑에 피었다 지는 얼음꽃과 몸을 감아 도는 오로라 두 겹. */
+/** 발밑에 피었다 지는 얼음꽃과 머리 위에서 관처럼 도는 오로라 두 겹. 얼굴은 가리지 않는다. */
 const signature: PropSignature = (kit) => {
   const node = new Group();
   const flower = new Mesh(
@@ -43,9 +43,9 @@ const signature: PropSignature = (kit) => {
         return vec4(hue, curtain * fold * ends * 0.85);
       }`,
   });
-  const bands = [0.36, 0.42].map((radius, i) => {
-    const band = new Mesh(new CylinderGeometry(radius * 1.08, radius, 0.34, 40, 1, true, 0, Math.PI * 1.25), ribbon);
-    band.position.y = i === 0 ? 0.0 : 0.1;
+  const bands = [0.25, 0.32].map((radius, i) => {
+    const band = new Mesh(new CylinderGeometry(radius * 1.08, radius, 0.22, 40, 1, true, 0, Math.PI * 1.25), ribbon);
+    band.position.y = i === 0 ? 0.33 : 0.4;
     band.rotation.x = i === 0 ? 0.14 : -0.18;
     node.add(band);
     return band;
