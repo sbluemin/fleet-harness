@@ -142,30 +142,12 @@
   transform-origin: top left;
 }
 
-/* 지금 활성 콘솔 머리글 — 연결 상태 점과 종류·기기 이름. 로컬·WSL·원격 모두 선다. */
+/* 기기 아이콘 팝오버의 머리글. */
 .sidebar-emblem-menu-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
   padding: 5px 8px 4px;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
-}
-.sidebar-emblem-menu-head-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warn);
-}
-.sidebar-emblem-menu-head-dot[data-connection="live"] { background: var(--positive); }
-.sidebar-emblem-menu-head-dot[data-connection="offline"] { background: var(--coral); }
-.sidebar-emblem-menu-head-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* 접속 기기 읽기 전용 목록 — 협상 안 된 연결에서는 렌더되지 않으며, 많을 때는 높이를 제한한다. */
 .sidebar-emblem-presence {

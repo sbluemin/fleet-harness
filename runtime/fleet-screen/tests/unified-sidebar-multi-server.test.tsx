@@ -706,7 +706,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(stoppedWslNotice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
     expect(stoppedWslNotice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
@@ -794,9 +793,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
     act(() => { wslBar!.click(); });
     expect(document.querySelector(".console-management")?.getAttribute("data-server-id")).toBe(WSL_CONNECTION_ID);
-    // Away from home, the machine name shows in the emblem menu's first line alongside console actions.
+    // Away from home, the app menu offers the way back.
     const wslMenu = openConsoleMenu(root);
-    expect(wslMenu.firstElementChild?.textContent).toContain("Ubuntu");
     expect(wslMenu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(wslMenu.querySelector('[data-action="return-home"]')).not.toBeNull();
   });
@@ -1482,7 +1480,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreenForTest(root, browserBundle.slots); });
     await flushUi(300);
     menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="connect-fleet"]')).toBeNull();

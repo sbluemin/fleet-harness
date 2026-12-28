@@ -44,13 +44,6 @@ type ConsoleKind = "local" | "wsl" | "ssh" | "remote";
 
 const SWITCH_PULSE_MS = 720;
 
-function kindLabelKey(kind: ConsoleKind): CoreMessageKey {
-  if (kind === "wsl") return "chrome.consoles.wslTag";
-  if (kind === "ssh") return "chrome.consoles.sshTag";
-  if (kind === "remote") return "chrome.consoles.remote";
-  return "chrome.consoles.local";
-}
-
 function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
   if (kind === "wsl") {
     return (
@@ -129,7 +122,7 @@ function PresenceActivityDetail({ activity, store }: { activity: PresenceActivit
   );
 }
 
-/** Read-only connected-device list shared by the emblem menu and the avatar popover. */
+/** Read-only connected-device list for the avatar popover. */
 function SidebarEmblemPresenceSection({ store, rows }: {
   readonly store: ServerStore;
   readonly rows: readonly SidebarPresenceRow[];
@@ -251,7 +244,7 @@ function useActiveConsole() {
 /**
  * 사이드바 맨 위 줄 검색 왼쪽의 둥근 플릿 앰블럼 — 누르면 아래로 콘솔·도움말·설정 메뉴가 펼쳐진다.
  * 옛 하단 앱 메뉴 카드의 일(연결 상태 점, 새 버전 말풍선의 닻, Desktop 진입 전환 착지점, 콘솔 전환 펄스)을 넘겨받는다.
- * 로컬·WSL·원격 모두 메뉴 맨 위 머리글에 지금 콘솔과 연결 상태를 보여 주고, 비로컬일 때는 앰블럼에도 종류 표식을 둔다.
+ * 접속 중인 기기는 왼쪽의 기기 아이콘이 보여 주므로 메뉴에서 되풀이하지 않고, 끊김은 앰블럼의 점으로 알린다.
  * 메뉴는 `.conversation-side-actions` 기준으로 선다.
  */
 export function SidebarEmblemMenu() {
@@ -425,11 +418,6 @@ export function SidebarEmblemMenu() {
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
           다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
       <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
-        <div className="sidebar-emblem-menu-head" role="none">
-          <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
-          <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
-        </div>
-        {open && devices}
         {canConnectFleet ? (
           <button
             type="button"
