@@ -71,8 +71,8 @@ export interface LaunchControllerDependencies {
   }) => Promise<string | null>;
   /** 진입 화면의 "다시 시도" 단추 클릭을 기다린다. `false`면 창 닫힘·종료로 보고 화면을 싣지 않는다. */
   readonly waitForUpdateRetry?: () => Promise<boolean>;
-  /** 이 컴퓨터 Console이 준비된 뒤, 화면을 싣기 전에 할 일. */
-  readonly beforeScreen?: () => Promise<void>;
+  /** 이 컴퓨터 Console이 준비된 뒤, 화면과 컴패니언이 볼 서버를 정하기 전에 할 일. */
+  readonly beforeHandoff?: () => Promise<void>;
   readonly onWindowReady?: (push: (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>) => void;
 }
 
@@ -190,10 +190,10 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       if (window.isDestroyed?.()) return window;
       const origin = new URL(consoleUrl).origin;
       const targetUrl = dependencies.screenUrl ?? consoleUrl;
+      await dependencies.beforeHandoff?.();
+      if (window.isDestroyed?.()) return window;
       dependencies.handoffOrigin(origin);
       await dependencies.synchronizeTheme?.(origin);
-      await dependencies.beforeScreen?.();
-      if (window.isDestroyed?.()) return window;
       try {
         // 덮개는 입력과 포커스를 쥔 채 남고, 문서는 그 아래 먼저 그려진다.
         if (entry !== window.webContents && !window.isDestroyed?.()) {

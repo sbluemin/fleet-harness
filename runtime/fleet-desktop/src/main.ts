@@ -1995,7 +1995,7 @@ async function boot(): Promise<void> {
     });
     ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
     // 컴패니언은 이 컴퓨터에서 마지막에 쓰던 Console(집 또는 WSL)을 따른다. 다른 컴퓨터의 서버를 보는 동안은 그대로 있는다.
-    let companionWslId: string | null = ownScreenDeviceStorage.get(ACTIVE_CONNECTION_STORAGE_KEY);
+    let companionWslId: string | null = null;
     const isWslConnection = (id: string): boolean => {
       const key = ownScreenRegistry.get(id)?.managedKey;
       return key != null && wslConsoles?.has(key) === true;
@@ -2008,7 +2008,6 @@ async function boot(): Promise<void> {
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
-      initialServerConnectionId: companionServerId(),
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
@@ -2568,7 +2567,7 @@ async function boot(): Promise<void> {
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
       startOrAdopt: (report) => startHomeConsole(report),
-      beforeScreen: () => resumeWslConsoles().catch((error: unknown) => {
+      beforeHandoff: () => resumeWslConsoles().catch((error: unknown) => {
         followConnection(null);
         logger.error(`WSL Consoles were not turned back on: ${describeError(error)}`);
       }),

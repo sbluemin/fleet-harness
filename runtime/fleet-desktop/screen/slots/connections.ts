@@ -295,6 +295,9 @@ export function createConnectionSlot(
     },
     manage,
     preferred: preferredId,
+    // An SSH server Desktop cannot reach yet may well be running, so only this computer's own distributions are judged.
+    offline: bridge.bootstrap.connections.all.filter((record) => record.accessPath === "wsl"
+      && bridge.bootstrap.managed.states?.find((state) => state.target === record.id)?.lifecycle !== "running").map((record) => record.id),
   };
 
   return {

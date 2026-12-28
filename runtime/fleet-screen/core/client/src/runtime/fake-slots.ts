@@ -632,6 +632,7 @@ export interface CreateFakeScreenSlotsOptions {
   readonly connections?: readonly FakeServerConnection[];
   readonly home?: FakeServerConnection | null;
   readonly preferred?: string | null;
+  readonly offline?: readonly string[];
   readonly manage?: ServerManagement | null;
   /** true이면 `createFakeServerManagement()`를 생성해 `slots.connections.manage`와 `bundle.manage`에 꽂는다. */
   readonly withManage?: boolean | FakeServerManagementOptions;
@@ -741,6 +742,7 @@ export function createFakeScreenSlots(options: CreateFakeScreenSlotsOptions = {}
     home,
     manage: options.manage !== undefined ? options.manage : fakeManage,
     preferred: options.preferred ?? null,
+    ...(options.offline ? { offline: options.offline } : {}),
   };
 
   const shell: ShellSlot = {

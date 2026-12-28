@@ -144,6 +144,8 @@ export interface ConnectionSlot {
    * (after a reinstall, the server last shown). Read once at mount. Null when the runtime has no suggestion.
    */
   readonly preferred: string | null;
+  /** Connection ids this runtime knows are not running as the screen starts. None of them is the first server shown. */
+  readonly offline?: readonly string[];
 }
 
 /** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */

@@ -395,9 +395,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     const id = "wsl-ubuntu";
     const fake = createMemoryDesktopBridge({ bootstrap: {
       locale: "en", platform: "win32",
+      // It was the server used last. Off, it is not the first one shown.
+      storage: { entries: { "fleet-console.locale": "en", "fleet-console.active-connection": id }, maxBytes: 5 * 1024 * 1024 },
       connections: { homeId: "home", preferredId: "home", all: [
         { id: "home", kind: "home", label: "Home", closed: false },
-        { id, kind: "remote", requiresJoin: false, label: "Ubuntu", closed: false },
+        { id, kind: "remote", accessPath: "wsl", requiresJoin: false, label: "Ubuntu", closed: false },
       ] },
     } });
     const harness = createMultiServerFetchHarness({ [id]: { contractStatus: 503 } });

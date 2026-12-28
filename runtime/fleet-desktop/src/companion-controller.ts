@@ -229,7 +229,6 @@ export interface CompanionControllerDeps {
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
   /** 시작할 때 고른 서버. 집이거나 고르지 않았으면 `null`이다. */
-  readonly initialServerConnectionId?: string | null;
   readonly initialConnections?: readonly CompanionConnectionDescriptor[];
   readonly initialMainWindowVisible?: boolean;
   readonly displays: CompanionDisplaySource;
@@ -480,7 +479,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
-  let chosenConnectionId = deps.initialServerConnectionId ?? null;
+  let chosenConnectionId: string | null = null;
   const serverConnectionId = (): string | null => chosenConnectionId ?? homeConnectionId;
   let connections: readonly CompanionConnectionDescriptor[] = [];
   const mergeConnections = (

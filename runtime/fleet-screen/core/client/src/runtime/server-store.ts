@@ -598,7 +598,7 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
     const isSelectableStartupTarget = (id: string | null): id is string => {
       if (id === null) return false;
       const candidate = byId.get(id);
-      if (!candidate) return false;
+      if (!candidate || (homeId !== null && connections.offline?.includes(id))) return false;
       if (homeId !== null && candidate.id !== homeId && isStoppedStatus(candidate.status.get())) {
         return false;
       }
