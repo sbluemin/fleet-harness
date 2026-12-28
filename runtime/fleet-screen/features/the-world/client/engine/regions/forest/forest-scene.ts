@@ -2,41 +2,46 @@ import {
   AdditiveBlending,
   Color,
   DoubleSide,
+  Euler,
   Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  Matrix4,
+  Vector3,
   type BufferGeometry,
   type Material,
-  type MeshStandardMaterial,
 } from "three";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
-import { landmark } from "../landmark-model.js";
+import { mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
 import { preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
 import {
-  buildBush,
   buildFallenGiantGrowth,
   buildGlowGeometry,
-  buildGlowMushroom,
   buildGlowPools,
   buildLightShafts,
-  buildRuins,
-  buildTowerRubble,
 } from "./forest-geometry.js";
+import { createForestMaterial } from "./forest-materials.js";
 import { FOREST_LAMPS } from "./forest-ground.js";
 import {
+  AVENUE_COLUMNS,
   BOULDERS,
   BUSHES,
   FALLEN_GIANT,
   FALLEN_LOGS,
   FERNS,
   GIANT_TREES,
+  GATE,
+  GATE_PILLAR_OFFSET,
   GLADE,
   GLOW_MUSHROOMS,
+  GUARDIAN,
   SMALL_ARCHES,
+  STELE_STONES,
   TOWER,
+  TOWER_RUBBLE,
   UNDERSTORY_TREES,
   hash2,
   pathEdgeDistance,
@@ -54,36 +59,6 @@ const DETAIL_DISTANCE = 18;
  * 값이 이번 프레임과 같으면 근경이 보이는 중이고, 원경은 겹치지 않게 숨는다.
  */
 const nearDrawnAt = new WeakMap<RegionStageContext, number>();
-
-/**
- * 공유 돌 재질의 적설 셰이더에 정점 색을 켠 재질. 블록은 지오메트리로 쌓으므로 벽돌 무늬 대신 회벽 결을 입힌다.
- * 틀이 `root`와 함께 해제하도록 공유 표시는 뗀다.
- */
-function ruinStone(ctx: RegionStageContext): MeshStandardMaterial {
-  const source = ctx.materials.stone;
-  const material = source.clone();
-  material.color.setHex(0xffffff);
-  material.map = ctx.materials.plaster.map;
-  material.bumpMap = ctx.materials.plaster.bumpMap;
-  material.userData = {};
-  material.vertexColors = true;
-  material.customProgramCacheKey = () => "the-world-forest-ruin-stone-v1";
-  material.onBeforeCompile = (shader, renderer) => {
-    source.onBeforeCompile(shader, renderer);
-    // 밝은 유적 돌에서는 공유 서리만으로 눈이 읽히지 않아 윗면에 쌓인 눈을 더한다.
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <emissivemap_fragment>",
-      /* glsl */ `
-      #include <emissivemap_fragment>
-      {
-        float ruinCap = smoothstep(0.42, 0.72, vStoneSnowNormalY) * uSnow * 0.88;
-        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.93, 0.96, 1.0), vec3(0.70, 0.80, 0.94), uNight), ruinCap);
-      }
-      `,
-    );
-  };
-  return material;
-}
 
 const dummy = new Object3D();
 const tint = new Color();
@@ -123,6 +98,37 @@ function instanced(
   return mesh;
 }
 
+type ForestPart = "Keep" | "KeepFar" | "Gate" | "Guardian" | "Column" | "Tablet" | "Arch"
+  | "RubbleA" | "RubbleB" | "RubbleC" | "Mushroom" | "Bush" | "Fern" | "Bracket" | "BoulderA" | "BoulderB";
+
+/** `landmarks/forest.glb`의 한 부품을 놓는다. 한 개뿐인 것도 같은 재질 변형을 쓰도록 인스턴스로 그린다. */
+function place(
+  ctx: RegionStageContext, parent: Group, name: ForestPart, material: Material, matrices: readonly Matrix4[],
+  options: { readonly far?: boolean; readonly shadow?: boolean; readonly tones?: readonly number[] } = {},
+): void {
+  if (!matrices.length) return;
+  const root = new Group();
+  root.name = name;
+  parent.add(root);
+  mountLandmarkModel(ctx, root, (model) => {
+    const part = model.getObjectByName(name);
+    if (!(part instanceof Mesh)) {
+      console.warn(`[the-world] Missing forest mesh: ${name}`);
+      return;
+    }
+    const mesh = new InstancedMesh(part.geometry, material, matrices.length);
+    matrices.forEach((matrix, i) => {
+      mesh.setMatrixAt(i, matrix);
+      const tone = options.tones?.[i] ?? 0.5;
+      mesh.setColorAt(i, tint.setRGB(0.93 + tone * 0.14, 0.95 + tone * 0.10, 1.04 - tone * 0.12));
+    });
+    mesh.castShadow = options.shadow ?? false;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    root.add(mesh);
+  }, options.far);
+}
+
 const giantPlacement = (t: GiantTree): TreePlacement => ({ ...t, width: t.height });
 
 const YOUNG_WIDTH = { oak: 1, pine: 1, birch: 0.8, cypress: 0.7 } as const;
@@ -131,9 +137,9 @@ function youngPlacement(t: UnderstoryTree): TreePlacement {
   return { x: t.x, z: t.z, yaw: t.yaw, height, width: height * YOUNG_WIDTH[t.kind], tone: hash2(t.x, t.z * 1.7) };
 }
 
-/** 카메라가 숲 안에 있을 때 등 뒤의 나무를 덜어 내도록 네 구역으로 나눈다. */
-function quadrants(trees: readonly TreePlacement[]): readonly (readonly TreePlacement[])[] {
-  const out: TreePlacement[][] = [[], [], [], []];
+/** 카메라가 숲 안에 있을 때 등 뒤의 것을 덜어 내도록 네 구역으로 나눈다. */
+function quadrants<T extends { readonly x: number; readonly z: number }>(trees: readonly T[]): readonly (readonly T[])[] {
+  const out: T[][] = [[], [], [], []];
   for (const t of trees) out[(t.x >= 0 ? 1 : 0) + (t.z >= 0 ? 2 : 0)]!.push(t);
   return out.filter((list) => list.length > 0);
 }
@@ -143,8 +149,13 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   const detail = new Group();
   root.add(detail);
   const ground = ctx.groundHeight;
-  const { bark, crown } = treeMaterials(ctx);
-  const stone = ruinStone(ctx);
+  const { crown } = treeMaterials(ctx);
+  const bark = createForestMaterial(ctx, "bark");
+  const stone = createForestMaterial(ctx, "stone");
+  const leaf = createForestMaterial(ctx, "leaf");
+  const glow = createForestMaterial(ctx, "glow");
+  const at = (x: number, z: number, yaw: number, sx = 1, sy = sx, sz = sx, sink = 0): Matrix4 =>
+    new Matrix4().makeRotationY(yaw).scale(new Vector3(sx, sy, sz)).setPosition(x, ground(x, z) - sink, z);
   for (const kind of ["broad", "conifer"] as const satisfies readonly GiantKind[]) {
     withTree(root, `forest-${kind}-giant`, (giant) => {
       for (const trees of quadrants(GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement))) {
@@ -161,13 +172,13 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     });
   }
 
-  detail.add(instanced(buildBush(), ctx.materials.crown, BUSHES.map((b) => ({
-    x: b.x, z: b.z, yaw: b.yaw, width: b.scale, height: b.scale, tone: hash2(b.x, b.z),
-  })), ground, false, true));
-
-  root.add(instanced(buildGlowMushroom(), ctx.materials.lanternGlass, GLOW_MUSHROOMS.map((m) => ({
-    x: m.x, z: m.z, yaw: m.yaw, width: m.scale, height: m.scale, tone: 0.5,
-  })), ground, false, false));
+  for (const bushes of quadrants(BUSHES)) {
+    place(ctx, detail, "Bush", leaf, bushes.map((b) => at(b.x, b.z, b.yaw, b.scale)), { tones: bushes.map((b) => hash2(b.x, b.z)) });
+  }
+  for (const ferns of quadrants(FERNS)) {
+    place(ctx, detail, "Fern", leaf, ferns.map((f) => at(f.x, f.z, f.yaw, f.scale)), { tones: ferns.map((f) => hash2(f.z, f.x)) });
+  }
+  place(ctx, root, "Mushroom", glow, GLOW_MUSHROOMS.map((m) => at(m.x, m.z, m.yaw, m.scale, m.scale, m.scale, 0.02)));
 
   const solid = (geometry: BufferGeometry, material: Material, shadow = true): Mesh => {
     const mesh = new Mesh(geometry, material);
@@ -177,14 +188,41 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     return mesh;
   };
   const towerY = ground(TOWER.x, TOWER.z);
-  const tower = landmark(ctx, "Keep");
-  tower.position.set(TOWER.x, towerY, TOWER.z);
-  root.add(tower, buildRuins(ctx));
+  place(ctx, root, "Keep", stone, [at(TOWER.x, TOWER.z, 0)], { shadow: true });
+  const gateX = Math.cos(GATE.yaw) * GATE_PILLAR_OFFSET;
+  const gateZ = -Math.sin(GATE.yaw) * GATE_PILLAR_OFFSET;
+  const gateY = Math.min(ground(GATE.x - gateX, GATE.z - gateZ), ground(GATE.x + gateX, GATE.z + gateZ)) - 0.25;
+  place(ctx, root, "Gate", stone, [new Matrix4().makeRotationY(GATE.yaw).setPosition(GATE.x, gateY, GATE.z)], { shadow: true });
+  place(ctx, root, "Guardian", stone, [at(GUARDIAN.x, GUARDIAN.z, GUARDIAN.yaw)], { shadow: true });
+  place(ctx, root, "Column", stone, AVENUE_COLUMNS.map((c) =>
+    at(c.x, c.z, c.yaw, 1, (0.38 + Math.round(c.scale / 0.95) * 0.95) / 3.15, 1)), { shadow: true, tones: AVENUE_COLUMNS.map((c) => hash2(c.x, c.z)) });
+  place(ctx, root, "Tablet", stone, STELE_STONES.map((s) => at(s.x, s.z, s.yaw, s.scale)), { shadow: true });
+  place(ctx, root, "Arch", stone, SMALL_ARCHES.map((a) => at(a.x, a.z, a.yaw, a.scale, a.scale, a.scale, 0.04)), { shadow: true });
+  for (const [index, name] of (["BoulderA", "BoulderB"] as const).entries()) {
+    const boulders = BOULDERS.filter((_, i) => i % 2 === index);
+    place(ctx, root, name, stone, boulders.map((b) => at(b.x, b.z, b.yaw, b.scale, b.scale, b.scale, 0.04)), { tones: boulders.map((b) => hash2(b.x, b.z)) });
+  }
+  const rubble: Record<"RubbleA" | "RubbleB" | "RubbleC", Matrix4[]> = { RubbleA: [], RubbleB: [], RubbleC: [] };
+  for (const stone of TOWER_RUBBLE) {
+    const s = stone.scale;
+    const y = ground(stone.x, stone.z);
+    const block = (name: keyof typeof rubble, lift: number, size: readonly [number, number, number], lean = 0): void => {
+      rubble[name].push(new Matrix4().makeRotationFromEuler(new Euler(lean, stone.yaw, lean * 0.7))
+        .scale(new Vector3(...size)).setPosition(stone.x, y + lift, stone.z));
+    };
+    // 원형 담의 돌은 크고, 흩어진 돌은 작다.
+    if (s > 0.94) {
+      block("RubbleC", 0.5, [1.1, 1.3, s * 2.1]);
+      if (hash2(stone.z, stone.x) > 0.45) block("RubbleA", 1.6, [1.0, 0.95, s * 1.6], 0.03);
+    } else {
+      block(hash2(stone.x, stone.z) > 0.5 ? "RubbleA" : "RubbleB", s * 0.42, [s * 1.7, s * 1.25, s * 1.4], 0.22);
+    }
+  }
+  for (const name of ["RubbleA", "RubbleB", "RubbleC"] as const) place(ctx, root, name, stone, rubble[name], { shadow: true });
   withTree(root, "forest-tower", (tree) => {
     solid(tree.trunk, bark).position.set(TOWER.x, towerY, TOWER.z);
     if (tree.crown) solid(tree.crown, crown).position.set(TOWER.x, towerY, TOWER.z);
   });
-  solid(buildTowerRubble(ground), stone);
   withTree(root, "forest-fallen-giant", ({ trunk }) => {
     // 모델의 +X 축을 쓰러진 방향에 맞추고 기존 새순·버섯처럼 지면을 따라 굽힌다.
     const { ax, az, bx, bz, radiusA, radiusB } = FALLEN_GIANT;
@@ -204,6 +242,26 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     mesh.rotation.y = Math.atan2(az - bz, bx - ax);
     mesh.position.set(ax, 0, az);
   });
+  {
+    // 구경길이 있는 북동쪽 옆면에 선반버섯을 붙인다. 모델은 -Z로 돋는다.
+    const { ax, az, bx, bz, radiusA, radiusB } = FALLEN_GIANT;
+    const yaw = Math.atan2(-(bz - az), bx - ax);
+    const nx = Math.sin(yaw);
+    const nz = Math.cos(yaw);
+    place(ctx, root, "Bracket", leaf, Array.from({ length: 16 }, (_, i) => {
+      const t = 0.12 + (i / 16) * 0.8;
+      const r = radiusA + (radiusB - radiusA) * t;
+      const x = ax + (bx - ax) * t;
+      const z = az + (bz - az) * t;
+      const roll = hash2(i * 1.7, 9.2);
+      const lift = r * (0.72 + roll * 0.55);
+      // 둥근 줄기 겉면에 닿는 만큼만 바깥으로 민다.
+      const out = Math.sqrt(Math.max(0, 1 - ((lift - r * 0.78) / r) ** 2)) * r * 0.98;
+      const size = 0.75 + roll * 0.7;
+      return new Matrix4().makeRotationY(yaw + Math.PI).scale(new Vector3(size, size, size))
+        .setPosition(x + nx * out, ground(x, z) + lift, z + nz * out);
+    }));
+  }
   solid(buildFallenGiantGrowth(ground), ctx.materials.crown, false);
   solid(buildGlowGeometry(ground), ctx.materials.window, false);
 
@@ -217,10 +275,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     });
   };
   // 목표 높이는 초원에서 쓰는 값과 같다.
-  mountProps("ruin-arch", SMALL_ARCHES, 3.3, root, true);
-  mountProps("mossy-boulder", BOULDERS, 1.24, root, false);
   mountProps("fallen-log", FALLEN_LOGS, 0.84, root, false);
-  mountProps("fern-cluster", FERNS, 0.78, detail, false);
   const flowers: ForestProp[] = [];
   for (let i = 0; i < 26; i += 1) {
     const angle = i * 2.4;
@@ -262,7 +317,8 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
 export function createForestFar(ctx: RegionStageContext): RegionStage {
   preloadTrees("forest-broad-giant", "forest-conifer-giant", "forest-broad-young", "forest-conifer-young", "forest-fallen-giant");
   const root = new Group();
-  const { bark, crown } = treeMaterials(ctx);
+  const { crown } = treeMaterials(ctx);
+  const bark = createForestMaterial(ctx, "bark");
   for (const kind of ["broad", "conifer"] as const) {
     withTree(root, `forest-${kind}-far`, (tree) => {
       const trees = GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement);
@@ -271,13 +327,11 @@ export function createForestFar(ctx: RegionStageContext): RegionStage {
     });
   }
   const towerY = ctx.groundHeight(TOWER.x, TOWER.z);
-  const tower = landmark(ctx, "KeepFar", true);
-  tower.position.set(TOWER.x, towerY, TOWER.z);
-  root.add(tower);
+  place(ctx, root, "KeepFar", createForestMaterial(ctx, "stone"), [new Matrix4().setPosition(TOWER.x, towerY, TOWER.z)], { far: true });
   withTree(root, "forest-tower", (tree) => {
     if (!tree.crown) return;
     const leaves = new Mesh(tree.crown, crown);
-    leaves.position.copy(tower.position);
+    leaves.position.set(TOWER.x, towerY, TOWER.z);
     root.add(leaves);
   });
   return {
