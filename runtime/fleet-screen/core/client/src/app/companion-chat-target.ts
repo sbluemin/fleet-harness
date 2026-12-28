@@ -5,6 +5,7 @@ import {
   type AdmiralTalkEvent,
   type AdmiralTalkNotice,
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { reuseEqual } from "../runtime/reuse-equal.js";
 
 /** 지금 어느 서버의 제독과, 어떤 모습으로 말하고 있는가. */
 export interface CompanionChatSelection extends AdmiralTalk {
@@ -56,9 +57,11 @@ export function createAdmiralTalkStore<Extra extends object>(
     snapshot = { ...talk, ...rest };
     for (const listener of [...listeners]) listener();
   };
+  // 창을 가진 쪽이 보낸 값은 내용이 같아도 매번 새 객체다. 그대로 넘기면 대화 전체가 다시 그려진다.
   const settle = (next: AdmiralTalk): boolean => {
-    if (next === talk) return false;
-    talk = next;
+    const reused = reuseEqual(talk, next);
+    if (reused === talk) return false;
+    talk = reused;
     return true;
   };
   return {
@@ -78,8 +81,9 @@ export function createAdmiralTalkStore<Extra extends object>(
       emit();
     },
     update(patch) {
-      if ((Object.keys(patch) as (keyof typeof patch)[]).every((key) => rest[key] === patch[key])) return;
-      rest = { ...rest, ...patch };
+      const next = reuseEqual(rest, { ...rest, ...patch });
+      if (next === rest) return;
+      rest = next;
       emit();
     },
   };
