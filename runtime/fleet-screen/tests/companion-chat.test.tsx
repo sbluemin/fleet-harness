@@ -20,6 +20,7 @@ import {
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { findAnyObjective, subscribeObjective } from "../features/objectives/client/objectives-state.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/workspace/client/command-board/command-board-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
@@ -360,6 +361,19 @@ describe("mountScreen in a floating window", () => {
     await flushUi();
     click(".admiral-task-commodore-link");
     await flushUi();
+    expect(root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label")).toContain("Beta");
+
+    // Planning from a partner goes straight to quick input, without closing the window first.
+    act(() => tell({ type: "chat", mode: "plan" }));
+    await flushUi();
+    expect(target.talk.form).toBe("quick");
+    expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeNull();
+
+    // A new selection in quick input can still expand the chat, even for the same partner.
+    act(() => { openCommodoreConversation(COMMODORE_B); });
+    await flushUi();
+    expect(target.talk.form).toBe("chat");
     expect(root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label")).toContain("Beta");
 
     // Text typed but not sent survives closing and reopening the chat window.

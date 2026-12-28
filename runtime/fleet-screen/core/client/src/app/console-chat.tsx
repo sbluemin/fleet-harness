@@ -9,7 +9,7 @@ import { subscribeRingTone } from "../../../../features/admiral/client/ring/ring
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import { openWholeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { selectAdmiral, showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useConsoleLocale } from "../i18n/index.js";
@@ -63,6 +63,20 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
     openArchive: openConsoleArchive,
     enlarge: enlarge && onEnlarge ? { on: enlarge === "on", toggle: () => onEnlarge(enlarge !== "on") } : undefined,
   }), [enlarge, onEnlarge]);
+
+  // 퀵 입력은 다른 포털에 다시 마운트된다. 그 바깥에서 채팅을 떠날 때의 상대와
+  // 퀵 입력이 열린 뒤 새로 고른 상대를 구분한다.
+  const target = destination.surface ?? destination.objectiveId;
+  const previous = useRef({ form, target });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { form, target };
+    if (form === "chat") return;
+    if (before.form === "chat" && visible) selectAdmiral();
+    else if (form === "quick" && before.form === "quick" && target && target !== before.target) {
+      send({ type: "chat", mode: "chat" });
+    }
+  }, [form, send, target, visible]);
 
   const nonce = windowChat?.talk?.selectionNonce;
   useLayoutEffect(() => {
