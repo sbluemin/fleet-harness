@@ -110,6 +110,8 @@ const QUICK_DRAWN_LIMIT_MS = 250;
 const CHAT_READY_TIMEOUT_MS = 1_500;
 /** 커서가 카드 위에 있는지 다시 보는 간격. 이보다 빨리 뛰어들어 누르면 뒤 앱이 받는다. */
 const CHAT_PASSTHROUGH_POLL_MS = 16;
+/** 단추를 놓은 뒤에도 화면이 끌기를 끝냈다고 알리지 않으면 기다리는 시간. */
+const CHAT_MOVE_LOST_MS = 300;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
 /** macOS가 막 띄우거나 드러낸 채팅 창을 화면에 올리기까지. 2장 합성(DRAWN_MS)에 여유를 더한다. */
@@ -649,6 +651,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let moveStart: CompanionBounds | null = null;
   /** 옮기기 시작할 때의 `chatHome`. */
   let moveHome: CompanionBounds | null = null;
+  let moveReleasedAt: number | null = null;
   /** 사람이 끌어 옮긴 채팅 카드의 화면 좌표. 옮기지 않았거나 닫으면 `null`이다. */
   let chatPlaced: { readonly x: number; readonly y: number } | null = null;
   let windowsDisplaySettleTimers: ReturnType<typeof setTimeout>[] = [];
@@ -963,7 +966,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!chatWindow || chatWindow.isDestroyed() || beforeSystemLayout) return;
     const { x, y, width, height } = workAreaAround(card);
     const area = { x, y, width, height };
-    const compact = talk.form === "chat" && chatHopPhase === "idle";
+    // Mac에서 끄는 동안에는 창을 작업 영역에 펴 두고 카드만 옮긴다. 창, 뷰와 카드는 서로 다른 프로세스가 그려,
+    // 걸음마다 함께 옮기면 다른 프레임에 도착해 카드가 잘리고 튄다. Windows는 창을 펼 때 한 장이 비어 창째 옮긴다.
+    const roams = platform === "darwin" && moveStart !== null;
+    const compact = talk.form === "chat" && chatHopPhase === "idle" && !roams;
     const needed = compact ? clipBounds(roomAround(card), area) : area;
     let room = needed;
     if (compact) {
@@ -1126,6 +1132,21 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPassthroughTimer = null;
   };
 
+  /** 끄는 동안 펴 둔 창은 화면 전체의 클릭을 받는다. 화면이 놓았다고 알리지 못하면 여기서 끝낸다. */
+  const endLostMove = (): void => {
+    if (platform !== "darwin" || moveStart === null || !deps.isPointerPressed || deps.isPointerPressed()) {
+      moveReleasedAt = null;
+      return;
+    }
+    moveReleasedAt ??= Date.now();
+    if (Date.now() - moveReleasedAt < CHAT_MOVE_LOST_MS) return;
+    moveReleasedAt = null;
+    moveStart = null;
+    moveHome = null;
+    placeCard(cardBounds());
+    emitChatTargetChanged();
+  };
+
   const startChatHits = (): void => {
     applyChatHits();
     const needsPoll = platform === "darwin" || (platform === "win32" && winNeedsHitPoll());
@@ -1134,7 +1155,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return;
     }
     if (chatPassthroughTimer !== null) return;
-    chatPassthroughTimer = setInterval(applyChatHits, CHAT_PASSTHROUGH_POLL_MS);
+    chatPassthroughTimer = setInterval(() => {
+      endLostMove();
+      applyChatHits();
+    }, CHAT_PASSTHROUGH_POLL_MS);
   };
 
   /** 사람이 창을 다른 모니터로 옮겼으면 그 모니터를 따른다. */
@@ -3410,13 +3434,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (chatHome !== null && moveHome !== null && moveStart !== null) chatHome = carryCompanionHome(workArea, moveHome, moveStart, { x: nextX, y: nextY });
       const placed = chatHome ?? { x: nextX, y: nextY };
       chatPlaced = { x: placed.x, y: placed.y };
-      placeCard({ x: nextX, y: nextY, width, height }, crossed);
       if (phase === "end") {
         if (pinnedDisplayId !== prefs.displayId) savePrefs();
         moveStart = null;
         moveHome = null;
-        applyChatHits();
       }
+      placeCard({ x: nextX, y: nextY, width, height }, crossed);
       emitChatTargetChanged();
       return { ok: true };
     },

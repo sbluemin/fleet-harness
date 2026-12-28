@@ -1074,8 +1074,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       let saved: CompanionPrefs = { enabled: true };
       const chats: ReturnType<typeof createFakeChatWindow>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly hop?: { readonly seq: number } }[] = [];
+      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly hop?: { readonly seq: number }; readonly card: CompanionBounds }[] = [];
       const restoreFrontmostApp = vi.fn();
+      let pressed = false;
       const controller = createCompanionController({
         platform: "darwin",
         store: { load: () => saved, save: (next) => { saved = next; } },
@@ -1089,6 +1090,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           getCursorScreenPoint: () => cursor,
           subscribe: () => () => undefined,
         },
+        isPointerPressed: () => pressed,
         captureFrontmostApp: () => 777,
         restoreFrontmostApp,
         createOverlayWindow: (area) => {
@@ -1180,6 +1182,30 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", openFlow: true }, hop: { phase: "open" } });
       expect(controller.getState().chatAvatarHeld).toBe(true);
       controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
+
+      // On Mac a drag holds the window still over the work area and slides only the card. Moving both tears the card.
+      const small = chat.getBounds();
+      const card = targets.at(-1)!.card;
+      const held = cardOnScreen(chat, controller);
+      expect(small.width).toBeLessThan(1280);
+      const setBounds = vi.spyOn(chat.win, "setBounds");
+      pressed = true;
+      controller.moveChat({ x: card.x, y: card.y, phase: "start" });
+      for (const step of [10, 20, 30]) controller.moveChat({ x: card.x - step, y: card.y, phase: "move" });
+      expect(setBounds.mock.calls).toEqual([[screenOf(areas[1]!)]]);
+      expect(cardOnScreen(chat, controller)).toEqual({ ...held, x: held.x - 30 });
+      controller.moveChat({ x: card.x - 30, y: card.y, phase: "end" });
+      expect(chat.getBounds()).toMatchObject({ width: small.width, height: small.height });
+      expect(cardOnScreen(chat, controller)).toEqual({ ...held, x: held.x - 30 });
+      // A release the screen never reports must not leave a screen-sized window taking every click.
+      controller.moveChat({ x: card.x - 30, y: card.y, phase: "start" });
+      controller.moveChat({ x: card.x, y: card.y, phase: "move" });
+      vi.advanceTimersByTime(1_000);
+      expect(chat.getBounds()).toEqual(screenOf(areas[1]!));
+      pressed = false;
+      vi.advanceTimersByTime(1_000);
+      expect(chat.getBounds()).toEqual(small);
+      expect(cardOnScreen(chat, controller)).toEqual(held);
       controller.talk({ event: { type: "planning", on: true } });
       drawn();
       expect(state()).toEqual([true, true]);
