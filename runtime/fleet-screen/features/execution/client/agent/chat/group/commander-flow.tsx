@@ -424,18 +424,18 @@ export function CommanderFlowConversation({
 
   React.useLayoutEffect(() => {
     // 처음 서거나 글자판에서 돌아온 루프의 좌표를 모두 읽은 뒤 한 번에 그린다.
-    // 루프마다 진행선을 먼저 쓰면 다음 루프를 읽을 때마다 레이아웃을 다시 계산한다.
-    if (pendingSpines.current.length) {
-      const writes = pendingSpines.current.map((measure) => measure(false));
-      pendingSpines.current.length = 0;
-      for (const write of writes) write?.();
-    }
+    // 진행선은 자리를 차지하지 않으므로, 아래에서 높이와 자리를 다 읽은 뒤에 쓴다. 먼저 쓰면 읽을 때마다 레이아웃을 다시 계산한다.
+    const spineWrites = pendingSpines.current.map((measure) => measure(false));
+    pendingSpines.current.length = 0;
     const modesChanged = !modesEqual(prevModesRef.current, loopModes);
     const widthChanged = prevMeasuredWidthRef.current !== containerWidth;
     prevModesRef.current = loopModes;
     prevMeasuredWidthRef.current = containerWidth;
     const log = logRef.current;
-    if (!log) return;
+    if (!log) {
+      for (const write of spineWrites) write?.();
+      return;
+    }
 
     // 포커스를 받아 글자판→실물로 승격된 루프에서 버튼이 교체된 경우(예: thread 변형) 페인트 전에 포커스를 이어준다.
     const restoreFocusLoopId = pendingFocusRestoreRef.current;
@@ -475,6 +475,7 @@ export function CommanderFlowConversation({
         }
       }
     }
+    for (const write of spineWrites) write?.();
   });
 
   const unavailableNames = snapshot.unavailableObjectiveIds
