@@ -47,12 +47,12 @@ function jettyDeck(): BufferGeometry {
   const plank = (root - JETTY.end) / 20;
   kit.box(0x733e27, [JETTY.u, DECK - 0.34, (root + JETTY.end) / 2], [2 * JETTY.half - 0.4, 0.32, root - JETTY.end - 0.2]);
   for (let i = 0; i < 20; i += 1) {
-    kit.box([0xd88c4a, 0xe6a15b, 0xc47a43, 0xd99654][(i * 3) % 4]!, [JETTY.u, DECK - 0.1, root - plank * (i + 0.5)], [JETTY.half * 2, 0.2, plank - 0.018]);
+    kit.box([0xc98d56, 0xdaa36a, 0xb27746, 0xcf965c, 0xa66f45][(i * 3) % 5]!, [JETTY.u, DECK - 0.1, root - plank * (i + 0.5)], [JETTY.half * 2, 0.2, plank - 0.018]);
   }
   for (const [side, at] of [[-1, 0.3], [-1, 4.2], [1, 4.2]] as const) {
     const u = JETTY.u + side * (JETTY.half - 0.2);
     const v = JETTY.end + at;
-    kit.cylinder(0x733e27, [u, 1, v], 0.19, 0.24, 2);
+    kit.cylinder(0x8a5233, [u, 1, v], 0.19, 0.24, 2);
     kit.cylinder(0xffc080, [u, 2, v], 0.2, 0.2, 0.08);
     kit.cylinder(0xe6b064, [u, 1.81, v], 0.21, 0.21, 0.15);
   }
