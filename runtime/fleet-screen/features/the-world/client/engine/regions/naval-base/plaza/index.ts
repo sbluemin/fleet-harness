@@ -114,7 +114,12 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): L
   }
   const near = new Group();
   const far = new Group();
-  batch(near, PLAZA_SITES, true);
+  // 시작 자리에서는 등 뒤의 분수와 안벽을 그리지 않도록 세 구역으로 나눈다.
+  const quay = PLAZA_SITES.filter(p => p.x > 380);
+  const inland = PLAZA_SITES.filter(p => p.x <= 380);
+  batch(near, quay, true);
+  batch(near, inland.filter(p => p.z < -20), true);
+  batch(near, inland.filter(p => p.z >= -20), true);
   batch(far, [{ model: "Far", ...origin }], false);
   const wind = { uTime: ctx.core.windTimeUniform, uNight: night, uSnow: ctx.core.meadowSnowUniform };
   const water = createFountainWater(wind);
