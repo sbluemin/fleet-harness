@@ -35,12 +35,15 @@ function applySurfaces(model: Group, materials: NavalMaterials, night: { value: 
       source.side = DoubleSide;
       return;
     }
-    const surface = key === "guide" ? "glass" : key;
+    // "paint"는 강철의 요철과 거칠기를 쓰고 색은 정점색(COLOR_0)으로만 낸다.
+    const paint = key === "paint";
+    const surface = key === "guide" ? "glass" : paint ? "steel" : key;
     if (!Object.hasOwn(materials, surface)) return;
     let finish = finishes.get(source);
     if (!finish) {
       finish = materials[surface as keyof NavalMaterials].clone();
-      finish.vertexColors = false;
+      finish.vertexColors = paint;
+      if (paint) finish.map = null;
       if (surface === "glass") {
         finish.emissive.set(key === "guide" ? 0x96ebff : 0xffb75f);
         finish.onBeforeRender = function () { this.emissiveIntensity = (key === "guide" ? 0.27 : 0.075) + night.value * 2.15; };
