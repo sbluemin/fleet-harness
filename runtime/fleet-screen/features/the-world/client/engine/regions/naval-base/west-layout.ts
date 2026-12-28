@@ -1,5 +1,6 @@
 import { MAILBOX_YAW, NOTICE_BOARD_YAW, ROUNDTABLE_YAW } from "../../plaza-layout.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
+import { wallSetback } from "./woods-layout.js";
 
 type Site = { readonly x: number; readonly z: number };
 type Prop = Site & { readonly model: string; readonly yaw?: number; readonly scale?: number };
@@ -73,9 +74,10 @@ export const fixtures: Prop[] = [
 // The entrance mesh includes the first three spans on each side. The remaining
 // 9m sections follow chords of the same circle, meeting at their end faces.
 const wallRadius = radius - 1.8;
-const point = (angle: number) => ({
-  x: center.x - wallRadius * Math.cos(angle), z: center.z + wallRadius * Math.sin(angle),
-});
+const point = (angle: number) => {
+  const reach = wallRadius + wallSetback(angle);
+  return { x: center.x - reach * Math.cos(angle), z: center.z + reach * Math.sin(angle) };
+};
 const angleAt = (z: number) => Math.asin((z - center.z) / wallRadius);
 export const curtain: (Site & { yaw: number; width: number })[] = [];
 const walls: (Site & { r: number })[] = [];
@@ -85,9 +87,9 @@ for (const side of [-1, 1]) {
   const count = Math.ceil(Math.abs(end - start) * wallRadius / 9);
   const step = (end - start) / count;
   for (let i = 0; i < count; i++) {
-    const yaw = start + (i + 0.5) * step;
-    const a = point(yaw - step / 2);
-    const b = point(yaw + step / 2);
+    const a = point(start + i * step);
+    const b = point(start + (i + 1) * step);
+    const yaw = Math.atan2((b.x - a.x) * Math.sign(step), (b.z - a.z) * Math.sign(step));
     curtain.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, yaw, width: Math.hypot(a.x - b.x, a.z - b.z) });
   }
   const from = angleAt(gate.z + side * 14);

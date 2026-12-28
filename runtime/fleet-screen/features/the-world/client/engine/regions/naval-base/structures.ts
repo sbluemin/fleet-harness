@@ -3,6 +3,7 @@ import { headquarters } from "./headquarters.js";
 import { portFacilities } from "./port/index.js";
 import { west } from "./west.js";
 import { ships } from "./ships.js";
+import { woods } from "./woods.js";
 import type { Group } from "three";
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { SceneContext } from "../../scene/scene-context.js";
@@ -32,6 +33,7 @@ export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [
   headquarters,
   portFacilities,
   west,
+  woods,
   ships,
   operationsTable,
   operationSignals,
