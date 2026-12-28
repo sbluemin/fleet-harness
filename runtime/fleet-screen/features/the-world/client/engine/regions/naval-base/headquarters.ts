@@ -4,6 +4,7 @@ import { NAVAL_BASE_LAYOUT } from "./layout.js";
 import { headquartersBounds } from "./headquarters-bounds.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
+import { createWindowRooms } from "./window-rooms.js";
 
 const files = import.meta.glob<string>("./admiralty*.glb.gz", {
   eager: true, query: "?url", import: "default",
@@ -34,13 +35,20 @@ class Admiralty extends LOD {
 function finish(part: Mesh, surfaces: NavalMaterials, night: { value: number }, close: boolean) {
   const source = part.material as MeshStandardMaterial;
   const name = source.name;
-  // 원경에서도 유리와 녹청은 근경과 같은 재질이다. 신호와 장식등만 정점색으로 묶는다.
+  // 원경의 신호와 장식등은 정점색 하나로 묶는다.
   if (name === "lamps") {
     const lights = new MeshBasicMaterial({ vertexColors: true });
     part.onBeforeRender = () => {
       lights.color.setScalar(0.9 + night.value * 1.9);
     };
     part.material = lights;
+    source.dispose();
+    return;
+  }
+  // 창 정보(uv1)가 있는 유리만 방을 그린다. 원경의 창은 한 가지 불빛이면 충분하다.
+  if ((name === "pane" || name === "glass") && part.geometry.hasAttribute("uv1")) {
+    part.material = createWindowRooms(name === "pane", night);
+    part.receiveShadow = close;
     source.dispose();
     return;
   }
@@ -51,10 +59,10 @@ function finish(part: Mesh, surfaces: NavalMaterials, night: { value: number }, 
   source.dispose();
 
   if (name === "pane") {
-    mat.color.setHex(0x6494ac);
+    mat.color.setHex(0x4d6470);
     mat.roughness = 0.19;
-    mat.emissive.setHex(0xffac51);
-    part.onBeforeRender = () => { mat.emissiveIntensity = night.value * 1.68; };
+    mat.emissive.setHex(0xff9a42);
+    part.onBeforeRender = () => { mat.emissiveIntensity = 0.06 + night.value * 0.86; };
   } else if (name === "lit" || name === "guide") {
     mat.color.setHex(name === "lit" ? 0xe5bd7d : 0x96dff4);
     mat.emissive.setHex(name === "lit" ? 0xff9d39 : 0x74dfff);
