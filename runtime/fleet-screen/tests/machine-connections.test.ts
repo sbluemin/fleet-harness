@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 
+import { groupFleets } from "../core/client/src/runtime/fleets.js";
 import { createConnection, createMachineConnections, type ConnectionTransport } from "../connection/index.js";
 
 const slot = <T>(value: T) => ({ get: () => value, subscribe: () => () => undefined });
@@ -36,6 +37,10 @@ it("gives each machine a connection through the server, and never lets a machine
   await vi.waitFor(() => expect(machines.connections.get()[0]?.status.get()).toBe("open"));
   const child = machines.connections.get()[0]!;
   expect([child.label.get(), child.fleetId, child.accessPath, child.id.length <= 64]).toEqual(["build-box", "parent", "remote", true]);
+  // It joins the fleet it is reached through, not the one of the device that looks.
+  const store = (connection: { readonly id: string }) => ({ id: connection.id, connection }) as never;
+  const home = { id: "home", accessPath: "loopback" } as never;
+  expect(groupFleets([store(home), store(parent), store(child)], home).map((fleet) => fleet.machines.map(({ id }) => id))).toEqual([["home"], ["parent", child.id]]);
   expect(child.mediaUrl("/api/v1/x")).toBe("/s/parent/api/v1/machines/m1/api/v1/x");
   await child.socket("chat", { objectiveId: "o" });
   expect(opened.at(-1)).toBe("m1");

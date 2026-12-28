@@ -11,7 +11,7 @@ import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
  * 함대와 머신의 구분.
  *
  * - 함대: 제독 하나와 그 아래 사령관 전부. 액세스 링크로 연결한 콘솔은 저마다 다른 함대다.
- * - 머신: 이 기기의 앱이 관리하는 콘솔(본체·WSL·SSH). 모두 이 기기의 함대에 든다.
+ * - 머신: 데스크톱 앱이 관리하는 콘솔(본체·WSL·SSH). 이 기기의 앱이 관리하면 이 기기의 함대에, 건너간 함대를 거쳐 닿으면(`fleetId`) 그 함대에 든다.
  *
  * 이미 저장된 연결도 닿는 길(`accessPath`)만으로 갈리므로 따로 옮길 것이 없다.
  */
@@ -24,6 +24,7 @@ export interface Fleet {
 
 /** 이 콘솔이 든 함대의 대표 연결 id. 어느 머신이 어느 함대에 드는지는 여기서만 정한다. */
 export function fleetIdOf(connection: ServerConnection, home: ServerConnection | null): string {
+  if (connection.fleetId !== undefined) return connection.fleetId;
   if (home !== null && (connection.accessPath === "wsl" || connection.accessPath === "ssh")) return home.id;
   return connection.id;
 }
