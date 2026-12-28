@@ -202,7 +202,7 @@ export function createSeesawRuns(ctx: WorldActivityEngineContext, stage: ReturnT
           if (t >= 1) return null;
           const exit = toWorld(-PAD_X, 1.7);
           const at = hop(fallFrom!, { x: exit.x, y: ORIGIN.y, z: exit.z }, t, 0.3);
-          return { ...at, yaw: ADMIRAL_YAW, speed: 0, playerPose: "idle" };
+          return { ...at, yaw: ADMIRAL_YAW, speed: 0, playerPose: "idle", airborne: true };
         }
         if (phase === "play" && sim.done) {
           phase = "rest";
@@ -212,6 +212,7 @@ export function createSeesawRuns(ctx: WorldActivityEngineContext, stage: ReturnT
         const { spin } = sim.admiral;
         return {
           ...at, yaw: ADMIRAL_YAW + spinYaw(spin), roll: Math.sin(spin * Math.PI) * -0.5, speed: 0, playerPose: "idle",
+          airborne: phase === "climb" || (sim.flyer === "admiral" && !sim.ended),
         };
       },
       onDismount() {
