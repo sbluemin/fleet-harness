@@ -272,11 +272,7 @@ function CompanionAdmiralStageContent({
       lastTarget.current = target;
       return;
     }
-    if (!usable || lastTarget.current === target) return;
-    if (!chatForm && target) {
-      if (quick) onTalk({ type: "chat", mode: "chat" });
-      return;
-    }
+    if (!chatting || lastTarget.current === target) return;
     lastTarget.current = target;
     if (!target) return;
     setGoal(null);
@@ -287,7 +283,7 @@ function CompanionAdmiralStageContent({
     }
     cancelFocus.current();
     if (commander || !readOnly && params?.focusComposer !== false) cancelFocus.current = focusPartnerComposer(stage, commander);
-  }, [chatForm, commander, onTalk, params, quick, readOnly, stage, target, usable, visible]);
+  }, [chatting, commander, params, readOnly, stage, target, visible]);
   const returnToAdmiral = useCallback(() => turnTo(null), [turnTo]);
   const returnToFlow = useCallback(() => {
     if (!flowReturn) return;

@@ -702,6 +702,14 @@ export function setActiveObjective(
   applyPatchToBucket(bucket, { activeObjectiveId: objectiveId, activeObjectiveAcknowledged: acknowledged, ...body, ...selection });
 }
 
+export function clearObjectiveSelection(server?: ServerStore): void {
+  const bucket = server ? buckets.peek(server) : getBucket();
+  if (!bucket) return;
+  const { activeObjectiveId, activeObjectiveAcknowledged, selectedObjectiveId } = bucket.serverState;
+  if (activeObjectiveId === null && activeObjectiveAcknowledged && selectedObjectiveId === null) return;
+  applyPatchToBucket(bucket, { activeObjectiveId: null, activeObjectiveAcknowledged: true, selectedObjectiveId: null });
+}
+
 export function selectObjective(objectiveId: string | null): void {
   const bucket = getBucket();
   const next = objectiveId !== null && objectiveId === bucket.serverState.activeObjectiveId ? null : objectiveId;
