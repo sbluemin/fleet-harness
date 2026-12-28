@@ -270,10 +270,10 @@ BrookLiquid brookLiquid(
   float slope = 0.46 * wBroad.x + 0.34 * wMid.x + 0.20 * wFine.x;
   float ripple = 1.0 - smoothstep(14.0, 70.0, length(cameraPosition.xz - p));
   vec2 tilt = wBroad.yz * vec2(0.030, 0.050) + wMid.yz * vec2(0.046, 0.066) + wFine.yz * vec2(0.044, 0.058) * ripple;
-  vec3 N = normalize(waveNormal + vec3(-tilt.x, 0.0, -tilt.y));
+  vec3 N = normalize(waveNormal + vec3(-tilt.x, 0.0, -tilt.y) * 1.35);
 
-  vec3 dayShallow = vec3(0.17, 0.50, 0.46);
-  vec3 dayDeep = vec3(0.022, 0.185, 0.27);
+  vec3 dayShallow = vec3(0.10, 0.46, 0.40);
+  vec3 dayDeep = vec3(0.008, 0.20, 0.27);
   vec3 sunsetShallow = vec3(0.48, 0.36, 0.28);
   vec3 sunsetDeep = vec3(0.19, 0.20, 0.30);
   vec3 nightShallow = vec3(0.035, 0.154, 0.188);
@@ -291,10 +291,10 @@ BrookLiquid brookLiquid(
   sandDay = mix(sandDay, vec3(0.42, 0.41, 0.36), pebSpeck * 0.50);
   #ifdef BROOK_BED
     // 강바닥 자갈. 물결이 기울인 만큼, 깊을수록 크게 어긋나 보인다.
-    vec2 bedUv = (p + N.xz * mix(1.5, 0.25, smoothstep(0.2, 0.95, effShore))) * 0.36;
+    vec2 bedUv = (p + N.xz * mix(0.62, 0.16, smoothstep(0.2, 0.95, effShore))) * 0.36;
     vec4 stones = textureGrad(uBed, bedUv, bedDx, bedDy);
     float stoneTop = smoothstep(0.34, 0.62, stones.a);
-    sandDay = mix(vec3(0.30, 0.26, 0.19), mix(vec3(0.44, 0.43, 0.38), vec3(0.62, 0.55, 0.43), pebMacro), stoneTop);
+    sandDay = mix(vec3(0.30, 0.26, 0.19), mix(vec3(0.36, 0.37, 0.33), vec3(0.54, 0.47, 0.35), pebMacro), stoneTop);
     sandDay *= (0.55 + 0.90 * stones.b) * (0.72 + 0.42 * smoothstep(0.06, 0.55, stones.a));
   #endif
   if (bedSnow > 0.005) {
@@ -308,7 +308,7 @@ BrookLiquid brookLiquid(
   float shallowClarity = smoothstep(0.52, 1.06, effShore);
   // 물이 두꺼울수록 붉은빛부터 잃고 물빛이 든다. 가운데에서도 바닥의 큰 돌은 어렴풋이 남는다.
   float waterDepth = 1.0 - smoothstep(0.02, 1.02, effShore);
-  vec3 through = exp(-waterDepth * vec3(2.9, 1.22, 1.02) * mix(1.0, 1.35, nightWaterT));
+  vec3 through = exp(-waterDepth * vec3(3.6, 1.30, 1.25) * mix(1.0, 1.35, nightWaterT));
   vec3 baseCol = waterBody * (1.0 - through) + bedCol * through;
   // 수변 가장자리 은은한 젖은 자갈 음영 + 목교 하부 수면 음영으로 경계·교대 이음새 자연 마감
   float shoreEdgeShade = smoothstep(0.72, 1.14, effShore);
@@ -328,7 +328,7 @@ BrookLiquid brookLiquid(
   float shorePos = effShore + 0.026 * swell + 0.018 * rWave2;
   float wash = 1.0 - smoothstep(0.012, 0.065, abs(shorePos - 0.83));
   float backwash = 1.0 - smoothstep(0.0, 0.036, abs(shorePos - 0.70 - 0.05 * rWave1));
-  float shoreWhisper = wash * smoothstep(0.34, 0.82, rippleBreak) * 0.50 + backwash * smoothstep(0.50, 0.84, rippleBreak) * 0.22;
+  float shoreWhisper = wash * smoothstep(0.34, 0.82, rippleBreak) * smoothstep(-0.15, 0.40, wFine.x + 0.4 * wMid.x) * 0.62 + backwash * smoothstep(0.50, 0.84, rippleBreak) * 0.22;
   float bridgeFoam = bridgeProx * smoothstep(0.28, 0.80, lace + 0.28 * rWave2) * 0.26;
   float foamMask = min(shoreWhisper + bridgeFoam, 0.62) * mix(1.0, 0.56, uNight);
   col *= 1.0 - 0.17 * (1.0 - smoothstep(0.0, 0.074, abs(shorePos - 0.90)));
@@ -337,7 +337,7 @@ BrookLiquid brookLiquid(
 
   // 프레넬 하늘 반사 + 은은한 물결 하이라이트 (노을엔 은은한 살구·호박빛 하늘 반사가 수면 결을 따라 번짐)
   float fresPow = mix(3.0, 2.25, sunsetFactor);
-  float fresStrength = mix(mix(0.34, 0.50, sunsetFactor), 0.22, nightWaterT);
+  float fresStrength = mix(mix(0.42, 0.54, sunsetFactor), 0.26, nightWaterT);
   float fres = pow(1.0 - max(dot(N, V), 0.0), fresPow) * fresStrength * (1.0 - shallowClarity * mix(0.45, 0.24, uNight));
   float sunsetSkyGrad = smoothstep(-0.35, 0.55, dot(N.xz, L.xz) + (rWave1 * 0.18));
   vec3 sunsetSkyRefl = mix(vec3(0.88, 0.56, 0.38), vec3(0.98, 0.74, 0.48), sunsetSkyGrad);
@@ -361,7 +361,7 @@ BrookLiquid brookLiquid(
   float openWater = (1.0 - shallowClarity) * (1.0 - bridgeUnderShade * 0.72) * (1.0 - uRain * 0.52);
   vec3 glintCol = mix(mix(vec3(0.90, 0.98, 1.0), vec3(1.0, 0.78, 0.50), sunsetFactor), vec3(0.40, 0.66, 0.96), nightWaterT);
   col *= 1.0 + 0.095 * slope;
-  float sheen = specBase * (1.0 - uNight) * 0.62 + moonSpec * 0.24 + crest * mix(0.10, 0.06, nightWaterT);
+  float sheen = specBase * (1.0 - uNight) * 0.62 + moonSpec * 0.13 + crest * mix(0.10, 0.03, nightWaterT);
   col = mix(col, glintCol, sheen * openWater);
 
   // 물 아래 비단잉어가 비치되 마루와 포말에는 반사광이 남도록 한다.
