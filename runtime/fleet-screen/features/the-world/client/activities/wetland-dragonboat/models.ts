@@ -115,12 +115,13 @@ function wakeTexture(): CanvasTexture {
         g.stroke();
       }
     }
-    for (let i = 0; i < 70; i += 1) {
+    g.shadowBlur = 3;
+    for (let i = 0; i < 110; i += 1) {
       const y = 70 + ((i * 67) % 180);
       const spread = (y - 40) * 0.12;
-      g.fillStyle = `rgba(255,255,255,${0.5 * (1 - y / 256)})`;
+      g.fillStyle = `rgba(255,255,255,${0.42 * (1 - y / 256)})`;
       g.beginPath();
-      g.arc(64 + Math.sin(i * 12.9) * spread, y, 1.5 + (i % 4), 0, Math.PI * 2);
+      g.arc(64 + Math.sin(i * 12.9) * spread, y, 0.5 + (i % 4) * 0.35, 0, Math.PI * 2);
       g.fill();
     }
   });
