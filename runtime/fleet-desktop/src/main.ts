@@ -36,7 +36,7 @@ import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHo
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
-import { isWslConnectionKey, wslConnectionKey, WslConsoleManager, type MaintenanceOffer } from "./wsl-console-manager.js";
+import { FLEETS_DIRECTORY, isWslConnectionKey, wslConnectionKey, WslConsoleManager, type MaintenanceOffer } from "./wsl-console-manager.js";
 import { createWslHost } from "./wsl-host.js";
 import { createSshHost, readSshConfigHosts } from "./ssh-host.js";
 import { SshConsoleManager } from "./ssh-console-manager.js";
@@ -904,11 +904,17 @@ async function boot(): Promise<void> {
     }
   };
   /**
-   * WSL Consoles this Desktop manages (Windows only). A packaged Desktop uses the Linux user's own Fleet directory and
-   * standard slot; a development run keeps runtime and data in a directory of its own, so it never touches that user's
-   * Fleet data, and takes its Console package from FLEET_DESKTOP_WSL_CONSOLE_TARBALL.
+   * WSL Consoles this Desktop manages (Windows only). A packaged Desktop puts a new one in its fleet's own directory and
+   * keeps an earlier one in the Linux user's `.fleet` and standard slot. A development run keeps runtime and data in a
+   * directory of its own, so it never touches that user's Fleet data, and takes its Console package from FLEET_DESKTOP_WSL_CONSOLE_TARBALL.
    */
   const wslHost = createWslHost();
+  /** This fleet's directory on another machine, named by the id of this computer's Console, which outlives the app. */
+  const ownFleetDirectory = (): string => {
+    const id = fs.readFileSync(path.join(environment.dataDir, "server-id"), "utf8").trim().toLowerCase();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) throw new Error("fleet_id_invalid");
+    return `${FLEETS_DIRECTORY}/${id}`;
+  };
   const wslCache = path.join(app.getPath("userData"), "wsl-runtime-cache");
   const readTarball = async (file: string) => {
     // 이 컴퓨터에서 메타데이터만 읽는다. 확인만으로 패키지 코드를 실행하지 않는다.
@@ -958,6 +964,7 @@ async function boot(): Promise<void> {
     registryFile: path.join(app.getPath("userData"), "ssh-consoles.json"),
     cacheDirectory: sshCache,
     fleetDirectory: isPackaged ? ".fleet" : `.fleet-dev/${environment.ownerId.slice(0, 8)}`,
+    ...(isPackaged ? { newDirectory: ownFleetDirectory } : {}),
     isolatedData: !isPackaged,
     desktopVersion: app.getVersion(),
     development: !isPackaged,
@@ -991,6 +998,7 @@ async function boot(): Promise<void> {
     registryFile: path.join(app.getPath("userData"), "wsl-consoles.json"),
     cacheDirectory: wslCache,
     fleetDirectory: isPackaged ? ".fleet" : `.fleet-dev/${environment.ownerId.slice(0, 8)}`,
+    ...(isPackaged ? { newDirectory: ownFleetDirectory } : {}),
     isolatedData: !isPackaged,
     desktopVersion: app.getVersion(),
     development: !isPackaged,

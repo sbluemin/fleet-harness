@@ -362,6 +362,7 @@ describe("AddHostDialog", () => {
       candidates: async () => [{ address: "build-box", detail: "dev@10.0.4.12", via: "ssh" }, { address: "Ubuntu-26.04", detail: null, via: "wsl" }],
       async connect({ via, address }) { calls.push(`connect ${via} ${address}`); const next = job("check"); jobs.set([next]); return next; },
       async trust(address, fingerprint) { calls.push(`trust ${address} ${fingerprint}`); return true; },
+      async choose({ address }, move) { calls.push(`choose ${address} ${move}`); return true; },
       dismiss({ address }) { calls.push(`dismiss ${address}`); jobs.set([]); },
       async setAutostart(target, on) { calls.push(`autostart ${target} ${on}`); return true; },
     };
@@ -412,6 +413,33 @@ describe("AddHostDialog", () => {
     await click(".add-host-submit");
     expect(calls.slice(-2)).toEqual(["autostart ssh-1 false", "dismiss build-box"]);
     expect(getCard()).toBeNull();
+  });
+
+  it("asks by itself, once, about a Console whose data can move, and follows the move", async () => {
+    const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
+    const choose = vi.fn(async () => true);
+    const bundle = slotsWith({ withManaged: true });
+    Object.assign(bundle.managed!, { servers: { jobs, candidates: async () => [], connect: vi.fn(), choose, trust: vi.fn(), dismiss: () => jobs.set([]), setAutostart: vi.fn() } });
+    await open(bundle);
+    act(() => { closeAddServerModal(); });
+    await flushUi();
+    const job = (step: ServerSetupJob["step"], choice: "move" | null, done = 0): ServerSetupJob => ({ via: "wsl", address: "moving-box", step, stepStartedAt: Date.now(), data: { inUse: true, choice, progress: { done, total: 200 } }, result: null });
+    await act(async () => { jobs.set([job("choose", null)]); });
+    await flushUi();
+    expect(getCard().dataset.view).toBe("choose");
+    // 답하지 않고 닫으면 아무것도 시작하지 않고, 스스로 다시 뜨지도 않는다.
+    act(() => { closeAddServerModal(); });
+    await act(async () => { jobs.set([job("choose", null)]); });
+    await flushUi();
+    expect(getCard()).toBeNull();
+    expect(choose).not.toHaveBeenCalled();
+
+    act(() => { openAddServerModal(); });
+    await flushUi();
+    await click(".add-host-submit");
+    expect(choose).toHaveBeenCalledWith(expect.objectContaining({ via: "wsl", address: "moving-box" }), true);
+    await act(async () => { jobs.set([job("move", "move", 50)]); });
+    expect(getCard().querySelector<HTMLProgressElement>('[aria-current="step"] progress')!.value).toBe(25);
   });
 
   it("keeps the picked row apart from a namesake, and opens the failed server its notice names", async () => {

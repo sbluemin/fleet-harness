@@ -218,6 +218,7 @@ export interface DesktopBridgeClient {
     managedServerList(): Promise<BridgeManagedServerListResult>;
     managedServerConnect(input: BridgeServerSetupPlace): Promise<{ readonly job: BridgeServerSetupJob | null }>;
     managedServerTrust(input: { readonly address: string; readonly fingerprint: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedServerChoose(input: BridgeServerSetupPlace & { readonly move: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedServerDismiss(input: BridgeServerSetupPlace): Promise<{ readonly ok: true }>;
     managedSetAutostart(input: { readonly target: string; readonly on: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedUninstall(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
@@ -414,6 +415,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedServerList",
     "managedServerConnect",
     "managedServerTrust",
+    "managedServerChoose",
     "managedServerDismiss",
     "managedSetAutostart",
     "managedUninstall",
@@ -1497,6 +1499,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async managedServerTrust(input) {
         record("shell.managedServerTrust", input);
+        return { ok: true };
+      },
+      async managedServerChoose(input) {
+        record("shell.managedServerChoose", input);
         return { ok: true };
       },
       async managedServerDismiss(input) {

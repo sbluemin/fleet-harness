@@ -226,9 +226,12 @@ export function createShellSlot(
     },
     connect: async ({ via, address }) => (await bridge.shell.managedServerConnect({ via, address })).job,
     trust: async (address, fingerprint) => (await bridge.shell.managedServerTrust({ address, fingerprint })).ok,
+    choose: async ({ via, address }, move) => (await bridge.shell.managedServerChoose({ via, address, move })).ok,
     dismiss: ({ via, address }) => { void bridge.shell.managedServerDismiss({ via, address }).catch(() => undefined); },
     setAutostart: async (target, on) => (await bridge.shell.managedSetAutostart({ target, on })).ok,
   };
+  // A question can be waiting from before this document listened.
+  void servers?.candidates().catch(() => undefined);
   const managed: ManagedConsoleControls = {
     states,
     servers,

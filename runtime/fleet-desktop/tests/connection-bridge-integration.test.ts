@@ -793,6 +793,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
+      "shell.managedServerChoose",
       "shell.managedServerConnect",
       "shell.managedServerDismiss",
       "shell.managedServerList",
@@ -982,7 +983,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         ssh: { link: null, connected: true, autostart: true }, state: { management: "this-desktop", lifecycle: "running", identityProven: true } }],
       candidates: async () => [{ via: "ssh", address: "gpu-lab", detail: null }],
       jobs: () => [{ address: "build-box", step: "tunnel", startedAt: 1, stepStartedAt: 1, result: { ok: true, key: "server-1", autostart: true, claudeMissing: false } }],
-      connect: () => undefined, trust: async () => undefined, dismiss: () => undefined, remove: async () => false,
+      connect: () => undefined, trust: async () => undefined, dismiss: () => undefined, answer: () => true, remove: async () => false,
       run: async () => null, takeOver: async () => undefined, maintenance: async () => undefined,
       setAutostart: async () => { throw new Error(`ssh failed token=${LOCK_TOKEN_SECRET}`); },
       uninstall: async () => { throw new Error(`ssh failed at ${homeServer.origin}`); },
@@ -1221,6 +1222,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedServerList", {});
     await callAction("shell.managedServerConnect", { via: "ssh", address: "build-box" });
     await callAction("shell.managedServerTrust", { address: "build-box", fingerprint: `SHA256:${"a".repeat(43)}` });
+    await callAction("shell.managedServerChoose", { via: "ssh", address: "build-box", move: false });
     await callAction("shell.managedServerDismiss", { via: "ssh", address: "build-box" });
     await callAction("shell.managedGetDetails", { target: "ssh-server-1" });
     await callAction("shell.managedSetAutostart", { target: "ssh-server-1", on: false });

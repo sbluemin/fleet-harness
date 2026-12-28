@@ -1,0 +1,6 @@
+/* 이전 단계의 진행 막대. 단계 줄의 글 아래 한 칸을 쓴다. */
+.setup-move-progress { display: flex; grid-column: 2 / -1; align-items: center; gap: var(--space-3); padding-bottom: var(--space-2); color: var(--text-tertiary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.setup-move-progress progress { flex: 1; height: 6px; border: 0; border-radius: var(--radius-pill); overflow: hidden; background: var(--control-rest); appearance: none; }
+.setup-move-progress progress::-webkit-progress-bar { background: var(--control-rest); }
+.setup-move-progress progress::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--text-primary); transition: inline-size 240ms linear; }
+.setup-move-progress progress::-moz-progress-bar { border-radius: var(--radius-pill); background: var(--text-primary); }

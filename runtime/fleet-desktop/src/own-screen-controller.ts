@@ -182,6 +182,7 @@ export interface OwnScreenConnectionsPorts {
     | "setupList"
     | "setupConnect"
     | "setupDismiss"
+    | "setupChoose"
     | "sshTrust"
     | "setAutostart"
     | "uninstall"
@@ -582,6 +583,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "shell.managedServerTrust": async ({ address, fingerprint }) =>
       deps.connections?.managedLifecycle.sshTrust(address, fingerprint) ?? { ok: false, reason: "not_managed" },
+
+    "shell.managedServerChoose": ({ via, address, move }) =>
+      deps.connections?.managedLifecycle.setupChoose({ via, address }, move) ?? { ok: false, reason: "not_managed" },
 
     "shell.managedServerDismiss": (place) => {
       deps.connections?.managedLifecycle.setupDismiss(place);

@@ -431,10 +431,10 @@ export interface ManagedRemoteStreamSender {
 export interface ServerSetupPlace { readonly via: "ssh" | "wsl"; readonly address: string; }
 /** A place the add window can offer by name: a server in the person's SSH configuration, or a WSL distribution here. */
 export interface ServerSetupCandidate extends ServerSetupPlace { readonly detail: string | null; }
-export type ServerSetupStep = "check" | "install" | "start" | "tunnel";
+export type ServerSetupStep = "check" | "choose" | "install" | "move" | "start" | "tunnel";
 export interface ServerSetupFailure {
   readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
-    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "move" | "failed";
   /** What the server is, where the reason is about that. */
   readonly detail?: string;
   /** The key the person compares before trusting the server. */
@@ -445,6 +445,8 @@ export interface ServerSetupFailure {
 export interface ServerSetupJob extends ServerSetupPlace {
   readonly step: ServerSetupStep;
   readonly stepStartedAt: number;
+  /** Set where data is already there. The person moves it into this fleet or starts anew beside it. `inUse`: a Console they already use here. */
+  readonly data?: { readonly inUse: boolean; readonly choice: "move" | "fresh" | null; readonly progress: { readonly done: number; readonly total: number } | null };
   readonly result: null
     | { readonly ok: true; readonly target: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
     | { readonly ok: false; readonly failure: ServerSetupFailure };
@@ -458,6 +460,8 @@ export interface ServerSetupControls {
   /** Null when the address is not one. A stopped distribution starts, because the person asked for it. */
   connect(place: ServerSetupPlace): Promise<ServerSetupJob | null>;
   trust(address: string, fingerprint: string): Promise<boolean>;
+  /** Answers a job at `choose`. */
+  choose(place: ServerSetupPlace, move: boolean): Promise<boolean>;
   /** Drops a finished job once the person has read it. */
   dismiss(place: ServerSetupPlace): void;
   setAutostart(target: string, on: boolean): Promise<boolean>;

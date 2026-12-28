@@ -212,6 +212,7 @@ describe("Diagnostic screen", () => {
         async managedServerList() { return { candidates: [], jobs: [] }; },
         async managedServerConnect() { return { job: null }; },
         async managedServerTrust() { return { ok: true }; },
+        async managedServerChoose() { return { ok: true }; },
         async managedServerDismiss() { return { ok: true }; },
         async managedSetAutostart() { return { ok: true }; },
         async managedUninstall() { return { ok: true }; },

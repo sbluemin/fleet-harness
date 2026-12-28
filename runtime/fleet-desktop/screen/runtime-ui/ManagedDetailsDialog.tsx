@@ -30,6 +30,7 @@ const DISPLAY_STATE_KEYS: Record<ConsoleManagedDisplayState, RuntimeUiMessageKey
   failed: "managed.lifecycle.failed",
   installing: "managed.lifecycle.installing",
   updating: "managed.lifecycle.updating",
+  moving: "managed.lifecycle.moving",
 };
 
 const FAILURE_KEYS: Record<BridgeManagedFailure, RuntimeUiMessageKey> = {
@@ -66,6 +67,7 @@ function isBusyDisplayState(state: ConsoleManagedDisplayState | null): boolean {
     || state === "stopping"
     || state === "restarting"
     || state === "updating"
+    || state === "moving"
   );
 }
 
@@ -354,7 +356,7 @@ export function ManagedDetailsDialog({
     if (!details) return null;
 
     if (isBusy && displayState) {
-      if (displayState === "stopping" || displayState === "updating") {
+      if (displayState === "stopping" || displayState === "updating" || displayState === "moving") {
         return (
           <ul className="rtui-progress" data-testid="rtui-managed-progress">
             <li className="is-on">

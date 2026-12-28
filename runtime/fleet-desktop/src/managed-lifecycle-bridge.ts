@@ -95,6 +95,7 @@ export interface ManagedSetupPort {
   readonly jobs: () => readonly ConsoleSetupJob[];
   readonly connect: (address: string) => void;
   readonly dismiss: (address: string) => void;
+  readonly answer: (address: string, move: boolean) => boolean;
 }
 
 function createManagerPort(manager: WslConsoleManager): Omit<ManagedWslPort, "list"> & Omit<ManagedSetupPort, "candidates"> {
@@ -107,6 +108,7 @@ function createManagerPort(manager: WslConsoleManager): Omit<ManagedWslPort, "li
     jobs: () => manager.listJobs(),
     connect: (address) => { manager.connect(address); },
     dismiss: (address) => manager.forgetJob(address),
+    answer: (address, move) => manager.answer(address, move),
   };
 }
 
@@ -216,6 +218,8 @@ export interface ManagedLifecycleBridge {
   /** `shell.managedServerConnect` 처리기. 주소가 아니면 null. 결과는 일감으로 돌아온다. */
   setupConnect(place: BridgeServerSetupPlace): BridgeServerSetupJob | null;
   setupDismiss(place: BridgeServerSetupPlace): void;
+  /** `shell.managedServerChoose` 처리기. 그 자리의 일감이 사람의 답을 기다릴 때만 받는다. */
+  setupChoose(place: BridgeServerSetupPlace, move: boolean): ManagedRunResult;
   /** 화면에 넘길 수 있는 일감 목록. */
   setupJobs(): readonly BridgeServerSetupJob[];
   sshTrust(address: string, fingerprint: string): Promise<ManagedRunResult>;
@@ -836,11 +840,12 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   };
   const setupJobs = (): readonly BridgeServerSetupJob[] => setupPorts.flatMap(({ via, port }) => port.jobs().map((job) => ({ via, job })))
     .sort((a, b) => b.job.startedAt - a.job.startedAt)
-    .map(({ via, job: { address, step, stepStartedAt, result } }) => {
-      if (result === null || !result.ok) return { via, address, step, stepStartedAt, result };
+    .map(({ via, job: { address, step, stepStartedAt, data, result } }) => {
+      const job = { via, address, step, stepStartedAt, ...(data ? { data } : {}) };
+      if (result === null || !result.ok) return { ...job, result };
       const target = registry.findByManagedKey(result.key)?.id;
       // The list has not caught up with the new registration yet; the next change carries the finished job.
-      return { via, address, step, stepStartedAt, result: target ? { ok: true as const, target, autostart: result.autostart, claudeMissing: result.claudeMissing } : null };
+      return { ...job, result: target ? { ok: true as const, target, autostart: result.autostart, claudeMissing: result.claudeMissing } : null };
     });
   const setupList = async (): Promise<BridgeManagedServerListResult> => {
     if (disposed) return { candidates: [], jobs: [] };
@@ -907,6 +912,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     setupList,
     setupConnect,
     setupDismiss: (input) => { const place = setupPlace(input); place?.port.dismiss(place.address); },
+    setupChoose: (input, move) => { const place = disposed ? null : setupPlace(input); return place?.port.answer(place.address, move) ? { ok: true } : { ok: false, reason: "not_waiting" }; },
     setupJobs,
     sshTrust,
     setAutostart,
