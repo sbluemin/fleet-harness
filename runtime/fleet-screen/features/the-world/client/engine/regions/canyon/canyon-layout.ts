@@ -101,6 +101,11 @@ export interface CanyonProp extends RegionPoint {
   readonly turn: number;
 }
 
+/** 서쪽 벼랑의 활공대. `yaw`는 도약판이 향하는 방위, `r`은 네 다리를 품는 반지름이다. */
+export const GLIDE_TOWER = { x: -56, z: -18, yaw: 1.13, r: 3.5 } as const;
+/** 활공 과녁이 놓인 고원의 빈터. 바위와 풀이 나지 않는다. */
+export const GLIDE_LANDING = { x: 13, z: -52, r: 8 } as const;
+
 const PATH_MARGIN = 4.2;
 
 const rampPath: RegionPoint[] = [];
@@ -182,6 +187,7 @@ function plateauSpots(step: number, keep: number, salt: number): CanyonProp[] {
       if (BUTTES.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 2.5)) continue;
       if (LANDMARK_PROPS.some((p) => Math.hypot(x - p.x, z - p.z) < 3)) continue;
       if (Math.hypot(x - ARCH.ax, z - ARCH.az) < 6 || Math.hypot(x - ARCH.bx, z - ARCH.bz) < 6) continue;
+      if (Math.hypot(x - GLIDE_TOWER.x, z - GLIDE_TOWER.z) < 7 || Math.hypot(x - GLIDE_LANDING.x, z - GLIDE_LANDING.z) < GLIDE_LANDING.r + 2) continue;
       out.push({ x, z, size: 0.75 + coordRandom(x, z, 3) * 0.6, turn: coordRandom(x, z, 4) * Math.PI * 2 });
     }
   }
@@ -299,6 +305,7 @@ export const BRIDGE_POSTS: readonly RegionPoint[] = [
 
 export const COLLIDERS: readonly RegionCollider[] = [
   ...[...BUTTES, ...ISLANDS, ...SMALL_ISLANDS, ...MOUTH_PILLARS].map((b) => ({ x: b.x, z: b.z, r: b.r + 0.9 })),
+  { x: GLIDE_TOWER.x, z: GLIDE_TOWER.z, r: GLIDE_TOWER.r },
   { x: ARCH.ax, z: ARCH.az, r: ARCH.foot + 0.3 },
   { x: ARCH.bx, z: ARCH.bz, r: ARCH.foot + 0.3 },
   ...CACTI.map((c) => ({ x: c.x, z: c.z, r: 0.42 * c.size })),
