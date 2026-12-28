@@ -2058,10 +2058,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const { connectionId, releases } = chatClosing;
     stopChatClose();
     // 일반 창은 초점을 넘기는 순간 다른 앱에 가려진다. 제독이 떠난 뒤에 넘긴다.
-    const shouldRelease = releases && !passChatFocusBelow();
+    if (releases) passChatFocusBelow();
     hideChatWindow();
-    if (shouldRelease) releaseChatFocus();
-    avatarVacant = false;
+    // 숨는 창은 잠시 더 보인다. 다음에 열 때까지 빈자리를 그대로 둔다.
     emitStateChanged();
     emitChatTargetChanged();
     if (releases) restoreCapturedFrontmostApp();
@@ -2130,7 +2129,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         quickBubbles = [];
         quickBubbleVisuals = [];
         endDeckFold();
-        avatarVacant = false;
         hideChatWindow();
       }
     } else {
@@ -2288,8 +2286,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const onConsole = talk.form === "chat";
     const hidden = !chatWindow.isVisible();
     // 숨은 창에는 지난번 그림이 남아 있다. 새로 그릴 때까지 비치게 두고, 그동안에도 글은 받는다.
-    // Windows의 보통 창은 투명도를 건드리면 끌 때마다 창을 새로 합성하므로 그대로 띄운다.
-    if (!deps.showChatInactive && hidden && chatVeilTimer === null && !(onConsole && platform === "win32")) veilChat(chatWindow);
+    if (!deps.showChatInactive && hidden && chatVeilTimer === null) veilChat(chatWindow);
     else if (platform === "darwin" && hidden && chatVeilTimer === null && deckVeilTimer === null) chatWindow.setOpacity?.(1);
     if (talk.form === "deck") placeDeck();
     else if (talk.form === "quick") placeQuick();
@@ -2725,6 +2722,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     prepareScreen(): void {
       if (!screen || screen.console.isDestroyed()) bindChat();
       if (chatOpen || !screen) return;
+      resetAvatar();
       setTalk(stepAdmiralTalk(talk, { type: "chat" }));
       chatConnectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       lastScreenConnectionId = chatConnectionId;

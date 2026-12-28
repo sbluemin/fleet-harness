@@ -318,7 +318,7 @@ export interface CompanionOverlayMountState {
   readonly talk: AdmiralTalk;
   /**
    * 제독이 향하는 곳. 대화 창이 아직 그려지지 않아 `talk`를 접힌 것으로 알리는 쪽만 따로 주고, 없으면 `talk.form`이다.
-   * 제독은 여기 남는 퀵 입력에만 인사하고, 떠날 때는 선 자세로 돌아와 `onStood`로 알린다.
+   * 제독은 여기 남는 퀵 입력에만 인사하고, 떠날 때는 선 자세로 돌아온다.
    */
   readonly destination?: AdmiralTalkForm | undefined;
   /** 말풍선과 접은 입안이 설 영역. 오른쪽 패널이 열렸을 때만 좁혀 준다. 없으면 `workArea` 전체다. */
@@ -772,7 +772,6 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       onDragStateChange: setIsDraggingActor,
       onStood: () => {
         flightStood.current?.();
-        latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce);
       },
       onExternalPointer: (point, onActor) => {
         externalPointer.current = point !== null;

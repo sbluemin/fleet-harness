@@ -733,16 +733,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewportPan",
       "chrome.suggest",
       "companion.avatarFlight",
-      "companion.chatHop",
       "companion.chatReady",
       "companion.chatSeat",
       "companion.closeFlow",
       "companion.displayDrawn",
       "companion.dragToDisplay",
-      "companion.enlargeChat",
       "companion.enter",
       "companion.getState",
-      "companion.moveChat",
       "companion.openChat",
       "companion.openFlow",
       "companion.openMainWindow",
@@ -751,7 +748,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.reportAnchor",
       "companion.reportFlowOpen",
       "companion.resetPosition",
-      "companion.resizeChat",
       "companion.savePosition",
       "companion.selectDisplay",
       "companion.setDeck",
@@ -762,7 +758,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setShortcut",
       "companion.setSnoozed",
       "companion.setWorldVisible",
-      "companion.stood",
       "companion.summonChat",
       "companion.talk",
       "companion.wordsShown",
@@ -1531,7 +1526,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { displayId: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
-    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.reportAnchor", { anchor: { x: 100, y: 200, actorSize: 45 } }], ["companion.stood", { nonce: 1 }], ["companion.avatarFlight", { seq: 1, phase: "landed" }]] as const) {
+    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.reportAnchor", { anchor: { x: 100, y: 200, actorSize: 45 } }], ["companion.avatarFlight", { seq: 1, phase: "landed" }]] as const) {
       exercisedActions.add(action);
       const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value });
@@ -1541,7 +1536,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       mainDoc.contents,
       mainDoc.mainFrame,
       "companion.chatReady",
-      {},
+      { drawn: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.chatReady", value: chatReadyResult });
     exercisedActions.add("companion.reportFlowOpen");
@@ -1568,33 +1563,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { height: 120, top: 0, right: 0, bottom: 0, left: 0, drawn: false },
     );
     documentBoundSamples.push({ label: "action:companion.setQuickSize", value: setQuickSizeResult });
-    exercisedActions.add("companion.resizeChat");
-    const resizeChatResult = await ipc.invokeCall(
-      mainDoc.contents,
-      mainDoc.mainFrame,
-      "companion.resizeChat",
-      { edge: "se", dx: 0, dy: 0, phase: "start" },
-    );
-    documentBoundSamples.push({ label: "action:companion.resizeChat", value: resizeChatResult });
-    exercisedActions.add("companion.moveChat");
-    const moveChatResult = await ipc.invokeCall(
-      mainDoc.contents,
-      mainDoc.mainFrame,
-      "companion.moveChat",
-      { x: 10, y: 20, phase: "start" },
-    );
-    documentBoundSamples.push({ label: "action:companion.moveChat", value: moveChatResult });
-    exercisedActions.add("companion.enlargeChat");
-    const enlargeChatResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.enlargeChat", { on: true });
-    documentBoundSamples.push({ label: "action:companion.enlargeChat", value: enlargeChatResult });
-    exercisedActions.add("companion.chatHop");
-    const chatHopResult = await ipc.invokeCall(
-      mainDoc.contents,
-      mainDoc.mainFrame,
-      "companion.chatHop",
-      { phase: "drawn", seq: 1 },
-    );
-    documentBoundSamples.push({ label: "action:companion.chatHop", value: chatHopResult });
     exercisedActions.add("companion.chatSeat");
     const chatSeatResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.chatSeat", { seq: 1, spot: { x: 1, y: 2, size: 80 } });
     documentBoundSamples.push({ label: "action:companion.chatSeat", value: chatSeatResult });

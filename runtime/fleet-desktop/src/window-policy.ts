@@ -242,7 +242,7 @@ export function createQuickPanel(
 ): BaseWindow {
   const panel = new BaseWindowCtor({
     ...options.bounds,
-    title: DESKTOP_WINDOW_TITLE,
+    title: "Fleet Quick Input",
     icon: options.iconPath,
     show: false,
     frame: false,

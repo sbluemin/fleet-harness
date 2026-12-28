@@ -15,8 +15,6 @@ const GATHER_AT_MS = 90;
 const DEAL_AT_MS = 360;
 /** 창이 플로우로 열리면 뛰어드는 제독이 떠나고 이만큼 뒤에, 내려앉기 직전부터 펼친다. */
 const OPENING_DEAL_MS = 200;
-/** 제독이 끝내 떠나지 못해도 카드는 나온다. 창을 여는 이동의 한도와 같다. */
-const OPENING_LEAVE_LIMIT_MS = 2_000;
 /** 하나씩 늦추는 간격과, 많을 때 모두 합한 한도. */
 const PACE_MS = 30;
 const SPREAD_MS = 230;
@@ -459,8 +457,8 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
 }
 
 /**
- * 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 떠난 뒤 뛰어드는 사이에 펼친다.
- * 제독의 첫 장이 늦으면 카드도 함께 기다린다. 뛰어드는 제독이 없으면 바로 펼친다.
+ * 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 뛰어드는 사이에 펼친다.
+ * 뛰어드는 제독이 없으면 바로 펼친다.
  */
 export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowMotion {
   const { shell } = parts;
@@ -470,11 +468,9 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
   let motion: FlowMotion | null = null;
   let frame = 0;
   let timer = 0;
-  let limit = 0;
   const release = (): void => {
     view.cancelAnimationFrame(frame);
     view.clearTimeout(timer);
-    view.clearTimeout(limit);
     timer = 0;
     flight.disconnect();
     doc.removeEventListener("visibilitychange", wait);
@@ -495,7 +491,6 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
       doc.addEventListener("visibilitychange", wait);
       return;
     }
-    limit = view.setTimeout(begin, OPENING_LEAVE_LIMIT_MS);
     // 창을 여는 비행은 이 그리기에서 함께 정해진다. 한 장 뒤에도 없으면 숨긴 제독처럼 비행 없이 열린 것이다.
     frame = view.requestAnimationFrame(() => {
       frame = view.requestAnimationFrame(() => {

@@ -46,7 +46,6 @@
 /* 오른쪽 카드 열은 창을 끄는 영역에서 뺀다. */
 .companion-admiral.conversation-column {
   --conversation-overlay-top: 40px;
-  --context-rail-top: 4px;
 }
 
 .companion-chat-handle {

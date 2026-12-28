@@ -4,7 +4,8 @@ import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
 import {
   applyOwnScreenWindowPolicy,
-  createCompanionScreen,
+  createConsoleWindow,
+  createQuickPanel,
   createSecureShellWindow,
   INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
   installDetachedSessionPermissionHandlers,
@@ -14,7 +15,7 @@ import {
 } from "../src/window-policy.js";
 
 describe("secure window policy", () => {
-  it("creates a switchable companion screen with a transparent, sandboxed view and no Node privilege", () => {
+  it("opens the Console in an ordinary window with a sandboxed view, and quick input in a clear panel", () => {
     const baseCtor = vi.fn(function BaseWindow(this: Record<string, unknown>) {
       this.getContentBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
       this.contentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
@@ -26,16 +27,18 @@ describe("secure window policy", () => {
     });
     const session = {};
     const viewport = { addChildView: vi.fn(), setBounds: vi.fn() };
-    const shell = createCompanionScreen(baseCtor as never, viewCtor as never, viewport as never, {
+    const shell = createConsoleWindow(baseCtor as never, viewCtor as never, viewport as never, {
       iconPath: "/assets/icon.png",
       platform: "darwin",
       bounds: { x: 12, y: 28, width: 1100, height: 780 },
       screenSession: session as never,
       screenPreloadPath: "/preload.cjs",
     });
-    expect(baseCtor).toHaveBeenCalledWith(expect.objectContaining({
-      type: "panel", alwaysOnTop: true, frame: false, transparent: true, fullscreenable: true, skipTaskbar: false,
-    }));
+    // The OS draws the frame and its buttons, so it also moves, sizes and snaps this window.
+    expect(baseCtor).toHaveBeenLastCalledWith(expect.objectContaining({ titleBarStyle: "hiddenInset", x: 12, width: 1100 }));
+    for (const key of ["frame", "transparent", "type", "alwaysOnTop"]) expect(baseCtor).toHaveBeenLastCalledWith(expect.not.objectContaining({ [key]: expect.anything() }));
+    createQuickPanel(baseCtor as never, { iconPath: "/assets/icon.png", platform: "darwin", bounds: { x: 0, y: 0, width: 1, height: 1 } });
+    expect(baseCtor).toHaveBeenLastCalledWith(expect.objectContaining({ type: "panel", alwaysOnTop: true, frame: false, transparent: true, skipTaskbar: true }));
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       backgroundThrottling: true, session, preload: "/preload.cjs",

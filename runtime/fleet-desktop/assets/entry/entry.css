@@ -128,23 +128,6 @@ body {
   -webkit-app-region: drag;
 }
 
-#entry-close {
-  -webkit-app-region: no-drag;
-  position: fixed;
-  z-index: 10;
-  left: 12px;
-  top: 8px;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--ink-pearl) 8%, transparent);
-  color: var(--ink-spectral);
-  cursor: pointer;
-}
-#entry-close:hover { background: color-mix(in oklch, var(--ink-pearl) 16%, transparent); }
-#entry-close svg { vertical-align: middle; }
-
 .entry-core {
   display: flex;
   flex-direction: column;
