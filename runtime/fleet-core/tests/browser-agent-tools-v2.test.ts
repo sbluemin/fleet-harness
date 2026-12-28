@@ -1,7 +1,9 @@
+import { once } from "node:events";
 import fs from "node:fs";
 import inspector from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { describe, expect, it, vi } from "vitest";
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
@@ -33,6 +35,45 @@ function makeBaseService(overrides: Record<string, unknown> = {}) {
       value: null, text: "", attributes: {},
     }),
     ...overrides,
+  };
+}
+
+// Evaluates in an idle worker. When GC collects an awaitPromise handler, V8 sends a failure reply; for a session on
+// the evaluated thread that reply runs JS inside GC and aborts Node 22. An idle worker also has no frames of its own
+// on the stack, so parse errors look like they do in a page.
+async function idleWorkerInspector() {
+  const session = new inspector.Session();
+  session.connect();
+  const attached = new Promise<string>((resolve) => {
+    session.once("NodeWorker.attachedToWorker", ({ params }) => resolve(params.sessionId));
+  });
+  await session.post("NodeWorker.enable", { waitForDebuggerOnStart: false });
+  const thread = new Worker(`
+    const { parentPort } = require("node:worker_threads");
+    parentPort.on("message", () => {});
+    parentPort.postMessage("ready");
+  `, { eval: true });
+  const [sessionId] = await Promise.all([attached, once(thread, "message")]);
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
+    const { id, result, error } = JSON.parse(params.message);
+    const call = pending.get(id);
+    pending.delete(id);
+    if (error) call?.reject(new Error(error.message));
+    else call?.resolve(result);
+  });
+  let lastId = 0;
+  return {
+    post: (method: string, params?: Record<string, unknown>) => new Promise<unknown>((resolve, reject) => {
+      const id = ++lastId;
+      pending.set(id, { resolve, reject });
+      session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id, method, params }) })
+        .catch(reject);
+    }),
+    close: async () => {
+      session.disconnect();
+      await thread.terminate();
+    },
   };
 }
 
@@ -3171,15 +3212,14 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
   });
 
   it("javascript_tool supports top-level await, top-level return, sync code, async IIFEs, and error propagation without retrying runtime throws", async () => {
-    const session = new inspector.Session();
-    session.connect();
+    const session = await idleWorkerInspector();
     const desktop = Object.assign(createV3StubDesktop((method, params) => {
       if (
         method === "Runtime.evaluate"
         || method === "Runtime.callFunctionOn"
         || method === "Runtime.releaseObject"
       ) {
-        return session.post(method, params) as Promise<unknown>;
+        return session.post(method, params);
       }
       return undefined;
     }), { deactivate: () => undefined });
@@ -3244,7 +3284,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await run("delete globalThis.__jsToolEvalCount");
     } finally {
       await service.dispose();
-      session.disconnect();
+      await session.close();
     }
   });
 
