@@ -21,7 +21,7 @@ export interface OutfitActions {
   actors: readonly WorldActorSpec[];
   target: PropTarget;
   onTarget: (target: PropTarget) => void;
-  onBook: (page: CollectionPage) => void;
+  onBook: (page: CollectionPage, propId?: string) => void;
   onPreview: (prop: WorldProp | WorldBasicProp, recipient?: WorldActorSpec) => void;
 }
 
@@ -60,7 +60,7 @@ const WearerSelect = memo(function WearerSelect({ target, label, options, disabl
   && a.onTarget === b.onTarget && a.options.length === b.options.length
   && a.options.every(({ value, label }, i) => value === b.options[i]?.value && label === b.options[i]?.label));
 
-export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGiftHat, onLocked, children }: OutfitProps) {
+export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPreview, onGiftHat, onLocked, children }: OutfitProps) {
   const t = getWorldT(locale);
   const { wardrobe, collection, admiralStyle, commodoreGifts, unlockedStamps, wardrobeRead } = useWorldStore();
   const [pending, setPending] = useState(false);
@@ -154,6 +154,21 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
     );
   }
 
+  // 아직 얻지 못한 신화 소품은 그림자로 남겨 두고, 누르면 도감에서 얻는 방법을 보여 준다.
+  const dreams = WORLD_PROPS.filter(p => p.rarity === "mythic" && !owned.has(p.id));
+  function goal(prop: WorldProp) {
+    const name = pickActivityText(prop.name, locale);
+    const action = locale === "en" ? "See how to earn it" : "얻는 방법 보기";
+    return (
+      <button type="button" key={prop.id} data-rarity={prop.rarity} data-locked="true"
+        title={`${name} · ${action}`} aria-label={`${name} · ${action}`} onClick={() => onBook("catalog", prop.id)}>
+        <PropArt prop={prop} hidden />
+        <span>{t("theWorld.collection.mythic")}</span>
+        <small aria-hidden="true"><WorldIcon name="trophy" size={11} /></small>
+      </button>
+    );
+  }
+
   return (
     <div className="the-world-outfit">
       <div className="the-world-outfit-target">
@@ -175,11 +190,12 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
       <div className="the-world-outfit-list" key={target}>
         {WORLD_PROP_SLOTS.map(slot => {
           const choices = items.filter(item => item.slot === slot);
+          const goals = dreams.filter(item => item.slot === slot);
           return (
             <section key={slot} aria-label={t(`theWorld.collection.${slot}`)}>
               <strong>{t(`theWorld.collection.${slot}`)}</strong>
-              {choices.length
-                ? <div className="the-world-outfit-grid">{choices.map(choice)}</div>
+              {choices.length || goals.length
+                ? <div className="the-world-outfit-grid">{choices.map(choice)}{goals.map(goal)}</div>
                 : <span>{t("theWorld.collection.empty")}</span>}
             </section>
           );

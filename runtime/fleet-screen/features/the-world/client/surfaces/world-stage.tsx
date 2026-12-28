@@ -5403,8 +5403,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleOpenFishBook();
   }, [handleOpenFishBook]);
 
-  const handleOpenStampBookFromCustomizer = useCallback((page: WorldStampBookTab = "stamps") => {
+  const handleOpenStampBookFromCustomizer = useCallback((page: WorldStampBookTab = "stamps", propId?: string) => {
     closeAdmiralCustomizer();
+    setInitialPropId(propId);
     setStampBookInitialTab(page);
     setStampBookOpen(true);
   }, []);
@@ -8090,6 +8091,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <WorldStampBook
               collection={{
                 villages: snapshot.villages,
+                reducedMotion,
                 initialPropId,
                 onWear: wearNewProp,
                 onVisit: id => {

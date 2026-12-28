@@ -141,6 +141,7 @@
   inset: 0;
   height: 100%;
 }
+.the-world-prop-art.is-stage canvas { inset: -30%; width: 160%; height: 160%; max-width: none; filter: none; }
 .the-world-prop-art canvas[data-painted] + :is(img, svg) { visibility: hidden; }
 .the-world-prop-art :is(img, canvas) {
   display: block;

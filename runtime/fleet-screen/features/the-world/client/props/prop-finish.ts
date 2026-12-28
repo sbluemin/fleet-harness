@@ -128,12 +128,17 @@ export function propMaterial(prop: WorldProp, style: PropFinish) {
       ${propShine}
       void main() { gl_FragColor = vec4(sceneColor(propGlow(lit, localPos)), 1.); }`,
   });
+  matchSceneOutput(material);
+  return material;
+}
+
+// The fragment writes display colors through sceneColor(), so every host shows the same ones.
+export function matchSceneOutput(material: ShaderMaterial) {
   material.onBeforeCompile = (shader, renderer) => {
     const bloom = shader.outputColorSpace === LinearSRGBColorSpace && renderer.toneMapping === ACESFilmicToneMapping;
     const output = bloom ? undoWorldOutput : "vec3 sceneColor(vec3 display) { return display; }";
     shader.fragmentShader = output + shader.fragmentShader;
   };
-  return material;
 }
 
 const tau = Math.PI * 2;

@@ -9,7 +9,7 @@ import { getWorldT } from "../i18n/index.js";
 import type { WorldProp } from "../props/contract.js";
 import { WORLD_PROPS } from "../props/index.js";
 import { WorldIcon } from "../surfaces/world-icons.js";
-import { PropArt } from "../surfaces/world-prop-art.js";
+import { PropArt, PropStage } from "../surfaces/world-prop-art.js";
 import { useWorldStore } from "../world-store.js";
 import {
   pickActivityText, selectNearbyCompanions, type ActivityLocalizedText, type WorldActivityDefinition,
@@ -223,7 +223,7 @@ export function ChallengeResult({ screen, activity, locale, onStart, onClose, on
         const ready = owned.includes(prop.id);
         return (
           <article key={prop.id} data-rarity={prop.rarity} style={{ animationDelay: `${.35 + i * .45}s` }}>
-            <PropArt prop={prop} />
+            <PropStage prop={prop} reducedMotion={reducedMotion} />
             <div>
               <small>{say(copy.reward)} · {t(`theWorld.collection.${prop.rarity}`)}</small>
               <strong>{pickActivityText(prop.name, locale)}</strong>

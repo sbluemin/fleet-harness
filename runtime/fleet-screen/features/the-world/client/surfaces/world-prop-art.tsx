@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { WorldProp } from "../props/contract.js";
+import type { WorldProp, WorldPropLevel } from "../props/contract.js";
 import { getWorldPropModelUrl, WORLD_PROP_SETS } from "../props/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
@@ -96,6 +96,29 @@ function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
     };
   }, [prop, color]);
   return <canvas ref={ref} width={192} height={192} />;
+}
+
+/** 이펙트가 있는 소품을 움직이는 모습으로 보여 준다. 준비되기 전이나 그릴 수 없을 때는 그림이 남는다. */
+export function PropStage({ prop, level = 1, color = 0, reducedMotion }: {
+  prop: WorldProp; level?: WorldPropLevel | undefined; color?: number | undefined; reducedMotion: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const target = ref.current;
+    if (!target || !prop.effect) return;
+    const controller = new AbortController();
+    void import("../props/paint-choices.js").then(({ playPropEffect }) =>
+      playPropEffect(prop, { level, color }, target, controller.signal, reducedMotion),
+    ).catch(() => { /* Keep the picture. */ });
+    return () => controller.abort();
+  }, [prop, level, color, reducedMotion]);
+  const src = thumbnails.get(prop.id);
+  return (
+    <span aria-hidden="true" className="the-world-prop-art is-stage">
+      {prop.effect && <canvas ref={ref} width={420} height={420} />}
+      {src ? <img src={src} alt="" draggable={false} /> : <WorldIcon name={slotIcons[prop.slot]} size={32} />}
+    </span>
+  );
 }
 
 export function PropArt({ prop, hidden = false, color = 0 }: {
