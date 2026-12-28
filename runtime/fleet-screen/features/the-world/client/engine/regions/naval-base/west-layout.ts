@@ -33,24 +33,26 @@ export const avenue: Prop[] = [
   { model: "Border", x: 373, z: -21.2 },
   { model: "Border", x: 373, z: -11.8 },
 ];
+/** 가로수와 화단. 모델은 greens.ts가 따로 그리고, 충돌과 차폐는 아래에서 함께 잰다. */
+export const plantings: Prop[] = [];
 for (const side of [-1, 1]) {
   for (const dx of side < 0 ? [9, 18, 29, 40, 48] : [10, 21, 33, 44, 51]) {
     avenue.push({ model: "Lantern", x: gate.x + dx, z: gate.z + side * 5.96 });
   }
   for (const dx of side < 0 ? [12, 24, 33, 49] : [9, 16, 29, 38, 49]) {
-    avenue.push({ model: dx === 12 || dx === 33 || dx === 16 ? "Pear" : dx === 24 || dx === 49 ? "Fir" : "Linden", x: gate.x + dx,
+    plantings.push({ model: dx === 12 || dx === 33 || dx === 16 ? "Pear" : dx === 24 || dx === 49 ? "Fir" : "Linden", x: gate.x + dx,
       z: gate.z + side * (8.4 + Math.sin(dx)), yaw: dx, scale: 0.91 + 0.19 * Math.cos(dx) });
   }
   for (const dx of side < 0 ? [15, 28, 36, 44] : [12, 21, 26, 34, 45]) {
-    avenue.push({ model: "Border", x: gate.x + dx, z: gate.z + side * 7.19, yaw: right });
+    plantings.push({ model: "Border", x: gate.x + dx, z: gate.z + side * 7.19, yaw: right });
   }
 }
 for (const [x, z] of [[286, -52], [299, -53], [281, -48], [298, -48], [282, -42],
   [296, -8], [289, 4], [281, 2], [317, 1], [302, 5], [325, 3], [313, 19], [335, 20]] as const) {
-  avenue.push({ model: x % 2 ? "Pear" : "Linden", x, z, yaw: z, scale: 1 + 0.16 * Math.sin(x) });
+  plantings.push({ model: x % 2 ? "Pear" : "Linden", x, z, yaw: z, scale: 1 + 0.16 * Math.sin(x) });
 }
 for (const [x, z] of [[284, -45], [293, -53], [296, -50], [287, -40], [296, -12], [305, 3], [316, 2]] as const) {
-  avenue.push({ model: "Border", x, z, yaw: z * 0.4 });
+  plantings.push({ model: "Border", x, z, yaw: z * 0.4 });
 }
 
 export const furniture: Prop[] = [
@@ -103,7 +105,7 @@ const landmarks = [
   { ...base.windmill, r: 1.9, height: 9.5 }, { ...base.well, r: 1.02, height: 2.5 },
   { ...base.campfire, r: 0.82, height: 0.5 }, { ...base.signpost, r: 0.24, height: 2.6 },
 ];
-const gardens = avenue.flatMap(({ model, x, z, yaw = 0 }) => model === "Border"
+const gardens = [...avenue, ...plantings].flatMap(({ model, x, z, yaw = 0 }) => model === "Border"
   ? [-1, 0, 1].map(t => ({ x: x + Math.sin(yaw) * t, z: z + Math.cos(yaw) * t, r: 0.72 }))
   : [{ x, z, r: model === "Lantern" ? 0.28 : 0.33 }]);
 export const westBounds = {
@@ -118,7 +120,7 @@ export const westBounds = {
     ...towers.map(({ x, z, r }) => ({ x, z, radius: r, height: 21, kind: "building" as const })),
     ...walls.filter((_, i) => i % 2 === 0).map(({ x, z }) => ({ x, z, radius: 2.24, height: 7.6, kind: "wall" as const })),
     ...landmarks.map(({ x, z, r, height }) => ({ x, z, radius: r, height, kind: "prop" as const })),
-    ...avenue.filter(p => p.model === "Linden" || p.model === "Pear" || p.model === "Fir").map(({ x, z }) =>
+    ...plantings.filter(p => p.model !== "Border").map(({ x, z }) =>
       ({ x, z, radius: 1.42, minY: 1.7, height: 5.3, kind: "tree" as const })),
     { ...gate, radius: 4.6, minY: 9.6, height: 15, kind: "gate" as const },
   ],
