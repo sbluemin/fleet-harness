@@ -324,7 +324,7 @@ export interface CompanionController {
   openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   setMainWindowVisible(visible: boolean): void;
   setMainWindowMinimized(minimized: boolean): void;
-  notifyMainWindowFocused(): void;
+  notifyMainWindowFocused(previousAppPid?: number | null): void;
   matchesChatPlacement(bounds: CompanionBounds): boolean;
   notifyMainWindowFullScreenChanged(fullscreen?: boolean): void;
   toggleWorkArea(): void;
@@ -579,6 +579,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 콘솔 안의 제독과 같은 규칙이 정한 상태. 아래 두 값은 여기서 읽은 것이다. */
   let talk: AdmiralTalk = ADMIRAL_TALK_AWAY;
   let chatOpen = false;
+  /** 채팅을 연 채 다른 앱으로 갔다. */
+  let chatLeft = false;
+  let chatReturns = 0;
   let chatConnectionId: string | null = null;
   // 퀵 입력은 기본 제독을 따르고, Dock·트레이는 마지막으로 열었던 화면을 따른다.
   let lastScreenConnectionId: string | null = null;
@@ -882,17 +885,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
-  /** 화면을 채운 채팅은 보통 창처럼 다른 창 뒤로 갈 수 있다. */
+  /** 채팅이 화면을 채웠다. 이때는 다른 앱의 전체 화면에 끼어들지 않는다. */
   const fillsScreen = (): boolean => talk.form === "chat" && (workAreaHome !== null || beforeSystemLayout !== null);
 
-  /** 제독의 창은 퀵 입력도 채팅도 쓰던 앱 위에 선다. 전체 화면 앱 위에도 뜬다. */
+  /** 퀵 입력과 갑판은 쓰던 앱 위에 선다. 채팅은 보통 창이라 다른 앱을 누르면 그 뒤로 간다. */
   const applyChatLayer = (): void => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    const fills = fillsScreen();
-    if (fills || nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
+    if (talk.form === "chat" || nativeDialogGuardDepth > 0) chatWindow.setAlwaysOnTop(false);
     else chatWindow.setAlwaysOnTop(true, "floating");
     if (platform !== "darwin") return;
-    chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: !fills, skipTransformProcessType: true });
+    chatWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: !fillsScreen(), skipTransformProcessType: true });
   };
 
   /** 화면에서 잰 카드의 자리. */
@@ -1168,6 +1170,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const setTalk = (next: AdmiralTalk): void => {
     const changesLayer = next.form !== "away" && talk.form !== next.form;
     const enteringQuick = changesLayer && next.form === "quick";
+    // 새로 고른 것이 있으면 초점은 그것이 정한다.
+    if (next.selectionNonce !== talk.selectionNonce) chatLeft = false;
     talk = next;
     if (next.form !== "chat") workAreaHome = null;
     if (changesLayer || next.form === "away") cancelQuickShow();
@@ -1307,6 +1311,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(talk.form === "deck" ? { deck: deckTarget() } : {}),
       ...(talk.form === "chat" || chatHopPhase === "close" ? { hop: chatHopTarget() } : {}),
       ...((talk.form === "chat" || talk.form === "deck") && chatUndrawn() ? { veil: chatVeilSeq } : {}),
+      ...(chatReturns > 0 ? { returned: chatReturns } : {}),
       ...chatEnlarge(),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
     };
@@ -2308,6 +2313,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (nativeDialogGuardDepth > 0 || sheetOpen || created.isEnabled?.() === false) return;
       // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
       runTalk({ type: "outside" });
+      chatLeft = talk.form === "chat";
     });
     created.webContents.on("did-finish-load", () => {
       if (chatWindow !== created || created.isDestroyed()) return;
@@ -2460,8 +2466,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (!sessionActive || quitting || disposed) return { ok: true };
     if (event.type === "console") event = { type: "chat" };
     if (talk.form === "chat" && (event.type === "summon" || event.type === "press" || event.type === "toggle-chat")
-      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused() && (fillsScreen() || !chatWindow.isVisible())) {
-      // 화면을 채운 채팅은 다른 창 뒤에 있을 수 있고, Windows에서는 최소화할 수도 있다. 닫지 않고 앞으로 꺼낸다.
+      && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isFocused()) {
+      // 채팅은 다른 창 뒤에 있을 수 있고, Windows에서는 최소화할 수도 있다. 닫지 않고 앞으로 꺼낸다.
       presentChat(captureFrontmostBeforeActivate());
       return { ok: true };
     }
@@ -3410,7 +3416,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitStateChanged();
     },
 
-    notifyMainWindowFocused(): void {
+    notifyMainWindowFocused(previousAppPid: number | null = null): void {
+      // 채팅을 연 뒤 여러 앱을 오갔으면 닫을 때 마지막에 쓰던 앱으로 돌아간다.
+      if (chatOpen && previousAppPid !== null) previousFrontAppPid = previousAppPid;
+      if (chatLeft) {
+        chatLeft = false;
+        // 창 안을 눌러 돌아왔으면 누른 것이 초점을 정한다.
+        if (chatOpen && talk.form === "chat" && deps.isPointerPressed?.() !== true) {
+          chatReturns += 1;
+          emitChatTargetChanged();
+        }
+      }
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
       if (mainWindowMinimized) {
         mainWindowMinimized = false;

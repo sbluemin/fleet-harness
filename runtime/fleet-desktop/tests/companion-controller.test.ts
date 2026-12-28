@@ -2470,6 +2470,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       const display1: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
       const display2: CompanionWorkArea = { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 1 };
       let cursorReads = 0;
+      let pointerPressed = false;
       const emitted: Array<{ topic: string; payload: unknown }> = [];
       const fakeBridge = {
         attach: vi.fn(() => () => undefined),
@@ -2482,6 +2483,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       let saved: CompanionPrefs = { enabled: true };
       const controller = createCompanionController({
         platform: "darwin",
+        isPointerPressed: () => pointerPressed,
         store: { load: () => saved, save: (next) => { saved = next; } },
         initialLocale: "ko",
         initialTheme: "dark",
@@ -2531,15 +2533,42 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(chats[0]!.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
       controller.setPreferences({ hideOnFullScreen: false });
-      // The Admiral's window stays above other apps, full-screen ones included. Only a chat that fills the work area may go behind.
+      // Chat is an ordinary window that can go behind other apps. Quick input stays above them.
       const { setAlwaysOnTop, setVisibleOnAllWorkspaces } = chats[0]!.win;
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
       expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       controller.toggleWorkArea();
       expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
       expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
       controller.toggleWorkArea();
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
+
+      // Coming back from another app asks the screen to put the cursor in the message box.
+      const returned = () => controller.getChatTarget().returned ?? 0;
+      chats[0]!.emit("blur");
+      expect(controller.getState().chatOpen).toBe(true);
+      controller.notifyMainWindowFocused();
+      expect(returned()).toBe(1);
+      controller.notifyMainWindowFocused();
+      expect(returned()).toBe(1);
+      // A press inside the window decides the focus itself.
+      chats[0]!.emit("blur");
+      pointerPressed = true;
+      controller.notifyMainWindowFocused();
+      expect(returned()).toBe(1);
+
+      // The shortcut brings a chat that another app covers to the front. Only a focused chat closes.
+      const isFocused = vi.spyOn(chats[0]!.win, "isFocused").mockReturnValue(false);
+      controller.summonChat();
+      expect(controller.getState().chatOpen).toBe(true);
+      expect(chats[0]!.focusCalls).toHaveBeenCalled();
+      isFocused.mockRestore();
+      controller.summonChat();
+      expect(controller.getState().chatOpen).toBe(false);
+      controller.talk({ event: { type: "press" } });
       expect(setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+      controller.talk({ event: { type: "chat" } });
+      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
@@ -2583,7 +2612,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       await controller.withNativeDialogFocusGuard(async () => {
         expect(setAlwaysOnTopSpy).toHaveBeenCalledWith(false);
       });
-      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
+      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(false);
 
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });

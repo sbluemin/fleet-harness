@@ -14,6 +14,7 @@ function placement(target: CompanionChatTarget) {
     enlarge: target.enlarge ?? null,
     flowRequest: target.flowRequest ?? null,
     veil: target.veil ?? null,
+    returned: target.returned ?? 0,
   };
 }
 

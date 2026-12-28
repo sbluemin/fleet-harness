@@ -438,6 +438,22 @@ describe("mountScreen in a floating window", () => {
     openAsks = [];
     await reopen({ type: "chat", notice: { kind: "review", id: "gone" } });
     expect(focused()).not.toBe("admiral-composer-input");
+
+    // Coming back from another app puts the cursor in the message box, unless something else is being typed in.
+    let returned = 0;
+    const comeBack = async () => {
+      target = { ...target, returned: ++returned };
+      act(() => handle!.setTarget(target));
+      await flushUi(20);
+    };
+    await comeBack();
+    expect(focused()).toBe("admiral-composer-input");
+    const search = document.createElement("input");
+    root.append(search);
+    search.focus();
+    await comeBack();
+    expect(document.activeElement).toBe(search);
+    search.remove();
   });
 
   it("continues a plan on the deck, folds it with Escape, and never closes it", async () => {

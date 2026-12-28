@@ -206,6 +206,8 @@ export interface CompanionChatTarget {
   readonly flowRequest?: CompanionFlowRequest;
   /** 가린 창의 번호. 이 상태의 그림이 화면에 오르면 `chatReady`의 `drawn`으로 돌려준다. */
   readonly veil?: number;
+  /** 다른 앱에 갔다가 채팅으로 돌아올 때마다 는다. 창 안을 눌러 돌아온 것은 세지 않는다. */
+  readonly returned?: number;
 }
 
 /** `drawn`이 없으면 글을 받을 준비가 됐다는 뜻이다. */

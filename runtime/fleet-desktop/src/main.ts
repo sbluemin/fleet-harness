@@ -2472,8 +2472,9 @@ async function boot(): Promise<void> {
           createdWindow.base.on("unmaximize", syncPlacement);
         }
         createdWindow.base.on("focus", () => {
+          const previousAppPid = lastDarwinFrontmostPid;
           lastDarwinFrontmostPid = null;
-          companionController.notifyMainWindowFocused();
+          companionController.notifyMainWindowFocused(previousAppPid);
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);

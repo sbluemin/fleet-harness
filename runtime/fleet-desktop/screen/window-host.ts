@@ -88,6 +88,7 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
     ...(flowRequest ? { flowRequest } : {}),
     ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
+    ...(typeof rec.returned === "number" && Number.isSafeInteger(rec.returned) && rec.returned >= 0 ? { returned: rec.returned } : {}),
   };
 }
 
