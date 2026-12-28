@@ -503,12 +503,20 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.notifyMainWindowFullScreenChanged();
     expect(overlay.workspacesCalls.at(-1)).toEqual({ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } });
 
-    // A fullscreen close waits until macOS has left the Space.
+    // Leaving a full-screen window, for the deck or for good, waits until macOS has left the Space.
     const pending: Array<() => void> = [];
-    chats[0]!.win.console.deferFullScreenClose = (close) => { pending.push(close); return true; };
+    chats[0]!.win.console.deferFullScreenClose = (close) => { if (!ownFullScreen) return false; pending.push(close); return true; };
+    controller.talk({ event: { type: "planning", on: true } });
+    expect(controller.getChatTarget().talk.form).toBe("chat");
+    ownFullScreen = false;
+    pending.pop()!();
+    expect(controller.getChatTarget().talk.form).toBe("deck");
+    controller.talk({ event: { type: "chat" } });
+    ownFullScreen = true;
     controller.closeScreen();
     expect(controller.getState().chatOpen).toBe(true);
-    pending[0]!();
+    ownFullScreen = false;
+    pending.pop()!();
     expect(controller.getState().chatOpen).toBe(false);
 
     // Display workArea change resizes overlay immediately.

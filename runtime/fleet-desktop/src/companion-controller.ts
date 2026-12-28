@@ -2438,6 +2438,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitChatTargetChanged();
       return { ok: true };
     }
+    // 전체 화면을 먼저 풀지 않으면 문서가 떠난 빈 화면이 남는다.
+    if (before.form === "chat" && next.form !== "chat" && screen?.console.deferFullScreenClose?.(() => {
+      if (talk.form === "chat") runTalk(event, { connectionId, ...(anchor ? { anchor } : {}), holdsFocus });
+    })) return { ok: true };
     if (before.form === "deck" && next.form === "chat" && deckStar && deckDrawn && overlayVisible && !snoozed && !hiddenByWorld && !avatarFlight) {
       // 갑판은 창과 함께 사라진다. 갑판의 제독을 바탕화면에서 같은 자리에 그린 뒤에 떠난다.
       avatarSeq += 1;
