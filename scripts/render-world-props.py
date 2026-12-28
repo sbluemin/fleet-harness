@@ -5,11 +5,13 @@ Material kinds and shade packed by pack-world-prop.py (COLOR_0 alpha) become Cyc
 Specify overrides by filename stem, or pass --default-slot for a single-slot folder.
 """
 import argparse
+import json
 import sys
 from math import cos, radians, sin
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 # Azimuth/elevation in degrees. World +Z faces Blender -Y after glTF import.
@@ -107,27 +109,51 @@ def surface(kind, name):
     return material
 
 
-def restore_kinds(obj):
-    """Split a packed mesh into Cycles materials. Older models keep the imported one."""
+def packed_colors(path):
+    """COLOR_0 for every face corner as pack-world-prop.py stored it, or None for an older model."""
+    data = path.read_bytes()
+    size = int.from_bytes(data[12:16], "little")
+    gltf = json.loads(data[20:20 + size])
+    parts = [part for mesh in gltf["meshes"] for part in mesh["primitives"]]
+    if len(parts) != 1 or "COLOR_0" not in parts[0]["attributes"] or "indices" not in parts[0]:
+        return None
+
+    def read(index):
+        accessor = gltf["accessors"][index]
+        view = gltf["bufferViews"][accessor["bufferView"]]
+        kind = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[accessor["componentType"]]
+        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+        start = 28 + size + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        step = view.get("byteStride", width * np.dtype(kind).itemsize)
+        return np.ndarray((accessor["count"], width), kind, data, start, (step, np.dtype(kind).itemsize))
+
+    colors = read(parts[0]["attributes"]["COLOR_0"])
+    if colors.dtype.kind == "u":
+        colors = colors / np.iinfo(colors.dtype).max
+    # The highest packed code is (15 + .98) / 16. Opaque alpha means no material data.
+    if colors.shape[1] != 4 or colors[:, 3].max() > .9995:
+        return None
+    return colors[read(parts[0]["indices"])[:, 0]].astype("f4")
+
+
+def restore_kinds(obj, colors):
+    """Split a packed mesh into Cycles materials. Blender imports COLOR_0 with 8 bits, too few for the kind and shade."""
     mesh = obj.data
-    colors = mesh.color_attributes.active_color
-    if not colors:
-        return False
+    if len(mesh.loops) != len(colors):
+        raise RuntimeError(f"{obj.name}: {len(mesh.loops)} corners imported, {len(colors)} stored")
+    attribute = mesh.color_attributes.new("Packed", "FLOAT_COLOR", "CORNER")
+    attribute.data.foreach_set("color", colors.ravel())
+    name = attribute.name
     slots = {}
     found = []
     for face in mesh.polygons:
-        corner = face.loop_indices[0]
-        item = corner if colors.domain == "CORNER" else mesh.loops[corner].vertex_index
-        code = colors.data[item].color[3] * 16
-        if code >= 15.995:
-            return False
-        found.append(slots.setdefault(int(code + .0005), len(slots)))
+        kind = int(colors[face.loop_indices[0]][3] * 16 + .0005)
+        found.append(slots.setdefault(kind, len(slots)))
     mesh.materials.clear()
     for kind in slots:
-        mesh.materials.append(surface(kind, colors.name))
+        mesh.materials.append(surface(kind, name))
     for face, slot in zip(mesh.polygons, found):
         face.material_index = slot
-    return True
 
 
 def reflections(world):
@@ -167,8 +193,9 @@ def render(path, slot):
     scene.world = bpy.data.worlds.new("Studio")
     scene.world.color = (0.29, 0.3, 0.34)
 
-    packed = [restore_kinds(o) for o in scene.objects if o.type == "MESH"]
-    if any(packed):
+    colors = packed_colors(path)
+    if colors is not None:
+        restore_kinds(next(o for o in scene.objects if o.type == "MESH"), colors)
         scene.cycles.samples = 64
         if not scene.world.node_tree:
             scene.world.use_nodes = True

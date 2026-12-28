@@ -135,6 +135,7 @@ def pack(names):
 def export(mesh, out):
     obj = bpy.data.objects.new("Prop", mesh)
     bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()  # A new object cannot be selected before this.
     for other in bpy.context.view_layer.objects:
         other.select_set(other == obj)
     bpy.context.view_layer.objects.active = obj
