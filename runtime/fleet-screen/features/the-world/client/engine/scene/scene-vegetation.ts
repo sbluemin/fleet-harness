@@ -1330,6 +1330,10 @@ function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index:
     .copy(grassDeep)
     .lerp(grassGold, sun)
     .lerp(foliageTint.setHex(GRASS_COLORS[index % GRASS_COLORS.length]!), 0.56);
+  // 눈이나 낙엽이 덮인 지역에서는 풀포기도 땅빛을 따라 바랜다.
+  const { regionField, regionTintScratch } = ctx.regions;
+  regionField.tint(x, z, y, foliageTint.copy(foliageColor), regionTintScratch);
+  foliageColor.lerp(foliageTint, 0.8);
   pushFoliage(ctx.vegetation.grassTiles, x, y, z, foliageDummy.matrix, foliageColor);
 }
 
