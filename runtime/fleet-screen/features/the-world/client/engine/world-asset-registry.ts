@@ -1766,20 +1766,19 @@ export function createWorldAssetRegistry(
       || slot === "fern-cluster"
       || slot === "reeds"
     ) {
-      // 각진 flat-shaded 로우폴리 자연물 GLB를 부드러운 회화풍 곡면 + 수채화 그라데이션 단일 메시로 교체한다(드로우콜 +0).
-      const prevChildren = [...root.children];
-      for (const ch of prevChildren) {
-        root.remove(ch);
-        disposeFullTemplate(ch);
-      }
+      // 바위와 부들은 GLB 메시를, 들꽃과 고사리는 곡면 지오메트리를 쓰되 모두 같은 유기물 재질로 그린다(드로우콜 +0).
       const smoothGeo =
         slot === "mossy-boulder"
-          ? buildSmoothMossyBoulderGeometry()
+          ? buildSmoothMossyBoulderGeometry(root)
           : slot === "wildflower-cluster"
             ? buildSmoothWildflowerClusterGeometry()
             : slot === "fern-cluster"
               ? buildSmoothFernClusterGeometry()
-              : buildSmoothReedsGeometry();
+              : buildSmoothReedsGeometry(root);
+      for (const ch of [...root.children]) {
+        root.remove(ch);
+        disposeFullTemplate(ch);
+      }
       const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
