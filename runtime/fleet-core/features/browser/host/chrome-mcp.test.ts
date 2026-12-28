@@ -140,6 +140,14 @@ describe("fleet-chrome MCP host", () => {
     await host.dispose();
   });
 
+  it("gives an agent no Chrome tools when its Console has no Chrome host", async () => {
+    const { host, service, screenshots } = makeFixture({ connected: false });
+    const browserMcp = createBrowserMcpHost({ service, screenshots, objectiveRecords: () => [] });
+    expect(Object.keys(residentBrowserBindings("commodore", { browserMcp, chromeMcp: host }))).toEqual(["browserMcp", "chromeMcp"]);
+    expect(Object.keys(residentBrowserBindings("commodore", { browserMcp }))).toEqual(["browserMcp"]);
+    await host.dispose();
+  });
+
   it("keeps Commodore and Admiral Chrome tools callable across turns after an offline start", async () => {
     const { host, service, screenshots, calls, setConnected } = makeFixture({ connected: false, language: "ko" });
     const browser = createBrowserMcpHost({ service, screenshots, objectiveRecords: () => [] });
