@@ -707,7 +707,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const chatSide = heldQuick?.side ?? ui.quickSide;
   const { flowRequest, enlarge } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
-  // 끄는 동안은 예외다. 창과 카드가 함께 움직이는 박자가 이 그리기에 맞춰져 있다.
+  // 끌기를 시작하고 놓을 때는 새로 그린다. 그 사이의 걸음은 카드만 옮긴다(`onSlide`).
   const dragStep = dragging ? ui.card : null;
   const windowChat = useMemo(() => ({
     host, talk: chatTalk, flowRequest, enlarge, quickSide: chatSide,

@@ -1,4 +1,5 @@
 import type { CompanionChatTarget, ScreenWindowHost } from "../../../../slots/index.js";
+import { reuseEqual } from "../runtime/reuse-equal.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
 
 function placement(target: CompanionChatTarget) {
@@ -18,19 +19,11 @@ function placement(target: CompanionChatTarget) {
   };
 }
 
-/** 창을 가진 쪽이 보낸 값은 내용이 같아도 매번 새 객체다. 담긴 것은 숫자, 글자와 그 묶음뿐이다. */
-function sameContent(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length
-    && keys.every((key) => Object.hasOwn(b, key) && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-}
-
 /** 채팅을 끄는 한 걸음인가. 카드의 자리만 다르고 크기와 나머지는 모두 같다. */
 function onlyMoved(from: CompanionChatTarget, to: CompanionChatTarget): boolean {
-  return to.talk.form === "chat" && (from.card.x !== to.card.x || from.card.y !== to.card.y)
-    && sameContent({ ...from, card: { ...from.card, x: 0, y: 0 } }, { ...to, card: { ...to.card, x: 0, y: 0 } });
+  if (to.talk.form !== "chat" || (from.card.x === to.card.x && from.card.y === to.card.y)) return false;
+  const there = { ...from, card: { ...from.card, x: to.card.x, y: to.card.y } };
+  return reuseEqual(there, to) === there;
 }
 
 export function createWindowState(host: ScreenWindowHost) {
