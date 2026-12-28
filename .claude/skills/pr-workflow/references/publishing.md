@@ -10,7 +10,7 @@ For user-facing changes, including fixes, check `.changelog.d/AGENTS.md` and pen
 
 - For additions, removals, behavior changes and noticeable fixes, get the filename with `node scripts/compile-changelog-fragments.mjs --name-for-branch` and commit the fragment with the change. For a problem users could encounter in a public release, describe the symptom in one short `Fixed` entry. Combine overlapping notes for the same runtime and release.
 - A correction to an unreleased feature needs no new fragment. Amend its pending note if needed, or remove its branch fragment if the feature is withdrawn. For either edit, apply `changelog-amend` and add one `Changelog-Amend: <file-name>.md` or `Changelog-Remove: <file-name>.md` line per affected file to the PR body.
-- Validate fragments with `node scripts/compile-changelog-fragments.mjs --check`. Documentation and internal-only changes need neither a fragment nor a declaration.
+- Validate fragments with `node scripts/compile-changelog-fragments.mjs --check`. For `HEAD:<topic>` with a different destination name, pass that PR branch to both `--name-for-branch <topic>` and `--check <topic>`, and use it in `branch:`. Documentation and internal-only changes need neither a fragment nor a declaration.
 
 ## Publish the actual diff
 

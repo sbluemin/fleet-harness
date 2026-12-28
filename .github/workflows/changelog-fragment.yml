@@ -28,28 +28,25 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.sha }}
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-          LABELS_JSON: ${{ toJson(github.event.pull_request.labels) }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           merge_base=$(git merge-base "$BASE_REF" "$HEAD_REF")
           # AGENTS.md (and any legacy CLAUDE.md) live in .changelog.d/ but are doctrine, not fragments.
           fragment_filter() { grep -E '^\.changelog\.d/[^/]+\.md$' | grep -vE '^\.changelog\.d/(AGENTS|CLAUDE)\.md$' || true; }
           fragment_files=$(git diff --name-only --diff-filter=A "$merge_base" "$HEAD_REF" | fragment_filter)
-          if node -e "const labels = JSON.parse(process.env.LABELS_JSON); process.exit(labels.some((label) => label.name === 'no-changelog') ? 0 : 1);"; then
-            has_no_changelog=true
-          else
-            has_no_changelog=false
+          # Keep the event's diff, but read both declarations together, including on reruns.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          unset GH_TOKEN
+          if ! jq -es 'length == 1 and (.[0] |
+            (.labels | type == "array") and all(.labels[]; .name | type == "string")
+            and has("body") and (.body == null or (.body | type == "string")))' <<< "$pr" >/dev/null; then
+            echo "::error::Could not read PR labels and body."
+            exit 1
           fi
-          # Doctrine requires a correction to an unreleased change to be folded into that change's pending
-          # fragment (.changelog.d/AGENTS.md, Release Baseline). Blanket protection would make that impossible,
-          # so an amendment is allowed when it is declared twice over: the label states the intent, and one
-          # Changelog-Amend line per fragment names exactly which note is being rewritten. An accidental edit
-          # still fails, because it names nothing.
-          if node -e "const labels = JSON.parse(process.env.LABELS_JSON); process.exit(labels.some((label) => label.name === 'changelog-amend') ? 0 : 1);"; then
-            has_changelog_amend=true
-          else
-            has_changelog_amend=false
-          fi
+          has_no_changelog=$(jq -r 'any(.labels[]; .name == "no-changelog")' <<< "$pr")
+          has_changelog_amend=$(jq -r 'any(.labels[]; .name == "changelog-amend")' <<< "$pr")
+          PR_BODY=$(jq -r '.body // ""' <<< "$pr")
           declared_amendments=$(printf '%s\n' "$PR_BODY" | tr -d '\r' \
             | sed -n 's/^Changelog-Amend:[[:space:]]*//p' | sed 's/[[:space:]]*$//' | grep -v '^$' || true)
           # Withdrawing an unreleased feature leaves its pending note describing nothing, and a note cannot be
@@ -132,9 +129,7 @@ jobs:
                 echo "::error file=$fragment::Fragment name does not match this PR's branch. Branch '$HEAD_BRANCH' derives .changelog.d/$expected. Rename the file and its branch: frontmatter."
                 exit 1
               fi
-              # The compiler can only check that the declared branch and the filename agree after normalization,
-              # so slug-equivalent values ('feat/foo/bar' for branch 'feat/foo-bar') pass it. Only CI knows the
-              # real head ref, so the exact-branch half of the contract is enforced here.
+              # Detached CI must check the exact PR head even when two branches derive the same filename.
               # The compiler accepts CRLF frontmatter, so this must too, or a fragment it validates would be
               # rejected here.
               declared=$(awk 'BEGIN { inside = 0 } { sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; inside = 1; next } inside && $0 == "---" { exit } inside && /^branch:[[:space:]]*/ { sub(/^branch:[[:space:]]*/, ""); print; exit }' "$fragment")

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 import { branchFragmentName, writeChangelogs, rewriteHistory } from './compile-changelog-fragments.mjs';
 
@@ -130,6 +130,27 @@ test('rejects a filename that disagrees with its branch frontmatter', () => {
   const result = run(fixture, '--check');
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /derives feat-renamed-branch\.md/);
+});
+
+test('checks only new fragments against the intended PR branch before push', (t) => {
+  const fixture = createFixture();
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, {
+    cwd: fixture, env: { PATH: process.env.PATH, HOME: fixture, GIT_CONFIG_NOSYSTEM: '1' },
+  });
+  const body = '### fleet-console\n#### Added\n- Add one.\n  ko: 하나를 추가합니다.';
+  git('init', '-q', '-b', 'local');
+  writeBranchFragment(fixture, 'feat/previous', body);
+  git('add', '.changelog.d');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'base');
+  git('update-ref', 'refs/remotes/origin/canary', 'HEAD');
+
+  writeBranchFragment(fixture, 'feat/new-note', body);
+  const mismatch = run(fixture, '--check');
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /local\.md/);
+  assert.equal(run(fixture, '--check', 'feat/new-note').status, 0);
+  assert.equal(run(fixture, '--check', 'feat/new/note').status, 1);
 });
 
 test('requires branch frontmatter on branch fragments and forbids it on canary', () => {
