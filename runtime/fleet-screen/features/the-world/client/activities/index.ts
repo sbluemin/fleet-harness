@@ -5,6 +5,7 @@ import { bathSaltsActivity } from "./bath-salts/index.js";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { constellationActivity } from "./constellation/index.js";
+import { forestSwingActivity } from "./forest-swing/index.js";
 import { galleryAt } from "./gallery/index.js";
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import { GALLERY_SITE } from "./gallery/site.js";
@@ -52,6 +53,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   bubblePlayActivity,
   stoneSkipActivity,
   mapleSeesawActivity,
+  forestSwingActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);
