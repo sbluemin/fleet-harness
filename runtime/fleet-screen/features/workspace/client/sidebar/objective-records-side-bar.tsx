@@ -61,7 +61,6 @@ import { useConversationSurface } from "../conversation/conversation-surface-sto
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
-import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { SidebarCommanderList } from "../commander-tab/commander-sidebar-list.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
@@ -614,7 +613,8 @@ export function ObjectiveRecordsSideBar({
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
       if (targetRecord?.commodoreId === consumed.commodoreId) {
-        openObjectiveDetail({ objectiveId: targetRecord.id, commodoreId: consumed.commodoreId });
+        openCommanderConversation(consumed.commodoreId, targetRecord.id);
+        selectBrowserSpaceForCommodore(consumed.commodoreId);
         return;
       }
     }

@@ -261,7 +261,6 @@ function CompanionAdmiralStageContent({
         setFlowReturn({ objectiveId, direct: isCommandBoardDirect() });
         closeCommandBoard();
       } else if (commanderId !== objectiveId) flightRef.current?.(null);
-      closeAdmiralRailDrawer();
       openCommanderConversation(owner ?? "", objectiveId);
     });
   }, [afterComposition, commanderId, server]);
