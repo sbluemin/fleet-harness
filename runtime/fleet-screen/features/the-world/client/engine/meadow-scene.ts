@@ -245,7 +245,7 @@ export function createMeadowScene(
       return ctx.core.navGrid;
     },
     resolveMovement: (curX, curZ, nextX, nextZ, actorRadius) => resolveMovement(ctx, curX, curZ, nextX, nextZ, actorRadius),
-    update: (dt, elapsed, nightFactor, sunDir, cameraQuat, getActorPosition, cameraPos, flightAlt) => updateScene(ctx, dt, elapsed, nightFactor, sunDir, cameraQuat, getActorPosition, cameraPos, flightAlt),
+    update: (dt, elapsed, nightFactor, sunDir, cameraQuat, getActorPosition, cameraPos, flightAlt, player) => updateScene(ctx, dt, elapsed, nightFactor, sunDir, cameraQuat, getActorPosition, cameraPos, flightAlt, player),
     setCustomizerFoliageClearance: (active, subjectX, subjectZ, camX, camZ) => setCustomizerFoliageClearance(ctx, active, subjectX, subjectZ, camX, camZ),
     setFoliageSightFade: (cam, targetA, targetB) => setFoliageSightFade(ctx, cam, targetA, targetB),
     getPlacedModelSamples() {

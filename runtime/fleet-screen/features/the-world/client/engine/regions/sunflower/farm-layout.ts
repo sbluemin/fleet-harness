@@ -1,3 +1,4 @@
+import type { Color } from "three";
 import type { RegionCollider, RegionGround, RegionOccluder, RegionPath, RegionPoint } from "../region-contract.js";
 
 // From the loop road the farm faces northwest. u runs across the rows to the
@@ -115,6 +116,12 @@ export function inField(u: number, v: number, pad: number): boolean {
     && laneDistance(u, v) > 4 + pad;
 }
 
+/** Warm earth between the leaves, with weeds in patches. */
+export function soil(u: number, v: number, out: Color): Color {
+  const weeds = 0.5 + 0.5 * Math.sin(u * 0.41 + Math.sin(v * 0.33) * 2);
+  return out.setRGB(0.2 - 0.05 * weeds, 0.125 + 0.13 * weeds, 0.036);
+}
+
 export const ground: RegionGround = {
   height(x, z) {
     return height((z - x) * Math.SQRT1_2, -(x + z) * Math.SQRT1_2);
@@ -129,14 +136,13 @@ export const ground: RegionGround = {
   tint(x, z, _y, out) {
     const u = (z - x) * Math.SQRT1_2;
     const v = -(x + z) * Math.SQRT1_2;
-    const furrow = Math.cos((v - bend(u)) * Math.PI / ROW_GAP);
     if (u > 3 && u < 38 && v < 13 && v > -14) out.setHex(0xe4b365);
     else if (!inField(u, v, 0)) {
       const sun = 0.5 + 0.5 * Math.sin(x * 0.11 + Math.cos(z * 0.09) * 1.5);
       const shade = 0.5 + 0.5 * Math.cos((x - z) * 0.08 + Math.sin(z * 0.05) * 1.2);
       const t = sun * 0.68 + (1 - shade) * 0.32;
       out.setRGB(0.068 + 0.172 * t, 0.440 + 0.275 * t, 0.080 + 0.018 * t);
-    } else out.setRGB(0.43 + 0.21 * furrow, 0.44 - 0.04 * furrow, 0.048);
+    } else soil(u, v, out);
     // Contact shade at the foot of the buildings also works without shadow maps.
     const edge = Math.min(
       Math.hypot(u - MILL.u, v - MILL.v) - 5.7,
