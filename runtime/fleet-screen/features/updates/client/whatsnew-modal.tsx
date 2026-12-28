@@ -25,7 +25,8 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
   const t = useT();
   const layerId = usePopupLayerId();
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const outsideFocusHistoryRef = useRef<HTMLElement[]>([]);
+  // 돌아갈 자리만 기억한다. 그 사이 닫힌 화면까지 붙잡아 두지 않는다.
+  const outsideFocusHistoryRef = useRef<WeakRef<HTMLElement>[]>([]);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef(new Map<WhatsNewTabId, HTMLButtonElement>());
@@ -53,8 +54,11 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     const rememberOutsideFocus = (event: FocusEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!target || target.closest(".whatsnew-card")) return;
-      const history = outsideFocusHistoryRef.current.filter((element) => element !== target && element.isConnected);
-      outsideFocusHistoryRef.current = [...history.slice(-4), target];
+      const history = outsideFocusHistoryRef.current.filter((ref) => {
+        const element = ref.deref();
+        return element !== target && element?.isConnected === true;
+      });
+      outsideFocusHistoryRef.current = [...history.slice(-4), new WeakRef(target)];
     };
     document.addEventListener("focusin", rememberOutsideFocus, true);
     return () => document.removeEventListener("focusin", rememberOutsideFocus, true);
@@ -96,7 +100,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     return () => {
       const target = returnFocusRef.current?.isConnected
         ? returnFocusRef.current
-        : [...outsideFocusHistoryRef.current].reverse().find((element) => element.isConnected);
+        : outsideFocusHistoryRef.current.map((ref) => ref.deref()).reverse().find((element) => element?.isConnected);
       returnFocusRef.current = null;
       if (target) {
         getOwnerWindow(target)?.focus?.();
