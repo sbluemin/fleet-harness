@@ -1,19 +1,19 @@
-import { Group } from "three";
+import { Group, Vector3 } from "three";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
-import { dressing, pavilion } from "./springs-baths.js";
+import { distantPavilion, dressing } from "./springs-baths.js";
 import {
   COLONIES, DECK, FENCE, FENCE_SPANS, GIANTS, LAMPS, PATHS, POSTS, ROCKS, STEMS,
   distanceToRim, height, onDeck, smooth, waterLevel,
 } from "./springs-layout.js";
-import { mushrooms } from "./springs-mushrooms.js";
-import { bathWater, distantSteam, steam } from "./springs-water.js";
+import { distantMushrooms, mushrooms } from "./springs-mushrooms.js";
+import { bathWater, distantSteam, spoutFalls, steam } from "./springs-water.js";
 
 // 근경 셰이더 준비가 끝나 그룹이 보이기 시작할 때 원경을 숨긴다.
 const nearRoots = new WeakMap<RegionStageContext, Group>();
 
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  root.add(pavilion(ctx, false), mushrooms(ctx, GIANTS, 14, "stem"), mushrooms(ctx, GIANTS, 14, "cap"), distantSteam(ctx));
+  root.add(distantPavilion(ctx), distantMushrooms(ctx, GIANTS, 14, "stem"), distantMushrooms(ctx, GIANTS, 14, "cap"), distantSteam(ctx));
   return {
     root,
     update() {
@@ -26,18 +26,17 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   nearRoots.set(ctx, root);
   const clock = { value: 0 };
-  const detail = { value: 0 };
-  const medium = mushrooms(ctx, COLONIES.filter(m => m.h >= 2), 18, undefined, detail);
-  const small = mushrooms(ctx, COLONIES.filter(m => m.h < 2), 9);
+  const sun = new Vector3(0, 1, 0);
+  const medium = mushrooms(ctx, COLONIES.filter(m => m.h >= 2), 1);
+  const small = mushrooms(ctx, COLONIES.filter(m => m.h < 2), 2);
   root.add(
-    mushrooms(ctx, GIANTS, 36, undefined, detail),
-    medium,
-    small, pavilion(ctx, true), dressing(ctx), bathWater(ctx, clock), steam(ctx, clock),
+    mushrooms(ctx, GIANTS, 0), medium, small, dressing(ctx),
+    bathWater(ctx, clock, sun), spoutFalls(ctx, clock), steam(ctx, clock),
   );
   return {
     root,
-    update({ dt, edgeDistance }) {
-      detail.value = smooth(120, 72, edgeDistance);
+    update({ dt, edgeDistance, sunDir }) {
+      sun.copy(sunDir);
       const medT = smooth(118, 78, edgeDistance);
       medium.visible = medT > 0.001;
       if (medium.visible) medium.scale.y = 0.02 + 0.98 * medT;
