@@ -54,6 +54,9 @@ napi_status napi_get_undefined(napi_env env, napi_value* result);
 napi_status napi_create_threadsafe_function(napi_env env, napi_value func, napi_value async_resource, napi_value async_resource_name, size_t max_queue_size, size_t initial_thread_count, void* thread_finalize_data, void* thread_finalize_cb, void* context, napi_threadsafe_function_call_js call_js_cb, napi_threadsafe_function* result);
 napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void* data, napi_threadsafe_function_call_mode is_blocking);
 napi_status napi_release_threadsafe_function(napi_threadsafe_function func, napi_threadsafe_function_release_mode mode);
+napi_status napi_get_null(napi_env env, napi_value* result);
+napi_status napi_create_object(napi_env env, napi_value* result);
+napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name, napi_value value);
 napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor* properties);
 void napi_module_register(napi_module* mod);
 }
@@ -183,14 +186,41 @@ napi_value FrontmostAppPid(napi_env env, napi_callback_info info) {
   return result;
 }
 
+void SetText(napi_env env, napi_value object, const char* key, NSString* text) {
+  const char* utf8 = text.UTF8String;
+  napi_value value = nullptr;
+  if (!utf8 || napi_create_string_utf8(env, utf8, strlen(utf8), &value) != napi_ok) return;
+  napi_set_named_property(env, object, key, value);
+}
+
+// 앞에 있는 앱의 PID와 번들. 메뉴 막대 도우미도 그대로 알린다. 없으면 null이다.
+napi_value FrontmostApp(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  @autoreleasepool {
+    NSRunningApplication* app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app == nil || app.processIdentifier <= 0) {
+      napi_get_null(env, &result);
+      return result;
+    }
+    napi_value pid = nullptr;
+    napi_create_object(env, &result);
+    napi_create_int32(env, app.processIdentifier, &pid);
+    napi_set_named_property(env, result, "pid", pid);
+    SetText(env, result, "bundleId", app.bundleIdentifier);
+    SetText(env, result, "bundlePath", app.bundleURL.path);
+  }
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"authenticate", nullptr, Authenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"isPointerPressed", nullptr, IsPointerPressed, nullptr, nullptr, nullptr, 0, nullptr},
     {"frontmostAppPid", nullptr, FrontmostAppPid, nullptr, nullptr, nullptr, 0, nullptr},
+    {"frontmostApp", nullptr, FrontmostApp, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 4, descs);
+  napi_define_properties(env, exports, 5, descs);
   return exports;
 }
 
