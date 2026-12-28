@@ -94,15 +94,14 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     const group = new Group();
     group.rotation.order = "YXZ";
     const wake = new Mesh(wakeGeometry, materials.wake.clone());
-    wake.position.set(0, 0.05, -2.6);
     wake.renderOrder = 2;
-    group.add(wake);
     return { group, wake, sweep: 0.5, dip: -0.12 };
   };
   const boat = makeHull();
   const rivals = [makeHull(), makeHull()];
-  root.add(boat.group);
-  for (const rival of rivals) raceGroup.add(rival.group);
+  // 배 자국은 선체와 함께 기울면 한쪽이 물에 잠긴다. 따로 두고 늘 수면에 눕힌다.
+  root.add(boat.group, boat.wake);
+  for (const rival of rivals) raceGroup.add(rival.group, rival.wake);
 
   let parts: DragonboatParts | null = null;
   let disposed = false;
@@ -133,12 +132,18 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   const target = materials.sprite("target");
   const cues: Sprite[] = [materials.sprite("cue"), materials.sprite("cue")];
   const grade = materials.sprite("target");
-  grade.scale.set(1.55, 0.58, 1);
   grade.renderOrder = 41;
   grade.visible = false;
   cue.add(target, ...cues, grade);
   cue.visible = false;
   root.add(cue);
+  // 젓는 동안의 외침은 배 양옆에 띄운다. 말풍선은 박자 고리를 가린다.
+  const shouts = SEATS.map(() => {
+    const sprite = materials.sprite("cue");
+    sprite.visible = false;
+    root.add(sprite);
+    return { sprite, age: 9 };
+  });
 
   const rivalHulls: (Mesh | null)[] = [null, null];
   let ghostHull: Mesh | null = null;
@@ -203,6 +208,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   let drumAge = 9;
   let lineAt = -9;
   let chatting = false;
+  let shoutAt = -9;
   let turnLean = 0;
   let lastHit: boolean | undefined;
   let padDip = -1;
@@ -219,15 +225,24 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   const pose = { x: moor.x, y: WATER, z: moor.z, yaw: EAST_YAW, seatHeight: HELM.y, speed: 0, roll: 0, pitch: 0, playerPose: "sit", camera: cam } satisfies WorldRidePose;
 
   const calm = () => (host.isReducedMotion() ? 0.25 : 1);
-  const say = (lines: readonly ActivityLocalizedText[], everyone = false) => {
-    if (!everyone && clock - lineAt < 2.2) return;
+  const say = (lines: readonly ActivityLocalizedText[]) => {
+    crew.forEach(({ lease }, i) => {
+      lease.setLabelHidden(false);
+      lease.speak(pickActivityText(lines[(i + Math.floor(clock)) % lines.length]!, host.getLocale()), 1.7);
+    });
     lineAt = clock;
-    if (!chatting) {
-      chatting = true;
-      for (const { lease } of crew) lease.setLabelHidden(false);
-    }
-    const speakers = everyone ? crew : crew.slice(Math.floor(clock * 7) % Math.max(1, crew.length)).slice(0, 1);
-    speakers.forEach(({ lease }, i) => lease.speak(pickActivityText(lines[(i + Math.floor(clock)) % lines.length]!, host.getLocale()), 1.7));
+    chatting = true;
+  };
+  const shout = (lines: readonly ActivityLocalizedText[], color: string, everyone = false) => {
+    if (!everyone && clock - shoutAt < 1.6) return;
+    shoutAt = clock;
+    const only = Math.floor(clock * 7) % Math.max(1, crew.length);
+    crew.forEach(({ seat }, i) => {
+      if (!everyone && i !== only) return;
+      const slot = shouts[seat]!;
+      slot.age = 0;
+      slot.sprite.material = materials.label(pickActivityText(lines[(i + Math.floor(clock)) % lines.length]!, host.getLocale()), color);
+    });
   };
 
   function placeTrack(hull: Hull, track: BoatTrack, course: RaceState["course"]): void {
@@ -244,7 +259,10 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     hull.group.rotation.z = Math.sin(clock * 1.3 + seed * 2) * 0.02 * k;
     const wake = hull.wake.material as typeof materials.wake;
     wake.opacity = Math.min(0.85, Math.max(0, speed - 0.6) * 0.17) * (1 - night * 0.55);
-    hull.wake.visible = wake.opacity > 0.01;
+    hull.wake.visible = hull.group.visible && wake.opacity > 0.01;
+    const yaw = hull.group.rotation.y;
+    hull.wake.position.set(hull.group.position.x - Math.sin(yaw) * 2.6, WATER + 0.05, hull.group.position.z - Math.cos(yaw) * 2.6);
+    hull.wake.rotation.y = yaw;
     hull.wake.scale.set(1, 1, 0.7 + speed * 0.06);
   }
 
@@ -338,6 +356,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     if (rivalHulls[0]) rivalHulls[0].visible = tier < 3;
     if (ghostHull) ghostHull.visible = tier === 3;
     rivals[1]!.group.visible = tier < 3;
+    for (const rival of rivals) rival.wake.visible = false;
   }
 
   function animateCourse(state: RaceState, dt: number): void {
@@ -442,6 +461,18 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     grade.visible = gradeAge < 0.55;
     grade.position.y = 0.06 + gradeAge * 0.35 * calm();
     grade.material.opacity = Math.min(1, (0.55 - gradeAge) * 5);
+  }
+
+  function animateShouts(dt: number): void {
+    shouts.forEach((slot, seat) => {
+      slot.age += dt;
+      slot.sprite.visible = slot.age < 0.95 && race !== null;
+      if (!slot.sprite.visible) return;
+      const pop = Math.min(1, slot.age * 9);
+      v.set(seat % 2 ? -2.7 : 2.7, 1.35 + slot.age * 0.5 * calm(), SEATS[seat]! - 0.6).applyMatrix4(boat.group.matrixWorld);
+      slot.sprite.position.copy(v);
+      slot.sprite.scale.set(slot.sprite.material.userData.aspect * 0.6 * pop, 0.6 * pop, 1);
+    });
   }
 
   function releaseCrew(): void {
@@ -586,7 +617,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       gradeAge += dt;
       if (events.countdown !== null) {
         host.playSfx(events.countdown === 0 ? "cheer" : "select");
-        if (events.countdown === 3) say(CREW_LINES.ready, true);
+        if (events.countdown === 3) say(CREW_LINES.ready);
       }
       if (events.graded) {
         gradeAge = 0;
@@ -595,13 +626,14 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
           pickActivityText(GRADE_LABEL[events.graded], host.getLocale()),
           events.graded === "perfect" ? "#ffd84d" : events.graded === "good" ? "#8ff7e2" : "#ff8a76",
         );
+        grade.scale.set(grade.material.userData.aspect * 0.58, 0.58, 1);
         if (events.graded === "miss") {
           for (const { lease } of crew) lease.emote("twirl", 0.7);
-          say(CREW_LINES.miss);
+          shout(CREW_LINES.miss, "#ffb3a4");
         } else splashOars(events.graded === "perfect" ? 1 : 0.55);
       }
       if (events.surge) {
-        say(CREW_LINES.surge, true);
+        shout(CREW_LINES.surge, "#d9fff7", true);
         host.playSfx("splash");
         if (calm() === 1) {
           v.set(0, 0.6, 6.2).applyMatrix4(boat.group.matrixWorld);
@@ -610,7 +642,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       }
       if (events.bumped) {
         host.playSfx("pop");
-        say(CREW_LINES.bump);
+        shout(CREW_LINES.bump, "#ffd9a8");
         if (events.bumped === "pad") {
           padDip = events.bumpedHazard;
           padDipAge = 0;
@@ -625,7 +657,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       if (events.finished) {
         finishDelay = 1.7;
         host.playSfx(state.won ? "cheer" : "echo");
-        say(state.won ? CREW_LINES.win : CREW_LINES.lose, true);
+        say(state.won ? CREW_LINES.win : CREW_LINES.lose);
         if (state.won) {
           host.triggerPlayerEmote("cheer");
           for (const { lease } of crew) lease.emote("cheer", 2.4);
@@ -733,6 +765,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       }
       animateBoat(riding ? race : null, frame.dt);
       if (riding && race) animateCue(race);
+      animateShouts(frame.dt);
 
       fogAmount += ((riding && race?.tier === 3 ? 1 : 0) - fogAmount) * Math.min(1, frame.dt * 1.2);
       fog.visible = fogAmount > 0.02;

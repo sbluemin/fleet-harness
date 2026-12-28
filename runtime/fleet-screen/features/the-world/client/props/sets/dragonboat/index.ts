@@ -26,7 +26,7 @@ export default {
       palette: [4.8, "sky", "peach"],
     },
     {
-      id: "dragonboat-mist-cape", slot: "back", rarity: "legendary", model: "mist-cape.glb",
+      id: "dragonboat-mist-cape", slot: "back", rarity: "legendary", model: "mist-cape.glb", offset: [0, 0.02, -0.15], scale: 1.12,
       name: { ko: "물안개 비늘 망토", en: "Mistscale cape" },
       description: { ko: "소용돌이를 넘은 용의 비늘. 자락마다 물안개가 말려요.", en: "Scales that crossed the whirlpools, with mist curling at the hem." },
       hint: { ko: "용선 경주 2단계를 성공하세요.", en: "Clear tier 2 of the dragon boat race." },

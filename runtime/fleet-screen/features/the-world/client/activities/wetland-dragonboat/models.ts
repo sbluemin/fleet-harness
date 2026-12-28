@@ -115,12 +115,13 @@ function wakeTexture(): CanvasTexture {
         g.stroke();
       }
     }
-    for (let i = 0; i < 70; i += 1) {
+    g.shadowBlur = 3;
+    for (let i = 0; i < 110; i += 1) {
       const y = 70 + ((i * 67) % 180);
       const spread = (y - 40) * 0.12;
-      g.fillStyle = `rgba(255,255,255,${0.5 * (1 - y / 256)})`;
+      g.fillStyle = `rgba(255,255,255,${0.42 * (1 - y / 256)})`;
       g.beginPath();
-      g.arc(64 + Math.sin(i * 12.9) * spread, y, 1.5 + (i % 4), 0, Math.PI * 2);
+      g.arc(64 + Math.sin(i * 12.9) * spread, y, 0.5 + (i % 4) * 0.35, 0, Math.PI * 2);
       g.fill();
     }
   });
@@ -151,16 +152,17 @@ function whirlTexture(): CanvasTexture {
 }
 
 function labelTexture(text: string, color: string): CanvasTexture {
-  return canvasTexture(256, 96, (g) => {
+  const width = Math.min(512, 80 + Math.ceil([...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 54 : 32), 0)));
+  return canvasTexture(width, 96, (g) => {
     g.font = "900 56px system-ui, sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
     g.lineWidth = 12;
     g.strokeStyle = "rgba(12,30,48,0.88)";
-    g.strokeText(text, 128, 50);
+    g.strokeText(text, width / 2, 50, width - 14);
     g.fillStyle = color;
-    g.fillText(text, 128, 50);
+    g.fillText(text, width / 2, 50, width - 14);
   });
 }
 
@@ -251,7 +253,9 @@ export function createDragonboatMaterials(): DragonboatMaterials {
       const key = `${color}:${text}`;
       let material = labels.get(key);
       if (!material) {
-        material = own(new SpriteMaterial({ map: own(labelTexture(text, color)), transparent: true, depthTest: false, depthWrite: false }));
+        const map = own(labelTexture(text, color));
+        material = own(new SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false }));
+        material.userData.aspect = (map.image as HTMLCanvasElement).width / 96;
         labels.set(key, material);
       }
       return material;
