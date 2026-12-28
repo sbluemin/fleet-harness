@@ -632,10 +632,11 @@ function CompanionAdmiralStageContent({
             </div>
           ) : null}
           {chatting && !flowOpen ? destination.tools : null}
+          {/* 월드에 가려진 레일이 남아 있으면 같은 카드 상태를 읽어, 월드 대화 패널에서 연 카드를 닫아 버린다. */}
           <ContextRailHost
             scope={partnerRail}
             headerSessionId={headed && !commander ? session.id : undefined}
-            hidden={!enabled || !snap.installed}
+            hidden={!visible || !enabled || !snap.installed}
           >
             <ConversationDockHost.Provider value={commander ? null : stage}>
             <div className="conversation-body is-surface" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
