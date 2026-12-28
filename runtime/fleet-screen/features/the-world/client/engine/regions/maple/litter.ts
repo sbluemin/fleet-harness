@@ -9,6 +9,9 @@ const CELL = 2;
 /** 낙엽 한 장이 되풀이되는 폭(m). */
 const TILE = 3.9;
 const LIFT = 0.028;
+/** 길 면은 땅보다 촘촘하고 최대 0.0285m 떠 있다. 길가에서는 격자를 나누고 그 위로 올려 길이 낙엽을 뚫지 않게 한다. */
+const PATH_LIFT = 0.044;
+const PATH_SPLIT = 4;
 
 function smooth(a: number, b: number, v: number): number {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -34,26 +37,35 @@ export function litterDepth(x: number, z: number): number {
 }
 
 export function createLitter(ctx: RegionStageContext): Mesh {
-  const side = RADIUS / CELL;
+  const fine = CELL / PATH_SPLIT;
   const index = new Map<number, number>();
   const position: number[] = [], uv: number[] = [], depth: number[] = [], faces: number[] = [];
-  const vertex = (i: number, j: number): number => {
-    const key = (i + side) * 1000 + j + side;
+  const vertex = (x: number, z: number): number => {
+    const key = Math.round((x + RADIUS) / fine) * 1000 + Math.round((z + RADIUS) / fine);
     let at = index.get(key);
     if (at === undefined) {
-      const x = i * CELL, z = j * CELL;
       index.set(key, at = depth.length);
-      position.push(x, ctx.groundHeight(x, z) + LIFT, z);
+      const lift = PATH_LIFT + (LIFT - PATH_LIFT) * smooth(1, 2, pathClearance(x, z));
+      position.push(x, ctx.groundHeight(x, z) + lift, z);
       uv.push(x / TILE, z / TILE);
       depth.push(litterDepth(x, z) * (0.92 + 0.16 * noise(key, 3)));
     }
     return at;
   };
-  for (let i = -side; i < side; i++) {
-    for (let j = -side; j < side; j++) {
-      const a = vertex(i, j), b = vertex(i + 1, j), c = vertex(i, j + 1), d = vertex(i + 1, j + 1);
-      if (depth[a]! + depth[b]! + depth[c]! > 0) faces.push(a, c, b);
-      if (depth[b]! + depth[c]! + depth[d]! > 0) faces.push(b, c, d);
+  const cover = (x: number, z: number, size: number): void => {
+    const a = vertex(x, z), b = vertex(x + size, z), c = vertex(x, z + size), d = vertex(x + size, z + size);
+    if (depth[a]! + depth[b]! + depth[c]! > 0) faces.push(a, c, b);
+    if (depth[b]! + depth[c]! + depth[d]! > 0) faces.push(b, c, d);
+  };
+  for (let x = -RADIUS; x < RADIUS; x += CELL) {
+    for (let z = -RADIUS; z < RADIUS; z += CELL) {
+      if (pathClearance(x + CELL / 2, z + CELL / 2) > CELL * 1.2) {
+        cover(x, z, CELL);
+        continue;
+      }
+      for (let i = 0; i < PATH_SPLIT; i++) {
+        for (let j = 0; j < PATH_SPLIT; j++) cover(x + i * fine, z + j * fine, fine);
+      }
     }
   }
   const geometry = new BufferGeometry();
