@@ -103,7 +103,7 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
       }
       const cargo = name === "supply" || name === "depot-apron" || name === "repair-apron" || name === "transfer-station";
       // 요새의 등과 창은 낮에도 옅은 호박빛을 띤다.
-      applySurfaces(scene, shared.materials, night, cargo ? southern : decals, name === "signal-fort" ? 0.36 : undefined);
+      applySurfaces(scene, shared.materials, night, cargo ? southern : decals, name === "signal-fort" ? 0.24 : undefined);
       if (name === "shipyard-crane") {
         rigHoist(scene);
         const shade = new Mesh(new PlaneGeometry(24, 36), new MeshBasicMaterial({
