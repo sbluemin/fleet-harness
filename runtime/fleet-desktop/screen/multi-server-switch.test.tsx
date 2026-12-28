@@ -413,7 +413,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         fake.emitManagedTargets(["home", id]);
         fake.emitManagedDetails(id, {
           target: id, label: "Ubuntu", home: false, version: null, management: "this-desktop", path: "wsl", lifecycle: "stopped", phase: null, phaseStartedAt: null, revision: 1,
-          unmanage: "allowed", actions: ["start"], installing: false, updating: false, takeover: false, removable: true, failure: null, unverified: false, maintenance: null,
+          unmanage: "allowed", actions: ["start"], installing: false, updating: false, takeover: false, removable: true, failure: null, unverified: false, maintenance: null, move: null, moveProgress: null,
         });
        });
       await act(async () => { await flush(50); });

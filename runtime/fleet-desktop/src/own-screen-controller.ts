@@ -187,6 +187,7 @@ export interface OwnScreenConnectionsPorts {
     | "uninstall"
     | "takeOver"
     | "maintenance"
+    | "move"
     | "remove"
     | "openLogsFolder"
   >;
@@ -568,6 +569,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
       return deps.connections.managedLifecycle.maintenance(target, kind);
     },
+
+    "shell.managedMove": async ({ target, start }) =>
+      deps.connections?.managedLifecycle.move(target, start) ?? { ok: false, reason: "not_managed" },
 
     "shell.managedRemove": async ({ target }) => {
       if (!deps.connections) {

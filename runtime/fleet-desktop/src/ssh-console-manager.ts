@@ -39,7 +39,13 @@ export class SshConsoleManager extends WslConsoleManager {
   }
 
   /** Connects every registered server in the background. */
-  connectAll(): void { for (const record of this.records) this.ssh.keep(record.distro); }
+  connectAll(): void {
+    for (const record of this.records) {
+      this.ssh.keep(record.distro);
+      // A move the last Desktop left behind: its Console is stopped until this ends.
+      if (record.moving) this.start(record.id).catch((error: unknown) => this.options.log.error(`ssh move ${record.distro}: ${String(error)}`));
+    }
+  }
   registered(): readonly string[] { return this.records.map((record) => record.distro); }
   isLinked(key: string): boolean { return this.ssh.isOpen(this.record(key).distro); }
   addresses(): readonly string[] {
@@ -165,7 +171,8 @@ cat "${lockFile}"
   protected override launchScript(record: WslConsoleRecord): string {
     const { node, cli, runtime } = this.layout(record);
     const launcher = this.launcher(record);
-    return `
+    // In braces, so the shell has read all of it before a background child shares its input.
+    return `{
 set -eu
 umask 077
 cat > "${launcher}.tmp" <<'FLEET_LAUNCH'
@@ -187,16 +194,19 @@ while [ $tries -lt 50 ]; do
   tries=$((tries + 1)); sleep 0.1
 done
 echo launched
-`;
+exit 0
+}`;
   }
   private launcher(record: WslConsoleRecord): string { return `${this.layout(record).runtime}/start-console.sh`; }
   /** One unit for each Fleet directory, so fleets on one account start side by side. The shared directory keeps the name it always had. */
-  private unit(record: WslConsoleRecord): string {
+  private unit(record: WslConsoleRecord, directory = this.directoryOf(record)): string {
     if (this.options.isolatedData) return `fleet-console-dev-${this.options.ownerId.replace(/[^A-Za-z0-9]/gu, "").slice(0, 8)}.service`;
-    return record.directory?.startsWith(`${FLEETS_DIRECTORY}/`) ? `fleet-console-${record.directory.slice(FLEETS_DIRECTORY.length + 1)}.service` : "fleet-console.service";
+    return directory.startsWith(`${FLEETS_DIRECTORY}/`) ? `fleet-console-${directory.slice(FLEETS_DIRECTORY.length + 1)}.service` : "fleet-console.service";
   }
-  /** Several Desktops may reach one account: the start file names the one that installed it. */
-  protected override installedHere(runtime: string): string { return `grep -qF '${DESKTOP_OWNER_ID_ENV}="${this.options.ownerId}"' "${runtime}/start-console.sh" 2>/dev/null`; }
+  /** The start file names the Desktop that installed the runtime, whether or not its Console runs. */
+  protected override installedHere(runtime: string): string {
+    return `grep -qF '${DESKTOP_OWNER_ID_ENV}="${this.options.ownerId}"' "${runtime}/start-console.sh" 2>/dev/null`;
+  }
 
   // ── the person's choices ─────────────────────────────────────────────────────
 
@@ -231,6 +241,19 @@ else rm -f "$HOME/.config/systemd/user/${unit}"; echo autostart=unavailable; fi
     this.records = this.records.map((entry) => entry.id === key ? { ...entry, autostart: value } as SshConsoleRecord : entry);
     this.save();
     return value;
+  }
+  /** The start-up unit follows the Console. The one from before is removed only while it names the directory that moved. */
+  protected override async relocated(record: WslConsoleRecord, from: string): Promise<void> {
+    if (this.autostart(record.id) === true) await this.setAutostart(record.id, true);
+    const unit = this.unit(record, from);
+    if (unit === this.unit(record)) return;
+    const removed = await this.ssh.sh(record.distro, record.user, `
+if grep -qxF 'ExecStart=${record.home}/${from}/desktop/runtime/start-console.sh' "$HOME/.config/systemd/user/${unit}" 2>/dev/null; then
+${this.disableAutostart(unit)}
+fi
+:
+`, 30_000);
+    if (removed.code !== 0) throw new Error("ssh_unit_move_failed");
   }
   /**
    * True when the account already has a unit of this name that Desktop did not write, wherever systemd finds it. A person

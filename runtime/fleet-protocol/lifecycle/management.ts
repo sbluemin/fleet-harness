@@ -34,8 +34,8 @@ export type ConsoleManagedLifecycle = "running" | "stopped" | "starting" | "stop
 export const CONSOLE_MANAGED_LIFECYCLES: readonly ConsoleManagedLifecycle[] = ["running", "stopped", "starting", "stopping", "failed"];
 
 /** Progress phase between lifecycles. Takes precedence over lifecycle when determining display state. */
-export type ConsoleManagedPhase = "installing" | "starting" | "stopping" | "restarting" | "updating";
-export const CONSOLE_MANAGED_PHASES: readonly ConsoleManagedPhase[] = ["installing", "starting", "stopping", "restarting", "updating"];
+export type ConsoleManagedPhase = "installing" | "starting" | "stopping" | "restarting" | "updating" | "moving";
+export const CONSOLE_MANAGED_PHASES: readonly ConsoleManagedPhase[] = ["installing", "starting", "stopping", "restarting", "updating", "moving"];
 
 /** Single display state shown by both the management dialog header and the sidebar card. */
 export type ConsoleManagedDisplayState = ConsoleManagedLifecycle | ConsoleManagedPhase;

@@ -213,6 +213,7 @@ export interface DesktopBridgeClient {
     managedClearCapture(): Promise<{ readonly ok: true }>;
     managedGetDetails(input: { readonly target: string }): Promise<{ readonly details: BridgeManagedConsoleDetails | null }>;
     managedTakeOver(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedMove(input: { readonly target: string; readonly start: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedMaintenance(input: { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRemove(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedServerList(): Promise<BridgeManagedServerListResult>;
@@ -410,6 +411,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedGetDetails",
     "managedTakeOver",
     "managedMaintenance",
+    "managedMove",
     "managedRemove",
     "managedServerList",
     "managedServerConnect",
@@ -1024,6 +1026,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       failure: null,
       unverified: false,
       maintenance: null,
+      move: null,
+      moveProgress: null,
       ...(bootstrap.managed.canRequestPermission
         ? { permissions: { screenRecording: "not-determined", accessibility: "not-determined" } }
         : {}),
@@ -1461,6 +1465,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         managedDetailsChanged.emit({ target: input.target, details: next });
         return { ok: true };
       },
+      async managedMove(input) {
+        const existing = recordManagedTarget("shell.managedMove", input);
+        return existing?.move ? { ok: true } : { ok: false, reason: "not_managed" };
+      },
       async managedMaintenance(input) {
         const existing = recordManagedTarget("shell.managedMaintenance", input);
         if (!existing || existing.maintenance?.kind !== input.kind) return { ok: false, reason: "no_update" };
@@ -1473,6 +1481,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           revision: existing.revision + 1,
           updating: false,
           maintenance: null,
+          move: null,
+          moveProgress: null,
         };
         managedDetailsMap.set(input.target, next);
         managedDetailsChanged.emit({ target: input.target, details: next });

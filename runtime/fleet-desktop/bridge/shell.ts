@@ -173,7 +173,8 @@ export type BridgeManagedFailure =
   | "install"
   | "start"
   | "other-owner"
-  | "stop";
+  | "stop"
+  | "move";
 export type BridgeOsPermissionStatus =
   | "granted"
   | "denied"
@@ -205,6 +206,10 @@ export interface BridgeManagedConsoleDetails {
   readonly failure: BridgeManagedFailure | null;
   readonly unverified: boolean;
   readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
+  /** It can move into this fleet's own directory. `asked` once the person has been shown that. */
+  readonly move: { readonly asked: boolean } | null;
+  /** While it moves: how much of the records is done, in bytes. */
+  readonly moveProgress: { readonly done: number; readonly total: number } | null;
   /** Only for a server reached over SSH. `link` says why it is not connected; `autostart` is null where the server cannot. */
   readonly ssh?: { readonly link: BridgeServerSetupFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
   readonly permissions?: {
@@ -539,6 +544,17 @@ export const SHELL_BRIDGE_ACTIONS = {
       const target = validateManagedTargetArgs(raw);
       if (!target || !isPlainRecord(raw) || Object.keys(raw).length !== 2 || (raw.kind !== "node-only" && raw.kind !== "migrate-legacy")) return null;
       return { target: target.target, kind: raw.kind };
+    },
+  }),
+  /** `start: false` only notes that the person has seen the offer. */
+  managedMove: defineAction<"shell.managedMove", { readonly target: string; readonly start: boolean }, BridgeManagedRunResult>({
+    name: "shell.managedMove",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate(raw) {
+      if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.start !== "boolean") return null;
+      const target = validateManagedTargetArgs({ target: raw.target });
+      return target ? { target: target.target, start: raw.start } : null;
     },
   }),
   managedRemove: defineAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({

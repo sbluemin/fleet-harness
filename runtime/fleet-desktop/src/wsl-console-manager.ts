@@ -15,6 +15,7 @@ import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion, verifyDelegatedArtifact } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import type { WslDistro, WslHost, WslRunResult } from "./wsl-host.js";
+import { FLEET_RELOCATION_JOURNAL, FLEET_RELOCATION_SOURCE } from "./fleet-relocation.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
 import type { BridgeServerSetupFailure, BridgeServerSetupStep } from "../bridge/index.js";
 
@@ -28,11 +29,13 @@ export interface ConsoleRuntimeUpdate {
 
 export interface ConsoleManagedDetail {
   readonly installing?: true;
-  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop";
+  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop" | "move";
   readonly unverified?: true;
   readonly takeover?: true;
   readonly maintenance?: MaintenanceOffer;
   readonly updating?: true;
+  readonly move?: { readonly asked: boolean };
+  readonly moveProgress?: MoveProgress;
 }
 
 /**
@@ -56,12 +59,15 @@ export interface WslConsoleRecord {
    * without it is from before each fleet had its own and means the user's `.fleet`.
    */
   readonly directory?: string;
+  /** Set from the move into the fleet's own directory until the Console has been seen running there: where to go back to. */
+  readonly movedFrom?: string;
+  /** The person asked for the move and it has not ended, so the next start goes on with it. */
+  readonly moving?: true;
+  /** The person has been told once that it can move. */
+  readonly moveAsked?: true;
   /** WSL only: the Console was on when it was last seen, so the next Desktop launch turns it back on. */
   readonly resume?: boolean;
 }
-
-/** Where a forgotten registration kept its Console, so adding the same account again finds the same data. */
-type FormerPlace = Required<Pick<WslConsoleRecord, "distro" | "user" | "home" | "directory">>;
 
 /** One "install and connect" the person asked for. It outlives the window that started it. */
 export interface ConsoleSetupJob {
@@ -75,7 +81,9 @@ export interface ConsoleSetupJob {
 }
 
 /** `unverified`: a start was refused because this look could not tell whether a Console holds the slot; another try may judge it. */
-export type WslConsoleFailure = "download" | "install" | "start" | "other-owner" | "unverified" | "stop";
+export type WslConsoleFailure = "download" | "install" | "start" | "other-owner" | "unverified" | "stop" | "move";
+/** Bytes of records gone through, of those there are. The rest of the data moves by a rename. */
+export interface MoveProgress { readonly done: number; readonly total: number; }
 
 export interface WslConsoleView {
   readonly key: string;
@@ -98,6 +106,9 @@ export interface WslConsoleView {
   readonly update: ConsoleRuntimeUpdate | null;
   readonly maintenance?: MaintenanceOffer;
   readonly updating: boolean;
+  /** It was added before each fleet had its own directory, and the person can move it there. */
+  readonly move: { readonly asked: boolean } | null;
+  readonly moveProgress: MoveProgress | null;
 }
 
 export interface WslConsoleManagerOptions {
@@ -108,7 +119,10 @@ export interface WslConsoleManagerOptions {
   readonly cacheDirectory: string;
   /** The user's Fleet directory inside the distribution, relative to their home: `.fleet`, or an isolated one in development. */
   readonly fleetDirectory: string;
-  /** Where a newly added Console goes when it does not share `fleetDirectory`: this fleet's own directory. Throws while the fleet has no id. */
+  /**
+   * This fleet's own directory, where a new Console goes and one from before moves to when the person asks. Throws while
+   * the fleet has no id. Without it every Console stays in `fleetDirectory`.
+   */
   readonly newDirectory?: () => string;
   /** Development runs keep their data beside their runtime instead of in the user's standard slot. */
   readonly isolatedData: boolean;
@@ -149,6 +163,7 @@ interface RuntimeDiscovery {
   readonly lock: ConsoleLockFilePayload;
   readonly installed: Discovery<InstalledVersions>;
   readonly legacy: Discovery<boolean>;
+  readonly movable: Discovery<boolean>;
 }
 const DISCOVERY_RETRY_MS = 5_000;
 function sameInstance(a: ConsoleLockFilePayload, b: ConsoleLockFilePayload): boolean {
@@ -179,6 +194,8 @@ const MINIMUM_GLIBC = [2, 28] as const;
 /** The Node and package archives, what they unpack to, and a second copy while an update is staged. */
 const MINIMUM_FREE_KIB = 1_000_000;
 const TRANSFER_TIMEOUT_MS = 5 * 60_000;
+const RELOCATION_POLL_MS = 500;
+const RELOCATION_UNANSWERED = 30;
 const QUIT_LIST_ATTEMPTS = 3;
 const QUIT_LIST_RETRY_DELAY_MS = 250;
 const QUIT_LIST_BUDGET_MS = 10_000;
@@ -198,7 +215,7 @@ export type ManagedLockLook =
  */
 export class WslConsoleManager {
   protected records: WslConsoleRecord[] = [];
-  private former: readonly FormerPlace[] = [];
+  private readonly progress = new Map<string, MoveProgress>();
   protected readonly busy = new Map<string, { readonly phase: ConsoleManagedPhase; readonly startedAt: number }>();
   private targetCache: { until: number; value: Promise<ConsoleTarget>; resolved: ConsoleTarget | null } | null = null;
   private readonly discoveries = new Map<string, RuntimeDiscovery>();
@@ -217,9 +234,8 @@ export class WslConsoleManager {
 
   constructor(protected readonly options: WslConsoleManagerOptions) {
     try {
-      const stored = JSON.parse(fs.readFileSync(options.registryFile, "utf8")) as { readonly consoles?: unknown; readonly former?: unknown };
+      const stored = JSON.parse(fs.readFileSync(options.registryFile, "utf8")) as { readonly consoles?: unknown };
       if (Array.isArray(stored.consoles)) this.records = stored.consoles.filter(isRecord).map((record) => ({ ...record, directory: record.directory ?? options.fleetDirectory }));
-      if (Array.isArray(stored.former)) this.former = stored.former.filter(isFormerPlace);
     } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
   }
 
@@ -357,20 +373,6 @@ export class WslConsoleManager {
     return { reason: await this.options.host.wsl2Unavailable?.().catch(() => false) ? "wsl2" : "unreachable" };
   }
 
-  /**
-   * Shell lines that name the directory an earlier registration of this account used, while it still holds something.
-   * What this Desktop remembers comes last and wins. A registration forgotten before Desktop kept that memory is recognized by
-   * the runtime it left in the shared directory.
-   */
-  private formerPlaces(address: string): string {
-    const remembered = this.former.filter((place) => place.distro === address)
-      .map((place) => `[ "$(id -un)" = "${place.user}" ] && [ "$HOME" = "${place.home}" ] && { [ -d "$HOME/${place.directory}/console" ] || [ -d "$HOME/${place.directory}/desktop/runtime" ]; } && echo kept=${place.directory}`);
-    const shared = this.options.fleetDirectory;
-    return [`${this.installedHere(`$HOME/${shared}/desktop/runtime`)} && echo kept=${shared}`, ...remembered].join("\n");
-  }
-  /** Whether this Desktop installed the runtime at `runtime`. A distribution belongs to one Windows user, so what is there came from this side. */
-  protected installedHere(runtime: string): string { return `{ [ -d "${runtime}/console/latest/node_modules/@dotobokuri" ] && [ ! -e "${runtime}/start-console.sh" ]; }`; }
-
   /** Looks at the account before anything is written to it. */
   private async prepare(address: string): Promise<{ readonly record: WslConsoleRecord; readonly claudeMissing: boolean } | { readonly unsupported: BridgeServerSetupFailure }> {
     const known = this.find(address);
@@ -381,7 +383,6 @@ echo libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
 echo free=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
 shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
 echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\\n" "$(command -v claude)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_CLAUDE__//p' | tail -1)
-${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
 :
 `, 45_000);
     const read = fields(result.stdout);
@@ -398,7 +399,7 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
     const uid = Number(read.get("uid"));
     const home = read.get("home") ?? "";
     if (!user || !Number.isSafeInteger(uid) || uid < 0 || !LINUX_PATH.test(home)) return { unsupported: { reason: "os", detail: name } };
-    const directory = known?.directory ?? read.get("kept") ?? this.options.newDirectory?.() ?? this.options.fleetDirectory;
+    const directory = known?.directory ?? this.options.newDirectory?.() ?? this.options.fleetDirectory;
     if (!FLEET_DIRECTORY.test(directory)) throw new Error("fleet_directory_invalid");
     const record: WslConsoleRecord = { id: randomUUID(), distro: address, user, uid, home, arch, directory };
     const free = Number(read.get("free"));
@@ -466,6 +467,8 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
         identityProven: seen.identityProven, installing: phase === "installing", failure: phase ? null : failure,
         takeover: !phase && seen.management === "cli" && seen.identityProven,
         update, ...(maintenance ? { maintenance } : {}), updating: phase === "updating",
+        move: discovery?.movable.value === true && this.directoryOf(record) === this.options.fleetDirectory ? { asked: record.moveAsked === true } : null,
+        moveProgress: phase === "moving" ? this.progress.get(record.id) ?? null : null,
       };
     }));
   }
@@ -480,10 +483,6 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
   }
 
   protected forget(key: string): void {
-    const record = this.records.find((entry) => entry.id === key);
-    if (!record) return;
-    const { distro, user, home, directory = this.options.fleetDirectory } = record;
-    this.former = [...this.former.filter((place) => place.distro !== distro || place.user !== user || place.home !== home), { distro, user, home, directory }];
     this.records = this.records.filter((record) => record.id !== key);
     this.failures.delete(key);
     this.runningFailures.delete(key);
@@ -504,9 +503,169 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
     // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
     // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
     if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
+    // A move that was cut off left the runtime in either directory, so it is finished before anything is installed.
+    if (this.records.some((entry) => entry.id === record.id && entry.moving)) return this.moveLocked(record);
     const packageName = await this.ensureRuntime(record);
     return this.launch(record, packageName);
   }
+
+  // ── moving into the fleet's directory ────────────────────────────────────────
+
+  protected directoryOf(record: WslConsoleRecord): string {
+    // A transition holds the record it began with, and the move happens inside one.
+    return (this.records.find((entry) => entry.id === record.id) ?? record).directory ?? this.options.fleetDirectory;
+  }
+  private place(record: WslConsoleRecord, change: Pick<WslConsoleRecord, "directory" | "movedFrom" | "moving" | "moveAsked">): void {
+    this.records = this.records.map((entry) => entry.id === record.id ? { ...entry, ...change } : entry);
+    this.save(false);
+  }
+  /** The directory `record` could move to; null once it has, or while this fleet cannot be named. */
+  private destination(record: WslConsoleRecord): string | null {
+    if (!this.options.newDirectory || !this.has(record.id) || this.directoryOf(record) !== this.options.fleetDirectory) return null;
+    try { return this.options.newDirectory(); } catch { return null; }
+  }
+  /**
+   * Whether the runtime at `runtime`, and so the data beside it, is this Desktop's alone. A distribution belongs to one
+   * Windows user, so only a start file from a Desktop that came in over SSH says otherwise.
+   */
+  protected installedHere(runtime: string): string { return `[ ! -e "${runtime}/start-console.sh" ]`; }
+
+  setMoveAsked(key: string): void { this.place(this.record(key), { moveAsked: true }); }
+
+  /** The person chose to move this Console. It stops, moves, and starts again; when that fails it runs where it was. */
+  async move(key: string): Promise<string> {
+    const record = this.record(key);
+    return this.exclusive(record, "moving", async () => {
+      const seen = await this.observe(record);
+      if (this.destination(record) === null || seen.management !== "this-desktop" || !seen.identityProven || seen.lifecycle !== "running") throw this.fail(record, "other-owner");
+      const mine = await this.options.host.sh(record.distro, record.user, this.installedHere(this.layout(record).runtime), 20_000);
+      if (mine.code !== 0) throw this.fail(record, "other-owner");
+      this.place(record, { moving: true });
+      try { await this.stopLocked(record); } catch (error) { this.place(record, { moving: undefined }); throw error; }
+      return this.moveLocked(record);
+    });
+  }
+
+  private async moveLocked(record: WslConsoleRecord): Promise<string> {
+    this.setPhase(record.id, "moving");
+    try {
+      const to = this.destination(record);
+      if (to !== null) await this.relocate(record, to);
+      const packageName = await this.ensureRuntime(record);
+      this.setPhase(record.id, "moving");
+      const origin = await this.launch(record, packageName);
+      await this.settleRelocation(record);
+      return origin;
+    } catch (error) {
+      this.options.log.error(`${this.accessPath} move ${record.distro}: ${String(error)}`);
+      if (this.quitting || !await this.undoRelocation(record)) {
+        if (!this.quitting && !this.failures.has(record.id)) this.failures.set(record.id, "start");
+        throw error;
+      }
+      await this.launch(record, await this.ensureRuntime(record));
+      throw this.fail(record, "move");
+    } finally { this.progress.delete(record.id); }
+  }
+
+  /**
+   * Runs the move on that machine, apart from the command that starts it: a lost connection or a Desktop that quits does
+   * not cut it off, and asking again joins the one under way.
+   */
+  private async runRelocation(record: WslConsoleRecord, to: string, direction: "forward" | "back"): Promise<void> {
+    const from = this.options.fleetDirectory;
+    const work = `${record.home}/${to}/.relocation`;
+    const ask = (script: string) => this.options.host.sh(record.distro, record.user, script, 60_000);
+    const alive = `pid=$(cat "${work}.pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && { [ ! -r "/proc/$pid/cmdline" ] || grep -q relocation.cjs "/proc/$pid/cmdline"; }`;
+    // In braces, so the shell has read all of it before a background child shares its input.
+    const begun = await ask(`{
+set -eu
+if ${alive}; then echo begun=1; exit 0; fi
+umask 077
+mkdir -p "${record.home}/${to}"
+node="${record.home}/${from}/desktop/runtime/node/bin/node"
+[ -x "$node" ] || node="${record.home}/${to}/desktop/runtime/node/bin/node"
+# The runtime moves too, and not every system lets a directory go while a program in it runs.
+ln -f "$node" "${work}.node" 2>/dev/null || cp -f "$node" "${work}.node"
+cat > "${work}.cjs" <<'FLEET_RELOCATION'
+${FLEET_RELOCATION_SOURCE}FLEET_RELOCATION
+cd "${record.home}"
+nohup setsid env -i HOME="${record.home}" "${work}.node" --no-warnings "${work}.cjs" "${record.home}" "${from}" "${to}" ${direction} >"${work}.out" 2>"${work}.err" </dev/null &
+child=$!
+echo "$child" > "${work}.pid"
+tries=0
+while [ $tries -lt 50 ]; do
+  [ "$(cut -d' ' -f6 "/proc/$child/stat" 2>/dev/null)" = "$child" ] && break
+  kill -0 "$child" 2>/dev/null || break
+  tries=$((tries + 1)); sleep 0.1
+done
+echo begun=1
+exit 0
+}`);
+    if (!fields(begun.stdout).has("begun")) throw new Error(`relocation_not_started: ${begun.stderr.slice(-400)}`);
+    let unanswered = 0;
+    for (;;) {
+      const seen = await ask(`tail -n 1 "${work}.out" 2>/dev/null\nif ${alive}; then echo alive=1; fi\n:`);
+      const read = fields(seen.stdout);
+      if (seen.code !== 0) {
+        // The machine is out of reach, not the move. It is asked about again at the next start.
+        if (this.quitting || ++unanswered >= RELOCATION_UNANSWERED) throw new Error("relocation_unanswered");
+        await sleep(RELOCATION_POLL_MS * 4);
+        continue;
+      }
+      unanswered = 0;
+      const [done, total] = (read.get("progress") ?? "").split("/").map(Number);
+      if (direction === "forward" && Number.isFinite(done) && Number.isFinite(total)) { this.progress.set(record.id, { done: done!, total: total! }); this.options.onChange?.(); }
+      if (read.has("relocated")) break;
+      if (!read.has("alive")) {
+        const why = await ask(`tail -n 1 "${work}.out" 2>/dev/null\ntail -c 400 "${work}.err"`);
+        // It may have ended between the two questions.
+        if (fields(why.stdout).has("relocated")) break;
+        throw new Error(`relocation_failed: ${why.stdout.slice(-400)}`);
+      }
+      if (this.quitting) throw new Error("wsl_console_quitting");
+      await sleep(RELOCATION_POLL_MS);
+    }
+    await ask(`rm -f "${work}.pid" "${work}.out" "${work}.err" "${work}.cjs" "${work}.node"`);
+  }
+
+  private async relocate(record: WslConsoleRecord, to: string): Promise<void> {
+    await this.runRelocation(record, to, "forward");
+    this.place(record, { directory: to, movedFrom: this.options.fleetDirectory });
+    this.options.log.info(`${this.accessPath} move ${record.distro}: ${this.options.fleetDirectory} -> ${to}`);
+  }
+
+  /** Puts a Console back where it ran. False when that cannot be done safely now; the move then goes on at the next start. */
+  private async undoRelocation(record: WslConsoleRecord): Promise<boolean> {
+    const from = this.records.find((entry) => entry.id === record.id)?.movedFrom;
+    const to = from ? this.directoryOf(record) : this.destination(record);
+    if (to === null) return false;
+    try {
+      if (from) {
+        await this.stopLocked(record);
+        if ((await this.observe(record)).lifecycle !== "stopped") return false;
+      }
+      const journal = await this.options.host.sh(record.distro, record.user, `[ ! -e "${record.home}/${to}/${FLEET_RELOCATION_JOURNAL}" ] || echo begun=1`, 20_000);
+      if (journal.code !== 0) return false;
+      // Without a journal nothing was moved yet, or all of it was settled.
+      if (fields(journal.stdout).has("begun")) await this.runRelocation(record, to, "back");
+      else if (from) return false;
+    } catch (error) { this.options.log.error(`${this.accessPath} move undo ${record.distro}: ${String(error)}`); return false; }
+    this.place(record, { directory: this.options.fleetDirectory, movedFrom: undefined, moving: undefined });
+    this.failures.delete(record.id);
+    return true;
+  }
+
+  private async settleRelocation(record: WslConsoleRecord): Promise<void> {
+    const from = this.records.find((entry) => entry.id === record.id)?.movedFrom;
+    try {
+      if (from) await this.relocated(record, from);
+      const settled = await this.options.host.sh(record.distro, record.user, `rm -f "${this.layout(record).fleet}/${FLEET_RELOCATION_JOURNAL}"`, 20_000);
+      if (settled.code !== 0) throw new Error(settled.stderr.slice(-400));
+      this.place(record, { movedFrom: undefined, moving: undefined });
+    } catch (error) { this.options.log.error(`${this.accessPath} move settle ${record.distro}: ${String(error)}`); }
+  }
+  /** What else named the old directory on that machine. A failure leaves the move unsettled, so the next start repeats this. */
+  protected async relocated(_record: WslConsoleRecord, _from: string): Promise<void> { /* A distribution starts nothing by itself. */ }
 
   private async launch(record: WslConsoleRecord, packageName = this.options.packageName): Promise<string> {
     if (this.quitting) throw new Error("wsl_console_quitting");
@@ -584,7 +743,7 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
     void this.target().catch(() => undefined);
     const cached = this.discoveries.get(record.id);
     const discovery: RuntimeDiscovery = cached && sameInstance(cached.lock, lock) ? cached
-      : { lock, installed: { retryAt: 0 }, legacy: { retryAt: 0 } };
+      : { lock, installed: { retryAt: 0 }, legacy: { retryAt: 0 }, movable: { retryAt: 0 } };
     this.discoveries.set(record.id, discovery);
     const probe = <T>(slot: Discovery<T>, read: () => Promise<T | undefined>) => {
       if (slot.pending || slot.value !== undefined || Date.now() < slot.retryAt) return;
@@ -602,6 +761,11 @@ ${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
       const runtime = await this.runtime(record);
       return runtime.ok && runtime.node && runtime.console && runtime.consoleVersion === lock.version
         ? { nodeVersion: runtime.nodeVersion, consoleVersion: runtime.consoleVersion } : undefined;
+    });
+    if (this.destination(record) !== null) probe(discovery.movable, async () => {
+      const asked = await this.options.host.sh(record.distro, record.user, `if ${this.installedHere(this.layout(record).runtime)}; then echo mine=yes; else echo mine=no; fi`, 20_000);
+      const mine = fields(asked.stdout).get("mine");
+      return asked.code !== 0 || mine === undefined ? undefined : mine === "yes";
     });
     probe(discovery.legacy, async () => {
       const info = await readManagedContract(origin, undefined, this.contractHeaders(lock));
@@ -883,7 +1047,7 @@ echo installed
     const listed = await this.listRunningForQuit();
     const running = listed ?? this.lastRunningDistros;
     // Ended outside Desktop, so the next launch does not wake it. One that failed to start is tried again.
-    const ended = (record: WslConsoleRecord) => { if (!this.failures.has(record.id)) this.setResume(record.id, false); };
+    const ended = (record: WslConsoleRecord) => { if (!this.failures.has(record.id) && !this.records.some((entry) => entry.id === record.id && entry.moving)) this.setResume(record.id, false); };
     if (listed) for (const record of this.records) if (!listed.has(record.distro)) ended(record);
     await Promise.all(this.records.filter((record) => running.has(record.distro)).map(async (record) => {
       try {
@@ -948,7 +1112,7 @@ echo installed
     this.watching = setInterval(() => {
       if (this.records.length === 0 || this.busy.size > 0) return;
       void this.list().then((views) => {
-        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.maintenance, view.updating, view.failure]));
+        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.maintenance, view.updating, view.failure, view.move]));
         if (seen !== this.lastSeen) { this.lastSeen = seen; this.options.onChange?.(); }
       }).catch(() => undefined);
     }, intervalMs);
@@ -987,7 +1151,7 @@ echo installed
     const settled = work.then(() => undefined, () => undefined);
     this.inFlight.set(record.id, settled);
     try { return await work; } catch (error) {
-      if (phase === "updating" && this.failures.has(record.id) && this.failures.get(record.id) !== "start") this.runningFailures.add(record.id);
+      if ((phase === "updating" || phase === "moving") && this.failures.has(record.id) && this.failures.get(record.id) !== "start") this.runningFailures.add(record.id);
       throw error;
     } finally {
       if (this.inFlight.get(record.id) === settled) this.inFlight.delete(record.id);
@@ -1003,7 +1167,7 @@ echo installed
   }
 
   protected layout(record: WslConsoleRecord, packageName = this.options.packageName): Layout {
-    const directory = record.directory ?? this.options.fleetDirectory;
+    const directory = this.directoryOf(record);
     const fleet = `${record.home}/${directory}`;
     const runtime = `${fleet}/desktop/runtime`;
     const pkg = `${runtime}/console/latest/node_modules/${packageName}`;
@@ -1283,7 +1447,7 @@ echo launched
   protected save(notify = true): void {
     fs.mkdirSync(path.dirname(this.options.registryFile), { recursive: true });
     const staging = `${this.options.registryFile}.${process.pid}.tmp`;
-    fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records, ...(this.former.length ? { former: this.former } : {}) }, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(staging, this.options.registryFile);
     if (notify) this.options.onChange?.();
   }
@@ -1309,6 +1473,8 @@ export function wslConsoleDetail(view: WslConsoleView): ConsoleManagedDetail {
     ...(view.takeover ? { takeover: true as const } : {}),
     ...(view.maintenance ? { maintenance: view.maintenance } : {}),
     ...(view.updating ? { updating: true as const } : {}),
+    ...(view.move ? { move: view.move } : {}),
+    ...(view.moveProgress ? { moveProgress: view.moveProgress } : {}),
   };
 }
 
@@ -1326,15 +1492,7 @@ function isRecord(value: unknown): value is WslConsoleRecord {
   const record = value as Record<string, unknown>;
   return typeof record.id === "string" && typeof record.distro === "string" && typeof record.user === "string" && Number.isSafeInteger(record.uid)
     && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64")
-    && (record.directory === undefined || isFleetDirectory(record.directory));
+    && (record.directory === undefined || isFleetDirectory(record.directory)) && (record.movedFrom === undefined || isFleetDirectory(record.movedFrom)) && (record.moving === undefined || record.moving === true);
 }
 
 function isFleetDirectory(value: unknown): value is string { return typeof value === "string" && FLEET_DIRECTORY.test(value); }
-
-function isFormerPlace(value: unknown): value is FormerPlace {
-  if (value === null || typeof value !== "object") return false;
-  const place = value as Record<string, unknown>;
-  // The user is written into a shell line.
-  return typeof place.distro === "string" && typeof place.user === "string" && /^[A-Za-z0-9._@-]+$/u.test(place.user)
-    && typeof place.home === "string" && LINUX_PATH.test(place.home) && isFleetDirectory(place.directory);
-}

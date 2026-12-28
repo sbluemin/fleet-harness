@@ -174,6 +174,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedClearCapture": () => ({ ok: true }),
     "shell.managedGetDetails": () => ({ details: null }),
     "shell.managedTakeOver": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedMove": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedMaintenance": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedRemove": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedOpenLogsFolder": () => ({ ok: true }),

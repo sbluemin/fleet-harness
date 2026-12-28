@@ -22,6 +22,7 @@ const DISPLAY_STATE_LABEL = {
   installing: "chrome.consoles.lifecycle.installing",
   restarting: "chrome.consoles.lifecycle.restarting",
   updating: "chrome.consoles.lifecycle.updating",
+  moving: "chrome.consoles.lifecycle.moving",
 } as const satisfies Record<Exclude<ConsoleManagedDisplayState, "running">, string>;
 
 export function isManagedTransitioningState(state: ConsoleManagedDisplayState | null): boolean {
@@ -29,7 +30,8 @@ export function isManagedTransitioningState(state: ConsoleManagedDisplayState | 
     || state === "stopping"
     || state === "installing"
     || state === "restarting"
-    || state === "updating";
+    || state === "updating"
+    || state === "moving";
 }
 
 /** 관리 상태와 허용 명령은 전송 연결의 재시도 여부와 별개다. */

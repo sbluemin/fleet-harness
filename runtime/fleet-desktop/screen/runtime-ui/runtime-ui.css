@@ -196,6 +196,32 @@
   font-size: var(--t-sm);
 }
 
+.rtui-move {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rtui-move-bar {
+  flex: 1;
+  height: 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--control-rest);
+  appearance: none;
+}
+
+.rtui-move-bar::-webkit-progress-bar {
+  background: var(--control-rest);
+}
+
+.rtui-move-bar::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--aurora-ink);
+  transition: inline-size var(--duration-slow) linear;
+}
+
 .rtui-progress-mark {
   width: 18px;
   height: 18px;

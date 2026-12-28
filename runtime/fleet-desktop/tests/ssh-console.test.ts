@@ -74,7 +74,9 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
   /** What the Console on the server answers to a request without its token. */
   let openStatus: number;
   const registryFile = (): string => path.join(root, "ssh-consoles.json");
-  const currentToken = (): string | null => { try { return (JSON.parse(fs.readFileSync(path.join(slot(), "console.lock"), "utf8")) as { token: string }).token; } catch { return null; } };
+  /** The lock of the Console that runs, wherever it was moved. */
+  const heldLock = (): string => [slot(), path.join(server.home, ".fleet/fleets/11111111-1111-4111-8111-111111111111/console")].map((place) => path.join(place, "console.lock")).find((file) => fs.existsSync(file)) ?? path.join(slot(), "console.lock");
+  const currentToken = (): string | null => { try { return (JSON.parse(fs.readFileSync(heldLock(), "utf8")) as { token: string }).token; } catch { return null; } };
   let directory: string;
   const slot = (): string => path.join(server.home, directory, "console");
   const runtime = (): string => path.join(server.home, directory, "desktop", "runtime");
@@ -90,7 +92,7 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
       const method = init?.method ?? "GET";
       requests.push({ method, path: new URL(String(url)).pathname, key });
       if (!key) return new Response("{}", { status: openStatus });
-      if (method === "POST") { fs.rmSync(path.join(slot(), "console.lock"), { force: true }); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
+      if (method === "POST") { fs.rmSync(heldLock(), { force: true }); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
       return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
     }));
     host = createSshHost({ ssh: server.ssh, targets: () => manager?.addresses() ?? [] });
@@ -103,7 +105,7 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     return new SshConsoleManager({
       host, ownerId: "this-desktop", registryFile: registryFile(), cacheDirectory: root, fleetDirectory: ".fleet-test", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
       packageName: "@dotobokuri/fleet-core", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "", bundle: async () => "",
-      log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 5_000, quitWaitMs: 200, ...options,
+      log: { info: console.log, error: console.log }, stopTimeoutMs: 5_000, quitWaitMs: 200, ...options,
     });
   }
   function publish(token = "secret"): void {
@@ -195,52 +197,71 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(fs.readFileSync(path.join(units, name!), "utf8")).toBe("[Service]\nExecStart=/usr/bin/true\n");
   });
 
-  it("adds a server in this fleet's own directory, and finds the data of an earlier registration again", async () => {
+  it("adds a server in this fleet's own directory and leaves the Console the machine already has", async () => {
+    const fleet = "11111111-1111-4111-8111-111111111111";
     const units = path.join(server.home, ".config", "systemd", "user");
-    const add = async (address: string): Promise<unknown> => {
-      manager.connect(address);
-      await vi.waitFor(() => expect(manager.job(address)?.result).not.toBeNull(), 10_000);
-      const result = manager.job(address)!.result;
-      manager.forgetJob(address);
-      return result;
-    };
-    const stored = (address: string): unknown => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: { distro: string }[] }).consoles.find((entry) => entry.distro === address);
-    const installedBy = (owner: string): void => {
-      fs.mkdirSync(path.join(server.home, ".fleet", "desktop", "runtime"), { recursive: true });
-      fs.writeFileSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"), `FLEET_CONSOLE_OWNER_ID="${owner}"\n`);
-    };
+    const theirs = path.join(server.home, ".fleet", "console", "state.json");
     server.say("systemd", "");
-    let fleet = "11111111-1111-4111-8111-111111111111";
-    const options = { fleetDirectory: ".fleet", isolatedData: false, newDirectory: () => `.fleet/fleets/${fleet}` };
-
-    // Another Desktop's installation in the shared directory is not this fleet's.
-    installedBy("another-desktop");
-    directory = options.newDirectory();
+    fs.mkdirSync(path.join(server.home, ".fleet", "desktop", "runtime"), { recursive: true });
+    fs.mkdirSync(path.dirname(theirs));
+    fs.writeFileSync(theirs, "theirs");
+    fs.writeFileSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"), 'FLEET_CONSOLE_OWNER_ID="this-desktop"\n');
+    directory = `.fleet/fleets/${fleet}`;
     publish();
-    manager = makeManager(options);
-    await expect(add("gpu")).resolves.toMatchObject({ ok: true, autostart: true });
-    expect(stored("gpu")).toMatchObject({ directory });
+    manager = makeManager({ fleetDirectory: ".fleet", isolatedData: false, newDirectory: () => directory });
+    manager.connect("gpu");
+    await vi.waitFor(() => expect(manager.job("gpu")?.result).toMatchObject({ ok: true, autostart: true }), 10_000);
+    expect(JSON.parse(fs.readFileSync(registryFile(), "utf8"))).toMatchObject({ consoles: [{ distro: "build-box", directory: ".fleet" }, { distro: "gpu", directory }] });
     expect(fs.readdirSync(units)).toEqual([`fleet-console-${fleet}.service`]);
     expect(fs.readFileSync(path.join(units, `fleet-console-${fleet}.service`), "utf8")).toContain(`ExecStart=${runtime()}/start-console.sh`);
-
-    // Uninstalled and added again, it goes back to its data even if the fleet's id has changed since.
-    await manager.uninstall((stored("gpu") as { id: string }).id);
-    expect(fs.existsSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"))).toBe(true);
-    fleet = "22222222-2222-4222-8222-222222222222";
-    publish();
-    manager = makeManager(options);
-    await expect(add("gpu")).resolves.toMatchObject({ ok: true });
-    expect(stored("gpu")).toMatchObject({ directory });
-
-    // One this Desktop installed in the shared directory and forgot before it remembered places.
-    installedBy("this-desktop");
-    directory = ".fleet";
-    publish();
-    manager = makeManager({ ...options, isolatedData: true });
-    await expect(add("old-box")).resolves.toMatchObject({ ok: true });
-    expect(stored("old-box")).toMatchObject({ directory: ".fleet" });
-    expect(stored("build-box")).toMatchObject({ directory: ".fleet" });
+    expect(fs.readFileSync(theirs, "utf8")).toBe("theirs");
   });
+
+  it("moves an earlier Console into the fleet's directory when asked, and runs it where it was when that fails", async () => {
+    const units = path.join(server.home, ".config", "systemd", "user");
+    const fleet = ".fleet/fleets/11111111-1111-4111-8111-111111111111";
+    const at = (place: string, ...rest: string[]): string => path.join(server.home, place, ...rest);
+    const stored = (): Record<string, unknown> => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: Record<string, unknown>[] }).consoles[0]!;
+    // The runtime's Node stands in for the Console too: it takes the lock where it is told its data is.
+    const node = at(".fleet", "desktop", "runtime", "node", "bin", "node");
+    const cli = at(".fleet", "desktop", "runtime", "console", "latest", "node_modules", "@dotobokuri", "fleet-core", "dist", "cli.mjs");
+    const lock = JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 45678, endpoint: "http://127.0.0.1:45678/", startedAt: 1, token: "secret", version: "1.2.3", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } });
+    for (const file of [node, cli]) fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(cli, "");
+    fs.writeFileSync(node, `#!/bin/sh
+case "$1" in -v) echo v24.0.0; exit;; -p) echo 1.2.3; exit;; --no-warnings) exec "${process.execPath}" "$@";; esac
+case "$FLEET_CONSOLE_DATA_DIR" in *fleets*) [ ! -e "${root}/refuse" ] || exit 1;; esac
+umask 077; printf %s '${lock}' > "$FLEET_CONSOLE_DATA_DIR/console.lock"
+`, { mode: 0o755 });
+    // `setsid` and `timeout` are Linux's, and so is the /proc entry a start waits for between sleeps.
+    for (const [name, body] of [["setsid", '[ "$1" = -w ] && exit 0\nexec "$@"'], ["timeout", 'shift\nexec "$@"'], ["sleep", ":"]] as const) fs.writeFileSync(path.join(root, "bin", name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    server.say("systemd", "");
+    directory = ".fleet";
+    fs.writeFileSync(at(".fleet", "desktop", "runtime", "start-console.sh"), 'FLEET_CONSOLE_OWNER_ID="this-desktop"\n');
+    publish();
+    fs.chmodSync(slot(), 0o700);
+    const original = JSON.stringify({ at: at(".fleet", "console", "x") });
+    fs.writeFileSync(at(".fleet", "console", "state.json"), original);
+    fs.writeFileSync(path.join(root, "refuse"), "");
+    manager = makeManager({ fleetDirectory: ".fleet", isolatedData: true, newDirectory: () => fleet, startTimeoutMs: 1_500 });
+
+    await expect(manager.move("one")).rejects.toThrow("wsl_console_move");
+    expect((await manager.list())[0]).toMatchObject({ lifecycle: "running", failure: "move" });
+    expect(stored()).toMatchObject({ directory: ".fleet" });
+    expect(stored()).not.toHaveProperty("moving");
+    expect(fs.readFileSync(at(".fleet", "console", "state.json"), "utf8")).toBe(original);
+
+    fs.rmSync(path.join(root, "refuse"));
+    await expect(manager.move("one")).resolves.toMatch(/^http:/u);
+    expect(stored()).toMatchObject({ directory: fleet });
+    expect(stored()).not.toHaveProperty("movedFrom");
+    expect(fs.existsSync(at(".fleet", "console"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(at(fleet, "console", "state.json"), "utf8"))).toEqual({ at: at(fleet, "console", "x") });
+    expect(fs.readdirSync(at(fleet)).sort()).toEqual(["console", "desktop"]);
+    expect(fs.existsSync(units)).toBe(false);
+    // Once is all: it is not offered again.
+    await expect(manager.move("one")).rejects.toThrow();
+  }, 20_000);
 
   it("deletes nothing through a link that leads out of the Fleet directory", async () => {
     const elsewhere = path.join(server.home, "work");

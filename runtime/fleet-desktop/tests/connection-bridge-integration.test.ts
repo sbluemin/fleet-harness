@@ -788,6 +788,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedClearCapture",
       "shell.managedGetDetails",
       "shell.managedMaintenance",
+      "shell.managedMove",
       "shell.managedOpenLogsFolder",
       "shell.managedPrepareCapture",
       "shell.managedRemove",
@@ -1215,6 +1216,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedClearCapture", {});
     await callAction("shell.managedTakeOver", { target: "home" });
     await callAction("shell.managedMaintenance", { target: "home", kind: "node-only" });
+    await callAction("shell.managedMove", { target: "home", start: true });
     await callAction("shell.managedRemove", { target: "home" });
     await callAction("shell.managedOpenLogsFolder", { target: "home" });
     await managedLifecycle.syncManagedWsl();

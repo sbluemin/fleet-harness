@@ -93,6 +93,8 @@ function makeDetails(overrides: Partial<BridgeManagedConsoleDetails> = {}): Brid
     failure: null,
     unverified: false,
     maintenance: null,
+    move: null,
+    moveProgress: null,
     ...overrides,
   };
 }
@@ -555,6 +557,43 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       });
       slotsHandle.dispose();
       hostEl.remove();
+    }
+  });
+
+  it("shows once that an earlier Console can move, and moves it only when the person chooses to", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const fake = createMemoryDesktopBridge({ bootstrap: { platform: "win32", locale: "en", managed: { targets: ["home", "wsl-ubuntu"], canRequestPermission: false, canCaptureWindow: false } } });
+    const slotsHandle = createDesktopScreenSlots(fake.bridge);
+    const mount = document.createElement("div");
+    document.body.appendChild(mount);
+    const root: Root = createRoot(mount);
+    const moves = () => fake.calls.filter((call) => call.action === "shell.managedMove").map((call) => (call.args as { start: boolean }).start);
+    const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const show = (details: Partial<BridgeManagedConsoleDetails>) => act(async () => { fake.emitManagedDetails("wsl-ubuntu", makeDetails(details)); await flushAsync(); });
+    try {
+      await act(async () => { root.render(<RuntimeUiHost bridge={fake.bridge} popups={slotsHandle.slots.popups} controller={slotsHandle.runtimeUi} screenRoot={mount} />); await flushAsync(); });
+      await show({ revision: 2 });
+      expect(find("rtui-managed-details-dialog")).toBeNull();
+
+      await show({ revision: 3, move: { asked: false } });
+      expect(find("rtui-managed-move")).not.toBeNull();
+      expect(moves()).toEqual([false]);
+      await show({ revision: 4, move: { asked: true } });
+      await act(async () => { find("rtui-action-move-later")!.click(); await flushAsync(); });
+      expect(find("rtui-managed-details-dialog")).toBeNull();
+      await show({ revision: 5, move: { asked: true }, version: "1.339.0" });
+      expect(find("rtui-managed-details-dialog")).toBeNull();
+      expect(moves()).toEqual([false]);
+
+      await act(async () => { slotsHandle.runtimeUi.openDetails("wsl-ubuntu"); await flushAsync(); });
+      await act(async () => { find("rtui-action-move")!.click(); await flushAsync(); });
+      expect(moves()).toEqual([false, true]);
+      await show({ revision: 6, phase: "moving", moveProgress: { done: 30, total: 120 } });
+      expect(find("rtui-managed-move-progress")!.querySelector("progress")!.value).toBe(25);
+    } finally {
+      await act(async () => { root.unmount(); });
+      mount.remove();
+      slotsHandle.dispose();
     }
   });
 

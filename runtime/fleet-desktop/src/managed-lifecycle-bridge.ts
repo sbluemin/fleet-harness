@@ -29,7 +29,7 @@ import {
 /**
  * Desktop 메인 프로세스 관리 수명 명령 판정, 관리 상세·WSL·권한 IPC 처리기 및 `connections.wake` 발화기 (`src/managed-lifecycle-bridge.ts`).
  *
- * - `shell.managedRun` / `managedGetDetails` / `managedTakeOver` / `managedMaintenance` / `managedRemove` / `managedRequestPermission`:
+ * - `shell.managedRun` / `managedGetDetails` / `managedTakeOver` / `managedMaintenance` / `managedMove` / `managedRemove` / `managedRequestPermission`:
  *   - 오직 메인의 관리 증명(`managedKey !== null`, 집 또는 등록된 WSL·SSH)이 있는 연결만 허용한다.
  *   - 원격 서버(`requiresJoin === true` 또는 `managedKey === null`)·미등록 id는 관리자를 부르지 않고 즉시 거절한다.
  *   - 문서가 준 문자열을 주소나 명령으로 해석하지 않으며, 호출 시점에 감독자·WSL 관리자의 최신 증명으로
@@ -87,6 +87,8 @@ export interface ManagedWslPort {
   readonly takeOver: (key: string) => Promise<unknown>;
   readonly maintenance: (key: string, kind: MaintenanceKind) => Promise<unknown>;
   readonly remove: (key: string) => Promise<boolean>;
+  readonly move?: (key: string) => Promise<unknown>;
+  readonly moveAsked?: (key: string) => void;
 }
 
 /** Places of one kind the add window can install on. Reading candidates contacts no server and wakes no distribution. */
@@ -103,6 +105,8 @@ function createManagerPort(manager: WslConsoleManager): Omit<ManagedWslPort, "li
     takeOver: (key) => manager.takeOver(key),
     maintenance: (key, kind) => manager.update(key, { kind }),
     remove: (key) => manager.remove(key),
+    move: (key) => manager.move(key),
+    moveAsked: (key) => manager.setMoveAsked(key),
     retryMaintenanceDiscovery: (key) => manager.retryMaintenanceDiscovery(key),
     jobs: () => manager.listJobs(),
     connect: (address) => { manager.connect(address); },
@@ -164,6 +168,8 @@ export function joinManagedPorts(wsl: ManagedWslPort | null, ssh: ManagedSshPort
     takeOver: async (key) => portOf(key).takeOver(key),
     maintenance: async (key, kind) => portOf(key).maintenance(key, kind),
     remove: async (key) => portOf(key).remove(key),
+    move: async (key) => portOf(key).move?.(key),
+    moveAsked: (key) => portOf(key).moveAsked?.(key),
     retryMaintenanceDiscovery: (key) => (ssh.has(key) ? ssh : wsl)?.retryMaintenanceDiscovery?.(key),
   };
 }
@@ -226,6 +232,8 @@ export interface ManagedLifecycleBridge {
   takeOver(target: string): Promise<ManagedRunResult>;
   /** `shell.managedMaintenance` 처리기. */
   maintenance(target: string, kind: MaintenanceKind): Promise<ManagedRunResult>;
+  /** `shell.managedMove` 처리기. 사람이 고른 뒤에만 옮긴다. */
+  move(target: string, start: boolean): Promise<ManagedRunResult>;
   /** `shell.managedRemove` 처리기. */
   remove(target: string): Promise<ManagedRunResult>;
   /** `shell.managedOpenLogsFolder` 처리기. */
@@ -336,6 +344,8 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       failure: update?.failed ? "install" : null,
       unverified: false,
       maintenance: null,
+      move: null,
+      moveProgress: null,
       ...(permissions ? { permissions } : {}),
     };
   };
@@ -397,6 +407,8 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       failure: detail.failure ?? null,
       unverified: detail.unverified === true,
       maintenance: detail.maintenance ?? null,
+      move: detail.move ?? null,
+      moveProgress: detail.moveProgress ?? null,
       ...(view.ssh ? { ssh: view.ssh } : {}),
     };
   };
@@ -792,6 +804,33 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
   };
 
+  const move = async (target: string, start: boolean): Promise<ManagedRunResult> => {
+    if (disposed) return { ok: false, reason: "disposed" };
+    const connection = resolveManagedWslConnection(target);
+    if (!connection || !deps.managedWsl?.move) return { ok: false, reason: "not_managed" };
+    if (!start) {
+      deps.managedWsl.moveAsked?.(connection.managedKey!);
+      await syncManagedWsl();
+      return { ok: true };
+    }
+    if (inFlight.has(connection.id)) return { ok: false, reason: "busy" };
+    inFlight.add(connection.id);
+    try {
+      await deps.managedWsl.move(connection.managedKey!);
+      await syncManagedWsl();
+      emitWakeSafe({ reason: "online", id: connection.id });
+      return { ok: true };
+    } catch (error: unknown) {
+      deps.log?.(`managed-lifecycle-bridge move failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
+      await syncManagedWsl();
+      // It runs again where it was, at another address than before.
+      emitWakeSafe({ reason: "online", id: connection.id });
+      return { ok: false, reason: "managed_move_failed" };
+    } finally {
+      inFlight.delete(connection.id);
+    }
+  };
+
   const remove = async (target: string): Promise<ManagedRunResult> => {
     if (disposed) return { ok: false, reason: "disposed" };
     const connection = resolveManagedWslConnection(target);
@@ -913,6 +952,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     uninstall,
     takeOver,
     maintenance,
+    move,
     remove,
     openLogsFolder,
     notifyHomeRecovered,

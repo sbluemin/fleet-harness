@@ -410,7 +410,7 @@ export interface ManagedServerState {
   readonly management?: ConsoleManagementRelation;
   readonly version?: string | null;
   readonly unverified?: boolean;
-  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop" | null;
+  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop" | "move" | null;
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly phase?: ConsoleManagedPhase | null;
   readonly actions: readonly ConsoleLifecycleAction[];
