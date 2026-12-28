@@ -112,7 +112,7 @@ export function surfHeight(w: SurfWaves, x: number, z: number): number {
   gain *= 0.35 * smooth(505, 580, x) + 0.65 * smooth(590, 690, x);
   gain *= (1 - smooth(130, 200, w.focusX - x)) * (1 - smooth(30, 60, x - w.focusX));
   if (s.tunnel) gain *= 1 - 0.86 * smooth(s.tunnel.x1 - 34, s.tunnel.x1, x) * (1 - smooth(s.tunnel.x0, s.tunnel.x0 + 34, x));
-  return s.amp * w.power * gain * Math.pow(f, 1.35);
+  return s.amp * w.power * gain * Math.pow(Math.max(0, f), 1.35);
 }
 
 export const SURF_WAVE_GLSL = /* glsl */ `
@@ -132,6 +132,6 @@ float surfHeight(vec2 p) {
   gain *= 0.35 * surfCurve(505.0, 580.0, p.x) + 0.65 * surfCurve(590.0, 690.0, p.x);
   gain *= (1.0 - surfCurve(130.0, 200.0, uReach.x - p.x)) * (1.0 - surfCurve(30.0, 60.0, p.x - uReach.x));
   if (uReach.z > 0.0) gain *= 1.0 - 0.86 * surfCurve(uReach.w - 34.0, uReach.w, p.x) * (1.0 - surfCurve(uReach.z, uReach.z + 34.0, p.x));
-  return uSwell.x * uReach.y * gain * pow(f, 1.35);
+  return uSwell.x * uReach.y * gain * pow(max(f, 0.0), 1.35);
 }
 `;
