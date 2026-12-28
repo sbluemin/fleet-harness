@@ -1,11 +1,12 @@
 import { Group, Mesh } from "three";
-import { landmark } from "../landmark-model.js";
+import { landmark, mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { createPaintKit, createPaintMaterial, type PaintKit } from "../harbor/harbor-paint.js";
-import { boardwalk, skyline } from "./boardwalk.js";
+import { boardwalk, fittings, skyline } from "./boardwalk.js";
 import { fireflies } from "./fireflies.js";
 import { addWillows, grove } from "./grove.js";
 import { createLake } from "./lake.js";
+import { deckMaterial } from "./marsh-materials.js";
 import { HALL, PIER, WATER, YAW, columns, lamps, local, marshGround, rails, trail, willows } from "./marsh-layout.js";
 
 const nearRoots = new WeakMap<RegionStageContext, Group>();
@@ -42,6 +43,9 @@ function createFar(ctx: RegionStageContext): RegionStage {
       }
       lake.update(frame);
     },
+    dispose() {
+      lake?.dispose();
+    },
   };
 }
 
@@ -49,9 +53,14 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   root.rotation.y = YAW;
   nearRoots.set(ctx, root);
-  const paint = createPaintMaterial(ctx.uniforms);
+  const paint = deckMaterial(ctx);
   const kit = createPaintKit();
   boardwalk(kit);
+  mountLandmarkModel(ctx, root, (model) => {
+    const posts = createPaintKit();
+    fittings(posts, model);
+    root.add(painted(posts, paint));
+  });
   const floating = grove(ctx, root, kit);
   const swarm = fireflies(ctx);
   const hall = landmark(ctx, "Lotus");

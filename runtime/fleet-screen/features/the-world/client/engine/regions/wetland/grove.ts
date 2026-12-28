@@ -1,10 +1,9 @@
-import {
-  BufferAttribute, CircleGeometry, Color, DodecahedronGeometry, InstancedMesh, Object3D, OctahedronGeometry,
-  type Group,
-} from "three";
-import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
+import { Color, DodecahedronGeometry, InstancedMesh, Mesh, Object3D, type Group, type Material } from "three";
+import { mountLandmarkModel } from "../landmark-model.js";
+import { plantTrees, preloadTrees } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
-import { createPaintKit, type PaintKit } from "../harbor/harbor-paint.js";
+import type { PaintKit } from "../harbor/harbor-paint.js";
+import { leafMaterials, paintedUv } from "./marsh-materials.js";
 import { PIER, WATER, centerV, local, noise, onDeck, shoreDistance, shoreRadius, waterWillows, willows } from "./marsh-layout.js";
 
 const TAU = Math.PI * 2;
@@ -99,19 +98,14 @@ interface Plant {
   color: number;
 }
 
-// The harbor kit bakes the palette into vertex colors. Restore a continuous
-// texture coordinate for the shared crown's brushwork, frost and wind.
-function plants(ctx: RegionStageContext, kit: PaintKit, locations: Plant[], shadow = false): InstancedMesh {
-  const geometry = kit.build();
-  geometry.deleteAttribute("aFx");
-  const p = geometry.getAttribute("position");
-  const uv = new Float32Array(p.count * 2);
-  for (let i = 0; i < p.count; i++) {
-    uv[i * 2] = p.getX(i) * 0.24 + p.getZ(i) * 0.16;
-    uv[i * 2 + 1] = p.getY(i) * 0.25 - p.getZ(i) * 0.2;
+function plants(model: Group, name: string, material: Material, locations: readonly Plant[]): InstancedMesh | null {
+  const part = model.getObjectByName(name);
+  if (!(part instanceof Mesh)) {
+    console.warn(`[the-world] Missing marsh plant: ${name}`);
+    return null;
   }
-  geometry.setAttribute("uv", new BufferAttribute(uv, 2));
-  const mesh = new InstancedMesh(geometry, ctx.materials.crown, locations.length);
+  paintedUv(part.geometry);
+  const mesh = new InstancedMesh(part.geometry, material, locations.length);
   const transform = new Object3D();
   const tint = new Color();
   locations.forEach(({ u, v, y, scale, yaw, color }, i) => {
@@ -123,50 +117,8 @@ function plants(ctx: RegionStageContext, kit: PaintKit, locations: Plant[], shad
     mesh.setColorAt(i, tint.setHex(color));
   });
   mesh.receiveShadow = true;
-  mesh.castShadow = shadow;
+  mesh.computeBoundingSphere();
   return mesh;
-}
-
-function reeds(): PaintKit {
-  const kit = createPaintKit();
-  for (let i = 0; i < 10; i++) {
-    kit.frame(0, 0, 0, i * 2.4, () => {
-      const h = 0.75 + 1.24 * noise(i, 12);
-      kit.geometry(new OctahedronGeometry(1), i % 2 ? 0xabcb3f : 0x5faa3a,
-        [0.35, h / 2 - 0.12, 0], [0, 0, 0.26 + 0.4 * noise(i, 13)], [0.065, h * 0.66, 0.13]);
-    });
-  }
-  for (const x of [-0.18, 0.22]) {
-    const h = 2 + x;
-    kit.cylinder(0xbcc03d, [x, h / 2, x], 0.036, 0.046, h + 0.65, 4);
-    kit.ball(0x983d19, [x, h, x], [0.22, 0.76, 0.22], 6);
-    kit.cylinder(0xffda83, [x, h + 0.42, x], 0.012, 0.032, 0.23, 4);
-  }
-  return kit;
-}
-
-function pad(): PaintKit {
-  const kit = createPaintKit();
-  kit.geometry(new CircleGeometry(0.85, 14, 0.18, TAU - 0.36), 0x64bb40, [0, 0, 0], [-Math.PI / 2, 0, 0]);
-  for (let i = 0; i < 6; i++) {
-    const a = (i + 0.5) * TAU / 6;
-    kit.geometry(new OctahedronGeometry(1), 0xa8d844,
-      [0.32 * Math.cos(a), 0.008, -0.32 * Math.sin(a)], [0, a, 0], [0.36, 0.014, 0.025]);
-  }
-  return kit;
-}
-
-function lily(): PaintKit {
-  const kit = createPaintKit();
-  for (let i = 0; i < 16; i++) {
-    const outer = i < 8;
-    kit.frame(0, 0, 0, i * Math.PI / 4 + (outer ? 0 : 0.39), () => {
-      kit.geometry(new OctahedronGeometry(1), outer ? 0xff5595 : 0xffd4dd,
-        [outer ? 0.3 : 0.18, outer ? 0.14 : 0.23, 0], [0, 0, outer ? 0.35 : 0.98], [0.34, 0.09, 0.18]);
-    });
-  }
-  kit.ball(0xffbe15, [0, 0.3, 0], [0.39, 0.4, 0.39], 7);
-  return kit;
 }
 
 function rock(kit: PaintKit, u: number, y: number, v: number, size: number): void {
@@ -174,17 +126,20 @@ function rock(kit: PaintKit, u: number, y: number, v: number, size: number): voi
   kit.geometry(new DodecahedronGeometry(1), 0x88b844, [u, y + size * 0.48, v], [0, u, -0.13], [size * 0.85, size * 0.42, size * 0.71]);
 }
 
-export function addWillows(ctx: RegionStageContext, root: Group, far: boolean): void {
+export function addWillows(
+  ctx: RegionStageContext, root: Group, far: boolean, materials = leafMaterials(ctx),
+): void {
   if (far) preloadTrees("wetland-willow-near");
   const trees = willows.map((tree, i) => ({
     x: tree.u, z: tree.v, y: Math.max(WATER, ctx.groundHeight(tree.x, tree.z)),
-    yaw: tree.yaw, scale: tree.scale, color: [0xe9ffcf, 0xbbfffe, 0xffef98][i % 3]!,
+    yaw: tree.yaw, scale: tree.scale, color: [0xf4ffe0, 0xd2fbea, 0xfff2b8][i % 3]!,
   }));
-  plantTrees(root, far ? "wetland-willow-far" : "wetland-willow-near", treeMaterials(ctx), trees, !far);
+  plantTrees(root, far ? "wetland-willow-far" : "wetland-willow-near", materials, trees, !far);
 }
 
 export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): FloatingFloraHandle {
-  addWillows(ctx, root, false);
+  const materials = leafMaterials(ctx);
+  addWillows(ctx, root, false, materials);
   for (const tree of willows) {
     const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
     kit.frame(tree.u, y, tree.v, tree.yaw, () => {
@@ -194,8 +149,9 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
   }
 
   const rushes: Plant[] = [];
-  const pads: Plant[] = [];
-  const flowers: Plant[] = [];
+  const reeds: Plant[] = [];
+  const pads: [Plant[], Plant[], Plant[]] = [[], [], []];
+  const flowers: [Plant[], Plant[], Plant[]] = [[], [], []];
   for (let i = 0; i < 114; i++) {
     const angle = TAU * i / 114;
     const radius = shoreRadius(angle);
@@ -210,8 +166,9 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       const y = ctx.groundHeight(p.x, p.z);
       if (j === 0 && y < WATER) rock(kit, u, y, v, 0.55 + noise(i, 4) * 1.45);
       if (j > 1 && noise(i, 33) < 0.36) continue;
-      rushes.push({ u, v, y: Math.max(WATER - 0.22, y), yaw: k, scale: 0.5 + noise(k, 23) * 0.92,
-        color: j % 2 ? 0xffe488 : 0xcaffee });
+      // Feathery reeds keep to the dry side, cattails stand in the shallows.
+      (y > WATER && k % 5 < 3 ? reeds : rushes).push({ u, v, y: Math.max(WATER - 0.22, y), yaw: k, scale: 0.5 + noise(k, 23) * 0.92,
+        color: j % 2 ? 0xfff0c4 : 0xe2fff2 });
     }
   }
   for (const [x, z, size] of waterWillows) {
@@ -221,7 +178,7 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       const u = x + Math.cos(a) * r;
       const v = z + Math.sin(a) * r;
       if (j % 3 === 0) rock(kit, u, WATER - 0.25, v, 0.96);
-      rushes.push({ u, v, y: WATER - 0.18, yaw: a, scale: 0.72 + noise(j, 31) * 0.52, color: 0xfff69d });
+      rushes.push({ u, v, y: WATER - 0.18, yaw: a, scale: 0.72 + noise(j, 31) * 0.52, color: 0xfffad0 });
     }
   }
   for (let i = 0; i < 76; i++) {
@@ -238,18 +195,36 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       if (onDeck(u, v, 1.6) || shoreDistance(u, v) > -1 || (Math.abs(u - PIER.u) < 5 && Math.abs(v - 25) < 3)) continue;
       const plant = { u, v, y: WATER + 0.045 + noise(k, 27) * 0.04, yaw: k, scale: 0.53 + noise(k, 28) * 0.73,
         color: [0xafffcc, 0xfff690, 0x97fffa][j % 3]! };
-      pads.push(plant);
-      if (j % 3 === 0) flowers.push({ ...plant, color: 0xffffff });
+      const nearBank = shoreDistance(u, v) > -4.2;
+      // Leaves on stems stay by the bank, clear of the boats' open water.
+      pads[nearBank && j % 3 === 1 ? 2 : k % 2 ? 1 : 0].push(plant);
+      if (j % 3 === 0) {
+        const bloom = Math.floor(noise(k, 29) * 5);
+        flowers[bloom < 2 ? 0 : bloom < 4 ? 1 : 2].push({ ...plant, scale: plant.scale * 0.35 + 0.72,
+          color: [0xffffff, 0xffe3ee, 0xfff6dc][(i + j) % 3]! });
+      }
     }
   }
-  const padMesh = plants(ctx, pad(), pads);
-  const flowerMesh = plants(ctx, lily(), flowers);
-  root.add(plants(ctx, reeds(), rushes), padMesh, flowerMesh);
 
-  const layers: readonly FloatingLayer[] = [
-    createFloatingLayer(padMesh, pads),
-    createFloatingLayer(flowerMesh, flowers),
-  ];
+  const floating: InstancedMesh[] = [];
+  const layers: FloatingLayer[] = [];
+  mountLandmarkModel(ctx, root, (model) => {
+    for (const [name, items] of [["Cattail", rushes], ["Reed", reeds]] as const) {
+      const mesh = plants(model, name, materials.crown, items);
+      if (mesh) root.add(mesh);
+    }
+    const afloat = [
+      ["PadA", pads[0]], ["PadB", pads[1]], ["LeafTall", pads[2]],
+      ["LotusFull", flowers[0]], ["LotusHalf", flowers[1]], ["LotusBud", flowers[2]],
+    ] as const;
+    for (const [name, items] of afloat) {
+      const mesh = plants(model, name, materials.crown, items);
+      if (!mesh) continue;
+      root.add(mesh);
+      floating.push(mesh);
+      layers.push(createFloatingLayer(mesh, items));
+    }
+  });
   const scratchTransform = new Object3D();
 
   function updateLayer(layer: FloatingLayer, safeDt: number): void {
@@ -330,8 +305,7 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
   return {
     update(dt: number, snow: number) {
       const visible = snow < 0.5;
-      padMesh.visible = visible;
-      flowerMesh.visible = visible;
+      for (const mesh of floating) mesh.visible = visible;
       if (!visible) return;
       const safeDt = Math.min(0.1, Math.max(0.001, dt));
       for (let i = 0; i < layers.length; i += 1) {
