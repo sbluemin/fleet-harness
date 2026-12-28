@@ -1,12 +1,10 @@
 import { Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, type Matrix4, type Object3D } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { loadNavalModel } from "./naval-base/load-model.js";
 import type { RegionStageContext } from "./region-contract.js";
 
 const urls = import.meta.glob<string>("../../assets/models/landmarks/*.glb", {
   eager: true, query: "?url", import: "default",
 });
-const loader = new GLTFLoader();
 const models = new WeakMap<RegionStageContext, Group | Promise<Group>>();
 
 // Near-stage compilation must include the instanced and illuminated variants.
@@ -16,14 +14,14 @@ export function pendingLandmarkMounts(ctx: RegionStageContext): Promise<void>[] 
   return mounts.get(ctx) ?? [];
 }
 
-// One file per region. The far stage also warms up its matching close views.
+// One file per region, plain or gzipped. The far stage also warms up its matching close views.
 function load(ctx: RegionStageContext): Group | Promise<Group> {
   const cached = models.get(ctx);
   if (cached) return cached;
   const id = ctx.placement.id;
   const url = urls[`../../assets/models/landmarks/${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
-  const pending = (id === "alpine" || id === "canyon" || id === "springs" || id === "forest" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
+  const pending = loadNavalModel(url).then(({ scene }) => {
     models.set(ctx, scene);
     return scene;
   }).catch((error: unknown) => {

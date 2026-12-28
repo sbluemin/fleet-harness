@@ -37,15 +37,20 @@ export function noise(i: number, seed: number): number {
   return n - Math.floor(n);
 }
 
-function trailDistance(x: number, z: number): number {
+function pathDistance(points: readonly RegionPoint[], x: number, z: number): number {
   let best = Infinity;
-  for (let i = 1; i < trail.length; i++) {
-    const a = trail[i - 1]!, b = trail[i]!;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!;
     const dx = b.x - a.x, dz = b.z - a.z;
     const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
     best = Math.min(best, (x - a.x - t * dx) ** 2 + (z - a.z - t * dz) ** 2);
   }
   return Math.sqrt(best);
+}
+
+/** 가장 가까운 길섶까지의 거리. 길 위에서는 음수다. */
+export function pathClearance(x: number, z: number): number {
+  return Math.min(...PATHS.map((path) => pathDistance(path.points, x, z) - path.width / 2));
 }
 
 interface Maple extends RegionPoint {
@@ -64,7 +69,7 @@ function grove(): Maple[] {
   for (let i = 0; i < 1600 && trees.length < 190; i++) {
     const x = noise(i, 3) * 178 - 89, z = noise(i, 7) * 178 - 89;
     const r = Math.hypot(x, z);
-    if (r < 23 || r > 88 || trailDistance(x, z) < 6.6) continue;
+    if (r < 23 || r > 88 || pathDistance(trail, x, z) < 6.6) continue;
     // 데크 아래쪽과 길 굽이 너머로 광장과 돔이 보이도록 비운다.
     const u = (x + z) * Math.SQRT1_2, v = (z - x) * Math.SQRT1_2;
     if (v > 0 && (Math.abs(u) < 5 || (u < -8 && u > -27 && v < 44))) continue;
@@ -129,15 +134,12 @@ export const GROUND: RegionGround = {
     const u = (x + z) * Math.SQRT1_2, v = (z - x) * Math.SQRT1_2;
     return Math.hypot(x, z) < 10 || (Math.abs(u - 4) < 2.4 && v > 22 && v < 31) ? "stone" : "grass";
   },
-  meadow(x, z) {
-    return Math.hypot(x, z) > 23 && courtDistance(x, z) > COURT.r + 0.5 ? 0.23 : 0;
-  },
   tint(x, z, _y, out) {
     const patch = Math.sin(x * 0.19 + Math.sin(z * 0.16)) * Math.cos(z * 0.23);
     const fleck = Math.cos(x * 1.57 - z) * Math.sin(x + z * 1.76);
-    out.setRGB(0.74 + patch * 0.19, 0.34 + patch * 0.14 + fleck * 0.065, 0.053 + patch * 0.038);
-    // 낙엽이 엷어지는 초원 경계에만 올리브빛을 섞는다.
-    const grass = smooth((Math.hypot(x, z) - 32) / 43) * (0.24 - patch * 0.08);
+    out.setRGB(0.56 + patch * 0.13, 0.225 + patch * 0.08 + fleck * 0.04, 0.045 + patch * 0.024);
+    // 낙엽이 엷어지는 초원 경계에만 마른 올리브빛을 섞는다.
+    const grass = smooth((Math.hypot(x, z) - 32) / 43) * (0.13 - patch * 0.08);
     out.r += (0.24 - out.r) * grass;
     out.g += (0.46 - out.g) * grass;
     out.b += (0.078 - out.b) * grass;
