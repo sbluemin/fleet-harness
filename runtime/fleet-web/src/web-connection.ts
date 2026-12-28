@@ -10,6 +10,7 @@ import {
   createConnection,
   createTransportError,
   openTicketedSocket,
+  releaseFailedResponse,
   type ClosedFlag,
   type ConnectionTransport,
   type CreateConnectionOptions,
@@ -291,11 +292,11 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
     : async (_cause: JoinCause): Promise<JoinOutcome> => {
       let response: Response;
       try {
-        response = await fetchImpl(JOIN_PATH, {
+        response = releaseFailedResponse(await fetchImpl(JOIN_PATH, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",
-        });
+        }));
       } catch {
         return { kind: "unreachable", retryAfterMs: null };
       }

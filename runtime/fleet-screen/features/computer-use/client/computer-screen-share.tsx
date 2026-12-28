@@ -27,6 +27,7 @@ import {
 import type { Capture, CaptureFailure, CaptureTarget, RemoteFrame } from "./capture-types.js";
 import { useRemoteCaptures } from "./use-remote-captures.js";
 import "../../execution/client/agent/computer-screen-share.css";
+import { drainResponse } from "../../../connection/response-body.js";
 
 export type { Capture, CaptureFailure, CaptureTarget, RemoteFrame };
 
@@ -537,6 +538,7 @@ export function ComputerScreenShareProvider({
         body: JSON.stringify({ id }),
         signal: req.signal,
       }, originServer);
+      drainResponse(response);
       // stale(404)이면 전체 중지로 폴백하지 않고 현재 점유 상태만 재조회한다.
       if (response.status === 404) await refreshActivityRef.current();
     } catch { /* 네트워크 오류 시 화면을 깨지 않는다. */ }

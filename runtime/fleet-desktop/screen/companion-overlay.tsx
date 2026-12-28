@@ -23,6 +23,7 @@ import {
   type CompanionSavedPosition,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
+import { releaseFailedResponse } from "@fleet-console/screen/connection";
 
 import type {
   BridgeSocketClosedEvent,
@@ -241,8 +242,8 @@ export function createDesktopHomeRelayTransport(
   const socketTransport = socketClient ? createBridgeSocketByteTransport(socketClient) : null;
 
   return {
-    request(connectionId, contractPath, init) {
-      return fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init);
+    async request(connectionId, contractPath, init) {
+      return releaseFailedResponse(await fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init));
     },
     async openEventsSocket(connectionId) {
       if (!socketTransport) {

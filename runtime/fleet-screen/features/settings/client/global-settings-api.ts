@@ -9,6 +9,7 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { isValidRemoteAccessId, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
+import { drainResponse } from "../../../connection/response-body.js";
 
 export async function fetchGlobalSettingsState(
   signal?: AbortSignal,
@@ -69,10 +70,13 @@ export async function revokeRemoteAccessDevice(id: string, signal?: AbortSignal,
 async function assertRevoked(response: Response): Promise<void> {
   if (response.status === 404) return;
   await assertOk(response);
+  drainResponse(response);
 }
 
 export async function rotateRemoteIdentity(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
-  await assertOk(await requestServer("/api/v1/remote-identity/rotations", { method: "POST", signal }, targetServer));
+  const response = await requestServer("/api/v1/remote-identity/rotations", { method: "POST", signal }, targetServer);
+  await assertOk(response);
+  drainResponse(response);
 }
 
 function isLinkSummary(value: unknown): value is RemoteAccessLinkSummary {

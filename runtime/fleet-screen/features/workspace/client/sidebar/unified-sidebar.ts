@@ -30,6 +30,7 @@ import {
 } from "../../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { drainResponse } from "../../../../connection/response-body.js";
 
 /**
  * Desktop 심리스 사이드바가 통합 배치를 읽고 쓰는 자리.
@@ -208,6 +209,7 @@ function createScreenUnifiedController(
               headers: { "Content-Type": "application/json" },
               body,
             });
+            drainResponse(response);
             if (!response.ok) break;
             if (dirtyLayout === candidate) dirtyLayout = null;
           } catch {
@@ -459,7 +461,7 @@ function createScreenUnifiedController(
               base: input.look.base,
               tone: input.look.tone,
             }),
-          }).catch(() => undefined);
+          }).then(drainResponse, () => undefined);
         }
 
         // 집 배치에 새 사령관을 즉시 반영·저장하고 대상 서버 명부를 다시 읽는다.

@@ -39,6 +39,7 @@ import type {
   ManagedConnection,
   TransportError,
 } from "./transport.js";
+import { releaseFailedResponse } from "./response-body.js";
 
 /** Lowest API contract minor this screen build requires (contract section 5). */
 export const REQUIRED_API_MINOR = 1;
@@ -228,7 +229,7 @@ function bindTransport(transport: ConnectionTransport) {
     writeClosedFlag: (closed: boolean): void => {
       transport.closedFlag.set(closed);
     },
-    request: (path: string, init?: RequestInit): Promise<Response> => transport.request(path, init),
+    request: async (path: string, init?: RequestInit): Promise<Response> => releaseFailedResponse(await transport.request(path, init)),
     join: (cause: JoinCause): Promise<JoinOutcome> => {
       if (transport.join === null) {
         throw new Error("Join called on a transport with join === null");

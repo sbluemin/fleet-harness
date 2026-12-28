@@ -19,6 +19,7 @@ import {
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import { drainResponse } from "../../../../../connection/response-body.js";
 
 /**
  * 사령관별 도구 작업대 — 목표·구성원 화면은 소유 사령관과 같은 도구 키로 배치를 읽는다.
@@ -354,7 +355,7 @@ function flushWorkbenchSavesInBucket(bucket: WorkbenchBucket, server: ServerStor
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ key, layout: layout === null || isWorkbenchEmpty(layout) ? null : persistable(layout) }),
       keepalive: true,
-    }).catch(() => undefined);
+    }).then(drainResponse, () => undefined);
   }
   bucket.dirty.clear();
 }
