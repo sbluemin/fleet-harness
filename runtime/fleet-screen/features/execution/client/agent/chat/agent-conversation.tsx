@@ -25,13 +25,16 @@ export function AgentConversation({ inheritAccent, presence, entries, participan
     truncated: false,
     unavailableObjectiveIds: [],
   }), [entries, participants, working, loading]), language);
+  const entriesRef = React.useRef(entries);
+  entriesRef.current = entries;
+  // 누를 때만 줄을 찾는다. 줄이 늘 때마다 새 함수를 주면 말풍선이 모두 다시 그려진다.
   const openRecord = React.useMemo(() => {
     if (!openBoardAction) return undefined;
     return (request: BoardActionRecordRequest) => {
-      const entry = entries.find((candidate) => candidate.id === request.entryId);
+      const entry = entriesRef.current.find((candidate) => candidate.id === request.entryId);
       if (entry?.kind === "board-action") openBoardAction.open(entry);
     };
-  }, [entries, openBoardAction]);
+  }, [openBoardAction]);
   // 답 단추 — 플러그인 대화의 받는 이는 그 입력창 하나라 화자는 묻지 않는다.
   const reply = React.useMemo(() => (onOpenUISend ? (text: string) => onOpenUISend(text) : undefined), [onOpenUISend]);
   const draft = React.useMemo(() => (onOpenUIDraft ? (text: string) => onOpenUIDraft(text) : undefined), [onOpenUIDraft]);

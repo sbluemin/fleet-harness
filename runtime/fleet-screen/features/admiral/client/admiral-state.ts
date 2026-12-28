@@ -309,6 +309,35 @@ function emit(): void {
 /** 전권 위임을 끈 결과를 서버를 바꾸느라 듣지 못한 입안 선택. 그 서버의 상태를 다시 받으면 정한다. */
 const unsettledPlanning = new WeakSet<ReturnType<typeof readAdmiralDraft>>();
 
+/** 흘러나오는 글을 뺀 제독의 상태. 글이 보이기 시작했는지만 남긴다. */
+export type AdmiralSettledSnapshot = Omit<AdmiralClientSnapshot, "live"> & { readonly speaking: boolean };
+
+const speaks = ({ live }: AdmiralClientSnapshot): boolean => Boolean(live.text && !live.planId);
+/** 이 시간이 지나면 글만 흐르는 동안에도 한 번 새로 준다. 활동 패널의 「N분 전」이 답이 끝날 때까지 멈추지 않게 한다. */
+const SETTLED_REFRESH_MS = 10_000;
+let settled: { readonly source: AdmiralClientSnapshot; readonly at: number; readonly value: AdmiralSettledSnapshot } | null = null;
+
+export function readAdmiralSettled(): AdmiralSettledSnapshot {
+  if (settled?.source === snapshot) return settled.value;
+  const speaking = speaks(snapshot);
+  const previous = settled;
+  const now = Date.now();
+  const same = previous !== null && previous.value.speaking === speaking && now - previous.at < SETTLED_REFRESH_MS
+    && (Object.keys(snapshot) as (keyof AdmiralClientSnapshot)[]).every((key) => key === "live" || snapshot[key] === previous.source[key]);
+  if (same) {
+    settled = { ...previous, source: snapshot };
+    return previous.value;
+  }
+  const { live: _live, ...rest } = snapshot;
+  settled = { source: snapshot, at: now, value: { ...rest, speaking } };
+  return settled.value;
+}
+
+/** 흘러나오는 글을 읽지 않는 화면이 쓴다. 글자마다 다시 그리지 않는다. */
+export function useAdmiralSettled(): AdmiralSettledSnapshot {
+  return useSyncExternalStore(subscribeAdmiral, readAdmiralSettled, readAdmiralSettled);
+}
+
 function update(patch: Partial<AdmiralClientSnapshot>): void {
   const { state: previous, composing } = snapshot;
   snapshot = { ...snapshot, ...patch };
@@ -392,8 +421,8 @@ export function readAdmiralSnapshot(): AdmiralClientSnapshot {
  * 대화 칸에 보이는 기록이 있는가 — 없으면 본문은 첫 화면(`AdmiralWelcomeHero`)을 세우고, 머리 칩·레일의 제독 컨텍스트 카드는 걷는다.
  * 본문의 빈 상태 판정과 같은 기준이어야 아바타가 첫 화면에서 머리로 올라가는 순간이 한 번에 맞는다.
  */
-export function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
-  if (snap.live.text && !snap.live.planId) return true;
+export function hasVisibleAdmiralTranscript(snap: Pick<AdmiralSettledSnapshot, "speaking" | "transcript">): boolean {
+  if (snap.speaking) return true;
   return snap.transcript.some((entry) => {
     if (entry.kind === "message" || entry.kind === "delegation") return true;
     if (entry.kind === "text") return !(entry.planId && entry.reportDelegationIds?.length) && entry.text.trim().length > 0;

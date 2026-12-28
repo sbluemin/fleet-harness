@@ -15,7 +15,7 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { AgentChatReferenceHost, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
+import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
@@ -43,7 +43,7 @@ import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralGoalLine, AdmiralOperationLine, AdmiralReportLines, admiralLineLabel, liveAdmiralReport, useAdmiralLines, useOpenOperation, type AdmiralLineLookup } from "./admiral-lines.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { AdmiralComposer, AdmiralComposerNotices, useAdmiralComposer, type AdmiralComposerSlashCommands } from "./admiral-composer.js";
-import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
+import { readAdmiralDraft, useAdmiralDraft, useAdmiralDraftLinks } from "./admiral-draft.js";
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
@@ -594,6 +594,13 @@ function AdmiralClearButton({
   );
 }
 
+/** 예시로 바꾸기 전에 보여 주는, 지금 쓰던 글. */
+function AdmiralDraftPreview() {
+  const { value } = useAdmiralDraft();
+  let index = 0;
+  return <p>{value.text.replaceAll(CONVERSATION_REFERENCE_MARK, () => value.references[index++]?.title ?? "")}</p>;
+}
+
 /** 퀵 입력에서는 질문과 입력창을 한 번에 맞바꾸고, 두 상태의 실제 높이 사이만 움직인다. */
 function useQuickQuestionMotion(dock: RefObject<HTMLElement | null>, quick: boolean, expandedKey: string | null): void {
   const height = useRef(0);
@@ -645,8 +652,8 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
-  const { draft, value: draftValue } = useAdmiralDraft();
-  const sending = snap.sending || draftValue.sending;
+  const { draft, sending: draftSending, report: linkedReport } = useAdmiralDraftLinks();
+  const sending = snap.sending || draftSending;
   const composer = useAdmiralComposer(language);
   const { inputRef } = composer;
   const dockRef = useRef<HTMLElement | null>(null);
@@ -731,7 +738,6 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     [admiralSpeaker, isTurning],
   );
 
-  const linkedReport = draftValue.report;
   // 별도 보고 목록에만 있던 과거 글은 연결했거나 보러 간 동안만 원래 번호로 보여 준다.
   // 같은 글을 대화에서 불러오면 그 자리의 한 건만 남긴다.
   const requestedReport = snap.requestedReport;
@@ -842,7 +848,8 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     };
   }, [transcript, lines, membersOf, openOperation, delegationsById, language, flow, earlier, goTo, snap.live.answer, snap.live.reportDelegationIds]);
 
-  const entries = useMemo(() => {
+  // 확정된 줄은 흘러나오는 글과 따로 만든다. 글자마다 새로 만들면 앞선 말풍선이 모두 다시 그려진다.
+  const confirmed = useMemo(() => {
     const out: AgentConversationEntry[] = [];
     let chromeNoteTurn: string | undefined;
     const skipped = new Set(transcript.flatMap((entry) =>
@@ -977,27 +984,27 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
       }
     }
 
+    return out;
+  }, [compact, sending, lines, transcript, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t, flow, earlier.opened, earlier.folded, goTo]);
+
+  const entries = useMemo(() => {
     // 새로 읽은 원장에 이미 도착한 보고와 같은 턴의 실시간 글이 겹칠 수 있다.
     const recordedReport = snap.live.reportDelegationIds?.length && snap.live.turnId
       && transcript.some((row) => row.kind === "text" && row.reportDelegationIds?.length && row.turnId === snap.live.turnId);
     // 앞 답의 자리를 이어받을 답은 다 쓴 뒤에 한 번에 바꾼다. 쓰는 동안에는 앞 답을 읽을 수 있다.
     const takesOver = snap.live.answer?.replaces !== undefined && continuesAnswer(transcript, snap.live.answer.replaces);
-    if (snap.live.text && !snap.live.planId && !recordedReport && !takesOver) {
-      const liveId = LIVE_TEXT_ID;
-      out.push({
-        kind: "message",
-        id: liveId,
-        at: null,
-        objectiveId: "",
-        speaker: admiralSpeaker,
-        text: snap.live.text,
-        format: "markdown",
-        streaming: true,
-      });
-    }
-
-    return out;
-  }, [compact, sending, lines, transcript, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.answer, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t, flow, earlier.opened, earlier.folded, goTo]);
+    if (!snap.live.text || snap.live.planId || recordedReport || takesOver) return confirmed;
+    return [...confirmed, {
+      kind: "message",
+      id: LIVE_TEXT_ID,
+      at: null,
+      objectiveId: "",
+      speaker: admiralSpeaker,
+      text: snap.live.text,
+      format: "markdown",
+      streaming: true,
+    } satisfies AgentConversationEntry];
+  }, [confirmed, transcript, admiralSpeaker, snap.live.turnId, snap.live.text, snap.live.planId, snap.live.reportDelegationIds, snap.live.answer]);
 
   const serverPlan = state?.planning ?? null;
   // 입안은 대화 안에서 열지 않는다. 제독이 선 자리의 갑판에서 잇는다.
@@ -1033,6 +1040,11 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     mark: (id: string, owner = "") => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
     describe: (reference) => ct("commodore.reference.open", { title: reference.label }),
   }), [ct, nav, lines, openOperation]);
+
+  const openReportObjective = useCallback<NonNullable<AgentConversationProps["onOpenReportObjective"]>>((objectiveId, commodoreId) => {
+    if (nav?.openObjective) nav.openObjective(objectiveId, commodoreId ?? null);
+    else openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+  }, [nav]);
 
   const slashCommands = useMemo<AdmiralComposerSlashCommands>(() => ({
     chatWidth: true,
@@ -1091,14 +1103,18 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
     else applyPrompt(safeText, false);
   }, [applyPrompt, draft, inputRef, sending]);
 
-  let referenceIndex = 0;
-  const preview = pendingPrompt ? draftValue.text.replaceAll(CONVERSATION_REFERENCE_MARK,
-    () => draftValue.references[referenceIndex++]?.title ?? "") : "";
-
   const starState = state?.star.state ?? "idle";
   const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
 
   const pendingApprovals = state?.approvals ?? [];
+
+  const canClear = snap.transcript.length > 0 && !sending;
+  const composerActions = useMemo(() => composerOnly || compact ? undefined : (
+    <>
+      <AdmiralClearButton language={language} disabled={!canClear} onClear={clearAdmiralTranscript} />
+      <CommodoreChatWidthButton t={ct} variant="composer" />
+    </>
+  ), [canClear, compact, composerOnly, ct, language]);
 
   const planResumeNode = serverPlan !== null ? (
     <button
@@ -1147,16 +1163,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
         language={language}
         slashCommands={composerOnly ? undefined : slashCommands}
         onSent={onSent}
-        actions={composerOnly || compact ? undefined : (
-          <>
-            <AdmiralClearButton
-              language={language}
-              disabled={snap.transcript.length === 0 || sending}
-              onClear={clearAdmiralTranscript}
-            />
-            <CommodoreChatWidthButton t={ct} variant="composer" />
-          </>
-        )}
+        actions={composerActions}
         onPlanPick={handlePlanPick}
         onPlanSend={openPlanning}
         ringHost={composerOnly ? ringHost : null}
@@ -1179,7 +1186,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
             <button type="button" onClick={() => promptDialog.current?.close()}>{t("admiral.welcome.cancel")}</button>
           </header>
           <div>{t("admiral.welcome.draft")}</div>
-          <p>{preview}</p>
+          <AdmiralDraftPreview />
           <div>{t("admiral.welcome.example")}</div>
           <p>{pendingPrompt}</p>
           <button type="button" className="admiral-prompt-insert" onClick={() => applyPrompt(pendingPrompt, true)}>{t("admiral.welcome.prepend")}</button>
@@ -1215,13 +1222,7 @@ export function AdmiralConversationBody({ language, directAsks, composerOnly = f
                   loading: snap.loadingOlder,
                   load: () => { void loadOlderAdmiralTranscript(); },
                 } : null}
-                onOpenReportObjective={(objectiveId, commodoreId) => {
-                  if (nav?.openObjective) {
-                    nav.openObjective(objectiveId, commodoreId ?? null);
-                  } else {
-                    openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
-                  }
-                }}
+                onOpenReportObjective={openReportObjective}
                 openUIOpen={openUIOpen}
                 references={referenceHost}
                 cards={compact && pendingApprovals.length > 0 ? (

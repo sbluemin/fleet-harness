@@ -231,8 +231,11 @@ let installed: CommodoreClientDeps | null = null;
  */
 let lastKnownLanguage: "en" | "ko" | null = null;
 let globalRevision = 0;
+let liveRevision = 0;
 
 const activeListeners = new Set<() => void>();
+/** 흘러나오는 글(`live`)까지 듣는 구독자. 나머지는 글자마다 깨우지 않는다. */
+const activeLiveListeners = new Set<() => void>();
 const buckets = createServerBucket<CommodoreStateBucket>({
   key: COMMODORE_STATE_RETAIN_KEY,
   create: () => createCommodoreStateBucket(),
@@ -262,9 +265,10 @@ function resolveBucket(target?: ServerStore | null): { readonly bucket: Commodor
   return buckets.resolve(target);
 }
 
-function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null): void {
+function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null, liveOnly = false): void {
   if (bucket.disposed) return;
-  globalRevision += 1;
+  liveRevision += 1;
+  if (!liveOnly) globalRevision += 1;
   const isActive = server === getActiveServer();
   if (isActive) lastNotifiedServer = server;
   const notified = new Set<() => void>();
@@ -273,7 +277,7 @@ function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null): v
     listener();
   }
   if (isActive) {
-    for (const listener of [...activeListeners]) {
+    for (const listener of liveOnly ? [...activeLiveListeners] : [...activeListeners, ...activeLiveListeners]) {
       if (!notified.has(listener)) listener();
     }
   }
@@ -304,8 +308,9 @@ function syncActiveServerBucketMetadata(loadMissing: boolean): void {
 export function notifyCommodoreStateActiveServerChanged(): void {
   lastNotifiedServer = getActiveServer();
   syncActiveServerBucketMetadata(false);
+  liveRevision += 1;
   globalRevision += 1;
-  for (const listener of [...activeListeners]) listener();
+  for (const listener of [...activeListeners, ...activeLiveListeners]) listener();
 }
 
 function removeFromTranscriptLru(bucket: CommodoreStateBucket, commodoreId: string): void {
@@ -341,9 +346,14 @@ function withBucketLanguage<B extends Record<string, unknown>>(bucket: Commodore
   return lang ? { ...body, language: lang } : body;
 }
 
-/** 바뀔 때마다 오르는 수 — 사이드바 줄 계산과 `commodore.host.read` 캐시가 입력 비교에 쓴다. */
+/** 흘러나오는 글(`live`) 말고 무엇이든 바뀔 때마다 오르는 수 — 사이드바 줄 계산과 `commodore.host.read` 캐시가 입력 비교에 쓴다. */
 export function commodoreRevision(): number {
   return globalRevision;
+}
+
+/** `subscribeCommodoreLive`와 짝을 이룬다. */
+export function commodoreLiveRevision(): number {
+  return liveRevision;
 }
 
 /**
@@ -413,19 +423,26 @@ function readExperimentsKnown(): boolean {
   return (installed?.experiments.read() ?? null) !== null;
 }
 
+/** 흘러나오는 글(`live`) 말고 무엇이든 바뀌면 부른다. 글까지 읽으면 `subscribeCommodoreLive`를 쓴다. */
 export function subscribeCommodore(listener: () => void): () => void {
   ensureConsoleSwitchWatcher();
   activeListeners.add(listener);
   return () => { activeListeners.delete(listener); };
 }
 
+export function subscribeCommodoreLive(listener: () => void): () => void {
+  ensureConsoleSwitchWatcher();
+  activeLiveListeners.add(listener);
+  return () => { activeLiveListeners.delete(listener); };
+}
+
 function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
   ensureConsoleSwitchWatcher();
-  activeListeners.add(listener);
+  activeLiveListeners.add(listener);
   const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
   bucket?.listeners.add(listener);
   return () => {
-    activeListeners.delete(listener);
+    activeLiveListeners.delete(listener);
     bucket?.listeners.delete(listener);
   };
 }
@@ -559,17 +576,18 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       ? { ...item, event: { ...item.event, live: { ...item.event.live, text } } }
       : item,
     apply: (items) => {
-      const dirtyBuckets = new Map<CommodoreStateBucket, ServerStore | null>();
+      const dirtyBuckets = new Map<CommodoreStateBucket, { readonly server: ServerStore | null; readonly liveOnly: boolean }>();
       for (const item of items) {
         const { bucket, server } = resolveBucket(item.server);
         if (bucket.disposed) continue;
         const before = bucket.theaters.get(item.event.commodoreId);
         applyEvent(bucket, server, item.event);
         if (before !== bucket.theaters.get(item.event.commodoreId)) {
-          dirtyBuckets.set(bucket, server);
+          const liveOnly = item.event.op === "live" && dirtyBuckets.get(bucket)?.liveOnly !== false;
+          dirtyBuckets.set(bucket, { server, liveOnly });
         }
       }
-      for (const [bucket, server] of dirtyBuckets) emitBucket(bucket, server);
+      for (const [bucket, { server, liveOnly }] of dirtyBuckets) emitBucket(bucket, server, liveOnly);
     },
   });
   const offEvents = ctx.consoleEvents.subscribe(COMMODORE_CHANNEL, (payload) => {
@@ -873,6 +891,37 @@ export function useCommodore(commodoreId: string | null): TheaterCommodore {
     (bucket: CommodoreStateBucket) => (commodoreId ? bucket.theaters.get(commodoreId) ?? EMPTY_VIEW_SNAPSHOT : EMPTY_VIEW_SNAPSHOT),
     [commodoreId],
   );
+  return useCommodoreSelector(select);
+}
+
+/** 사령관의 상태만 읽는다. 대화 기록이나 흘러나오는 글이 바뀌어도 다시 그리지 않는다. */
+export function useCommodoreView(commodoreId: string | null): TheaterCommodore["view"] {
+  const select = useCallback(
+    (bucket: CommodoreStateBucket) => (commodoreId ? bucket.theaters.get(commodoreId)?.view : undefined) ?? EMPTY_VIEW_SNAPSHOT.view,
+    [commodoreId],
+  );
+  return useCommodoreSelector(select);
+}
+
+const RECORD_KEYS = ["view", "entries", "hasMore", "transcriptLoaded", "transcriptError", "clearedThrough", "clearedAt"] as const;
+
+/** 상태와 확정된 기록을 읽는다. 흘러나오는 글로는 다시 그리지 않는다. */
+export function useCommodoreRecord(commodoreId: string | null): Pick<TheaterCommodore, (typeof RECORD_KEYS)[number]> {
+  const last = useRef(EMPTY_VIEW_SNAPSHOT);
+  const select = useCallback((bucket: CommodoreStateBucket) => {
+    const current = (commodoreId ? bucket.theaters.get(commodoreId) : undefined) ?? EMPTY_VIEW_SNAPSHOT;
+    if (RECORD_KEYS.some((key) => current[key] !== last.current[key])) last.current = current;
+    return last.current;
+  }, [commodoreId]);
+  return useCommodoreSelector(select);
+}
+
+/** 도는 턴의 계열. 턴이 아니면 null이다. */
+export function useCommodoreStep(commodoreId: string | null): NonNullable<TheaterCommodore["view"]>["run"]["step"] | null {
+  const select = useCallback((bucket: CommodoreStateBucket) => {
+    const run = commodoreId ? bucket.theaters.get(commodoreId)?.view?.run : undefined;
+    return run?.phase === "turn" ? run.step ?? null : null;
+  }, [commodoreId]);
   return useCommodoreSelector(select);
 }
 

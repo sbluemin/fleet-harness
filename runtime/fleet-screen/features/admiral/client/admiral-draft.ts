@@ -97,6 +97,14 @@ export function readAdmiralDraft() {
   return drafts.current();
 }
 
+/** 글을 뺀 초안. 글자를 칠 때마다 다시 그리지 않는다. */
+export function useAdmiralDraftLinks() {
+  const draft = drafts.useActive();
+  const sending = useSyncExternalStore(draft.subscribe, () => draft.read().sending, () => draft.read().sending);
+  const report = useSyncExternalStore(draft.subscribe, () => draft.read().report, () => draft.read().report);
+  return { draft, sending, report };
+}
+
 export function useAdmiralDraft() {
   const draft = drafts.useActive();
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);

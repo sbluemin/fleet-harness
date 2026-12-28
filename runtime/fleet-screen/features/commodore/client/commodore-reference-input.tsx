@@ -56,7 +56,7 @@ import {
   useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
-import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordinates, useCommodore, useCommodoreRoster } from "./commodore-state.js";
+import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordinates, useCommodoreView, useCommodoreRoster } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, useArchivedObjectiveTitles, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -584,7 +584,7 @@ function CommodoreReferenceDeck({
   );
   const mentionableCommodores = useMentionableCommodores(t("commodore.name"), atOpen && isAdmiral);
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
-  const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
+  const commodoreView = useCommodoreView(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();

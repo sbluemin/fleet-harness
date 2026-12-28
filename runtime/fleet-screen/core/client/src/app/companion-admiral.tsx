@@ -33,7 +33,7 @@ import {
   openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   setAdmiralRailOpen,
-  useAdmiralSnapshot,
+  useAdmiralSettled,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
@@ -41,7 +41,7 @@ import { commodoreContextSession } from "../../../../features/commodore/client/c
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CommanderObjectivePanel, CommodoreObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
 import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
-import { useCommodore, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
+import { useCommodoreView, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
@@ -140,7 +140,7 @@ function focusPartnerComposer(stage: HTMLElement | null, commander = false): () 
   return () => cancelAnimationFrame(frame);
 }
 
-function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSnapshot>): AdmiralAvatarProps {
+function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSettled>): AdmiralAvatarProps {
   return {
     state: state?.star.state ?? "idle",
     activity: state?.run.step ?? null,
@@ -207,7 +207,7 @@ function CompanionAdmiralStageContent({
   const onNoticeShown = useCallback(() => onTalk({ type: "shown" }), [onTalk]);
   const onSent = useCallback(() => onTalk({ type: "sent" }), [onTalk]);
   const onChat = useCallback(() => onTalk({ type: "toggle-chat" }), [onTalk]);
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
   const reconnecting = useSlotValue(server.connection.status) === "reconnecting" && settings.loadStatus !== "ready";
@@ -581,7 +581,7 @@ function CompanionAdmiralStageContent({
   };
 
   const ct = getCommodoreT(language);
-  const { view: partnerView } = useCommodore(commodoreId);
+  const partnerView = useCommodoreView(commodoreId);
   const partnerName = useCommodoreName(commodoreId ?? "", ct);
   const memberSessions = useTaskforceContextSessions(partner?.members, language === "ko" ? "ko" : "en", turnTo);
   const session: ContextRailSession = partnerId === null
@@ -810,7 +810,7 @@ export function CompanionAdmiralChat({ onQuickHeight, ...props }: CompanionAdmir
   const chatForm = props.talk.form === "chat";
   const flowScene = useFlowScene(useCommandBoardOpen() && chatForm, chatForm, stageEl);
   const flowOpen = flowScene.scene === "flow" && chatForm;
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const [wayBack, setWayBack] = useState<WayBack | null>(null);
   useQuickHeight(stageEl, props.talk.form === "quick" ? onQuickHeight : undefined);
 

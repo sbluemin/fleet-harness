@@ -12,7 +12,7 @@ import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
-import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
 import {
@@ -101,7 +101,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const clusterIndex = useClusterIndex();
   const owners = useCommodoreList();
   const goals = useAllObjectives();
-  const admiralSnap = useAdmiralSnapshot();
+  const admiralSnap = useAdmiralSettled();
   const server = useOptionalActiveServerStore();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
 

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
@@ -69,7 +69,7 @@ import {
   projectCommodoreObjectiveSplit,
 } from "./commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
-import { useCommodore, useCommodoreName } from "./commodore-state.js";
+import { useCommodoreRecord, useCommodoreName } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import "./commodore-objective-panel.css";
 
@@ -1046,6 +1046,49 @@ export function CommanderObjectivePanel({
   );
 }
 
+/** 목록의 목표 한 줄. 패널이 다시 그려져도 이 줄의 값이 그대로면 다시 그리지 않는다. */
+const PanelObjectiveRow = memo(function PanelObjectiveRow({ item, objectiveId, unread, t, onFocus, onContextMenu }: {
+  readonly item: SideBarRowItem;
+  readonly objectiveId: string | null;
+  readonly unread: boolean;
+  readonly t: ReturnType<typeof getT>;
+} & Pick<ComponentProps<typeof SideBarClusterRow>, "onFocus" | "onContextMenu">) {
+  return (
+    <div
+      className={["commodore-objective-panel-item", unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      data-objective-panel-item={objectiveId ?? undefined}
+    >
+      <ol className="commodore-objective-panel-row-list side-bar-group-chips">
+        <SideBarClusterRow
+          item={item}
+          selected={false}
+          compactObjective={objectiveId !== null}
+          trailing={(
+            <span className="commodore-objective-panel-row-trail">
+              <span className="commodore-objective-panel-unread-slot" aria-hidden={!unread || undefined}>
+                {unread ? (
+                  <span
+                    className="commodore-objective-panel-unread-dot"
+                    title={t("commodore.panel.unreadUpdateAria")}
+                    aria-label={t("commodore.panel.unreadUpdateAria")}
+                  />
+                ) : null}
+              </span>
+              {objectiveId !== null ? (
+                <span className="commodore-objective-panel-chevron" aria-hidden="true">
+                  <ChevronGlyph />
+                </span>
+              ) : null}
+            </span>
+          )}
+          onFocus={onFocus}
+          onContextMenu={onContextMenu}
+        />
+      </ol>
+    </div>
+  );
+});
+
 /** 목록과 상세를 한 패널에서 전환한다. 검색과 목록 스크롤은 상세를 보는 동안에도 그대로 둔다. */
 export function CommodoreObjectivePanel({
   commodoreId,
@@ -1060,7 +1103,7 @@ export function CommodoreObjectivePanel({
   const stage = useObjectivePanelDrawerMode();
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
+  const { view, entries, hasMore, transcriptLoaded, clearedAt } = useCommodoreRecord(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const name = useCommodoreName(commodoreId, t);
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
@@ -1090,7 +1133,7 @@ export function CommodoreObjectivePanel({
       t,
       commodoreId,
       entries,
-      live,
+      live: [],
       objectives: allGoals,
       asks: view?.state.asks,
       finished: index.finished,
@@ -1098,7 +1141,7 @@ export function CommodoreObjectivePanel({
       name,
       clearedAt: consultationCutoff,
     }),
-    [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff],
+    [t, commodoreId, entries, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff],
   );
 
   const closePanel = useCallback(() => {
@@ -1221,6 +1264,18 @@ export function CommodoreObjectivePanel({
     commodoreId, expandedId, visible, lastRowRef, "data-objective-panel-item",
   );
 
+  const focusRow = useCallback((id: string) => {
+    lastRowRef.current = id;
+    setExpandedObjective(commodoreId, id);
+  }, [commodoreId]);
+  const openRowMenu = useCallback<NonNullable<ComponentProps<typeof SideBarClusterRow>["onContextMenu"]>>((row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({
+    item: row,
+    anchor,
+    returnFocus,
+    focusFirst,
+    ...(host ? { open: (ownerId: string, id: string) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
+  }), [host, uncoverChat]);
+
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const key = objectiveId ?? item.layout.cluster.id;
@@ -1228,58 +1283,7 @@ export function CommodoreObjectivePanel({
     const isDone = item.row.glyph === "done";
     const watermark = objectiveId ? (panelState.readWatermarks.get(objectiveId) ?? 0) : 0;
     const unread = hasObjectiveUnread(timeline, watermark, isDone);
-    const trailingMark = (
-      <span className="commodore-objective-panel-row-trail">
-        <span className="commodore-objective-panel-unread-slot" aria-hidden={!unread || undefined}>
-          {unread ? (
-            <span
-              className="commodore-objective-panel-unread-dot"
-              title={t("commodore.panel.unreadUpdateAria")}
-              aria-label={t("commodore.panel.unreadUpdateAria")}
-            />
-          ) : null}
-        </span>
-        {objectiveId !== null ? (
-          <span
-            className="commodore-objective-panel-chevron"
-            aria-hidden="true"
-          >
-            <ChevronGlyph />
-          </span>
-        ) : null}
-      </span>
-    );
-
-    return (
-      <div
-        key={key}
-        className={[
-          "commodore-objective-panel-item",
-          unread ? "is-unread" : "",
-        ].filter(Boolean).join(" ")}
-        data-objective-panel-item={objectiveId ?? undefined}
-      >
-        <ol className="commodore-objective-panel-row-list side-bar-group-chips">
-          <SideBarClusterRow
-            item={item}
-            selected={false}
-            compactObjective={objectiveId !== null}
-            trailing={trailingMark}
-            onFocus={(id) => {
-              lastRowRef.current = id;
-              setExpandedObjective(commodoreId, id);
-            }}
-            onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({
-              item: row,
-              anchor,
-              returnFocus,
-              focusFirst,
-              ...(host ? { open: (ownerId, id) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
-            })}
-          />
-        </ol>
-      </div>
-    );
+    return <PanelObjectiveRow key={key} item={item} objectiveId={objectiveId} unread={unread} t={t} onFocus={focusRow} onContextMenu={openRowMenu} />;
   };
 
   const hasVisibleRows = visibleCount > 0;

@@ -192,13 +192,14 @@ export function CommodoreChatPane({
   const Conversation = conversationOverride ?? commodoreConversationRenderer();
   const index = useCommodoreObjectiveIndex(commodoreId);
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
+  // 흘러나오는 글은 확정된 줄 뒤에만 붙는다. 글자마다 기록 전체를 다시 옮기지 않는다.
   const splitProjection = useMemo(
     () => (splitActive
       ? projectCommodoreObjectiveSplit({
           t,
           commodoreId,
           entries,
-          live,
+          live: [],
           objectives: board.objectives,
           asks: view?.state.asks,
           finished: index.finished,
@@ -207,7 +208,7 @@ export function CommodoreChatPane({
           clearedAt: consultationCutoff,
         })
       : null),
-    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
+    [splitActive, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
   );
   const confirmed = useMemo(
     () => (splitProjection
@@ -216,10 +217,8 @@ export function CommodoreChatPane({
     [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
   );
   const items = useMemo(
-    () => (splitProjection
-      ? splitProjection.mainEntries
-      : commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId)),
-    [splitProjection, t, entries, live, confirmed, title, commodoreId],
+    () => commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId),
+    [t, entries, live, confirmed, title, commodoreId],
   );
   const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name: title, commodoreId }), [title, commodoreId]);
   const participants = useMemo<readonly ConversationParticipant[]>(
@@ -273,6 +272,11 @@ export function CommodoreChatPane({
     [reveal, target, onConsumeReveal],
   );
 
+  const messageContent = useCallback<NonNullable<AgentConversationProps["messageContent"]>>(
+    (entry) => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
+      ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined,
+    [commodoreId, readOnly],
+  );
   const sendOpenUI = useCallback((text: string) => {
     void messageCommodore(commodoreId, text).catch(() => undefined);
   }, [commodoreId]);
@@ -310,6 +314,12 @@ export function CommodoreChatPane({
   const mongleState = commodoreMongleState(view, decision !== null);
 
   const firstMessage = !readOnly && transcriptLoaded && !transcriptError && !hasMore && entries.length === 0 && items.length === 0 && hasAuthoritativeName;
+  const trailingActions = useMemo(() => composerActions && !readOnly ? (
+    <>
+      <CommodoreClearButton t={t} theaterId={commodoreId} variant="composer" onFail={fail} onClear={clearFailure} />
+      <CommodoreChatWidthButton t={t} variant="composer" />
+    </>
+  ) : undefined, [clearFailure, commodoreId, composerActions, fail, readOnly, t]);
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {activeFailure ? <p className="objectives-commodore-failure" role="alert">{activeFailure}</p> : null}
@@ -334,12 +344,7 @@ export function CommodoreChatPane({
             cliGate
             cliModel={view?.state.model}
             cliFailure={commodoreCliFailure(entries)}
-            trailingActions={composerActions && !readOnly ? (
-              <>
-                <CommodoreClearButton t={t} theaterId={commodoreId} variant="composer" onFail={fail} onClear={clearFailure} />
-                <CommodoreChatWidthButton t={t} variant="composer" />
-              </>
-            ) : undefined}
+            trailingActions={trailingActions}
           />
         )}
     </footer>
@@ -423,8 +428,7 @@ export function CommodoreChatPane({
                   working={working}
                   language={language}
                   commodoreId={commodoreId}
-                  messageContent={entry => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
-                    ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
+                  messageContent={messageContent}
                   commodoreActivity={activity}
                   loading={!transcriptLoaded}
                   empty={firstMessage ? null : t("commodore.log.empty")}

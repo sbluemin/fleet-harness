@@ -6,7 +6,7 @@ import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
-import { answerCommodoreAsk, askObjectiveTitle, commodoreAskDraft, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
+import { answerCommodoreAsk, askObjectiveTitle, commodoreAskDraft, commodoreDecisionCardRenderer, useCommodoreView, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { openObjectiveFromCluster, useObjectiveTheater } from "./board.js";
 import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
@@ -33,7 +33,7 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
   readonly onEnded?: (error: unknown) => void;
   readonly onAnswered?: (id: string) => void;
 }) {
-  const { view } = useCommodore(theaterId);
+  const view = useCommodoreView(theaterId);
   const board = useObjectiveTheater(theaterId);
   const name = useCommodoreName(theaterId, t);
   const asker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name }), [name]);

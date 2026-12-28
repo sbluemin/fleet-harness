@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AdmiralAnswer, AdmiralAnswerFix } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CommodoreAvatar } from "../../commodore/client/commodore-avatar.js";
@@ -139,5 +139,5 @@ export function useEarlierReplies(root: RefObject<HTMLElement | null>, replaced:
     setOpened((current) => new Set(open ? [...current, ...seqs] : [...current].filter((seq) => !seqs.includes(seq))));
     setFolded((current) => new Set(open ? [...current].filter((seq) => !seqs.includes(seq)) : [...current, ...seqs]));
   }, [opened]);
-  return { folded, opened, toggle };
+  return useMemo(() => ({ folded, opened, toggle }), [folded, opened, toggle]);
 }

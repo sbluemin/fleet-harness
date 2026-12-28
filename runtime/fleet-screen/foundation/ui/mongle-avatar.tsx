@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -118,7 +118,7 @@ interface MongleAvatarProps {
   readonly shadow?: boolean;
 }
 
-export function MongleAvatar({
+export const MongleAvatar = memo(function MongleAvatar({
   base,
   tone = null,
   role,
@@ -189,4 +189,4 @@ export function MongleAvatar({
       <canvas ref={canvasRef} />
     </span>
   );
-}
+});

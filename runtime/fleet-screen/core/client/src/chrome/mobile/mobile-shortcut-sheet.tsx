@@ -18,7 +18,7 @@ import { useTaskforces } from "../../../../../features/commodore/client/taskforc
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
-import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { openMobileSettings } from "./mobile-settings-page.js";
 import { runAfterSheetRelease, openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
 import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
@@ -70,7 +70,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
   const t = useT();
   const locale = useConsoleLocale();
   const admiralT = getAdmiralT(locale === "ko" ? "ko" : "en");
-  const admiralSnap = useAdmiralSnapshot();
+  const admiralSnap = useAdmiralSettled();
   const attention = useMobileAttentionRows();
   const commodores = useCommodoreList();
   const taskforces = useTaskforces();

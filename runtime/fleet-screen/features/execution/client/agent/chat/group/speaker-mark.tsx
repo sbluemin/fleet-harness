@@ -5,6 +5,8 @@ import { commodoreAvatarKey, mongleBase, mongleStateOf, objectiveRecordAvatarKey
 import type { ObjectiveCluster } from "../../../../../objectives/shared/objective-clusters.js";
 import * as React from "react";
 
+import { reuseEqual, reuseRows } from "../../../../../../core/client/src/runtime/reuse-equal.js";
+
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import type { ConsoleState } from "../../../../../../core/client/src/integration/types.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
@@ -154,6 +156,8 @@ type LocalizableEntry = GroupTimelineEntry | { readonly kind: "note" };
 type LocalizableSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly LocalizableEntry[] };
 
 export function useLocalizedSnapshot<S extends LocalizableSnapshot>(snapshot: S, language: ConsoleLocale | undefined): S {
+  // 대화의 주인은 소식마다 줄을 모두 새로 만든다. 그대로인 줄은 앞 객체를 써 그 말풍선을 다시 그리지 않는다.
+  const last = React.useRef<S | null>(null);
   return React.useMemo(() => {
     const t = getGroupT(language);
     const names = { commodore: t("group.commodore"), commander: t("group.commander"), human: t("group.you") };
@@ -183,11 +187,15 @@ export function useLocalizedSnapshot<S extends LocalizableSnapshot>(snapshot: S,
         default: return entry;
       }
     });
-    return {
+    const participants = snapshot.participants.map((participant) => (localized(participant.speaker) ? { ...participant, speaker: fix(participant.speaker) } : participant));
+    const working = snapshot.working.map(fix);
+    const previous = last.current;
+    last.current = {
       ...snapshot,
-      entries,
-      participants: snapshot.participants.map((participant) => (localized(participant.speaker) ? { ...participant, speaker: fix(participant.speaker) } : participant)),
-      working: snapshot.working.map(fix),
+      entries: reuseRows(previous?.entries ?? [], entries),
+      participants: reuseEqual(previous?.participants, participants),
+      working: reuseEqual(previous?.working, working),
     };
+    return last.current;
   }, [snapshot, language]);
 }

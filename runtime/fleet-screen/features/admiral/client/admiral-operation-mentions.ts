@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { compareTasksNewestFirst, isTaskVisibleByDefault, type AdmiralDelegation, type AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { OperationMention, OperationMentionSource } from "../../commodore/client/operation-mentions.js";
-import { fetchAdmiralTaskHistory, nextAdmiralTaskExpiryDelayMs, useAdmiralSnapshot } from "./admiral-state.js";
+import { fetchAdmiralTaskHistory, nextAdmiralTaskExpiryDelayMs, useAdmiralSettled } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
 const URGENCY: Readonly<Record<AdmiralTask["status"], number>> = { attention: 0, active: 1, completed: 2, cancelled: 2, closed: 2 };
@@ -30,7 +30,7 @@ function toMentions(tasks: readonly AdmiralTask[], delegations: readonly Admiral
 
 /** 제독 입력창의 `@` 작전 목록. */
 export function useAdmiralOperationMentions(language: AdmiralLanguage): OperationMentionSource {
-  const { state, connectionEpoch } = useAdmiralSnapshot();
+  const { state, connectionEpoch } = useAdmiralSettled();
   const tasks = state?.tasks;
   const delegations = state?.delegations;
   const [now, setNow] = useState(Date.now);

@@ -66,7 +66,7 @@ import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/clien
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { AdmiralAvatar, openAdmiralConversation } from "../../../../../features/admiral/client/index.js";
-import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { noteStageComposerReturnFromElement } from "../../../../../features/workspace/client/conversation/conversation-composer-focus.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
@@ -208,7 +208,7 @@ export function ObjectiveSearch({
     if (!results.length) return groups;
     return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...groups];
   }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups, extra.groups]);
-  const admiralSnapshot = useAdmiralSnapshot();
+  const admiralSnapshot = useAdmiralSettled();
   const admiralT = useMemo(() => getAdmiralT(language), [language]);
   const admiralLabel = admiralT("admiral.name");
   const admiralOtherLabel = useMemo(() => getAdmiralT(language === "ko" ? "en" : "ko")("admiral.name"), [language]);

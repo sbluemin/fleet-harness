@@ -3,7 +3,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodore, useCommodoreOnline } from "./commodore-state.js";
+import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodoreView, useCommodoreOnline } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import { TrashIcon } from "../../workspace/client/sidebar/sidebar-menu-icons.js";
 import "./commodore-routines.css";
@@ -174,7 +174,7 @@ export function SharedRoutinesPanel({
 
 /** 메뉴와 길게 누르기는 이 feature 내부에서 소유한다. 글리프만 사이드바 메뉴의 그림을 함께 쓴다. */
 export function CommodoreRoutines({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const online = useCommodoreOnline();
   return (
     <SharedRoutinesPanel

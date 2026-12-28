@@ -31,7 +31,7 @@ import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
-import { COMMODORE_INBOX_SECTION_ID, commodoreConversationRenderer, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { COMMODORE_INBOX_SECTION_ID, commodoreConversationRenderer, readCommodore, subscribeCommodore, useCommodoreView, useCommodoreMemory } from "./commodore-state.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -551,7 +551,7 @@ export function CommodoreConversationBody({
     setCommodoreMapMode(commodoreId, "chat");
   }, [commodoreId, t]);
 
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const storedChatWidth = useCommodoreChatWidth();
   const chatWidth = readOnly ? undefined : storedChatWidth;
   const mapScreen = mapMode === "map" && view ? (
@@ -634,7 +634,7 @@ export function buildCommodoreAvatarHeaderConfig(
 
 function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly commodoreId: string; readonly language: "en" | "ko"; readonly onClose: () => void }) {
   const t = getT(language);
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const memory = useCommodoreMemory(commodoreId);
   const mapMode = useCommodoreMapMode(commodoreId);
   const description = view?.state.description.text.trim() ?? "";

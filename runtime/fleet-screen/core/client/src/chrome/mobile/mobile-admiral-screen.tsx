@@ -5,7 +5,7 @@ import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralConversationBody } from "../../../../../features/admiral/client/admiral-conversation.js";
 import { AdmiralNavigationContext, type AdmiralNavigationOverrides } from "../../../../../features/admiral/client/admiral-nav-context.js";
-import { enterAdmiralPlanning, useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { enterAdmiralPlanning, useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { AdmiralDeck } from "../../../../../features/admiral/client/deck/admiral-deck.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { openCommanderOnPhone, openOwnedObjectiveOnPhone } from "../../../../../features/commodore/client/board.js";
@@ -22,12 +22,12 @@ import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-
 import { setMobileDestination, setMobileReturnDestination } from "./mobile-store.js";
 import "./mobile-admiral.css";
 
-function admiralStarState(snap: ReturnType<typeof useAdmiralSnapshot>): AdmiralStarState {
+function admiralStarState(snap: ReturnType<typeof useAdmiralSettled>): AdmiralStarState {
   return snap.state?.star.state ?? "idle";
 }
 
 function admiralStatusText(
-  snap: ReturnType<typeof useAdmiralSnapshot>,
+  snap: ReturnType<typeof useAdmiralSettled>,
   t: ReturnType<typeof getAdmiralT>,
 ): string {
   const star = admiralStarState(snap);
@@ -56,7 +56,7 @@ export function MobileAdmiralRosterRow({
 }) {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = getAdmiralT(language);
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const star = admiralStarState(snap);
   const lastEntry = snap.transcript.at(-1);
   const preview = lastEntry && "text" in lastEntry && typeof lastEntry.text === "string" && lastEntry.text.trim()
@@ -106,7 +106,7 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
   const t = getAdmiralT(language);
   const coreT = useT();
   const { activeTheme } = useConsoleState();
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const star = admiralStarState(snap);
 
   const [planning, setPlanning] = useState(false);

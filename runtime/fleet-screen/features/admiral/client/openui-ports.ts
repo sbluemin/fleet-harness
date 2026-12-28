@@ -25,7 +25,7 @@ import { readTaskforces, useTaskforces } from "../../commodore/client/taskforce/
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
 import { findAnyObjective, findFinishedObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
-import { readAdmiralSnapshot, useAdmiralSnapshot } from "./admiral-state.js";
+import { readAdmiralSnapshot, useAdmiralSettled } from "./admiral-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
 import type { AdmiralNavigationOverrides } from "./admiral-nav-context.js";
 import type { AdmiralLanguage } from "./i18n.js";
@@ -202,7 +202,7 @@ export function useAdmiralOpenUIPort(
   language: AdmiralLanguage,
   overrides: AdmiralNavigationOverrides | null,
 ): OpenUIOpenPort {
-  const admiralSnap = useAdmiralSnapshot();
+  const admiralSnap = useAdmiralSettled();
   const commodores = useCommodoreList();
   const taskforces = useTaskforces();
   const consoleState = useConsoleState();
