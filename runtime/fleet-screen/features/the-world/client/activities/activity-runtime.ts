@@ -19,6 +19,7 @@ import {
   type WorldCameraOverrideSpec,
   type WorldMonggleBorrowOptions,
   type WorldMonggleLease,
+  type WorldMonggleSeatPose,
   type WorldRestingMonggleQuery,
   type WorldRestingMonggleSnapshot,
   type WorldRideHandle,
@@ -44,6 +45,7 @@ interface ActiveMonggleLeaseRecord {
   active: boolean;
   revokingForDuty: boolean;
   labelHidden: boolean;
+  seat: { readonly exit?: (() => { readonly x: number; readonly z: number } | null) | undefined; readonly x: number; readonly z: number } | null;
 }
 
 interface ActivityStageSlot {
@@ -102,11 +104,34 @@ export function createWorldActivityRuntime(
     bridge.setAutoRainbowSuppressed?.(skyRainbowSuppressors.size > 0);
   }
 
+  function dismount(rec: ActiveMonggleLeaseRecord, instant = false): void {
+    const { seat, actorId } = rec;
+    if (!seat) return;
+    rec.seat = null;
+    const cur = bridge.director.motions.get(actorId);
+    let spot: { readonly x: number; readonly z: number } = seat;
+    const open = (p: { readonly x: number; readonly z: number } | null | undefined): boolean => {
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z) || !bridge.isWalkable(p.x, p.z)) return false;
+      spot = p;
+      return true;
+    };
+    if (!open(seat.exit?.()) && cur) {
+      search: for (const radius of [1.3, 2.2, 3.4, 5, 7]) {
+        for (let i = 0; i < 8; i += 1) {
+          const angle = cur.yaw + Math.PI / 2 + (i * Math.PI) / 4;
+          if (open({ x: cur.x + Math.sin(angle) * radius, z: cur.z + Math.cos(angle) * radius })) break search;
+        }
+      }
+    }
+    bridge.director.dismountActivityActor(actorId, spot.x, spot.z, instant || bridge.isReducedMotion());
+  }
+
   function revokeLeaseInternal(actorId: string, reason: "duty" | "removed" | "disposed"): void {
     const rec = leasesByActorId.get(actorId);
     if (!rec) return;
     leasesByActorId.delete(actorId);
     rec.active = false;
+    dismount(rec, reason !== "duty");
     bridge.director.setActivityLeaseTarget(actorId, null);
     if (rec.labelHidden) {
       rec.labelHidden = false;
@@ -129,6 +154,7 @@ export function createWorldActivityRuntime(
     if (!rec) return;
     leasesByActorId.delete(actorId);
     rec.active = false;
+    dismount(rec);
     // 동행 몽글은 companionActorIds에 그대로 남아 있어 해제 즉시 동행 산책으로 복귀하며
     // 진행 중인 말풍선·이모트 타이머는 건드리지 않아 끝까지 자연스럽게 이어진다.
     bridge.director.setActivityLeaseTarget(actorId, null);
@@ -194,6 +220,7 @@ export function createWorldActivityRuntime(
       active: true,
       revokingForDuty: false,
       labelHidden: false,
+      seat: null,
     };
     leasesByActorId.set(actorId, rec);
 
@@ -206,7 +233,7 @@ export function createWorldActivityRuntime(
         readonly allowNearPlayer?: boolean | undefined;
       },
     ): boolean => {
-      if (!rec.active) return false;
+      if (!rec.active || rec.seat) return false;
       if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
       if (!bridge.isWalkable(x, z)) return false;
       if (placeOpts?.allowNearPlayer !== true) {
@@ -223,12 +250,32 @@ export function createWorldActivityRuntime(
       get active() {
         return rec.active;
       },
+      get attached() {
+        return rec.seat !== null;
+      },
+      attach(getPose, options) {
+        const cur = bridge.director.motions.get(actorId);
+        if (!rec.active || !cur) return false;
+        const seat = { exit: options?.exit, x: rec.seat?.x ?? cur.x, z: rec.seat?.z ?? cur.z };
+        const resolve = (): WorldMonggleSeatPose | null => {
+          const pose = rec.seat === seat ? getPose() : null;
+          if (pose && [pose.x, pose.y, pose.z, pose.yaw, pose.roll ?? 0, pose.pitch ?? 0].every(Number.isFinite)) return pose;
+          if (rec.seat === seat) dismount(rec);
+          return null;
+        };
+        if (!bridge.director.mountActivityActor(actorId, resolve)) return false;
+        rec.seat = seat;
+        return true;
+      },
+      detach() {
+        dismount(rec);
+      },
       getPosition() {
         const cur = bridge.director.motions.get(actorId);
         return cur ? { x: cur.x, z: cur.z } : null;
       },
       moveTo(x, z, moveOpts) {
-        if (!rec.active || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+        if (!rec.active || rec.seat || !Number.isFinite(x) || !Number.isFinite(z)) return false;
         if (moveOpts?.teleport) {
           return placeAtInternal(x, z, { faceX: moveOpts.faceX, faceZ: moveOpts.faceZ });
         }

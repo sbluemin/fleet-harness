@@ -55,6 +55,7 @@ import {
 import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+import type { WorldMonggleSeatPose } from "../activities/activity-contract.js";
 import { createDutyFlights, type DutyFlightLayout } from "./duty-flights.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -95,6 +96,8 @@ export interface LiveActorMotion {
   flightPitch: number;
   /** 원탁 쿠션 의자 착석 등 지면 대비 수직 착석 오프셋(m). */
   seatYOffset: number;
+  /** 놀이 탈것·공중 자리에 타거나 내리는 중. 지형·군중·대화 대상 판정에서 뺀다. */
+  mounted?: boolean;
 }
 
 export interface CompanionFlightContext {
@@ -387,6 +390,10 @@ export interface ChoreographyDirector {
     faceX?: number,
     faceZ?: number,
   ): boolean;
+  /** 대여 중인 몽글을 매 프레임 `getPose` 자리에 붙인다. */
+  mountActivityActor(actorId: string, getPose: () => WorldMonggleSeatPose | null): boolean;
+  /** 붙인 몽글을 걸을 수 있는 땅(x, z)으로 내린다. */
+  dismountActivityActor(actorId: string, x: number, z: number, instant: boolean): void;
   /** 대여 중인 쉬는 몽글의 공용 이모트(`ActorEmoteKind`) 재생. */
   playActivityActorEmote(actorId: string, kind: ActorEmoteKind, durationSec?: number): boolean;
   /** 대여 중인 쉬는 몽글의 짧은 말풍선 표시. */
@@ -716,6 +723,10 @@ export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayo
     { tx: number; tz: number; faceX?: number | undefined; faceZ?: number | undefined }
   >();
   const activityHiddenLabels = new Set<string>();
+  const activityMounts = new Map<string, () => WorldMonggleSeatPose | null>();
+  const activityLandings = new Map<string, {
+    x: number; y: number; z: number; toX: number; toZ: number; age: number; duration: number;
+  }>();
   let lastCompanionGroundHeight: ((x: number, z: number) => number) | null = null;
   const companionStates = new Map<string, {
     barrelDelay: number;
@@ -3439,6 +3450,44 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       activityLeasedTargets.set(actorId, { tx: x, tz: z, faceX, faceZ });
       return true;
     },
+    mountActivityActor(actorId, getPose) {
+      const m = motions.get(actorId);
+      if (!m || m.dutyPhase) return false;
+      activityLandings.delete(actorId);
+      activityMounts.set(actorId, getPose);
+      m.mounted = true;
+      m.moving = false;
+      m.moveSpeed = 0;
+      m.hopBoost = 0;
+      return true;
+    },
+    dismountActivityActor(actorId, x, z, instant) {
+      activityMounts.delete(actorId);
+      const m = motions.get(actorId);
+      if (!m) return;
+      const lift = m.flightAlt + m.seatYOffset;
+      // 멀리 떨어진 곳으로는 끌려가지 않고 바로 옮겨 선다.
+      if (instant || Math.hypot(x - m.x, z - m.z) > 9) {
+        m.x = x;
+        m.z = z;
+        m.flightAlt = m.flightRoll = m.flightPitch = m.seatYOffset = 0;
+        m.mounted = false;
+      } else {
+        const y = Math.max(-0.05, lastCompanionGroundHeight?.(m.x, m.z) ?? 0) + lift;
+        activityLandings.set(actorId, {
+          x: m.x, y, z: m.z, toX: x, toZ: z, age: 0, duration: Math.min(1.2, 0.45 + Math.abs(lift) * 0.04),
+        });
+      }
+      m.tx = x;
+      m.tz = z;
+      const ps = patrolStates.get(actorId);
+      if (ps) {
+        ps.route.length = 0;
+        ps.waitTimer = 0.5;
+      }
+      // 대여가 이어지는 동안 내린 자리에서 기다린다. 대여가 끝나면 호출자가 이 목표를 지운다.
+      activityLeasedTargets.set(actorId, { tx: x, tz: z });
+    },
     playActivityActorEmote(actorId, kind, durationSec = 1.8) {
       const m = motions.get(actorId);
       if (!m) return false;
@@ -3742,6 +3791,53 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         m.hopBoost = advanceActorHopBoost(m.hopBoost, dt);
 
         const distToPlayer = Math.hypot(m.x - playerPos.x, m.z - playerPos.z);
+        if (m.mounted) {
+          const ground = companionCtx?.getGroundHeight ?? flatGround;
+          lastCompanionGroundHeight = ground;
+          const anim = getOrCreateAnimState(m.spec.id);
+          advanceActorReactionTimers(anim, dt);
+          const pose = activityMounts.get(m.spec.id)?.() ?? null;
+          const landing = activityLandings.get(m.spec.id);
+          let y = 0;
+          if (pose) {
+            m.x = pose.x;
+            y = pose.y;
+            m.z = pose.z;
+            m.yaw = pose.yaw;
+            m.flightRoll = pose.roll ?? 0;
+            m.flightPitch = pose.pitch ?? 0;
+          } else if (landing) {
+            landing.age += dt;
+            const t = Math.min(1, landing.age / landing.duration);
+            m.x = landing.x + (landing.toX - landing.x) * t;
+            m.z = landing.z + (landing.toZ - landing.z) * t;
+            y = landing.y + (ground(landing.toX, landing.toZ) - landing.y) * t * t + Math.sin(t * Math.PI) * 0.5;
+            m.flightRoll *= Math.max(0, 1 - dt * 8);
+            m.flightPitch *= Math.max(0, 1 - dt * 8);
+            if (t === 1) activityLandings.delete(m.spec.id);
+          }
+          if (pose || (landing && landing.age < landing.duration)) {
+            const lift = y - Math.max(-0.05, ground(m.x, m.z));
+            m.flightAlt = Math.max(0, lift);
+            // 다리 아래처럼 지면 샘플보다 낮은 자리도 그대로 따른다.
+            m.seatYOffset = Math.min(0, lift);
+          } else {
+            m.flightAlt = m.flightRoll = m.flightPitch = m.seatYOffset = 0;
+            m.mounted = false;
+          }
+          m.tx = m.x;
+          m.tz = m.z;
+          m.moving = false;
+          m.moveSpeed = 0;
+          m.carrying = false;
+          m.gazeTargetX = m.gazeTargetZ = null;
+          const emote = anim.emoteTimer > 0 ? anim.emoteKind : null;
+          m.worldAnim = emote ?? (pose ? pose.pose ?? "sit" : "idle");
+          m.animPhase = emote ? anim.emoteElapsed : 0;
+          m.expression = emote === "doze" ? "sleepy" : "happy";
+          m.blush = emote ? 0.45 : 0.25;
+          continue;
+        }
         if (distToPlayer < nearestDist && m.flightAlt < 1.2) {
           nearestDist = distToPlayer;
           nearestId = m.spec.id;
@@ -5831,6 +5927,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         lockedFormationFlags[i] =
           (roundtableActive && roundtableParticipants.has(actorId))
           || !!actor.dutyPhase
+          || !!actor.mounted
           || standupLocked
           || (sittingAtCampfire && hasActiveCompanions && !actor.moving && companionActorIds.includes(actorId))
             ? 1
@@ -6119,6 +6216,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       companionStates.clear();
       activityLeasedTargets.clear();
       activityHiddenLabels.clear();
+      activityMounts.clear();
+      activityLandings.clear();
       welcomeBriefing = null;
       projectiles.length = 0;
       particles.length = 0;
