@@ -917,14 +917,6 @@ export function sortObjectiveRecordsByOrder(
   });
 }
 
-export function focusCycleObjectiveIds(
-  objectiveRecords: readonly ObjectiveRecord[],
-  objectiveRecordOrder: readonly string[],
-): readonly string[] {
-  return sortObjectiveRecordsByOrder(objectiveRecords, objectiveRecordOrder)
-    .map((objectiveRecord) => objectiveRecord.id);
-}
-
 export function compareObjectiveCreatedAt(left: ObjectiveRecord, right: ObjectiveRecord): number {
   return left.ts.createdAt - right.ts.createdAt || left.id.localeCompare(right.id);
 }

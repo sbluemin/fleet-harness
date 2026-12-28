@@ -22,7 +22,7 @@ import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-recor
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
+import { nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../core/client/src/integration/types.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationStage, SideBarRosterFailureBar, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
@@ -117,19 +117,12 @@ export function ObjectiveRecordsDesktop({
       event.preventDefault();
       event.stopImmediatePropagation();
       const snapshot = stateRef.current;
-      const theaterObjectiveRecords = snapshot.objectiveRecords;
-      // 같은 폴더를 여러 사령관이 나누면 그 폴더가 사령관마다 나온다. 한 번만 돌아야 순환이 모든 목표에 닿는다.
-      const theaters = [...new Map(readCommodoreList().flatMap((owner) => owner.theaters.filter((theater) => theater.status === "available")).map((theater) => [theater.theaterId, theater])).values()];
-      const order = theaters.flatMap((theater) => {
-        const objectiveRecords = snapshot.objectiveRecords.filter((objectiveRecord) => objectiveRecord.theaterId === theater.theaterId);
-        return focusCycleObjectiveIds(objectiveRecords, objectiveRecordOrderFromNodes(objectiveRecords));
-      });
-      if (order.length === 0) return;
+      // 목표 폴더와 등록 작전 구역의 ID는 다를 수 있다. 사이드바처럼 사령관 소유권으로 묶는다.
+      const order = readCommodoreList().flatMap(({ commodoreId }) =>
+        objectiveRecordOrderFromNodes(snapshot.objectiveRecords.filter((record) => record.commodoreId === commodoreId)),
+      );
       const nextId = nextObjectiveId(order, snapshot.activeObjectiveId, arrowAction === "focus-next" ? 1 : -1);
-      if (!nextId) return;
-      const objectiveRecord = theaterObjectiveRecords.find((candidate) => candidate.id === nextId);
-      if (!objectiveRecord) return;
-      focusConversationObjective(objectiveRecord.id);
+      if (nextId) focusConversationObjective(nextId);
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
