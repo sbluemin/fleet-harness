@@ -820,7 +820,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
       isPressedElsewhere: () => latestPropsRef.current.callbacks?.isPointerPressed?.() ?? null,
-      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible && !latestPropsRef.current.onDeck,
+      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging
+        && latestPropsRef.current.visible && !latestPropsRef.current.onDeck && !latestPropsRef.current.flight,
       box: () => {
         const box = waysBoxRef.current?.getBoundingClientRect();
         const area = surface.getBoundingClientRect();
@@ -1460,6 +1461,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
+      data-companion-flying={flying || undefined}
       data-companion-chat={talk.form === "chat" || undefined}
       data-companion-theme={theme}
       data-companion-reduced={still || undefined}
@@ -1578,7 +1580,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       )}
       <div {...noticeHover}>
         <AdmiralWays
-          open={waysOpen}
+          open={waysOpen && !flying}
           anchor={anchor}
           workArea={workArea}
           chatOpen={talk.form === "chat"}
