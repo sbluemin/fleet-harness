@@ -184,7 +184,13 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
   // 급경사의 얼음 기둥은 밑동을 눈더미로 둘러 벽에 붙인다. 걸을 수 없는 비탈에만 두어 발이 잠기지 않는다.
   const piles = [
     ...[...ALPINE_ICE_ARCH_FEET, ALPINE_GALLERY[0]!, ALPINE_GALLERY[ALPINE_GALLERY.length - 1]!].map(({ x, z }) => ({ x, z, size: 1 })),
-    ...ALPINE_ICE.filter((r) => alpineSlope(r.x, r.z) > 1.15).map((r) => ({ x: r.x, z: r.z, size: r.scale * 0.68 })),
+    ...ALPINE_ICE.filter((r) => alpineSlope(r.x, r.z) > 1.15).map((r) => {
+      // 골짜기 쪽으로 치우쳐 기둥을 아래에서 받친다. 위쪽 얼음은 드러난다.
+      const dx = ctx.groundHeight(r.x + 0.8, r.z) - ctx.groundHeight(r.x - 0.8, r.z);
+      const dz = ctx.groundHeight(r.x, r.z + 0.8) - ctx.groundHeight(r.x, r.z - 0.8);
+      const shift = (r.scale * 0.42) / (Math.hypot(dx, dz) || 1);
+      return { x: r.x - dx * shift, z: r.z - dz * shift, size: r.scale * 0.6 };
+    }),
   ];
   for (const foot of piles) {
     const start = positions.length / 3;
