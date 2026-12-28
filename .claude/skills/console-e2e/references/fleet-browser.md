@@ -4,7 +4,7 @@ Start ordinary web checks here. Open the [isolated URL](setup.md#read-the-lock-w
 
 Observe the starting state, perform the action and verify its effect. Close only your test tab on success or failure; keep a [handoff](../../console-handoff/SKILL.md) open. On `browser_user_in_control`, pause rather than switching drivers. If cleanup is blocked, report the open tab and server.
 
-If Fleet Browser is unavailable, retry when available or report the gap. A failed check or missing observation alone never justifies switching. Use [agent-browser](agent-browser.md) only for the four operations Fleet Browser cannot perform.
+If Fleet Browser is unavailable, report the gap. A failed check or missing observation alone never justifies switching. Use [agent-browser](agent-browser.md) only for the four operations Fleet Browser cannot perform.
 
 **Copy needed captures out immediately.** Each Objective has its own folder shared by the Commander and all members across tabs. The Commodore receives images inline. The file capture result shows the current limit. Each save removes the oldest files above that limit, which defaults to `BROWSER_SCREENSHOT_KEEP_LIMIT` in `runtime/fleet-core/features/browser/host/screenshot-store.ts`.
 

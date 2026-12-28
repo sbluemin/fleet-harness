@@ -2,7 +2,7 @@
 
 ## Compare the final diff
 
-Fetch `origin/canary` and note its SHA (`FINAL_AUDIT_BASE`). Check `gh pr diff <number> --name-only`, the actual patch, PR description and [latest feedback](review-wait.md#observe-the-single-automatic-pass) against the request. Account for changes after review, not just commits titled “fix”. In an Objective the Commander checks those edits directly. Compare fixes with the pre-fix head and their reproductions. Reuse matching evidence and rerun affected checks for changed behavior.
+Fetch `origin/canary` and note its SHA (`FINAL_AUDIT_BASE`). Check `gh pr diff <number> --name-only`, the actual patch, PR description and [latest feedback](review-wait.md#observe-the-single-automatic-pass) against the request. Account for changes after review, not just commits titled “fix”. In an Objective the Commander checks those edits directly. Use existing evidence for unchanged behavior.
 
 After a rewrite, `git range-diff <old-base>..<checked-head> <new-base>..<head>` distinguishes unchanged patches from added, changed or dropped work. Use each tip's merge base; inspect merge commits separately because range-diff can omit them.
 
