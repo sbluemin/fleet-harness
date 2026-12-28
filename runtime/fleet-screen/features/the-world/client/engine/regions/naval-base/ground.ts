@@ -4,6 +4,7 @@ import type { RegionGround } from "../region-contract.js";
 import { WORLD_WATER_Y } from "../region-layout.js";
 import { gardenBlocked, gardenDeck, gardenDip, gardenWater } from "./garden/garden-ground.js";
 import { NAVAL_BASE_LAYOUT as base, NAVAL_COAST } from "./layout.js";
+import { courtFlatness, wallSetbackAt, woodsDeckHeight } from "./woods-layout.js";
 
 const { center, radius, gateApproach, headquarters, pier, plazaY, quays, slipway } = base;
 
@@ -37,7 +38,7 @@ function deckHeight(lx: number, lz: number): number | null {
   if (garden !== null) return plazaY + garden;
   const quay = coastAt(z);
   if (quay && x >= Math.max(quay.x0, center.x) && x <= quay.x1) return navalGroundHeight(x, z);
-  return null;
+  return woodsDeckHeight(x, z);
 }
 
 /** 육지·석축·바다가 같은 단면을 쓴다. 구역 이음에서는 더 넓은 쪽이 끝까지 닫힌다. */
@@ -84,7 +85,7 @@ export function navalSeaDistance(lx: number, lz: number): number {
 
 /** 외항을 포함해 부두가 점유하는 평면. 성벽 서쪽은 반원이고 서문 앞만 길과 이음새를 둔다. */
 function hasLand(x: number, z: number): boolean {
-  if (x <= center.x && (x - center.x) ** 2 + (z - center.z) ** 2 <= radius * radius) return true;
+  if (x <= center.x && (x - center.x) ** 2 + (z - center.z) ** 2 <= (radius + wallSetbackAt(x, z)) ** 2) return true;
   const q = coastAt(z);
   return !!q && x >= q.x0 && x <= q.x1;
 }
@@ -116,7 +117,7 @@ export function navalGroundHeight(x: number, z: number): number {
   if (Math.abs(z) >= 190) return 3.2 + 2.8 * ramp(288, 336, Math.abs(z));
   if (z <= quays.central.z0) {
     // 사령부 동관은 평탄하게 두고 신호탑 길은 북쪽 조선소와 남쪽 광장에서 올라간다.
-    const north = ramp(-110, -121, z);
+    const north = ramp(-110, -121, z) * (1 - courtFlatness(x, z));
     const east = ramp(387, 397, x);
     const rise = Math.min(ramp(-65, -78, z), ramp(-110, -103, z));
     return plazaY + (quays.north.y - plazaY) * north +
