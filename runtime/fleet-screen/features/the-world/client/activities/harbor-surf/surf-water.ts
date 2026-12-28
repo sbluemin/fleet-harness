@@ -80,7 +80,8 @@ void main() {
 /** 앞바다 셰이더에 파도의 기울기, 비치는 물마루, 흘러내리는 포말을 더한다. */
 function waveFragment(source: string): string {
   const swap = (text: string, from: string, to: string): string => {
-    if (!text.includes(from)) throw new Error(`Sea shader changed: ${from}`);
+    // 바다 셰이더가 바뀌어도 놀이는 시작되게 하고, 빠진 표현만 알린다.
+    if (!text.includes(from)) console.warn(`[the-world] Surf wave shader: missing "${from}"`);
     return text.replace(from, to);
   };
   let out = swap(source, "in vec3 vSea;", "in vec3 vSea;\nin vec3 vWave;\nin float vRim;");
