@@ -2,6 +2,7 @@ import { Group } from "three";
 import { type RegionStage, type RegionStageContext } from "../region-contract.js";
 import { addMountain } from "./alpine-cliffs.js";
 import { createAlpineSolidMaterial } from "./alpine-materials.js";
+import { addFoothill } from "./alpine-foothill.js";
 import { addTrailAndIce } from "./alpine-ice-stage.js";
 import { addFarProps, addFarTrees, addProps, addTrees } from "./alpine-props-stage.js";
 
@@ -13,6 +14,7 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
   const solid = createAlpineSolidMaterial();
   const updateTrees = addTrees(root, ctx);
   const mountain = addMountain(root, true);
+  const disposeFoothill = addFoothill(root, ctx);
   const ice = addTrailAndIce(root, ctx);
   const addLightsAndFlags = addProps(root, ctx, solid);
   ice.addArch();
@@ -27,7 +29,10 @@ export function createAlpineNear(ctx: RegionStageContext): RegionStage {
       updateTrees(frame);
       updateWaterAndTrail(frame);
     },
-    dispose: mountain.dispose,
+    dispose() {
+      mountain.dispose();
+      disposeFoothill();
+    },
   };
 }
 

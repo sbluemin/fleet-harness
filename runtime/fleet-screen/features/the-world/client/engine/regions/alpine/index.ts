@@ -1,6 +1,7 @@
 import { Color } from "three";
 import type { RegionPoint, WorldRegionDefinition } from "../region-contract.js";
 import { ALPINE_COLLIDERS, ALPINE_LAMPS, ALPINE_OCCLUDERS, ALPINE_SHELTER_S, besideTrail, glacierAmount } from "./alpine-layout.js";
+import { alpineFoothill, alpineSnowCover } from "./alpine-snowline.js";
 import { createAlpineFar, createAlpineNear } from "./alpine-stage.js";
 import {
   ALPINE_OVERLOOK,
@@ -19,6 +20,8 @@ const snowBlue = new Color(0xc7e2ff);
 const rockLight = new Color(0xa0b3ca);
 const rockDark = new Color(0x566d92);
 const glacier = new Color(0x6fc8f2);
+/** 눈 녹은 물에 젖은 흙과 눌린 풀. */
+const thawed = new Color(0x7d7a56);
 /** 발길에 다져져 흙빛이 비치는 눈길. */
 const packed = new Color(0xdac7ae);
 const trailHit = createAlpineTrailHit();
@@ -47,7 +50,12 @@ export const alpineRegion: WorldRegionDefinition = {
     },
     meadow(lx, lz) {
       if (alpineWaterLevel(lx, lz) !== null) return 0;
-      return 1 - smoothstep(0.8, 3.2, alpineGroundHeight(lx, lz, 0.56));
+      const y = alpineGroundHeight(lx, lz, 0.56);
+      const grass = 1 - smoothstep(0.8, 3.2, y);
+      // 들머리에서는 눈밭 끝선까지 풀이 자라고 눈 속에서는 사라진다.
+      const foothill = alpineFoothill(lx, lz);
+      if (foothill === 0) return grass;
+      return grass + (Math.max(0, Math.min(1, 0.35 - alpineSnowCover(lx, lz, y) * 4)) - grass) * foothill;
     },
     tint(lx, lz, y, out) {
       const e = 1.7;
@@ -71,7 +79,15 @@ export const alpineRegion: WorldRegionDefinition = {
       out.lerp(packed, (1 - smoothstep(0.7, 1.9, trail.distance)) * (0.42 + drift * 0.3));
       // 산기슭은 풀밭에 눈이 얼룩지다가 위로 갈수록 온통 눈이 된다.
       const line = smoothstep(1.2, 8, y + (drift - 0.5) * 7);
-      return Math.max(line, steep * 0.9);
+      const amount = Math.max(line, steep * 0.9);
+      const foothill = alpineFoothill(lx, lz);
+      if (foothill === 0) return amount;
+      // 들머리에서는 빚어 놓은 눈밭 바로 밖이 젖은 흙이 되고, 그 너머는 풀밭 그대로다.
+      const cover = alpineSnowCover(lx, lz, y);
+      const buried = smoothstep(-0.05, 0.3, cover);
+      out.lerp(thawed, (1 - buried) * (1 - steep) * foothill);
+      const melt = Math.max(buried, smoothstep(-0.55, -0.02, cover) * 0.62);
+      return amount + (Math.max(melt, steep * 0.9) - amount) * foothill;
     },
   },
   colliders: ALPINE_COLLIDERS,
