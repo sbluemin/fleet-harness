@@ -45,7 +45,7 @@ export default {
       name: { ko: "세계수의 고리", en: "World Tree Ring" },
       description: { ko: "금빛 뿌리가 둥글게 얽힌 자리에 작은 세계수가 자라요.", en: "A tiny world tree grows where golden roots entwine." },
       hint: { ko: "나무 꼭대기까지 올라 황금 종을 울리세요.", en: "Climb to the treetop and ring the golden bell." },
-      effect: { motion: "fall", spark: "leaf", colors: [0x7fe9c9, 0xfff0b8], signature: () => import("./world-tree-bloom.js") },
+      effect: { motion: "fall", spark: "leaf", colors: [0x18b48e, 0xffd45e], signature: () => import("./world-tree-bloom.js") },
       palette: [0.6, "lilac", "sky"],
       unlock: { kind: "record", id: "challenge:forest-swing", min: 3 },
     },
