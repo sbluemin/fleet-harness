@@ -32,6 +32,15 @@ const [source, target] = (back ? [fleet, shared] : [shared, fleet]).map((directo
 const journal = path.join(home, fleet, "${".relocation.json"}");
 const temporary = ".fleet-relocation.tmp";
 const stat = (file) => { try { return fs.lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
+/** On WSL 1 a directory cannot be renamed while anything on the computer holds a file in it open, which soon passes. */
+const rename = (from, to) => {
+  for (let tries = 0; ; tries++) {
+    try { fs.renameSync(from, to); return; } catch (error) {
+      if (tries >= 50 || !["EACCES", "EBUSY", "EPERM"].includes(error.code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+};
 const fail = (message) => { process.stderr.write("relocation: " + message + "\n"); process.exit(1); };
 
 // ── the two directories ──
@@ -69,7 +78,7 @@ for (const part of parts) {
     fail("both directories hold " + part);
   }
   fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.renameSync(from, to);
+  rename(from, to);
 }
 if (!back && withData && stat(path.join(source, "console")) && fs.readdirSync(path.join(source, "console")).every((name) => name === "console.lock")) fs.rmSync(path.join(source, "console"), { recursive: true });
 
@@ -77,7 +86,7 @@ if (back && stat(path.join(source, "console"))) {
   // What the Console that did not stay up made for itself. Kept, out of the way of the next try.
   const rest = fs.readdirSync(path.join(source, "console")).length > 0;
   if (!rest) fs.rmdirSync(path.join(source, "console"));
-  else fs.renameSync(path.join(source, "console"), path.join(source, "console.undone-" + Date.now()));
+  else rename(path.join(source, "console"), path.join(source, "console.undone-" + Date.now()));
 }
 if (!withData) {
   if (back) for (const file of [journal + temporary, journal]) fs.rmSync(file, { force: true });
@@ -208,7 +217,7 @@ const rewrite = (file, change) => {
     fs.closeSync(input);
     if (output !== null) fs.closeSync(output);
   }
-  if (output !== null) fs.renameSync(staged, file);
+  if (output !== null) rename(staged, file);
 };
 /** What a directory holds, without what a run that was cut off left half written. */
 const entries = (directory) => { try { return fs.readdirSync(directory, { withFileTypes: true }).filter((entry) => !entry.name.endsWith(temporary) || fs.rmSync(path.join(directory, entry.name), { force: true })); } catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return []; throw error; } };
@@ -234,10 +243,10 @@ if (stat(settings)) {
   if (next !== text) {
     if (!back) {
       fs.writeFileSync(journal + temporary, JSON.stringify({ ...JSON.parse(fs.readFileSync(journal, "utf8")), remote: true }) + "\n", { mode: 0o600 });
-      fs.renameSync(journal + temporary, journal);
+      rename(journal + temporary, journal);
     }
     fs.writeFileSync(settings + temporary, next, { mode: 0o600 });
-    fs.renameSync(settings + temporary, settings);
+    rename(settings + temporary, settings);
   }
 }
 for (const directory of commodores) {
@@ -286,7 +295,7 @@ advance(0);
 for (const [file, change] of jobs) rewrite(file, change);
 for (const directory of commodores) for (const entry of entries(directory)) {
   const name = replaceText(entry.name);
-  if (entry.isFile() && name !== entry.name) fs.renameSync(path.join(directory, entry.name), path.join(directory, name));
+  if (entry.isFile() && name !== entry.name) rename(path.join(directory, entry.name), path.join(directory, name));
 }
 for (const file of databases) {
   const size = fs.lstatSync(file).size;
@@ -318,8 +327,8 @@ for (const account of [...entries(path.join(agents, "claude", "accounts")).map((
     const name = known.get(entry.name) ?? replaceText(entry.name);
     if (!entry.isDirectory() || name === entry.name) continue;
     const to = path.join(projects, name);
-    if (!stat(to)) { fs.renameSync(path.join(projects, entry.name), to); continue; }
-    for (const inner of entries(path.join(projects, entry.name))) if (!stat(path.join(to, inner.name))) fs.renameSync(path.join(projects, entry.name, inner.name), path.join(to, inner.name));
+    if (!stat(to)) { rename(path.join(projects, entry.name), to); continue; }
+    for (const inner of entries(path.join(projects, entry.name))) if (!stat(path.join(to, inner.name))) rename(path.join(projects, entry.name, inner.name), path.join(to, inner.name));
   }
 }
 // What the walk above did not reach was not cut off in the middle; the journal goes last.

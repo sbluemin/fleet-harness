@@ -680,8 +680,8 @@ umask 077
 mkdir -p "${record.home}/${to}"
 node="${record.home}/${from}/desktop/runtime/node/bin/node"
 [ -x "$node" ] || node="${record.home}/${to}/desktop/runtime/node/bin/node"
-# The runtime moves too, and not every system lets a directory go while a program in it runs.
-ln -f "$node" "${work}.node" 2>/dev/null || cp -f "$node" "${work}.node"
+# The runtime moves too, and WSL 1 does not let a directory go while a file in it is open, not even through a hard link.
+cp -f "$node" "${work}.node"
 cat > "${work}.cjs" <<'FLEET_RELOCATION'
 ${FLEET_RELOCATION_SOURCE}FLEET_RELOCATION
 cd "${record.home}"
