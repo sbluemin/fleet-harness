@@ -70,7 +70,8 @@ export function startGlide(tier: WorldChallengeTier, ctx: WorldActivityActionCon
         // 손잡이에 매달려 앞으로 엎드린 자세. 내려앉으면 일어선다.
         pitch: s.outcome ? 0 : 0.5 - s.slope * 0.5,
         roll: s.bank * (reduced ? 0.36 : 0.9),
-        playerPose: "idle",
+        playerPose: s.landed ? "idle" : "fly",
+        airborne: !s.landed,
       };
     },
     onDismount() {
