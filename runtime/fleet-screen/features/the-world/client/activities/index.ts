@@ -22,6 +22,7 @@ import { soundBottlesActivity } from "./sound-bottles/index.js";
 import { steleStoryActivity } from "./stele-story/index.js";
 import { stoneSkipActivity } from "./stone-skip/index.js";
 import { stoneTowerActivity } from "./stone-tower/index.js";
+import { sunflowerBalloonActivity } from "./sunflower-balloon/index.js";
 import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 import { wetlandBoatActivity } from "./wetland-boat/index.js";
 import { wetlandDragonboatActivity } from "./wetland-dragonboat/index.js";
@@ -53,6 +54,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   constellationActivity,
   ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE)] : []),
   bubblePlayActivity,
+  sunflowerBalloonActivity,
   stoneSkipActivity,
   mapleSeesawActivity,
   forestSwingActivity,
