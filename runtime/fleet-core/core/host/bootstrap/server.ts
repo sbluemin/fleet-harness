@@ -2780,6 +2780,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       requestedPort: portState.requestedPort,
       effectivePort: portState.effectivePort,
       portHonored: portState.portHonored,
+      // A device that comes through another machine is not told where this one listens.
+      ...(isRelayedRequest(req) ? { port: 0, requestedPort: null, effectivePort: 0 } : {}),
     };
     writeJson(res, 200, payload);
   }
