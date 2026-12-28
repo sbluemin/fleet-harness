@@ -49,6 +49,8 @@ import { createPresenceHub, type PresenceConnectionContext } from "../transport/
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
+import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
+import { DESKTOP_MACHINES_PATH, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
@@ -650,8 +652,24 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
         try { browserService.clearRemoteFitsForOwner(handle); } catch (error) { recordFailure("browser_remote_fit_clear_failed", error); }
         remoteSessionBindings.closeSession(handle);
+        machineRelay.endViewer(handle);
       }
     },
+  });
+  /** 이 함대의 SSH·WSL 머신으로 가는 길. 짝지은 기기의 살아 있는 세션만 지나고, 중계로 들어온 요청은 더 멀리 가지 못한다. */
+  const machineRelay = createMachineRelay({
+    viewerOf: (req) => {
+      const handle = remoteRequestSessions.get(req);
+      const listener = listenerForRequest(req);
+      if (handle === undefined || listener?.audience !== "remote" || isRelayedRequest(req)) return null;
+      const session = access.resolveSession(readSessionCookie(req.headers, listener.port), "remote");
+      return session?.handle === handle ? { handle, access: session.access } : null;
+    },
+    isManagingDesktop: (req) => isLoopbackListener(req) && isManagingDesktopProcess(req),
+    isOriginAdmitted: (req) => req.headers.origin === undefined || isExactConsoleOrigin(req),
+    onChanged: () => broadcastConsoleEvent(MACHINES_CHANGED_EVENT, {}, (subscriber) => subscriber.audience === "remote"),
+    readJsonBody,
+    writeJson,
   });
   const remoteIdentityStore = createRemoteIdentityStore(durablePaths.dir);
   const remoteHostStore = createRemoteHostStore(durablePaths.dir);
@@ -2155,6 +2173,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   // 등록 순서는 "/" 채팅 WS보다 앞서야 고정 이벤트·원격 스트림 경로가 채팅 업그레이드에 가려지지 않는다.
   routeRegistry.register(EVENTS_TICKET_PATH, eventsWsTransport.handleTicketRoute);
+  upgradeRegistry.register(DESKTOP_MACHINES_PATH, ({ req, socket, head }) => machineRelay.handleTunnel(req, socket, head));
+  upgradeRegistry.register(MACHINES_PATH, ({ req, socket, head }) => machineRelay.handleUpgrade(req, socket, head));
   upgradeRegistry.register(EVENTS_WS_PATH, eventsWsTransport.handleUpgrade);
   routeRegistry.register(REMOTE_STREAM_VIEWER_TICKET_PATH, remoteStreamTransport.handleTicketRoute);
   upgradeRegistry.register(REMOTE_STREAM_VIEWER_WS_PATH, remoteStreamTransport.handleViewerUpgrade);
@@ -2276,7 +2296,29 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   /** 요청이 도착한 리스너. 등록되지 않은 소켓에서 온 요청은 어떤 게이트도 통과하지 못한다. */
   function listenerForRequest(req: http.IncomingMessage): ListenerIdentity | null {
     const listener = resolveListenerIdentity(listeners, req.socket);
-    return localKeyRequired && listener?.audience === "local" ? forwardedIdentity(listener, req) : listener;
+    if (listener?.audience !== "local") return listener;
+    const local = localKeyRequired ? forwardedIdentity(listener, req) : listener;
+    // 밖에서 중계돼 온 요청은 이 컴퓨터 앞의 사람이 아니다. 원격으로 판정해 원격 세션을 요구한다.
+    return isRelayedRequest(req) ? { ...local, audience: "remote" } : local;
+  }
+
+  /** 관리 Desktop이 짝지은 기기의 요청을 대신 보낸 것. 이 표시는 권한을 줄이기만 한다. */
+  function isRelayedRequest(req: http.IncomingMessage): boolean {
+    return req.headers[RELAYED_REQUEST_HEADER] !== undefined && resolveListenerIdentity(listeners, req.socket)?.audience === "local";
+  }
+
+  /** 관리 Desktop이 짝지은 기기 하나를 대신해 이 콘솔에 여는 원격 등급 세션. 등급은 그 기기가 본체에서 가진 것이다. */
+  async function handleRelaySessions(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (!isLoopbackListener(req) || !isManagingDesktopProcess(req)) { writeJson(res, 404, { error: "not_found" }); return; }
+    const body = await readJsonBody<{ readonly access?: unknown; readonly session?: unknown }>(req);
+    if (req.method === "DELETE" && typeof body?.session === "string") {
+      access.revokeSession(body.session);
+      writeNoContent(res);
+      return;
+    }
+    if (req.method !== "POST" || (body?.access !== "full" && body?.access !== "monitoring")) { writeJson(res, 400, { error: "invalid_request" }); return; }
+    res.setHeader("Cache-Control", "no-store");
+    writeJson(res, 200, { session: access.openSession("remote", body.access, null, null).id });
   }
 
   /**
@@ -2310,7 +2352,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 살아 있는 자기 세션을 들고 오면 그 세션을 잇고(계약 7.1), 그렇지 않으면 자기 페어링이 두고 간
     // 옛 세션을 걷은 뒤 새 세션을 여는데, 이 요청이 옛 세션에 묶여 있으면 그 세션을 닫는 종료 신호가
     // 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이 이 한 줄에 걸려 있다.
-    if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
+    if (pathname === "/api/v1/join") return isRelayedRequest(req) ? { admitted: false, status: 401 } : { admitted: true, sessionHandle: null };
     if (isExactConsoleRosterPath(req.url, pathname)) {
       if (!isReadOnlyRequest(req)) return { admitted: false, status: 401 };
       // 페어링 명부는 접속이 아니다. 세션 쿠키가 함께 와도 세션을 해석·연장·묶지 않고,
@@ -2347,13 +2389,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    */
   function isMonitoringAllowedSocketRequest(req: http.IncomingMessage, pathname: string): boolean {
     const isWsUpgrade = String(req.headers.upgrade ?? "").toLowerCase() === "websocket";
+    // 머신으로 가는 요청은 그 머신에서의 경로로 같은 판정을 받는다. 붙기 요청은 세션 등급을 올리지 못한다.
+    const machine = parseMachineTarget(req.url);
+    if (machine?.inner === null) return req.method === "POST" && !isWsUpgrade;
+    const url = machine?.inner ?? req.url;
+    if (machine?.inner) pathname = new URL(machine.inner, "http://127.0.0.1").pathname;
     if (req.method === "POST" && !isWsUpgrade) {
-      return isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_TICKET_PATH)
-        || isExactRawPath(req.url, pathname, EVENTS_TICKET_PATH);
+      return isExactRawPath(url, pathname, REMOTE_STREAM_VIEWER_TICKET_PATH)
+        || isExactRawPath(url, pathname, EVENTS_TICKET_PATH);
     }
     if (req.method === "GET" && isWsUpgrade) {
-      return isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_WS_PATH)
-        || isExactRawPath(req.url, pathname, EVENTS_WS_PATH);
+      return isExactRawPath(url, pathname, REMOTE_STREAM_VIEWER_WS_PATH)
+        || isExactRawPath(url, pathname, EVENTS_WS_PATH);
     }
     return false;
   }
@@ -2385,6 +2432,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
      * 세션 없는 요청이 개별 Host 검사만으로 통과할 수 있다. 분기가 늘어도 입장 경계는 하나다.
      */
     const listener = listenerForRequest(req);
+    if (isRelayedRequest(req) && !isLocalKeyAdmitted(req, pathname)) {
+      writeJson(res, 401, { error: "local_key_required" });
+      return;
+    }
     if (listener && listener.audience !== "local") {
       const admission = remoteRequestAdmission(listener, req, pathname);
       if (!admission.admitted) {
@@ -2421,6 +2472,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (archiveStorage.blocked() && (pathname.startsWith("/api/") || pathname.startsWith("/mcp/")) && pathname !== "/api/v1/health" && pathname !== CONSOLE_STOP_REQUEST_PATH) {
       writeJson(res, 503, { error: "archive_recovery_required" });
+      return;
+    }
+    if (pathname === DESKTOP_MACHINES_PATH || pathname === RELAY_SESSIONS_PATH) {
+      const handled = pathname === DESKTOP_MACHINES_PATH ? machineRelay.handleReport(req, res) : handleRelaySessions(req, res);
+      runAsyncBooleanHandler(handled.then(() => true), res);
+      return;
+    }
+    if (pathname === MACHINES_PATH || pathname.startsWith(`${MACHINES_PATH}/`)) {
+      machineRelay.handleRequest(req, res, pathname);
       return;
     }
     if (pathname === UNIFIED_SIDEBAR_PATH) {
@@ -2696,7 +2756,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const payload: ApiContractInfo = {
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id, version },
-      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY],
+      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, MACHINE_RELAY_CAPABILITY],
     };
     const body = JSON.stringify(payload);
     res.writeHead(200, withSecurityHeaders({
@@ -4470,6 +4530,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function upgradeAdmission(req: http.IncomingMessage): boolean {
     if (!isReady()) return false;
     const resolved = listenerForRequest(req);
+    if (isRelayedRequest(req) && !isLocalKeyAdmitted(req, getPathname(req))) return false;
     if (resolved === null || resolved.audience === "local") return isLocalKeyAdmitted(req, getPathname(req));
     const admission = remoteRequestAdmission(resolved, req, getPathname(req));
     if (!admission.admitted) return false;

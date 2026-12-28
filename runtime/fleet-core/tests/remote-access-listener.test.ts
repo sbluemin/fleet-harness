@@ -1,9 +1,10 @@
 import { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
+import { DESKTOP_MACHINES_PATH, MACHINE_SESSION_LOST, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_PROTOCOL, MACHINE_TUNNEL_SOCKET_HEADER, MACHINES_PATH, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -873,7 +874,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", privatePath, "{}")).status).toBe(401);
     expect(expected).toMatchObject({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
-      capabilities: ["console-update-v1", "objective-descriptions-v1"],
+      capabilities: ["console-update-v1", "objective-descriptions-v1", "machine-relay-v1"],
     });
 
     await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });
@@ -1779,6 +1780,136 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       streamA2?.close();
       streamB.close();
       streamC.close();
+    }
+  });
+});
+
+describe.skipIf(REMOTE_HOST === null)("machines behind a server", () => {
+  const owner = "machines-owner";
+  const native = (origin: string, token: string) => ({ "Content-Type": "application/json", Origin: origin, Authorization: `Bearer ${token}`, [DESKTOP_BROWSER_OWNER_HEADER]: owner });
+  const stubDesktop = (): void => {
+    vi.stubEnv(DESKTOP_DEVELOPMENT_ENV, "1");
+    vi.stubEnv(DESKTOP_PROTOCOL_VERSION_ENV, String(DESKTOP_PROTOCOL_VERSION));
+    vi.stubEnv(DESKTOP_OWNER_KIND_ENV, "desktop");
+    vi.stubEnv(DESKTOP_OWNER_ID_ENV, owner);
+    vi.stubEnv(DESKTOP_RESOURCE_ROOT_ENV, fileURLToPath(new URL("../../fleet-console", import.meta.url)));
+  };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("judges a relayed loopback request as the paired device, never as the person at the machine", async () => {
+    stubDesktop();
+    vi.stubEnv(DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED);
+    const machine = await startFixture({ remote: false });
+    const origin = machine.loopbackEndpoint.replace(/\/$/u, "");
+    const open = async (access: string) => (await (await fetch(`${origin}${RELAY_SESSIONS_PATH}`, { method: "POST", headers: native(origin, machine.lockToken), body: JSON.stringify({ access }) })).json() as { session: string }).session;
+    const send = (method: string, target: string, session: string | null, extra: Record<string, string> = {}) => fetch(`${origin}${target}`, {
+      method,
+      headers: { Origin: origin, [LOCAL_KEY_HEADER]: machine.lockToken, [RELAYED_REQUEST_HEADER]: "1", "Content-Type": "application/json", ...(session ? { Cookie: `${remoteAuth.sessionCookieName(Number(new URL(origin).port))}=${session}` } : {}), ...extra },
+      ...(method === "POST" ? { body: "{}" } : {}),
+    }).then((response) => response.status);
+    const full = await open("full");
+    const monitoring = await open("monitoring");
+
+    expect(await send("GET", API_CONTRACT_PATH, full)).toBe(200);
+    expect(await send("GET", API_CONTRACT_PATH, monitoring)).toBe(200);
+    expect(await send("GET", API_CONTRACT_PATH, null)).toBe(401);
+    expect(await send("GET", API_CONTRACT_PATH, full, { [LOCAL_KEY_HEADER]: "wrong" })).toBe(401);
+    expect(await send("POST", "/api/v1/commodore/create", monitoring)).toBe(403);
+    // Without the mark the same token admits a local request; with it, what only the person at the machine may do stays shut.
+    expect((await fetch(`${origin}/api/v1/access-links`, { headers: native(origin, machine.lockToken) })).status).toBe(200);
+    expect(await send("GET", "/api/v1/access-links", full)).toBe(401);
+    expect(await send("POST", RELAY_SESSIONS_PATH, full, { Authorization: `Bearer ${machine.lockToken}`, [DESKTOP_BROWSER_OWNER_HEADER]: owner })).toBe(404);
+    expect(await send("POST", "/api/v1/join", full)).toBe(401);
+    expect(await send("GET", MACHINES_PATH, full)).toBe(404);
+
+    await fetch(`${origin}${RELAY_SESSIONS_PATH}`, { method: "DELETE", headers: native(origin, machine.lockToken), body: JSON.stringify({ session: full }) });
+    expect(await send("GET", API_CONTRACT_PATH, full)).toBe(401);
+  });
+
+  it("carries only a live paired session to a machine and closes what it opened when the pairing ends", async () => {
+    stubDesktop();
+    const home = await startFixture({ remote: true });
+    const origin = home.loopbackEndpoint.replace(/\/$/u, "");
+    const seen: http2.IncomingHttpHeaders[] = [];
+    let machineSideClosed = 0;
+    // Stands in for Desktop: dials the tunnel, answers, and holds one stream and one socket open.
+    const dial = () => new Promise<http2.ServerHttp2Session>((resolve, reject) => {
+      const request = http.request(`${origin}${DESKTOP_MACHINES_PATH}`, { agent: false, headers: { ...native(origin, home.lockToken), Connection: "Upgrade", Upgrade: MACHINE_TUNNEL_PROTOCOL } });
+      request.once("error", reject);
+      request.once("upgrade", (_answer, socket, head) => {
+        if (head.length > 0) socket.unshift(head);
+        const session = http2.performServerHandshake(socket);
+        session.on("error", () => undefined);
+        session.on("stream", (stream, headers) => {
+          seen.push(headers);
+          stream.on("error", () => undefined);
+          const target = headers[":path"]!;
+          if (target.endsWith("/stream") || headers[MACHINE_TUNNEL_SOCKET_HEADER]) {
+            stream.once("close", () => { machineSideClosed += 1; });
+            stream.respond({ ":status": 200, "sec-websocket-accept": crypto.createHash("sha1").update(`${String(headers["sec-websocket-key"])}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64") });
+            stream.write(headers[MACHINE_TUNNEL_SOCKET_HEADER] ? Buffer.from([0x81, 2, 0x68, 0x69]) : "data: 1\n\n");
+            return;
+          }
+          stream.respond({ ":status": target.endsWith("/lost") ? 401 : 200, "set-cookie": "leak=1" });
+          stream.end("{}");
+        });
+        resolve(session);
+      });
+      request.end();
+    });
+    const at = (target: string) => `${MACHINES_PATH}/m1/api/v1${target}`;
+    const report = (state: string) => fetch(`${origin}${DESKTOP_MACHINES_PATH}`, { method: "PUT", headers: native(origin, home.lockToken), body: JSON.stringify({
+      machines: [{ id: "m1", name: "Build", kind: "ssh", state, address: "dev@10.0.0.9", token: "secret" }],
+    }) });
+    try {
+      const phone = await joinAs(home, "full", "Phone");
+      const tablet = await joinAs(home, "monitoring", "Tablet");
+      expect((await fetch(`${origin}${DESKTOP_MACHINES_PATH}`, { method: "PUT", headers: { Origin: origin, "Content-Type": "application/json" }, body: "{}" })).status).toBe(404);
+      expect((await report("on")).status).toBe(200);
+      expect(JSON.parse((await remoteRequest(home, "GET", MACHINES_PATH, undefined, phone)).body)).toMatchObject({ machines: [{ state: "off" }] });
+      const desktop = await dial();
+
+      expect(JSON.parse((await remoteRequest(home, "GET", MACHINES_PATH, undefined, phone)).body)).toEqual({ machines: [{ id: "m1", name: "Build", kind: "ssh", state: "on" }], reported: true });
+      expect((await fetch(`${origin}${at("/contract")}`)).status).toBe(404);
+      expect((await remoteRequest(home, "GET", at("/contract"))).status).toBe(401);
+      expect(seen).toHaveLength(0);
+
+      const answer = await remoteRequest(home, "GET", at("/contract"), undefined, phone);
+      expect([answer.status, answer.headers["set-cookie"]]).toEqual([200, undefined]);
+      expect(seen[0]).toMatchObject({ [MACHINE_TUNNEL_ACCESS_HEADER]: "full" });
+      expect(seen[0]!.cookie).toBeUndefined();
+      // The machine's 401 must not read as this server's, or the device would pair again here.
+      expect((await remoteRequest(home, "GET", at("/lost"), undefined, phone)).status).toBe(MACHINE_SESSION_LOST.status);
+      expect((await remoteRequest(home, "POST", at("/objectives/records"), "{}", tablet)).status).toBe(403);
+      expect((await remoteRequest(home, "POST", at("/events/ticket"), "{}", tablet)).status).toBe(200);
+      expect((await remoteRequest(home, "POST", at("/objectives/records"), "{}", phone, { origin: "https://elsewhere.example" })).status).toBe(403);
+
+      const stream = await openRemoteEvents(home, phone, at("/stream"));
+      const socket = new WebSocket(`wss://${BIND_HOST}:${home.remotePort}${at("/agent/ws")}?ticket=t`, { rejectUnauthorized: false, headers: { cookie: phone } });
+      expect(await new Promise<string>((resolve, reject) => { socket.once("message", (data) => resolve(String(data))); socket.once("error", reject); })).toBe("hi");
+      const socketClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      socket.on("error", () => undefined);
+
+      const device = (await readRemoteStatus(home)).devices.find((entry) => entry.device === "Phone")!;
+      expect(await revoke(home, `paired-devices/${device.id}`)).toBe(204);
+      await Promise.all([stream.waitForClose(), socketClosed]);
+      await vi.waitFor(() => {
+        expect(machineSideClosed).toBe(2);
+        expect(seen.at(-1)![":path"]).toBe(MACHINE_TUNNEL_END_PATH);
+      });
+      const reached = seen.length;
+      expect((await remoteRequest(home, "GET", at("/contract"), undefined, phone)).status).toBe(401);
+      expect(seen).toHaveLength(reached);
+
+      await report("outdated");
+      expect((await remoteRequest(home, "GET", at("/contract"), undefined, tablet)).status).toBe(404);
+      await report("on");
+      desktop.destroy();
+      await vi.waitFor(async () => expect((await remoteRequest(home, "GET", at("/contract"), undefined, tablet)).status).toBe(503));
+      expect(JSON.parse((await remoteRequest(home, "GET", MACHINES_PATH, undefined, tablet)).body)).toMatchObject({ machines: [{ id: "m1", state: "off" }] });
+      expect((await remoteRequest(home, "GET", API_CONTRACT_PATH, undefined, tablet)).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 });

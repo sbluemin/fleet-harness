@@ -13,6 +13,8 @@
 
 import {
   createConnection,
+  createMachineConnections,
+  type MachineConnections,
   type CreateConnectionOptions,
   type ManagedConnection,
 } from "@fleet-console/screen/connection";
@@ -75,6 +77,8 @@ export interface ConnectionSlotOptions {
 interface ManagedConnectionEntry {
   readonly connection: ManagedConnection;
   readonly label: MutableSlotValue<string>;
+  /** The machines of a paired fleet, each a connection through it. This computer's own are records of their own. */
+  readonly machines: MachineConnections | null;
   readonly dispose: () => void;
 }
 
@@ -138,15 +142,33 @@ export function createConnectionSlot(
       ...(options.timers ? { timers: options.timers } : {}),
     });
 
+    const machines = record.requiresJoin
+      ? createMachineConnections(connection, transportHandle.transport, {
+        ...(options.requiredMinor !== undefined ? { requiredMinor: options.requiredMinor } : {}),
+        ...(reconnect ? { reconnect } : {}),
+        ...(options.timers ? { timers: options.timers } : {}),
+      })
+      : null;
+    machines?.connections.subscribe(() => publish());
+
     return {
       connection,
       label,
+      machines,
       dispose() {
+        machines?.dispose();
         connection.dispose();
         transportHandle.dispose();
       },
     };
   };
+
+  let order: readonly string[] = [];
+  const connectionList = (): readonly ServerConnection[] => order.flatMap((id) => {
+    const entry = byId.get(id);
+    return entry ? [entry.connection, ...(entry.machines?.connections.get() ?? [])] : [];
+  });
+  const publish = (): void => { all.set(connectionList()); };
 
   const syncRecords = (
     records: readonly BridgeConnectionRecord[],
@@ -155,7 +177,7 @@ export function createConnectionSlot(
     homeId = nextHomeId;
     homeRecord = records.find(record => record.id === nextHomeId);
     const seen = new Set<string>();
-    const nextList: ServerConnection[] = [];
+    order = records.map((record) => record.id);
     for (const record of records) {
       seen.add(record.id);
       let entry = byId.get(record.id);
@@ -166,7 +188,6 @@ export function createConnectionSlot(
         // Shared `createConnection` owns status, contract, and access; runtime owns only display label.
         entry.label.set(displayLabel(record));
       }
-      nextList.push(entry.connection);
     }
     for (const [id, entry] of [...byId.entries()]) {
       if (!seen.has(id)) {
@@ -174,7 +195,7 @@ export function createConnectionSlot(
         byId.delete(id);
       }
     }
-    return nextList;
+    return connectionList();
   };
 
   const initialList = syncRecords(bridge.bootstrap.connections.all, bridge.bootstrap.connections.homeId);

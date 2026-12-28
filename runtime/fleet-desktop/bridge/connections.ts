@@ -13,6 +13,7 @@ import {
   type BridgeEventAudience,
   type BridgeEventSpec,
 } from "./shell.js";
+import { isMachineId } from "@fleet-console/protocol/remote/machines";
 import { defineAction, isPlainRecord } from "./definitions.js";
 
 /**
@@ -177,6 +178,8 @@ export interface BridgeSocketOpenInput {
   readonly id: string;
   readonly kind: BridgeSocketKind;
   readonly fields: Readonly<Record<string, string>>;
+  /** A machine behind that server; the socket opens there, through the server. */
+  readonly machine?: string;
 }
 
 export interface BridgeSocketOpenSuccess {
@@ -280,7 +283,8 @@ function validateCancelRelayArgs(raw: unknown): { readonly relayId: string } | n
 
 function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
   if (!isPlainRecord(raw) || !isValidConnectionId(raw.id)) return null;
-  const { kind, fields } = raw;
+  const { kind, fields, machine } = raw;
+  if (machine !== undefined && !isMachineId(machine)) return null;
   if (kind !== "chat" && kind !== "remote-stream" && kind !== "events") return null;
   if (!isPlainRecord(fields)) return null;
   const allowed = kind === "chat"
@@ -298,7 +302,7 @@ function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
     }
     validatedFields[key] = value;
   }
-  return { id: raw.id, kind, fields: validatedFields };
+  return { id: raw.id, kind, fields: validatedFields, ...(machine !== undefined ? { machine } : {}) };
 }
 
 function validateSocketSendArgs(raw: unknown): BridgeSocketSendInput | null {

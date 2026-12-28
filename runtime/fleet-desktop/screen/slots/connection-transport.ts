@@ -71,6 +71,7 @@ export interface SocketByteTransport {
     kind: SocketKind,
     fields: Readonly<Record<string, string>>,
     handlers: SocketByteTransportHandlers,
+    machine?: string,
   ): Promise<{ readonly ok: true; readonly handle: SocketByteTransportHandle } | BridgeSocketOpenFailure>;
 }
 
@@ -124,7 +125,7 @@ export interface BridgeSocketClientLike {
 
 export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient | BridgeSocketClientLike): SocketByteTransport {
   return {
-    async open(connectionId, kind, fields, handlers) {
+    async open(connectionId, kind, fields, handlers, machine) {
       // Subscribe before `socketOpen` resolves so frames or close arriving on IPC
       // before `socketOpen`'s Promise resolves cannot be dropped.
       let socketId: string | null = null;
@@ -220,8 +221,9 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient | Br
           readonly id: string;
           readonly kind: SocketKind;
           readonly fields: Readonly<Record<string, string>>;
+          readonly machine?: string;
         }) => Promise<BridgeSocketOpenResult>;
-        result = await socketOpen({ id: connectionId, kind, fields });
+        result = await socketOpen({ id: connectionId, kind, fields, ...(machine !== undefined ? { machine } : {}) });
       } catch (err) {
         dispose();
         throw err;
@@ -679,6 +681,7 @@ export async function openBufferedBridgeSocket(
   options: {
     readonly isDisposed?: () => boolean;
     readonly activeSocketCloses?: Set<() => void>;
+    readonly machine?: string;
   } = {},
 ): Promise<OpenedSocket> {
   if (options.isDisposed?.()) {
@@ -696,7 +699,7 @@ export async function openBufferedBridgeSocket(
       if (closeSocket) options.activeSocketCloses?.delete(closeSocket);
       buffered.pushClose(code, reason, hadError);
     },
-  });
+  }, options.machine);
 
   if (!opened.ok) {
     throw new DesktopSocketOpenError(opened.kind, opened.code, opened.message);
@@ -891,13 +894,14 @@ export function createDesktopConnectionTransport(
     return response;
   };
 
-  const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
+  const openSocket: ConnectionTransport["openSocket"] = async (kind, fields, machine) => {
     if (kind !== "chat" && kind !== "remote-stream" && kind !== "events") {
       throw new DesktopSocketOpenError("refused", "unsupported_socket_kind");
     }
     return openBufferedBridgeSocket(socketTransport, record.id, kind, fields, {
       isDisposed: () => transportDisposed,
       activeSocketCloses,
+      ...(machine !== undefined ? { machine } : {}),
     });
   };
 

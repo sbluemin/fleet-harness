@@ -660,14 +660,14 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "connections.socketOpen": async ({ id, kind, fields }, caller) => {
-      if (caller.role !== "main" && (kind !== "events" || Object.keys(fields).length > 0)) {
+    "connections.socketOpen": async ({ id, kind, fields, machine }, caller) => {
+      if (caller.role !== "main" && (kind !== "events" || machine !== undefined || Object.keys(fields).length > 0)) {
         return { ok: false, kind: "refused", code: "forbidden" };
       }
       if (!deps.connections) {
         return { ok: false, kind: "unreachable", code: "unavailable" };
       }
-      return deps.connections.socketRelay.socketOpen({ id, kind, fields }, caller.sender);
+      return deps.connections.socketRelay.socketOpen({ id, kind, fields, ...(machine !== undefined ? { machine } : {}) }, caller.sender);
     },
 
     "connections.socketSend": ({ socketId, data }, caller) => {

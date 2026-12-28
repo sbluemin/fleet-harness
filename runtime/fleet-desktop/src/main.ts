@@ -54,6 +54,7 @@ import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, 
 import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement, verifyDelegatedArtifact } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
+import { createMachineGateway } from "./machine-gateway.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { isMacFullScreenSpace, type MacWindowRow } from "./macos-fullscreen.js";
@@ -788,6 +789,7 @@ async function boot(): Promise<void> {
   let ownScreenHomeObserveHook: ((home: { readonly origin: string; readonly token: string } | null) => Promise<void>) | null = null;
   let ownScreenWslObserveHook: ((connections: readonly ManagedBrowserConnection[], keepKeys: ReadonlySet<string>) => Promise<void>) | null = null;
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
+  const machineGateway = createMachineGateway({ log: (message) => logger.info(message) });
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (): Promise<void> => {
     if (quitting) return;
@@ -833,6 +835,11 @@ async function boot(): Promise<void> {
       await ownScreenWslObserveHook(provenWsl, unverifiedWslKeys);
     }
     if (quitting || generation !== appliedManagedSyncGeneration) return;
+    const connectionOf = (key: string): ManagedBrowserConnection | null => next.find((connection) => connection.key === key) ?? null;
+    void machineGateway.sync(connectionOf(HOME_CONNECTION_KEY), [
+      ...(wslConsoles?.machines() ?? []).map(({ id, address, connectionKey }) => ({ id, kind: "wsl" as const, name: address, connection: connectionOf(connectionKey) })),
+      ...sshConsoles.machines().map(({ id, connectionKey }) => ({ id, kind: "ssh" as const, name: null, connection: connectionOf(connectionKey) })),
+    ]);
     // Computer Use and Chrome act on this computer itself. A Console on another computer does not get them.
     const onThisComputer = next.filter(({ key }) => !isSshConnectionKey(key));
     computerUseHost?.sync(onThisComputer);
@@ -2694,7 +2701,7 @@ async function boot(): Promise<void> {
     });
     // 실패 후 창이 살아남을 수 있는 동안은 브리지와 화면을 폐기하지 않는다.
     managedUpdates.stop();
-    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => hiddenBrowserParkingHost.dispose(), () => remoteShell.cleanupAll()]) {
+    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => hiddenBrowserParkingHost.dispose(), () => machineGateway.dispose(), () => remoteShell.cleanupAll()]) {
       try { dispose?.(); } catch (error) { logger.error(`desktop quit cleanup failed: ${describeError(error)}`); }
     }
     ownScreenDisposeHook = null;

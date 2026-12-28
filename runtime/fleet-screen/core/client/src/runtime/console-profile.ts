@@ -53,7 +53,7 @@ export function useConsoleActions(store: ServerStore) {
   const slots = useOptionalScreenSlots();
   const managed = useManagedServer(store);
   const active = useOptionalActiveServerStore() === store;
-  const saved = !managed.isManaged && slots?.connections.home !== store.connection && store.connection.accessPath === "remote"
+  const saved = !managed.isManaged && slots?.connections.home !== store.connection && store.connection.accessPath === "remote" && store.connection.fleetId === undefined
     ? slots?.connections.manage ?? null : null;
   const local = managed.isManaged ? slots?.shell.managed : null;
   return {
