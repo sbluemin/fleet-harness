@@ -553,6 +553,7 @@ export interface SkyAndLightingRig {
   setRegionalAir(air: RegionalAir | null): void;
   /** 날씨 파티클 모드(`clear` / `sakura` / `rain` / `snow`) 전환. `clear` 시 draw call 0. */
   setWeather(mode: WorldWeatherMode): void;
+  setActivityFog(amount: number): void;
   /** 첫 진입·휴식 복귀 시 시간대와 날씨 보간을 목표값으로 즉시 맞춘다(월드 내 수동 전환에는 쓰지 않는다). */
   snap(timeMode: WorldTimeMode, elapsed: number): void;
   /** 길드 회관 너머 하늘에 반투명 7색 파스텔 무지개 아치를 띄운다 (1 draw call). */
@@ -1333,6 +1334,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const airTint = new Color();
   let rainMix = 0.0;
   let snowMix = 0.0;
+  let fogTarget = 0;
+  let fogMix = 0;
   let sakuraMix = 0.0;
   const cDayTop = new Color(SKY_TOP_DAY);
   const cSunsetTop = new Color(SKY_TOP_SUNSET);
@@ -1412,6 +1415,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     },
     getPrewarmTextures() {
       return [sakuraTex, snowTex, rainTex, rainRippleTex, warmGroundGlowTex];
+    },
+    setActivityFog(amount) {
+      fogTarget = Math.min(1, Math.max(0, amount));
     },
     setWeather(mode) {
       const prev = currentWeather;
@@ -1551,6 +1557,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       // 비가 와도 이웃 지역 랜드마크(370~520m)의 윤곽은 남는 농도까지만 올린다.
       const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
       fog.density = WORLD_FOG_DENSITY_DAY - night * 0.00032 + sunsetBoost + rainMix * (0.0011 - duskWeight * 0.0007) + snowMix * 0.00085;
+      fogMix += (fogTarget - fogMix) * wLerp;
+      if (fogMix > 0.002) fog.density += fogMix * 0.055;
+      else fogMix = fogTarget;
       skyMat.uniforms["uNight"]!.value = night;
       skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
       skyMat.uniforms["uTime"]!.value = elapsed;

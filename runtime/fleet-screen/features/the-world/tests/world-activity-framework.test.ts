@@ -893,6 +893,7 @@ describe("world activity framework contracts", () => {
         setCameraOverride: () => {},
         setAmbientSound: () => {},
         sendEngineCommand: () => {},
+        challenge: { tier: null, open() {}, progress() {}, finish() {}, cancel() {} },
         playSfx: () => {},
         pushToast: () => {},
       };
@@ -1109,6 +1110,7 @@ describe("world activity framework contracts", () => {
       setCameraOverride: () => {},
       setAmbientSound: () => {},
       sendEngineCommand: () => {},
+      challenge: { tier: null, open() {}, progress() {}, finish() {}, cancel() {} },
       playSfx: () => {},
       pushToast: () => {},
     };

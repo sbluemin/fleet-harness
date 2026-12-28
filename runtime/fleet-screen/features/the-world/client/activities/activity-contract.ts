@@ -16,6 +16,7 @@ import {
   type WorldGraphicsQuality,
   type WorldTimeMode,
 } from "../../shared/world-types.js";
+import type { WorldChallengeTier } from "../../shared/world-challenge.js";
 import type { ActorEmoteKind } from "../engine/actor-presentation-policy.js";
 import type { RegionPlacement, WorldRegionId } from "../engine/regions/region-contract.js";
 import { REGION_PLACEMENTS } from "../engine/regions/region-layout.js";
@@ -70,7 +71,7 @@ export function resolveWorldSeason(date: Date = new Date()): WorldSeason {
 
 export type WorldSeatKind = "campfire" | "onsen" | "scenic" | "other";
 
-export type WorldActivitySfxKind = "select" | "chime" | "sparkle" | "pop" | "splash" | "echo" | "cheer";
+export type WorldActivitySfxKind = "select" | "chime" | "sparkle" | "pop" | "splash" | "echo" | "cheer" | "drum";
 
 export interface WorldSeatCameraSpec {
   readonly dist?: number | undefined;
@@ -392,6 +393,86 @@ export interface WorldMonggleLease {
   release(): void;
 }
 
+/**
+ * 도전하는 동안만 바뀌는 하늘. 끝나거나 중간에 나가면 틀이 되돌리며, 저장된 시간·날씨 설정은 건드리지 않는다.
+ * 눈보라는 `{ weather: "snow", fog: 0.6 }`, 폭풍은 `{ time: "night", weather: "rain", fog: 0.4 }`처럼 섞는다.
+ */
+export interface WorldChallengeAtmosphere {
+  readonly time?: "day" | "sunset" | "night" | undefined;
+  readonly weather?: WorldWeatherMode | undefined;
+  /** 안개 0~1. 1이면 30m 앞이 흐려진다. */
+  readonly fog?: number | undefined;
+}
+
+export interface WorldChallengeTierSpec {
+  /** 성공 조건 한 문장. 단계 고르기와 진행 표시가 함께 쓴다. */
+  readonly goal: ActivityLocalizedText;
+  /** 완벽 성공 조건. 1·2단계에만 적는다. */
+  readonly perfect?: ActivityLocalizedText | undefined;
+  readonly atmosphere?: WorldChallengeAtmosphere | undefined;
+}
+
+/**
+ * 놀이의 도전 정의. 단계 고르기·진행·결과 화면은 틀이 그린다.
+ * `onInteract`에서 `ctx.challenge.open()`을 부르면 단계 고르기가 열린다.
+ */
+export interface WorldChallengeDefinition {
+  readonly name: ActivityLocalizedText;
+  readonly icon?: WorldIconName | undefined;
+  /** 조작법 한 줄. */
+  readonly controls?: ActivityLocalizedText | undefined;
+  readonly tiers: readonly [WorldChallengeTierSpec, WorldChallengeTierSpec, WorldChallengeTierSpec];
+  /** 단계를 처음부터 시작한다. `바로 다시`와 `다음 단계`도 이 함수를 부른다. 시작하지 못하면 false. */
+  start(tier: WorldChallengeTier, ctx: WorldActivityActionContext): boolean | void;
+  /** 도전을 접고 놀이를 치운다. 그만두기, 결과에서 나가기, 탈것에서 내리기, 더 월드를 떠날 때 부른다. */
+  stop?(): void;
+}
+
+/** 진행 표시에 넘기는 값. 매 프레임 불러도 보이는 값이 바뀔 때만 다시 그린다. */
+export interface WorldChallengeProgress {
+  /** 지금 할 일. 생략하면 단계의 `goal`. */
+  readonly goal?: ActivityLocalizedText | undefined;
+  /** 남은 시간(초). 10초부터 강조한다. */
+  readonly timeLeft?: number | undefined;
+  /** 지난 시간(초). `timeLeft`가 없을 때 보인다. */
+  readonly elapsed?: number | undefined;
+  readonly lives?: { readonly left: number; readonly max: number } | undefined;
+  readonly count?: {
+    readonly value: number;
+    readonly max: number;
+    readonly label?: ActivityLocalizedText | undefined;
+  } | undefined;
+  readonly rank?: { readonly value: number; readonly of: number } | undefined;
+  /** 남은 거리(m). */
+  readonly distance?: number | undefined;
+  /**
+   * 박자. `count`가 오를 때마다 `period`초짜리 고리가 한 번 조여든다.
+   * `hit`은 바로 앞 박자를 맞췄는지다.
+   */
+  readonly beat?: { readonly count: number; readonly period: number; readonly hit?: boolean | undefined } | undefined;
+  /** 완벽 조건: true 노리는 중, false 놓침, "done" 달성. 생략하면 표시하지 않는다. */
+  readonly perfect?: boolean | "done" | undefined;
+}
+
+export interface WorldChallengeResult {
+  readonly success: boolean;
+  readonly perfect?: boolean | undefined;
+  /** 결과에 보일 수치(최대 3개). */
+  readonly stats?: readonly { readonly label: ActivityLocalizedText; readonly value: string }[] | undefined;
+}
+
+export interface WorldChallengeControls {
+  /** 단계 고르기를 연다. */
+  open(): void;
+  progress(state: WorldChallengeProgress): void;
+  /** 결과 화면을 연다. 성공이면 기록을 남기고 소품을 준다. 탈것은 그대로 두고 부른다. */
+  finish(result: WorldChallengeResult): void;
+  /** 결과 없이 끝낸다. */
+  cancel(): void;
+  /** 진행 중인 단계. 없으면 null. */
+  readonly tier: WorldChallengeTier | null;
+}
+
 export interface WorldActivityActionContext extends WorldActivityQueryContext {
   readonly locale: ConsoleLocale | undefined;
   readonly storage: WorldActivityStorage;
@@ -401,6 +482,7 @@ export interface WorldActivityActionContext extends WorldActivityQueryContext {
   readonly restingMonggles: readonly WorldRestingMonggleSnapshot[];
   readonly activeAmbientSoundId: string | null;
   readonly unlockedAmbientSounds: readonly WorldActivityAmbientSound[];
+  readonly challenge: WorldChallengeControls;
   openOverlay(payload?: unknown): void;
   closeOverlay(): void;
   setSeat(seat: WorldSeatSpec | null): void;
@@ -427,6 +509,7 @@ export interface WorldActivityOverlayProps {
 
 export interface WorldActivityEngineContext {
   readonly activityId: string;
+  readonly challenge: WorldChallengeControls;
   readonly assets: WorldAssetRegistry;
   getGroundHeight(x: number, z: number): number;
   getWaterLevel(x: number, z: number): number | null;
@@ -516,6 +599,7 @@ export function selectNearbyCompanions(
 
 export interface WorldActivityDefinition {
   readonly id: string;
+  readonly challenge?: WorldChallengeDefinition | undefined;
   /** 동행 사령관이 필요한 놀이만 적는다. */
   readonly companions?: WorldActivityCompanionNeed | undefined;
   readonly spots?: readonly WorldActivitySpot[] | undefined;

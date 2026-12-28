@@ -323,6 +323,10 @@ export function playActivitySfx(kind: WorldActivitySfxKind): void {
       scheduleTone(ctx, out, { type: "triangle", freqStart: 460, freqEnd: 220, duration: 0.14, peakGain: 0.22, attack: 0.006 });
       scheduleTone(ctx, out, { type: "sine", freqStart: 620, freqEnd: 340, delay: 0.05, duration: 0.12, peakGain: 0.14 });
       return;
+    case "drum":
+      scheduleTone(ctx, out, { type: "sine", freqStart: 150, freqEnd: 58, duration: 0.2, peakGain: 0.42, attack: 0.004 });
+      scheduleTone(ctx, out, { type: "triangle", freqStart: 240, freqEnd: 90, duration: 0.05, peakGain: 0.16, attack: 0.002 });
+      return;
     case "echo":
       scheduleTone(ctx, out, { type: "sine", freqStart: 523, duration: 0.24, peakGain: 0.22 });
       scheduleTone(ctx, out, { type: "sine", freqStart: 523, delay: 0.24, duration: 0.24, peakGain: 0.11 });

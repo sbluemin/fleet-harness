@@ -1,3 +1,5 @@
+import { getWorldProp } from "./index.js";
+
 // Each dye targets the main hue of the original vertex paint (red = 0, green = 2, blue = 4).
 const dyes = {
   sky: { ko: "하늘", en: "Sky", rgb: 0x36bdf8 },
@@ -20,8 +22,8 @@ const dyes = {
   violet: { ko: "보라", en: "Violet", rgb: 0x7242ea },
 } as const;
 
-type Dye = keyof typeof dyes;
-const palettes: Record<string, [hue: number, first: Dye, second: Dye]> = {
+export type PropDye = keyof typeof dyes;
+const palettes: Record<string, readonly [hue: number, first: PropDye, second: PropDye]> = {
   "dawn-lantern": [0.5, "sky", "rose"],
   "dawn-halo": [0.5, "teal", "violet"],
   "forest-snow-scarlet-cap": [0, "blue", "plum"],
@@ -130,6 +132,6 @@ const palettes: Record<string, [hue: number, first: Dye, second: Dye]> = {
 };
 
 export function propPalette(id: string) {
-  const [hue, first, second] = palettes[id] ?? [0, "sky", "rose"];
+  const [hue, first, second] = palettes[id] ?? getWorldProp(id)?.palette ?? [0, "sky", "rose"];
   return { hue, first: dyes[first], second: dyes[second] };
 }

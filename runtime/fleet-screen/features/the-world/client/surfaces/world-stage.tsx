@@ -70,11 +70,14 @@ import {
   type WorldActivityOverlaySession,
   type WorldActivityQueryContext,
   type WorldActivityStorage,
+  type WorldChallengeAtmosphere,
+  type WorldChallengeControls,
   type WorldCameraOverrideSpec,
   type WorldRideHandle,
   type WorldSeatSpec,
 } from "../activities/activity-contract.js";
 import { WorldActivityHost } from "../activities/activity-host.js";
+import { challengeScreen, useChallengeRun } from "../activities/use-challenge-run.js";
 import type { ResolvedActivitySeatAction } from "../activities/activity-registry.js";
 import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "../engine/meadow-scene.js";
@@ -292,6 +295,8 @@ import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
 import { resolveWorldHudSkyPhase, type WorldHudSkyPhase } from "../world-sky-palette.js";
 import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
+
+const findActivity = (id: string) => WORLD_ACTIVITY_REGISTRY.byId.get(id);
 
 const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
 function useFallbackObjectiveReadWatermarks(): ReadonlyMap<string, number> {
@@ -919,6 +924,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const nearActivitySpotRef = useRef<ResolvedWorldActivitySpot | null>(nearActivitySpot);
   nearActivitySpotRef.current = nearActivitySpot;
   const nearActivityDistRef = useRef<number>(Number.POSITIVE_INFINITY);
+  const challengeControlsRef = useRef<(activityId: string) => WorldChallengeControls>(() => {
+    throw new Error("Challenge controls are ready after the first render");
+  });
+  const leaveChallengeRef = useRef<(activityId: string) => void>(() => {});
+  const [challengeSky, setChallengeSky] = useState<WorldChallengeAtmosphere>();
+  const getRestingMonggles = useCallback(() => runtimeRef.current?.getRestingMonggles() ?? [], []);
   const activeActivitySessionRef = useRef<WorldActivityOverlaySession | null>(activeActivitySession);
   activeActivitySessionRef.current = activeActivitySession;
   const activityOverlayOpenRef = useRef(false);
@@ -2168,6 +2179,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onActivityRideBannerChange: (text) => {
           setActivityRideBannerText(text);
         },
+        getActivityChallenge: (id) => challengeControlsRef.current(id),
         getActivityStorage: (): WorldActivityStorage => {
           const cur = getWorldStoreSnapshot();
           return {
@@ -2478,7 +2490,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setMode({
       lifecycle: store.lifecycle,
       resumeDive: store.resumeDive,
-      timeMode: store.timeMode,
+      timeMode: challengeSky?.time ?? store.timeMode,
       cameraMode: store.cameraMode,
       // 점호 중 대화창을 열면 광장 점호 구도·카메라를 유지하고 드로어 클로즈업 전환만 억제한다.
       interactionMode: standupChatActive ? "closed" : store.interactionMode,
@@ -2495,6 +2507,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     store.resumeDive,
     store.selectedActorId,
     store.timeMode,
+    challengeSky,
   ]);
 
   // 숨겨진 상주(`display: none`)에서 포그라운드로 복귀한 직후 페인트 전에 캔버스 크기·종횡비를 즉시 맞춘다.
@@ -2600,8 +2613,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [pondViewOpen]);
 
   useEffect(() => {
-    runtimeRef.current?.setWeather(store.weatherMode);
-  }, [store.weatherMode]);
+    runtimeRef.current?.setWeather(challengeSky?.weather ?? store.weatherMode);
+    runtimeRef.current?.setActivityFog(challengeSky?.fog ?? 0);
+  }, [store.weatherMode, challengeSky]);
 
   useEffect(() => {
     runtimeRef.current?.setOutfits(renderOutfits(store.wardrobe, store.collection));
@@ -2705,13 +2719,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveWorldHudSkyPhase(store.timeMode));
   useEffect(() => {
     if (!isForeground) return undefined;
-    setHudSkyPhase(resolveWorldHudSkyPhase(store.timeMode));
-    if (store.timeMode !== "realtime") return undefined;
+    const time = challengeSky?.time ?? store.timeMode;
+    setHudSkyPhase(resolveWorldHudSkyPhase(time));
+    if (time !== "realtime") return undefined;
     const timer = window.setInterval(() => {
       setHudSkyPhase(resolveWorldHudSkyPhase("realtime"));
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [isForeground, store.timeMode]);
+  }, [isForeground, store.timeMode, challengeSky]);
 
   useEffect(() => {
     if (!isForeground || store.entryCanceling) {
@@ -3989,7 +4004,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleCloseActivityOverlay = useCallback(() => {
+    const session = activeActivitySessionRef.current;
     setActiveActivitySession(null);
+    if (session && challengeScreen(session.payload)?.challenge === "result") leaveChallengeRef.current(session.activityId);
     if (runtimeRef.current?.getCameraOverride()) {
       runtimeRef.current.setCameraOverride(null);
       setActiveCameraOverrideId(null);
@@ -4067,6 +4084,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         restingMonggles,
         activeAmbientSoundId,
         unlockedAmbientSounds: WORLD_ACTIVITY_REGISTRY.getUnlockedAmbientSounds(storageNow),
+        challenge: challengeControlsRef.current(activityId),
         openOverlay: (payload?: unknown) => {
           setActiveActivitySession({ activityId, spotId, payload });
         },
@@ -4098,6 +4116,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       pushToast,
     ],
   );
+
+  const challenge = useChallengeRun({
+    activity: findActivity,
+    context: id => buildActivityActionContext(id, `challenge:${id}`),
+    show: (activityId, screen) => {
+      setActiveActivitySession(screen && { activityId, spotId: `challenge:${activityId}`, payload: screen });
+    },
+    rideId: activeActivityRideId,
+    open: store.lifecycle === "open",
+  });
+  challengeControlsRef.current = challenge.controls;
+  leaveChallengeRef.current = challenge.leave;
+  if (challengeSky !== challenge.atmosphere) setChallengeSky(challenge.atmosphere);
 
   const handleInteractActivity = useCallback(() => {
     const resolved = nearActivitySpotRef.current;
@@ -6518,6 +6549,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || activeActivitySeat !== null
       || activeActivityRideId !== null
       || activeActivitySession !== null
+      || challenge.run !== null
       || store.fishingPhase !== "idle"
       || pondViewOpen
     ) {
@@ -6528,6 +6560,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     activeActivityRideId,
     activeActivitySeat,
     activeActivitySession,
+    challenge.run,
     anyModalOpen,
     pondViewOpen,
     resolvedInteractTarget,
@@ -7528,6 +7561,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             weatherMode={store.weatherMode}
             timeMode={store.timeMode}
             activeSession={activeActivitySession}
+            challenge={{
+              state: challenge, activity: findActivity, resting: getRestingMonggles, reducedMotion, onWear: wearNewProp,
+            }}
             activeActivity={activeOverlayActivity}
             actionCtx={activeOverlayActionCtx}
             activeSeat={effectiveSeat}
@@ -8041,7 +8077,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               runtime={runtimeRef} locale={locale} reducedMotion={reducedMotion}
               focused={customizerFocusActorId === actor.id} />
           ))}
-          <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion} />
+          <WorldPropUnlock locale={locale} onWear={wearNewProp} reducedMotion={reducedMotion}
+            shownElsewhere={id => {
+              const screen = challengeScreen(activeActivitySessionRef.current?.payload);
+              return screen?.challenge === "result" && screen.rewards.some(prop => prop.id === id);
+            }} />
           {store.stampBookOpen ? (
             <CollectionClueContext.Provider value={clueControl}>
             <WorldStampBook

@@ -47,6 +47,7 @@ interface Attachment {
   id: string;
   url: string;
   node: Group;
+  x: number;
   y: number;
   top: number;
   bottom: number;
@@ -114,7 +115,7 @@ export class PropAttachments {
       if (slot === "back") node.position.z = back - .018;
       if (slot === "hand") node.position.set(hx, hy, hz);
       if (slot === "buddy") node.position.x = bx;
-      const item: Attachment = { id, url, node, style: styles[id], bounds: new Box3(), y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
+      const item: Attachment = { id, url, node, style: styles[id], bounds: new Box3(), x: node.position.x, y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
       this.slots.set(slot, item);
       pending.push(retainModel(url).then(template => {
         if (this.slots.get(slot) !== item) return;
@@ -128,7 +129,8 @@ export class PropAttachments {
         const bounds = item.bounds.setFromObject(model);
         if (slot === "head" || slot === "halo") {
           item.top = node.position.y + bounds.max.y;
-          item.bottom = node.position.y + bounds.min.y;
+          item.bottom = node.position.y + (prop.rest === undefined ? bounds.min.y
+            : prop.rest * (prop.scale ?? 1) + (prop.offset?.[1] ?? 0));
           item.width = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
         }
         if (item.style?.level === 3) bounds.expandByScalar(slot === "buddy" ? .14 : .09);
@@ -165,6 +167,13 @@ export class PropAttachments {
     }
     const buddy = this.slots.get("buddy");
     if (buddy) buddy.node.position.y = buddy.y + (reduced ? 0 : .06 * Math.sin(propPhase(time, loop, 2 * Math.PI / 3)));
+    const circle = buddy && getWorldProp(buddy.id)?.effect?.circle;
+    if (buddy && circle && !reduced) {
+      const angle = propPhase(time, loop, Math.max(6, circle.period));
+      buddy.node.position.x = buddy.x * Math.cos(angle) + .1 * Math.sin(angle);
+      buddy.node.position.z = .1 * Math.cos(angle) - buddy.x * Math.sin(angle);
+      buddy.node.rotation.y = angle;
+    }
     for (const item of this.slots.values()) item.finish?.update(time, reduced, loop);
     if (!this.steps.length) return;
     const size = this.root.scale.x;

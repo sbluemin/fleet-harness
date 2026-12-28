@@ -16,6 +16,7 @@ import {
   type WorldActivityEngineStage,
   type WorldActivitySfxKind,
   type WorldActivityStorage,
+  type WorldChallengeControls,
   type WorldCameraOverrideSpec,
   type WorldMonggleBorrowOptions,
   type WorldMonggleLease,
@@ -37,6 +38,7 @@ import type { ChoreographyDirector } from "../engine/choreography-director.js";
  */
 
 const MIN_PLACE_DISTANCE_FROM_PLAYER_M = 6.0;
+const idleChallenge: WorldChallengeControls = { tier: null, open() {}, progress() {}, finish() {}, cancel() {} };
 
 interface ActiveMonggleLeaseRecord {
   readonly actorId: string;
@@ -65,6 +67,7 @@ export interface WorldActivityRuntimeBridge {
   readonly getPlayerPosition: () => { readonly x: number; readonly z: number };
   readonly getBusyActorIds: () => ReadonlySet<string>;
   readonly getStorage: () => WorldActivityStorage;
+  readonly getChallenge?: (activityId: string) => WorldChallengeControls | undefined;
   readonly getLocale: () => ConsoleLocale | undefined;
   readonly pushToast: (message: string | ActivityLocalizedText) => void;
   readonly triggerPlayerEmote: (emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit") => void;
@@ -317,6 +320,7 @@ export function createWorldActivityRuntime(
     if (!act.createStage) continue;
     const engineCtx: WorldActivityEngineContext = {
       activityId: act.id,
+      challenge: bridge.getChallenge?.(act.id) ?? idleChallenge,
       assets: bridge.assets,
       getGroundHeight: bridge.getGroundHeight,
       getWaterLevel: bridge.getWaterLevel,
