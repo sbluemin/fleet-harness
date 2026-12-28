@@ -21,7 +21,7 @@ import { waitPresentedThen } from "../../../../features/admiral/client/admiral-a
 import { ConversationPresenceSurface, useActiveServerStore, useServerRegistry, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
-import { avatarSpotIn, CompanionChatHop, type ChatHopStand } from "./companion-chat-hop.js";
+import { avatarSpotIn, CompanionChatHop, readChatSeat, readReducedMotion, type ChatHopStand } from "./companion-chat-hop.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
 import { useCardMotion, useEnlargeTurns, useWidened } from "./companion-chat-card.js";
 import { startsChatMove } from "./companion-chat-drag.js";
@@ -371,7 +371,7 @@ const CHAT_CROSS_AGAIN_MS = 250;
 /** 창 모양과 입력만 맡는다. 내부에는 페이지와 같은 서버·기능·라우터가 선다. */
 export default function ScreenWindowFrame({ state, children }: { readonly state: WindowState; readonly children: ReactNode }) {
   const { host, store: uiStore } = state;
-  const { getZoomFactor = actualSize, onQuickSize, onDeck, onResize, onMove, onEnlarge, onChatHop, onReady, onDrawn, onFlowOpenChange } = host;
+  const { getZoomFactor = actualSize, onQuickSize, onDeck, onResize, onMove, onEnlarge, onChatHop, onChatSeat, onReady, onDrawn, onFlowOpenChange } = host;
   const { shell } = useScreenSlots();
   const theme = useConsoleState().activeTheme;
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -634,6 +634,32 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     focusVisibleComposer(shellRef.current);
   }, [returned]);
 
+  const { seat } = ui;
+  const seatSeen = useRef(seat?.seq ?? 0);
+  useLayoutEffect(() => {
+    if (!seat || !onChatSeat) return undefined;
+    const { seq } = seat;
+    if (!seat.ask) {
+      if (seat.vacant || seatSeen.current === seq) return undefined;
+      seatSeen.current = seq;
+      return waitPresentedThen(document.body, () => onChatSeat({ seq, shown: true }));
+    }
+    let told = "";
+    let frame = 0;
+    const look = (): void => {
+      const shell = shellRef.current;
+      const at = shell && !readReducedMotion(lightMotion) ? readChatSeat(shell) : null;
+      const spot = at && { x: Math.round(at.x * zoom), y: Math.round(at.y * zoom), size: Math.round(at.size * zoom) };
+      const key = JSON.stringify(spot);
+      if (key !== told) onChatSeat({ seq, spot });
+      told = key;
+      // 돌아오는 동안 카드를 옮기거나 플로우를 여닫으면 새 자리를 다시 알린다.
+      frame = requestAnimationFrame(look);
+    };
+    look();
+    return () => cancelAnimationFrame(frame);
+  }, [lightMotion, onChatSeat, seat, zoom]);
+
   useEffect(() => {
     if (!open) return undefined;
     // 카드 둘레의 그림자는 이 창에 있지만 사람에게는 바깥이다.
@@ -721,7 +747,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     seq: hopPlace?.seq ?? 0,
     anchor: hopPlace?.anchor ? scaled(hopPlace.anchor, zoom) : null,
     reducedMotion: lightMotion,
-  }), [hopPlace, lightMotion, zoom]);
+    vacant: seat?.vacant === true,
+  }), [hopPlace, lightMotion, seat?.vacant, zoom]);
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
@@ -754,6 +781,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           role="region"
           aria-label={locale === "ko" ? "플릿 콘솔" : "Fleet Console"}
           data-companion-chat-root="true"
+          data-admiral-out={seat?.vacant ? "true" : undefined}
           data-open={cardShown ? "true" : "false"}
           data-form={shownForm}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}

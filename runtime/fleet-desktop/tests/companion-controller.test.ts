@@ -1482,6 +1482,123 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     }
   });
 
+  it("stands the Admiral on the desktop while another app covers the open chat, and brings it back with the chat", () => {
+    vi.useFakeTimers();
+    try {
+      const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+      let focused = false;
+      let ownWindow = false;
+      let chat!: ReturnType<typeof createFakeChatWindow>;
+      const state = () => controller.getState();
+      const target = () => controller.getChatTarget();
+      const controller = createCompanionController({
+        platform: "win32",
+        store: createInMemoryCompanionStore({ enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } }),
+        initialLocale: "en",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays: createFakeDisplays(area).source,
+        createOverlayWindow: (workArea) => createFakeOverlayWindow(workArea).win,
+        getChatWindow: () => {
+          chat = createFakeChatWindow();
+          vi.spyOn(chat.win, "isFocused").mockImplementation(() => focused);
+          chat.focusCalls.mockImplementation(() => {
+            if (focused) return;
+            focused = true;
+            controller.notifyMainWindowFocused();
+          });
+          return chat.win;
+        },
+        isAppFocused: () => ownWindow,
+        showMainWindow: vi.fn(),
+        getBridge: () => ({ attach: () => () => undefined, emit: () => undefined }) as unknown as ScreenBridge,
+      });
+      const visit = (ms: number): void => {
+        focused = false;
+        chat.emit("blur");
+        vi.advanceTimersByTime(ms);
+      };
+      const spot = { x: 500, y: 120, size: 80 };
+      const leave = (): void => {
+        visit(400);
+        controller.chatSeat({ seq: target().seat!.seq, spot });
+        controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
+        controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      };
+      const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
+      const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
+
+      controller.enter();
+      const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
+      controller.talk({ event: { type: "chat" }, anchor: near });
+      controller.chatReady({ drawn: target().veil! });
+      controller.chatHop({ phase: "drawn", seq: target().hop!.seq });
+      controller.chatHop({ phase: "landed", seq: target().hop!.seq });
+      expect(state()).toMatchObject(inChat);
+
+      // A short visit and another window of our own app leave the Admiral seated.
+      visit(200);
+      chat.win.focus();
+      vi.advanceTimersByTime(1_000);
+      expect(target().seat).toBeUndefined();
+      ownWindow = true;
+      visit(1_000);
+      expect(target().seat).toBeUndefined();
+      ownWindow = false;
+
+      // The seat empties only after the desktop drew the Admiral over it. The chat stays open behind.
+      vi.advanceTimersByTime(400);
+      controller.chatSeat({ seq: target().seat!.seq, spot });
+      expect(state().avatarFlight).toMatchObject({ way: "out" });
+      expect(target().seat?.vacant).toBeUndefined();
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
+      expect(target().seat?.vacant).toBe(true);
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      expect(state()).toMatchObject(onDesktop);
+
+      // Words that arrive meanwhile stand beside the Admiral, as if the chat were closed.
+      controller.talk({ event: { type: "relayed" } });
+      expect(target().talk).toMatchObject({ form: "chat", words: { phase: "reply" } });
+
+      // Pressing the Admiral raises the chat even if the press itself already focused it, and never closes it.
+      focused = true;
+      const moved = { ...near, x: 900 };
+      controller.reportAnchor(moved);
+      controller.talk({ event: { type: "press" }, anchor: moved });
+      expect(target()).toMatchObject({ talk: { form: "chat", words: null }, seat: { ask: true } });
+      controller.chatSeat({ seq: target().seat!.seq, spot });
+      expect(state().avatarFlight).toMatchObject({ way: "in" });
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      controller.chatSeat({ seq: target().seat!.seq, shown: true });
+      expect(state()).toMatchObject(inChat);
+      expect(state().avatarFlight).toBeUndefined();
+      expect(target().hop?.anchor).toEqual(moved);
+
+      // Hiding the Admiral seats it again. A renderer that never answers cannot leave it missing.
+      leave();
+      controller.setSnoozed(true);
+      expect(target().seat?.vacant).toBeUndefined();
+      controller.setSnoozed(false);
+      vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject(onDesktop);
+      chat.win.focus();
+      vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject(inChat);
+
+      // Closing while it is out only fades the card.
+      leave();
+      controller.closeScreen();
+      expect(state()).toMatchObject({ chatOpen: false, chatAvatarHeld: false });
+      controller.chatHop({ phase: "gone", seq: target().hop!.seq });
+      vi.advanceTimersByTime(100);
+      expect(chat.win.isVisible()).toBe(false);
+      expect(target().seat?.vacant).toBeUndefined();
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("unlocks clicks only over the Admiral on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
     vi.useFakeTimers();
     try {
@@ -1700,6 +1817,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect("socketSend" in overlayApi.connections!).toBe(false);
     expect("add" in overlayApi.connections!).toBe(false);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
+      "avatarFlight",
       "displayDrawn",
       "dragToDisplay",
       "getState",

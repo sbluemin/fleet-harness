@@ -737,8 +737,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewport",
       "chrome.setViewportPan",
       "chrome.suggest",
+      "companion.avatarFlight",
       "companion.chatHop",
       "companion.chatReady",
+      "companion.chatSeat",
       "companion.closeFlow",
       "companion.displayDrawn",
       "companion.dragToDisplay",
@@ -1542,7 +1544,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { displayId: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.selectDisplay", value: selectDisplayResult });
-    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.reportAnchor", { anchor: { x: 100, y: 200, actorSize: 45 } }], ["companion.stood", { nonce: 1 }]] as const) {
+    for (const [action, args] of [["companion.dragToDisplay", { displayId: 1 }], ["companion.displayDrawn", {}], ["companion.reportAnchor", { anchor: { x: 100, y: 200, actorSize: 45 } }], ["companion.stood", { nonce: 1 }], ["companion.avatarFlight", { seq: 1, phase: "landed" }]] as const) {
       exercisedActions.add(action);
       const value = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, action, args);
       documentBoundSamples.push({ label: `action:${action}`, value });
@@ -1606,6 +1608,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { phase: "drawn", seq: 1 },
     );
     documentBoundSamples.push({ label: "action:companion.chatHop", value: chatHopResult });
+    exercisedActions.add("companion.chatSeat");
+    const chatSeatResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.chatSeat", { seq: 1, spot: { x: 1, y: 2, size: 80 } });
+    documentBoundSamples.push({ label: "action:companion.chatSeat", value: chatSeatResult });
     exercisedActions.add("companion.pickImages");
     const pickImagesResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.pickImages", {});
     documentBoundSamples.push({ label: "action:companion.pickImages", value: pickImagesResult });

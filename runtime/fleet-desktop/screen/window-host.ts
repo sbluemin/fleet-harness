@@ -5,6 +5,7 @@ import type {
   CompanionChatHopInput,
   CompanionChatHopTarget,
   CompanionChatReadyInput,
+  CompanionChatSeatInput,
   CompanionChatTarget,
   CompanionDeckInput,
   CompanionDeckTarget,
@@ -33,6 +34,7 @@ export interface DesktopWindowBridge {
     readonly moveChat?: (args: CompanionMoveChatInput) => Promise<unknown>;
     readonly enlargeChat?: (args: CompanionEnlargeChatInput) => Promise<unknown>;
     readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
+    readonly chatSeat?: (args: CompanionChatSeatInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: (args?: CompanionChatReadyInput) => Promise<unknown>;
     readonly reportFlowOpen?: (args: { readonly open: boolean }) => Promise<unknown>;
@@ -72,6 +74,7 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const ways = normalizeWays(rec.ways);
   const deck = normalizeDeck(rec.deck);
   const hop = normalizeHop(rec.hop);
+  const seat = normalizeSeat(rec.seat);
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
   return {
@@ -85,6 +88,7 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(ways ? { ways } : {}),
     ...(deck ? { deck } : {}),
     ...(hop ? { hop } : {}),
+    ...(seat ? { seat } : {}),
     ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
     ...(flowRequest ? { flowRequest } : {}),
     ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
@@ -108,6 +112,13 @@ function normalizeHop(raw: unknown): CompanionChatHopTarget | null {
       ? { x: at.x, y: at.y, ...(typeof at.actorSize === "number" ? { actorSize: at.actorSize } : {}) }
       : null,
   };
+}
+
+function normalizeSeat(raw: unknown): CompanionChatTarget["seat"] | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { seq, vacant, ask } = raw as Record<string, unknown>;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
+  return { seq, ...(vacant === true ? { vacant } : {}), ...(ask === true ? { ask } : {}) };
 }
 
 function normalizeDeck(raw: unknown): CompanionDeckTarget | null {
@@ -184,7 +195,7 @@ export function latestMove(send: (move: CompanionMoveChatInput) => Promise<unkno
 
 export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections: ConnectionSlot) {
   const { bootstrap, companion, on } = bridge;
-  const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop, pickImages, reportFlowOpen } = companion;
+  const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop, chatSeat, pickImages, reportFlowOpen } = companion;
   const allowed = (id: string | null) =>
     isValidConnectionId(id) && connections.all.get().some((connection) => connection.id === id);
 
@@ -217,6 +228,7 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     ...(moveChat ? { onMove: bootstrap.platform === "win32" ? latestMove(moveChat) : (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
     ...(enlargeChat ? { onEnlarge: (on: boolean) => { void enlargeChat({ on }).catch(() => undefined); } } : {}),
     ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => chatHop(hop).catch(() => undefined) } : {}),
+    ...(chatSeat ? { onChatSeat: (seat: CompanionChatSeatInput) => { void chatSeat(seat).catch(() => undefined); } } : {}),
     onReady: () => {
       void companion.chatReady?.().catch(() => undefined);
     },

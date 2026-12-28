@@ -61,6 +61,12 @@
   touch-action: none;
 }
 
+.companion-overlay-flight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .companion-overlay-canvas {
   position: absolute;
   display: block;

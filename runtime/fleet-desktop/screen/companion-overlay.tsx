@@ -21,6 +21,7 @@ import {
   type CompanionOverlayMountHandle,
   type CompanionRoamConfig,
   type CompanionSavedPosition,
+  type CompanionSeatFlight,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 import { releaseFailedResponse } from "@fleet-console/screen/connection";
@@ -83,6 +84,7 @@ export interface CompanionStateChangedPayload {
   readonly chatPlanning?: boolean | undefined;
   readonly chatAvatarHeld?: boolean | undefined;
   readonly chatInFront?: boolean | undefined;
+  readonly avatarFlight?: CompanionSeatFlight | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
@@ -119,6 +121,7 @@ export interface CompanionOverlayBridgeApi {
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly stood?: ((args: { readonly nonce: number }) => Promise<unknown>) | undefined;
+    readonly avatarFlight?: ((args: { readonly seq: number; readonly phase: "drawn" | "landed" }) => Promise<unknown>) | undefined;
     readonly displayDrawn?: (() => Promise<unknown>) | undefined;
     readonly reportAnchor?: ((args: { readonly anchor: CompanionAnchorPoint | null }) => Promise<unknown>) | undefined;
   };
@@ -272,7 +275,7 @@ function usableShortcut(shortcut: CompanionOverlayBootstrapData["shortcut"]): st
   return shortcut?.status === "registered" ? shortcut.accelerator : null;
 }
 
-/** 아직 그려지지 않은 채팅은 화면에 없는 것과 같다. */
+/** 아직 그려지지 않았거나, 다른 앱을 쓰느라 제독이 두고 나온 채팅은 제독에게 없는 것과 같다. */
 function isChatBehind(state: { readonly chatOpen: boolean; readonly chatInFront?: boolean | undefined }): boolean {
   return state.chatOpen && state.chatInFront === false;
 }
@@ -341,6 +344,9 @@ export function mountCompanionOverlayDocument(
   let quickBounds: CompanionBounds | null = null;
   /** 아직 그려지지 않은 퀵 입력은 제독에게 접힌 것과 같다. */
   const shownTalk = (): AdmiralTalk => chatBehind ? { ...talk, form: "away" } : talk;
+  let flight: CompanionSeatFlight | null = null;
+  /** 채팅과 오가는 동안에는 선 자세를 지키고, 나와 있으면 채팅이 닫힌 것처럼 지낸다. */
+  const destination = (): AdmiralTalk["form"] => flight ? "chat" : chatBehind && talk.form === "chat" ? "away" : talk.form;
 
   /** 단축키는 제독이 어디 서 있는지 모른다. 여기서 실제로 그려진 자리를 붙여 넘긴다. */
   const summonAtAdmiral = (openMode?: "plan", waitMs = SUMMON_WAIT_MS): void => {
@@ -386,7 +392,7 @@ export function mountCompanionOverlayDocument(
       theme: initialTheme,
       locale: initialLocale,
       talk: shownTalk(),
-      destination: talk.form,
+      destination: destination(),
       initialPosition: bootstrap.position,
       behaviorPreferences: bootstrap.preferences,
       batteryStillActive: bootstrap.batteryStillActive === true,
@@ -435,6 +441,9 @@ export function mountCompanionOverlayDocument(
         onStood(nonce) {
           void bridge.companion.stood?.({ nonce }).catch(() => {});
         },
+        onSeatFlight(step) {
+          void bridge.companion.avatarFlight?.(step).catch(() => {});
+        },
         onDisplayDrawn() {
           void bridge.companion.displayDrawn?.().catch(() => {});
         },
@@ -460,6 +469,7 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
         chatBehind = isChatBehind(payload);
+        flight = payload.avatarFlight ?? null;
         mount.update({
           visible: showsAdmiral(payload),
           onDeck: isAdmiralOnDeck(payload) || payload.chatAvatarHeld === true,
@@ -469,6 +479,8 @@ export function mountCompanionOverlayDocument(
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
           talk: shownTalk(),
+          destination: destination(),
+          flight,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
           ...(payload.shortcut !== undefined ? { chatShortcut: usableShortcut(payload.shortcut) } : {}),
@@ -505,7 +517,7 @@ export function mountCompanionOverlayDocument(
         quickBounds = payload.quickBounds ?? null;
         mount.update({
           talk: shownTalk(),
-          destination: talk.form,
+          destination: destination(),
           quickBounds,
           quickOccupied: payload.quickOccupied ?? null,
           folding: payload.folding === true,

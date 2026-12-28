@@ -234,6 +234,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.moveChat": () => ({ ok: true }),
     "companion.enlargeChat": () => ({ ok: true }),
     "companion.chatHop": () => ({ ok: true }),
+    "companion.chatSeat": () => ({ ok: true }),
+    "companion.avatarFlight": () => ({ ok: true }),
     "companion.pickImages": () => ({ files: [] }),
     "companion.pointerPressed": () => ({ pressed: false }),
     "companion.wordsShown": () => ({ ok: true }),
@@ -574,6 +576,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.companion).sort()).toEqual([
       "chatHop",
       "chatReady",
+      "chatSeat",
       "closeFlow",
       "enlargeChat",
       "enter",

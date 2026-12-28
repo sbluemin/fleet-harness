@@ -42,6 +42,13 @@
   transition: none;
 }
 
+/* 제독이 바탕화면에 나가 있는 동안 앉던 자리는 비운다. 돌아온 장에 바로 앉도록 흐려지지 않는다. */
+.companion-chat-shell[data-admiral-out] :is([data-testid="admiral-header-avatar"], .admiral-welcome-avatar-float, .companion-partner-side.is-back :is(.admiral-avatar, .companion-partner-mark), .companion-flow-admiral > .admiral-avatar),
+.companion-chat-shell[data-admiral-out] ~ .companion-chat-hop-layer {
+  opacity: 0;
+  transition: none;
+}
+
 /* 닫히는 동안 카드는 제자리에서 흐려지고 클릭을 아래로 넘긴다. */
 .companion-chat-shell.companion-chat-card[data-hop-closing] {
   opacity: 0;

@@ -3,6 +3,18 @@
  *
  * 컴패니언 채팅 전환(`CompanionChatHop`)과 플로우 전환이 같은 기준으로 첫 그리기를 확인해 빈 프레임·이중 제독을 막는다.
  */
+import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
+
+
+/**
+ * 떠 있던 제독의 선 자세와 겹쳐 설 발 중앙 좌표와 캔버스 크기.
+ * 두 그림은 여백과 원근이 다르다. 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
+ */
+export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
+  const actorSize = anchor.actorSize ?? 45;
+  return { x: anchor.x, y: anchor.y + actorSize * 0.8, size: Math.round(actorSize * 1.707) };
+}
 
 /** 비행 아바타를 보이게 한 뒤 원래 아바타를 숨기기까지 기다리는 합성 여유 프레임 수. */
 export const DRAWN_DELAY_FRAMES = 2;

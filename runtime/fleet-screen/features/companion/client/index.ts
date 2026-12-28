@@ -29,6 +29,7 @@ export type { Companion3dRuntimeHandle } from "./companion-3d-runtime.js";
 export {
   mountCompanionOverlay,
   type CompanionOverlayMountHandle,
+  type CompanionSeatFlight,
 } from "./companion-overlay-stage.js";
 
 export {

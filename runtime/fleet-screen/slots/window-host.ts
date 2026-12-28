@@ -72,6 +72,24 @@ export interface CompanionChatTarget {
   readonly veil?: number | null;
   /** 다른 앱에 갔다가 채팅으로 돌아올 때마다 는다. 늘면 보고 있는 대화의 입력창에 초점을 준다. */
   readonly returned?: number;
+  /**
+   * 채팅 안에서 제독이 앉는 자리. `vacant`면 제독이 창 밖에 나가 있어 비워 둔다. `ask`면 자리를 재어 `onChatSeat`으로 알린다.
+   * 둘 다 없이 `seq`만 바뀌면 돌아온 제독을 그린 뒤 `shown`으로 알린다.
+   */
+  readonly seat?: CompanionChatSeat | null;
+}
+
+export interface CompanionChatSeat {
+  readonly seq: number;
+  readonly vacant?: boolean;
+  readonly ask?: boolean;
+}
+
+export interface CompanionChatSeatEvent {
+  readonly seq: number;
+  /** 창 문서 왼쪽 위에서 잰 발 중앙과 크기(DIP). 앉은 제독이 없으면 `null`이다. */
+  readonly spot?: { readonly x: number; readonly y: number; readonly size: number } | null;
+  readonly shown?: true;
 }
 
 export interface CompanionChatHopPlace {
@@ -131,6 +149,8 @@ export interface ScreenWindowHost {
   readonly onEnlarge?: (on: boolean) => void;
   /** 채팅 여닫기 아바타 이동이 그려졌거나, 도착했거나, 돌아갔다. `leaving`은 떠 있던 제독이 선 자세로 돌아온 뒤에, `drawn`은 내린 뒤에 끝나는 약속을 돌려줄 수 있다. */
   readonly onChatHop?: (hop: CompanionChatHopEvent) => void | Promise<unknown>;
+  /** 제독이 앉는 자리를 쟀거나, 돌아온 제독이 화면에 올랐다. */
+  readonly onChatSeat?: (seat: CompanionChatSeatEvent) => void;
   /** 글을 받을 준비가 됐거나, 받을 입력창이 없다고 정해졌다. 창을 처음 보일 때다. 여러 번 불릴 수 있다. */
   readonly onReady?: () => void;
   /** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */
