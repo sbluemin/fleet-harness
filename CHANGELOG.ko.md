@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.383.0] - 2026-12-28
+
+### fleet-console
+
+#### Fixed
+- 사이드바에서 지휘관이나 사령관을 열어도 채팅 상단에 제독이 계속 보입니다.
+
+### fleet-desktop
+
+#### Changed
+- 채팅을 연 채 다른 앱을 써도 제독이 항상 맨 앞에 보입니다. 제독이 바탕화면으로 나와 있다가, 누르면 채팅과 함께 돌아갑니다.
+
 ## [1.382.0] - 2026-12-28
 
 ### fleet-console

@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.383.0] - 2026-12-28
+
+### fleet-console
+
+#### Fixed
+- The Admiral now stays in the chat header when you open a Commander or Commodore from the sidebar.
+
+### fleet-desktop
+
+#### Changed
+- The Admiral now stays on top even while its chat is open behind another app. It steps out onto the desktop, and pressing it brings the chat back.
+
 ## [1.382.0] - 2026-12-28
 
 ### fleet-console
