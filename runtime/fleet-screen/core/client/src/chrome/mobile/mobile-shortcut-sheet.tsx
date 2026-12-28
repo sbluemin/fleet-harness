@@ -93,7 +93,9 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
   }));
   rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
   // 함대가 둘 이상이면 이름 단추의 시트에 있다.
-  const canConnectFleet = useFleets().fleets.length < 2 && !!useOptionalScreenSlots()?.connections.manage;
+  const { fleets } = useFleets();
+  const slots = useOptionalScreenSlots();
+  const canConnectFleet = fleets.length < 2 && !!slots?.connections.manage;
   return (
     <MobileSheet direction="left" className="mobile-glass-drawer" ariaLabel={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}
       footer={<>

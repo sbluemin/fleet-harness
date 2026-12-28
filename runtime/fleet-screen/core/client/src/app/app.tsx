@@ -239,8 +239,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     && connectionDropped;
   const restartingConsoleLabel = activeServerLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
   // 가운데 화면이 이미 끊김과 다시 연결을 말하는 동안에는 띠로 되풀이하지 않는다.
+  const screenSlots = useOptionalScreenSlots();
   const activeStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
-  const stageSaysStopped = isNonHomeScopedRecoveryMode(useOptionalScreenSlots(), activeServer, mobileLayout)
+  const stageSaysStopped = isNonHomeScopedRecoveryMode(screenSlots, activeServer, mobileLayout)
     && (activeStatus === "closed" || activeStatus === "unauthorized" || activeStatus === "incompatible" || activeStatus === "connecting");
   const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped && !stageSaysStopped;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
