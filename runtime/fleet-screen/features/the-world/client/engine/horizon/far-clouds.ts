@@ -104,7 +104,7 @@ void main() {
   // 지평선에 가까운 구름은 공기 빛에 잠긴다.
   float haze = (1.0 - smoothstep(0.02, 0.42, vRise)) * mix(0.42, 0.62, uOvercast);
   col = mix(col, mix(uSkyHorizon, uSkyTop, 0.10) * mix(1.12, 1.0, night), haze);
-  float alpha = smoothstep(0.0, 0.92, side.a) * mix(1.0, 0.82, night) * smoothstep(-0.01, 0.05, vRise);
+  float alpha = smoothstep(0.0, 0.92, side.a) * smoothstep(-0.01, 0.05, vRise);
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
