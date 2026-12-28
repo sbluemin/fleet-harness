@@ -142,7 +142,8 @@ export function navalGroundHeight(x: number, z: number): number {
 
 const grass = new Color(0x91bc5b);
 
-function lawn(x: number, z: number): number {
+/** 월드 좌표. 0은 포장, 1은 잔디다. */
+export function lawn(x: number, z: number): number {
   if (x >= center.x || (x < 299 && z >= -35 && z <= -25)) return 0;
   if (z >= -6) {
     const edge = base.courtEdge;

@@ -1,5 +1,6 @@
 import { brookProfile, brookSlope } from "../../brook-geometry.js";
 import { GARDEN_PATHS } from "./garden/garden-layout.js";
+import { lawn } from "./ground.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
 import { barracks, curtain, plantings } from "./west-layout.js";
 
@@ -91,6 +92,16 @@ function open(x: number, z: number, margin: number): boolean {
   return pathGap(x, z) > margin;
 }
 
+/** 잎이 퍼지는 폭과 경계석까지 모두 잔디 위인지 본다. 포장 경계는 지면과 같은 판정을 쓴다. */
+function onLawn(kind: FloraKind, x: number, z: number, scale: number): boolean {
+  const reach = (kind === "Box" || kind === "Azalea" ? 0.75 : 0.5) * scale + 0.18;
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    if (lawn(x + reach * Math.cos(a), z + reach * Math.sin(a)) <= 0.5) return false;
+  }
+  return true;
+}
+
 const WHITE = 0xffffff, PINK = 0xff8fb4, ROSE = 0xf2557f, LILAC = 0xa98bf0, BLUE = 0x7f9cf5, GOLD = 0xffc94a, CREAM = 0xfff0c9, CORAL = 0xff8a63;
 const schemes = [[PINK, WHITE, LILAC], [LILAC, CREAM, BLUE], [CORAL, GOLD, WHITE], [ROSE, PINK, WHITE], [BLUE, WHITE, GOLD]] as const;
 
@@ -103,8 +114,11 @@ export function plantGreens(): ReadonlyMap<FloraKind, readonly GreenSite[]> {
     return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296;
   };
   function put(kind: FloraKind, x: number, z: number, scale: number, tint: number, lift = 0): void {
+    const site = { x, z, yaw: random() * Math.PI * 2, scale: scale * (0.88 + random() * 0.26), lift, tint };
+    // 화단과 나무 둘레는 제 흙이 있어 포장 위에도 놓인다. 난수를 뽑은 뒤 걸러 남은 자리가 바뀌지 않는다.
+    if (!lift && !onLawn(kind, x, z, site.scale)) return;
     const list = out.get(kind) ?? [];
-    list.push({ x, z, yaw: random() * Math.PI * 2, scale: scale * (0.88 + random() * 0.26), lift, tint });
+    list.push(site);
     out.set(kind, list);
   }
 
