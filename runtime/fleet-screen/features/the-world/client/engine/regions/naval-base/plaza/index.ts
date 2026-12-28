@@ -69,9 +69,11 @@ function createPools(night: { value: number }): InstancedMesh {
     { ...FOUNTAIN, r: 9, color: new Color(0x3cb9d8).multiplyScalar(0.55) },
     ...STATUES.map(p => ({ ...p, r: 3.6, color: warm })),
   ];
+  const map = new CanvasTexture(canvas);
   const material = new MeshBasicMaterial({
-    map: new CanvasTexture(canvas), blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false,
+    map, blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false,
   });
+  material.addEventListener("dispose", () => map.dispose());
   const mesh = new InstancedMesh(new CircleGeometry(1, 32).rotateX(-Math.PI / 2), material, spots.length);
   spots.forEach(({ x, z, r, color }, i) => {
     mesh.setMatrixAt(i, new Matrix4().makeScale(r, 1, r).setPosition(x - origin.x, 0.085 + i * 0.0008, z - origin.z));

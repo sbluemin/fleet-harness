@@ -83,7 +83,10 @@ export function createFlags(
 ): InstancedMesh {
   const geometry = new PlaneGeometry(WIDTH, HEIGHT, 16, 5).translate(WIDTH / 2 + 0.06, 0, 0);
   geometry.setAttribute("aTone", new InstancedBufferAttribute(new Float32Array(sites.map(s => s.tone)), 1));
-  const material = new MeshStandardMaterial({ map: drawFlags(), roughness: 0.82, side: DoubleSide });
+  const map = drawFlags();
+  const material = new MeshStandardMaterial({ map, roughness: 0.82, side: DoubleSide });
+  // 장면 해제는 재질까지만 거두므로 직접 그린 텍스처를 함께 놓아준다.
+  material.addEventListener("dispose", () => map.dispose());
   material.customProgramCacheKey = () => "naval-plaza-flags-v1";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
