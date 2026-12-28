@@ -1,3 +1,4 @@
+import { machineConnectionId } from "@fleet-console/protocol/remote/machines";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -2435,6 +2436,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       // Disallowed connectionId must be ignored.
       controller.talk({ event: { type: "chat" }, connectionId: "rogue-conn" });
       expect(controller.getState().chatOpen).toBe(false);
+      controller.talk({ event: { type: "chat" }, connectionId: machineConnectionId("rogue-conn", "m1") });
+      expect(controller.getState().chatOpen).toBe(false);
+      // A machine goes with the paired server it is reached through.
+      controller.talk({ event: { type: "chat" }, connectionId: machineConnectionId("remote-1", "m1") });
+      expect(controller.getState()).toMatchObject({ chatOpen: true, chatConnectionId: machineConnectionId("remote-1", "m1") });
+      controller.talk({ event: { type: "close" } });
+      captureFrontmostApp.mockClear();
+      restoreFrontmostApp.mockClear();
 
       // The shortcut opens the home Admiral even when the overlay never answers.
       controller.summonChat();

@@ -6,6 +6,7 @@ import {
   MACHINES_CHANGED_EVENT,
   MACHINES_PATH,
   machineAttachPath,
+  machineConnectionId,
   machinePath,
   parseMachines,
   type MachineState,
@@ -157,13 +158,6 @@ function machineTransport(parent: ManagedConnection, transport: ConnectionTransp
     // Only the server's owner ends an attachment, and that closes the parent.
     closedFlag: { get: () => false, set: () => undefined },
   };
-}
-
-/** Stable for one machine of one server, and short enough for a storage prefix whatever the parent's id is. */
-function machineConnectionId(parent: string, machine: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < parent.length; index += 1) hash = Math.imul(hash ^ parent.charCodeAt(index), 0x01000193) >>> 0;
-  return `machine-${hash.toString(16).padStart(8, "0")}-${machine}`;
 }
 
 function value<T>(initial: T): SlotValue<T> & { readonly set: (next: T) => void } {

@@ -68,6 +68,7 @@ import {
   type CompanionTalkInput,
   type CompanionWorkArea,
 } from "../bridge/companion.js";
+import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
@@ -509,7 +510,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const resolveAllowedConnectionId = (requested?: string | null): string | null => {
     if (requested !== undefined && requested !== null) {
       if (!isValidConnectionId(requested)) return null;
-      if (connections.some((entry) => entry.id === requested)) return requested;
+      // The screen alone lists the machines behind a paired server; here they go with that server.
+      if (connections.some((entry) => entry.id === requested || isMachineConnectionOf(requested, entry.id))) return requested;
       if (connections.length === 0 && homeConnectionId !== null && requested === homeConnectionId) {
         return requested;
       }

@@ -89,6 +89,18 @@ export function machineAttachPath(id: string): string {
   return `${MACHINES_PATH}/${id}/attach`;
 }
 
+/** `ServerConnection.id` of a machine behind the server `parent`. Stable, and short enough for a storage prefix whatever the parent's id is. */
+export function machineConnectionId(parent: string, machine: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < parent.length; index += 1) hash = Math.imul(hash ^ parent.charCodeAt(index), 0x01000193) >>> 0;
+  return `machine-${hash.toString(16).padStart(8, "0")}-${machine}`;
+}
+/** Whether a connection id names a machine behind `parent`: for a process that knows the servers but not their machines. */
+export function isMachineConnectionOf(id: string, parent: string): boolean {
+  const prefix = machineConnectionId(parent, "");
+  return id.startsWith(prefix) && isMachineId(id.slice(prefix.length));
+}
+
 /**
  * Reads a raw request target under `MACHINES_PATH`. `inner` is the target on the machine, query included, or null for the
  * attach call. A target that a URL parser would rewrite (dot segments, also encoded) is not one.
