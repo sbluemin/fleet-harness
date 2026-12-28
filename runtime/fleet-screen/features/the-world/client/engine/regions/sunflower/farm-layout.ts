@@ -12,6 +12,10 @@ export function point(u: number, v: number): RegionPoint {
 export const MILL = { u: -14, v: -12 };
 export const BARN = { u: 21, v: 3 };
 export const SILO = { u: 32, v: -3 };
+// The balloon ground: a mown circle with the launch deck and the landing target.
+export const BALLOON_FIELD = { u: 21, v: 58.5, r: 10.4 };
+export const BALLOON_PAD = { u: 26, v: 59.2 };
+export const BALLOON_TARGET = { u: 16.4, v: 57.6, r: 4.6 };
 const fork = point(3, 15.5);
 const millDoor = point(MILL.u, MILL.v + 10.5);
 const barnDoor = point(BARN.u, BARN.v + 12.5);
@@ -28,6 +32,10 @@ export const paths: RegionPath[] = [{
     point(-18, -42), lookout, point(8, -42), point(25, -36), point(39, -26),
     point(45, -15), point(46, -4), point(42, 7), point(33, 13), barnDoor, fork,
   ],
+}, {
+  width: 2.6,
+  color: 0xedb668,
+  points: [point(-5.6, 52.5), point(3, 53.6), point(9.5, 56)],
 }];
 
 export const landmarks = [
@@ -59,6 +67,11 @@ export const colliders: RegionCollider[] = [
   { ...point(MILL.u, MILL.v), r: 5.7 },
   { ...point(SILO.u, SILO.v), r: 3.45 },
   { ...point(CART.u, CART.v), r: 1.75 },
+  { ...point(BALLOON_PAD.u, BALLOON_PAD.v), r: 2.8 },
+  // The sign, then the trunk and barrels beside the deck.
+  { ...point(BALLOON_PAD.u - 2.6, BALLOON_PAD.v + 2.6), r: 0.5 },
+  { ...point(BALLOON_PAD.u - 0.6, BALLOON_PAD.v + 3.6), r: 0.9 },
+  { ...point(BALLOON_PAD.u + 1, BALLOON_PAD.v + 3.6), r: 0.9 },
   ...posts.map(([u, v]) => ({ ...point(u, v), r: 0.23 })),
   ...bales.map(([u, v]) => ({ ...point(u, v), r: 1.8 })),
 ];
@@ -83,20 +96,23 @@ function height(u: number, v: number): number {
   // Let the hill descend sooner on its east side to give the barn a level pad.
   const meadow = hills + (11.4 - hills) * (1 - smooth(10, 47, mill));
   const terrace = 11.4 - 6.4 * smooth(9, 27, mill);
-  return terrace + (meadow - terrace) * smooth(16, 37, yard);
+  const land = terrace + (meadow - terrace) * smooth(16, 37, yard);
+  // Level the balloon ground so the deck and the target sit flat.
+  return land + (2.2 - land) * (1 - smooth(9.4, 14, Math.hypot(u - BALLOON_FIELD.u, v - BALLOON_FIELD.v)));
 }
 
 function laneDistance(u: number, v: number): number {
   const { x, z } = point(u, v);
   let d2 = Infinity;
-  const road = paths[0]!.points;
-  for (let i = 1; i < road.length; i++) {
-    const a = road[i - 1]!;
-    const b = road[i]!;
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
-    d2 = Math.min(d2, (x - a.x - t * dx) ** 2 + (z - a.z - t * dz) ** 2);
+  for (const { points: road } of paths) {
+    for (let i = 1; i < road.length; i++) {
+      const a = road[i - 1]!;
+      const b = road[i]!;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+      d2 = Math.min(d2, (x - a.x - t * dx) ** 2 + (z - a.z - t * dz) ** 2);
+    }
   }
   return Math.sqrt(d2);
 }
@@ -113,6 +129,7 @@ export function inField(u: number, v: number, pad: number): boolean {
     && Math.hypot(u - MILL.u, v - MILL.v) > 10 + pad
     && (u < 4 - pad || u > 37 + pad || v > 12 + pad || v < -14 - pad)
     && Math.hypot(u - CART.u, v - CART.v) > 3 + pad
+    && Math.hypot(u - BALLOON_FIELD.u, v - BALLOON_FIELD.v) > BALLOON_FIELD.r + pad
     && laneDistance(u, v) > 4 + pad;
 }
 
@@ -132,7 +149,12 @@ export const ground: RegionGround = {
     if (Math.abs(u - BARN.u) < 7.5 && Math.abs(v - BARN.v) < 7.5) return true;
     return fences.some(([a, b, row]) => u > a - 0.35 && u < b + 0.35 && Math.abs(v - row) < 0.44);
   },
-  meadow: () => 0.65,
+  meadow(x, z) {
+    const u = (z - x) * Math.SQRT1_2;
+    const v = -(x + z) * Math.SQRT1_2;
+    return Math.hypot(u - BALLOON_TARGET.u, v - BALLOON_TARGET.v) < BALLOON_TARGET.r + 0.5
+      || Math.hypot(u - BALLOON_PAD.u, v - BALLOON_PAD.v) < 4.6 ? 0 : 0.65;
+  },
   tint(x, z, _y, out) {
     const u = (z - x) * Math.SQRT1_2;
     const v = -(x + z) * Math.SQRT1_2;
