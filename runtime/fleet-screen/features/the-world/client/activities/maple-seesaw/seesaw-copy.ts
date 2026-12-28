@@ -43,12 +43,12 @@ export const SEESAW_TIER_SPECS: WorldChallengeDefinition["tiers"] = [
   { goal: goal(3), atmosphere: { time: "night" } },
 ];
 
-/** 등불 수는 틀이 따로 세므로 묘기만 함께 적는다. */
+/** 등불 수는 틀이 따로 세므로 묘기만 적는다. */
 export function runGoal(spec: SeesawTierSpec, tricks: number): ActivityLocalizedText {
   const done = Math.min(tricks, spec.trickGoal);
   return {
-    ko: `등불 ${spec.lanternGoal}개 · 묘기 ${done}/${spec.trickGoal}`,
-    en: `${spec.lanternGoal} lanterns · Tricks ${done}/${spec.trickGoal}`,
+    ko: `묘기 ${done}/${spec.trickGoal}`,
+    en: `Tricks ${done}/${spec.trickGoal}`,
   };
 }
 
