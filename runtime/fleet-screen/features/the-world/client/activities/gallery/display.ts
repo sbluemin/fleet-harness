@@ -4,6 +4,7 @@ import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { releaseModel, retainModel } from "../../props/attachments.js";
 import type { PropSlot, WorldCollection } from "../../props/contract.js";
 import { getWorldProp, getWorldPropLevel, getWorldPropModelUrl, getWorldSetProgress } from "../../props/index.js";
+import { createPropEffect, loadPropSignature } from "../../props/prop-effects.js";
 import { applyPropFinish } from "../../props/prop-finish.js";
 import type { NavalMaterials } from "../../engine/regions/naval-base/materials.js";
 import { dressGallery } from "./exterior.js";
@@ -88,7 +89,7 @@ export function createDisplay(materials: NavalMaterials) {
     ready = true;
   }, () => { if (!disposed) root.visible = false; });
 
-  const finishes = new Set<ReturnType<typeof applyPropFinish>>();
+  const finishes = new Set<Pick<ReturnType<typeof applyPropFinish>, "update">>();
   const mounts = new Map<number, { key: string; remove: () => void }>();
   function place(id: string | undefined, index: number, wall: boolean, collection: WorldCollection) {
     const slot = index + (wall ? CAPACITY : 0);
@@ -102,24 +103,38 @@ export function createDisplay(materials: NavalMaterials) {
     if (!prop || !url) return;
     let node: Group | undefined;
     let effect: ReturnType<typeof applyPropFinish> | undefined;
+    let light: ReturnType<typeof createPropEffect> | undefined;
     const remove = () => {
       mounts.delete(slot);
       if (effect) {
         finishes.delete(effect);
         effect.dispose();
       }
+      if (light) {
+        finishes.delete(light);
+        light.dispose();
+      }
       node?.removeFromParent();
       releaseModel(url);
     };
     const entry = { key, remove };
     mounts.set(slot, entry);
-    void retainModel(url).then(template => {
+    void Promise.all([retainModel(url), loadPropSignature(prop)]).then(([template, signature]) => {
       if (mounts.get(slot) !== entry) return;
       const clone = template.clone();
+      clone.scale.multiplyScalar(prop.scale ?? 1);
+      if (prop.offset) clone.position.fromArray(prop.offset);
+      const shape = new Box3().setFromObject(clone);
       const level = getWorldPropLevel(id, collection);
       effect = applyPropFinish(clone, id, level, collection.colors[id] ?? 0);
       node = onStand(clone, prop.slot, index, wall, effect, level === 3);
       finishes.add(effect);
+      // Fit the piece first. Its light may spill over the stand.
+      light = createPropEffect(prop, shape, signature);
+      if (light) {
+        node.add(light.node);
+        finishes.add(light);
+      }
       contents.add(node);
     }, () => {
       if (mounts.get(slot) === entry) entry.remove();

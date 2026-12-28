@@ -2,6 +2,7 @@ import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "../../shared/prop-outfit.js";
+import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
 import type { PropSlot } from "./contract.js";
 import { getWorldProp, getWorldPropModelUrl } from "./index.js";
@@ -54,6 +55,7 @@ interface Attachment {
   width: number;
   style: PropFinish | undefined;
   finish?: ReturnType<typeof applyPropFinish>;
+  effect?: ReturnType<typeof createPropEffect>;
   ready: boolean;
   bounds: Box3;
 }
@@ -90,6 +92,7 @@ export class PropAttachments {
       const style = styles[prev.id];
       if (prev.id === outfit[slot] && prev.style?.level === style?.level && prev.style?.color === style?.color) continue;
       prev.finish?.dispose();
+      prev.effect?.dispose();
       this.slots.delete(slot);
       if (slot === "trail") {
         for (const step of this.steps) step.node.removeFromParent();
@@ -117,7 +120,7 @@ export class PropAttachments {
       if (slot === "buddy") node.position.x = bx;
       const item: Attachment = { id, url, node, style: styles[id], bounds: new Box3(), x: node.position.x, y: node.position.y, ready: false, top: 0, bottom: 0, width: 0 };
       this.slots.set(slot, item);
-      pending.push(retainModel(url).then(template => {
+      pending.push(Promise.all([retainModel(url), loadPropSignature(prop)]).then(([template, signature]) => {
         if (this.slots.get(slot) !== item) return;
         const model = template.clone();
         model.scale.multiplyScalar(prop.scale ?? 1);
@@ -127,6 +130,7 @@ export class PropAttachments {
         }
         node.add(model);
         const bounds = item.bounds.setFromObject(model);
+        const shape = bounds.clone();
         if (slot === "head" || slot === "halo") {
           item.top = node.position.y + bounds.max.y;
           item.bottom = node.position.y + (prop.rest === undefined ? bounds.min.y
@@ -134,6 +138,12 @@ export class PropAttachments {
           item.width = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
         }
         if (item.style?.level === 3) bounds.expandByScalar(slot === "buddy" ? .14 : .09);
+        // Effects never move the head line or the label. They only widen what a small canvas must keep.
+        item.effect = createPropEffect(prop, shape, signature);
+        if (item.effect) {
+          node.add(item.effect.node);
+          bounds.union(item.effect.bounds);
+        }
         if (slot === "trail") {
           for (let i = 0; i < this.stepCount; i++) {
             const stamp = node.clone();
@@ -174,7 +184,10 @@ export class PropAttachments {
       buddy.node.position.z = .1 * Math.cos(angle) - buddy.x * Math.sin(angle);
       buddy.node.rotation.y = angle;
     }
-    for (const item of this.slots.values()) item.finish?.update(time, reduced, loop);
+    for (const item of this.slots.values()) {
+      item.finish?.update(time, reduced, loop);
+      item.effect?.update(time, reduced, loop);
+    }
     if (!this.steps.length) return;
     const size = this.root.scale.x;
     // In the overlay the canvas follows the feet. Keep old steps fixed on the desktop.

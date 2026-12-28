@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { pickActivityText } from "../activities/activity-contract.js";
+import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { SLED_ROUTES } from "../activities/alpine-sled/sled-courses.js";
 import { SLED_ROUTE_COPY } from "../activities/alpine-sled/sled-copy.js";
 import { CANYON_ECHO_SPOTS } from "../activities/canyon-echo/data.js";
@@ -25,13 +26,14 @@ import { WorldCollectionClue } from "./world-collection-clue.js";
 import { WorldMaterialBag, materialName } from "./world-material-bag.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldPropGrowth } from "./world-prop-growth.js";
-import { pauseThumbnailPainting, PropArt } from "./world-prop-art.js";
+import { pauseThumbnailPainting, PropArt, PropStage } from "./world-prop-art.js";
 import "./world-collection.css";
 
 export type CollectionPage = "catalog" | "workshop";
 export interface CollectionActions {
   initialPropId?: string | undefined;
   villages: readonly WorldVillageSpec[];
+  reducedMotion: boolean;
   onWear: (prop: WorldProp) => void;
   onVisit: (region: WorldRegionId | "plaza") => void;
 }
@@ -49,6 +51,13 @@ function conditionLabel(rule: PropRecord, locale: ConsoleLocale | undefined): st
   if (id === "squadron_flight") return t("theWorld.stamps.item.squadron_flight.title");
   if (id === "boat:trips") return t("theWorld.collection.boat");
   if (id === "stone_skip:best") return t("theWorld.collection.skips");
+  const [, activityId, perfect] = /^challenge:([^:]+)(:perfect)?$/.exec(id) ?? [];
+  const challenge = activityId && WORLD_ACTIVITY_REGISTRY.byId.get(activityId)?.challenge;
+  if (challenge) {
+    const name = pickActivityText(challenge.name, locale);
+    const tier = rule.min ?? 1;
+    return locale === "en" ? `${name}: ${perfect ? "perfect" : "clear"} tier ${tier}` : `${name} ${tier}단계 ${perfect ? "완벽 " : ""}성공`;
+  }
   const route = Object.values(SLED_ROUTES).find(row => row.bestRecordKey === id);
   const region = WORLD_REGION_SITES.find(site => id === `scenic:${site.id}` || id === `thought:${site.id}`);
   if (region) return t(`theWorld.region.${region.id}`);
@@ -96,7 +105,7 @@ function revealSelection(button: HTMLButtonElement | null) {
   button?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, initialPropId }: CollectionProps) {
+function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, initialPropId, reducedMotion }: CollectionProps) {
   const t = getWorldT(locale);
   const state = useWorldStore();
   const { collection, activityItems, wardrobe } = state;
@@ -259,7 +268,10 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
         ))}
       </div>
       <section className="the-world-collection-detail" key={prop.id} data-rarity={prop.rarity} aria-label={name}>
-        <PropArt prop={prop} color={collection?.colors[prop.id]} hidden={!collected && !workshop} />
+        {prop.effect && collected
+          ? <PropStage key={prop.id} prop={prop} color={collection?.colors[prop.id]} reducedMotion={reducedMotion}
+              level={getWorldPropLevel(prop.id, collection)} />
+          : <PropArt prop={prop} color={collection?.colors[prop.id]} hidden={!collected && !workshop} />}
         <span className="the-world-prop-meta">
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>
