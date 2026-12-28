@@ -34,7 +34,7 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - On Windows, the shortcut brings back a minimized chat.
 - On Mac, closing the chat returns you to the app you used last, not the one you were in when you opened it.
 - The Admiral no longer covers the first message in a short Companion chat window while a question awaits your answer.
-- Dragging the Fleet window on Windows lags less behind the pointer, most noticeably on slower PCs.
+- On slower Windows PCs, the Fleet window keeps up better with the pointer while you drag it.
 
 ## [1.381.0] - 2026-12-27
 

@@ -34,7 +34,7 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - Windows에서 최소화한 채팅도 단축키를 누르면 다시 나타납니다.
 - Mac에서 채팅을 닫으면 채팅을 열 때 쓰던 앱이 아니라 마지막에 쓰던 앱으로 돌아갑니다.
 - 채팅창 높이를 줄여도 답변을 기다리는 질문이 있을 때 제독이 첫 메시지를 가리지 않습니다.
-- Windows에서 Fleet 창을 끌 때 창이 커서보다 덜 뒤처집니다. 느린 PC일수록 차이가 큽니다.
+- 느린 Windows PC에서 Fleet 창을 끌 때 창이 커서를 더 잘 따라옵니다.
 
 ## [1.381.0] - 2026-12-27
 
