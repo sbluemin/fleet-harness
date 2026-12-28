@@ -272,8 +272,13 @@ BrookLiquid brookLiquid(
   vec2 tilt = wBroad.yz * vec2(0.030, 0.050) + wMid.yz * vec2(0.046, 0.066) + wFine.yz * vec2(0.044, 0.058) * ripple;
   vec3 N = normalize(waveNormal + vec3(-tilt.x, 0.0, -tilt.y) * 1.35);
 
-  vec3 dayShallow = vec3(0.10, 0.46, 0.40);
-  vec3 dayDeep = vec3(0.008, 0.20, 0.27);
+  #ifdef BROOK_BED
+    vec3 dayShallow = vec3(0.10, 0.46, 0.40);
+    vec3 dayDeep = vec3(0.008, 0.20, 0.27);
+  #else
+    vec3 dayShallow = vec3(0.24, 0.73, 0.58);
+    vec3 dayDeep = vec3(0.038, 0.29, 0.48);
+  #endif
   vec3 sunsetShallow = vec3(0.48, 0.36, 0.28);
   vec3 sunsetDeep = vec3(0.19, 0.20, 0.30);
   vec3 nightShallow = vec3(0.035, 0.154, 0.188);
@@ -306,10 +311,15 @@ BrookLiquid brookLiquid(
   vec3 sandNight = sandDay * mix(vec3(0.036, 0.070, 0.132), vec3(0.056, 0.095, 0.168), bedSnow);
   vec3 bedCol = mix(mix(sandDay, sandSunset, sunsetFactor * 0.78), sandNight, nightWaterT);
   float shallowClarity = smoothstep(0.52, 1.06, effShore);
-  // 물이 두꺼울수록 붉은빛부터 잃고 물빛이 든다. 가운데에서도 바닥의 큰 돌은 어렴풋이 남는다.
-  float waterDepth = 1.0 - smoothstep(0.02, 1.02, effShore);
-  vec3 through = exp(-waterDepth * vec3(3.6, 1.30, 1.25) * mix(1.0, 1.35, nightWaterT));
-  vec3 baseCol = waterBody * (1.0 - through) + bedCol * through;
+  #ifdef BROOK_BED
+    // 물이 두꺼울수록 붉은빛부터 잃고 물빛이 든다. 가운데에서도 바닥의 큰 돌은 어렴풋이 남는다.
+    float waterDepth = 1.0 - smoothstep(0.02, 1.02, effShore);
+    vec3 through = exp(-waterDepth * vec3(3.6, 1.30, 1.25) * mix(1.0, 1.35, nightWaterT));
+    vec3 baseCol = waterBody * (1.0 - through) + bedCol * through;
+  #else
+    // 바닥 무늬가 없는 호수와 강어귀는 물빛을 더 짙게 남긴다.
+    vec3 baseCol = mix(waterBody, bedCol, shallowClarity * mix(0.66, 0.28, nightWaterT));
+  #endif
   // 수변 가장자리 은은한 젖은 자갈 음영 + 목교 하부 수면 음영으로 경계·교대 이음새 자연 마감
   float shoreEdgeShade = smoothstep(0.72, 1.14, effShore);
   baseCol *= mix(1.0, 0.86, shoreEdgeShade * (1.0 - nightWaterT * 0.45));
