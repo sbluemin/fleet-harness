@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct napi_env__* napi_env;
 typedef struct napi_value__* napi_value;
@@ -54,6 +55,12 @@ napi_status napi_get_undefined(napi_env env, napi_value* result);
 napi_status napi_create_threadsafe_function(napi_env env, napi_value func, napi_value async_resource, napi_value async_resource_name, size_t max_queue_size, size_t initial_thread_count, void* thread_finalize_data, void* thread_finalize_cb, void* context, napi_threadsafe_function_call_js call_js_cb, napi_threadsafe_function* result);
 napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void* data, napi_threadsafe_function_call_mode is_blocking);
 napi_status napi_release_threadsafe_function(napi_threadsafe_function func, napi_threadsafe_function_release_mode mode);
+napi_status napi_get_null(napi_env env, napi_value* result);
+napi_status napi_create_double(napi_env env, double value, napi_value* result);
+napi_status napi_create_array_with_length(napi_env env, size_t length, napi_value* result);
+napi_status napi_set_element(napi_env env, napi_value object, uint32_t index, napi_value value);
+napi_status napi_create_object(napi_env env, napi_value* result);
+napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name, napi_value value);
 napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor* properties);
 void napi_module_register(napi_module* mod);
 }
@@ -183,14 +190,74 @@ napi_value FrontmostAppPid(napi_env env, napi_callback_info info) {
   return result;
 }
 
+void SetText(napi_env env, napi_value object, const char* key, NSString* text) {
+  const char* utf8 = text.UTF8String;
+  napi_value value = nullptr;
+  if (!utf8 || napi_create_string_utf8(env, utf8, strlen(utf8), &value) != napi_ok) return;
+  napi_set_named_property(env, object, key, value);
+}
+
+// 앞에 있는 앱의 PID와 번들. 메뉴 막대 도우미도 그대로 알린다. 없으면 null이다.
+napi_value FrontmostApp(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  @autoreleasepool {
+    NSRunningApplication* app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    if (app == nil || app.processIdentifier <= 0) {
+      napi_get_null(env, &result);
+      return result;
+    }
+    napi_value pid = nullptr;
+    napi_create_object(env, &result);
+    napi_create_int32(env, app.processIdentifier, &pid);
+    napi_set_named_property(env, result, "pid", pid);
+    SetText(env, result, "bundleId", app.bundleIdentifier);
+    SetText(env, result, "bundlePath", app.bundleURL.path);
+  }
+  return result;
+}
+
+// 이 앱 말고 화면에 있는 창들. `[층, x, y, 폭, 높이]`만 읽어 권한을 묻지 않는다. 알 수 없으면 null이다.
+napi_value OnScreenWindows(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  @autoreleasepool {
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    if (windows == nil) {
+      napi_get_null(env, &result);
+      return result;
+    }
+    napi_create_array_with_length(env, 0, &result);
+    uint32_t count = 0;
+    for (NSDictionary* window in windows) {
+      CGRect bounds;
+      if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() || [window[(id)kCGWindowAlpha] doubleValue] <= 0 ||
+          !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)) {
+        continue;
+      }
+      const double values[] = {[window[(id)kCGWindowLayer] doubleValue], bounds.origin.x, bounds.origin.y,
+                               bounds.size.width, bounds.size.height};
+      napi_value row = nullptr;
+      napi_create_array_with_length(env, 5, &row);
+      for (uint32_t i = 0; i < 5; i += 1) {
+        napi_value value = nullptr;
+        napi_create_double(env, values[i], &value);
+        napi_set_element(env, row, i, value);
+      }
+      napi_set_element(env, result, count++, row);
+    }
+  }
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"authenticate", nullptr, Authenticate, nullptr, nullptr, nullptr, 0, nullptr},
     {"isPointerPressed", nullptr, IsPointerPressed, nullptr, nullptr, nullptr, 0, nullptr},
     {"frontmostAppPid", nullptr, FrontmostAppPid, nullptr, nullptr, nullptr, 0, nullptr},
+    {"frontmostApp", nullptr, FrontmostApp, nullptr, nullptr, nullptr, 0, nullptr},
+    {"onScreenWindows", nullptr, OnScreenWindows, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 4, descs);
+  napi_define_properties(env, exports, 6, descs);
   return exports;
 }
 

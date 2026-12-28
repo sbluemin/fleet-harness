@@ -69,6 +69,8 @@ export interface SidecarSupervisorOptions {
    * Development runtimes carry the repository's version, which says nothing about the code, so they never take this path.
    */
   readonly legacyLockCleanup?: boolean;
+  /** Where the started Console keeps its compiled code, so the next start skips parsing its multi-megabyte bundle. */
+  readonly compileCacheDir?: string;
   /**
    * The Console this Desktop started ended after it was ready, and this Desktop did not ask it to. The manager is told
    * so the person is not left on a window whose Console is gone; a Console adopted without a child handle has no such
@@ -275,7 +277,7 @@ export class SidecarSupervisor {
     this.childLifecycleWire = undefined;
     this.childStopRequest = undefined;
     try {
-      this.child = spawn(runtime.nodePath, [runtime.cliPath, "serve"], { cwd: path.dirname(path.dirname(runtime.cliPath)), env: this.options.env, stdio: ["ignore", "pipe", "pipe"], detached: false, windowsHide: true });
+      this.child = spawn(runtime.nodePath, [...compileCacheArgs(this.options.compileCacheDir), runtime.cliPath, "serve"], { cwd: path.dirname(path.dirname(runtime.cliPath)), env: this.options.env, stdio: ["ignore", "pipe", "pipe"], detached: false, windowsHide: true });
     } catch (error) {
       throw this.createSpawnFailure(error);
     }
@@ -677,6 +679,14 @@ export class SidecarSupervisor {
   }
   private createSpawnFailure(error: unknown): Error { return new Error(`sidecar_spawn_failed: ${error instanceof Error ? error.message : String(error)}`); }
   private describeError(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+}
+/**
+ * Turns on Node's compile cache inside the Console alone. `NODE_COMPILE_CACHE` would reach every agent and terminal it
+ * starts. A Node without the API, or a directory it cannot write, starts as before.
+ */
+function compileCacheArgs(directory: string | undefined): string[] {
+  if (directory === undefined) return [];
+  return ["--import", `data:text/javascript,${encodeURIComponent(`import m from "node:module"; m.enableCompileCache?.(${JSON.stringify(directory)});`)}`];
 }
 /** Only ESRCH means the target is already gone; any other failure to signal is reported. */
 function signalPid(pid: number, signal: NodeJS.Signals): void {

@@ -2864,7 +2864,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // 3. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
     let winFullScreen = true;
-    const stopDetector = vi.fn();
     let winChat: ReturnType<typeof createFakeChatWindow> | null = null;
     let winPrefs: CompanionPrefs = { enabled: true };
     const winStore: CompanionStateStore = {
@@ -2885,7 +2884,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       },
       showMainWindow: vi.fn(),
       detectWindowsFullScreenApp: async () => winFullScreen,
-      stopWindowsFullScreenDetector: stopDetector,
       fullScreenPollIntervalMs: 200,
       getBridge: () => fakeBridge,
     });
@@ -2917,7 +2915,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(winController.getState().overlayVisible).toBe(false);
 
     winController.setPreferences({ hideOnFullScreen: false });
-    expect(stopDetector).toHaveBeenCalled();
+    expect(winController.getState().overlayVisible).toBe(true);
     winController.dispose();
   });
 

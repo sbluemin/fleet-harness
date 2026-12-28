@@ -7,7 +7,7 @@ export interface AnnounceReadyOptions {
   readonly immediate?: boolean;
   /**
    * 숨겨진 창에서 rAF가 멈추거나 지연될 때를 대비한
-   * 상한 폴백 허용 여부. 데스크톱 일반 창은 기존 2-rAF 의미를 그대로 유지한다.
+   * 상한 폴백 허용 여부. 보이는 데스크톱 창은 기존 2-rAF 의미를 그대로 유지한다.
    */
   readonly allowHiddenFallback?: boolean;
 }
@@ -56,8 +56,9 @@ export function announceDesktopReady(options: AnnounceReadyOptions = {}): () => 
     announced = true;
     unsubscribe?.();
     unsubscribe = null;
-    if (options.allowHiddenFallback) {
-      const docHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    // Windows는 시작 가림막에 덮인 문서를 hidden으로 두어 rAF가 돌지 않는다. 기다리면 메인이 제한 시간 3초를 다 쓴다.
+    const docHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    if (options.allowHiddenFallback || docHidden) {
       if (!docHidden && typeof requestAnimationFrame === "function") {
         rafId = requestAnimationFrame(deliver);
         fallbackTimer = setTimeout(deliver, HIDDEN_RAF_FALLBACK_MS);

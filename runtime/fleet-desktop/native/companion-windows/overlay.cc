@@ -2,8 +2,11 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <node_api.h>
 #include <string.h>
+#include <wchar.h>
+#include <initializer_list>
 
 namespace {
 // Electron eats the initiating press on a non-focusable window. Keep the
@@ -81,12 +84,73 @@ napi_value IsPointerPressed(napi_env env, napi_callback_info) {
   napi_get_boolean(env, pressed, &result);
   return result;
 }
+// Another app covers the monitor: video, game, browser F11 or presentation.
+bool IsOtherAppFullScreen() {
+  HWND window = GetForegroundWindow();
+  if (window == nullptr) return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  if (pid == 0 || pid == GetCurrentProcessId()) return false;
+  if (!IsWindowVisible(window) || IsIconic(window)) return false;
+  wchar_t name[64] = {};
+  GetClassNameW(window, name, ARRAYSIZE(name));
+  for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"}) {
+    if (wcscmp(name, shell) == 0) return false;
+  }
+  QUERY_USER_NOTIFICATION_STATE state;
+  if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+      (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)) {
+    return true;
+  }
+  RECT rect;
+  MONITORINFO monitor = {sizeof(monitor)};
+  if (!GetWindowRect(window, &rect) ||
+      !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+    return false;
+  }
+  const RECT& full = monitor.rcMonitor;
+  return rect.left <= full.left + 2 && rect.top <= full.top + 2 &&
+         rect.right >= full.right - 2 && rect.bottom >= full.bottom - 2;
+}
+
+struct FullScreenCheck {
+  napi_async_work work;
+  napi_deferred deferred;
+  bool found;
+};
+
+// The shell can take its time to answer, so ask from a worker thread.
+napi_value CheckFullScreen(napi_env env, napi_callback_info) {
+  napi_value promise = nullptr;
+  napi_value name = nullptr;
+  auto* check = new FullScreenCheck{};
+  napi_create_string_utf8(env, "FleetFullScreen", NAPI_AUTO_LENGTH, &name);
+  if (napi_create_promise(env, &check->deferred, &promise) != napi_ok) {
+    delete check;
+    return nullptr;
+  }
+  napi_create_async_work(
+      env, nullptr, name,
+      [](napi_env, void* data) { static_cast<FullScreenCheck*>(data)->found = IsOtherAppFullScreen(); },
+      [](napi_env env, napi_status, void* data) {
+        auto* check = static_cast<FullScreenCheck*>(data);
+        napi_value found;
+        napi_get_boolean(env, check->found, &found);
+        napi_resolve_deferred(env, check->deferred, found);
+        napi_delete_async_work(env, check->work);
+        delete check;
+      },
+      check, &check->work);
+  napi_queue_async_work(env, check->work);
+  return promise;
+}
 }  // namespace
 
 NAPI_MODULE_INIT() {
   napi_value install;
   napi_value pressed;
   napi_value passFocus;
+  napi_value fullScreen;
   if (napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &install) != napi_ok) {
     napi_throw_error(env, nullptr, "Cannot initialize companion overlay input");
     return nullptr;
@@ -94,7 +158,9 @@ NAPI_MODULE_INIT() {
   if (napi_create_function(env, "isPointerPressed", NAPI_AUTO_LENGTH, IsPointerPressed, nullptr, &pressed) != napi_ok ||
       napi_set_named_property(env, install, "isPointerPressed", pressed) != napi_ok ||
       napi_create_function(env, "passFocusBelow", NAPI_AUTO_LENGTH, PassFocusBelow, nullptr, &passFocus) != napi_ok ||
-      napi_set_named_property(env, install, "passFocusBelow", passFocus) != napi_ok) {
+      napi_set_named_property(env, install, "passFocusBelow", passFocus) != napi_ok ||
+      napi_create_function(env, "isOtherAppFullScreen", NAPI_AUTO_LENGTH, CheckFullScreen, nullptr, &fullScreen) != napi_ok ||
+      napi_set_named_property(env, install, "isOtherAppFullScreen", fullScreen) != napi_ok) {
     napi_throw_error(env, nullptr, "Cannot initialize companion window helpers");
     return nullptr;
   }

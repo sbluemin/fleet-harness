@@ -57,7 +57,7 @@ import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
-import { detectMacFullScreenSpace } from "./macos-fullscreen.js";
+import { isMacFullScreenSpace, type MacWindowRow } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
 import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
@@ -348,6 +348,7 @@ async function boot(): Promise<void> {
     lockFile: path.join(environment.consoleDir, "console.lock"),
     ownerId: environment.ownerId,
     legacyLockCleanup: isPackaged,
+    compileCacheDir: path.join(app.getPath("userData"), "console-compile-cache"),
     serviceVersion: initialServiceVersion,
     // The Console section is composed further down; the manager only learns that its Console ended.
     onUnexpectedExit: () => homeConsoleExited(),
@@ -447,9 +448,11 @@ async function boot(): Promise<void> {
     authenticate(reason: string): Promise<void>;
     isPointerPressed?(): boolean;
     frontmostAppPid?(): number;
+    onScreenWindows?(): readonly MacWindowRow[] | null;
+    frontmostApp?(): { readonly pid: number; readonly bundleId?: string; readonly bundlePath?: string } | null;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
-  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean };
+  type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean; isOtherAppFullScreen?(): Promise<boolean> };
   let windowsOverlayInput: WindowsOverlayInput | null = null;
   const macLocalAuth: MacLocalAuthAddon | null = (() => {
     if (process.platform !== "darwin") return null;
@@ -1884,10 +1887,6 @@ async function boot(): Promise<void> {
       pendingCompanionFocusTarget = null;
       screenBridge?.emit("companion.focusCommodore", target);
     };
-    // P1: 호버 진입 시 메인 스레드를 멈추지 않으면서 클릭 시 채팅이 포커스를 받기 전에
-    // 직전 전면 외부 앱 PID·번들 정보를 확정한다. 캐시가 신선하면 동기 반환하고,
-    // 만료/미스 시에만 짧은 타임아웃 가드된 비동기 조회를 완료한다.
-    let cachedDarwinFrontmostPid: number | null = null;
     /** 이 앱 말고 마지막으로 앞에 있던 앱. 제독을 거치지 않고 옮겨 간 앱도 놓치지 않게 바뀔 때마다 적는다. */
     let lastDarwinFrontmostPid: number | null = null;
     if (process.platform === "darwin") {
@@ -1896,82 +1895,31 @@ async function boot(): Promise<void> {
         if (pid > 0 && pid !== process.pid) lastDarwinFrontmostPid = pid;
       });
     }
-    let cachedDarwinFrontmostAtMs = 0;
-    let darwinFrontmostInFlight: Promise<number | null> | null = null;
     const darwinAppMetaByPid = new Map<number, { readonly bundlePath?: string; readonly bundleId?: string }>();
-    const DARWIN_FRONTMOST_CACHE_TTL_MS = 10_000;
     const DARWIN_IGNORED_FRONTMOST_BUNDLES = new Set<string>([
       "com.apple.loginwindow",
       "com.apple.SecurityAgent",
     ]);
-    const execFileTextAsync = (file: string, args: readonly string[], timeoutMs: number): Promise<string | null> =>
-      new Promise((resolve) => {
-        execFile(
-          file,
-          [...args],
-          { encoding: "utf8", timeout: timeoutMs, windowsHide: true },
-          (err, stdout) => {
-            if (err || typeof stdout !== "string") {
-              resolve(null);
-              return;
-            }
-            resolve(stdout);
-          },
-        );
-      });
-    const captureDarwinFrontmostAppPid = (): number | null | Promise<number | null> => {
-      if (process.platform !== "darwin") return null;
-      const nowMs = Date.now();
-      if (cachedDarwinFrontmostPid !== null && nowMs - cachedDarwinFrontmostAtMs < DARWIN_FRONTMOST_CACHE_TTL_MS) {
-        return cachedDarwinFrontmostPid;
+    /** 채팅이 초점을 받기 전에 앞에 있던 앱. 창 표시가 기다리지 않게 프로세스 안에서 바로 읽는다. */
+    const captureDarwinFrontmostAppPid = (): number | null => {
+      const front = macLocalAuth?.frontmostApp?.() ?? null;
+      if (!front) return null;
+      const { pid, bundleId, bundlePath } = front;
+      // 우리 콘솔 본창이 초점을 갖고 있으면 외부 앱 복원 대상을 잡지 않는다.
+      if (pid === process.pid) {
+        if (window && !window.isDestroyed() && window.base.isFocused()) return null;
+        return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
       }
-      if (darwinFrontmostInFlight) return darwinFrontmostInFlight;
-      darwinFrontmostInFlight = (async (): Promise<number | null> => {
-        try {
-          const asnRaw = await execFileTextAsync("lsappinfo", ["front"], 200);
-          const asn = asnRaw?.trim() ?? "";
-          if (!asn) return null;
-          const info = await execFileTextAsync(
-            "lsappinfo",
-            ["info", "-only", "pid", "-only", "bundleID", "-only", "bundlepath", "-app", asn],
-            200,
-          );
-          if (!info) return null;
-          const match = /\bpid\s*=\s*(\d+)/u.exec(info);
-          if (!match) return null;
-          const pid = Number(match[1]);
-          if (!Number.isInteger(pid) || pid <= 0) return null;
-          // 우리 콘솔 본창이 초점을 갖고 있으면 외부 앱 복원 대상을 잡지 않는다.
-          if (pid === process.pid) {
-            if (window && !window.isDestroyed() && window.base.isFocused()) return null;
-            return lastDarwinFrontmostPid !== null && isProcessAlive(lastDarwinFrontmostPid) ? lastDarwinFrontmostPid : null;
-          }
-          const bundleIdMatch = /bundleID\s*=\s*"([^"]+)"/u.exec(info);
-          const bundleId = bundleIdMatch?.[1]?.trim();
-          if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
-          const bundlePathMatch = /bundle path\s*=\s*"([^"]+)"/u.exec(info);
-          const bundlePath = bundlePathMatch?.[1]?.trim();
-          if (bundleId || bundlePath) {
-            if (darwinAppMetaByPid.size >= 16) {
-              const oldest = darwinAppMetaByPid.keys().next().value;
-              if (oldest !== undefined) darwinAppMetaByPid.delete(oldest);
-            }
-            darwinAppMetaByPid.set(pid, {
-              ...(bundlePath ? { bundlePath } : {}),
-              ...(bundleId ? { bundleId } : {}),
-            });
-          }
-          cachedDarwinFrontmostPid = pid;
-          cachedDarwinFrontmostAtMs = Date.now();
-          lastDarwinFrontmostPid = pid;
-          return pid;
-        } catch {
-          return null;
-        } finally {
-          darwinFrontmostInFlight = null;
+      if (bundleId && DARWIN_IGNORED_FRONTMOST_BUNDLES.has(bundleId)) return null;
+      if (bundleId || bundlePath) {
+        if (darwinAppMetaByPid.size >= 16) {
+          const oldest = darwinAppMetaByPid.keys().next().value;
+          if (oldest !== undefined) darwinAppMetaByPid.delete(oldest);
         }
-      })();
-      return darwinFrontmostInFlight;
+        darwinAppMetaByPid.set(pid, { ...(bundlePath ? { bundlePath } : {}), ...(bundleId ? { bundleId } : {}) });
+      }
+      lastDarwinFrontmostPid = pid;
+      return pid;
     };
     const isProcessAlive = (pid: number): boolean => {
       try {
@@ -1983,8 +1931,6 @@ async function boot(): Promise<void> {
     };
     const restoreDarwinFrontmostAppPid = (pid: number): void => {
       if (process.platform !== "darwin" || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
-      cachedDarwinFrontmostPid = null;
-      cachedDarwinFrontmostAtMs = 0;
       const cachedMeta = darwinAppMetaByPid.get(pid);
       const script = [
         "function run(argv) {",
@@ -2024,10 +1970,7 @@ async function boot(): Promise<void> {
         },
       );
     };
-    const windowsFullScreenDetector = createWindowsFullScreenDetector({
-      platform: process.platform,
-      selfPid: process.pid,
-    });
+    const windowsFullScreenDetector = createWindowsFullScreenDetector(() => windowsOverlayInput?.isOtherAppFullScreen?.());
     const screenSession = createScreenSession({
       capture: ownScreenComputerCapture,
       markDocumentNotReady: () => {
@@ -2098,7 +2041,10 @@ async function boot(): Promise<void> {
               const id = systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => listener());
               return () => systemPreferences.unsubscribeWorkspaceNotification(id);
             },
-            detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
+            detectMacFullScreenSpace: async (area: Electron.Rectangle) => {
+              const windows = macLocalAuth?.onScreenWindows?.();
+              return windows ? isMacFullScreenSpace(windows, screen.getDisplayMatching(area).bounds) : null;
+            },
             isOwnMainWindowFullScreenOnDisplay: (area: Electron.Rectangle) => {
               if (!window || window.isDestroyed() || !window.isVisible() || !window.isFullScreen()) return false;
               return screen.getDisplayMatching(window.getBounds()).id === screen.getDisplayMatching(area).id;
@@ -2112,8 +2058,7 @@ async function boot(): Promise<void> {
       passFocusBelow: () => !!window && !window.isDestroyed()
         && windowsOverlayInput?.passFocusBelow?.(window.base.getNativeWindowHandle()) === true,
       ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
-      detectWindowsFullScreenApp: () => windowsFullScreenDetector.check(),
-      stopWindowsFullScreenDetector: () => windowsFullScreenDetector.stop(),
+      detectWindowsFullScreenApp: () => windowsFullScreenDetector(),
       globalShortcut: {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
         unregister: (accelerator) => globalShortcut.unregister(accelerator),
@@ -2528,8 +2473,6 @@ async function boot(): Promise<void> {
         }
         createdWindow.base.on("focus", () => {
           lastDarwinFrontmostPid = null;
-          cachedDarwinFrontmostPid = null;
-          cachedDarwinFrontmostAtMs = 0;
           companionController.notifyMainWindowFocused();
         });
         createdWindow.base.once("closed", () => {

@@ -228,6 +228,8 @@ export class DesktopEngine implements CdpClient {
     // 셸의 스트림은 끊기면 1초 뒤 다시 붙는다 — 그 사이를 닫힘으로 읽으면 열린 페이지가 전부 사라진다.
     this.hostRecordCapDuringGrace = hadRecord;
     this.graceTimer = setTimeout(() => { this.graceTimer = null; this.hostRecordCapDuringGrace = false; if (!this.hasSubscriber(owner) && this.host === owner) void this.close(); }, RECONNECT_GRACE_MS);
+    // 종료하며 끊긴 스트림은 다시 붙지 않는다. 이 유예가 프로세스를 붙들면 Desktop 종료가 그만큼 늦어진다.
+    this.graceTimer.unref();
   }
 
   snapshot(): DesktopBrowserSnapshot {

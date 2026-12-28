@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-
 export interface MacDisplayBounds {
   readonly x: number;
   readonly y: number;
@@ -13,20 +11,6 @@ export type MacWindowRow = readonly [layer: number, x: number, y: number, width:
 /** 바탕화면 아이콘 창과 배경화면 창의 층. 바로 위의 -2147483624는 전체 화면에도 있어 근거가 되지 않는다. */
 const DESKTOP_LAYERS: ReadonlySet<number> = new Set([-2_147_483_603, -2_147_483_625]);
 const NORMAL_LAYER = 0;
-const PROBE_TIMEOUT_MS = 1_500;
-
-const PROBE_SCRIPT = [
-  "function run(argv) {",
-  '  ObjC.import("CoreGraphics");',
-  "  const self = Number(argv[0]);",
-  // 1 = kCGWindowListOptionOnScreenOnly
-  "  const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))) || [];",
-  "  return JSON.stringify(list.filter((w) => w.kCGWindowOwnerPID !== self && w.kCGWindowAlpha > 0).map((w) => {",
-  "    const b = w.kCGWindowBounds;",
-  "    return [w.kCGWindowLayer, b.X, b.Y, b.Width, b.Height];",
-  "  }));",
-  "}",
-].join("\n");
 
 /**
  * 이 모니터가 지금 전체 화면 앱의 Space를 보이고 있는가.
@@ -45,26 +29,4 @@ export function isMacFullScreenSpace(windows: readonly MacWindowRow[], display: 
     if (layer === NORMAL_LAYER && overlapX * overlapY >= display.width * display.height * 0.1) appWindow = true;
   }
   return appWindow;
-}
-
-/** Space가 바뀔 때 한 번씩 부른다. 창의 층과 좌표만 읽어 권한을 묻지 않는다. 알 수 없으면 `null`이다. */
-export function detectMacFullScreenSpace(display: MacDisplayBounds, selfPid = process.pid): Promise<boolean | null> {
-  return new Promise((resolve) => {
-    execFile(
-      "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", PROBE_SCRIPT, String(selfPid)],
-      { encoding: "utf8", windowsHide: true, timeout: PROBE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) {
-          resolve(null);
-          return;
-        }
-        try {
-          resolve(isMacFullScreenSpace(JSON.parse(stdout) as MacWindowRow[], display));
-        } catch {
-          resolve(null);
-        }
-      },
-    );
-  });
 }
