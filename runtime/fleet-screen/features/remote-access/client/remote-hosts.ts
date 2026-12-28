@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { ApiError } from "../../../core/client/src/integration/api.js";
 import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { drainResponse } from "../../../connection/response-body.js";
 
 /**
  * 이 콘솔에서 건너갈 수 있는 다른 콘솔들(`remote-access:hosts`, 서버별 `ServerStore.retain` 분리).
@@ -91,6 +92,7 @@ export async function renameRemoteHost(id: string, label: string, signal?: Abort
     signal,
   }, originStore);
   await assertOk(response);
+  drainResponse(response);
   await refreshRemoteHosts(undefined, originStore);
 }
 
@@ -99,6 +101,7 @@ export async function forgetRemoteHost(id: string, signal?: AbortSignal): Promis
   const response = await requestServer(`${HOSTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE", signal }, originStore);
   // 이미 사라진 호스트를 지운 것은 실패가 아니다 — 사용자가 원한 상태는 이미 참이다.
   if (response.status !== 404) await assertOk(response);
+  drainResponse(response);
   await refreshRemoteHosts(undefined, originStore);
 }
 

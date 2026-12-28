@@ -29,6 +29,7 @@ import {
   selectBrowserSpaceForSurface,
   usePagePresentation,
 } from "./browser-page-slot.js";
+import { drainResponse } from "../../../connection/response-body.js";
 
 /**
  * 플릿 브라우저 표면(독립 창)의 화면 쪽 손잡이(계약 6.4).
@@ -839,11 +840,11 @@ async function openBrowserTabInternal(spaceId: string, tabId?: string): Promise<
   const server = getActiveServer();
   if (server === null || !tabId) return;
   try {
-    await server.request(`${endpoint}/tabs`, {
+    drainResponse(await server.request(`${endpoint}/tabs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "select", tabId }),
-    });
+    }));
   } catch { /* 탭 전환 실패는 다음 시도에 맡긴다 */ }
 }
 
@@ -884,6 +885,7 @@ export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000):
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ spaceId, action: "extend", extendMs }),
     });
+    drainResponse(response);
     return response.ok;
   } catch {
     return false;
@@ -900,6 +902,7 @@ export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBro
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ spaceId, action: "return", ...(outcome ? { outcome } : {}) }),
     });
+    drainResponse(response);
     return response.ok;
   } catch {
     return false;
@@ -947,10 +950,10 @@ export async function openBrowserLink(url: string, commodoreId?: string): Promis
       const active = state?.tabs?.find((tab) => tab.id === state.activeTabId);
       if (active?.url === "about:blank" && active.spaceId === spaceId) blankTabId = active.id;
     }
-    await server.request(`${endpoint}/${blankTabId ? "navigate" : "tabs"}`, {
+    drainResponse(await server.request(`${endpoint}/${blankTabId ? "navigate" : "tabs"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(blankTabId ? { url, tabId: blankTabId } : { action: "create", url, spaceId }),
-    });
+    }));
   } catch { /* 열리지 않은 링크는 다음 시도에서 다시 연다 */ }
 }

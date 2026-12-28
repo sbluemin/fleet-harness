@@ -6,6 +6,7 @@ import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { computerUseNotice, useComputerUseStatus } from "../../computer-use/client/use-computer-use-status.js";
+import { drainResponse } from "../../../connection/response-body.js";
 
 export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRemotePreviewChange }: {
   readonly enabled: boolean;
@@ -43,6 +44,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
     setRequestFailed(false);
     try {
       const response = await requestServer(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" }, originServer);
+      drainResponse(response);
       if (serverEpochRef.current === epoch) setRequestFailed(!response.ok);
     } catch { if (serverEpochRef.current === epoch) setRequestFailed(true); }
     finally { if (serverEpochRef.current === epoch) setRequesting(false); }

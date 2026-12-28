@@ -8,6 +8,7 @@ import {
   type AgentChatJobDetail,
 } from "./chat/chat-events.js";
 import type { AgentCliMetadata, ObjectiveWorkspace, SessionInfo, SessionStep } from "./types.js";
+import { drainResponse } from "../../../../connection/response-body.js";
 
 const FORBIDDEN_BROWSER_PAYLOAD_KEYS = ["canonicalCwd", "cwd", "providerSession", "ticket", "token", "transcriptPath", "prompt", "persona", "toolAllowlist"] as const;
 
@@ -242,11 +243,13 @@ export async function discardLaunchAttachment(
   // 명시적 시작 서버(`targetStore`)가 있으면 반드시 시작 서버로만 DELETE를 보내 다른 서버로 새지 않게 한다.
   const response = await requestServer(path, init, targetStore ?? getActiveServer());
   await assertOk(response);
+  drainResponse(response);
 }
 
 export async function terminateAgentSession(sessionId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
   const response = await requestServer(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", signal }, targetStore ?? getActiveServer());
   await assertOk(response);
+  drainResponse(response);
 }
 
 const SESSION_STEPS: ReadonlySet<string> = new Set<SessionStep>(["think", "read", "edit", "run", "fetch", "delegate", "text", "compact"]);

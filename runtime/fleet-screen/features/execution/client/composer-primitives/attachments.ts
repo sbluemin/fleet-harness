@@ -1,3 +1,4 @@
+import { drainResponse } from "../../../../connection/response-body.js";
 /**
  * 컴포저 첨부 정책 — 붙여넣기·드롭·파일 픽커가 공유하는 브라우저측 사전 판정.
  *
@@ -22,6 +23,7 @@ export async function uploadComposerAttachment(file: Blob, request: (path: strin
 }
 export async function discardComposerAttachment(id: string, request: (path: string, init: RequestInit) => Promise<Response>): Promise<void> {
   const response = await request(`/agent/attachments/${encodeURIComponent(id)}`, { method: "DELETE" });
+  drainResponse(response);
   if (!response.ok) throw new Error("attachment_discard_failed");
 }
 

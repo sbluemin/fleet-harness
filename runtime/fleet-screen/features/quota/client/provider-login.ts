@@ -5,6 +5,7 @@ import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/fea
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { refreshAccountSummary, refreshAfterCliChange } from "./summary-store.js";
+import { drainResponse } from "../../../connection/response-body.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
 export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginStatus["code"]>;
@@ -197,6 +198,7 @@ export async function submitLoginCode(api: ClientApiCapability, provider: LoginP
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ loginId: current.loginId, code: code.trim() }),
     });
+    drainResponse(response);
     return response.ok ? "accepted" : response.status === 400 ? "invalid" : "failed";
   } catch (error) {
     // 호스트 포트는 비정상 응답을 ApiError로 거절한다 — 공개된 상태 코드만 읽는다.
@@ -215,7 +217,7 @@ export function cancelLogin(api: ClientApiCapability, provider: LoginProvider): 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ loginId: current.loginId }),
-  }).catch(() => undefined);
+  }).then(drainResponse, () => undefined);
 }
 
 /** 실패 안내나 완료 표시를 걷고 처음 카드로 돌아간다. */

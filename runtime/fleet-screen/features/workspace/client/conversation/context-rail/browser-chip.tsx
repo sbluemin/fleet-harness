@@ -15,6 +15,7 @@ import {
 } from "../../../../browser/client/browser-surface.js";
 import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../../components/caption-actions.js";
+import { drainResponse } from "../../../../../connection/response-body.js";
 
 /** 도움말·원격 설정과 같은 공식 최신 Desktop 아티팩트 진입점. */
 export const FLEET_DESKTOP_RELEASES_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
@@ -204,6 +205,7 @@ export function BrowserDesktopEntryPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then((response) => {
+      drainResponse(response);
       openingRef.current = false;
       if (!mountedRef.current) return;
       if (response.ok) {
