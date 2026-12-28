@@ -49,6 +49,8 @@ void main() {
   float frost = (smoothstep(0.08, 0.30, n.y) * 0.34 + smoothstep(0.55, 0.92, n.y) * 0.48) * uSnow;
   vec3 albedo = mix(vLeaf, mix(vec3(0.90, 0.94, 0.98), vec3(0.62, 0.74, 0.92), uNight), frost);
   vec3 light = uSunColor * max(dot(n, uSunDir), 0.0) + mix(uGroundLight, uSkyLight, n.y * 0.5 + 0.5);
+  // 장면 재질이 환경맵에서 받는 빛의 몫. 없으면 노을과 밤에 잎의 초록이 검게 죽는다.
+  light += mix(vec3(0.35, 0.75, 0.60) * smoothstep(0.0, 0.38, uNight), vec3(0.14, 0.24, 0.20), smoothstep(0.45, 0.95, uNight));
   vec3 col = albedo * light * 0.31831;
   float depth = distance(vWorld, cameraPosition) * uFogDensity;
   fragColor = vec4(mix(col, uSkyHorizon, 1.0 - exp(-depth * depth)), 1.0);
