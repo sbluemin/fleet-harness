@@ -18,7 +18,8 @@ const ROCKS = [...BUTTES, ...ISLANDS, ...MOUTH_PILLARS, { ...FALLS_PILLAR, r: FA
 const BODY = 0.7;
 /** 발에서 돛 꼭대기까지. */
 const SAIL = 2;
-const WALL_REACH = 1.9;
+/** 벽 모델은 밑으로 갈수록 땅 높이보다 3m 가까이 앞으로 나온다(`addCliff`의 `lean`). */
+const WALL_REACH = 3.2;
 
 /** 돌문의 가운데 줄. 바위 모양(`addArch`)과 같은 식이다. */
 const ARCH_LINE = Array.from({ length: 25 }, (_, i) => {

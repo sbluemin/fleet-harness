@@ -24,7 +24,7 @@ function openReach(s: GlideState, yaw: number, want: number, rise: number): numb
     const x = s.x - Math.sin(yaw) * d;
     const z = s.z - Math.cos(yaw) * d;
     const y = s.y + 1.4 + rise * (d / want);
-    if (glideBlocked(x, y - 0.3, z, 0.8, 0.6) || glideWall(x, y, z, 1.7, 0.6)) return Math.max(CLOSEST, d - 0.8);
+    if (glideBlocked(x, y - 0.3, z, 0.8, 0.6) || glideWall(x, y, z, 2.9, 0.6)) return Math.max(CLOSEST, d - 0.8);
   }
   return want;
 }
