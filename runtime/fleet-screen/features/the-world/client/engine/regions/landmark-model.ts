@@ -23,7 +23,7 @@ function load(ctx: RegionStageContext): Group | Promise<Group> {
   const id = ctx.placement.id;
   const url = urls[`../../assets/models/landmarks/${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
-  const pending = (id === "alpine" || id === "springs" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
+  const pending = (id === "alpine" || id === "springs" || id === "forest" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
     models.set(ctx, scene);
     return scene;
   }).catch((error: unknown) => {
@@ -51,8 +51,7 @@ export function paintedLandmark(ctx: RegionStageContext): MeshStandardMaterial {
 }
 
 type Part = "Bath" | "BathFar" | "Lotus" | "LotusFar" | "BelfryFar"
-  | "Hall" | "HallFar" | "Panes" | "Dome" | "DomeFar" | "Compass"
-  | "Keep" | "KeepFar" | "Gate" | "Guardian" | "Column" | "Tablet";
+  | "Hall" | "HallFar" | "Panes" | "Dome" | "DomeFar" | "Compass";
 
 export function landmark(
   ctx: RegionStageContext, name: Part, far = false, placements?: readonly Matrix4[],
