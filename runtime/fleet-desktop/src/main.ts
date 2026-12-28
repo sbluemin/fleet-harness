@@ -57,7 +57,7 @@ import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
-import { detectMacFullScreenSpace } from "./macos-fullscreen.js";
+import { isMacFullScreenSpace, type MacWindowRow } from "./macos-fullscreen.js";
 import { createWindowsFullScreenDetector } from "./windows-fullscreen.js";
 import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
@@ -448,6 +448,7 @@ async function boot(): Promise<void> {
     authenticate(reason: string): Promise<void>;
     isPointerPressed?(): boolean;
     frontmostAppPid?(): number;
+    onScreenWindows?(): readonly MacWindowRow[] | null;
     frontmostApp?(): { readonly pid: number; readonly bundleId?: string; readonly bundlePath?: string } | null;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
@@ -2040,7 +2041,10 @@ async function boot(): Promise<void> {
               const id = systemPreferences.subscribeWorkspaceNotification("NSWorkspaceActiveSpaceDidChangeNotification", () => listener());
               return () => systemPreferences.unsubscribeWorkspaceNotification(id);
             },
-            detectMacFullScreenSpace: (area: Electron.Rectangle) => detectMacFullScreenSpace(screen.getDisplayMatching(area).bounds),
+            detectMacFullScreenSpace: async (area: Electron.Rectangle) => {
+              const windows = macLocalAuth?.onScreenWindows?.();
+              return windows ? isMacFullScreenSpace(windows, screen.getDisplayMatching(area).bounds) : null;
+            },
             isOwnMainWindowFullScreenOnDisplay: (area: Electron.Rectangle) => {
               if (!window || window.isDestroyed() || !window.isVisible() || !window.isFullScreen()) return false;
               return screen.getDisplayMatching(window.getBounds()).id === screen.getDisplayMatching(area).id;

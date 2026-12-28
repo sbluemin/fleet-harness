@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct napi_env__* napi_env;
 typedef struct napi_value__* napi_value;
@@ -55,6 +56,9 @@ napi_status napi_create_threadsafe_function(napi_env env, napi_value func, napi_
 napi_status napi_call_threadsafe_function(napi_threadsafe_function func, void* data, napi_threadsafe_function_call_mode is_blocking);
 napi_status napi_release_threadsafe_function(napi_threadsafe_function func, napi_threadsafe_function_release_mode mode);
 napi_status napi_get_null(napi_env env, napi_value* result);
+napi_status napi_create_double(napi_env env, double value, napi_value* result);
+napi_status napi_create_array_with_length(napi_env env, size_t length, napi_value* result);
+napi_status napi_set_element(napi_env env, napi_value object, uint32_t index, napi_value value);
 napi_status napi_create_object(napi_env env, napi_value* result);
 napi_status napi_set_named_property(napi_env env, napi_value object, const char* utf8name, napi_value value);
 napi_status napi_define_properties(napi_env env, napi_value object, size_t property_count, const napi_property_descriptor* properties);
@@ -212,6 +216,38 @@ napi_value FrontmostApp(napi_env env, napi_callback_info info) {
   return result;
 }
 
+// 이 앱 말고 화면에 있는 창들. `[층, x, y, 폭, 높이]`만 읽어 권한을 묻지 않는다. 알 수 없으면 null이다.
+napi_value OnScreenWindows(napi_env env, napi_callback_info info) {
+  napi_value result = nullptr;
+  @autoreleasepool {
+    NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    if (windows == nil) {
+      napi_get_null(env, &result);
+      return result;
+    }
+    napi_create_array_with_length(env, 0, &result);
+    uint32_t count = 0;
+    for (NSDictionary* window in windows) {
+      CGRect bounds;
+      if ([window[(id)kCGWindowOwnerPID] intValue] == getpid() || [window[(id)kCGWindowAlpha] doubleValue] <= 0 ||
+          !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)) {
+        continue;
+      }
+      const double values[] = {[window[(id)kCGWindowLayer] doubleValue], bounds.origin.x, bounds.origin.y,
+                               bounds.size.width, bounds.size.height};
+      napi_value row = nullptr;
+      napi_create_array_with_length(env, 5, &row);
+      for (uint32_t i = 0; i < 5; i += 1) {
+        napi_value value = nullptr;
+        napi_create_double(env, values[i], &value);
+        napi_set_element(env, row, i, value);
+      }
+      napi_set_element(env, result, count++, row);
+    }
+  }
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descs[] = {
     {"canAuthenticate", nullptr, CanAuthenticate, nullptr, nullptr, nullptr, 0, nullptr},
@@ -219,8 +255,9 @@ napi_value Init(napi_env env, napi_value exports) {
     {"isPointerPressed", nullptr, IsPointerPressed, nullptr, nullptr, nullptr, 0, nullptr},
     {"frontmostAppPid", nullptr, FrontmostAppPid, nullptr, nullptr, nullptr, 0, nullptr},
     {"frontmostApp", nullptr, FrontmostApp, nullptr, nullptr, nullptr, 0, nullptr},
+    {"onScreenWindows", nullptr, OnScreenWindows, nullptr, nullptr, nullptr, 0, nullptr},
   };
-  napi_define_properties(env, exports, 5, descs);
+  napi_define_properties(env, exports, 6, descs);
   return exports;
 }
 

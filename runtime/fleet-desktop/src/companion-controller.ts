@@ -237,8 +237,6 @@ export interface CompanionControllerDeps {
   readonly detectMacFullScreenSpace?: (workArea: CompanionWorkArea) => Promise<boolean | null>;
   /** macOS: 우리 콘솔 본창이 이 모니터에서 전체 화면으로 열려 있는가. 참이면 전체 화면 숨김을 적용하지 않는다. */
   readonly isOwnMainWindowFullScreenOnDisplay?: (workArea: CompanionWorkArea) => boolean;
-  /** Windows: 전체화면 감지 백그라운드 헬퍼를 즉시 정리한다. */
-  readonly stopWindowsFullScreenDetector?: () => void;
   /** Windows 전체화면 감지 폴링 주기(ms). 기본 1800ms. */
   readonly fullScreenPollIntervalMs?: number;
   readonly globalShortcut?: CompanionGlobalShortcutAdapter;
@@ -774,11 +772,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       fullScreenPollTimer = null;
     }
     fullScreenCheckInFlight = false;
-    try {
-      deps.stopWindowsFullScreenDetector?.();
-    } catch {
-      // 무시
-    }
     if (restoreIfHidden && enabled && sessionActive && !snoozed && !hiddenByWorld && !powerPaused && !quitting && !disposed) {
       showOverlayAfterFullScreen();
     } else {
