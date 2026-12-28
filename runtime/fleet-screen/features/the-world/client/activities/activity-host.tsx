@@ -10,9 +10,13 @@ import {
   type WorldActivityActionContext,
   type WorldActivityDefinition,
   type WorldActivityOverlaySession,
+  type WorldRestingMonggleSnapshot,
   type WorldSeatSpec,
 } from "./activity-contract.js";
 import type { ResolvedActivitySeatAction } from "./activity-registry.js";
+import { ChallengePicker, ChallengeProgress, ChallengeResult } from "./challenge-panel.js";
+import { challengeScreen, type useChallengeRun } from "./use-challenge-run.js";
+import type { WorldProp } from "../props/contract.js";
 
 /**
  * 「더 월드」 활동 공용 UI 호스트.
@@ -21,7 +25,16 @@ import type { ResolvedActivitySeatAction } from "./activity-registry.js";
  *   탈것 탑승 중 이동 입력 비차단 배너를 `world-stage.tsx` 한 곳에서 렌더링한다.
  */
 
+export interface WorldActivityChallengeProps {
+  readonly state: ReturnType<typeof useChallengeRun>;
+  readonly activity: (id: string) => WorldActivityDefinition | undefined;
+  readonly resting: () => readonly WorldRestingMonggleSnapshot[];
+  readonly reducedMotion: boolean;
+  readonly onWear: (prop: WorldProp) => void;
+}
+
 export interface WorldActivityHostProps {
+  readonly challenge?: WorldActivityChallengeProps | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly suppressed: boolean;
   readonly weatherMode?: WorldWeatherMode | undefined;
@@ -52,6 +65,7 @@ const DEFAULT_RIDE_BANNER: ActivityLocalizedText = {
 };
 
 export const WorldActivityHost = memo(function WorldActivityHost({
+  challenge,
   locale,
   suppressed,
   weatherMode = "clear",
@@ -70,7 +84,9 @@ export const WorldActivityHost = memo(function WorldActivityHost({
   onCloseOverlay,
   onTriggerSeatAction,
 }: WorldActivityHostProps) {
-  const Overlay = activeSession && activeActivity?.Overlay ? activeActivity.Overlay : null;
+  const screen = challenge && activeActivity?.challenge ? challengeScreen(activeSession?.payload) : null;
+  const running = challenge?.state.run ? challenge.activity(challenge.state.run.activityId) : undefined;
+  const Overlay = activeSession && !screen && activeActivity?.Overlay ? activeActivity.Overlay : null;
   const isSeatedDock = activeSeat !== null;
   const showNonCampfireSeatBanner =
     !suppressed && activeSeat !== null && activeSeat.id !== CAMPFIRE_SEAT_ID;
@@ -83,6 +99,17 @@ export const WorldActivityHost = memo(function WorldActivityHost({
 
   return (
     <>
+      {challenge && screen && activeActivity && !suppressed ? (screen.challenge === "pick"
+        ? <ChallengePicker key={activeActivity.id} activity={activeActivity} locale={locale} resting={challenge.resting}
+            onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
+        : <ChallengeResult activity={activeActivity} screen={screen} locale={locale} reducedMotion={challenge.reducedMotion}
+            onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
+      ) : null}
+      {challenge?.state.run && running?.challenge && !suppressed ? (
+        <ChallengeProgress run={challenge.state.run} feed={challenge.state.feed} activity={running} locale={locale}
+          onQuit={() => challenge.state.leave(running.id)} />
+      ) : null}
+
       {Overlay && activeSession && actionCtx ? (
         <Overlay session={activeSession} ctx={actionCtx} onClose={onCloseOverlay} />
       ) : null}

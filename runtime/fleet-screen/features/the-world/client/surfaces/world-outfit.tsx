@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
   WORLD_BASIC_PROPS, WORLD_PROP_SLOTS, requiredWorldStamps, type WorldBasicProp,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { WorldActorSpec, WorldAdmiralHat } from "../../shared/world-types.js";
 import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
@@ -189,15 +189,19 @@ export function WorldOutfit({ actors, locale, target, onTarget, onPreview, onGif
   );
 }
 
-export function WorldPropUnlock({ locale, onWear, reducedMotion }: Localized & {
+export function WorldPropUnlock({ locale, onWear, reducedMotion, shownElsewhere }: Localized & {
+  /** 도전 결과 화면이 이미 보여 주는 소품은 따로 알리지 않는다. */
+  shownElsewhere: (id: string) => boolean;
   onWear: (item: WorldProp) => void;
   reducedMotion: boolean;
 }) {
   const [queue, setQueue] = useState<WorldProp[]>([]);
   const t = getWorldT(locale);
+  const shown = useRef(shownElsewhere);
+  shown.current = shownElsewhere;
   useEffect(() => subscribeWorldPropUnlocks((ids, origin) => {
     if (origin !== "play") return;
-    const added = ids.map(getWorldProp).filter((item): item is WorldProp => !!item);
+    const added = ids.map(getWorldProp).filter((item): item is WorldProp => !!item && !shown.current(item.id));
     setQueue(previous => [...previous, ...added]);
   }), []);
   const item = queue[0];

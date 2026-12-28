@@ -1,5 +1,6 @@
 import type { Object3D, ShaderMaterial } from "three";
 
+import type { PropDye } from "./prop-palette.js";
 import type { WorldPropSlot } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 
 export type { WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -37,6 +38,8 @@ export interface PropEffect {
   readonly center?: readonly [number, number, number];
   /** 이펙트가 퍼지는 반지름. 기본값은 모델 크기에서 구한다. */
   readonly radius?: number;
+  /** 동행(buddy) 신화 전용. 모델이 몸 둘레를 `period`초에 한 바퀴 돈다(6초 이상). */
+  readonly circle?: { readonly period: number };
   /** 신화 전용 고유 연출. 위 이펙트에 더해진다. `() => import("./my-effect.js")` */
   readonly signature?: () => Promise<{ readonly default: PropSignature }>;
 }
@@ -81,7 +84,11 @@ export interface WorldProp {
   readonly model: string;
   readonly offset?: readonly [number, number, number];
   readonly scale?: number;
+  /** 후광(halo) 전용. 모델에서 머리 위에 얹히는 높이. 몸을 감싸 아래로 내려오는 후광만 적는다. */
+  readonly rest?: number;
   readonly effect?: PropEffect;
+  /** 공방에서 고르는 두 가지 색. 첫 값은 바꿀 바탕색의 색상(0~6), 나머지는 `prop-palette.ts`의 염료 이름이다. */
+  readonly palette?: readonly [hue: number, first: PropDye, second: PropDye];
 }
 export interface WorldPropSet {
   readonly id: string;

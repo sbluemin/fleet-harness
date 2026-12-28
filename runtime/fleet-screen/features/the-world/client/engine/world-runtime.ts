@@ -104,6 +104,7 @@ import {
   type ActivityLocalizedText,
   type WorldActivityEngineFrame,
   type WorldActivityStorage,
+  type WorldChallengeControls,
   type WorldCameraOverrideSpec,
   type WorldRestingMonggleQuery,
   type WorldRestingMonggleSnapshot,
@@ -396,6 +397,7 @@ export interface WorldRuntimeConfig {
   readonly onActivityRideBannerChange?: ((text: ActivityLocalizedText | null) => void) | undefined;
   /** 공용 활동 틀: 3D 스테이지에서 저장·로케일·토스트 접근용 브리지. */
   readonly getActivityStorage?: (() => WorldActivityStorage) | undefined;
+  readonly getActivityChallenge?: ((activityId: string) => WorldChallengeControls) | undefined;
   readonly getActivityLocale?: (() => ConsoleLocale | undefined) | undefined;
   readonly onActivityToast?: ((message: string | ActivityLocalizedText) => void) | undefined;
 }
@@ -436,6 +438,8 @@ export interface WorldRuntimeHandle {
   selectCinemaSpotlight(indexOrKey: number | string): void;
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   setWeather(mode: WorldWeatherMode): void;
+  /** 도전하는 동안의 안개(0~1). 날씨 안개에 더해진다. */
+  setActivityFog(amount: number): void;
   triggerRainbow(durationSec?: number): void;
   setOutfits(outfits: WorldWardrobe["outfits"]): void;
   setAdmiralStyle(style: WorldAdmiralStyle): void;
@@ -1183,6 +1187,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     getPlayerPosition: () => ({ x: playerCtrl.player.x, z: playerCtrl.player.z }),
     getBusyActorIds,
     getStorage: () => config.getActivityStorage?.() ?? fallbackActivityStorage,
+    getChallenge: (id) => config.getActivityChallenge?.(id),
     getLocale: () => config.getActivityLocale?.(),
     pushToast: (msg) => config.onActivityToast?.(msg),
     triggerPlayerEmote: (emote) => {
@@ -6096,6 +6101,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       cinemaStopsDirty = true;
       const spot = resolveCinemaSpotlight(cinemaStopIndex, true, true);
       if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
+    },
+    setActivityFog(amount) {
+      skyLighting.setActivityFog(amount);
     },
     setWeather(mode) {
       const prevWeather = currentWeather;
