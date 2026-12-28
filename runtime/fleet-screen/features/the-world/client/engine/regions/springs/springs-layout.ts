@@ -6,6 +6,9 @@ export const POOLS = [
   { x: 2, z: -26, r: 9, level: 8 },
 ] as const;
 
+/** 대나무 물길 끝이 동쪽 물가에서 안쪽으로 들어온 거리. 물줄기와 물결이 함께 쓴다. */
+export const SPOUT_REACH = 2.52;
+
 export const DECK = { x: 4, z: 23, width: 9, depth: 10, y: 2.21 };
 export const POSTS = [-3.6, 3.6].flatMap(dx => [-3.4, 3.4].map(dz => ({
   x: DECK.x + dx, z: DECK.z + dz, r: 0.3,
@@ -108,7 +111,7 @@ export const GIANTS = [
   mushroom(-41, 31, 24, jade),
 ];
 
-function nearTrail(x: number, z: number, pad: number): boolean {
+export function nearTrail(x: number, z: number, pad: number): boolean {
   for (const { points, width } of PATHS) {
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1]!, b = points[i]!;

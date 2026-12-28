@@ -3,6 +3,7 @@ import { Group, Mesh, MeshStandardMaterial } from "three";
 import { createInstancedBucketBuilder, disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { applyAlpineTimber } from "../../engine/regions/alpine/alpine-timber.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import type {
   WorldActivityEngineContext,
   WorldActivityEngineFrame,
@@ -115,6 +116,7 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     metalness: 0.0,
   });
 
+  const springsNight = { value: 0 };
   let disposed = false;
   const mounted: MountedScenicBench[] = [];
   for (let i = 0; i < SCENIC_SEATS.length; i += 1) {
@@ -123,7 +125,28 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     const wy = ctx.getGroundHeight(coords.x, coords.z);
     const faceYaw = Math.atan2(coords.faceX - coords.x, coords.faceZ - coords.z);
     const standardBench = () => buildBenchGroup(seat, coords.x, wy, coords.z, faceYaw, woodMat, frameMat, cushionMat, lanternMat);
-    const group = seat.regionId === "alpine" ? new Group() : standardBench();
+    const group = seat.regionId === "alpine" || seat.regionId === "springs" ? new Group() : standardBench();
+    if (seat.regionId === "springs") {
+      void loadNavalModel(new URL("./springs-seat.glb.gz", import.meta.url)).then(({ scene }) => {
+        if (disposed) return disposeObjectTree(scene);
+        const bench = scene.getObjectByName("Seat");
+        const glass = scene.getObjectByName("SeatGlow");
+        if (!(bench instanceof Mesh && glass instanceof Mesh)) {
+          disposeObjectTree(scene);
+          throw new Error("Missing hot spring bench or lantern");
+        }
+        bench.material = createSpringsFinish({ uNight: springsNight });
+        bench.castShadow = bench.receiveShadow = true;
+        glass.material = lanternMat;
+        scene.position.set(coords.x, wy, coords.z);
+        scene.rotation.y = faceYaw;
+        group.add(scene);
+      }).catch((error: unknown) => {
+        if (disposed) return;
+        console.warn("[the-world] Failed to load hot spring bench", error);
+        group.add(standardBench());
+      });
+    }
     if (seat.regionId === "alpine") {
       void loadNavalModel(new URL("./alpine-seat.glb.gz", import.meta.url)).then(({ scene }) => {
         if (disposed) return disposeObjectTree(scene);
@@ -164,6 +187,7 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
           ? 0.68
           : 0.18;
       lanternMat.emissiveIntensity = glowTarget;
+      springsNight.value = frame.night;
 
       const activeSeat = ctx.getActiveSeat();
       const activeSeatId = activeSeat?.kind === "scenic" ? activeSeat.id : null;

@@ -1,7 +1,5 @@
 import {
-  BoxGeometry,
   Color,
-  CylinderGeometry,
   Group,
   InstancedMesh,
   LatheGeometry,
@@ -12,7 +10,10 @@ import {
   OctahedronGeometry,
   Vector2,
 } from "three";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { RegionPlacement } from "../../engine/regions/region-contract.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import {
   MUSHROOM_CODEX_STAND,
   MUSHROOM_PATCHES,
@@ -107,44 +108,18 @@ const CAP_SPOT_OFFSETS: readonly [number, number, number][] = [
 
 const SPORES_PER_NIGHT_PATCH = 4;
 
-function createCodexSignpost(
-  wx: number,
-  wy: number,
-  wz: number,
-  geometries: { dispose(): void }[],
-  materials: { dispose(): void }[],
-): Group {
+/** 여섯 버섯을 돋을새김한 도감 안내판. 글자가 없어 언어를 따르지 않는다. */
+function createCodexSignpost(wx: number, wy: number, wz: number, night: { value: number }, isDisposed: () => boolean): Group {
   const group = new Group();
   group.position.set(wx, wy, wz);
   group.rotation.y = -0.35;
-
-  const woodMat = new MeshStandardMaterial({ color: 0x7b4c2d, roughness: 0.85 });
-  const boardMat = new MeshStandardMaterial({ color: 0xf4e3be, roughness: 0.72 });
-  const capAccentMat = new MeshStandardMaterial({ color: 0xff5a48, roughness: 0.55 });
-  materials.push(woodMat, boardMat, capAccentMat);
-
-  const postGeo = new CylinderGeometry(0.08, 0.1, 1.42, 8);
-  const boardGeo = new BoxGeometry(0.92, 0.62, 0.09);
-  const roofGeo = new BoxGeometry(1.06, 0.12, 0.24);
-  const emblemGeo = new OctahedronGeometry(0.14, 1);
-  geometries.push(postGeo, boardGeo, roofGeo, emblemGeo);
-
-  const post = new Mesh(postGeo, woodMat);
-  post.position.y = 0.71;
-  post.castShadow = true;
-
-  const board = new Mesh(boardGeo, boardMat);
-  board.position.set(0, 1.18, 0.04);
-  board.castShadow = true;
-
-  const roof = new Mesh(roofGeo, woodMat);
-  roof.position.set(0, 1.54, 0.03);
-
-  const emblem = new Mesh(emblemGeo, capAccentMat);
-  emblem.scale.set(1.2, 0.72, 1.2);
-  emblem.position.set(0, 1.66, 0.03);
-
-  group.add(post, board, roof, emblem);
+  void loadNavalModel(new URL("./codex-sign.glb.gz", import.meta.url)).then(({ scene }) => {
+    const sign = scene.getObjectByName("Sign");
+    if (isDisposed() || !(sign instanceof Mesh)) return disposeObjectTree(scene);
+    sign.material = createSpringsFinish({ uNight: night });
+    sign.castShadow = sign.receiveShadow = true;
+    group.add(scene);
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the codex sign", error));
   return group;
 }
 
@@ -242,7 +217,10 @@ export function createMushroomCodexStage(ctx: MushroomStageHostContext): Mushroo
   const standWx = placement.x + MUSHROOM_CODEX_STAND.lx;
   const standWz = placement.z + MUSHROOM_CODEX_STAND.lz;
   const standWy = ctx.getGroundHeight(standWx, standWz);
-  root.add(createCodexSignpost(standWx, standWy, standWz, ownedGeometries, ownedMaterials));
+  const signNight = { value: 0 };
+  let disposed = false;
+  const signpost = createCodexSignpost(standWx, standWy, standWz, signNight, () => disposed);
+  root.add(signpost);
 
   // 인스턴스 슬롯 수 사전 집계 (12군락 * 3송이 -> 소수 InstancedMesh로 draw call 절감)
   let totalStems = 0;
@@ -524,6 +502,7 @@ export function createMushroomCodexStage(ctx: MushroomStageHostContext): Mushroo
       const dz = frame.cameraZ - placement.z;
       const inRange = dx * dx + dz * dz <= SPRINGS_CULL_DIST_SQ;
       root.visible = inRange;
+      signNight.value = frame.night;
       if (!inRange) return;
 
       const nightOpen = isMushroomNight(frame.night, frame.timeMode);
@@ -614,6 +593,8 @@ export function createMushroomCodexStage(ctx: MushroomStageHostContext): Mushroo
       ctx.spawnBurst(node.worldX, node.worldY + 0.65, node.worldZ, species.capHex, 14);
     },
     dispose() {
+      disposed = true;
+      disposeObjectTree(signpost);
       for (const geo of ownedGeometries) geo.dispose();
       for (const mat of ownedMaterials) mat.dispose();
     },

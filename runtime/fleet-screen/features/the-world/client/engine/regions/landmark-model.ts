@@ -23,7 +23,7 @@ function load(ctx: RegionStageContext): Group | Promise<Group> {
   const id = ctx.placement.id;
   const url = urls[`../../assets/models/landmarks/${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
-  const pending = (id === "alpine" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
+  const pending = (id === "alpine" || id === "springs" ? loadNavalModel(url) : loader.loadAsync(url)).then(({ scene }) => {
     models.set(ctx, scene);
     return scene;
   }).catch((error: unknown) => {
