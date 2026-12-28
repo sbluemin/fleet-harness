@@ -1,12 +1,12 @@
 import type { Object3D, Scene } from "three";
 
 import { distanceToBrookEdge } from "./brook-geometry.js";
+import { getUnitGeometries } from "./instanced-buckets.js";
 import {
   initAmbientState,
   setupBiomeParticles,
   setupCelebrationFx,
   setupChimneySmoke,
-  setupClouds,
   setupFireflies,
   setupFlames,
   setWeather,
@@ -148,7 +148,7 @@ export function createMeadowScene(
   setupTerrainMesh(ctx);
   setupBrookWater(ctx);
   setupRoadMaterials(ctx);
-  setupClouds(ctx);
+  ctx.core.unitGeos = getUnitGeometries();
   setupGuildWindmillBlades(ctx);
   setupChimneySmoke(ctx);
   setupCelebrationFx(ctx);

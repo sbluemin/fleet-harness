@@ -38,7 +38,7 @@ export interface SwingStageSpec {
   readonly nodes: readonly SwingNode[];
   /** 떨어져도 되는 횟수. 이보다 더 떨어지면 도전이 끝난다. */
   readonly leaves: number;
-  /** 완벽 기준 시간(초). 한 번도 떨어지지 않고 이 안에 종을 울린다. */
+  /** 완벽 기준 시간(초). 한 번도 떨어지지 않고 이 안에 종을 울린다. 3단계에는 완벽 보상이 없어 쓰지 않는다. */
   readonly parSec: number;
   readonly catchR: number;
   /** 갈색 덩굴이 버티는 시간(초). */
@@ -71,7 +71,7 @@ function build(legs: readonly (readonly Step[])[], sway: number): readonly Swing
 
 export const SWING_STAGES: Readonly<Record<SwingStage, SwingStageSpec>> = {
   1: {
-    stage: 1, leaves: 5, parSec: 20, catchR: 1.7, snapSec: 0, previewSec: 1.1,
+    stage: 1, leaves: 5, parSec: 15, catchR: 1.7, snapSec: 0, previewSec: 1.1,
     nodes: build([
       [[5.6, 6.8, "green"], [12.6, 7.0, "green"], [19.6, 7.3, "green"]],
       [[5.6, 8.0, "green"], [12.6, 8.2, "green"], [19.6, 8.6, "green"]],

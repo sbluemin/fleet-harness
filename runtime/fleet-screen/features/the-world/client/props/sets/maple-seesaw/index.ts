@@ -13,7 +13,7 @@ export default {
       description: { ko: "금빛 잎맥 끝에 첫 등불을 작게 매달았어요.", en: "Your first lantern hangs from a gold-veined maple leaf." },
       hint: { ko: "단풍 널뛰기 1단계에서 성공하세요.", en: "Clear tier 1 of Maple Seesaw." },
       palette: [0.25, "violet", "teal"],
-      effect: { motion: "fall", spark: "leaf", colors: [0xff6a2b, 0xffd166] },
+      effect: { motion: "fall", spark: "leaf", colors: [0xdf3d16, 0xffc23d] },
       unlock: { kind: "record", id: cleared, min: 1 },
     },
     {
@@ -22,7 +22,7 @@ export default {
       description: { ko: "널을 구르던 박자대로 단풍잎이 내려앉아요.", en: "Maple leaves settle in the rhythm of your jumps." },
       hint: { ko: "단풍 널뛰기 1단계를 완벽하게 성공하세요.", en: "Clear tier 1 of Maple Seesaw perfectly." },
       palette: [0.25, "gold", "plum"],
-      effect: { motion: "rise", spark: "leaf", colors: [0xf0562a, 0xffc04d] },
+      effect: { motion: "rise", spark: "leaf", colors: [0xd4351a, 0xffb02e] },
       unlock: { kind: "record", id: perfect, min: 1 },
     },
     {
@@ -32,7 +32,7 @@ export default {
       hint: { ko: "단풍 널뛰기 2단계에서 성공하세요.", en: "Clear tier 2 of Maple Seesaw." },
       scale: 0.92,
       palette: [0.3, "teal", "berry"],
-      effect: { motion: "stream", spark: "leaf", colors: [0xff7a1f, 0xffe08a] },
+      effect: { motion: "stream", spark: "leaf", colors: [0xe8480c, 0xffcf4a] },
       unlock: { kind: "record", id: cleared, min: 2 },
     },
     {
@@ -41,7 +41,7 @@ export default {
       description: { ko: "밤마다 등불을 띄우던 여우불이 제독을 따라왔어요.", en: "The foxfire that floats the lanterns has followed you home." },
       hint: { ko: "단풍 널뛰기 2단계를 완벽하게 성공하세요.", en: "Clear tier 2 of Maple Seesaw perfectly." },
       palette: [0.3, "sky", "lilac"],
-      effect: { motion: "orbit", spark: "flame", colors: [0xff7a1a, 0xffe29a] },
+      effect: { motion: "orbit", spark: "flame", colors: [0xf0500a, 0xffd257] },
       unlock: { kind: "record", id: perfect, min: 2 },
     },
     {
@@ -51,7 +51,7 @@ export default {
       hint: { ko: "단풍 널뛰기 3단계에서 성공하세요.", en: "Clear tier 3 of Maple Seesaw." },
       palette: [0.25, "violet", "sea"],
       effect: {
-        motion: "rise", spark: "flame", colors: [0xff5a1f, 0xfff0b8], center: [0, 0.2, -0.16], radius: 0.6,
+        motion: "rise", spark: "flame", colors: [0xe8330f, 0xffdc7a], center: [0, 0.2, -0.16], radius: 0.6,
         signature: () => import("./nine-tails-flame.js"),
       },
       unlock: { kind: "record", id: cleared, min: 3 },

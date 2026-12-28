@@ -54,6 +54,10 @@ import {
 } from "../world-sky-palette.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { createGroundHaloLayer } from "./ground-halos.js";
+import { createFarClouds } from "./horizon/far-clouds.js";
+import { createFarRange } from "./horizon/far-range.js";
+import type { FarSkyUniforms } from "./horizon/far-sky-uniforms.js";
+import { plantRimWoods, type RimWoods } from "./horizon/rim-woods.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   WORLD_AURORA_BOTTOM_RADIUS,
@@ -137,18 +141,6 @@ float fbmCloud(vec2 p) {
   return v;
 }
 
-// 봉우리는 뾰족하고 안부는 둥근 산 능선(0..1). 주파수가 정수라 방위각 한 바퀴에서 이어진다.
-float ridgeline(float az, vec4 freq, vec4 phase) {
-  vec4 crest = 1.0 - abs(sin(az * freq * 0.5 + phase));
-  return dot(crest * crest, vec4(0.50, 0.27, 0.15, 0.08));
-}
-
-// 능선 아래로 갈라져 내려오는 산줄기의 좌우 면(-1..1)
-float spurShade(float az, float below, float freq, float lean) {
-  float fold = az * freq + sin(az * 5.0) * 1.4 + below * lean * 6.0;
-  return clamp(sin(fold) * 1.6 + sin(fold * 2.0 + below * 90.0) * 0.5, -1.0, 1.0);
-}
-
 void main() {
   vec3 dir = normalize(vWorldDir);
   vec3 sun = normalize(uSunDir);
@@ -187,20 +179,20 @@ void main() {
     }
   }
 
-  // 부드러운 지브리풍 솜사탕 뭉게구름 (0 추가 draw call, 지평선 자연 페이드)
+  // 뭉게구름은 horizon/far-clouds.ts가 그린다. 돔에는 그 위의 새털구름과 흐린 날의 구름층만 둔다.
   if (dir.y > 0.04) {
     vec2 cloudUv = dir.xz / (dir.y + 0.22);
     vec2 drift = vec2(uTime * 0.011, uTime * 0.005);
-    float cBase = fbmCloud(cloudUv * 0.85 + drift);
-    float cDetail = fbmCloud(cloudUv * 1.95 - drift * 1.35 + vec2(4.2, 9.1));
-    float density = smoothstep(0.47, 0.78, cBase * 0.76 + cDetail * 0.34 + uOvercast * 0.16);
+    // 맑을수록 바람 방향으로 길게 늘여 결을 만든다.
+    vec2 combed = mix(mat2(0.62, 0.55, -1.35, 1.52) * cloudUv, cloudUv * 0.85, uOvercast);
+    float cBase = fbmCloud(combed + drift);
+    float cDetail = fbmCloud(combed * 2.3 - drift * 1.35 + vec2(4.2, 9.1));
+    float density = smoothstep(0.47, mix(0.92, 0.78, uOvercast), cBase * 0.76 + cDetail * 0.34 + uOvercast * 0.16);
     float horizonFade = smoothstep(0.05, 0.23, dir.y) * (1.0 - smoothstep(0.55, 0.98, dir.y));
-    float cloudAlpha = density * horizonFade * mix(0.92, 0.36, uNight);
+    float cloudAlpha = density * horizonFade * mix(mix(0.62, 0.92, uOvercast), 0.36, uNight);
 
     if (cloudAlpha > 0.004) {
-      // 태양 방향 샘플링으로 구름 윗면(하이라이트)과 아랫면(파스텔 그림자) 입체감 부여
-      float cLit = fbmCloud((cloudUv + sun.xz * 0.16) * 0.85 + drift);
-      float shade = clamp(0.55 + (cBase - cLit) * 2.4 + max(sunDot, 0.0) * 0.25, 0.0, 1.0);
+      float shade = clamp(0.55 + (cDetail - 0.5) * 0.9 + max(sunDot, 0.0) * 0.25, 0.0, 1.0);
 
       vec3 dayTop = vec3(1.00, 0.99, 0.96);
       vec3 dayUnder = vec3(0.58, 0.75, 0.94);
@@ -221,73 +213,10 @@ void main() {
     }
   }
 
-  // 3겹 원경 산맥 실루엣 (정수 배수 방위각으로 360° 이음새 0 + 대기 원근 안개 그라데이션)
+  // 산은 horizon/far-range.ts가 그린다. 여기서는 열린 동쪽 수평선의 옅은 바다 안개와 낮은 구름 띠만 남긴다.
   if (dir.y > -0.06 && dir.y < 0.17) {
     float az = atan(dir.z, dir.x);
-
-    // 동쪽(+x)은 바다다. ±35°는 산을 수평선 아래로 내려 열고, 고산이 있는 서쪽은 가장 높게 세운다.
     float seaOpen = 1.0 - smoothstep(0.61, 1.05, abs(az));
-    float westRise = smoothstep(2.1, 2.8, abs(az));
-
-    // 1겹 (최원경 알프스 설산 능선)
-    float hFar = 0.052 + 0.020 * sin(az * 3.0 + 0.6) + 0.086 * ridgeline(az, vec4(5.0, 11.0, 23.0, 47.0), vec4(0.3, 1.9, 0.8, 2.4));
-    hFar = mix(hFar * (1.0 + 0.26 * westRise), -0.09, seaOpen);
-    float mFar = 1.0 - smoothstep(hFar - 0.0016, hFar + 0.0016, dir.y);
-
-    // 2겹 (중원경 산줄기)
-    float hMid = 0.034 + 0.016 * sin(az * 4.0 + 2.2) + 0.050 * ridgeline(az, vec4(7.0, 16.0, 31.0, 61.0), vec4(1.4, 0.2, 2.7, 1.1));
-    hMid = mix(hMid, -0.09, seaOpen);
-    float mMid = 1.0 - smoothstep(hMid - 0.0016, hMid + 0.0016, dir.y);
-
-    // 3겹 (근원경 숲 언덕 능선: 둥근 언덕 위에 나무 끝이 잘게 돋는다)
-    float treeTips = abs(sin(az * 170.0 + sin(az * 37.0) * 2.0)) * (0.5 + 0.5 * sin(az * 29.0 + 0.7));
-    float hNear = 0.030
-      + 0.013 * sin(az * 5.0 - 0.9)
-      + 0.008 * cos(az * 11.0 + 1.8)
-      + 0.004 * sin(az * 21.0 + 0.7)
-      + 0.0028 * treeTips;
-    hNear = mix(hNear, -0.09, seaOpen);
-    float mNear = 1.0 - smoothstep(hNear - 0.0014, hNear + 0.0014, dir.y);
-
-    // 능선에서 비스듬히 흘러내리는 산줄기의 해 받는 면과 그늘진 면
-    float sunSide = clamp(dot(vec2(-dir.z, dir.x), sun.xz) * 2.2, -1.0, 1.0);
-    float farSpur = spurShade(az, hFar - dir.y, 23.0, 9.0) * sunSide * smoothstep(0.0, 0.05, dir.y);
-    float midSpur = spurShade(az, hMid - dir.y, 31.0, 13.0) * sunSide * smoothstep(0.0, 0.035, dir.y);
-
-    vec3 farDay = mix(vec3(0.46, 0.72, 0.96), uSkyHorizon, 0.50);
-    vec3 farSet = mix(vec3(0.68, 0.50, 0.64), uSkyHorizon, 0.52);
-    vec3 farNight = mix(vec3(0.042, 0.068, 0.135), uSkyHorizon, 0.58);
-    vec3 cFar = mix(mix(farDay, farSet, sunset), farNight, smoothstep(0.42, 0.92, uNight));
-    // 최원경 봉우리 정상에 은은한 설산 햇살 림 (야간에는 완전 소거해 지평선 밝은 띠 방지)
-    float ridgeSnow = smoothstep(hFar - 0.030 - 0.010 * farSpur, hFar - 0.008, dir.y) * smoothstep(0.075, 0.115, hFar);
-    cFar *= 1.0 + farSpur * 0.13;
-    cFar = mix(cFar, vec3(1.02, 1.03, 1.05) * (1.0 + farSpur * 0.12) * (1.0 - uOvercast * 0.26), ridgeSnow * mix(0.62, 0.30, sunset) * (1.0 - smoothstep(0.25, 0.85, uNight)));
-
-    vec3 midDay = mix(vec3(0.26, 0.55, 0.84), uSkyHorizon, 0.34);
-    vec3 midSet = mix(vec3(0.49, 0.35, 0.52), uSkyHorizon, 0.34);
-    vec3 midNight = mix(vec3(0.028, 0.046, 0.095), uSkyHorizon, 0.40);
-    vec3 cMid = mix(mix(midDay, midSet, sunset), midNight, smoothstep(0.42, 0.92, uNight));
-
-    cMid *= 1.0 + midSpur * 0.12;
-
-    vec3 nearDay = mix(vec3(0.20, 0.52, 0.58), uSkyHorizon, 0.28);
-    vec3 nearSet = mix(vec3(0.42, 0.30, 0.42), uSkyHorizon, 0.28);
-    vec3 nearNight = mix(vec3(0.020, 0.034, 0.070), uSkyHorizon, 0.28);
-    vec3 cNear = mix(mix(nearDay, nearSet, sunset), nearNight, smoothstep(0.42, 0.92, uNight));
-
-    // 산기슭 대기 원근 안개 그라데이션 (176m 외곽 3D 언덕의 대기 원근과 자연스럽게 이어지도록 부드럽게 블렌딩)
-    float nightBlendBoost = smoothstep(0.45, 0.95, uNight) * 0.16;
-    float baseMistFar = (1.0 - smoothstep(-0.01, 0.085, dir.y)) * (0.58 + nightBlendBoost);
-    float baseMistMid = (1.0 - smoothstep(-0.01, 0.060, dir.y)) * (0.48 + nightBlendBoost);
-    float baseMistNear = (1.0 - smoothstep(-0.02, 0.030, dir.y)) * (0.46 + nightBlendBoost * 0.60);
-
-    // 지평선 아래에서는 산 띠를 완전히 거두어 골짜기 사이에 경계선이 남지 않게 한다.
-    float ridgeFoot = smoothstep(-0.06, -0.01, dir.y);
-    col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar * ridgeFoot);
-    col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid * ridgeFoot);
-    col = mix(col, mix(cNear, uSkyHorizon, baseMistNear), mNear * ridgeFoot);
-
-    // 열린 수평선 위의 옅은 바다 안개와 낮은 뭉게구름
     if (seaOpen > 0.001) {
       vec3 seaCloud = mix(mix(vec3(1.00, 0.99, 0.97), vec3(1.05, 0.80, 0.60), sunset), vec3(0.20, 0.28, 0.46), smoothstep(0.42, 0.92, uNight));
       seaCloud = mix(seaCloud, uSkyHorizon, 0.30 + uOvercast * 0.40);
@@ -639,20 +568,31 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const sunDir = new Vector3(0.64, 0.84, 0.38).normalize();
   const avatarWorldTint = new Vector3(1.02, 1.01, 0.99);
 
+  const farSky: FarSkyUniforms = {
+    uSkyTop: { value: uSkyTop },
+    uSkyHorizon: { value: uSkyHorizon },
+    uSunDir: { value: sunDir },
+    uSunColor: { value: new Color() },
+    uSkyLight: { value: new Color() },
+    uGroundLight: { value: new Color() },
+    uFogDensity: { value: WORLD_FOG_DENSITY_INITIAL },
+    uOvercast: { value: 0 },
+    uSnow: { value: 0 },
+    uNight: { value: 0 },
+    uTime: { value: 0 },
+  };
+  const farRange = createFarRange(farSky);
+  const farClouds = createFarClouds(farSky);
+  let rimWoods: RimWoods | undefined;
+  group.add(farRange.group, farClouds.mesh);
+
   const skyGeo = new SphereGeometry(WORLD_SKY_DOME_RADIUS, 24, 14);
   const skyMat = new ShaderMaterial({
     glslVersion: GLSL3,
     side: BackSide,
     depthWrite: false,
     fog: false,
-    uniforms: {
-      uSkyTop: { value: uSkyTop },
-      uSkyHorizon: { value: uSkyHorizon },
-      uOvercast: { value: 0 },
-      uSunDir: { value: sunDir },
-      uNight: { value: 0 },
-      uTime: { value: 0 },
-    },
+    uniforms: { ...farSky },
     vertexShader: SKY_VERTEX,
     fragmentShader: SKY_FRAGMENT,
   });
@@ -1412,6 +1352,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     },
     setGroundHeightSampler(sampler) {
       sampleGroundHeight = sampler;
+      rimWoods ??= plantRimWoods(group, farSky, sampler);
     },
     getPrewarmTextures() {
       return [sakuraTex, snowTex, rainTex, rainRippleTex, warmGroundGlowTex];
@@ -1560,9 +1501,14 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       fogMix += (fogTarget - fogMix) * wLerp;
       if (fogMix > 0.002) fog.density += fogMix * 0.055;
       else fogMix = fogTarget;
-      skyMat.uniforms["uNight"]!.value = night;
-      skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
-      skyMat.uniforms["uTime"]!.value = elapsed;
+      farSky.uFogDensity.value = fog.density;
+      farSky.uNight.value = night;
+      farSky.uOvercast.value = rainMix + snowMix * 0.48;
+      farSky.uSnow.value = snowMix;
+      farSky.uTime.value = elapsed;
+      farSky.uSunColor.value.copy(dirLight.color).multiplyScalar(dirLight.intensity);
+      farSky.uSkyLight.value.copy(hemiLight.color).multiplyScalar(hemiLight.intensity);
+      farSky.uGroundLight.value.copy(hemiLight.groundColor).multiplyScalar(hemiLight.intensity);
 
       const twilightWarmth = smoothstep01((night - 0.10) / 0.32);
       const deepNightWarmth = Math.max(0, (night - 0.38) / 0.62);
@@ -1912,6 +1858,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       }
     },
     dispose() {
+      rimWoods?.dispose();
+      farRange.dispose();
+      farClouds.dispose();
       skyGeo.dispose();
       skyMat.dispose();
       fireflyGeo.dispose();

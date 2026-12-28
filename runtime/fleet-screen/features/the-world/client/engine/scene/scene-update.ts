@@ -7,10 +7,9 @@ import {
   updateBiomeParticles,
   updateCelebrationFx,
   updateChimneySmoke,
-  updateClouds,
   updateFireflies,
   updateFlames,
-  updateSmokeAndCloudTint,
+  updateSmokeTint,
   updateWeatherStrength,
 } from "./scene-ambient.js";
 import type { SceneContext } from "./scene-context.js";
@@ -91,7 +90,7 @@ export function updateScene(
   updateTerrainTint(ctx, frame);
   updateAtmosphereColors(ctx, frame);
   updateHorizonTint(ctx, frame);
-  updateSmokeAndCloudTint(ctx, frame);
+  updateSmokeTint(ctx, frame);
   updatePondWater(ctx, frame);
   updateLighthouseBeam(ctx, frame);
   contactShadowMat.opacity = 0.94 - nightFactor * 0.26;
@@ -137,7 +136,6 @@ export function updateScene(
 
   matWindow.emissiveIntensity = 0.12 + nightFactor * 1.45;
   matLanternGlass.emissiveIntensity = 0.18 + nightFactor * 1.85;
-  updateClouds(ctx, frame);
   updateBrookWater(ctx, frame);
   updateRoadRibbon(ctx, frame);
 

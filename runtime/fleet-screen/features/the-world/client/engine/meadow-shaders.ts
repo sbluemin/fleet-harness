@@ -9,7 +9,6 @@ import {
   WORLD_RIM_MIST_START_RADIUS,
   WORLD_RIM_RIDGE_SHADE_END_RADIUS,
   WORLD_RIM_RISE_END_RADIUS,
-  WORLD_RIM_SHOULDER_PEAK_RADIUS,
   WORLD_RIM_VALLEY_MIST_END_RADIUS,
   WORLD_ROAD_BROOK_FADE_HALF_X,
   worldGlslFloat,
@@ -988,22 +987,6 @@ float terrainGully(vec2 p) {
   float b = 1.0 - abs(terrainNoise(p * 0.054 + 9.0) * 2.0 - 1.0);
   return a * a * a * 0.68 + b * b * b * 0.32;
 }
-const float TERRAIN_WOOD_COLUMNS = ${worldGlslFloat(Math.round((Math.PI * 2 * WORLD_RIM_SHOULDER_PEAK_RADIUS) / 3.4))};
-const float TERRAIN_WOOD_COLUMNS_B = ${worldGlslFloat(Math.round((Math.PI * 2 * WORLD_RIM_SHOULDER_PEAK_RADIUS) / 2.8))};
-// 칸마다 한 그루인 뾰족한 나무. x는 덮는 정도, y는 밑동(0)에서 끝(1)까지의 높이다.
-// 군락 가장자리(mass가 낮은 곳)로 갈수록 드문드문 서고, 멀어 한 화소보다 작아지면 평균 농도로 잦아든다.
-vec2 terrainConifer(vec2 uv, float mass, float pixel) {
-  vec2 cell = floor(uv);
-  float seed = terrainHash(cell + 0.5);
-  float stand = step(0.38 + fract(seed * 29.9) * 0.36, mass);
-  vec2 p = uv - cell;
-  float size = 0.48 + 0.32 * fract(seed * 17.3);
-  float h = (p.y - (1.0 - size) * fract(seed * 73.1)) / size;
-  float halfWidth = 0.44 * size * clamp(1.0 - h, 0.0, 1.0);
-  float blur = clamp(pixel, 0.02, 0.6);
-  float shape = 1.0 - smoothstep(-blur * 0.5, blur * 0.5, abs(p.x - 0.5 - (fract(seed * 41.7) - 0.5) * (1.0 - 0.88 * size)) - halfWidth);
-  return vec2(stand * mix(shape * step(0.0, h) * step(h, 1.0), 0.20, smoothstep(0.40, 0.60, blur)), clamp(h, 0.0, 1.0));
-}
 `;
 
 export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
@@ -1067,58 +1050,20 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           float pavingWeight = 1.0 - smoothstep(3.8 * 3.8, 5.2 * 5.2, plazaR2);
           diffuseColor.rgb *= mix(vec3(1.0), paving * 1.6, pavingWeight);
         }
-        // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
-        float outerDistColor = length(vTerrainWorldPos.xz);
+        // 이동 반경 밖 앞 능선. 지역색은 정점 색이 정하고 여기서는 골과 등성이, 숲 바닥의 그늘만 새긴다.
+        float outerDistColor = length(tXZ);
         float hillMask = smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RIDGE_SHADE_END_RADIUS)}, outerDistColor);
-        float hAng = 0.0;
-        float woods = 0.0;
-        float woodFloor = 0.0;
-        vec2 woodTree = vec2(0.0);
         float gully = 0.0;
         float spur = 0.0;
         if (hillMask > 0.001) {
-          hAng = atan(vTerrainWorldPos.z, vTerrainWorldPos.x);
-          float ridgeFold = sin(hAng * 14.0 + outerDistColor * 0.022 + sin(hAng * 7.0) * 0.8) * 0.5 + 0.5;
-          float slopeStrata = sin(vTerrainWorldPos.y * 0.12 + sin(hAng * 9.0 + outerDistColor * 0.015) * 1.4) * 0.5 + 0.5;
-          float hPatch1 = sin(vTerrainWorldPos.x * 0.042 + cos(vTerrainWorldPos.z * 0.038) * 1.8) * 0.5 + 0.5;
-          float hPatch2 = cos((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.085) * 0.5 + 0.5;
-          float hGrain = (hPatch1 * 0.42 + hPatch2 * 0.23 + ridgeFold * 0.35) * 2.0 - 1.0;
-          // 원경 수목(y~15m) 위로 기슭-중턱-능선 3단 고도 대역이 읽히도록 전이 구간 설정
-          float foothillBand = 1.0 - smoothstep(12.0, 44.0, vTerrainWorldPos.y);
-          float highRidgeBand = smoothstep(34.0, 68.0, vTerrainWorldPos.y);
-          float slopeSteep = clamp(1.0 - vTerrainWorldNormal.y, 0.0, 1.0);
-          vec3 foothillShade = mix(vec3(0.72, 0.82, 0.83), vec3(0.64, 0.70, 0.86), uNight);
-          foothillShade = mix(foothillShade, vec3(0.66, 0.64, 0.78), uSunset * 0.78);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * foothillShade, hillMask * foothillBand * 0.66);
-          vec3 upperRidgeTint = mix(vec3(0.62, 0.76, 0.72), vec3(0.38, 0.50, 0.66), uNight);
-          upperRidgeTint = mix(upperRidgeTint, vec3(0.84, 0.64, 0.61), uSunset * 0.76);
-          diffuseColor.rgb = mix(diffuseColor.rgb, upperRidgeTint, hillMask * highRidgeBand * (0.40 + slopeStrata * 0.14));
-          diffuseColor.rgb *= 1.0 + (hGrain * 0.135 - slopeSteep * 0.18) * hillMask;
-          // 산자락을 덮는 먼 숲: 둘레·바깥 방향 좌표에 나무를 한 그루씩 세워 안쪽에서 볼 때 곧게 선다.
-          float woodMass = terrainNoise(tXZ * 0.031 + 19.1) * 0.66 + tMid * 0.34;
-          // 칸 수가 정수라 각도가 한 바퀴 도는 서쪽에서도 나무가 잘리지 않는다. 화소 크기도 각도 대신 위치에서 구한다.
-          float woodTurn = hAng / 6.2831853 + 0.5;
-          vec2 across = vec2(-tXZ.y, tXZ.x) / (outerDistColor * outerDistColor * 6.2831853);
-          float turnPixel = abs(dot(across, dFdx(tXZ))) + abs(dot(across, dFdy(tXZ)));
-          vec2 rowA = terrainConifer(vec2(woodTurn * TERRAIN_WOOD_COLUMNS, outerDistColor * 0.135), woodMass, turnPixel * TERRAIN_WOOD_COLUMNS);
-          vec2 rowB = terrainConifer(vec2(woodTurn * TERRAIN_WOOD_COLUMNS_B + 4096.0, outerDistColor * 0.153 + 0.6), woodMass, turnPixel * TERRAIN_WOOD_COLUMNS_B);
-          woodTree = rowB.x > rowA.x ? rowB : rowA;
-          woods = hillMask * (1.0 - smoothstep(30.0, 54.0, vTerrainWorldPos.y));
-          // 가까이서나 비탈을 스치듯 볼 때는 땅에 누운 그림으로 보이므로 나무 모양은 지우고 숲 그늘만 남긴다.
-          vec3 toEye = cameraPosition - vTerrainWorldPos;
-          float eyeDist = length(toEye);
-          woodTree.x *= smoothstep(130.0, 205.0, eyeDist) * smoothstep(0.10, 0.26, dot(toEye, normalize(vTerrainWorldNormal)) / eyeDist);
-          // 나무 사이 바닥도 숲이 짙을수록 그늘진다.
-          woodFloor = smoothstep(0.46, 0.66, woodMass) * woods;
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.70, 0.84, 0.72), woodFloor * 0.70);
-          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.36, 0.56, 0.44), vec3(0.62, 0.82, 0.58), woodTree.y), woodTree.x * woods * 0.80);
-          // 능선 사이로 갈라져 내려오는 골
+          // 발밑 풀밭용 볕풀 얼룩은 멀리서 번진 물감처럼 보이므로 절반 넘게 거둔다.
+          diffuseColor.rgb /= mix(vec3(1.0), pastureTint, tGrass * hillMask * 0.65);
           float gullyDepth = terrainGully(tXZ);
           gully = gullyDepth * hillMask;
-          diffuseColor.rgb *= 1.0 - gully * 0.22;
           // 해 쪽으로 몇 걸음 옮긴 골 깊이와 견주어 등성이의 볕면(+)과 그늘면(-)을 가른다.
           spur = clamp((terrainGully(tXZ + vec2(9.0, 7.5)) - gullyDepth) * 2.6, -1.0, 1.0) * hillMask;
-          diffuseColor.rgb *= 1.0 + spur * 0.15;
+          diffuseColor.rgb *= (1.0 - gully * 0.20) * (1.0 + spur * 0.17);
+          diffuseColor.rgb *= 1.0 + (tFine - 0.5) * 0.22 * hillMask;
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
@@ -1156,7 +1101,7 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           );
           // 외곽 언덕 겨울 설선(snowline): 원경 수목 위로 서리 낀 침엽·청회 사면(y<34)에서 설선(y=26..56) 위 맑은 적설 봉우리로 점진 전이
           if (hillMask > 0.001) {
-            float snowWave = (sDrift1 * 0.6 + sDrift2 * 0.4 - 0.5) * 9.0 + sin(hAng * 11.0) * 5.2;
+            float snowWave = (sDrift1 * 0.6 + sDrift2 * 0.4 - 0.5) * 9.0 ;
             float snowlineT = smoothstep(26.0, 56.0, vTerrainWorldPos.y + snowWave);
             float gentleSlope = smoothstep(0.76, 0.96, vTerrainWorldNormal.y);
             float hillSnowCovDay = clamp(mix(0.14, 0.90, snowlineT) + gentleSlope * 0.09 * snowlineT, 0.12, 0.94);
@@ -1172,13 +1117,9 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
             snowTint = mix(snowTint, mix(peakSnowDay, peakSnowNight, uNight), hillMask);
           }
           diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
-          // 눈 덮인 언덕에도 골의 푸른 그늘과 눈을 인 숲 띠가 남는다.
+          // 눈 덮인 언덕에도 골의 푸른 그늘이 남는다.
           diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.26, 0.44, 0.74), vec3(0.42, 0.55, 0.78), uNight), min(1.0, gully * 0.60 + max(-spur, 0.0)) * uSnow);
           diffuseColor.rgb *= 1.0 + max(spur, 0.0) * 0.10 * uSnow;
-          vec3 woodNight = mix(vec3(1.0), vec3(0.62, 0.74, 0.96), uNight);
-          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.72, 0.80), woodFloor * 0.60 * uSnow);
-          vec3 snowTree = mix(vec3(0.020, 0.085, 0.055), vec3(0.50, 0.62, 0.66), smoothstep(0.52, 0.92, woodTree.y) * 0.75);
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowTree * woodNight, woodTree.x * woods * 0.88 * uSnow);
         }
         `;
 
@@ -1195,9 +1136,9 @@ export const TERRAIN_FOG_FRAGMENT = /* glsl */ `
         if (outerT > 0.001) {
           float valleyMist = smoothstep(22.0, 2.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_VALLEY_MIST_END_RADIUS)}, outerDist);
           float crestVeil = smoothstep(40.0, 72.0, vTerrainWorldPos.y) * smoothstep(${worldGlslFloat(WORLD_RIM_MIST_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_RISE_END_RADIUS)}, outerDist);
-          float midAtmo = outerT * mix(0.14, 0.11, uNight);
-          float valleyAtmo = valleyMist * mix(0.18, 0.12, uNight);
-          float crestAtmo = crestVeil * mix(0.22, 0.16, uNight);
+          float midAtmo = outerT * mix(0.06, 0.08, uNight);
+          float valleyAtmo = valleyMist * mix(0.12, 0.10, uNight);
+          float crestAtmo = crestVeil * mix(0.08, 0.10, uNight);
           vec3 layeredAtmoColor = mix(uAtmoColor, uAtmoHighColor, clamp(crestVeil * 0.88, 0.0, 1.0));
           float atmoStrength = clamp(midAtmo + valleyAtmo + crestAtmo, 0.0, 0.36);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, layeredAtmoColor, atmoStrength);

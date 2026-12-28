@@ -15,6 +15,7 @@ import {
 } from "three";
 
 import tuft from "../../assets/models/grass/meadow.json";
+import { rimLeafPalette } from "../horizon/rim-hills.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import { queueMeadowTree } from "../meadow-tree-models.js";
@@ -141,8 +142,6 @@ const FLOWER_COLORS = [
 const HORIZON_FRONT_COUNT = WORLD_HORIZON_FRONT_COUNT;
 const HORIZON_BACK_COUNT = WORLD_HORIZON_BACK_COUNT;
 const HORIZON_TREE_COUNT = HORIZON_FRONT_COUNT + HORIZON_BACK_COUNT;
-const horizonPaletteNear = [0x285a3d, 0x326a46, 0x3d754c, 0x224e37, 0x44784a, 0x2c6047] as const;
-const horizonPaletteFar = [0x3f7a52, 0x4a8860, 0x387049, 0x569468, 0x447f58, 0x3c755a] as const;
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initVegetationState(ctx: SceneContext): void {
@@ -626,6 +625,8 @@ export function plantHorizonForest(ctx: SceneContext): void {
     const tz = Math.sin(ang) * distR;
     const groundY = getTerrainBaseHeight(ctx, tx, tz);
     if (groundY < 0.2) continue;
+    const leaves = rimLeafPalette(tx, tz, hash2(i * 5.77, 3.31));
+    if (!leaves) continue;
     // 외곽 언덕 랜드마크 2곳(서쪽 등대 · 동쪽 정자) 정상 시야 확보
     if (
       Math.hypot(tx - OUTER_LIGHTHOUSE_POS.x, tz - OUTER_LIGHTHOUSE_POS.z) < 12.0
@@ -668,8 +669,7 @@ export function plantHorizonForest(ctx: SceneContext): void {
     const crownIdx = isBroad ? broadPlanted : coniferPlanted;
     crownInst.setMatrixAt(crownIdx, horizonDummy.matrix);
 
-    const pal = isBackLayer ? horizonPaletteFar : horizonPaletteNear;
-    horizonColorScratch.setHex(pal[Math.floor(hash2(i * 8.17, 5.29) * pal.length) % pal.length]!);
+    horizonColorScratch.setHex(leaves[Math.floor(hash2(i * 8.17, 5.29) * leaves.length) % leaves.length]!);
     // 앞층(짙고 선명) · 뒤층(밝고 서늘) 명암 대비가 섞이지 않도록 절제된 미세 변주 적용
     horizonColorScratch.offsetHSL(
       (hash2(i * 1.37, 9.91) - 0.5) * 0.025,

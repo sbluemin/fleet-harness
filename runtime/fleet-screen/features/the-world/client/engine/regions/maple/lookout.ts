@@ -1,72 +1,47 @@
-import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
-import { landmark } from "../landmark-model.js";
-import type { RegionMaterialPalette, RegionStageContext } from "../region-contract.js";
-import { CHART, CHART_YAW, FRONT, hill, LAMPS, SCOPE } from "./maple-layout.js";
+import { Group, Matrix4 } from "three";
+import type { RegionStageContext } from "../region-contract.js";
+import { FRONT, hill, LAMPS } from "./maple-layout.js";
+import type { Stonework, StoneworkPart } from "./stonework.js";
 
-const NAVY = 0x132c52;
-const shadow = { castShadow: true, receiveShadow: true };
+const STEPS = { u: 4, v: 22.4, count: 12, pitch: 0.75 } as const;
+const CURBS = [1.36, 6.64] as const;
 
-function addChart(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
-  for (const x of [-1.36, 1.36]) {
-    b.addBox(m.timber, [x, 1.57, 0], [0.22, 3.25, 0.22], undefined, shadow);
-    b.addOctahedron(m.brass, [x, 3.34, 0], [0.36, 0.6, 0.36]);
+/** 오르막의 돌계단. 단마다 땅 높이에 묻고, 볼은 이웃한 두 단의 기울기를 따라 이어 붙인다. */
+function stairs(ctx: RegionStageContext, stonework: Stonework): Group {
+  const pieces: [StoneworkPart, Matrix4][] = [];
+  function height(u: number, v: number): number {
+    const p = hill(u, v);
+    return ctx.groundHeight(p.x, p.z);
   }
-  b.addBox(m.timber, [0, 2.06, 0], [3.9, 2.21, 0.3], undefined, shadow);
-  b.addBox(m.accent, [0, 2.06, 0.16], [3.63, 1.96, 0.04], undefined, { color: NAVY });
-  for (const y of [1.1, 3.02]) b.addBox(m.brass, [0, y, 0.19], [3.62, 0.056, 0.06]);
-  // 북두칠성. 두 끝별에서 시작해 국자 손잡이까지 이어진다.
-  const stars = [[1.43, 2.36], [1.21, 1.56], [0.3, 1.48], [0.07, 2.13], [-0.5, 2.34], [-1.01, 2.64], [-1.56, 2.53]] as const;
-  for (const [i, [x, y]] of stars.entries()) {
-    b.addOctahedron(m.lanternGlass, [x, y, 0.25], [0.12, 0.34, 0.1]);
-    b.addOctahedron(m.lanternGlass, [x, y, 0.25], [0.26, 0.1, 0.1]);
-    const [u, v] = stars[i === 0 ? 3 : i - 1]!;
-    b.addBox(m.brass, [(x + u) / 2, (y + v) / 2, 0.206], [Math.hypot(x - u, y - v), 0.032, 0.027], [0, 0, Math.atan2(y - v, x - u)]);
+  function place(part: StoneworkPart, u: number, v: number, slope = 0): void {
+    const { x, z } = hill(u, v);
+    const matrix = new Matrix4().makeRotationY(FRONT);
+    // 옆면은 곧게 선 채 앞뒤로만 기울도록 z축에 높이를 섞는다.
+    matrix.elements[9] = slope;
+    pieces.push([part, matrix.setPosition(x, height(u, v), z)]);
   }
-}
-
-function addTripod(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
-  for (let i = 0; i < 3; i++) {
-    b.withFrame(0, 0, 0, i * Math.PI * 2 / 3, 1, () => {
-      b.addBox(m.timber, [0, 0.89, 0.42], [0.17, 1.89, 0.17], [0.44, 0, 0], shadow);
+  const { u, v, count, pitch } = STEPS;
+  for (let i = 0; i < count; i++) {
+    const at = v + i * pitch;
+    place((["Step0", "Step2", "Step1"] as const)[i % 3]!, u, at);
+    CURBS.forEach((side, k) => {
+      const slope = (height(side, at + pitch / 2) - height(side, at - pitch / 2)) / pitch;
+      place((i + k) % 3 ? "Curb0" : "Curb1", side, at, slope);
     });
   }
-  b.addCylinder(m.brass, [0, 1.86, 0], [0.48, 0.5, 0.48]);
-  b.addCylinder(m.accent, [0, 2.18, 0], [0.53, 2.18, 0.53], [1.34, 0, 0], { color: NAVY });
-  b.addCylinder(m.brass, [0, 2.4, 0.96], [0.74, 0.6, 0.74], [1.34, 0, 0]);
-  b.addCylinder(m.accent, [0, 2.48, 1.27], [0.59, 0.055, 0.59], [1.34, 0, 0], { color: 0x35aec6 });
-  b.addCylinder(m.brass, [0, 1.91, -1.16], [0.31, 0.44, 0.31], [1.34, 0, 0]);
+  for (const side of CURBS) {
+    place("Newel", side, v - pitch / 2 - 0.28);
+    place("Newel", side, v + (count - 0.5) * pitch + 0.28);
+  }
+  return stonework.mountMerged("stairs", pieces);
 }
 
-export function addLookout(b: InstancedBucketBuilder, ctx: RegionStageContext) {
-  const m = ctx.materials;
-  const top = ctx.groundHeight(0, 0);
-  const deck = landmark(ctx, "Compass");
-  deck.position.y = top;
-  deck.rotation.y = FRONT;
-  b.withFrame(SCOPE.x, top, SCOPE.z, FRONT - 0.38, 1, () => addTripod(b, m));
-  b.withFrame(CHART.x, top, CHART.z, CHART_YAW, 1, () => addChart(b, m));
-  for (const { x, z } of LAMPS) {
-    b.withFrame(x, ctx.groundHeight(x, z), z, FRONT, 1, () => {
-      b.addCylinder(m.stone, [0, 0.17, 0], [0.79, 0.64, 0.79], undefined, shadow);
-      b.addBox(m.timber, [0, 1.48, 0], [0.23, 2.46, 0.23], undefined, shadow);
-      b.addCylinder(m.brass, [0, 2.68, 0], [0.72, 0.17, 0.72]);
-      b.addCylinder(m.lanternGlass, [0, 3.08, 0], [0.58, 0.72, 0.58]);
-      b.addCone(m.roof, [0, 3.64, 0], [1.07, 0.55, 1.07], undefined, { color: NAVY });
-      b.addOctahedron(m.brass, [0, 3.98, 0], [0.26, 0.42, 0.26]);
-    });
-  }
-  // 길의 완만한 마지막 오르막에 낮은 화강암 디딤돌을 묻는다.
-  for (let i = 0; i < 12; i++) {
-    for (const u of [1.36, 6.64]) {
-      const p = hill(u, 22.4 + i * 0.75);
-      const y = ctx.groundHeight(p.x, p.z);
-      b.addBox(m.stoneDark, [p.x, y, p.z], [0.42, 0.55, 0.73], [0, FRONT, 0], { receiveShadow: true });
-    }
-    for (let j = -1; j <= 1; j++) {
-      const { x, z } = hill(4 + j * 1.62, 22.4 + i * 0.75);
-      const y = ctx.groundHeight(x, z);
-      b.addBox(m.stone, [x, y - 0.11, z], [1.6, 0.43, 0.74], [0, FRONT, 0], { receiveShadow: true });
-    }
-  }
-  return deck;
+export function lookout(ctx: RegionStageContext, stonework: Stonework): Group {
+  const root = new Group();
+  root.add(
+    stonework.mount("Lamp", LAMPS.map(({ x, z }) =>
+      new Matrix4().makeRotationY(FRONT).setPosition(x, ctx.groundHeight(x, z), z))),
+    stairs(ctx, stonework),
+  );
+  return root;
 }

@@ -56,7 +56,7 @@ export function disposeScene(ctx: SceneContext): void {
   } = ctx.live;
   const { highlightGeo, hoverAuraGeo, hoverHighlightMat, selectedHighlightMat } = ctx.highlight;
   const {
-    biomeParticleGeo, biomeParticleInst, biomePetalTex, cloudInst, fireflyGeo, fireflyInstanced, fireflyMat,
+    biomeParticleGeo, biomeParticleInst, biomePetalTex, fireflyGeo, fireflyInstanced, fireflyMat,
     flameCoalGeo, flameCoalInst, flameCoreGeo, flameCoreInst, flameEmberGeo, flameEmberInst, flameOuterGeo,
     flameOuterInst, smokeGeo, smokeInstanced, upgradeRingGeo, upgradeRingMat, upgradeSparkGeo, upgradeSparkInst,
     upgradeSparkMat,
@@ -109,7 +109,6 @@ export function disposeScene(ctx: SceneContext): void {
   koiLayers.length = 0;
   assetRegistry.dispose();
   textures.dispose();
-  cloudInst.dispose();
   bannerInstanced.dispose();
   bannerInstGeo.dispose();
   flameOuterInst.dispose();
