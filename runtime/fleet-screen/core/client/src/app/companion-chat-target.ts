@@ -39,6 +39,8 @@ export interface AdmiralTalkStore<Extra extends object> {
   /** 다른 곳에서 정해진 상태를 그대로 받는다. */
   follow(next: { readonly talk: AdmiralTalk; readonly connectionId: string | null }): void;
   update(patch: Partial<Extra & Pick<CompanionChatSelection, "connectionId">>): void;
+  /** 화면에 이미 옮겨 그린 값을 적어만 둔다. 구독자에게 알리지 않고, 다음에 그릴 때 읽힌다. */
+  note(patch: Partial<Extra>): void;
 }
 
 /**
@@ -85,6 +87,10 @@ export function createAdmiralTalkStore<Extra extends object>(
       if (next === rest) return;
       rest = next;
       emit();
+    },
+    note(patch) {
+      rest = { ...rest, ...patch };
+      snapshot = { ...talk, ...rest };
     },
   };
 }
