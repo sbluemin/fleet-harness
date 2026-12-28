@@ -25,25 +25,26 @@ export interface ConsoleResidentAgentHost {
 }
 export type ConsoleResidentAgentDeps = AgentSessionHostDeps & { readonly resolveExecutablePath: () => Promise<string> };
 
-/** 두 브라우저 모두 세션을 열 때 등록한다. Chrome 연결 여부는 도구를 호출할 때마다 확인한다. */
+/** 받은 브라우저를 세션을 열 때 등록한다. Chrome 연결 여부는 도구를 호출할 때마다 확인한다. */
 export function residentBrowserBindings(
   pluginId: "commodore" | "admiral",
   hosts: {
     browserMcp: Pick<BrowserMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
-    chromeMcp: Pick<ChromeMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
+    chromeMcp?: Pick<ChromeMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
   },
-): Required<Pick<AgentSessionHostDeps, "browserMcp" | "chromeMcp">> {
+): Pick<AgentSessionHostDeps, "browserMcp" | "chromeMcp"> {
+  const chrome = hosts.chromeMcp;
   return {
     browserMcp: {
       connectPlugin: (options) => pluginId === "admiral"
         ? hosts.browserMcp.connectAdmiralPlugin(options)
         : hosts.browserMcp.connectPlugin({ ...options, pluginId }),
     },
-    chromeMcp: {
+    ...(chrome === undefined ? {} : { chromeMcp: {
       connectPlugin: (options) => pluginId === "admiral"
-        ? hosts.chromeMcp.connectAdmiralPlugin(options)
-        : hosts.chromeMcp.connectPlugin({ ...options, pluginId }),
-    },
+        ? chrome.connectAdmiralPlugin(options)
+        : chrome.connectPlugin({ ...options, pluginId }),
+    } }),
   };
 }
 

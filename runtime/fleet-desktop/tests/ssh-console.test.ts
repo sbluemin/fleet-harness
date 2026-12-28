@@ -149,6 +149,31 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(manager.registered()).toEqual(["build-box"]);
   });
 
+  it("never writes over a list it could not read, and takes it back once it reads", async () => {
+    const list = fs.readFileSync(registryFile(), "utf8");
+    const add = async (address: string): Promise<void> => {
+      publish();
+      manager.connect(address);
+      await vi.waitFor(() => expect(manager.job(address)?.result).toMatchObject({ ok: true }), 10_000);
+    };
+    const addresses = (): string[] => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: { distro: string }[] }).consoles.map((record) => record.distro);
+
+    fs.writeFileSync(registryFile(), list.slice(0, 40));
+    manager = makeManager();
+    expect(manager.registered()).toEqual([]);
+    fs.writeFileSync(registryFile(), list);
+    await add("gpu");
+    expect(addresses()).toEqual(["build-box", "gpu"]);
+    expect(manager.registered()).toEqual(["build-box", "gpu"]);
+
+    fs.writeFileSync(registryFile(), list.slice(0, 40));
+    manager = makeManager();
+    await add("gpu");
+    expect(addresses()).toEqual(["gpu"]);
+    const [kept] = fs.readdirSync(root).filter((name) => name.startsWith("ssh-consoles.json.unreadable-"));
+    expect(fs.readFileSync(path.join(root, kept!), "utf8")).toBe(list.slice(0, 40));
+  });
+
   it("keeps the server's Console running through Quit and removal, and never reads a lost connection as stopped", async () => {
     publish();
     await host.open("build-box");

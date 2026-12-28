@@ -243,10 +243,28 @@ export class WslConsoleManager {
   private lastRunningDistros: ReadonlySet<string> = new Set();
 
   constructor(protected readonly options: WslConsoleManagerOptions) {
-    try {
-      const stored = JSON.parse(fs.readFileSync(options.registryFile, "utf8")) as { readonly consoles?: unknown };
-      if (Array.isArray(stored.consoles)) this.records = stored.consoles.filter(isRecord).map((record) => ({ ...record, directory: record.directory ?? options.fleetDirectory }));
-    } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
+    try { this.records = this.readRegistry(); }
+    catch (error) { this.registryUnread = true; options.log.error(`${path.basename(options.registryFile)} could not be read: ${String(error)}`); }
+  }
+
+  /** The list exists but could not be read, so what it holds is not in `records` and must not be written over. */
+  private registryUnread = false;
+  /** Every registered Console; none when there is no list yet. Throws when there is one and it cannot be read. */
+  private readRegistry(): WslConsoleRecord[] {
+    let text: string;
+    try { text = fs.readFileSync(this.options.registryFile, "utf8"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+    const stored = JSON.parse(text) as { readonly consoles?: unknown } | null;
+    if (!Array.isArray(stored?.consoles)) throw new Error("registry_invalid");
+    return stored.consoles.filter(isRecord).map((record) => ({ ...record, directory: record.directory ?? this.options.fleetDirectory }));
+  }
+  /** Before the first write after a failed read: takes the list back in if it reads now, or else sets the file aside. */
+  private keepUnreadRegistry(): void {
+    let stored: WslConsoleRecord[] = [];
+    try { stored = this.readRegistry(); }
+    catch { fs.renameSync(this.options.registryFile, `${this.options.registryFile}.unreadable-${Date.now()}`); }
+    this.records = [...stored.filter((old) => !this.records.some((record) => record.id === old.id || record.distro === old.distro)), ...this.records];
+    this.registryUnread = false;
   }
 
   /** The path a proved Console is reached by, and the key its managed connection is hosted under. */
@@ -1569,6 +1587,7 @@ echo launched
   }
 
   protected save(notify = true): void {
+    if (this.registryUnread) this.keepUnreadRegistry();
     fs.mkdirSync(path.dirname(this.options.registryFile), { recursive: true });
     const staging = `${this.options.registryFile}.${process.pid}.tmp`;
     fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records }, null, 2)}\n`, { mode: 0o600 });
