@@ -40,7 +40,7 @@ export interface MachineGateway {
 }
 
 interface Known { readonly token: string; readonly origin: string; readonly state: Exclude<MachineState, "off">; readonly name: string | null; }
-interface Session { readonly token: string; readonly origin: string; readonly access: string; readonly id: Promise<string>; lost: boolean; }
+interface Session { readonly token: string; readonly origin: string; readonly access: string; readonly id: Promise<string>; readonly streams: Set<http2.ServerHttp2Stream>; lost: boolean; }
 
 const PROBE_TIMEOUT_MS = 5_000;
 /** What the home Console hands on; everything else a request to a machine needs is written here. */
@@ -108,7 +108,7 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
     const held = sessions.get(slot);
     if (held && held.token === connection.token && held.origin === connection.origin && held.access === access && !(renew && held.lost)) return held;
     if (held) endSession(slot, held);
-    const opened: Session = { token: connection.token, origin: connection.origin, access, id: openSession(connection, access), lost: false };
+    const opened: Session = { token: connection.token, origin: connection.origin, access, id: openSession(connection, access), streams: new Set(), lost: false };
     sessions.set(slot, opened);
     opened.id.catch(() => { if (sessions.get(slot) === opened) sessions.delete(slot); });
     return opened;
@@ -124,6 +124,7 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
 
   function endSession(slot: string, session: Session): void {
     if (sessions.get(slot) === session) sessions.delete(slot);
+    for (const stream of session.streams) stream.close(http2.constants.NGHTTP2_CANCEL);
     const connection = machines.get(slot.slice(slot.indexOf("\n") + 1))?.connection;
     // A Console that restarted has forgotten it already, and the address may be another one's now.
     if (!connection || connection.token !== session.token || connection.origin !== session.origin) return;
@@ -175,6 +176,8 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
       if (stream.destroyed || stream.closed) return;
       if (!way) return unreachable();
       if (way.attach) return answer(200, { access: way.access });
+      way.session.streams.add(stream);
+      stream.once("close", () => way.session.streams.delete(stream));
       if (given[MACHINE_TUNNEL_SOCKET_HEADER] !== undefined) return openMachineSocket(stream, way, unreachable);
       const upstream = http.request(way.options);
       stream.once("close", () => upstream.destroy());
@@ -246,7 +249,11 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
       if (disposed) return;
       const mine = ++generation;
       machines = new Map(next.filter(({ id }) => isMachineId(id)).map((machine) => [machine.id, machine]));
-      for (const [slot, session] of [...sessions]) if (!machines.get(slot.slice(slot.indexOf("\n") + 1))?.connection) endSession(slot, session);
+      // A machine whose proof is gone, or another instance of it, keeps nothing that was opened on the old proof.
+      for (const [slot, session] of [...sessions]) {
+        const connection = machines.get(slot.slice(slot.indexOf("\n") + 1))?.connection;
+        if (connection?.token !== session.token || connection.origin !== session.origin) endSession(slot, session);
+      }
       // Nothing was ever added, so the home Console has nothing to hear.
       if (machines.size === 0 && !used) return;
       used = true;

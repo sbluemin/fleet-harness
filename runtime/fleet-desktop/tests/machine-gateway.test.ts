@@ -22,6 +22,7 @@ describe("machine gateway", () => {
       for await (const chunk of req) body += String(chunk);
       const request = { method: req.method!, url: req.url!, headers: req.headers, body };
       seen.push(request);
+      if (request.url === "/api/v1/held") return;
       const [status, value] = answer(request);
       res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     });
@@ -86,7 +87,18 @@ describe("machine gateway", () => {
     live = "restarted";
     expect([await send("/m1/api/v1/x"), await send("/m1/attach", "POST"), await send("/m1/api/v1/x"), session]).toEqual([401, 200, 200, 2]);
 
+    // Losing the proof of a machine closes what is open on it, although its Console may still run.
+    const held = tunnel!.request({ ":path": "/m1/api/v1/held", [MACHINE_TUNNEL_VIEWER_HEADER]: "tablet", [MACHINE_TUNNEL_ACCESS_HEADER]: "full" }, { endStream: true });
+    const closed = new Promise<void>((resolve) => held.once("close", () => resolve()));
+    held.on("error", () => undefined);
+    await expect.poll(() => machine.seen.at(-1)?.url).toBe("/api/v1/held");
+    const here = { id: "m1", kind: "ssh" as const, name: null };
+    await gateway.sync(connection("home", home.origin), [{ ...here, connection: null }]);
+    await closed;
+    await gateway.sync(connection("home", home.origin), [{ ...here, connection: connection("m1", machine.origin) }]);
+    expect([await send("/m1/api/v1/x"), session]).toEqual([200, 4]);
+
     expect(await send(MACHINE_TUNNEL_END_PATH, "POST")).toBe(200);
-    await expect.poll(() => machine.seen.at(-1)).toMatchObject({ method: "DELETE", url: RELAY_SESSIONS_PATH, body: JSON.stringify({ session: "s2" }) });
+    await expect.poll(() => machine.seen.at(-1)).toMatchObject({ method: "DELETE", url: RELAY_SESSIONS_PATH, body: JSON.stringify({ session: "s4" }) });
   });
 });
