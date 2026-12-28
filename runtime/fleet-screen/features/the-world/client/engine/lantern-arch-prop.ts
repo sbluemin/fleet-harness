@@ -2,8 +2,8 @@
  * 「더 월드」 마을 `lantern-arch` 벚꽃 등불 아치 프로시저럴 3D 조형·계절/날씨 팔레트 모듈.
  *
  * - 기존 저폴리 GLB(굵은 갈색 막대 + 뭉툭한 분홍 타원구 5개)를 대체해,
- *   조각된 팔각 석재 주춧돌 · 가느다란 곡선 목재 틀(상/하 이중 횡보·격자 살·까치발) ·
- *   어두운 벚나무 줄기와 18개 잔가지 · 200여 송이 5잎 컵형 꽃송이/꽃봉오리/작은 잎 ·
+ *   이끼 낀 자연석을 두른 팔각 주춧돌 · 가느다란 곡선 목재 틀(상/하 이중 횡보·격자 살·까치발) ·
+ *   기둥을 감아 오르는 벚나무 줄기와 18개 잔가지 · 가지를 감싼 꽃구름과 5잎 꽃송이/꽃봉오리/작은 잎 ·
  *   단조 철제 리브가 감싼 3구 걸이 등불을 공유 지오메트리 풀로 구성한다.
  * - `update(elapsed, nightFactor, snowStrength, rainStrength, weatherMode)`로
  *   눈(설화·서리 틴트 + 상단 적설) · 맑음/벚꽃(연분홍) · 가을(단풍) · 비/밤(차분한 등불 온기)을
@@ -439,8 +439,74 @@ function appendFrustum(
 }
 
 /**
- * 5잎 컵형 벚꽃·설화 단일 꽃송이(15 tris + 중앙 꽃술 4 tris)를 `dir` 방향으로 펼쳐 추가한다.
- * 백색 정규화 버텍스 컬러로 꽃심 음영·꽃잎 끝 하이라이트를 구워 날씨·계절 팔레트 틴트와 자연스럽게 결합한다.
+ * 가지를 감싸는 꽃구름 한 덩이(42 tris). 아래쪽은 짙은 그늘, 위쪽은 밝은 꽃빛으로 구워
+ * 낱장 꽃송이 사이로 가지와 하늘이 비치지 않게 한다.
+ */
+function appendBlossomPuff(
+  acc: MeshAccumulator, center: Vector3, along: Vector3, radius: number, phase: number, toneShift: number,
+): void {
+  const segs = 7;
+  const rows = 4;
+  const base = acc.positions.length / 3;
+  for (let row = 0; row <= rows; row += 1) {
+    const el = -Math.PI / 2 + (row / rows) * Math.PI;
+    const pole = row === 0 || row === rows;
+    for (let i = 0; i < (pole ? 1 : segs); i += 1) {
+      const a = phase + ((i + (row % 2) * 0.5) / segs) * Math.PI * 2;
+      const lobe = pole ? 0.94 : 1 + 0.17 * Math.sin(a * 3 + phase + row * 2.3) + 0.06 * Math.sin(a * 2 - phase);
+      const nx = Math.cos(a) * Math.cos(el);
+      const ny = Math.sin(el);
+      const nz = Math.sin(a) * Math.cos(el);
+      const lit = clamp01((ny * 0.5 + 0.5) * (0.45 + 0.55 * lobe));
+      // 가지 방향으로 늘려 이웃한 덩이와 이어지게 한다.
+      const stretch = 0.42 * radius * lobe * (nx * along.x + ny * along.y + nz * along.z);
+      pushVertex(
+        acc,
+        center.x + nx * radius * lobe + along.x * stretch,
+        center.y + ny * radius * 0.82 * lobe + along.y * stretch,
+        center.z + nz * radius * lobe + along.z * stretch,
+        nx, ny, nz,
+        clamp01((0.74 + 0.20 * lit) * toneShift),
+        clamp01((0.44 + 0.38 * lit) * toneShift),
+        clamp01((0.54 + 0.32 * lit) * toneShift),
+      );
+    }
+  }
+  const at = (row: number, i: number): number =>
+    row === 0 ? base : row === rows ? base + 1 + (rows - 1) * segs : base + 1 + (row - 1) * segs + (i % segs);
+  for (let i = 0; i < segs; i += 1) {
+    acc.indices.push(at(0, 0), at(1, i), at(1, i + 1));
+    acc.indices.push(at(rows, 0), at(rows - 1, i + 1), at(rows - 1, i));
+    for (let row = 1; row < rows - 1; row += 1) {
+      // 홀수 줄은 반 칸 어긋나 있어 대각선 방향을 줄마다 바꾼다.
+      const a = at(row, i);
+      const b = at(row, i + 1);
+      const c = at(row + 1, i);
+      const d = at(row + 1, i + 1);
+      if (row % 2 === 1) acc.indices.push(a, d, b, a, c, d);
+      else acc.indices.push(a, c, b, b, c, d);
+    }
+  }
+  // 울퉁불퉁한 면의 법선을 다시 구해 풍선처럼 매끈하게 보이지 않게 한다.
+  const end = acc.positions.length / 3;
+  for (let i = base * 3; i < end * 3; i += 1) acc.normals[i] = 0;
+  for (let i = acc.indices.length - segs * (rows - 1) * 6; i < acc.indices.length; i += 3) {
+    const tri = [acc.indices[i]!, acc.indices[i + 1]!, acc.indices[i + 2]!];
+    TMP_V1.fromArray(acc.positions, tri[0]! * 3);
+    TMP_E1.fromArray(acc.positions, tri[1]! * 3).sub(TMP_V1);
+    TMP_E2.fromArray(acc.positions, tri[2]! * 3).sub(TMP_V1);
+    TMP_NRM.crossVectors(TMP_E1, TMP_E2);
+    for (const v of tri) {
+      acc.normals[v * 3] = acc.normals[v * 3]! + TMP_NRM.x;
+      acc.normals[v * 3 + 1] = acc.normals[v * 3 + 1]! + TMP_NRM.y;
+      acc.normals[v * 3 + 2] = acc.normals[v * 3 + 2]! + TMP_NRM.z;
+    }
+  }
+  for (let v = base; v < end; v += 1) TMP_NRM.fromArray(acc.normals, v * 3).normalize().toArray(acc.normals, v * 3);
+}
+
+/**
+ * 꽃구름 표면에 붙는 5잎 꽃송이(10 tris). 꽃잎 끝이 둥근 면을 따라 살짝 눕고 법선은 바깥을 향해 부드럽게 이어진다.
  */
 function appendBlossomFloret(
   acc: MeshAccumulator,
@@ -454,67 +520,31 @@ function appendBlossomFloret(
   const ref = Math.abs(axis.y) < 0.92 ? TMP_V1.set(0, 1, 0) : TMP_V1.set(1, 0, 0);
   const u = TMP_B1.crossVectors(axis, ref).normalize();
   const v = TMP_B2.crossVectors(axis, u).normalize();
-
-  const petals = 5;
-  const centerR = clamp01(0.76 * toneShift);
-  const centerG = clamp01(0.71 * toneShift);
-  const centerB = clamp01(0.74 * toneShift);
-
-  const midR = clamp01(0.95 * toneShift);
-  const midG = clamp01(0.93 * toneShift);
-  const midB = clamp01(0.95 * toneShift);
-
-  const tipR = clamp01(1.0 * Math.min(1.04, toneShift + 0.04));
-  const tipG = clamp01(0.99 * Math.min(1.04, toneShift + 0.04));
-  const tipB = clamp01(1.0 * Math.min(1.04, toneShift + 0.04));
-
-  const cx = pos.x;
-  const cy = pos.y;
-  const cz = pos.z;
-
-  for (let p = 0; p < petals; p += 1) {
-    const aMid = twist + (p / petals) * Math.PI * 2;
-    const aL = aMid - 0.36;
-    const aR = aMid + 0.36;
-
-    const rShoulder = radius * 0.62;
-    const rTip = radius * 1.02;
-    const cupShoulder = radius * 0.16;
-    const cupTip = radius * 0.25;
-
-    const cosL = Math.cos(aL);
-    const sinL = Math.sin(aL);
-    const cosM = Math.cos(aMid);
-    const sinM = Math.sin(aMid);
-    const cosR = Math.cos(aR);
-    const sinR = Math.sin(aR);
-
-    const lx = cx + (u.x * cosL + v.x * sinL) * rShoulder + axis.x * cupShoulder;
-    const ly = cy + (u.y * cosL + v.y * sinL) * rShoulder + axis.y * cupShoulder;
-    const lz = cz + (u.z * cosL + v.z * sinL) * rShoulder + axis.z * cupShoulder;
-
-    const rx = cx + (u.x * cosR + v.x * sinR) * rShoulder + axis.x * cupShoulder;
-    const ry = cy + (u.y * cosR + v.y * sinR) * rShoulder + axis.y * cupShoulder;
-    const rz = cz + (u.z * cosR + v.z * sinR) * rShoulder + axis.z * cupShoulder;
-
-    // 벚꽃잎 특유의 얕은 갈래 끝(2개 소첨단) 대신 부드러운 라운드 꽃잎 외곽
-    const tx = cx + (u.x * cosM + v.x * sinM) * rTip + axis.x * cupTip;
-    const ty = cy + (u.y * cosM + v.y * sinM) * rTip + axis.y * cupTip;
-    const tz = cz + (u.z * cosM + v.z * sinM) * rTip + axis.z * cupTip;
-
-    // 꽃잎 기저 → 좌/우 어깨 (1 tri) + 좌/우 어깨 → 끝단 (1 tri)
-    pushTriangle(
-      acc,
-      cx, cy, cz, centerR, centerG, centerB,
-      lx, ly, lz, midR, midG, midB,
-      rx, ry, rz, midR, midG, midB,
-    );
-    pushTriangle(
-      acc,
-      lx, ly, lz, midR, midG, midB,
-      tx, ty, tz, tipR, tipG, tipB,
-      rx, ry, rz, midR, midG, midB,
-    );
+  const center = pushVertex(
+    acc, pos.x, pos.y, pos.z, axis.x, axis.y, axis.z,
+    0.94 * toneShift, 0.56 * toneShift, 0.60 * toneShift,
+  );
+  for (let p = 0; p < 5; p += 1) {
+    const first = center + 1 + p * 3;
+    for (let k = -1; k <= 1; k += 1) {
+      const a = twist + (p / 5) * Math.PI * 2 + k * 0.50;
+      const reach = radius * (k === 0 ? 1.04 : 0.70);
+      const lift = radius * (k === 0 ? 0.12 : 0.20);
+      const cs = Math.cos(a);
+      const sn = Math.sin(a);
+      const ox = u.x * cs + v.x * sn;
+      const oy = u.y * cs + v.y * sn;
+      const oz = u.z * cs + v.z * sn;
+      TMP_NRM.set(axis.x + ox * 0.35, axis.y + oy * 0.35, axis.z + oz * 0.35).normalize();
+      const bright = k === 0 ? 1.0 : 0.95;
+      pushVertex(
+        acc,
+        pos.x + ox * reach + axis.x * lift, pos.y + oy * reach + axis.y * lift, pos.z + oz * reach + axis.z * lift,
+        TMP_NRM.x, TMP_NRM.y, TMP_NRM.z,
+        tipClamp(1.03 * toneShift), tipClamp(bright * toneShift), tipClamp((bright + 0.02) * toneShift),
+      );
+    }
+    acc.indices.push(center, first, first + 2, first, first + 1, first + 2);
   }
 }
 
@@ -643,6 +673,44 @@ function appendLeafBlade(
     tx, ty, tz, tipC, tipC, tipC,
     rx, ry, rz, midC, midC, midC,
   );
+}
+
+/** 주춧돌 둘레에 박힌 둥근 자연석 하나(28 tris). 위쪽 색을 따로 받아 이끼를 얹는다. */
+function appendFieldstone(
+  acc: MeshAccumulator, cx: number, cz: number, yaw: number, width: number, depth: number, height: number,
+  sideHex: number, topHex: number,
+): void {
+  const segs = 6;
+  const base = acc.positions.length / 3;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  TMP_COL_A.setHex(sideHex);
+  TMP_COL_B.setHex(topHex);
+  const rings: readonly (readonly [number, number, number])[] = [[1, -0.03, 0.05], [0.96, height * 0.62, 0.35], [0.62, height, 0.86]];
+  for (let row = 0; row < rings.length; row += 1) {
+    const [reach, y, up] = rings[row]!;
+    TMP_COL_OUT.copy(TMP_COL_A).lerp(TMP_COL_B, row === 2 ? 1 : 0).multiplyScalar(row === 0 ? 0.72 : 1);
+    for (let i = 0; i < segs; i += 1) {
+      const a = (i / segs) * Math.PI * 2 + 0.4;
+      const wob = 1 + 0.07 * Math.sin(i * 2.6 + yaw * 5);
+      const lx = Math.cos(a) * width * 0.5 * reach * wob;
+      const lz = Math.sin(a) * depth * 0.5 * reach * wob;
+      const side = Math.sqrt(1 - up * up);
+      pushVertex(
+        acc, cx + lx * cosY + lz * sinY, y, cz - lx * sinY + lz * cosY,
+        (Math.cos(a) * cosY + Math.sin(a) * sinY) * side, up, (Math.sin(a) * cosY - Math.cos(a) * sinY) * side,
+        TMP_COL_OUT.r, TMP_COL_OUT.g, TMP_COL_OUT.b,
+      );
+    }
+  }
+  for (let row = 0; row < 2; row += 1) {
+    for (let i = 0; i < segs; i += 1) {
+      const a = base + row * segs + i;
+      const b = base + row * segs + (i + 1) % segs;
+      acc.indices.push(a, a + segs, b, b, a + segs, b + segs);
+    }
+  }
+  for (let i = 1; i < segs - 1; i += 1) acc.indices.push(base + 12, base + 13 + i, base + 12 + i);
 }
 
 /**
@@ -800,9 +868,20 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
   // 1. 좌/우 팔각 조각 석재 주춧돌 (마을 석조 아치 문과 조형 밀도·톤 일치)
   for (const side of [-1, 1] as const) {
     const px = side * LANTERN_ARCH_FOOT_X;
-    appendFrustum(stoneAcc, px, -0.02, 0, 0.13, 0.275, 0.240, 8, 0xbab6ac, 0xcac6bc);
-    appendFrustum(stoneAcc, px, 0.11, 0, 0.19, 0.215, 0.172, 8, 0xc8c4ba, 0xd7d3c9);
-    appendFrustum(stoneAcc, px, 0.30, 0, 0.055, 0.174, 0.192, 8, 0xd0ccc2, 0xe0dcd2);
+    // 둘레의 자연석은 기존 받침 반경(0.275) 안팎에 묻고, 가운데 다듬은 주초가 기둥을 받는다.
+    const tones = [0xc9bda9, 0xb3b1ab, 0xd3c8b4, 0xa9a49c, 0xc4b69d, 0xbdbcb8, 0xcfc4b3] as const;
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + side * 0.3;
+      const tone = tones[(i + (side > 0 ? 3 : 0)) % 7]!;
+      appendFieldstone(
+        stoneAcc, px + Math.cos(a) * 0.205, Math.sin(a) * 0.205, -a, 0.15, 0.215, 0.105 + (i * 3 % 4) * 0.014,
+        tone, i % 3 === 1 ? 0x8f9d6c : tone,
+      );
+    }
+    appendFrustum(stoneAcc, px, 0.0, 0, 0.155, 0.205, 0.190, 8, 0xa9a498, 0xc6bfb0, { capTop: false });
+    appendFrustum(stoneAcc, px, 0.155, 0, 0.145, 0.190, 0.160, 8, 0xcfc6b6, 0xddd4c4, { capTop: false });
+    appendFrustum(stoneAcc, px, 0.30, 0, 0.022, 0.160, 0.196, 8, 0xa79f90, 0xc9c0b0, { capTop: false });
+    appendFrustum(stoneAcc, px, 0.322, 0, 0.033, 0.196, 0.184, 8, 0xd8cfbf, 0xe6ddcc);
     appendFrustum(stoneAcc, px, 0.355, 0, 0.035, 0.148, 0.126, 8, 0xc4c0b6, 0xd2cec4);
 
     // 주춧돌 어깨 얇은 설화 눈 덮개 (눈 날씨 전용)
@@ -915,49 +994,47 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     appendFrustum(ironAcc, side * 1.05, 2.59, 0, 0.064, 0.066, 0.064, 8, 0x3b4049, 0x4b515c);
   }
 
-  // 3. 아치를 타고 감겨 오르는 주 벚나무 줄기 4가닥 + 18개 가느다란 잔가지
+  // 3. 기둥 밑동부터 아치를 감아 오르는 주 벚나무 줄기 2가닥, 드리운 가지 2가닥, 가느다란 잔가지 18개
   interface BranchSpec {
     readonly pts: readonly Vector3[];
     readonly rStart: number;
     readonly rEnd: number;
     readonly isPrimary: boolean;
-    readonly blossomCount: number;
-    readonly budCount: number;
-    readonly leafCount: number;
+    /** 가지를 감싸는 꽃구름 수. 첫 송이가 시작하는 자리는 `bloomFrom`이다. */
+    readonly puffCount: number;
+    readonly bloomFrom: number;
   }
 
   const branches: readonly BranchSpec[] = [
-    // 좌측 상승 주 가지 (기둥 상단 → 좌측 어깨 → 중앙 아치 왕관 너머)
+    // 좌측 주 줄기 (주춧돌 옆 → 기둥을 한 바퀴 감고 → 좌측 어깨 → 중앙 아치 왕관 너머)
     {
       pts: [
-        new Vector3(-1.08, 1.96, 0.05),
-        new Vector3(-1.02, 2.48, 0.14),
-        new Vector3(-0.66, 2.86, 0.16),
-        new Vector3(-0.14, 3.00, 0.09),
-        new Vector3(0.42, 2.94, -0.05),
+        new Vector3(-1.03, 0.40, 0.05),
+        new Vector3(-1.10, 0.84, 0.10),
+        new Vector3(-1.23, 1.24, 0.03),
+        new Vector3(-1.13, 1.64, -0.08),
+        new Vector3(-1.03, 2.02, 0.03),
+        new Vector3(-0.98, 2.48, 0.14),
+        new Vector3(-0.66, 2.84, 0.15),
+        new Vector3(-0.14, 2.98, 0.09),
+        new Vector3(0.42, 2.93, -0.05),
       ],
-      rStart: 0.036,
-      rEnd: 0.013,
-      isPrimary: true,
-      blossomCount: 16,
-      budCount: 4,
-      leafCount: 6,
+      rStart: 0.048, rEnd: 0.013, isPrimary: true, puffCount: 6, bloomFrom: 0.58,
     },
-    // 우측 대칭 상승 주 가지 (기둥 상단 → 우측 어깨 → 중앙 아치 왕관 교차)
+    // 우측 대칭 주 줄기
     {
       pts: [
-        new Vector3(1.08, 2.02, -0.05),
-        new Vector3(1.00, 2.52, -0.13),
-        new Vector3(0.64, 2.88, -0.14),
-        new Vector3(0.14, 3.03, -0.06),
-        new Vector3(-0.40, 2.93, 0.08),
+        new Vector3(1.03, 0.40, -0.05),
+        new Vector3(1.10, 0.86, -0.10),
+        new Vector3(1.22, 1.28, -0.04),
+        new Vector3(1.13, 1.68, 0.08),
+        new Vector3(1.03, 2.06, -0.03),
+        new Vector3(0.98, 2.52, -0.13),
+        new Vector3(0.64, 2.86, -0.14),
+        new Vector3(0.14, 3.00, -0.06),
+        new Vector3(-0.40, 2.92, 0.08),
       ],
-      rStart: 0.035,
-      rEnd: 0.013,
-      isPrimary: true,
-      blossomCount: 16,
-      budCount: 4,
-      leafCount: 6,
+      rStart: 0.046, rEnd: 0.013, isPrimary: true, puffCount: 6, bloomFrom: 0.58,
     },
     // 좌측 외곽 드리움 가지
     {
@@ -967,12 +1044,7 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
         new Vector3(-1.52, 2.46, -0.12),
         new Vector3(-1.60, 2.16, -0.05),
       ],
-      rStart: 0.028,
-      rEnd: 0.009,
-      isPrimary: true,
-      blossomCount: 12,
-      budCount: 4,
-      leafCount: 5,
+      rStart: 0.034, rEnd: 0.009, isPrimary: true, puffCount: 4, bloomFrom: 0.22,
     },
     // 우측 외곽 드리움 가지
     {
@@ -982,85 +1054,80 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
         new Vector3(1.50, 2.44, 0.11),
         new Vector3(1.58, 2.14, 0.04),
       ],
-      rStart: 0.028,
-      rEnd: 0.009,
-      isPrimary: true,
-      blossomCount: 12,
-      budCount: 4,
-      leafCount: 5,
+      rStart: 0.034, rEnd: 0.009, isPrimary: true, puffCount: 4, bloomFrom: 0.22,
     },
     // 18개 잔가지(앞·뒤·위로 입체 분기해 3/4 뷰와 정면 모두에서 가느다란 잔가지 실루엣이 살아남)
     {
       pts: [new Vector3(-1.14, 2.56, 0.12), new Vector3(-1.34, 2.82, 0.24), new Vector3(-1.46, 2.94, 0.30)],
-      rStart: 0.016, rEnd: 0.006, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.016, rEnd: 0.006, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.92, 2.74, 0.14), new Vector3(-1.06, 3.00, 0.24), new Vector3(-1.12, 3.12, 0.28)],
-      rStart: 0.015, rEnd: 0.0055, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.015, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.76, 2.82, -0.06), new Vector3(-0.88, 3.02, -0.24), new Vector3(-0.96, 3.10, -0.32)],
-      rStart: 0.015, rEnd: 0.0055, isPrimary: false, blossomCount: 8, budCount: 3, leafCount: 3,
+      rStart: 0.015, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.54, 2.90, 0.14), new Vector3(-0.62, 3.08, 0.28), new Vector3(-0.64, 3.16, 0.34)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 8, budCount: 3, leafCount: 3,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.34, 2.96, -0.04), new Vector3(-0.42, 3.12, -0.22), new Vector3(-0.46, 3.18, -0.30)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 8, budCount: 3, leafCount: 2,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.10, 3.00, 0.08), new Vector3(-0.08, 3.14, 0.24), new Vector3(-0.04, 3.20, 0.31)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(0.14, 3.02, -0.06), new Vector3(0.16, 3.16, -0.24), new Vector3(0.20, 3.21, -0.30)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(0.40, 2.94, 0.06), new Vector3(0.48, 3.10, 0.24), new Vector3(0.54, 3.16, 0.32)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 8, budCount: 3, leafCount: 2,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(0.64, 2.88, -0.14), new Vector3(0.76, 3.06, -0.26), new Vector3(0.84, 3.14, -0.32)],
-      rStart: 0.015, rEnd: 0.0055, isPrimary: false, blossomCount: 8, budCount: 3, leafCount: 3,
+      rStart: 0.015, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(0.88, 2.74, 0.08), new Vector3(1.04, 2.98, 0.24), new Vector3(1.14, 3.09, 0.30)],
-      rStart: 0.015, rEnd: 0.0055, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.015, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(1.12, 2.56, -0.10), new Vector3(1.34, 2.80, -0.24), new Vector3(1.46, 2.91, -0.30)],
-      rStart: 0.016, rEnd: 0.006, isPrimary: false, blossomCount: 9, budCount: 3, leafCount: 3,
+      rStart: 0.016, rEnd: 0.006, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-1.32, 2.58, -0.12), new Vector3(-1.54, 2.66, 0.06), new Vector3(-1.66, 2.54, 0.14)],
-      rStart: 0.013, rEnd: 0.0055, isPrimary: false, blossomCount: 7, budCount: 3, leafCount: 2,
+      rStart: 0.013, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(1.30, 2.56, 0.12), new Vector3(1.52, 2.64, -0.06), new Vector3(1.64, 2.52, -0.14)],
-      rStart: 0.013, rEnd: 0.0055, isPrimary: false, blossomCount: 7, budCount: 3, leafCount: 2,
+      rStart: 0.013, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-1.08, 2.24, 0.08), new Vector3(-1.28, 2.26, 0.22), new Vector3(-1.38, 2.12, 0.26)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 7, budCount: 2, leafCount: 2,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(1.08, 2.26, -0.08), new Vector3(1.28, 2.28, -0.22), new Vector3(1.38, 2.14, -0.26)],
-      rStart: 0.014, rEnd: 0.0055, isPrimary: false, blossomCount: 7, budCount: 2, leafCount: 2,
+      rStart: 0.014, rEnd: 0.0055, isPrimary: false, puffCount: 2, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.46, 2.74, -0.04), new Vector3(-0.34, 2.64, -0.20), new Vector3(-0.24, 2.56, -0.24)],
-      rStart: 0.012, rEnd: 0.005, isPrimary: false, blossomCount: 5, budCount: 2, leafCount: 2,
+      rStart: 0.012, rEnd: 0.005, isPrimary: false, puffCount: 1, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(0.44, 2.74, 0.04), new Vector3(0.34, 2.64, 0.20), new Vector3(0.24, 2.56, 0.24)],
-      rStart: 0.012, rEnd: 0.005, isPrimary: false, blossomCount: 5, budCount: 2, leafCount: 2,
+      rStart: 0.012, rEnd: 0.005, isPrimary: false, puffCount: 1, bloomFrom: 0.52,
     },
     {
       pts: [new Vector3(-0.02, 2.84, -0.04), new Vector3(0.04, 2.98, 0.14), new Vector3(0.10, 3.06, 0.20)],
-      rStart: 0.012, rEnd: 0.005, isPrimary: false, blossomCount: 6, budCount: 2, leafCount: 2,
+      rStart: 0.012, rEnd: 0.005, isPrimary: false, puffCount: 1, bloomFrom: 0.52,
     },
   ];
 
@@ -1072,7 +1139,7 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
   for (let bi = 0; bi < branches.length; bi += 1) {
     const br = branches[bi]!;
     const curve = appendTaperedTube(woodAcc, br.pts, {
-      tubularSegs: br.isPrimary ? 14 : 7,
+      tubularSegs: bi < 2 ? 24 : br.isPrimary ? 12 : 6,
       radialSegs: br.isPrimary ? 7 : 5,
       rStart: br.rStart,
       rEnd: br.rEnd,
@@ -1082,67 +1149,63 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     });
 
     if (br.isPrimary && bi < 2) {
-      appendSnowRibbon(snowAcc, curve, 12, 0.032, 0.016, 0.024);
+      // 기둥을 감는 아래쪽은 가파르므로 어깨 위로 누운 가지에만 눈이 쌓인다.
+      appendSnowRibbon(snowAcc, new CatmullRomCurve3(br.pts.slice(-4), false, "catmullrom", 0.5), 12, 0.032, 0.016, 0.024);
     }
 
-    // 잔가지·주 가지 줄기를 따라 여백이 살아있는 섬세한 5잎 꽃송이 군집 배치
-    for (let fi = 0; fi < br.blossomCount; fi += 1) {
-      const t = br.isPrimary
-        ? 0.22 + (fi / Math.max(1, br.blossomCount - 1)) * 0.76
-        : 0.18 + (fi / Math.max(1, br.blossomCount - 1)) * 0.80;
-      curve.getPoint(clamp01(t), ptScratch);
-      curve.getTangent(clamp01(t), tanScratch).normalize();
+    // 꽃구름이 가지를 감싸고, 그 겉면에 꽃송이와 잎이 붙는다.
+    for (let pi = 0; pi < br.puffCount; pi += 1) {
+      const along = br.puffCount === 1 ? 1 : pi / (br.puffCount - 1);
+      const t = lerp(br.bloomFrom, 0.97, along);
+      curve.getPoint(t, ptScratch);
+      curve.getTangent(t, tanScratch).normalize();
+      const swell = 0.72 + 0.28 * Math.sin(Math.PI * (0.2 + 0.65 * along));
+      const radius = (br.isPrimary ? 0.158 : 0.130) * swell * (0.92 + rand() * 0.2);
+      ptScratch.x += (rand() - 0.5) * 0.05;
+      ptScratch.y += radius * 0.12;
+      ptScratch.z += (rand() - 0.5) * 0.07;
+      const phase = rand() * Math.PI * 2;
+      const tone = 0.93 + rand() * 0.09;
+      appendBlossomPuff(blossomAcc, ptScratch, tanScratch, radius, phase, tone);
 
-      const az = rand() * Math.PI * 2;
-      const el = -0.15 + rand() * 0.95;
-      dirScratch.set(
-        Math.cos(az) * Math.cos(el),
-        Math.max(-0.22, Math.sin(el)),
-        Math.sin(az) * Math.cos(el),
-      ).normalize();
+      const florets = br.isPrimary ? 5 : 4;
+      for (let fi = 0; fi < florets; fi += 1) {
+        // 앞뒤로 번갈아 붙여 정면과 뒷면 어디서든 꽃 모양이 읽힌다.
+        const az = (fi % 2 === pi % 2 ? 1 : -1) * Math.PI / 2 + (rand() - 0.5) * 2.4;
+        const el = -0.35 + ((fi + rand()) / florets) * 1.5;
+        dirScratch.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
+        posScratch.copy(ptScratch).addScaledVector(tanScratch, dirScratch.dot(tanScratch) * radius * 0.42);
+        posScratch.x += dirScratch.x * radius * 0.97;
+        posScratch.y += dirScratch.y * radius * 0.81;
+        posScratch.z += dirScratch.z * radius * 0.97;
+        appendBlossomFloret(blossomAcc, posScratch, dirScratch, 0.080 + rand() * 0.026, rand() * Math.PI * 2, 0.95 + rand() * 0.07);
+      }
 
-      const spread = (br.isPrimary ? 0.085 : 0.072) * (0.45 + rand() * 0.85);
-      posScratch.copy(ptScratch).addScaledVector(dirScratch, spread);
-      const radius = (br.isPrimary ? 0.086 : 0.078) * (0.76 + rand() * 0.44);
-      const toneShift = 0.87 + rand() * 0.16;
-      appendBlossomFloret(blossomAcc, posScratch, dirScratch, radius, rand() * Math.PI * 2, toneShift);
+      const leafAz = rand() * Math.PI * 2;
+      dirScratch.set(Math.cos(leafAz), -0.30 - rand() * 0.35, Math.sin(leafAz)).normalize();
+      posScratch.copy(ptScratch).addScaledVector(dirScratch, radius * 0.78);
+      appendLeafBlade(leafAcc, posScratch, dirScratch, 0.13 + rand() * 0.04, 0.040 + rand() * 0.012, 0.88 + rand() * 0.18);
     }
 
-    // 잔가지 끝자락 작은 꽃봉오리
-    for (let di = 0; di < br.budCount; di += 1) {
-      const t = 0.56 + (di / Math.max(1, br.budCount)) * 0.42;
-      curve.getPoint(clamp01(t), ptScratch);
-      curve.getTangent(clamp01(t), tanScratch).normalize();
+    // 꽃구름 밖으로 내민 가지 끝 꽃봉오리
+    curve.getPoint(1, ptScratch);
+    curve.getTangent(1, tanScratch).normalize();
+    for (let di = 0; di < 2; di += 1) {
       dirScratch
         .copy(tanScratch)
-        .add(TMP_V2.set((rand() - 0.5) * 0.9, 0.15 + rand() * 0.65, (rand() - 0.5) * 0.9))
+        .add(TMP_V2.set((rand() - 0.5) * 0.9, 0.1 + rand() * 0.5, (rand() - 0.5) * 0.9))
         .normalize();
-      posScratch.copy(ptScratch).addScaledVector(dirScratch, 0.03 + rand() * 0.05);
-      appendBlossomBud(
-        blossomAcc,
-        posScratch,
-        dirScratch,
-        0.048 + rand() * 0.026,
-        0.019 + rand() * 0.008,
-        0.86 + rand() * 0.14,
-      );
+      posScratch.copy(ptScratch).addScaledVector(dirScratch, 0.10);
+      appendBlossomBud(blossomAcc, posScratch, dirScratch, 0.060 + rand() * 0.026, 0.023 + rand() * 0.008, 0.80 + rand() * 0.12);
     }
 
-    // 꽃송이 뒤에 은은히 받쳐주는 작은 잎사귀
-    for (let li = 0; li < br.leafCount; li += 1) {
-      const t = 0.24 + (li / Math.max(1, br.leafCount)) * 0.68;
-      curve.getPoint(clamp01(t), ptScratch);
-      const az = rand() * Math.PI * 2;
-      dirScratch.set(Math.cos(az), -0.12 + rand() * 0.58, Math.sin(az)).normalize();
-      posScratch.copy(ptScratch).addScaledVector(dirScratch, 0.025 + rand() * 0.04);
-      appendLeafBlade(
-        leafAcc,
-        posScratch,
-        dirScratch,
-        0.10 + rand() * 0.045,
-        0.030 + rand() * 0.012,
-        0.86 + rand() * 0.18,
-      );
+    // 기둥을 감는 줄기의 햇잎
+    for (let li = 0; bi < 2 && li < 9; li += 1) {
+      curve.getPoint(0.10 + li * 0.05, ptScratch);
+      const az = li * 2.4 + bi;
+      dirScratch.set(Math.cos(az), 0.35 + rand() * 0.4, Math.sin(az)).normalize();
+      posScratch.copy(ptScratch).addScaledVector(dirScratch, 0.03);
+      appendLeafBlade(leafAcc, posScratch, dirScratch, 0.12 + rand() * 0.04, 0.038, 0.88 + rand() * 0.18);
     }
   }
 

@@ -90,13 +90,15 @@ const PLAQUE_CY = 0.7359;
 const PLAQUE_FRONT_Z = 0.4532;
 const PLAQUE_W = 0.336;
 const PLAQUE_H = 0.192;
+const PUCK_ANGLES = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75] as const;
+const PUCK_R = 0.735;
 
 interface SharedOrnamentGeos {
   readonly plaquePlate: PlaneGeometry;
   readonly brassByRank: Map<TrophyMonumentRank, BufferGeometry>;
   readonly crestGem: CylinderGeometry;
   readonly baseFillet: RingGeometry;
-  readonly puckBody: CylinderGeometry;
+  readonly masonry: BufferGeometry;
   readonly puckLens: CylinderGeometry;
   readonly groundPool: PlaneGeometry;
   readonly uplightSkirt: BufferGeometry;
@@ -182,6 +184,99 @@ function getBrassOrnament(geos: SharedOrnamentGeos, rank: TrophyMonumentRank): B
 }
 
 /**
+ * 매끈한 팔각 기단에 얇게 덧댄 다듬돌 켜와 이끼, 업라이트 몸통 4개를 한 메시로 굽는다.
+ * 돌은 원래 면에서 1.4cm만 나오고 정면 명판 자리는 비워 둔다. 받침 외곽과 충돌 반경은 그대로다.
+ */
+function createMasonryGeometry(): BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const col = new Color();
+  const shade = new Color();
+  const push = (x: number, y: number, z: number, c: Color, k = 1): number => {
+    positions.push(PLAQUE_CX + x, y, z);
+    colors.push(c.r * k, c.g * k, c.b * k);
+    return positions.length / 3 - 1;
+  };
+  const tones = [0xc4bba9, 0xb0aeaa, 0xd0c5b0, 0xa39f98, 0xbcb4a6] as const;
+  // [아래 높이, 위 높이, 아래 반경, 위 반경] — GLB 팔각 꼭짓점 반경을 재서 옮긴 값.
+  const bands: readonly (readonly [number, number, number, number])[] = [
+    [0.012, 0.190, 0.782, 0.688],
+    [0.208, 0.366, 0.622, 0.542],
+    [0.386, 0.602, 0.444, 0.418],
+    [0.610, 0.826, 0.417, 0.392],
+    [0.834, 1.020, 0.391, 0.370],
+  ];
+  bands.forEach(([y0, y1, r0, r1], band) => {
+    for (let face = 0; face < 8; face += 1) {
+      if (band >= 3 && face === 2) continue;
+      const a = face * Math.PI / 4;
+      const nx = Math.cos(a);
+      const nz = Math.sin(a);
+      const pieces = band === 0 && face % 2 === 0 ? 2 : 1;
+      for (let piece = 0; piece < pieces; piece += 1) {
+        // 줄눈이 위아래 한 줄로 서지 않도록 넓은 돌과 좁은 돌을 면마다 바꾼다.
+        const split = face % 4 === 0 ? 0.20 : -0.24;
+        const from = piece === 0 ? -1 : split;
+        const to = pieces === 1 || piece === 1 ? 1 : split;
+        col.setHex(tones[(face * 3 + band * 2 + piece) % tones.length]!);
+        const ring = (inset: number, proud: number, k: number): number[] =>
+          ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map(([u, v]) => {
+            const h = y1 - y0;
+            const y = y0 + (v === 0 ? inset : h - inset);
+            const r = r0 + (r1 - r0) * ((y - y0) / h);
+            const half = r * Math.sin(Math.PI / 8);
+            const lat = (u === 0 ? from * half + inset : to * half - inset);
+            const out = r * Math.cos(Math.PI / 8) + proud;
+            return push(nx * out - nz * lat, y, nz * out + nx * lat, col, k);
+          });
+        const back = ring(0.003, 0.002, 0.55);
+        const front = ring(0.016, 0.014, 1);
+        indices.push(front[0]!, front[2]!, front[1]!, front[0]!, front[3]!, front[2]!);
+        for (let i = 0; i < 4; i += 1) {
+          const j = (i + 1) % 4;
+          indices.push(back[i]!, front[j]!, back[j]!, back[i]!, front[i]!, front[j]!);
+        }
+      }
+    }
+  });
+  // 그늘진 턱에 얹힌 낮은 이끼
+  for (const [angle, r, y, size] of [[2.75, 0.648, 0.196, 0.075], [-0.62, 0.648, 0.196, 0.085], [-1.72, 0.645, 0.196, 0.066], [3.55, 0.495, 0.376, 0.055]] as const) {
+    col.setHex(0x86a052);
+    shade.setHex(0x5f7d41);
+    const cx = Math.cos(angle) * r;
+    const cz = Math.sin(angle) * r;
+    const top = push(cx, y + size * 0.42, cz, col, 1.06);
+    const first = positions.length / 3;
+    for (let i = 0; i < 6; i += 1) {
+      const t = angle + i * Math.PI / 3;
+      const radial = size * (0.62 + (i % 2) * 0.10);
+      const along = size * (1.1 + (i % 3) * 0.12);
+      const u = Math.cos(t - angle) * radial;
+      const w = Math.sin(t - angle) * along;
+      push(cx + Math.cos(angle) * u - Math.sin(angle) * w, y - 0.012, cz + Math.sin(angle) * u + Math.cos(angle) * w, shade);
+    }
+    for (let i = 0; i < 6; i += 1) indices.push(top, first + (i + 1) % 6, first + i);
+  }
+  const flat = new BufferGeometry();
+  flat.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  flat.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  flat.setIndex(indices);
+  const parts: BufferGeometry[] = [flat.toNonIndexed()];
+  flat.dispose();
+  parts[0]!.computeVertexNormals();
+  const housing = new Color(0x3b352c);
+  for (const a of PUCK_ANGLES) {
+    const body = new CylinderGeometry(0.056, 0.068, 0.044, 8).deleteAttribute("uv").toNonIndexed();
+    body.translate(PLAQUE_CX + Math.cos(a) * PUCK_R, 0.024, Math.sin(a) * PUCK_R);
+    const n = body.getAttribute("position").count;
+    body.setAttribute("color", new BufferAttribute(new Float32Array(n * 3).map((_, i) => housing.toArray()[i % 3]!), 3));
+    parts.push(body);
+  }
+  return markSharedGeometry(joinParts(parts));
+}
+
+/**
  * 기단 하단(`y=0.03..0.82m`)에 밀착해 위로 부드럽게 사라지는 저프로파일 팔각 업라이트 워시 스커트.
  * 수직 빛기둥이 생기지 않도록 높이를 받침 하단(0.82m)으로 제한하고 UV.y로 0까지 완전 감쇠시킨다.
  */
@@ -239,8 +334,8 @@ function acquireSharedGeos(): SharedOrnamentGeos {
     brassByRank: new Map(),
     baseFillet: markSharedGeometry(new RingGeometry(0.71, 0.76, 8).rotateX(-Math.PI / 2).rotateY(Math.PI / 8)),
     crestGem: markSharedGeometry(new CylinderGeometry(0.018, 0.022, 0.012, 8)),
-    puckBody: markSharedGeometry(new CylinderGeometry(0.056, 0.068, 0.044, 10)),
-    puckLens: markSharedGeometry(new CylinderGeometry(0.042, 0.044, 0.016, 10)),
+    masonry: createMasonryGeometry(),
+    puckLens: markSharedGeometry(new CylinderGeometry(0.042, 0.044, 0.016, 8)),
     groundPool: markSharedGeometry(groundPool),
     uplightSkirt: createUplightSkirtGeometry(),
   };
@@ -253,7 +348,7 @@ function disposeSharedGeosPool(): void {
   for (const geo of sharedGeos.brassByRank.values()) geo.dispose();
   sharedGeos.crestGem.dispose();
   sharedGeos.baseFillet.dispose();
-  sharedGeos.puckBody.dispose();
+  sharedGeos.masonry.dispose();
   sharedGeos.puckLens.dispose();
   sharedGeos.groundPool.dispose();
   sharedGeos.uplightSkirt.dispose();
@@ -589,7 +684,7 @@ function createPlaqueTextures(
 
 interface SharedTrophyLightMaterials {
   refCount: number;
-  readonly puckHousingMat: MeshStandardMaterial;
+  readonly masonryMat: MeshStandardMaterial;
   readonly puckLensMat: MeshStandardMaterial;
   readonly groundPoolMat: ShaderMaterial;
   readonly uplightSkirtMat: ShaderMaterial;
@@ -619,11 +714,14 @@ function acquireSharedTrophyLightMats(): SharedTrophyLightMaterials {
   }
   sharedTrophyLightMats = {
     refCount: 1,
-    puckHousingMat: markSharedMaterial(
+    masonryMat: markSharedMaterial(
       new MeshStandardMaterial({
-        color: 0x3b352c,
-        roughness: 0.72,
-        metalness: 0.48,
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.03,
+        emissive: new Color(0x4a3216),
+        emissiveIntensity: 0,
       }),
     ),
     puckLensMat: markSharedMaterial(
@@ -720,7 +818,7 @@ function releaseSharedTrophyLightMats(): void {
   if (!sharedTrophyLightMats) return;
   sharedTrophyLightMats.refCount -= 1;
   if (sharedTrophyLightMats.refCount <= 0) {
-    sharedTrophyLightMats.puckHousingMat.dispose();
+    sharedTrophyLightMats.masonryMat.dispose();
     sharedTrophyLightMats.puckLensMat.dispose();
     sharedTrophyLightMats.groundPoolMat.dispose();
     sharedTrophyLightMats.uplightSkirtMat.dispose();
@@ -882,18 +980,15 @@ export function createTrophyMonumentOrnament(
 
   // 4. 은은한 야간 받침 업라이트 (전 기념비 공통 공유 머티리얼 풀)
   const lightMats = acquireSharedTrophyLightMats();
-  const { puckHousingMat, puckLensMat, groundPoolMat, uplightSkirtMat } = lightMats;
+  const { masonryMat, puckLensMat, groundPoolMat, uplightSkirtMat } = lightMats;
 
-  const puckAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75] as const;
-  for (let pi = 0; pi < puckAngles.length; pi += 1) {
-    const a = puckAngles[pi]!;
-    const px = PLAQUE_CX + Math.cos(a) * 0.735;
-    const pz = Math.sin(a) * 0.735;
-    const body = new Mesh(geos.puckBody, puckHousingMat);
-    body.position.set(px, 0.024, pz);
+  const masonry = new Mesh(geos.masonry, masonryMat);
+  masonry.receiveShadow = true;
+  root.add(masonry);
+  for (const a of PUCK_ANGLES) {
     const lens = new Mesh(geos.puckLens, puckLensMat);
-    lens.position.set(px, 0.048, pz);
-    root.add(body, lens);
+    lens.position.set(PLAQUE_CX + Math.cos(a) * PUCK_R, 0.048, Math.sin(a) * PUCK_R);
+    root.add(lens);
   }
 
   const groundPoolMesh = new Mesh(geos.groundPool, groundPoolMat);
@@ -923,6 +1018,7 @@ export function createTrophyMonumentOrnament(
       const active = nightFade > 0.01;
       // 블룸 임계값(1.08)보다 충분히 낮게 유지해 과노출·백색 빛기둥 원천 차단
       puckLensMat.emissiveIntensity = active ? nightFade * 0.64 * breath : 0;
+      masonryMat.emissiveIntensity = active ? nightFade * 0.22 * snowSoften : 0;
       plaqueMat.emissiveIntensity = active ? nightFade * 0.20 * snowSoften : 0;
       brassTrimMat.emissiveIntensity = active ? nightFade * 0.26 * snowSoften : 0;
       if (gemMat) {

@@ -14,6 +14,7 @@ import {
 } from "three";
 
 import {
+  computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
   type WorldDistrictSpec,
   type WorldVillageSpec,
@@ -30,11 +31,9 @@ import { districtRoofHeight, MAX_ROUTINE_WINDMILLS, registerBanner, registerCrys
 import { hash2, isInBrookChannel, smoothstep } from "./scene-math.js";
 import {
   addContactShadow,
-  addFenceRails,
   addFramedWindow,
   addHangingStreetlamp,
   addHouseRoof,
-  addPicket,
   addWindowLattice,
   addWoodenBench,
   houseTint,
@@ -103,23 +102,23 @@ export function setupDistrictHitGroup(ctx: SceneContext): void {
 
 // ─── 심시티 스타일 사령관 마을(Village) & Theater 구역(District Tier 0~5) 빌더 ──
 
-// 마차 야영지와 중정의 보급품. 상자 뚜껑과 빗장은 상자와 같은 축을 쓴다.
-function addWorkshopSupplies(ctx: SceneContext, b: InstancedBucketBuilder, courtyard: boolean): void {
-  const { matIron, matTimber, matWood, matWoodLight } = ctx.materials;
-  const x = courtyard ? -0.22 : -0.26;
-  const z = courtyard ? 0 : 0.04;
-  b.addCylinder(matWood, [x, 0.28, z], [0.36, 0.56, 0.36], undefined, { castShadow: true, receiveShadow: true });
-  for (const y of [0.105, 0.451]) {
-    b.addCylinder(matIron, [x, y, z], [0.389, 0.041, 0.389]);
+/** 정문 안쪽 길과 구역 앞마당. 0이면 풀밭·이끼 낀 가장자리, 1이면 밟혀 다져진 길이다. */
+function trodden(v: WorldVillageSpec, x: number, z: number): number {
+  const gx = Math.cos(v.gateAngle) * (v.radius + 0.6);
+  const gz = Math.sin(v.gateAngle) * (v.radius + 0.6);
+  const wobble = Math.sin(x * 1.7 + v.x) * 0.16 + Math.cos(z * 1.9 - v.z) * 0.16 + Math.sin((x + z) * 3.1) * 0.08;
+  // 지나는 길마다 (선분까지 거리 - 반폭)이 가장 작은 값을 고른다.
+  const toPath = (bx: number, bz: number, half: number): number => {
+    const t = Math.max(0, Math.min(1, (x * bx + z * bz) / (bx * bx + bz * bz)));
+    return Math.hypot(x - bx * t, z - bz * t) - half;
+  };
+  let edge = Math.min(Math.hypot(x, z) - 2.35, toPath(gx, gz, 0.95));
+  for (const d of v.districts) {
+    const dx = d.x - v.x;
+    const dz = d.z - v.z;
+    edge = Math.min(edge, toPath(dx, dz, 0.62), Math.hypot(x - dx, z - dz) - d.radius * 0.76);
   }
-  b.addBox(matTimber, [x, 0.568, z], [0.29, 0.019, 0.041], [0, 0.28, 0]);
-  const h = courtyard ? 0.48 : 0.44;
-  b.withFrame(courtyard ? 0.26 : 0.24, 0, courtyard ? 0.12 : -0.06, courtyard ? 0.25 : 0.22, 1, () => {
-    b.addBox(matWoodLight, [0, h / 2, 0], [0.46, h, 0.42], undefined, { castShadow: true, receiveShadow: true });
-    b.addBox(matTimber, [0, h, 0], [0.49, 0.04, 0.45]);
-    b.addBox(matTimber, [0, 0.045, 0], [0.478, 0.048, 0.448]);
-    b.addBox(matTimber, [0, h / 2 + 0.016, 0.213], [0.527, 0.046, 0.03], [0, 0, 0.737]);
-  });
+  return 1 - smoothstep(-0.35, 0.75, edge + wobble);
 }
 
 function buildDistrict(
@@ -586,17 +585,12 @@ function buildDistrict(
       lampGroundAnchors.push(new Vector3(lanP.x, lanGy, lanP.z));
     }
 
-    // 목재 소품 클러스터 (철테 오크통 + 장작 더미 + 보급 상자)
+    // 철테 오크통과 보급 상자·자루
     const crateP = toWorld(isWagonVariant ? 1.46 : -1.34, 0, isWagonVariant ? -0.82 : -0.82);
     const crateGy = getTerrainBaseHeight(ctx, crateP.x, crateP.z);
     if (crateGy >= 0.05) {
-      b.withFrame(crateP.x, crateGy, crateP.z, d.rotationY + 0.42, fitScale, () => {
-        addWorkshopSupplies(ctx, b, false);
-        // 장작 두 개 사이에 세 번째를 얹어 단면과 껍질이 겹치지 않게 한다.
-        for (let li = -1; li <= 1; li += 1) {
-          const ly = li === 0 ? 0.122 : 0.045;
-          b.addCylinder(matBark, [-0.06 + li * 0.024, ly, 0.356 + li * 0.046], [0.09, 0.44, 0.09], [0, 0.15, Math.PI * 0.5], { castShadow: true });
-        }
+      queueInstancedSlot(ctx, "village-yard", {
+        x: crateP.x, y: crateGy, z: crateP.z, rotationY: d.rotationY + 0.42, scale: 0.88 * fitScale,
       });
       addContactShadow(ctx, b, crateP.x, crateP.z, 0.68 * fitScale, 0.56 * fitScale, d.rotationY + 0.42);
     }
@@ -829,7 +823,7 @@ function courtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: Effect
   const terraces = [...ctx.terrain.terrainZoneCache, ...ctx.terrain.terrainVillageCache]
     .filter((t) => Math.hypot(t.x - v.x, t.z - v.z) < t.outerR + reach)
     .map((t) => `${t.x},${t.z},${t.innerR},${t.outerR},${t.targetH}`);
-  const key = [v.x, v.z, v.radius, v.gateAngle, v.overallTier, theme, ...terraces].join("|");
+  const key = [v.x, v.z, v.radius, v.gateAngle, v.overallTier, theme, ...terraces, ...v.districts.map((d) => `${d.x},${d.z},${d.radius}`)].join("|");
   const known = courtyards.get(v.id);
   if (known?.key === key) return known.geometry;
   known?.geometry.dispose();
@@ -857,7 +851,7 @@ function createCourtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: 
   const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
   const isHighTierStonePlaza = v.overallTier >= 4;
   const courtyardSpan = (v.radius + (useFlagstoneGround ? 1.8 : 1.1)) * 2;
-  const courtyardSeg = useFlagstoneGround ? 36 : 24;
+  const courtyardSeg = 40;
   const courtyardGeo = new PlaneGeometry(courtyardSpan, courtyardSpan, courtyardSeg, courtyardSeg);
   courtyardGeo.rotateX(-Math.PI * 0.5);
   const cPos = courtyardGeo.attributes["position"] as BufferAttribute;
@@ -885,6 +879,7 @@ function createCourtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: 
       Math.sin(ang * 5.0 + v.x * 0.7) * 0.58
       + Math.cos(ang * 3.0 - v.z * 0.6) * 0.46
       + Math.sin(ang * 8.0 + v.x * 1.3) * 0.24;
+    const path = trodden(v, lx, lz);
     let edgeAlpha: number;
     if (useFlagstoneGround) {
       let dGate = Math.abs(ang - v.gateAngle);
@@ -897,15 +892,18 @@ function createCourtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: 
     } else {
       const innerR = Math.max(2.2, v.radius - 2.55 + edgeWave);
       const outerR = v.radius + 0.05 + edgeWave;
-      edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
+      // 낮은 등급 마을은 다닌 자리만 자갈이 드러나고 나머지는 풀밭으로 남는다.
+      edgeAlpha = (1 - smoothstep(innerR, outerR, dv)) * path;
     }
     const brookMask = isInBrookChannel(wx, wz, 0.4) ? 0 : 1;
     const peakAlpha = isHighTierStonePlaza ? 0.96 : useFlagstoneGround ? 0.94 : 0.86;
     const subtleVar = 0.94 + ((Math.sin(wx * 0.55 + wz * 0.42) * 0.5 + 0.5) * 0.10);
 
-    cRgba[i * 4 + 0] = Math.min(1, themeTintR * subtleVar);
-    cRgba[i * 4 + 1] = Math.min(1, themeTintG * subtleVar);
-    cRgba[i * 4 + 2] = Math.min(1, themeTintB * subtleVar);
+    // 포장 마당은 발길이 뜸한 담 밑으로 갈수록 이끼 색이 돈다.
+    const moss = useFlagstoneGround ? (1 - path) * (0.35 + 0.65 * smoothstep(v.radius * 0.4, v.radius * 0.95, dv)) : 0;
+    cRgba[i * 4 + 0] = Math.min(1, themeTintR * subtleVar) * (1 - moss * 0.24);
+    cRgba[i * 4 + 1] = Math.min(1, themeTintG * subtleVar) * (1 - moss * 0.13);
+    cRgba[i * 4 + 2] = Math.min(1, themeTintB * subtleVar) * (1 - moss * 0.30);
     cRgba[i * 4 + 3] = edgeAlpha * peakAlpha * brookMask;
   }
   courtyardGeo.setAttribute("color", new BufferAttribute(cRgba, 4));
@@ -919,9 +917,9 @@ function createCourtyardGeometry(ctx: SceneContext, v: WorldVillageSpec, theme: 
 export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, v: WorldVillageSpec): void {
   const { assetRegistry } = ctx.core;
   const {
-    matAccentBase, matBark, matBrass, matCanvas, matFoliageBase, matIron, matLanternGlass, matMarble, matPlasterWarm,
-    matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone, matVillageGravel, matWaterTile,
-    matWood, matWoodLight,
+    matAccentBase, matBark, matBrass, matCanvas, matFoliageBase, matIron, matLanternGlass, matMarble,
+    matPlasterWarm, matRoofBase, matSnowCap, matStone, matStoneDark, matTimber, matVillageFlagstone,
+    matVillageGravel, matWaterTile, matWood, matWoodLight,
   } = ctx.materials;
   const {
     fallbackStoneGatePlaqueGeo, fountainGeo, stoneGateBannerGeo, stoneGatePlaqueGeo, woodGateBannerGeo,
@@ -952,51 +950,15 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
   courtyardMesh.renderOrder = 0;
   parent.add(courtyardMesh);
 
-  // 1. 마을 중앙 석조 메달리온(오솔길 리본 y+0.060 위로 안정적으로 안착하는 다단 석재 기단 + 은은한 사령관 색 석재 상감 + 황동 테두리 + 방사형 판석 링)
-  const stoneInlayHex = new Color(toneHex).lerp(new Color(0xa59d8f), 0.48).getHex();
-  const outerCurbMat = isSnowTheme || isCitadelBiome || v.overallTier >= 4 ? matStone : matStoneDark;
-  const innerMedallionMat = isSnowTheme || isCitadelBiome || v.overallTier >= 4 ? matMarble : matStone;
-  addContactShadow(ctx, b, v.x, v.z, 2.52, 2.52);
-  b.addCylinder(outerCurbMat, [v.x, gy + 0.052, v.z], [2.28, 0.068, 2.28], undefined, { receiveShadow: true });
-  b.addCylinder(innerMedallionMat, [v.x, gy + 0.082, v.z], [1.94, 0.044, 1.94], undefined, {
-    color: isSnowTheme || isCitadelBiome ? 0xd9e0e6 : 0xd0c7b6,
-    receiveShadow: true,
+  // 1. 마을 중앙 석조 메달리온. 상감 고리와 별 네 갈래가 사령관 색을 받는다.
+  addContactShadow(ctx, b, v.x, v.z, 1.62);
+  queueInstancedSlot(ctx, "village-medallion", {
+    x: v.x,
+    y: gy,
+    z: v.z,
+    rotationY: gateFaceYaw,
+    wallTintHex: new Color(toneHex).lerp(new Color(0xd8d0c2), 0.22).getHex(),
   });
-  // 플라스틱 평면 원반 대신 석조 테두리 안에 은은하게 가라앉은 사령관 색 석재 인레이 + 황동 미세 테두리
-  b.addTorus(matStone, [v.x, gy + 0.106, v.z], [1.74, 0.15, 1.74], undefined, { color: stoneInlayHex, receiveShadow: true });
-  b.addTorus(matBrass, [v.x, gy + 0.110, v.z], [1.54, 0.06, 1.54]);
-  b.addCylinder(matStoneDark, [v.x, gy + 0.104, v.z], [0.58, 0.024, 0.58], undefined, {
-    color: stoneInlayHex,
-    receiveShadow: true,
-  });
-  if (useFlagstoneGround) {
-    // 석재 포장 광장(Tier 3 이상·citadel): 불규칙한 방사형 디딤판 대신 메달리온 외곽을 단정하게 감싸는 낮은 석조 연석 링으로 마감
-    b.addCylinder(outerCurbMat, [v.x, gy + 0.036, v.z], [2.58, 0.036, 2.58], undefined, {
-      color: isSnowTheme || isCitadelBiome ? 0xd4dde5 : 0xd0c7b6,
-      receiveShadow: true,
-    });
-  } else {
-    const medallionFlagPalette = isSnowTheme || isCitadelBiome
-      ? [0xd2dbe3, 0xc4cfd9, 0xbdc8d4]
-      : [0xd2c9b7, 0xc7bea9, 0xbdb5a4];
-    for (let ri = 0; ri < 12; ri += 1) {
-      const ra = (ri / 12) * Math.PI * 2 + v.gateAngle;
-      const rx = v.x + Math.cos(ra) * 2.54;
-      const rz = v.z + Math.sin(ra) * 2.54;
-      const ry = getTerrainBaseHeight(ctx, rx, rz);
-      if (ry < 0.05) continue;
-      const wStone = 0.58 + (ri % 3) * 0.06;
-      const dStone = 0.40 + ((ri + 1) % 2) * 0.06;
-      b.addBox(
-        ri % 2 === 0 ? matStone : matStoneDark,
-        [rx, ry + 0.048, rz],
-        [wStone, 0.048, dStone],
-        [0, -ra + (hash2(rx, rz) - 0.5) * 0.14, 0],
-        { color: medallionFlagPalette[ri % medallionFlagPalette.length], receiveShadow: true },
-      );
-      addContactShadow(ctx, b, rx, rz, wStone * 0.62, dStone * 0.62, -ra);
-    }
-  }
 
   // 1b. 제독 커스텀 마을 중앙 랜드마크 (#4: 분수대 / 벚꽃 정자 / 별빛 시계탑 / 모닥불 쉼터 / 황금 트로피)
   const chosenLandmark = v.landmark ?? "default";
@@ -1098,6 +1060,8 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
   const isGrandWall = isCitadelBiome || v.overallTier >= 4;
   const masonry = VILLAGE_MASONRY[theme];
   const wallShade = masonry.wall;
+  // 돌마다 밝기가 달라 원색 그대로 곱하면 탁해지므로 기둥 색 쪽으로 조금 당긴다.
+  const wallTint = new Color(masonry.wall).lerp(new Color(masonry.post), 0.5).getHex();
   // 테마는 담의 재료와 갓, 등급은 장식의 단수로 읽힌다. 3: 맨 담, 4: 갓돌과 황동, 5: 사령관 색 고깔 기둥.
   const wallTier = Math.max(3, v.overallTier);
   const wallH = isCitadelBiome ? 0.86 : isSakuraBiome ? 0.74 : isAutumnBiome ? 0.52 : 0.62;
@@ -1116,24 +1080,22 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
     if (isStoneWall) {
       if (i % 2 === 0 || i === segCount) {
         const crown = isCrownPost(i);
-        b.withFrame(px, py, pz, tangYaw, 1, () => {
-          b.addBox(isGrandWall ? matMarble : matStone, [0, postH / 2, 0], [0.42, postH, 0.42], undefined, { color: masonry.post });
-          b.addBox(isGrandWall ? matMarble : matStone, [0, 0.07, 0], [0.54, 0.22, 0.54], undefined, { color: masonry.wall });
-          b.addBox(matStone, [0, postH - 0.11, 0], [0.47, 0.11, 0.47], undefined, { color: masonry.wall });
-          b.addCylinder(matMarble, [0, postH, 0], [0.71, 0.17, 0.71], undefined, { tapered: true, color: masonry.coping });
-          if (crown) {
-            b.addCone(matRoofBase, [0, postH + 0.27, 0], [0.77, 0.46, 0.77], undefined, { color: toneHex, castShadow: true, receiveShadow: true });
-            b.addSphere(matBrass, [0, postH + 0.53, 0], [0.13, 0.17, 0.13]);
-          } else if (wallTier >= 4) {
-            b.addSphere(matBrass, [0, postH + 0.17, 0], [0.23, 0.26, 0.23]);
-          }
-        });
+        const lift = postH / 1.02;
+        queueInstancedSlot(ctx, "village-post", { x: px, y: py, z: pz, rotationY: tangYaw, scaleY: lift, wallTintHex: masonry.post });
+        if (crown) {
+          queueInstancedSlot(ctx, "village-crown", { x: px, y: py + 0.99 * lift, z: pz, rotationY: tangYaw, roofTintHex: toneHex });
+        } else if (wallTier >= 4) {
+          b.addSphere(matBrass, [px, py + postH + 0.15, pz], [0.2, 0.23, 0.2]);
+        }
         addCameraOccluder(ctx, px, pz, 0.46, postH + (crown ? 0.75 : 0.45), 0, "wall");
         ctx.spatial.colliders.push({ x: px, z: pz, r: 0.28 });
       }
     } else {
-      // 1등급까지는 맨 울타리, 2등급부터 기둥 머리를 사령관 색으로 칠한다.
-      addPicket(ctx, b, px, py, pz, tangYaw, v.overallTier >= 2 && i % 2 === 0 ? toneHex : undefined, masonry.fence);
+      // 기둥은 울타리 한 칸 모델이 함께 세우고, 닫는 기둥만 따로 둔다. 2등급부터 기둥 머리를 사령관 색으로 칠한다.
+      if (i === segCount) b.addCylinder(matWood, [px, py + 0.36, pz], [0.17, 0.88, 0.17], undefined, { color: masonry.fence });
+      if (v.overallTier >= 2 && i % 2 === 0) {
+        b.addCylinder(matWoodLight, [px, py + 0.82, pz], [0.21, 0.09, 0.21], undefined, { color: toneHex, tapered: true });
+      }
     }
 
     if (i < segCount) {
@@ -1148,25 +1110,24 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
 
       if (isStoneWall) {
         const span = segLen + 0.08;
+        if (!isSakuraBiome) {
+          // 한 칸 걸러 뒤집어 같은 돌이 나란히 되풀이되지 않게 한다.
+          queueInstancedSlot(ctx, "village-wall", {
+            x: mx,
+            y: my,
+            z: mz,
+            rotationY: segYaw + (i % 2) * Math.PI,
+            scaleX: wallW / 0.28,
+            scaleY: wallH / 0.62,
+            scaleZ: span / 2.24,
+            wallTintHex: wallTint,
+          });
+        }
         b.withFrame(mx, my, mz, segYaw, 1, () => {
-          // 회벽은 넓게 남기고, 돌담에는 바깥과 안쪽 모두에서 보이는 엇갈린 돌켜를 쌓는다.
-          b.addBox(isSakuraBiome ? matCanvas : matStone, [0, wallH / 2, 0], [wallW - 0.03, wallH, span], undefined, { color: wallShade, castShadow: isSakuraBiome, receiveShadow: true });
-          if (!isSakuraBiome) {
-            const rows = isCitadelBiome ? 3 : 2;
-            const rise = (wallH - 0.14) / rows;
-            for (let row = 0; row < rows; row += 1) {
-              const count = 3 + ((i + row) % 2);
-              const width = segLen / count;
-              for (let col = 0; col < count; col += 1) {
-                const offset = (col + 0.5) * width - segLen / 2;
-                const variation = hash2(mx + col, mz + row);
-                const color = variation < 0.42 ? wallShade : variation < 0.87 ? masonry.post : masonry.coping;
-                b.addBox(matCanvas, [0, 0.14 + rise * (row + 0.5), offset],
-                  [wallW + variation * 0.026, rise - 0.016, width - 0.018], undefined, { color, receiveShadow: true });
-              }
-            }
+          if (isSakuraBiome) {
+            b.addBox(matCanvas, [0, wallH / 2, 0], [wallW - 0.03, wallH, span], undefined, { color: wallShade, castShadow: true, receiveShadow: true });
+            b.addBox(matStone, [0, 0.06, 0], [wallW + 0.10, 0.20, span], undefined, { color: 0xd9c3bd, receiveShadow: true });
           }
-          b.addBox(matStone, [0, 0.06, 0], [wallW + 0.10, 0.20, span], undefined, { color: isSakuraBiome ? 0xd9c3bd : masonry.post, receiveShadow: true });
           if (isSakuraBiome) {
             // 기와 맞배 갓: 두 면이 가운데서 만나고 용마루가 이음새를 덮는다.
             for (const side of [-1, 1]) {
@@ -1174,7 +1135,6 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
             }
             b.addBox(matTimber, [0, wallH + 0.15, 0], [0.09, 0.08, span]);
           } else if (isCitadelBiome) {
-            b.addBox(matMarble, [0, wallH, 0], [wallW + 0.10, 0.10, span], undefined, { color: masonry.coping });
             for (const side of [-1, 1]) {
               const offset = side * segLen * 0.25;
               b.addBox(matCanvas, [0, wallH + 0.18, offset], [wallW, 0.28, segLen * 0.25], undefined, { color: masonry.post, receiveShadow: true });
@@ -1182,24 +1142,35 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
             }
           } else if (isAutumnBiome) {
             // 낮은 적갈색 돌담 위에 통나무 가로대를 얹는다.
-            b.addBox(matWood, [0, wallH + 0.17, 0], [0.12, 0.12, span], undefined, { color: masonry.fence });
-            b.addBox(matMarble, [0, wallH, 0], [wallW + 0.08, 0.08, span], undefined, { color: masonry.coping });
+            b.addCylinder(matWood, [0, wallH + 0.17, 0], [0.13, span, 0.13], [Math.PI / 2, 0, 0], { color: masonry.fence });
           } else if (isSnowTheme) {
             b.addDodeca(matSnowCap, [0, wallH + 0.02, 0], [wallW + 0.24, 0.30, segLen * 1.12], undefined, { flat: true, receiveShadow: true });
-          } else {
-            if (wallTier >= 4) b.addBox(matMarble, [0, wallH + 0.03, 0], [wallW + 0.10, 0.10, span], undefined, { color: masonry.coping });
-            // 초원 담은 두 칸마다 덩굴이 갓을 넘는다.
-            if (i % 2 === 1) {
-              const lean = (hash2(mx, mz) - 0.5) * segLen * 0.4;
-              b.addDodeca(matFoliageBase, [0, wallH - 0.02, lean], [0.52, 0.42, 0.98], undefined, { color: 0x6cc653, receiveShadow: true });
-              b.addDodeca(matFoliageBase, [0.10, wallH - 0.26, lean + 0.32], [0.34, 0.46, 0.50], undefined, { color: 0x58b648, receiveShadow: true });
-            }
           }
         });
+        // 초원 담은 두 칸마다 덩굴이 갓을 넘는다.
+        if (theme === "meadow" && i % 2 === 1) {
+          const lean = (hash2(mx, mz) - 0.5) * segLen * 0.4;
+          queueInstancedSlot(ctx, "village-ivy", {
+            x: mx + Math.sin(segYaw) * lean,
+            y: my + wallH + 0.02,
+            z: mz + Math.cos(segYaw) * lean,
+            rotationY: segYaw + (i % 4 === 1 ? Math.PI : 0),
+          });
+        }
         addCameraOccluder(ctx, mx, mz, 0.42, Math.max(1.15, wallH + (isCitadelBiome ? 0.60 : 0.50)), 0, "wall");
         ctx.spatial.colliders.push({ x: mx, z: mz, r: 0.24 });
       } else {
-        addFenceRails(ctx, b, px, py, pz, nx, nz, masonry.fence);
+        // 양쪽 기둥 자리의 땅 높이에 맞춰 기울인다.
+        const ny = getTerrainBaseHeight(ctx, nx, nz);
+        queueInstancedSlot(ctx, "village-fence", {
+          x: mx,
+          y: (py + ny) / 2,
+          z: mz,
+          rotationY: segYaw,
+          pitch: Math.atan2(py - ny, segLen),
+          scaleZ: Math.hypot(segLen, ny - py) / 2.2,
+          wallTintHex: masonry.fence,
+        });
       }
     }
   }
@@ -1372,7 +1343,10 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
     addCameraOccluder(ctx, gx + perpX * gateHalfW * side, gz + perpZ * gateHalfW * side, 0.72, isStoneWall ? 4.0 : 3.4, 0, "gate");
     ctx.spatial.colliders.push({ x: pillarX, z: pillarZ, r: gatePillarColliderR });
     // 문 가운데는 길이므로 접지 그림자는 기둥 발밑에만 둔다.
-    if (hasCustomGate) addContactShadow(ctx, b, pillarX, pillarZ, isStoneWall ? 0.78 : 0.46);
+    if (hasCustomGate) {
+      const footOffset = (isStoneWall ? 1.604 : 1.364) * side;
+      addContactShadow(ctx, b, gx + perpX * footOffset, gz + perpZ * footOffset, isStoneWall ? 0.78 : 0.62);
+    }
   }
   if (isStoneWall) {
     addCameraOccluder(ctx, gx, gz, 1.70, 4.0, 2.25, "gate");
@@ -1468,7 +1442,7 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       const dist = Math.hypot(dx, dz);
       const usable = dist - startMargin - endMargin;
       if (usable < 0.55) return;
-      const steps = Math.max(2, Math.round(usable / 0.82));
+      const steps = Math.max(2, Math.round(usable / 0.94));
       const dirX = dx / dist;
       const dirZ = dz / dist;
       const latX = -dirZ;
@@ -1480,14 +1454,14 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         const sz = az + dirZ * dAlong + latZ * jitter;
         const sy = getTerrainBaseHeight(ctx, sx, sz);
         if (sy < 0.05) continue;
-        const stoneMat = si % 3 === 0 ? matStoneDark : matStone;
-        const diam = 0.64 + hash2(sx * 2.1, sz * 1.9) * 0.26;
-        const stoneRot = hash2(sx, sz) * Math.PI;
-        b.addCylinder(stoneMat, [sx, sy + 0.022, sz], [diam, 0.042, diam * 0.84], [0, stoneRot, 0], {
-          color: pathFlagPalette[si % pathFlagPalette.length],
-          receiveShadow: true,
+        queueInstancedSlot(ctx, "village-flag", {
+          x: sx,
+          y: sy + 0.014,
+          z: sz,
+          rotationY: hash2(sx, sz) * Math.PI * 2,
+          scale: 0.84 + hash2(sx * 2.1, sz * 1.9) * 0.2,
+          wallTintHex: pathFlagPalette[si % pathFlagPalette.length],
         });
-        addContactShadow(ctx, b, sx, sz, diam * 0.54, diam * 0.48, stoneRot);
       }
     };
     laySteppingPath(gx, gz, v.x, v.z, 0.75, 1.35);
@@ -1624,26 +1598,23 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
       addStorybookFlowerbed(ctx, b, px, pz, faceCenterYaw, 0.92, isSakuraBiome);
       addContactShadow(ctx, b, px, pz, 0.68, 0.68);
     } else if (v.overallTier >= 4) {
-      // Tier 4~5: 따뜻한 석조 화로대/정원 랜턴 기둥
-      b.withFrame(px, py, pz, faceCenterYaw, 1.0, () => {
-        b.addBox(matMarble, [0, 0.10, 0], [0.64, 0.20, 0.64], undefined, { receiveShadow: true });
-        b.addCylinder(matStone, [0, 0.48, 0], [0.38, 0.58, 0.38], undefined, { tapered: true, castShadow: true });
-        b.addCylinder(matBrass, [0, 0.80, 0], [0.54, 0.12, 0.54], [Math.PI, 0, 0], { tapered: true });
-        b.addCylinder(matIron, [0, 0.857, 0], [0.557, 0.042, 0.557]);
-        b.addSphere(matLanternGlass, [0, 0.94, 0], [0.28, 0.22, 0.28]);
-      });
+      // 창에 불이 드는 석등
+      queueInstancedSlot(ctx, "village-lantern", { x: px, y: py, z: pz, rotationY: faceCenterYaw, wallTintHex: masonry.coping });
       addContactShadow(ctx, b, px, pz, 0.44, 0.44);
       ctx.spatial.colliders.push({ x: px, z: pz, r: 0.46 });
     } else {
-      // Tier 1~3: 공방 나무 통 + 보급 상자 + 꽃 화분 클러스터
-      b.withFrame(px, py, pz, faceCenterYaw, 1.0, () => {
-        addWorkshopSupplies(ctx, b, true);
+      // 정문 한쪽은 통과 상자, 낮은 등급의 다른 쪽은 장작 헛간
+      const woodpile = v.overallTier <= 2 && ang < v.gateAngle;
+      queueInstancedSlot(ctx, woodpile ? "village-woodpile" : "village-yard", {
+        x: px, y: py, z: pz, rotationY: faceCenterYaw, roofTintHex: toneHex,
       });
       addContactShadow(ctx, b, px, pz, 0.64, 0.56);
       ctx.spatial.colliders.push({ x: px, z: pz, r: 0.48 });
     }
     placedCourtyardProps += 1;
   }
+
+  dressCourtyardEdge(ctx, b, v, boundaryR, isStoneWall, masonry.post);
 
   // 마을 광장 장식 화단 (flowerbed.glb — 벚꽃 바이옴이면 화단 추가 강조, 설원 테마는 눈 덮인 이끼 돌 악센트)
   if (isSnowTheme) {
@@ -1761,6 +1732,43 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
   }
 }
 
+/** 담과 울타리 안쪽 빈 가장자리를 채운다. 모두 무릎 아래 높이라 충돌체 없이 화단처럼 지나다닌다. */
+function dressCourtyardEdge(ctx: SceneContext, b: InstancedBucketBuilder, v: WorldVillageSpec, boundaryR: number, isStoneWall: boolean, stoneHex: number): void {
+  const monument = computeVillageTrophyStatuePos(v);
+  const placed: { x: number; z: number; r: number }[] = [{ x: monument.x, z: monument.z, r: 1.3 }];
+  const put = (slot: WorldModelSlot, angle: number, dist: number, reach: number, yawOffset: number, scale = 1): boolean => {
+    const x = v.x + Math.cos(angle) * dist;
+    const z = v.z + Math.sin(angle) * dist;
+    const gateGap = Math.abs(Math.atan2(Math.sin(angle - v.gateAngle), Math.cos(angle - v.gateAngle)));
+    if (gateGap * dist < reach + 2.3) return false;
+    if (v.districts.some((d) => Math.hypot(x - d.x, z - d.z) < d.radius * 0.74 + reach)) return false;
+    if (placed.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + reach)) return false;
+    // 담 자신의 충돌체는 빼고, 벤치와 통·석등을 비켜 놓는다.
+    if (ctx.spatial.colliders.some((c) => Math.hypot(c.x - v.x, c.z - v.z) < boundaryR - 0.5 && Math.hypot(x - c.x, z - c.z) < c.r + reach)) return false;
+    const y = getTerrainBaseHeight(ctx, x, z);
+    if (y < 0.05 || isInBrookChannel(x, z, 0.4)) return false;
+    placed.push({ x, z, r: reach });
+    queueInstancedSlot(ctx, slot, { x, y, z, rotationY: Math.atan2(v.x - x, v.z - z) + yawOffset, scale, wallTintHex: stoneHex });
+    if (reach > 0.6) addContactShadow(ctx, b, x, z, reach, 0.62, Math.atan2(v.x - x, v.z - z));
+    return true;
+  };
+  if (isStoneWall) {
+    for (let i = 0; i < 20; i += 1) {
+      if (i % 5 !== 4) put("village-bed", v.gateAngle + Math.PI + (i / 20) * Math.PI * 2, boundaryR - 0.5, 1.06, -Math.PI / 2, 0.96);
+    }
+    return;
+  }
+  // 등급이 낮을수록 구역이 비어 있으므로 텃밭을 더 가꾼다.
+  let gardens = v.overallTier === 0 ? 3 : 2;
+  for (const turn of [0, 1.05, -1.05, 0.55, -0.55, 1.6, -1.6, 2.1, -2.1]) {
+    if (gardens > 0 && put("village-garden", v.gateAngle + Math.PI + turn, boundaryR - 0.85, 1.1, 0)) gardens -= 1;
+  }
+  for (let i = 0; i < 26; i += 1) {
+    const seed = hash2(v.x + i * 3.7, v.z - i * 2.3);
+    put("village-tuft", i * 2.39996 + seed, 2.9 + (boundaryR - 3.3) * Math.sqrt((i + 0.5) / 26), 0.42, seed * 6, 0.8 + seed * 0.45);
+  }
+}
+
 /** 기존 Objective 초원 공방 캠프 및 사령관 정원 파빌리온 구축 */
 export function buildZoneStructures(ctx: SceneContext, b: InstancedBucketBuilder, parent: Group, zone: WorldZoneSpec): void {
   const { matAccentBase, matBrass, matLanternGlass, matPlaster, matRoofBase, matStone, matStoneDark, matWood } = ctx.materials;
@@ -1815,8 +1823,7 @@ export function buildZoneStructures(ctx: SceneContext, b: InstancedBucketBuilder
 
 /** 석재 미포장 마을 정문 앞 디딤돌을 놓는다. */
 export function placeGateWelcomeStones(ctx: SceneContext, pass: WorldRebuildPass): void {
-  const { matStone, matStoneDark } = ctx.materials;
-  const { bucketBuilder, villages } = pass;
+  const { villages } = pass;
 
   // 4a-1b. 저티어(석재 미포장) 마을 정문 앞마당 웰컴 디딤돌 (진입 흙길 한가운데 고립 디딤돌 방지 · 정문 아치에 직결)
   const gateWelcomePalette = [0xd5cbb8, 0xc8bfa9, 0xbeb5a3];
@@ -1835,15 +1842,14 @@ export function placeGateWelcomeStones(ctx: SceneContext, pass: WorldRebuildPass
       if (isInBrookChannel(sx, sz, 1.4)) continue;
       const sy = getTerrainBaseHeight(ctx, sx, sz);
       if (sy < 0.14) continue;
-      const diam = 0.62 - si * 0.05;
-      const rotY = hash2(sx, sz) * Math.PI;
-      bucketBuilder.addCylinder(
-        si === 1 ? matStoneDark : matStone,
-        [sx, sy + 0.024, sz],
-        [diam, 0.034, diam * 0.84],
-        [0, rotY, 0],
-        { color: gateWelcomePalette[si % gateWelcomePalette.length], receiveShadow: true },
-      );
+      queueInstancedSlot(ctx, "village-flag", {
+        x: sx,
+        y: sy + 0.02,
+        z: sz,
+        rotationY: hash2(sx, sz) * Math.PI * 2,
+        scale: 0.76 - si * 0.05,
+        wallTintHex: gateWelcomePalette[si % gateWelcomePalette.length],
+      });
     }
   }
 }
