@@ -697,11 +697,7 @@ void main() {
   vec3 col = mix(outerCol, coreCol, uCore);
   col *= (1.0 + flicker) * (1.00 + uNight * 0.26);
 
-  // 길가는 높은 풀잎이 먼저 덮고 낮은 틈으로 흙이 나온다. 잎 바로 아래에는 짧은 그늘이 진다.
-  float overhang = dEdge + (turf.a - 0.5) * 0.44 - (stones.a - 0.5) * 0.16;
-  float bare = (1.0 - smoothstep(0.66, 0.76, overhang)) * (1.0 - smoothstep(0.88, 1.0, vRoadEdge));
-  col *= 1.0 - 0.34 * smoothstep(0.50, 0.70, overhang) * (1.0 - uSnow);
-  fragColor = vec4(col, bare * plazaFade * brookFade * 0.97);
+  fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -956,7 +952,11 @@ ${ROAD_RIBBON_MASK_BODY}
     col += lampAmber * vLampWarm * lampGate * (0.86 + nFine * 0.14);
   }
 
-  fragColor = vec4(col, alpha);
+  // 길가는 높은 풀잎이 먼저 덮고 낮은 틈으로 흙이 나온다. 잎 바로 아래에는 짧은 그늘이 진다.
+  float overhang = dEdge + (turf.a - 0.5) * 0.44 - (stones.a - 0.5) * 0.16;
+  float bare = (1.0 - smoothstep(0.66, 0.76, overhang)) * (1.0 - smoothstep(0.88, 1.0, vRoadEdge));
+  col *= 1.0 - 0.34 * smoothstep(0.50, 0.70, overhang) * (1.0 - uSnow);
+  fragColor = vec4(col, bare * plazaFade * brookFade * 0.97);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
   // 땅과 같은 순서(톤매핑 뒤)와 세기로 안개를 섞어 먼 길이 땅 위로 떠 보이지 않는다.
   float roadDepth = -(viewMatrix * vec4(vWorldPos, 1.0)).z;

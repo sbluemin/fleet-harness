@@ -59,7 +59,7 @@ function readPixels(image: HTMLImageElement): Uint8ClampedArray {
 }
 
 /** `rise`는 높이 0..1이 한 화소 너비의 몇 배인지다. */
-export function packGroundTile(source: ArrayLike<number>, size: number, rise: number): Uint8Array<ArrayBuffer> {
+function packGroundTile(source: ArrayLike<number>, size: number, rise: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(size * size * 4);
   const heightAt = (x: number, y: number): number => source[(((y + size) % size) * size * 2 + size + ((x + size) % size)) * 4]!;
   const scale = (rise / 255 / 2 / GROUND_TILE_SLOPE) * 127;
