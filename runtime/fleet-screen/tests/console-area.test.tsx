@@ -169,6 +169,15 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(listenerA).toHaveBeenCalledWith({ left: 0, top: 0, right: 844, bottom: 390, width: 844, height: 390 });
     expect(listenerB).toHaveBeenCalledWith({ left: 0, top: 0, right: 844, bottom: 390, width: 844, height: 390 });
 
+    // A reader that measures the new size before the observer reports it must not swallow the notice.
+    currentWidth = 700;
+    expect(getConsoleAreaWidth()).toBe(700);
+    ro.trigger(area, 700, 390);
+    expect(listenerA).toHaveBeenLastCalledWith(expect.objectContaining({ width: 700 }));
+    const told = listenerA.mock.calls.length;
+    ro.trigger(area, 700, 390);
+    expect(listenerA).toHaveBeenCalledTimes(told);
+
     // 3) Unbinding disconnects observer and removes inline --console-vw (falling back to :root 1vw)
     unbind();
     expect(ro.instances[0]!.disconnected).toBe(true);

@@ -76,6 +76,9 @@ let sideBarState: SideBarState = {
   manualCompact: initialManualCompact,
 };
 
+/** 구독자에게 마지막으로 알린 상태. 그 사이 누가 새 상태를 읽어 가도 알림은 빠지지 않는다. */
+let toldSideBarState = sideBarState;
+
 function hydrateDevicePrefsIfNeeded(): void {
   const device = readDeviceStorage();
   if (!device || device === loadedFromDevice) return;
@@ -93,9 +96,8 @@ if (typeof window !== "undefined") {
   let resizeFrameB = 0;
   const syncCompactWidth = () => {
     const compactWidth = readCompactWidth();
-    if (sideBarState.compactWidth === compactWidth) return;
-    sideBarState = { ...sideBarState, compactWidth };
-    notifyListeners();
+    if (sideBarState.compactWidth !== compactWidth) sideBarState = { ...sideBarState, compactWidth };
+    if (sideBarState !== toldSideBarState) notifyListeners();
   };
   if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
     const titleBarObserver = new MutationObserver(syncCompactWidth);
@@ -118,9 +120,10 @@ if (typeof window !== "undefined") {
       });
     }
     const viewportCompact = isCompactAreaWidth(nextWidth);
-    if (sideBarState.viewportCompact === viewportCompact) return;
-    sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
-    notifyListeners();
+    if (sideBarState.viewportCompact !== viewportCompact) {
+      sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
+    }
+    if (sideBarState !== toldSideBarState) notifyListeners();
   });
 }
 // 활동 전이 추적 — 직전 활동과 처음 관측한 라이브 Objective. 출발·도착 표식은 전이 순간에만 붙는다.
@@ -335,6 +338,7 @@ function readWidthFromStorage(device: KeyValueStore | null): number {
 }
 
 function notifyListeners(): void {
+  toldSideBarState = sideBarState;
   for (const listener of sideBarListeners) listener();
 }
 
