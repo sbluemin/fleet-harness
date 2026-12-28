@@ -349,12 +349,14 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
 
 export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFrame) => void {
   const materials = treeMaterials(ctx);
-  const batches = (["a", "b", "far"] as const).map((id) => {
+  const fine = treeMaterials(ctx, true);
+  // 앞의 둘은 바늘 끝까지 잘라 낸 바로 앞 나무, 다음 둘은 같은 모델의 근경, 마지막이 원경이다.
+  const batches = ([["a", fine], ["b", fine], ["a", materials], ["b", materials], ["far", materials]] as const).map(([id, skin]) => {
     const meshes: InstancedMesh[] = [];
     withTree(root, `alpine-spruce-${id}`, ({ trunk, crown }) => {
       for (const geometry of [trunk, crown]) {
         if (!geometry) continue;
-        const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : materials.crown, ALPINE_TREES.length);
+        const mesh = new InstancedMesh(geometry, geometry === trunk ? skin.bark : skin.crown, ALPINE_TREES.length);
         mesh.castShadow = id !== "far";
         mesh.receiveShadow = true;
         mesh.count = 0;
@@ -371,7 +373,7 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
     const near = transformOf(x, y, z, yaw, width, height, width);
     // 원경 한 종의 높이를 두 근경 모델의 수관 끝에 맞춘다.
     const far = transformOf(x, y, z, yaw, width, height * (variant === 0 ? 6.175 : 5.171) / 5.92, width);
-    return { x, y, z, variant, near, far, close: false };
+    return { x, y, z, variant, near, far, level: 2 };
   });
 
   // 경계에서 앞뒤로 걸을 때 수관이 깜빡이지 않게 한다. 소속이 바뀔 때만 버퍼를 갱신한다.
@@ -383,9 +385,9 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
     for (const tree of trees) {
       const dy = cameraY === undefined ? 0 : cameraY - tree.y;
       const distanceSq = (cameraX - tree.x) ** 2 + (cameraZ - tree.z) ** 2 + dy * dy;
-      const close = distanceSq < (tree.close ? 64 : 56) ** 2;
-      if (close !== tree.close) {
-        tree.close = close;
+      const level = distanceSq < (tree.level === 0 ? 15 : 12) ** 2 ? 0 : distanceSq < (tree.level < 2 ? 64 : 56) ** 2 ? 1 : 2;
+      if (level !== tree.level) {
+        tree.level = level;
         dirty = true;
       }
     }
@@ -393,8 +395,8 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
     dirty = false;
     for (const batch of batches) batch.count = 0;
     for (const tree of trees) {
-      const batch = batches[tree.close ? tree.variant : 2]!;
-      for (const mesh of batch.meshes) mesh.setMatrixAt(batch.count, tree.close ? tree.near : tree.far);
+      const batch = batches[tree.level * 2 + (tree.level < 2 ? tree.variant : 0)]!;
+      for (const mesh of batch.meshes) mesh.setMatrixAt(batch.count, tree.level < 2 ? tree.near : tree.far);
       batch.count++;
     }
     for (const batch of batches) {

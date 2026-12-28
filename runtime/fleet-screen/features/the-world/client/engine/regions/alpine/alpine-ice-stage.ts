@@ -3,8 +3,6 @@ import {
   BufferGeometry,
   Color,
   Group,
-  InstancedMesh,
-  Matrix4,
   Mesh,
   Vector3,
   type Material,
@@ -22,26 +20,6 @@ import { freeze, solidMesh } from "./alpine-mesh.js";
 /** 초원 강과 겹치며 사라지는 끝(지역 기준). 셰이더의 옅어지는 구간 끝과 맞춘다. */
 const RIVER_FADE_END_X = -240 - ALPINE_CENTER_X;
 const TRAIL_NIGHT = new Color(0x6d8ab8);
-
-function instanced(
-  geo: BufferGeometry,
-  mat: Material,
-  items: readonly AlpinePlacement[],
-  place: (item: AlpinePlacement, out: Matrix4) => void,
-  castShadow: boolean,
-): InstancedMesh {
-  const mesh = new InstancedMesh(geo, mat, items.length);
-  const m = new Matrix4();
-  items.forEach((item, i) => {
-    place(item, m);
-    mesh.setMatrixAt(i, m);
-  });
-  mesh.castShadow = castShadow;
-  mesh.receiveShadow = true;
-  mesh.computeBoundingSphere();
-  freeze(mesh);
-  return mesh;
-}
 
 // ─── 물 ──────────────────────────────────────────────────────────────────
 
@@ -291,6 +269,35 @@ function addIceGallery(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   b.add(wall, null, icePaint(ALPINE_GALLERY[0]!.y, 8));
 }
 
+/**
+ * 비탈에 뿌리내린 얼음 기둥. 밑면의 꼭짓점을 저마다의 땅속까지 내리고 바깥으로 벌려,
+ * 급경사에서도 골짜기 쪽 밑동이 떠 보이지 않게 한다. 땅에 닿는 자리에는 서리가 앉는다.
+ */
+function addRootedIce(b: PaintedMeshBuilder, form: BufferGeometry, r: AlpinePlacement, ctx: RegionStageContext): void {
+  const geo = form.clone();
+  const source = form.getAttribute("position");
+  geo.computeBoundingBox();
+  const foot = geo.boundingBox!.min.y + 0.01;
+  const y = ctx.groundHeight(r.x, r.z) - 0.3 * r.scale;
+  geo.applyMatrix4(transformOf(r.x, y, r.z, r.yaw, r.scale));
+  const pos = geo.getAttribute("position");
+  for (let i = 0; i < pos.count; i += 1) {
+    if (source.getY(i) > foot) continue;
+    const x = r.x + (pos.getX(i) - r.x) * 1.22;
+    const z = r.z + (pos.getZ(i) - r.z) * 1.22;
+    // 땅은 1m 격자로 그리므로 둘레의 가장 낮은 곳보다 더 묻는다.
+    let low = ctx.groundHeight(x, z);
+    for (const [dx, dz] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]] as const) low = Math.min(low, ctx.groundHeight(x + dx, z + dz));
+    pos.setXYZ(i, x, Math.min(low, y + 0.3 * r.scale) - 0.2, z);
+  }
+  const paint = icePaint(y + 0.3 * r.scale, 1.65 * r.scale);
+  b.add(geo, null, (x, py, z, nx, ny, nz, out) => {
+    if (typeof paint === "function") paint(x, py, z, nx, ny, nz, out);
+    const above = py - ctx.groundHeight(x, z);
+    out.lerp(frost, Math.max(0, 1 - Math.max(0, above) / (0.55 * r.scale)) * 0.78);
+  });
+}
+
 /** 지형과 같은 1m 격자와 대각선을 써서 나무 밑동이나 발을 덮지 않는다. 두께는 색으로만 낸다. */
 function addGlacier(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
   const vertices: number[] = [];
@@ -329,13 +336,13 @@ export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
   const ice = createAlpineIceMaterial(ctx.uniforms);
   const trailMat = createTrailMaterial();
   root.add(solidMesh(buildTrailSurfaceGeometry(ctx), trailMat, false));
+  const clusters = new PaintedMeshBuilder();
   for (const variant of [0, 1]) {
     const form = iceForm(variant ? "fin" : "shelf");
-    const geo = new PaintedMeshBuilder().add(form, null, icePaint(0, 1.65)).build();
-    root.add(instanced(geo, ice, ALPINE_ICE.filter((r) => r.variant === variant), (r, m) => {
-      transformOf(r.x, ctx.groundHeight(r.x, r.z) - 0.3 * r.scale, r.z, r.yaw, r.scale, r.scale, r.scale, 0, 0, m);
-    }, false));
+    for (const r of ALPINE_ICE) if (r.variant === variant) addRootedIce(clusters, form, r, ctx);
+    form.dispose();
   }
+  root.add(solidMesh(clusters.build(), ice, false));
 
   return {
     addArch() {
