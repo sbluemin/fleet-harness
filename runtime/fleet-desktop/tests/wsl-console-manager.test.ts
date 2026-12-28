@@ -434,7 +434,8 @@ describe("WSL console manager", () => {
    */
   it.skipIf(process.platform === "win32")("leaves every installed Console package root with the marker the packaged Console demands", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-marker-"));
-    const name = "@dotobokuri/fleet-console";
+    const name = "@dotobokuri/fleet-core";
+    const previous = "@dotobokuri/fleet-console";
     const runtime = `${root}/home/.fleet/desktop/runtime`;
     const pkg = `${runtime}/console/latest/node_modules/${name}`;
     const marker = `${pkg}/${DESKTOP_RESOURCE_ROOT_MARKER}`;
@@ -443,11 +444,12 @@ describe("WSL console manager", () => {
     for (const tool of ["python3", "make", "g++"]) write(`${root}/tools/${tool}`, "#!/bin/sh\n", 0o755);
     write(`${runtime}/node/bin/node`, '#!/bin/sh\ncase "$1" in -v) echo v22.0.0;; -p) echo 1.0.0;; esac\n', 0o755);
     write(`${runtime}/node/bin/npm`, `#!/bin/sh\n[ "$1" = install ] || exit 0\nmkdir -p "$3/node_modules/${name}/dist" && : > "$3/node_modules/${name}/dist/cli.mjs"\n`, 0o755);
-    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: updating && launches >= 3 ? "new" : "secret", version: updating && launches >= 3 ? "1.3.0" : "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
+    const publish = () => write(lockFile, JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: updating && launches >= 5 ? "new" : "secret", version: updating && launches >= 5 ? "1.3.0" : "1.0.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }), 0o600);
     const registryFile = `${root}/registry.json`;
     write(registryFile, JSON.stringify({ consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: `${root}/home`, arch: "x64" }] }));
     let launches = 0;
     let updating = false;
+    let offline = true;
     const host: WslHost = {
       ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]), windowsPath: () => lockFile,
       pipe: vi.fn(async (_distro, _user, input) => { if ("file" in input) write(`${runtime}/console/.incoming.tgz`, ""); return { code: 0, stdout: "", stderr: "" }; }),
@@ -463,8 +465,11 @@ describe("WSL console manager", () => {
     }));
     const manager = new WslConsoleManager({
       host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: false,
-      packageName: name, nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }), consoleTarball: async () => "x.tgz",
-      verifyCandidate: async () => {}, consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "x.tgz" }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
+      packageName: name, previousPackageName: previous, nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }), consoleTarball: async () => "x.tgz",
+      verifyCandidate: async () => {}, consoleTarget: async () => ({ version: updating ? "1.3.0" : "1.0.0", tarball: async () => {
+        if (offline) throw new Error("offline");
+        return "x.tgz";
+      } }), log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000, startTimeoutMs: 20,
     });
     const accepted = () => isDesktopResourceRootMarkerValid(fs.readFileSync(marker, "utf8"));
     try {
@@ -478,11 +483,21 @@ describe("WSL console manager", () => {
       await expect(manager.start("one")).rejects.toThrow("wsl_console_start");
       expect(accepted()).toBe(true);
       expect(fs.existsSync(`${pkg}/kept.txt`)).toBe(true);
+      // A stopped web installation must still launch offline. Retry the same version on its next start.
+      const web = `${runtime}/console/latest/node_modules/${previous}`;
+      fs.renameSync(pkg, web);
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_start");
+      expect(fs.existsSync(`${web}/kept.txt`)).toBe(true);
+      offline = false;
+      await expect(manager.start("one")).rejects.toThrow("wsl_console_start");
+      expect(accepted()).toBe(true);
+      expect(fs.existsSync(web)).toBe(false);
+      write(`${pkg}/kept.txt`, "");
       // A confirmed update replaces the tree, and the replacement carries the marker too.
       publish();
       updating = true;
       await expect(manager.update("one", delegated("1.0.0"))).resolves.toBeTypeOf("string");
-      expect(launches).toBe(3);
+      expect(launches).toBe(5);
       expect(fs.existsSync(`${pkg}/kept.txt`)).toBe(false);
       expect(accepted()).toBe(true);
     } finally {

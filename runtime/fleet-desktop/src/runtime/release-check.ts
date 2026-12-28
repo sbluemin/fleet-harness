@@ -14,6 +14,8 @@ import {
   parseConsoleReleaseManifest,
   readConsoleReleaseTagOverride,
   CONSOLE_RELEASE_ASSETS,
+  CONSOLE_PACKAGE_NAME,
+  FLEET_CORE_PACKAGE_NAME,
   type ConsoleReleaseManifest,
   type FleetReleaseAssets,
 } from "@fleet-console/protocol/release";
@@ -34,7 +36,7 @@ export interface ReleaseCheckerOptions {
 }
 
 export interface ReleaseCheckResult {
-  /** Present only when the release is newer than the installed build. */
+  /** Newer builds, or a same-version transition from Console to Core. */
   readonly release: ConsoleReleaseManifest | null;
   readonly unavailable?: boolean;
 }
@@ -60,7 +62,7 @@ export function selectPackagedConsoleProcurement(result: ReleaseCheckResult, ins
  * manifest만 읽는다.
  */
 export interface ReleaseChecker {
-  check(currentVersion: string): Promise<ReleaseCheckResult>;
+  check(currentVersion: string, currentPackage?: string): Promise<ReleaseCheckResult>;
 }
 
 export interface DownloadConsoleTarballOptions {
@@ -78,17 +80,35 @@ class ReleaseRequestError extends Error {}
 export function createReleaseChecker(options: ReleaseCheckerOptions = {}): ReleaseChecker {
   const dependencies = options.dependencies ?? createReleaseCheckDependencies();
   const timeoutMilliseconds = options.timeoutMilliseconds ?? DEFAULT_TIMEOUT_MILLISECONDS;
-  const check = async (currentVersion: string): Promise<ReleaseCheckResult> => {
+  const check = async (currentVersion: string, currentPackage?: string): Promise<ReleaseCheckResult> => {
     const override = readConsoleReleaseTagOverride(options.environment ?? process.env);
     if (override.kind === "invalid") return { release: null, unavailable: true };
     const tag = override.kind === "tag" ? override.tag : undefined;
     const manifest = await fetchManifest(tag, timeoutMilliseconds, dependencies.fetch, options.assets ?? CONSOLE_RELEASE_ASSETS);
     if (manifest === null) return { release: null, unavailable: true };
-    // 설치 후보는 "설치본보다 새 릴리스"일 때만 노출한다 — 릴리스가 로컬 설치본보다 뒤처진
-    // 경우(실험 빌드 선행 등) 매 부팅 다운그레이드가 일어나는 것을 막는 가드.
-    return { release: isNewerConsoleVersion(manifest.version, currentVersion) ? manifest : null };
+    return { release: canReplaceConsole(manifest, currentVersion, currentPackage) ? manifest : null };
   };
   return { check };
+}
+
+export function canReplaceConsole(candidate: Pick<ConsoleReleaseManifest, "version" | "package">, version: string, name?: string): boolean {
+  return isNewerConsoleVersion(candidate.version, version)
+    || (candidate.version === version && candidate.package === FLEET_CORE_PACKAGE_NAME && name === CONSOLE_PACKAGE_NAME);
+}
+
+/** An installed Console delegates its own artifact. Pin that intent to the same tag before downloading verified Core bytes. */
+export async function verifyDelegatedArtifact(
+  release: ConsoleReleaseManifest,
+  fromConsole: boolean,
+  artifact: Pick<ConsoleReleaseManifest["tarball"], "sha256" | "size">,
+  dependencies = createReleaseCheckDependencies(),
+): Promise<void> {
+  const expected = fromConsole && release.package === FLEET_CORE_PACKAGE_NAME
+    ? await fetchManifest(release.tag, DEFAULT_TIMEOUT_MILLISECONDS, dependencies.fetch, CONSOLE_RELEASE_ASSETS)
+    : release;
+  if (!expected || expected.version !== release.version || expected.tarball.size !== artifact.size || expected.tarball.sha256 !== artifact.sha256) {
+    throw new Error("target_changed");
+  }
 }
 
 /**

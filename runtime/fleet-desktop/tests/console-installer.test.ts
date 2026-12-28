@@ -18,7 +18,7 @@ function fileSystem(existing = new Set<string>()) {
   const rename = vi.fn(async (from: string, to: string) => { if (!existing.has(from) && !from.includes(".staging-test") && !from.endsWith(".package")) throw missing(); existing.delete(from); existing.add(to); });
   return {
     mkdir: vi.fn(async () => undefined),
-    readFile: vi.fn(async (target: string) => target.endsWith("package.json") ? JSON.stringify({ version: "1.2.3", engines: { node: ">=22.12.0" } }) : "1\n"),
+    readFile: vi.fn(async (target: string) => target.endsWith("package.json") ? JSON.stringify({ name: "@dotobokuri/fleet-console", version: "1.2.3", engines: { node: ">=22.12.0" } }) : "1\n"),
     readdir: vi.fn(async (target: string) => target.endsWith(".package") ? ["package.json", "dist"] : []),
     rename,
     rm: vi.fn(async (target: string) => { existing.delete(target); }),
@@ -154,20 +154,20 @@ describe("console prepared for the next start", () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "fleet-prepared-"));
     try {
       const paths = resolveRuntimePaths(home);
-      const writePackage = (root: string, version: string) => {
+      const writePackage = (root: string, version: string, name = "@dotobokuri/fleet-core") => {
         mkdirSync(path.join(root, "dist"), { recursive: true });
         for (const file of ["cli.mjs", "desktop-protocol.mjs"]) writeFileSync(path.join(root, "dist", file), "");
-        writeFileSync(path.join(root, "package.json"), JSON.stringify({ version, engines: { node: ">=20.19.0" } }));
+        writeFileSync(path.join(root, "package.json"), JSON.stringify({ name, version, engines: { node: ">=20.19.0" } }));
       };
       const latest = () => (JSON.parse(readFileSync(path.join(paths.latest, "package.json"), "utf8")) as { version: string }).version;
-      writePackage(paths.latest, "1.2.2");
+      writePackage(paths.latest, "1.2.3", "@dotobokuri/fleet-console");
       const prepare = (version: string, run?: () => Promise<void>) => prepareConsole({
-        paths, nodeRoot: "/runtime/node", packageName: "@dotobokuri/fleet-console", release: release(version), nodeRuntimeVersion: "22.23.1", platform: process.platform,
+        paths, nodeRoot: "/runtime/node", packageName: "@dotobokuri/fleet-core", release: { ...release(version), package: "@dotobokuri/fleet-core" }, nodeRuntimeVersion: "22.23.1", platform: process.platform,
         dependencies: {
           ...createConsoleInstallerDependencies(), downloadTarball: async () => "verified.tgz",
           run: run ?? (async (_command, arguments_) => {
             const modules = path.join(arguments_[arguments_.indexOf("--prefix") + 1]!, "node_modules");
-            writePackage(path.join(modules, "@dotobokuri", "fleet-console"), version);
+            writePackage(path.join(modules, "@dotobokuri", "fleet-core"), version);
             mkdirSync(path.join(modules, "ws"));
           }),
         },
@@ -175,7 +175,7 @@ describe("console prepared for the next start", () => {
 
       await expect(prepare("1.2.3", async () => { throw new Error("offline"); })).rejects.toThrow("offline");
       await expect(promotePreparedConsole(paths, "22.23.1")).resolves.toBeNull();
-      expect(latest()).toBe("1.2.2");
+      expect(latest()).toBe("1.2.3");
 
       // 준비는 동시에 도는 다른 설치의 폴더를 건드리지 않고, 다른 설치의 정리도 준비본을 남긴다.
       const installing = path.join(paths.console, ".staging-other");
@@ -183,9 +183,11 @@ describe("console prepared for the next start", () => {
       await prepare("1.2.3");
       expect(existsSync(installing)).toBe(true);
       await reconcileConsoleInstallations(paths, createConsoleInstallerDependencies().fileSystem);
-      expect(latest()).toBe("1.2.2");
+      expect(latest()).toBe("1.2.3");
       await expect(promotePreparedConsole(paths, "22.23.1")).resolves.toBe("1.2.3");
       expect(latest()).toBe("1.2.3");
+
+      expect(JSON.parse(readFileSync(path.join(paths.latest, "package.json"), "utf8")).name).toBe("@dotobokuri/fleet-core");
 
       // 준비한 뒤 다른 길로 더 새 버전이 설치됐다면 되돌리지 않는다.
       await prepare("1.2.4");

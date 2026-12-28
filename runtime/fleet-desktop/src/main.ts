@@ -13,7 +13,7 @@ import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
-import { FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
+import { CONSOLE_PACKAGE_NAME, FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS, readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
 
@@ -52,7 +52,7 @@ import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
 import { createConsoleInstallerDependencies, installConsole, prepareConsole, promotePreparedConsole, reconcileConsoleInstallations, sweepConsolePreparations } from "./runtime/console-installer.js";
 import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
-import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement } from "./runtime/release-check.js";
+import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement, verifyDelegatedArtifact } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
 import { HOME_CONNECTION_KEY, SidecarSupervisor, type SidecarRuntime } from "./sidecar-supervisor.js";
 import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupResult } from "./managed-connections.js";
@@ -161,7 +161,6 @@ import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
-const PACKAGE_NAME = "@dotobokuri/fleet-console";
 /** 막 열린 화면이 첫 내용을 채우는 동안에는 내려받기와 npm 설치가 끼어들지 않게 한다. */
 const CONSOLE_PREPARATION_DELAY_MS = 10_000;
 /** 컴패니언 채팅에 붙일 수 있는 이미지. 화면이 다시 확인하고 줄이므로 여기서는 읽을 만한 것만 거른다. */
@@ -334,8 +333,8 @@ async function boot(): Promise<void> {
     logger.warn?.(`browser profile migration failed: ${describeError(error)}`);
   }
   migrateLegacyDeviceStorage({ userDataDir: app.getPath("userData"), consoleLockPath: path.join(environment.consoleDir, "console.lock"), log: (message) => logger.info(message) });
-  const releases = createReleaseChecker();
-  const requiredReleases = createReleaseChecker({ timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
+  const releases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS });
+  const requiredReleases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS, timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
   let skipNextPackagedReleaseCheck = false;
   let applyPreparedConsole = false;
   let pushRuntimeProgress: RuntimeProgress | null = null;
@@ -912,12 +911,12 @@ async function boot(): Promise<void> {
    */
   const wslHost = createWslHost();
   const wslCache = path.join(app.getPath("userData"), "wsl-runtime-cache");
-  const readTarball = async (file: string, packageName = PACKAGE_NAME) => {
+  const readTarball = async (file: string) => {
     // 이 컴퓨터에서 메타데이터만 읽는다. 확인만으로 패키지 코드를 실행하지 않는다.
     const tar = process.platform === "win32" ? path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32", "tar.exe") : "tar";
     const { stdout } = await promisify(execFile)(tar, ["-xOf", file, "package/package.json"], { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 });
     const metadata = JSON.parse(stdout) as { name?: unknown; version?: unknown; fleetConsoleCapabilities?: unknown };
-    if (metadata.name !== packageName || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
+    if (metadata.name !== FLEET_CORE_PACKAGE_NAME || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
     return { version: metadata.version, capable: Array.isArray(metadata.fleetConsoleCapabilities) && metadata.fleetConsoleCapabilities.includes(CONSOLE_UPDATE_CAPABILITY) };
   };
   const wslConsoleTarget = async () => {
@@ -935,15 +934,15 @@ async function boot(): Promise<void> {
     const decision = selectPackagedConsoleProcurement(await releases.check(""), null);
     if (decision.action !== "install") throw new Error("console_release_unavailable");
     const release = decision.release;
-    return { version: release.version, tarball: (directory = wslCache) => downloadVerifiedConsoleTarball(release, { directory }) };
+    return { version: release.version, release, tarball: (directory = wslCache) => downloadVerifiedConsoleTarball(release, { directory }) };
   };
-  const verifyPackage = (packageName: string) => async (file: string, version: string, artifact: DelegatedUpdate["artifact"]): Promise<void> => {
+  const verifyPackage = async (file: string, version: string, artifact: DelegatedUpdate["artifact"]): Promise<void> => {
     if (artifact) {
       const hash = createHash("sha256");
       for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
       if ((await fs.promises.stat(file)).size !== artifact.size || hash.digest("hex") !== artifact.sha256) throw new Error("checksum_mismatch");
     }
-    const metadata = await readTarball(file, packageName);
+    const metadata = await readTarball(file);
     if (metadata.version !== version || !metadata.capable) throw new Error("target_changed");
   };
   /**
@@ -951,14 +950,13 @@ async function boot(): Promise<void> {
    * development run keeps runtime and data apart on the server too, and takes its package from FLEET_DESKTOP_SSH_CORE_TARBALL.
    */
   const sshCache = path.join(app.getPath("userData"), "ssh-runtime-cache");
-  const coreReleases = createReleaseChecker({ timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS, assets: FLEET_CORE_RELEASE_ASSETS });
   const sshConsoleTarget = async () => {
     const local = isPackaged ? undefined : process.env.FLEET_DESKTOP_SSH_CORE_TARBALL;
     if (local !== undefined || !isPackaged) {
       if (!local || !path.isAbsolute(local)) throw new Error("ssh_core_tarball_unset");
-      return { version: (await readTarball(local, FLEET_CORE_PACKAGE_NAME)).version, tarball: async () => local };
+      return { version: (await readTarball(local)).version, tarball: async () => local };
     }
-    const decision = selectPackagedConsoleProcurement(await coreReleases.check(""), null);
+    const decision = selectPackagedConsoleProcurement(await requiredReleases.check(""), null);
     if (decision.action !== "install") throw new Error("core_release_unavailable");
     const release = decision.release;
     return { version: release.version, tarball: (directory = sshCache) => downloadVerifiedConsoleTarball(release, { directory }) };
@@ -983,7 +981,7 @@ async function boot(): Promise<void> {
     nodeManifest: () => JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest,
     consoleTarget: sshConsoleTarget,
     consoleTarball: async () => (await sshConsoleTarget()).tarball(),
-    verifyCandidate: verifyPackage(FLEET_CORE_PACKAGE_NAME),
+    verifyCandidate: verifyPackage,
     confirmMaintenance: (label, offer) => confirmMaintenance(label, offer),
     bundle: (tarball, arch) => createServerBundle({ tarball, arch, directory: sshCache, node: desktopResources.nodePath, npmCli: npmCliBeside(fs.realpathSync(desktopResources.nodePath)) }),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_SSH_CONSOLE_ENV) }),
@@ -1010,12 +1008,13 @@ async function boot(): Promise<void> {
     isolatedData: !isPackaged,
     desktopVersion: app.getVersion(),
     development: !isPackaged,
-    packageName: PACKAGE_NAME,
+    packageName: FLEET_CORE_PACKAGE_NAME,
+    previousPackageName: CONSOLE_PACKAGE_NAME,
     // Same opt-out as the Windows Console (FLEET_CONSOLE_NO_SYSTEM_CA=1), decided here and handed in.
     systemCa: process.env.FLEET_CONSOLE_NO_SYSTEM_CA !== "1",
     nodeManifest: () => JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest,
     consoleTarget: wslConsoleTarget,
-    verifyCandidate: verifyPackage(PACKAGE_NAME),
+    verifyCandidate: verifyPackage,
     confirmMaintenance,
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
@@ -1027,25 +1026,40 @@ async function boot(): Promise<void> {
     if (!isPackaged) throw new Error("shell_update_required");
     const expected = await supervisor.proveUpdate(intent.connection, intent.fromVersion);
     const node = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
-    if (readInstalledVersion(runtimePaths.latest) !== intent.fromVersion || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) throw new Error("shell_update_required");
+    const installed = readInstalledPackage(runtimePaths.latest);
+    if (installed?.version !== intent.fromVersion || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) throw new Error("shell_update_required");
     if (quitting) throw new Error("handoff_aborted");
     await intent.claim();
     const { release } = await releases.check(intent.fromVersion);
-    if (!release || release.version !== intent.targetVersion || intent.artifact && (release.tarball.size !== intent.artifact.size || release.tarball.sha256 !== intent.artifact.sha256)) throw new Error("target_changed");
-    await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release,
-      allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform,
-      canPromote: () => !quitting,
-      beforePromote: async () => {
-        if (quitting || readInstalledVersion(runtimePaths.latest) !== intent.fromVersion) throw new Error("target_changed");
-        await supervisor.stopForUpdate(intent.connection, expected, intent.permit, () => quitting);
-        if (quitting) throw new Error("handoff_aborted");
-      },
-    });
-    if (quitting || readInstalledVersion(runtimePaths.latest) !== intent.targetVersion) throw new Error("version_mismatch");
-    const next = await supervisor.startOrAdopt(undefined, {
+    if (!release || release.version !== intent.targetVersion) throw new Error("target_changed");
+    if (intent.artifact) await verifyDelegatedArtifact(release, installed.name === CONSOLE_PACKAGE_NAME, intent.artifact);
+    const startInstalled = (serviceVersion: string) => supervisor.startOrAdopt(undefined, {
       nodePath: path.join(runtimePaths.node, process.platform === "win32" ? "node.exe" : "bin/node"), cliPath: path.join(runtimePaths.latest, "dist", "cli.mjs"),
-      serviceRoot: runtimePaths.latest, serviceVersion: intent.targetVersion,
+      serviceRoot: runtimePaths.latest, serviceVersion,
     }, () => !quitting);
+    let stopped = false;
+    try {
+      await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: FLEET_CORE_PACKAGE_NAME, release,
+        allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform,
+        canPromote: () => !quitting,
+        beforePromote: async () => {
+          const current = readInstalledPackage(runtimePaths.latest);
+          if (quitting || current?.version !== intent.fromVersion || current.name !== installed.name) throw new Error("target_changed");
+          await supervisor.stopForUpdate(intent.connection, expected, intent.permit, () => quitting);
+          stopped = true;
+        },
+      });
+    } catch (error) {
+      // A failed rename after the stop permit can leave the restored installation without its process.
+      const restored = readInstalledPackage(runtimePaths.latest);
+      if (stopped && !quitting && restored?.version === installed.version && restored.name === installed.name) {
+        localConsoleOrigin = new URL(await startInstalled(installed.version)).origin;
+        await recoverUpdate?.(HOME_CONNECTION_KEY, localConsoleOrigin);
+      }
+      throw error;
+    }
+    if (quitting || readInstalledVersion(runtimePaths.latest) !== intent.targetVersion) throw new Error("version_mismatch");
+    const next = await startInstalled(intent.targetVersion);
     const origin = new URL(next).origin;
     const proof = await supervisor.managedBrowser();
     if (!proof || proof.origin !== origin || proof.token === expected.token) throw new Error("target_changed");
@@ -1072,12 +1086,13 @@ async function boot(): Promise<void> {
     const { signal } = consolePreparation;
     if (signal.aborted) return;
     await sweepConsolePreparations(runtimePaths);
-    const installed = readInstalledVersion(runtimePaths.latest);
+    const installed = readInstalledPackage(runtimePaths.latest);
     if (!prepare || !installed) return;
-    const { release } = await requiredReleases.check(readInstalledVersion(runtimePaths.prepared) ?? installed);
+    const current = readInstalledPackage(runtimePaths.prepared) ?? installed;
+    const { release } = await requiredReleases.check(current.version, current.name);
     const node = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
     if (!release || signal.aborted || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) return;
-    const { version } = await prepareConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release, signal,
+    const { version } = await prepareConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: FLEET_CORE_PACKAGE_NAME, release, signal,
       allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform });
     logger.info(`home Console ${version} is ready for the next start`);
   }
@@ -2629,7 +2644,7 @@ async function boot(): Promise<void> {
       },
       startOrAdopt: async (report) => {
         // 통합 사이드바에는 집 Console이 필요하다. WSL로 들어갈 때만 설치된 버전을 우선하며
-        // 설치본이 없거나 API가 맞지 않으면 아래 필수 설치·복구 경로를 그대로 거친다.
+        // 기존 웹 패키지의 Core 전환과 설치본 부재·API 불일치에 대한 설치·복구는 그대로 거친다.
         // 미룬 업데이트는 화면이 열린 뒤 따로 준비하고, 여기서는 지난번에 준비된 것만 켜기 전에 바꿔 넣는다.
         skipNextPackagedReleaseCheck = applyPreparedConsole = startupId !== null && startupId !== HOME_CONNECTION_ID;
         try {
@@ -2676,7 +2691,7 @@ async function boot(): Promise<void> {
                   await installConsole({
                     paths: runtimePaths,
                     nodeRoot: runtimePaths.node,
-                    packageName: PACKAGE_NAME,
+                    packageName: FLEET_CORE_PACKAGE_NAME,
                     release,
                     allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag",
                     nodeRuntimeVersion: manifest.version,
@@ -2922,15 +2937,17 @@ async function resolvePackagedRuntime(
         logger.error(`prepared Console was not used: ${describeError(error)}`);
       }
     }
-    const installedVersion = readInstalledVersion(runtimePaths.latest);
-    if (!options.skipReleaseCheck || !installedVersion) {
-      const result = await releases.check(installedVersion ?? "");
+    const installed = readInstalledPackage(runtimePaths.latest);
+    const installedVersion = installed?.version ?? null;
+    // WSL 시작도 첫 패키지 전환은 이번에 한다. Core의 일반 버전 갱신만 다음 시작으로 미룬다.
+    if (!options.skipReleaseCheck || !installedVersion || installed?.name === CONSOLE_PACKAGE_NAME) {
+      const result = await releases.check(installedVersion ?? "", installed?.name);
       const decision = selectPackagedConsoleProcurement(result, installedVersion);
       if (decision.action === "refuse") throw new Error("console_runtime_unavailable");
       if (decision.action === "install") {
         await progress("installing", `Fleet Console ${decision.release.version}`, 0);
         try {
-          await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release: decision.release, allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: manifest.version, platform: process.platform });
+          await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: FLEET_CORE_PACKAGE_NAME, release: decision.release, allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: manifest.version, platform: process.platform });
         } catch (error) {
           if (!installedVersion) throw error;
           await progress("offline", "install-failed");
@@ -3008,9 +3025,13 @@ function logBootFailure(error: unknown): void {
 }
 
 function readInstalledVersion(root: string): string | null {
+  return readInstalledPackage(root)?.version ?? null;
+}
+
+function readInstalledPackage(root: string): { version: string; name?: string } | null {
   try {
-    const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version?: unknown };
-    return typeof packageJson.version === "string" ? packageJson.version : null;
+    const { name, version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version?: unknown; name?: unknown };
+    return typeof version === "string" ? { version, name: typeof name === "string" ? name : undefined } : null;
   } catch {
     return null;
   }
