@@ -114,7 +114,8 @@ function finish(s: GlideState, course: GlideCourse, failure: GlideFailure | null
   const short = failure === null && s.passed < course.need;
   s.outcome = {
     success: failure === null && !short,
-    perfect: failure === null && s.passed === total && miss !== null && miss <= course.target.r * BULLSEYE,
+    // 완벽 조건은 1·2단계에만 있다.
+    perfect: course.id < 3 && failure === null && s.passed === total && miss !== null && miss <= course.target.r * BULLSEYE,
     failure: short ? "rings" : failure,
     rings: s.passed, total, miss, seconds: s.time,
   };
