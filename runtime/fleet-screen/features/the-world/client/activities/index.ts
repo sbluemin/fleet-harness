@@ -9,6 +9,7 @@ import { galleryAt } from "./gallery/index.js";
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import { GALLERY_SITE } from "./gallery/site.js";
 import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
+import { mapleSeesawActivity } from "./maple-seesaw/index.js";
 import { mushroomCodexActivity } from "./mushroom-codex/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { rainbowEndActivity } from "./rainbow-end/index.js";
@@ -50,6 +51,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE)] : []),
   bubblePlayActivity,
   stoneSkipActivity,
+  mapleSeesawActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);

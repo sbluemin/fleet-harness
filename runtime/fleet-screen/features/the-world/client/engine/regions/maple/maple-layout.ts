@@ -1,4 +1,7 @@
 import type { RegionCollider, RegionGround, RegionOccluder, RegionPath, RegionPoint } from "../region-contract.js";
+import {
+  COURT, COURT_COLLIDERS, COURT_OCCLUDERS, COURT_PATH, courtDistance, levelCourt,
+} from "../../../activities/maple-seesaw/court-layout.js";
 
 /** 본관에서 남서쪽 입구를 바라볼 때 오른쪽이 u, 입구 방향이 v다. */
 export const FRONT = -Math.PI / 4;
@@ -18,7 +21,10 @@ const trail = [
   hill(-3, 40), hill(4, 31), hill(4, 22), hill(1, 13), hill(0, 5), hill(0, -2),
 ];
 
-export const PATHS: readonly RegionPath[] = [{ points: trail, width: 3.4, color: 0xeeb36b }];
+export const PATHS: readonly RegionPath[] = [
+  { points: trail, width: 3.4, color: 0xeeb36b },
+  { points: COURT_PATH, width: 2.2, color: 0xeeb36b },
+];
 
 export const LAMPS = [
   hill(-5, 81), hill(5, 81), hill(1, 67), hill(-14, 55), hill(-3, 48),
@@ -71,7 +77,8 @@ function grove(): Maple[] {
   return trees;
 }
 
-export const TREES = grove();
+// 널뛰기를 바라보는 앞쪽 한 그루를 비워 카메라가 가지에 끼지 않게 한다.
+export const TREES = grove().filter((t) => courtDistance(t.x, t.z) > 13);
 
 export const COLLIDERS: RegionCollider[] = [
   { ...TOWER, r: 8.65 },
@@ -82,12 +89,14 @@ export const COLLIDERS: RegionCollider[] = [
     r: 0.6,
   })),
   ...LAMPS.map((p) => ({ ...p, r: 0.28 })),
+  ...COURT_COLLIDERS,
   ...TREES.map((t) => ({ x: t.x, z: t.z, r: 0.5 * t.scale })),
 ];
 
 export const OCCLUDERS: RegionOccluder[] = [
   { ...TOWER, radius: 8.8, height: 18.8, kind: "building" },
   { ...CHART, radius: 1.55, height: 3.4, kind: "prop" },
+  ...COURT_OCCLUDERS,
   ...TREES.map((t) => ({ x: t.x, z: t.z, radius: 3.25 * t.scale, minY: 3.3 * t.scale, height: 9 * t.scale, kind: "tree" as const })),
 ];
 
@@ -107,7 +116,7 @@ export const GROUND: RegionGround = {
     const r = Math.hypot(x, z);
     const ridge = Math.sin(x * 0.085) * Math.cos(z * 0.076) * 2.6;
     const t = smooth((r - 22) / 65);
-    return 0.56 + (1 - t) * (19 + t * ridge);
+    return levelCourt(x, z, 0.56 + (1 - t) * (19 + t * ridge));
   },
   blocked(x, z) {
     const u = (x + z) * Math.SQRT1_2, v = (z - x) * Math.SQRT1_2;
@@ -116,11 +125,12 @@ export const GROUND: RegionGround = {
   },
   surface(x, z) {
     if (onDeck(x, z)) return "wood";
+    if (courtDistance(x, z) < COURT.r) return "stone";
     const u = (x + z) * Math.SQRT1_2, v = (z - x) * Math.SQRT1_2;
     return Math.hypot(x, z) < 10 || (Math.abs(u - 4) < 2.4 && v > 22 && v < 31) ? "stone" : "grass";
   },
   meadow(x, z) {
-    return Math.hypot(x, z) > 23 ? 0.23 : 0;
+    return Math.hypot(x, z) > 23 && courtDistance(x, z) > COURT.r + 0.5 ? 0.23 : 0;
   },
   tint(x, z, _y, out) {
     const patch = Math.sin(x * 0.19 + Math.sin(z * 0.16)) * Math.cos(z * 0.23);
