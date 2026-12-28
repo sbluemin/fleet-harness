@@ -14,8 +14,8 @@ const handrails = [ramp.x0 + 0.2, ramp.x1 - 0.2].flatMap(x =>
     x0: x - 0.12, x1: x + 0.12, z0, z1,
   })));
 const { signalStairs: steps, signalTerrace: terrace } = layout;
-/** 별채 앞뒤로 열린 단의 난간. 모델과 이동 판정이 같은 선을 쓴다. */
-export const terraceRails = [
+/** 별채 앞뒤로 열린 단의 난간. 요새 모델과 같은 자리에 둔다. */
+const terraceRails = [
   [steps.x0, terrace.houseZ, steps.x0, terrace.z1 - 0.14],
   [steps.x1, terrace.z1 - 0.14, terrace.x1 - 0.12, terrace.z1 - 0.14],
   [terrace.x1 - 0.12, terrace.z0, terrace.x1 - 0.12, terrace.z1 - 0.14],
@@ -24,6 +24,28 @@ const signalRails = [
   ...[steps.x0, steps.x1].map(x => [x, steps.z0, x, steps.z1] as const),
   ...terraceRails,
 ];
+// 윗마당과 경사의 화단·벤치. 요새 모델(signal.glb)과 같은 자리이며 길과 정문 앞은 비운다.
+const slopeRibs = [4.9, 12.9, 20.9, 28.9].map(x => tower.x + x);
+const signalGarden = [
+  ...[[-10.4, -3.9], [-10.4, 4.9], [-19.6, -3.9], [-19.6, 6.2]].map(([x, z]) => footing(x!, z!, 0.55, 0.55)),
+  footing(-14.6, 6.45, 1.15, 0.35), footing(-14.6, -5.05, 1.15, 0.35),
+  ...[steps.x0 - 0.17, steps.x1 + 0.17].map(x => footing(x - tower.x, 27.2, 0.33, 0.33)),
+  // 별채 단 옆 2m를 열어 마당과 경사가 계속 이어진다.
+  footing(12.9, 7.75, 15.65, 0.23),
+  ...slopeRibs.slice(1).flatMap((x, i) => [11.2, 15.4, 19.2].map(z => ({
+    x0: slopeRibs[i]! + 0.5, x1: x - 0.5, z0: tower.z + z - 1.3, z1: tower.z + z + 0.2,
+  }))),
+];
+const gardenWall = [-1, 1].flatMap(side => Array.from({ length: 21 }, (_, i) => {
+  const angle = Math.PI + side * (0.395 + i * 0.105);
+  return { x: tower.x + 8.5 * Math.cos(angle), z: tower.z - 8.5 * Math.sin(angle), r: 0.55 };
+}));
+
+function footing(dx: number, dz: number, halfX: number, halfZ: number) {
+  const x = tower.x + dx, z = tower.z + dz;
+  return { x0: x - halfX, x1: x + halfX, z0: z - halfZ, z1: z + halfZ };
+}
+
 const signalHouses = [
   { x0: tower.x - 22.68, x1: tower.x - 11.14, z0: tower.z - 17, z1: tower.z - 6 },
   { x0: tower.x - 20, x1: tower.x - 9, z0: tower.z + 8, z1: tower.z + 16 },
@@ -64,12 +86,12 @@ function yardBox(dx: number, dz: number, width: number, depth: number) {
 }
 
 export const portFacilities: NavalBaseStructure = {
-  colliders: [{ x: tower.x, z: tower.z, r: 7.15 }, { ...watch, r: 7 }, ...tanks,
+  colliders: [{ x: tower.x, z: tower.z, r: 7.15 }, { ...watch, r: 7 }, ...gardenWall, ...tanks,
     { x: yard.x + 27, z: yard.z - 72, r: 2.91 },
     { x: depot.x + 1, z: depot.z - 32, r: 2.91 },
   ],
   footprints: [
-    ...signalHouses, ...handrails, ...cargo, ...stores,
+    ...signalHouses, ...signalGarden, ...handrails, ...cargo, ...stores,
     { x0: layout.submarinePier.x - 9.8, x1: layout.submarinePier.x - 9.4,
       z0: layout.submarinePier.z - 1.83, z1: layout.submarinePier.z + 1.83 },
     { x0: watch.x + 7, x1: watch.x + 11, z0: watch.z - 14.3, z1: watch.z - 11.2 },
