@@ -2,6 +2,7 @@ import { Color } from "three";
 import { harborSeaFloor } from "../harbor/harbor-ground.js";
 import type { RegionGround } from "../region-contract.js";
 import { WORLD_WATER_Y } from "../region-layout.js";
+import { gardenBlocked, gardenDeck, gardenDip, gardenWater } from "./garden/garden-ground.js";
 import { NAVAL_BASE_LAYOUT as base, NAVAL_COAST } from "./layout.js";
 
 const { center, radius, gateApproach, headquarters, pier, plazaY, quays, slipway } = base;
@@ -32,6 +33,8 @@ function deckHeight(lx: number, lz: number): number | null {
   if (onPier(x, z) || (x >= pier.deck.x0 - 1 && x < pier.deck.x0 && z >= pier.deck.z0 && z <= pier.deck.z1)) return pier.y;
   const s = headquarters.stairs;
   if (inside(x, z, s)) return plazaY + s.rise * ramp(s.z1, s.landingZ, z);
+  const garden = gardenDeck(x, z);
+  if (garden !== null) return plazaY + garden;
   const quay = coastAt(z);
   if (quay && x >= Math.max(quay.x0, center.x) && x <= quay.x1) return navalGroundHeight(x, z);
   return null;
@@ -162,10 +165,10 @@ export const navalGround: RegionGround = {
     if (q && x >= Math.max(q.x0, center.x) + 1 && x <= q.x1) {
       return Math.min(baseY, navalGroundHeight(x, z) - 0.3);
     }
-    return navalGroundHeight(x, z);
+    return navalGroundHeight(x, z) - gardenDip(x, z);
   },
   deckHeight,
-  waterLevel: () => WORLD_WATER_Y,
+  waterLevel: (lx, lz) => gardenWater(lx + center.x, lz + center.z) ?? WORLD_WATER_Y,
   surface: (lx, lz) => lawn(lx + center.x, lz) > 0.5 ? "grass" : "stone",
   blocked(lx, lz) {
     const x = lx + center.x;
@@ -175,7 +178,7 @@ export const navalGround: RegionGround = {
       }
       return x > pier.deck.x1 - 0.6 || lz < pier.deck.z0 + 0.52 || lz > pier.deck.z1 - 0.52;
     }
-    if (Math.abs(lz) >= base.coast.walkingLimit) return true;
+    if (Math.abs(lz) >= base.coast.walkingLimit || gardenBlocked(x, lz)) return true;
     const turn = base.eastWalk;
     if (x >= turn.x0 && lz <= turn.z1 && lz > turn.z1 - 0.6) return true;
     const q = coastAt(lz);
