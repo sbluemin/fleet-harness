@@ -37,12 +37,12 @@ export const RACE_SECONDS = 150;
 export const TIER_RULES: Record<RaceTier, TierRules> = {
   1: {
     perfect: 0.1, good: 0.21, assist: 1, perfectMisses: 2,
-    rivals: [{ speed: 4.35, lane: 0.55, lead: 0 }, { speed: 3.95, lane: -0.75, lead: 0 }],
+    rivals: [{ speed: 4.2, lane: 0.55, lead: 0 }, { speed: 3.8, lane: -0.75, lead: 0 }],
     beats: () => steadyBeats(RACE_SECONDS, () => [0.95]),
   },
   2: {
     perfect: 0.085, good: 0.175, assist: 0.82, perfectMisses: 2,
-    rivals: [{ speed: 4.6, lane: 0.6, lead: 0 }, { speed: 4.25, lane: -0.8, lead: 0 }],
+    rivals: [{ speed: 4.45, lane: 0.6, lead: 0 }, { speed: 4.1, lane: -0.8, lead: 0 }],
     // 여덟 박마다 빠르기가 바뀐다.
     beats: () => steadyBeats(RACE_SECONDS, (i) => Array<number>(8).fill([0.95, 0.72, 0.84, 0.64][i % 4]!)),
   },
@@ -209,12 +209,13 @@ export function stepRace(race: RaceState, input: RaceInput, dtRaw: number): Race
       if (off <= rules.good) {
         stroke(race, off <= rules.perfect ? "perfect" : "good", gapAt(race.nextBeat));
         race.nextBeat += 1;
-      } else if (race.nextBeat > 0) {
-        // 박자 사이에 치면 노가 엉킨다. 다음 박은 그대로 남는다.
+      } else if (race.nextBeat > 0 && race.tangle <= 0.5) {
+        // 박자 사이에 치면 놓친 박자로 세고 노가 엉킨다. 막 놓친 박을 뒤늦게 친 것은 두 번 세지 않는다.
         events.graded = "miss";
+        race.misses += 1;
         race.combo = 0;
         race.sync = Math.max(0, race.sync - 0.1);
-        race.tangle = Math.max(race.tangle, 0.5);
+        race.tangle = 0.5;
         player.speed *= 0.95;
       }
     }

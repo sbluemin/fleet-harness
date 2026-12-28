@@ -657,7 +657,9 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     start(tier: RaceTier): boolean {
       if (!parts) return false;
       race = createRace(tier);
-      if (!boardCrew()) {
+      // 결과 화면에서 바로 다시 시작하면 배와 사령관이 그대로 타고 있다.
+      const seated = host.getActiveRideId() === RIDE_ID && crew.length > 0;
+      if (!seated && !boardCrew()) {
         clearRace();
         host.pushToast(copy.noCrew);
         return false;
@@ -668,7 +670,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       layOutCourse(race);
       raceGroup.visible = true;
       banner = copy.banner;
-      if (host.startRide(ride)) return true;
+      if (seated || host.startRide(ride)) return true;
       releaseCrew();
       clearRace();
       return false;
