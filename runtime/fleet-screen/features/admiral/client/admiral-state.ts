@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
@@ -50,6 +50,7 @@ import {
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
 import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
@@ -1635,8 +1636,56 @@ export function openAdmiralPlanning(): boolean {
   return openAdmiralConversation({ openMode: "deck" });
 }
 
+/** 서버를 떠날 때의 마지막 모습. 돌아오면 다시 받기 전에 먼저 보인다. */
+const lastSeen = new WeakMap<ServerStore, AdmiralClientSnapshot>();
+/** 보고 있지 않은 서버의 제독 외형. 함대 이름줄의 얼굴이 쓴다. */
+const seenStyles = new WeakMap<ServerStore, AdmiralStyle>();
+const styleRequests = new WeakSet<ServerStore>();
+let owner: ServerStore | null = null;
+
+export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
+  const read = () => server === owner ? snapshot.style : seenStyles.get(server) ?? DEFAULT_ADMIRAL_STYLE;
+  const style = useSyncExternalStore(subscribeAdmiral, read, read);
+  useEffect(() => {
+    const load = () => {
+      if (server === owner || seenStyles.has(server) || styleRequests.has(server) || server.connection.status.get() !== "open") return;
+      styleRequests.add(server);
+      void server.request(ADMIRAL_API_PATHS.style, { method: "GET" })
+        .then(async (response) => {
+          if (!response.ok || seenStyles.has(server)) return;
+          seenStyles.set(server, sanitizeAdmiralStyle((await response.json() as AdmiralStyleResponse).style));
+          emit();
+        })
+        .catch(() => undefined)
+        .finally(() => { styleRequests.delete(server); });
+    };
+    load();
+    return server.connection.status.subscribe(load);
+  }, [server]);
+  return style;
+}
+
 // 글과 함께 남긴 '작전 입안' 선택을 되살린다.
 subscribeActiveServer((server) => {
+  owner = server;
+  const kept = server ? lastSeen.get(server) : undefined;
+  if (server && kept) {
+    lastSeen.delete(server);
+    // 권한을 잃은 서버의 대화는 되살리지 않는다.
+    if (server.connection.status.get() !== "unauthorized") {
+      snapshot = {
+        ...kept,
+        installed: snapshot.installed,
+        connectionEpoch: snapshot.connectionEpoch,
+        activitySectionCollapsed: snapshot.activitySectionCollapsed,
+      };
+      emit();
+    }
+  } else if (server && !snapshot.styleLoaded && seenStyles.has(server)) {
+    // 처음 건너가는 함대도 이름줄에서 이미 본 얼굴로 시작한다.
+    snapshot = { ...snapshot, style: seenStyles.get(server)! };
+    emit();
+  }
   if (server?.isOpen() && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
 });
 
@@ -1648,6 +1697,17 @@ registerConnectionSwitchReset("admiral:state", () => {
   styleMutationSeq += 1;
   inFlightStyleLoad = null;
   hydrateActivitySectionsIfNeeded(false);
+  if (owner && snapshot.styleLoaded) seenStyles.set(owner, snapshot.style);
+  if (owner && snapshot.loaded) {
+    // 흐르던 글과 도는 요청의 표시는 이 화면의 것이라 남기지 않는다.
+    lastSeen.set(owner, {
+      ...snapshot,
+      loading: false, loadingOlder: false, live: EMPTY_LIVE, sending: false, commandPending: false, error: null,
+      requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
+      focusComposerNonce: 0, railOpenRequestNonce: 0,
+    });
+  }
+  owner = null;
   snapshot = {
     ...INITIAL_SNAPSHOT,
     installed: deps !== null,

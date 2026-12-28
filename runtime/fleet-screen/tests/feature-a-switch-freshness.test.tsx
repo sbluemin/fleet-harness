@@ -201,6 +201,7 @@ function makeMutableFakeServer(
   const connection = createFakeServerConnection({
     id: state.id,
     kind: state.kind,
+    accessPath: state.kind === "home" ? "loopback" : "ssh",
     label: state.label,
     status: "open",
     autoOpenOnReopen: options.autoOpenOnReopen,

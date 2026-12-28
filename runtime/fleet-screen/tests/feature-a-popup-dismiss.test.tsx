@@ -646,7 +646,7 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).toBeNull();
   });
 
-  it("resolves peer activity only from the menu server when the previous console has the same conversation ID", () => {
+  it("resolves peer activity only from the device list's server when the previous console has the same conversation ID", () => {
     const host = setupHost();
     const remote = createFakeServerConnection({ id: "remote", kind: "remote", status: "open" });
     const { slots } = createFakeScreenSlots({ connections: [remote] });
@@ -676,8 +676,8 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
         <SidebarEmblemMenu />
       </ScreenRuntimeProvider>,
     );
-    act(() => host.mountNode.querySelector<HTMLButtonElement>(".sidebar-emblem")!.click());
-    const row = host.mountNode.querySelector('[data-presence-kind="browser"]')!;
+    act(() => host.mountNode.querySelector<HTMLButtonElement>(".sidebar-presence-avatars button")!.click());
+    const row = document.querySelector('.sidebar-emblem-presence-row[data-presence-kind="browser"]')!;
     expect(row.textContent).toContain("Remote alias");
     expect(row.textContent).not.toContain("Previous private alias");
     act(() => activity("conv:commander:unknown-id", 2));

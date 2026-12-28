@@ -676,15 +676,7 @@ function MountedScreenRoot({
     return onExternalAdd((result) => {
       if (result.ok) {
         setExternalAddNotice(null);
-        const homeId = slots.connections.home?.id ?? null;
-        if (homeId === null || result.id === homeId) {
-          registry.select(result.id);
-        } else {
-          const added = registry.get(result.id);
-          if (added?.connection.status.get() === "open") {
-            registry.select(result.id);
-          }
-        }
+        registry.select(result.id);
         return;
       }
       if (result.reason === "approval_canceled") {
@@ -779,7 +771,8 @@ function MountedScreenRoot({
       <div className="screen-root-body">{content}</div>
       {addServerModal.open ? (
         <AddHostDialog
-          linkOnly={addServerModal.initialStep === "link"}
+          key={addServerModal.initialStep}
+          mode={addServerModal.initialStep === "link" ? "fleet" : "machine"}
           jobPlace={addServerModal.jobPlace}
           onClose={closeAddServerModal}
         />
@@ -876,7 +869,10 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
   let following = false;
   const offServer = servers.activeId.subscribe(() => {
     const id = servers.activeId.get();
-    if (!following && id && state.store.get().form !== "away") state.host.onSelectServer?.(id);
+    if (following || !id || state.store.get().form === "away") return;
+    // 호스트의 답을 기다리는 동안 대화가 빠졌다 다시 서지 않게, 창의 대상을 먼저 옮긴다.
+    state.store.update({ connectionId: id });
+    state.host.onSelectServer?.(id);
   });
   return {
     setTarget(target) {

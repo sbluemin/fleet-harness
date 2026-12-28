@@ -13,8 +13,9 @@ import type {
   AdmiralStarTrick,
 } from "./admiral-3d-glsl.js";
 import { renderOutfit } from "../../the-world/shared/prop-outfit.js";
-import { useAdmiralOutfit, useWorldCollection } from "../../the-world/client/world-store.js";
-import { useAdmiralStyle } from "./admiral-state.js";
+import { useAdmiralOutfit, useServerAdmiralOutfit, useWorldCollection } from "../../the-world/client/world-store.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { useAdmiralStyle, useServerAdmiralStyle } from "./admiral-state.js";
 import "./admiral-avatar.css";
 
 export type { AdmiralAttentionTone, AdmiralAvatarCape, AdmiralAvatarHat, AdmiralStarTrick };
@@ -52,7 +53,24 @@ export interface AdmiralAvatarProps {
  * `data-star-phase`, `data-star-motion`, `data-star-frames`)은 React 리렌더와 충돌하지 않도록
  * 렌더러가 상태·트릭 전환 시점에만 갱신한다.
  */
-export function AdmiralAvatar({
+export function AdmiralAvatar(props: AdmiralAvatarProps) {
+  const style = useAdmiralStyle();
+  const worn = useAdmiralOutfit();
+  const collection = useWorldCollection();
+  return <AdmiralAvatarCanvas {...props} style={style} worn={worn} collection={collection} />;
+}
+
+/** 한 함대의 제독 얼굴. 지금 보고 있지 않은 서버의 외형으로 그린다. */
+export function ServerAdmiralAvatar({ server, ...props }: AdmiralAvatarProps & { readonly server: ServerStore }) {
+  const style = useServerAdmiralStyle(server);
+  const { worn, collection } = useServerAdmiralOutfit(server);
+  return <AdmiralAvatarCanvas {...props} style={style} worn={worn} collection={collection} />;
+}
+
+function AdmiralAvatarCanvas({
+  style: sharedStyle,
+  worn,
+  collection,
   state,
   activity = null,
   attentionTone = "warn",
@@ -64,10 +82,11 @@ export function AdmiralAvatar({
   decorative,
   testId = "admiral-avatar",
   className,
-}: AdmiralAvatarProps) {
-  const sharedStyle = useAdmiralStyle();
-  const worn = useAdmiralOutfit();
-  const collection = useWorldCollection();
+}: AdmiralAvatarProps & {
+  readonly style: ReturnType<typeof useAdmiralStyle>;
+  readonly worn: ReturnType<typeof useAdmiralOutfit>;
+  readonly collection: ReturnType<typeof useWorldCollection>;
+}) {
   const outfit = useMemo(() => worn && renderOutfit(worn, collection), [worn, collection]);
   const resolvedHat = hat ?? sharedStyle.hat;
   const resolvedTone = tone ?? sharedStyle.tone;

@@ -397,7 +397,7 @@ describe("mountScreen in a floating window", () => {
     act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");
-    expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
+    expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/") && !/\/(?:style|state)$/u.test(path))).toBe(false);
   });
 
   it("is ready to type in when a person opens it, and leaves the focus alone when a notice does", async () => {
@@ -1010,7 +1010,7 @@ describe("mountScreen in a floating window", () => {
     const server = (id: "home" | "lab") => createFakeServerConnection({
       id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
       onRequest: async (path, init) => {
-        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, theWorld: true } }));
         if (path === "/api/v1/admiral/state") {
           return jsonResponse({
             enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
@@ -1040,7 +1040,7 @@ describe("mountScreen in a floating window", () => {
       target = openTarget("lab");
       handle = mountScreen(root, bundle.slots, {
         initialTarget: target, onTalk: tell,
-        onSelectServer: (connectionId) => tell({ type: "chat" }, connectionId),
+        onSelectServer: (connectionId) => tell({ type: "server" }, connectionId),
       });
     });
     const go = async (connectionId: string) => {
@@ -1112,6 +1112,15 @@ describe("mountScreen in a floating window", () => {
     expect(messages.map((message) => message.server)).toEqual(["lab", "lab"]);
     expect(messages.at(-1)!.body).toMatchObject({ text: "lab text", attachmentIds: ["lab-image"], plan: true });
     expect(revoked).toEqual(["blob:1"]);
+
+    // Moving between servers is not a new call for the chat: The World someone was in is still there on return.
+    act(() => { enterTheWorld({ reducedMotion: true }); });
+    act(() => tell({ type: "server" }, "home"));
+    await flushUi();
+    act(() => tell({ type: "server" }, "lab"));
+    await flushUi();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    act(() => { unloadAllTheWorlds(); });
 
     // Forgetting a server frees its previews.
     act(() => { readAdmiralDraft().attachments.add([new File(["x"], "b.png", { type: "image/png" })]); });
@@ -1193,14 +1202,14 @@ describe("mountScreen in a floating window", () => {
     await expandCard();
     expect(picked()).toEqual([true, false]);
 
-    // Another server does not see it, and an empty screen drawn before the state arrives does not erase it.
+    // Another server does not see it. Coming back shows the last look at once, before the state arrives again.
     act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     let release = () => {};
     stateGate = new Promise((resolve) => { release = resolve; });
     act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
-    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).not.toBeNull();
     release();
     await expandCard();
     expect(picked()).toEqual([true, false]);

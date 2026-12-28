@@ -30,18 +30,11 @@ import { openApprovalList } from "../../../../../features/execution/client/appro
 import { modeLabel, SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
-import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { focusObjective } from "../../integration/store.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { getActiveServer } from "../../runtime/server-bucket.js";
-import {
-  useOptionalActiveServerStore,
-  useOptionalServerStores,
-  useOptionalSlotValue,
-} from "../../runtime/screen-context.js";
-import { useOtherServersAttentionSummary } from "../../runtime/server-navigation.js";
-import { resolveServerMark } from "../../runtime/server-store.js";
+import { useFleetName, useFleets } from "../../runtime/fleets.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
@@ -49,9 +42,8 @@ import { conversationStateWord, useConversationTime } from "./mobile-conversatio
 import { attentionMovesFirst, entryIconOf, type MobileAttentionRow } from "./mobile-destinations.js";
 import { MobileFolderSheet } from "./mobile-folder-sheet.js";
 import { MobileIcon } from "./mobile-icons.js";
-import { MobileMonogram } from "./mobile-monogram.js";
 import { MobileAdmiralRosterRow } from "./mobile-admiral-screen.js";
-import { MobileConsoleHomeList, openMobileHomeCommodore, useMobileHomeScrollRestore, useMobileRosterPoll } from "./mobile-consoles.js";
+import { MobileConsoleHomeList, MobileFleetPill, openMobileHomeCommodore, useMobileHomeScrollRestore, useOtherMachineCommodoreCount, useMobileRosterPoll } from "./mobile-consoles.js";
 import { openAsks } from "../../../../../features/commodore/client/commodore-state.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { useMobileUpdateReady } from "./mobile-update-sheet.js";
@@ -148,7 +140,6 @@ function attentionRowTitle(row: MobileAttentionRow): string {
 export const MobileHome = memo(function MobileHome({ state }: { readonly state: ConsoleState }) {
   const t = useT(true);
   const isSplit = useContext(MobileFoldWidth) !== null;
-  const appearance = useMobileAppearance();
   const updateReady = useMobileUpdateReady();
   const commodores = useCommodoreList();
   const selectedCommodoreId = useMobileCommodoreSelection();
@@ -202,27 +193,10 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   // 이 화면이 자기 머리를 그린다 — 호스트 상단 막대는 숨긴다.
   useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
 
-  const serverStores = useOptionalServerStores();
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
-  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
-  const otherAttention = useOtherServersAttentionSummary(serverStores, activeServerStore?.id ?? null);
-  const hasMultiServer = serverStores.length > 1;
-
-  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (state.consoleName || "Fleet Console");
-  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
-  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
-  const consoleDotState = activeServerStatus === "closed" || activeServerStatus === "unauthorized" || activeServerStatus === "incompatible"
-    ? "failed"
-    : activeServerStatus === "reconnecting" || activeServerStatus === "connecting"
-      ? "reconnecting"
-      : state.connection === "live"
-        ? "live"
-        : state.connection === "offline"
-          ? "failed"
-          : "reconnecting";
+  const { fleets, current: fleet } = useFleets();
+  const commodoreCount = commodores.length + useOtherMachineCommodoreCount();
+  const fleetName = useFleetName(fleet?.lead ?? null);
+  const homeTitle = fleets.length > 1 ? fleetName : "Fleet";
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
   const selectedCommodore = selectedCommodoreId
@@ -266,17 +240,6 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   const scrollRef = useRef<HTMLDivElement>(null);
   useMobileRosterPoll();
   useMobileHomeScrollRestore(scrollRef);
-
-  const otherBadgeCount = hasMultiServer
-    ? (otherAttention.urgentCount > 0 ? otherAttention.urgentCount : otherAttention.unreadCount)
-    : 0;
-  const otherBadgeUrgent = hasMultiServer && otherAttention.urgentCount > 0;
-  const otherBadgeAria = otherBadgeCount > 0
-    ? t(otherBadgeUrgent ? "screen.servers.otherServerBadge" : "screen.servers.otherServerUnread", { count: String(otherBadgeCount) })
-    : null;
-  const consoleSwitchAria = otherBadgeAria
-    ? `${t("mobile.home.consoleSwitchAria", { name: consoleName })} · ${otherBadgeAria}`
-    : t("mobile.home.consoleSwitchAria", { name: consoleName });
 
   const openAttentionRow = (row: MobileAttentionRow) => {
     if (row.kind === "objectiveRecord") {
@@ -419,8 +382,8 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     ? (selectedCommodore.last?.text ?? t("mobile.home.noMessage"))
     : attentionRows.length > 0
       ? `${t("mobile.home.attention")} · ${attentionRows.length}`
-      : commodores.length > 0
-        ? `${t("mobile.search.kind.commodore")} · ${commodores.length}`
+      : commodoreCount > 0
+        ? `${t("mobile.search.kind.commodore")} · ${commodoreCount}`
         : t("mobile.home.noCommodore");
 
   if (isSplit) {
@@ -609,32 +572,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
           <MobileIcon name="menu" />
           {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
         </button>
-        {/* Console 전환 알약 — 지금 연결된 Console 이름과 상태를 홈 상단에서 바로 보고 전환한다. */}
-        <button
-          type="button"
-          data-press="r1"
-          className="mobile-home-console"
-          data-mobile-console-switcher=""
-          aria-label={consoleSwitchAria}
-          onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
-        >
-          <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={26} />
-          <span className="mobile-home-console-name">{consoleName}</span>
-          <span className="mobile-home-console-dot" data-state={consoleDotState} aria-hidden="true" />
-          {otherBadgeCount > 0 && otherBadgeAria ? (
-            <span className="mobile-home-console-switch-meta">
-              <span
-                className={`mobile-home-console-badge${otherBadgeUrgent ? " is-urgent" : ""}`}
-                aria-label={otherBadgeAria}
-              >
-                {otherBadgeCount}
-              </span>
-              <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
-            </span>
-          ) : (
-            <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
-          )}
-        </button>
+        <span className="mobile-fleet-slot"><MobileFleetPill className="mobile-fleet-pill" size={30} /></span>
         <button
           type="button"
           data-press="r1"
@@ -646,7 +584,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
         </button>
       </header>
       <div ref={scrollRef} className="mobile-conv-scroll">
-        <section className="mobile-home-stage" aria-label={selectedCommodoreName ?? consoleName}>
+        <section className="mobile-home-stage" aria-label={selectedCommodoreName ?? homeTitle}>
           <div className="mobile-home-hero">
             {selectedCommodore && selectedCommodoreName ? (
               <button type="button" data-press="r1" className="mobile-home-hero-trigger" onClick={() => open(selectedCommodore)}>
@@ -663,7 +601,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
               </button>
             ) : (
               <>
-                <h1 className="mobile-home-hero-title">{consoleName}</h1>
+                <h1 className="mobile-home-hero-title">{homeTitle}</h1>
                 <p className="mobile-home-hero-sub">{heroSubtitle}</p>
               </>
             )}
@@ -711,7 +649,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
               <MobileIcon name="right" size={14} />
             </button>
           </div>
-          <MobileConsoleHomeList scrollRef={scrollRef} local={<>
+          <MobileConsoleHomeList scrollRef={scrollRef} names={commodores.map((commodore) => commodoreSectionLabel(commodore, fallbackName))} local={<>
             <MobileAdmiralRosterRow />
             {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? <p className="mobile-conv-empty-note">{t("mobile.home.noCommodore")}</p> : null}
             {buckets.map((bucket) => {

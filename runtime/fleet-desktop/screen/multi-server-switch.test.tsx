@@ -279,13 +279,6 @@ function createMultiServerFetchHarness(
   };
 }
 
-/** Open another machine by its commodore row in the unified sidebar — the supported switch to a machine that has commodores. */
-function clickCommodoreRow(root: HTMLElement, commodoreId: string): void {
-  const row = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${commodoreId}"] .side-bar-theater-activate`);
-  if (!row) throw new Error(`Commodore row ${commodoreId} is missing`);
-  row.click();
-}
-
 /** Settings -> Remote Access -> "Connect to other consoles" rows (slot servers). Opens Settings from the app menu when needed. */
 async function remoteHostRows(root: HTMLElement): Promise<HTMLLIElement[]> {
   if (!document.querySelector(".settings-modal")) {
@@ -300,6 +293,18 @@ async function remoteHostRows(root: HTMLElement): Promise<HTMLLIElement[]> {
   const connect = document.querySelectorAll<HTMLButtonElement>('.remote-subtab[role="tab"]')[1]!;
   if (connect.getAttribute("aria-selected") !== "true") await act(async () => { connect.click(); await flush(20); });
   return [...document.querySelectorAll<HTMLLIElement>('[data-remote-card="hosts"] .remote-host.is-slot-server')];
+}
+
+/** jsdom has no CSS.escape, which the sidebar's menus use to find themselves. */
+if (typeof globalThis.CSS?.escape !== "function") {
+  (globalThis as { CSS?: unknown }).CSS = { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") };
+}
+
+/** Go to another fleet from the name bar above the sidebar. */
+async function openFleet(root: HTMLElement, connectionId: string): Promise<void> {
+  await waitUntil(() => root.querySelector("button.fleet-name") !== null, 4_000, "fleet name bar");
+  await act(async () => { root.querySelector<HTMLButtonElement>("button.fleet-name")!.click(); await flush(20); });
+  await act(async () => { document.querySelector<HTMLButtonElement>(`[data-fleet-id="${connectionId}"] [role="menuitemradio"]`)!.click(); await flush(20); });
 }
 
 /** Open (or reconnect and open) a remote console from Settings -> Remote Access, then close Settings. */
@@ -418,7 +423,6 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
        });
       await act(async () => { await flush(50); });
       const menu = appMenu(rootEl);
-      expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Home");
       expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
       expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
       expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
@@ -514,15 +518,10 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       const hrefBefore = window.location.href;
       const rootBefore = document.getElementById("app");
 
-      // Each switch opens the other machine's commodore row, the sidebar's supported path between machines.
-      const switchSequence = [["Studio Remote", "c-studio"], ["This Mac", "c-home"], ["Studio Remote", "c-studio"], ["This Mac", "c-home"], ["Studio Remote", "c-studio"]] as const;
-      await waitUntil(() => rootEl.querySelector('[data-commodore-id="c-studio"] .side-bar-theater-activate') !== null, 4_000, "remote commodore row");
-      for (const [targetLabel, commodoreId] of switchSequence) {
-        await waitUntil(() => rootEl.querySelector(`[data-commodore-id="${commodoreId}"] .side-bar-theater-activate`) !== null, 4_000, `${commodoreId} row`);
-        await act(async () => {
-          clickCommodoreRow(rootEl, commodoreId);
-          await flush(20);
-        });
+      // Each switch goes through the name bar, the sidebar's path between fleets.
+      const switchSequence = [["Studio Remote", "remote-a"], ["This Mac", "home"], ["Studio Remote", "remote-a"], ["This Mac", "home"], ["Studio Remote", "remote-a"]] as const;
+      for (const [targetLabel, fleetId] of switchSequence) {
+        await openFleet(rootEl, fleetId);
         await waitUntil(() => isServerActive(rootEl, targetLabel), 2_000, `${targetLabel} active`);
         expect(getServerStatus(slotsHandle, "This Mac")).toBe("open");
         expect(getServerStatus(slotsHandle, "Studio Remote")).toBe("open");
@@ -666,11 +665,9 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(getServerStatus(slotsHandle, "Home Mac")).toBe("open");
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("closed");
 
-      // Local shell and unified sidebar stay active on incompatible non-home server: open the closed server directly from ScreenMachineNotices and reconnect from its scoped stage card.
+      // Local shell and unified sidebar stay active on incompatible non-home server: open the closed server from the name bar and reconnect from its scoped stage card.
       expect(rootEl.querySelector(".screen-stop-overlay")).toBeNull();
-      const closedOpenBtn = rootEl.querySelector<HTMLButtonElement>('.unified-machine-notice[data-server-id="remote-closed"] [data-action="open-server"]');
-      expect(closedOpenBtn).not.toBeNull();
-      await act(async () => { closedOpenBtn!.click(); await flush(20); });
+      await openFleet(rootEl, "remote-closed");
       expect(harness.requestsByServer.get("remote-closed") ?? []).toHaveLength(0);
       expect(getServerStatus(slotsHandle, "Future Server")).toBe("incompatible");
       const reconnectBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="closed"] .screen-server-btn.is-primary')!;
@@ -686,10 +683,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await openRemoteFromSettings(rootEl, "remote-unauth");
       await waitUntil(() => rootEl.querySelector('[data-screen-state="unauthorized"] .screen-server-add-form') !== null, 2_000, "unauthorized screen");
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("open");
-      // Return to `Home Mac` through the scoped stage card's "Return to this computer" button.
-      const returnHomeBtn = rootEl.querySelector<HTMLButtonElement>('[data-screen-state="unauthorized"] .screen-server-btn[data-server-id="home"]');
-      expect(returnHomeBtn).not.toBeNull();
-      await act(async () => { returnHomeBtn!.click(); await flush(20); });
+      // Return to `Home Mac` through the name bar.
+      await openFleet(rootEl, "home");
       expect(isServerActive(rootEl, "Home Mac")).toBe(true);
       const unauthConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")!;
       unauthPaired = true;
@@ -846,11 +841,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       );
 
       // Switch A -> B (`home` -> `remote-a`): `home` keeps its single events socket open while `remote-a` has 1.
-      await waitUntil(() => rootEl.querySelector('[data-commodore-id="c-studio"] .side-bar-theater-activate') !== null, 4_000, "remote commodore row");
-      await act(async () => {
-        clickCommodoreRow(rootEl, "c-studio");
-        await flush(30);
-      });
+      await openFleet(rootEl, "remote-a");
       await waitUntil(
         () => isServerActive(rootEl, "Studio Remote") && eventSocketOpensFor("remote-a").length === 1,
         4_000,
@@ -860,11 +851,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(eventSocketOpensFor("remote-a")).toHaveLength(1);
 
       // Switch B -> A (`remote-a` -> `home`): both servers retain their single shared events socket with zero reconnects and zero SSE.
-      await waitUntil(() => rootEl.querySelector('[data-commodore-id="c-home"] .side-bar-theater-activate') !== null, 4_000, "home commodore row");
-      await act(async () => {
-        clickCommodoreRow(rootEl, "c-home");
-        await flush(30);
-      });
+      await openFleet(rootEl, "home");
       await waitUntil(() => isServerActive(rootEl, "This Mac"), 4_000, "home active again after B -> A switch");
       expect(eventSocketOpensFor("home")).toHaveLength(1);
       expect(eventSocketOpensFor("remote-a")).toHaveLength(1);

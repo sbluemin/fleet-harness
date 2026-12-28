@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { CONSOLE_ROSTER_PATH, isConsoleRosterSummary, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
+import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { drainResponse } from "../../../../connection/response-body.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import { ensureServerSseConnected, subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "./server-boot.js";
@@ -29,6 +31,8 @@ export interface ServerAttentionSnapshot {
   readonly pendingUseRequests: number;
   /** 사람 입력·결정을 기다리는 사령관·지휘관 수 (`console-roster` `run === "waiting"`) */
   readonly awaitingInput: number;
+  /** 그 서버의 제독이 사람의 답·승인을 기다린다. 보고 있지 않은 함대에서만 읽는다. */
+  readonly admiralWaiting: boolean;
   /** 비활성 동안 새로 도착해 아직 보지 않은 사령관 응답·목표 갱신 수 */
   readonly unread: number;
   /** 현재 작업 중인 사령관·지휘관 수 (`run === "working"`) */
@@ -42,6 +46,7 @@ const IDLE_ATTENTION_SNAPSHOT: ServerAttentionSnapshot = {
   pendingApprovals: 0,
   pendingUseRequests: 0,
   awaitingInput: 0,
+  admiralWaiting: false,
   unread: 0,
   working: 0,
   roster: null,
@@ -64,6 +69,7 @@ interface ServerAttentionController {
   start(isActive?: () => boolean): () => void;
   markRead(key?: string): void;
   refreshRoster(): void;
+  refreshAdmiral(): void;
   dispose(): void;
 }
 
@@ -89,6 +95,7 @@ function snapshotsEqual(a: ServerAttentionSnapshot, b: ServerAttentionSnapshot):
   return a.pendingApprovals === b.pendingApprovals
     && a.pendingUseRequests === b.pendingUseRequests
     && a.awaitingInput === b.awaitingInput
+    && a.admiralWaiting === b.admiralWaiting
     && a.unread === b.unread
     && a.working === b.working
     && a.roster === b.roster
@@ -103,6 +110,10 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     if (snapshotsEqual(controller.snapshot, next)) return;
     controller.snapshot = next;
     controller.listeners.emit();
+  };
+
+  const publishAdmiral = (star: unknown): void => {
+    if (isRecord(star) && typeof star.attentionCount === "number") publish({ admiralWaiting: star.attentionCount > 0 });
   };
 
   const clearDebounce = (): void => {
@@ -145,6 +156,10 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     const offUse = subscribeServerConsoleChannel(store, OBJECTIVE_USE_STATE_CHANNEL, (payload) => {
       if (!isRecord(payload) || !Array.isArray(payload.requests)) return;
       publish({ pendingUseRequests: payload.requests.length });
+    });
+
+    const offAdmiral = subscribeServerConsoleChannel(store, ADMIRAL_CHANNEL, (payload) => {
+      if (isRecord(payload)) publishAdmiral(payload.star ?? (isRecord(payload.state) ? payload.state.star : null));
     });
 
     const offCommodore = subscribeServerConsoleChannel(store, COMMODORE_CHANNEL, (payload) => {
@@ -202,6 +217,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     controller.cleanups.push(
       offApproval,
       offUse,
+      offAdmiral,
       offCommodore,
       offObjectiveChanged,
       offObjectiveRemoved,
@@ -312,6 +328,17 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
       controller.rosterInFlight = flight;
     },
 
+    refreshAdmiral(): void {
+      if (store.connection.status.get() !== "open") return;
+      void store.request(ADMIRAL_API_PATHS.state, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(async (response) => {
+          if (!response.ok) { drainResponse(response); return; }
+          const body: unknown = await response.json();
+          if (isRecord(body)) publishAdmiral(body.star);
+        })
+        .catch(() => undefined);
+    },
+
     dispose(): void {
       clearDebounce();
       controller.lastRosterTriggerAt = 0;
@@ -355,6 +382,11 @@ export function markServerAttentionRead(store: ServerStore, key?: string): void 
 
 export function refreshServerAttentionRoster(store: ServerStore): void {
   getOrCreateAttention(store).refreshRoster();
+}
+
+/** 보고 있지 않은 함대의 제독이 사람을 기다리는지 한 번 읽는다. 그 뒤의 변화는 실시간 사건으로 온다. */
+export function refreshServerAdmiralAttention(store: ServerStore): void {
+  getOrCreateAttention(store).refreshAdmiral();
 }
 
 export function useServerAttention(store: ServerStore | null): ServerAttentionSnapshot {

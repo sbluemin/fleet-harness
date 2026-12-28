@@ -16,21 +16,11 @@ import { useTaskforces } from "../../../../../features/commodore/client/taskforc
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
 import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
-import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
-import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobile-appearance-store.js";
-import {
-  useOptionalActiveServerStore,
-  useOptionalServerStores,
-  useOptionalSlotValue,
-} from "../../runtime/screen-context.js";
-import { useOtherServersAttentionSummary } from "../../runtime/server-navigation.js";
-import { resolveServerMark } from "../../runtime/server-store.js";
 import { useMobileAttentionRows } from "./mobile-attention.js";
-import { MobileConsoleHomeList } from "./mobile-consoles.js";
+import { MobileConsoleHomeList, MobileFleetPill } from "./mobile-consoles.js";
 import { useConversationTime } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
-import { MobileMonogram } from "./mobile-monogram.js";
 import { MobileAdmiralRosterRow } from "./mobile-admiral-screen.js";
 import { CommodoreRowActions } from "./mobile-sheet-host.js";
 import { pushMobileSheet } from "./mobile-store.js";
@@ -52,77 +42,11 @@ type SplitRosterFace =
   | { readonly kind: "commodore"; readonly id: string; readonly commodore: ConsoleCommodoreSummary }
   | { readonly kind: "taskforce"; readonly id: string; readonly taskforce: TaskforceSummary };
 
-/**
- * 2분할 좌측 레일 공통 헤더 — 콘솔 선택 단추(모노그램 · 이름 · 상태 점 · 타 콘솔 배지 · 꺾쇠)와
- * 우측 탭별 동작 단추(홈/대화: 검색·+, 더보기: 설정)를 44px 이상 터치 타깃으로 고정한다.
- */
+/** 2분할 좌측 레일 공통 헤더 — 함대가 둘 이상이면 함대 이름 단추, 오른쪽에 탭별 동작 단추를 둔다. */
 export function MobileSplitRailHead({ actions }: { readonly actions?: ReactNode }) {
-  const t = useT(true);
-  const state = useConsoleState();
-  const appearance = useMobileAppearance();
-  const serverStores = useOptionalServerStores();
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
-  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
-  const otherAttention = useOtherServersAttentionSummary(serverStores, activeServerStore?.id ?? null);
-  const hasMultiServer = serverStores.length > 1;
-
-  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (state.consoleName || "Fleet Console");
-  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
-  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
-  const consoleDotState = activeServerStatus === "closed" || activeServerStatus === "unauthorized" || activeServerStatus === "incompatible"
-    ? "failed"
-    : activeServerStatus === "reconnecting" || activeServerStatus === "connecting"
-      ? "reconnecting"
-      : state.connection === "live"
-        ? "live"
-        : state.connection === "offline"
-          ? "failed"
-          : "reconnecting";
-
-  const otherBadgeCount = hasMultiServer
-    ? (otherAttention.urgentCount > 0 ? otherAttention.urgentCount : otherAttention.unreadCount)
-    : 0;
-  const otherBadgeUrgent = hasMultiServer && otherAttention.urgentCount > 0;
-  const otherBadgeAria = otherBadgeCount > 0
-    ? t(otherBadgeUrgent ? "screen.servers.otherServerBadge" : "screen.servers.otherServerUnread", { count: String(otherBadgeCount) })
-    : null;
-  const consoleSwitchAria = otherBadgeAria
-    ? `${t("mobile.home.consoleSwitchAria", { name: consoleName })} · ${otherBadgeAria}`
-    : t("mobile.home.consoleSwitchAria", { name: consoleName });
-
   return (
     <header className="mobile-fold-list-head">
-      <button
-        type="button"
-        data-press="r1"
-        className="mobile-fold-console-btn"
-        data-mobile-console-switcher=""
-        aria-label={consoleSwitchAria}
-        onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
-      >
-        <MobileMonogram
-          label={consoleName}
-          toneKey={consoleName}
-          tone={consoleTone}
-          letters={consoleMonogram}
-          round
-          size={24}
-        />
-        <span className="mobile-fold-console-name">{consoleName}</span>
-        <span className="mobile-fold-console-dot" data-state={consoleDotState} aria-hidden="true" />
-        {otherBadgeCount > 0 && otherBadgeAria ? (
-          <span
-            className={`mobile-fold-console-badge${otherBadgeUrgent ? " is-urgent" : ""}`}
-            aria-label={otherBadgeAria}
-          >
-            {otherBadgeCount}
-          </span>
-        ) : null}
-        <MobileIcon name="down" size={14} className="mobile-fold-console-caret" />
-      </button>
+      <span className="mobile-fleet-slot is-start"><MobileFleetPill className="mobile-fold-console-btn" size={26} /></span>
       {actions ? <div className="mobile-fold-list-actions">{actions}</div> : null}
     </header>
   );
@@ -295,6 +219,7 @@ export function MobileFoldList({
             </>
           ) : (
             <MobileConsoleHomeList
+              names={commodores.map((commodore) => commodoreSectionLabel(commodore, t("sidebar.commodore.fallback")))}
               scrollRef={bodyRef}
               local={
                 <>

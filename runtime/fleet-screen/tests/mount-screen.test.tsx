@@ -153,8 +153,12 @@ describe("mountScreen thin vertical slice", () => {
     window.history.replaceState(null, "", "/");
     root = document.createElement("div");
     document.body.appendChild(root);
+    // Frames run at once, but a frame asked for inside a frame waits: an avatar's render loop would otherwise never return.
+    let inFrame = false;
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
+      if (inFrame) return window.setTimeout(() => cb(performance.now()), 16);
+      inFrame = true;
+      try { cb(0); } finally { inFrame = false; }
       return 1;
     });
   });
@@ -562,7 +566,7 @@ describe("mountScreen thin vertical slice", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(BOOT_STATUS_REVEAL_DELAY_MS); });
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to console");
+    expect(root.textContent).toContain("Connecting…");
     unmountActive();
   });
 
@@ -690,7 +694,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // 1) connecting (after grace delay)
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to console");
+    expect(root.textContent).toContain("Connecting…");
     expect(bundle.shell.titleBarBands).toContain(52);
     expect(document.documentElement.dataset.windowDrag).toBe("true");
     expect(document.documentElement.style.getPropertyValue("--titlebar-leading-width")).toBe("78px");
@@ -700,7 +704,7 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { conn.status.set("incompatible"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
-    expect(root.textContent).toContain("Update Fleet Console on that device");
+    expect(root.textContent).toContain("Update Fleet on Lab Mac");
     const checkAgainBtn = root.querySelector<HTMLButtonElement>('button[data-action="check-again"]');
     expect(checkAgainBtn).not.toBeNull();
     expect(checkAgainBtn!.textContent).toBe("Check again");
@@ -730,7 +734,7 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { conn.status.set("unauthorized"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="unauthorized"]')).not.toBeNull();
-    expect(root.textContent).toContain("Re-pairing is required");
+    expect(root.textContent).toContain("Reconnect with a new access link");
 
     // 4) closed => user-only reopen()
     stayIncompatibleOnReopen = false;

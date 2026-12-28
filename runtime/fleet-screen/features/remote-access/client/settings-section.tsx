@@ -285,7 +285,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
         </p>
         {showAddButton ? (
           <button ref={addRef} type="button" className="remote-create is-primary" onClick={() => setAddModal(true)}>
-            {t("chrome.hosts.add")}
+            {t("fleet.connectMenu")}
           </button>
         ) : null}
       </div>
@@ -315,6 +315,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
       <p className="remote-card-help">{t("settings.remote.hosts.pinned")}</p>
       {addModal ? (
         <AddHostDialog
+          mode="fleet"
           openerRef={addRef}
           onClose={() => setAddModal(false)}
         />

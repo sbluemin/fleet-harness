@@ -30,6 +30,7 @@ import {
 } from "../../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { groupFleets, useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import { drainResponse } from "../../../../connection/response-body.js";
 
 /**
@@ -38,6 +39,8 @@ import { drainResponse } from "../../../../connection/response-body.js";
  * - 슬롯 기반 단일 경로: `isScreenUnifiedSidebar(slots, serverCount)`가 참일 때 `homeStore`에 유지되는
  *   화면 컨트롤러가 모든 연결 서버의 `core:attention` 명부로 스냅숏을 만들고, 집 연결 `UNIFIED_SIDEBAR_PATH`로
  *   배치를 읽고 직렬 저장한다.
+ * - 한 벌에는 한 함대의 머신만 담는다. `homeStore`는 그 함대를 대표하는 콘솔이다. 머신이 하나뿐인 다른 함대는
+ *   그 콘솔의 섹션을 그대로 쓴다.
  * - 브라우저(`manage: null`, 1대)·홈 없음(`home: null`): `active`가 거짓이고 각 호스트 기존 경로를 유지한다.
  */
 
@@ -130,12 +133,15 @@ function createScreenUnifiedController(
   let dirtyLayout: UnifiedSidebarLayout | null = null;
   let writeInFlight = false;
 
+  const fleetMachines = (): readonly ServerStore[] =>
+    groupFleets(runtime.servers.all.get(), runtime.slots.connections.home).find((fleet) => fleet.lead === homeStore)?.machines ?? [];
+
   const emit = (): void => {
     if (!disposed) listeners.emit();
   };
 
   const buildSnapshots = (): UnifiedMachineSnapshot[] => {
-    const stores = runtime.servers.all.get();
+    const stores = fleetMachines();
     const managedTargets = runtime.slots.shell.managed?.targets.get() ?? [];
     const managedStates = runtime.slots.shell.managed?.states.get() ?? null;
     const snapshots: UnifiedMachineSnapshot[] = [];
@@ -153,23 +159,21 @@ function createScreenUnifiedController(
       const connStatus = store.connection.status.get();
       const attention = getServerAttentionSnapshot(store);
 
-      // 원격·관리 서버가 연결 해제·멈춤 상태이면 명부를 비워 행은 내리고(배치 멤버십은 유지)
-      // 하단 머신 알림 줄에서 상태와 복구 동작을 제공한다.
+      // 꺼진 머신은 마지막 명부로 행을 흐리게 남긴다. 한 번도 읽지 못했으면 하단 머신 알림 줄이 상태와 복구 동작을 준다.
       let roster: UnifiedMachineSnapshot["roster"] = null;
-      if (connStatus === "open" && (!isManaged || !lifecycle || lifecycle === "running")) {
-        if (attention.rosterStatus === "ok" && attention.roster !== null) {
-          roster = {
-            status: "ok",
-            more: attention.roster.more,
-            sections: attention.roster.sections ?? [],
-            commodores: attention.roster.commodores,
-            ...(attention.roster.unsectionedCollapsed ? { unsectionedCollapsed: true as const } : {}),
-          };
-        } else if (attention.rosterStatus === "unsupported" || attention.rosterStatus === "unavailable") {
-          roster = { status: attention.rosterStatus, more: 0, sections: [], commodores: [] };
-        }
+      const running = connStatus === "open" && (!isManaged || !lifecycle || lifecycle === "running");
+      if (attention.roster !== null && connStatus !== "unauthorized" && connStatus !== "incompatible") {
+        roster = {
+          status: running && attention.rosterStatus === "ok" ? "ok" : "unavailable",
+          more: attention.roster.more,
+          sections: attention.roster.sections ?? [],
+          commodores: running ? attention.roster.commodores : attention.roster.commodores.map(({ run: _run, commanders: _commanders, moreCommanders: _more, ...rest }) => rest),
+          ...(attention.roster.unsectionedCollapsed ? { unsectionedCollapsed: true as const } : {}),
+        };
       } else if (connStatus === "reconnecting") {
         roster = { status: "unavailable", more: 0, sections: [], commodores: [] };
+      } else if (running && (attention.rosterStatus === "unsupported" || attention.rosterStatus === "unavailable")) {
+        roster = { status: attention.rosterStatus, more: 0, sections: [], commodores: [] };
       }
 
       snapshots.push({
@@ -229,7 +233,7 @@ function createScreenUnifiedController(
   };
 
   const applyCreateOverrides = (state: UnifiedSidebarState): UnifiedSidebarState => {
-    const byId = new Map(runtime.servers.all.get().map((s) => [s.id, s]));
+    const byId = new Map(fleetMachines().map((s) => [s.id, s]));
     const managedTargets = runtime.slots.shell.managed?.targets.get() ?? [];
     const managedStates = runtime.slots.shell.managed?.states.get() ?? null;
     const machines = state.machines.map((machine) => {
@@ -340,7 +344,7 @@ function createScreenUnifiedController(
   };
 
   const syncServerSubscriptions = (): void => {
-    const stores = runtime.servers.all.get();
+    const stores = fleetMachines();
     const currentIds = new Set(stores.map((s) => s.id));
 
     for (const [id, cleanup] of [...storeSubscriptions]) {
@@ -426,7 +430,7 @@ function createScreenUnifiedController(
         ok: false,
         reason,
       });
-      const target = runtime.servers.all.get().find(
+      const target = fleetMachines().find(
         (store) => resolveStoreMachineId(store, homeStore.id) === input.consoleId,
       );
       if (!target) return fail("unavailable");
@@ -521,10 +525,10 @@ const UNSUPPORTED_CREATE = (input: { readonly consoleId: string; readonly alias:
 export function useUnifiedSidebar(): UnifiedSidebarController {
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
-  const screenManaged = runtime !== null && isScreenUnifiedSidebar(runtime.slots, serverStores.length);
-  const homeStore = screenManaged && runtime.slots.connections.home
-    ? runtime.servers.get(runtime.slots.connections.home.id)
-    : null;
+  const { current, isHome } = useFleets();
+  const screenManaged = runtime !== null && isScreenUnifiedSidebar(runtime.slots, serverStores.length)
+    && (isHome || (current?.machines.length ?? 0) > 1);
+  const homeStore = screenManaged ? current?.lead ?? null : null;
   const controller = screenManaged && homeStore
     ? getOrCreateScreenUnifiedController(runtime, homeStore)
     : null;

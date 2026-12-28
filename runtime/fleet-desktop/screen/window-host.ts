@@ -238,8 +238,9 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     ...(reportFlowOpen ? {
       onFlowOpenChange: (open: boolean) => { void reportFlowOpen({ open }).catch(() => undefined); },
     } : {}),
+    // 보던 화면 그대로 서버만 옮긴다. `chat`은 채팅을 새로 고르는 것이라 보던 사령관과 월드를 내린다.
     onSelectServer: (connectionId) => {
-      if (allowed(connectionId)) void companion.talk({ event: { type: "chat" }, connectionId }).catch(() => undefined);
+      if (allowed(connectionId)) void companion.talk({ event: { type: "server" }, connectionId }).catch(() => undefined);
     },
   };
 

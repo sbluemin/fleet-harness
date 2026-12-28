@@ -48,6 +48,7 @@ import { CommodoreSidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarS
 import { UnifiedSidebarList, type UnifiedStandingMenu } from "./unified-sidebar-sections.js";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
+import { FleetSwitcher } from "./fleet-switcher.js";
 import {
   useOptionalActiveServerStore,
   useOptionalSlotValue,
@@ -649,8 +650,10 @@ export function ObjectiveRecordsSideBar({
     >
       <div className="side-bar-top-strip is-compact">
         <span className="side-bar-top-strip-spacer" aria-hidden="true" />
+        {compact ? <FleetSwitcher compact /> : null}
         {topStripTrailing}
       </div>
+      {compact ? null : <FleetSwitcher compact={false} />}
 
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />

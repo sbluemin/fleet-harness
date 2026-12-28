@@ -1,24 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConsoleManagementSurface } from "../chrome/components/console-management-surface.js";
 import { useConsoleActions } from "../runtime/console-profile.js";
 import type { ServerAddResult } from "../../../../slots/index.js";
 import { useT } from "../i18n/index.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
-import { useServerAttention } from "../runtime/server-attention.js";
-import {
-  emitServerAddNotice,
-  serverStatusMessageKey,
-  serverUrgentCount,
-} from "../runtime/server-navigation.js";
+import { ServerAdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
+import { FleetAttention, useFleetRow } from "../../../../features/workspace/client/sidebar/fleet-row.js";
+import { MachineIcon } from "../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
+import { selectFleet, useFleetName, useFleets, type Fleet } from "../runtime/fleets.js";
+import { emitServerAddNotice } from "../runtime/server-navigation.js";
 import {
   useScreenSlots,
   useServerRegistry,
-  useServerStores,
   useSlotValue,
 } from "../runtime/screen-context.js";
 import {
   judgeConnectionCompatibility,
-  resolveServerMark,
   type ServerStore,
 } from "../runtime/server-store.js";
 
@@ -31,11 +28,14 @@ export function AddServerForm({
   onAddNotice,
   submitLabel,
   placeholder,
+  actions,
 }: {
   readonly onAdded?: (id: string) => void;
   readonly onAddNotice?: (result: ServerAddFailure) => void;
   readonly submitLabel: string;
   readonly placeholder: string;
+  /** 보내기 단추와 한 줄에 서는 조용한 단추. */
+  readonly actions?: ReactNode;
 }) {
   const slots = useScreenSlots();
   const t = useT();
@@ -123,74 +123,63 @@ export function AddServerForm({
         <button type="submit" className="screen-server-btn is-primary" hidden={!!manage.scanAccessLink && !link.trim()} disabled={busy || link.trim().length === 0}>
           {submitLabel}
         </button>
+        {actions}
       </div>
       {errorMessage ? <p className="screen-server-error" role="alert">{errorMessage}</p> : null}
     </form>
   );
 }
 
-export function StoppedSwitchTargetRow({
-  store,
-  onSelect,
-}: {
-  readonly store: ServerStore;
-  readonly onSelect: (id: string) => void;
-}) {
-  const t = useT();
-  const label = useSlotValue(store.connection.label);
-  const status = useSlotValue(store.connection.status);
-  const mark = resolveServerMark(store.connection);
-  const attention = useServerAttention(status === "open" ? store : null);
-  const urgent = serverUrgentCount(attention);
-
-  return (
-    <button
-      type="button"
-      className="screen-status-switch-btn"
-      data-server-id={store.id}
-      data-status={status}
-      onClick={() => onSelect(store.id)}
-    >
-      <span className="screen-server-mark" data-tone={mark.tone} aria-hidden="true">{mark.letters}</span>
-      <span className="screen-status-switch-label">{label}</span>
-      <span className="screen-status-switch-status">{t(serverStatusMessageKey(status))}</span>
-      {urgent > 0 ? (
-        <span className="screen-attention-pill is-urgent" aria-label={t("screen.servers.attentionUrgent", { count: String(urgent) })}>
-          {urgent}
-        </span>
-      ) : attention.unread > 0 ? (
-        <span className="screen-attention-pill" aria-label={t("screen.servers.attentionUnread", { count: String(attention.unread) })}>
-          {attention.unread}
-        </span>
-      ) : null}
-      <span className="screen-server-dot" data-status={status} aria-hidden="true" />
-    </button>
-  );
-}
-
-export function StoppedCardServerSwitcher({ currentId }: { readonly currentId: string }) {
-  const stores = useServerStores();
+/** 사이드바가 없는 화면에서 다른 곳으로 건너가는 줄. 같은 함대의 본체와 켜진 머신이 먼저, 그다음 다른 함대가 선다. */
+function StoppedCardFleets({ store }: { readonly store: ServerStore }) {
   const registry = useServerRegistry();
+  const slots = useScreenSlots();
   const t = useT();
-  const others = stores.filter((item) => item.id !== currentId);
-  if (others.length === 0) return null;
-
+  const { fleets, current } = useFleets();
+  const rows = fleets.filter((fleet) => fleet !== current || fleet.lead !== store);
+  const machines = current?.machines.filter((machine) => machine !== store && machine !== current.lead) ?? [];
+  if (rows.length === 0 && machines.length === 0) return null;
   return (
-    <nav className="screen-status-switcher" aria-label={t("screen.servers.switchOther")}>
-      <p className="screen-status-switcher-title">{t("screen.servers.switchOther")}</p>
-      <div className="screen-status-switcher-list">
-        {others.map((other) => (
-          <StoppedSwitchTargetRow
-            key={other.id}
-            store={other}
-            onSelect={(id) => registry.select(id)}
-          />
-        ))}
-      </div>
+    <nav className="screen-status-switcher" aria-label={t("fleet.menu")}>
+      {machines.map((machine) => <StoppedCardMachineRow key={machine.id} store={machine} onSelect={() => registry.select(machine.id)} />)}
+      {rows.map((fleet) => <StoppedCardFleetRow key={fleet.id} fleet={fleet} fleets={fleets}
+        onSelect={() => { if (fleet === current) registry.select(fleet.id); else selectFleet(registry, slots, fleet); }} />)}
     </nav>
   );
 }
 
+/** 본체가 멈춰도 같은 함대의 살아 있는 머신으로는 건너갈 수 있다. */
+function StoppedCardMachineRow({ store, onSelect }: { readonly store: ServerStore; readonly onSelect: () => void }) {
+  const label = useSlotValue(store.connection.label);
+  const status = useSlotValue(store.connection.status);
+  if (status !== "open") return null;
+  return (
+    <button type="button" className="screen-status-switch-btn" data-server-id={store.id} data-status={status} onClick={onSelect}>
+      <span className="screen-status-switch-machine" aria-hidden="true"><MachineIcon /></span>
+      <span className="screen-status-switch-label">{label}</span>
+    </button>
+  );
+}
+
+function StoppedCardFleetRow({ fleet, fleets, onSelect }: { readonly fleet: Fleet; readonly fleets: readonly Fleet[]; readonly onSelect: () => void }) {
+  const { name, twin, broken } = useFleetRow(fleet, fleets);
+  const note = [twin, broken].filter(Boolean).join(" · ");
+  return (
+    <button type="button" className="screen-status-switch-btn" data-server-id={fleet.id} data-status={fleet.lead.connection.status.get()} onClick={onSelect}>
+      <ServerAdmiralAvatar server={fleet.lead} state="idle" size={28} decorative />
+      <span className="screen-status-switch-label">{name}</span>
+      <span className="fleet-menu-end">
+        <FleetAttention fleet={fleet} />
+        {note ? <span className="fleet-menu-note">{note}</span> : null}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * 끊겼거나 꺼진 머신·함대의 가운데 화면. 이름과 한 줄, 주된 단추 하나, 조용한 관리만 둔다.
+ * 연결이 끊긴 뒤에는 대화 내용을 남기지 않는다. `scoped`는 사이드바가 곁에 서 있는 자리라, 다른 곳으로 가는 길은 사이드바가 맡는다.
+ */
 export function StoppedConnectionCard({
   store,
   onAddNotice,
@@ -206,15 +195,17 @@ export function StoppedConnectionCard({
   const serverRegistry = useServerRegistry();
   const t = useT();
   const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
   const status = useSlotValue(store.connection.status);
   useSlotValue(store.connection.contract);
-  const mark = resolveServerMark(store.connection);
+  const { fleets, current } = useFleets();
+  const fleetName = useFleetName(store);
   const compatibility = judgeConnectionCompatibility(store.connection);
-  const { managed } = useConsoleActions(store);
-  const homeStore = slots.connections.home ? serverRegistry.get(slots.connections.home.id) : null;
+  const { managed, local } = useConsoleActions(store);
+  const [starting, setStarting] = useState(false);
+  const [startFailed, setStartFailed] = useState(false);
   const [checkingAgain, setCheckingAgain] = useState(false);
   const [managing, setManaging] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     if (status !== "incompatible") {
@@ -233,94 +224,74 @@ export function StoppedConnectionCard({
   };
 
   const handleAddNotice = onAddNotice ?? emitServerAddNotice;
-  const isScopedManagedStopped = scoped
-    && managed.isManaged
-    && (managed.lifecycle === "stopped" || managed.lifecycle === "failed");
-  const isScopedManagedTransitioning = scoped
-    && managed.isManaged
-    && (managed.lifecycle === "starting" || managed.lifecycle === "stopping");
+  // 앱이 관리하는 머신은 연결보다 그 머신이 꺼졌는지가 먼저다.
+  const lifecycle = scoped && managed.isManaged ? managed.lifecycle : null;
+  const off = lifecycle === "stopped" || lifecycle === "failed";
+  const moving = lifecycle === "starting" || lifecycle === "stopping";
+  const failure = off ? managed.state?.failure ?? null : null;
+  const name = fleets.length > 1 && current?.lead === store && fleets[0] !== current ? fleetName : label;
+  const updateScreen = compatibility === "update-screen";
+  const body = off || moving ? t(failure ? failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`
+    : startFailed && off ? "chrome.consoles.failure.start" : lifecycle === "stopped" ? "screen.status.offBody" : managed.statusLabel)
+    : status === "closed" ? t("screen.status.closedBody")
+    : status === "unauthorized" ? t("screen.status.unauthorizedBody")
+    : status === "incompatible" ? (updateScreen ? t("screen.status.incompatibleUpdateScreen") : t("screen.status.incompatibleUpdateServer", { name: label }))
+    : t("screen.status.connectingBody");
+  const manageButton = scoped ? (
+    <button type="button" className="screen-server-btn is-quiet" data-action="manage-console" aria-expanded={managing} onClick={() => setManaging(!managing)}>{t("chrome.consoles.manage")}</button>
+  ) : null;
+  const canAdd = !scoped && !!slots.connections.manage?.scanAccessLink && status !== "unauthorized";
+  // 켜는 중과 연결 중에도 같은 단추를 누를 수 없게 남겨, 대화로 넘어갈 때까지 자리가 흔들리지 않는다.
+  const primary = off || lifecycle === "starting" ? (local && (lifecycle === "starting" || managed.actions.includes("start")) ? (
+    <button type="button" className="screen-server-btn is-primary" data-action="managed-start" disabled={starting || lifecycle === "starting"}
+      onClick={() => {
+        setStarting(true);
+        setStartFailed(false);
+        void local.run(store.id, "start").then((result) => setStartFailed(!result.ok), () => setStartFailed(true)).finally(() => setStarting(false));
+      }}>
+      {t("fleet.turnOn")}
+    </button>
+  ) : null) : moving ? null : status === "closed" || (status === "connecting" && (scoped || overlay)) ? (
+    <button type="button" className="screen-server-btn is-primary" disabled={status === "connecting"} onClick={() => store.reopenByUser()}>
+      {t("screen.servers.reconnect")}
+    </button>
+  ) : status === "incompatible" ? (
+    <>
+      {updateScreen && slots.updates ? (
+        <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
+          {t("screen.status.updateApp")}
+        </button>
+      ) : null}
+      <button type="button" className={`screen-server-btn ${updateScreen && slots.updates ? "is-quiet" : "is-primary"}`}
+        data-action="check-again" disabled={checkingAgain} onClick={handleCheckAgain}>
+        {t("screen.status.checkAgain")}
+      </button>
+    </>
+  ) : null;
   return (
     <div className="screen-status-card" data-scoped={scoped ? "true" : undefined}>
-      <span className="screen-server-mark is-large" data-tone={mark.tone} data-fleet-brand-mark="true" aria-hidden="true">{mark.letters}</span>
-      <h1>{label}</h1>
-      {detail !== null ? <p className="screen-status-detail">{detail}</p> : null}
-
-      {isScopedManagedStopped || isScopedManagedTransitioning ? (
-        <p>{t(managed.statusLabel)}</p>
-      ) : status === "closed" ? (
-        <>
-          <p>{t("screen.status.closedBody")}</p>
-          <button type="button" className="screen-server-btn is-primary" onClick={() => store.reopenByUser()}>
-            {t("screen.servers.reconnect")}
-          </button>
-        </>
-      ) : status === "unauthorized" ? (
-        <>
-          <p>{t("screen.status.unauthorizedBody")}</p>
-          <AddServerForm
-            submitLabel={t("screen.status.repairSubmit")}
-            placeholder={t("screen.status.repairPlaceholder")}
-            onAdded={(id) => serverRegistry.select(id)}
-            onAddNotice={handleAddNotice}
-          />
-        </>
-      ) : status === "incompatible" ? (
-        <>
-          <p>
-            {compatibility === "update-screen"
-              ? t("screen.status.incompatibleUpdateScreen")
-              : t("screen.status.incompatibleUpdateServer")}
-          </p>
-          <div className="screen-server-add-actions">
-            {compatibility === "update-screen" && slots.updates ? (
-              <button type="button" className="screen-server-btn is-primary" onClick={() => { void slots.updates?.install(); }}>
-                {t("screen.status.updateApp")}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={`screen-server-btn${compatibility === "update-screen" && slots.updates ? "" : " is-primary"}`}
-              data-action="check-again"
-              disabled={checkingAgain}
-              onClick={handleCheckAgain}
-            >
-              {t("screen.status.checkAgain")}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <p>{t("screen.status.connectingBody")}</p>
-          {overlay ? (
-            <button type="button" className="screen-server-btn is-primary" disabled>
-              {t("screen.status.connectingBody")}
-            </button>
-          ) : null}
-        </>
-      )}
-
-      {scoped ? (
+      <h1>{name}</h1>
+      <p role={failure || (startFailed && off) ? "alert" : undefined}>{body}</p>
+      {status === "unauthorized" && !off && !moving ? (
+        <AddServerForm
+          submitLabel={t("screen.status.repairSubmit")}
+          placeholder={t("screen.status.repairPlaceholder")}
+          onAdded={(id) => serverRegistry.select(id)}
+          onAddNotice={handleAddNotice}
+          actions={manageButton}
+        />
+      ) : primary || manageButton || canAdd ? (
         <div className="screen-server-add-actions">
-          {homeStore !== null && homeStore.id !== store.id ? (
-            <button
-              type="button"
-              className="screen-server-btn"
-              data-server-id={homeStore.id}
-              onClick={() => serverRegistry.select(homeStore.id)}
-            >
-              {t("chrome.consoles.home")}
-            </button>
-          ) : null}
-          <button type="button" className="screen-server-btn" onClick={() => setManaging(!managing)}>{t("chrome.consoles.manageThis")}</button>
+          {primary}
+          {manageButton}
+          {canAdd ? <button type="button" className="screen-server-btn is-quiet" aria-expanded={adding} onClick={() => setAdding(!adding)}>{t("fleet.connect")}</button> : null}
         </div>
-      ) : (
-        <StoppedCardServerSwitcher currentId={store.id} />
-      )}
-
-      {!scoped && slots.connections.manage?.scanAccessLink && status !== "unauthorized" && (
-        <AddServerForm submitLabel={t("screen.empty.addSubmit")} placeholder={t("screen.empty.addPlaceholder")}
+      ) : null}
+      {canAdd && adding ? (
+        <AddServerForm submitLabel={t("screen.addDialog.connect")} placeholder={t("screen.empty.addPlaceholder")}
           onAdded={id => serverRegistry.select(id)} onAddNotice={handleAddNotice} />
-      )}
+      ) : null}
+      {scoped ? null : <StoppedCardFleets store={store} />}
       {managing && <ConsoleManagementSurface key={store.id} store={store} onClose={() => setManaging(false)} />}
     </div>
   );

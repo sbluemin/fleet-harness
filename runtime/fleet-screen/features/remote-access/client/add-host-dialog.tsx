@@ -5,6 +5,9 @@ import type { ServerAddResult, ServerSetupCandidate, ServerSetupFailure, ServerS
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
+import { useFleets } from "../../../core/client/src/runtime/fleets.js";
+import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
+import { resolveStoreMachineId } from "../../workspace/client/sidebar/unified-sidebar.js";
 import { addRemoteHost } from "./remote-hosts.js";
 import { awaitsDataChoice, SetupDataActions, SetupDataChoice, SetupMoveProgress, useOpenForDataChoice } from "./setup-data-choice.js";
 import "./add-host-dialog.css";
@@ -12,11 +15,14 @@ import "./add-host-dialog.css";
 type AddHostError =
   | { readonly kind: "empty" }
   | { readonly kind: "notAddress" }
+  /** 넣은 것이 이 창의 것이 아니다. 맞는 창으로 옮기는 단추가 함께 선다. */
+  | { readonly kind: "wrongDialog" }
   | { readonly kind: "slot"; readonly result: Extract<ServerAddResult, { readonly ok: false }>; readonly submitted: string }
   | { readonly kind: "slotGeneric" }
   | { readonly kind: "legacy"; readonly code: string; readonly submitted: string };
 
 const LINK_SCHEME = /^fleet:/iu;
+const SSH_ADDRESS = /^[^\s@/:]+@[^\s@/]+$/u;
 const STEPS: Readonly<Record<ServerSetupPlace["via"], readonly ServerSetupStep[]>> = { ssh: ["check", "install", "start", "tunnel"], wsl: ["check", "install", "start"] };
 const CLAUDE_INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash";
 const NO_JOBS: readonly ServerSetupJob[] = [];
@@ -66,30 +72,33 @@ export interface AddHostDialogProps {
   readonly onClose: () => void;
   /** 닫힌 뒤 포커스가 돌아갈 자리. 되돌리기는 이 컴포넌트가 하고, 호출자는 자리만 알려 준다. */
   readonly openerRef?: RefObject<HTMLElement | null>;
-  /** 서버 목록과 SSH 없이 액세스 링크만 받는다(재페어링 등). */
-  readonly linkOnly?: boolean;
+  /** `machine`은 지금 함대에 SSH·WSL 머신을 더하고, `fleet`은 액세스 링크로 다른 함대에 연결한다. */
+  readonly mode?: "machine" | "fleet";
   /** 처음 보여 줄 설치 일감의 자리. 없으면 가장 최근 일감이다. */
   readonly jobPlace?: ServerSetupPlace | null;
 }
 
 /**
- * 다른 콘솔을 추가하는 창. 입력칸 하나가 SSH 주소와 액세스 링크를 함께 받고, 무엇을 넣었는지는 글자로 가린다.
+ * 머신 추가와 함대 연결. 두 일은 따로 열리고, 서로의 것을 넣으면 넣은 글을 든 채 맞는 쪽으로 옮긴다.
  *
  * - SSH와 WSL 배포판: 런타임이 `slots.shell.managed.servers`를 줄 때만 받는다. 설치와 연결은 런타임의 일감이라 창을 닫아도
  *   이어지고, 창은 그 일감을 그리기만 한다. 끝난 일감은 사람이 본 뒤에 지운다. 꺼진 배포판은 "설치하고 연결"을 누를 때 켜진다.
  * - 링크: 여기서 풀지 않는다. `slots.connections.manage.add`가 있으면 그대로 넘기고, 없으면 서버가 인증서를 대조한 뒤에
  *   목록에 넣는다.
  */
-export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace = null }: AddHostDialogProps) {
+export function AddHostDialog({ onClose, openerRef, mode: initialMode = "machine", jobPlace = null }: AddHostDialogProps) {
   const t = useT();
   const layerId = usePopupLayerId();
   const formId = useId();
   const runtime = useOptionalScreenRuntime();
   const manage = runtime?.slots.connections.manage ?? null;
-  const setup = linkOnly ? null : runtime?.slots.shell.managed?.servers ?? null;
+  const { isHome } = useFleets();
+  const installer = runtime?.slots.shell.managed?.servers ?? null;
+  const [mode, setMode] = useState(initialMode);
+  const setup = mode === "fleet" ? null : installer;
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
 
-  const [text, setText] = useState(() => draft);
+  const [text, setText] = useState(() => mode === "fleet" || setup === null ? draft : "");
   // 목록에서 고른 항목. SSH 별칭과 WSL 배포판은 이름이 같을 수 있어 글자만으로는 되찾지 못한다.
   const [chosen, setChosen] = useState<ServerSetupCandidate | null>(null);
   const [candidates, setCandidates] = useState<readonly ServerSetupCandidate[]>([]);
@@ -170,14 +179,14 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   }, [failures, error]);
 
   const value = text.trim();
-  const isLink = setup === null || LINK_SCHEME.test(value);
+  const isLink = setup === null;
   const picked = isLink ? null : chosen ?? candidates.find((entry) => entry.address === value) ?? null;
-  const listed = setup === null || isLink || picked ? [] : candidates.filter((entry) => `${entry.address} ${entry.detail ?? ""}`.toLowerCase().includes(value.toLowerCase()));
+  const listed = setup === null || picked ? [] : candidates.filter((entry) => `${entry.address} ${entry.detail ?? ""}`.toLowerCase().includes(value.toLowerCase()));
 
   const update = (next: string) => {
     const line = next.replace(/[\r\n]+/gu, "");
     // 서버 주소는 비밀이 아니지만 다음에 열 때 옛 주소가 남아 있을 까닭도 없다. 링크만 되살린다.
-    draft = LINK_SCHEME.test(line.trim()) || setup === null ? line : "";
+    draft = LINK_SCHEME.test(line.trim()) ? line : "";
     setText(line);
     setChosen(null);
     setError(null);
@@ -221,8 +230,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
         const outcome = describeServerAddResult(result, t);
         if (outcome.kind === "added") {
           draft = "";
-          const home = runtime?.slots.connections.home ?? null;
-          if (home === null || runtime?.servers.get(outcome.id)?.connection.status.get() === "open") runtime?.servers.select(outcome.id);
+          runtime?.servers.select(outcome.id);
           onClose();
           return;
         }
@@ -239,6 +247,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   const submit = () => {
     if (busy) return;
     if (value === "") { fail({ kind: "empty" }); return; }
+    if (isLink ? installer !== null && SSH_ADDRESS.test(value) : LINK_SCHEME.test(value)) { fail({ kind: "wrongDialog" }); return; }
     if (isLink) submitLink();
     else connect(picked ?? { via: "ssh", address: value });
   };
@@ -246,6 +255,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   const errorMessage = (() => {
     if (error === null) return null;
     if (error.kind === "empty") return t(setup ? "screen.addDialog.empty" : "screen.addError.empty");
+    if (error.kind === "wrongDialog") return t(isLink ? "screen.addDialog.isAddress" : "screen.addDialog.isLink");
     if (error.kind === "notAddress") return t("screen.addDialog.notAddress");
     if (error.kind === "slotGeneric") return t("screen.addError.generic");
     if (error.kind === "legacy") {
@@ -257,7 +267,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   })();
 
   const failure = job?.result && !job.result.ok ? job.result.failure : null;
-  const title = view === "pick" ? t("chrome.hosts.addTitle")
+  const title = view === "pick" ? t(isLink ? "fleet.connect" : "fleet.addMachine")
     : view === "key" ? t("screen.addDialog.key.title")
     : view === "choose" ? t("screen.addDialog.choose.title", { name: job!.address })
     : view === "run" ? t("screen.addDialog.run.title", { name: job!.address })
@@ -305,10 +315,16 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
                   ))}
                 </ul>
               ) : null}
-              {errorMessage !== null ? <p className="add-host-error" role="alert">{errorMessage}</p>
+              {errorMessage !== null ? <div className="add-host-error-row">
+                <p className="add-host-error" role="alert">{errorMessage}</p>
+                {error?.kind === "wrongDialog" && (!isLink || isHome) ? <button type="button" className="add-host-move" onClick={() => {
+                  setMode(isLink ? "machine" : "fleet");
+                  setError(null);
+                  inputRef.current?.focus();
+                }}>{t(isLink ? "screen.addDialog.goMachine" : "screen.addDialog.goFleet")}</button> : null}
+              </div>
                 : setup === null ? <p className="add-host-note">{t(manage === null ? "chrome.hosts.addLede" : "screen.addDialog.linkHint")}</p>
-                : value === "" ? <p className="add-host-note">{t("screen.addDialog.linkAlso")}</p>
-                : isLink ? <p className="add-host-lede">{t("screen.addDialog.planLink")}</p>
+                : value === "" ? null
                 : picked || listed.length === 0 ? <p className="add-host-lede">{t(picked?.via === "wsl" ? "screen.addDialog.planWsl" : "screen.addDialog.planSsh")}</p>
                 : null}
             </form>
@@ -354,8 +370,8 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
             {view === "pick" ? (
               <>
                 <button type="button" className="add-host-cancel" onClick={close}>{t("common.cancel")}</button>
-                <button type="submit" form={formId} className="add-host-submit" disabled={busy || (setup !== null && value === "")}>
-                  {busy ? t("settings.remote.hosts.adding") : t(setup === null ? "settings.remote.hosts.add" : isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
+                <button type="submit" form={formId} className="add-host-submit" disabled={busy || value === ""}>
+                  {busy ? t("settings.remote.hosts.adding") : t(isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
                 </button>
               </>
             ) : view === "choose" ? (
@@ -385,9 +401,13 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
               <>
                 <button type="button" className="add-host-cancel" onClick={close}>{t("common.close")}</button>
                 <button ref={actionRef} type="button" className="add-host-submit" onClick={() => {
-                  if (job?.result?.ok) runtime?.servers.select(job.result.target);
+                  const home = runtime?.slots.connections.home ?? null;
+                  const machine = job?.result?.ok ? runtime?.servers.get(job.result.target) ?? null : null;
                   close();
-                }}>{t("screen.addDialog.done.open")}</button>
+                  // 설치하는 동안 다른 함대로 옮겼으면, 머신이 붙은 함대로 돌아가서 만든다.
+                  if (!isHome && home) runtime?.servers.select(home.id);
+                  requestCommodoreCreate(machine && home ? resolveStoreMachineId(machine, home.id) : undefined);
+                }}>{t("sidebar.commodore.createTitle")}</button>
               </>
             ) : (
               <>
