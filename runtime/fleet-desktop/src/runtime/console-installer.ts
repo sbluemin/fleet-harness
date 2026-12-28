@@ -6,12 +6,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
-import { isExperimentConsoleVersion, isStableConsoleVersion, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
+import { FLEET_CORE_PACKAGE_NAME, isExperimentConsoleVersion, isStableConsoleVersion, type ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 
 import { withNodeSystemCa } from "../child-env.js";
 
 import { satisfiesNodeEngine } from "./node-bootstrap.js";
-import { downloadVerifiedConsoleTarball, isNewerConsoleVersion } from "./release-check.js";
+import { canReplaceConsole, downloadVerifiedConsoleTarball } from "./release-check.js";
 import type { RuntimePaths } from "./runtime-paths.js";
 
 export interface ConsoleInstallerFileSystem {
@@ -91,7 +91,7 @@ async function readThrough(root: string, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Console을 켜기 직전, 준비된 설치본이 지금 것보다 새것이면 `latest`로 바꾼다. 시작을 붙잡지 않도록 이름만 바꾸고,
+ * Console을 켜기 직전, 준비한 Core로 전환할 수 있으면 `latest`로 바꾼다. 시작을 붙잡지 않도록 이름만 바꾸고,
  * 물러난 폴더는 `sweepConsolePreparations`가 화면이 열린 뒤 지운다. 쓰지 못한 준비본은 버리고 `latest`를 그대로 둔다.
  */
 export async function promotePreparedConsole(paths: RuntimePaths, nodeRuntimeVersion: string, dependencies: Pick<ConsoleInstallerDependencies, "fileSystem" | "randomSuffix"> = createConsoleInstallerDependencies(), platform: NodeJS.Platform = process.platform): Promise<string | null> {
@@ -101,12 +101,13 @@ export async function promotePreparedConsole(paths: RuntimePaths, nodeRuntimeVer
     try { await fileSystem.rename(target, path.join(paths.console, `${PREPARATION_PREFIX}${dependencies.randomSuffix()}`)); } catch { /* 다음 정리에서 다시 시도한다. */ }
   };
   try {
-    const version = await readVersion(paths.prepared, fileSystem);
-    if (!isNewerConsoleVersion(version, await readVersion(paths.latest, fileSystem))) {
+    const prepared = await readPackage(paths.prepared, fileSystem);
+    const { version } = prepared;
+    if (!canPromotePrepared(prepared, await readPackage(paths.latest, fileSystem))) {
       await retire(paths.prepared);
       return null;
     }
-    await verifyInstallation(paths.prepared, version, nodeRuntimeVersion, fileSystem);
+    await verifyInstallation(paths.prepared, FLEET_CORE_PACKAGE_NAME, version, nodeRuntimeVersion, fileSystem);
     await replaceLatest(paths.latest, paths.prepared, fileSystem, undefined, platform, retire);
     return version;
   } catch (error) {
@@ -115,13 +116,13 @@ export async function promotePreparedConsole(paths: RuntimePaths, nodeRuntimeVer
   }
 }
 
-/** 끊긴 준비와 물러난 폴더, 설치본보다 새롭지 않은 준비본을 지운다. 이 앱의 준비가 돌지 않을 때만 부른다. */
+/** 끊긴 준비와 물러난 폴더, 교체할 수 없는 준비본을 지운다. 이 앱의 준비가 돌지 않을 때만 부른다. */
 export async function sweepConsolePreparations(paths: RuntimePaths, fileSystem: ConsoleInstallerFileSystem = createConsoleInstallerDependencies().fileSystem): Promise<void> {
   const entries = await fileSystem.readdir(paths.console).catch((): readonly string[] => []);
   for (const entry of entries) if (entry.startsWith(PREPARATION_PREFIX)) await bestEffortCleanup(path.join(paths.console, entry), fileSystem);
   if (!entries.includes(path.basename(paths.prepared))) return;
-  const [prepared, latest] = await Promise.all([paths.prepared, paths.latest].map((root) => readVersion(root, fileSystem).catch(() => null)));
-  if (!prepared || !latest || !isNewerConsoleVersion(prepared, latest)) await bestEffortCleanup(paths.prepared, fileSystem);
+  const [prepared, latest] = await Promise.all([paths.prepared, paths.latest].map((root) => readPackage(root, fileSystem).catch(() => null)));
+  if (!prepared || !latest || !canPromotePrepared(prepared, latest)) await bestEffortCleanup(paths.prepared, fileSystem);
 }
 
 async function stageConsole(options: InstallConsoleOptions & { readonly signal?: AbortSignal }, prefix: string, publish: (staging: string, fileSystem: ConsoleInstallerFileSystem) => Promise<string>): Promise<InstalledConsole> {
@@ -157,7 +158,7 @@ async function stageConsole(options: InstallConsoleOptions & { readonly signal?:
     await retryWindowsLock(platform, () => fileSystem.rm(npmUserConfiguration));
     await retryWindowsLock(platform, () => fileSystem.rm(npmGlobalConfiguration));
     await normalizePrefixInstallation(staging, options.packageName, fileSystem, platform);
-    await verifyInstallation(staging, version, options.nodeRuntimeVersion, fileSystem);
+    await verifyInstallation(staging, options.packageName, version, options.nodeRuntimeVersion, fileSystem);
     return { root: await publish(staging, fileSystem), version };
   } catch (error) {
     await bestEffortCleanup(staging, fileSystem, platform);
@@ -279,17 +280,25 @@ async function normalizePrefixInstallation(root: string, packageName: string, fi
   await fileSystem.writeFile(path.join(root, DESKTOP_RESOURCE_ROOT_MARKER), formatDesktopResourceRootMarker());
 }
 
-async function readVersion(root: string, fileSystem: ConsoleInstallerFileSystem): Promise<string> {
-  const { version } = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as { version?: unknown };
-  if (typeof version !== "string") throw new Error("console_install_version_invalid");
-  return version;
+interface InstalledPackage { readonly name: string; readonly version: string }
+
+async function readPackage(root: string, fileSystem: ConsoleInstallerFileSystem): Promise<InstalledPackage> {
+  const { name, version } = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as Partial<InstalledPackage>;
+  if (typeof name !== "string" || typeof version !== "string") throw new Error("console_install_version_invalid");
+  return { name, version };
 }
 
-async function verifyInstallation(root: string, expectedVersion: string, nodeRuntimeVersion: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
+function canPromotePrepared(prepared: InstalledPackage, latest: InstalledPackage): boolean {
+  return prepared.name === FLEET_CORE_PACKAGE_NAME
+    && canReplaceConsole({ package: prepared.name, version: prepared.version }, latest.version, latest.name);
+}
+
+async function verifyInstallation(root: string, expectedName: string, expectedVersion: string, nodeRuntimeVersion: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
   await fileSystem.stat(path.join(root, "dist", "cli.mjs"));
   await fileSystem.stat(path.join(root, "dist", "desktop-protocol.mjs"));
   await fileSystem.stat(path.join(root, "node_modules", "ws"));
-  const packageJson = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as { version?: unknown; engines?: { node?: unknown } };
+  const packageJson = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as { name?: unknown; version?: unknown; engines?: { node?: unknown } };
+  if (packageJson.name !== expectedName) throw new Error("console_install_package_mismatch");
   if (packageJson.version !== expectedVersion) throw new Error("console_install_version_mismatch");
   const engine = typeof packageJson.engines?.node === "string" ? packageJson.engines.node : null;
   if (!satisfiesNodeEngine(nodeRuntimeVersion, engine)) throw new Error("console_install_node_engine_incompatible");

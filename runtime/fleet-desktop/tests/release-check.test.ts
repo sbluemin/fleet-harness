@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createReleaseChecker, selectPackagedConsoleProcurement, type ReleaseFetch } from "../src/runtime/release-check.js";
+import { CONSOLE_PACKAGE_NAME, FLEET_CORE_PACKAGE_NAME, FLEET_CORE_RELEASE_ASSETS } from "@fleet-console/protocol/release";
+import { verifyDelegatedArtifact, createReleaseChecker, selectPackagedConsoleProcurement, type ReleaseFetch } from "../src/runtime/release-check.js";
 
 function manifest(version: string, tag = `v${version}`) {
   return { schema: 1, package: "@dotobokuri/fleet-console", version, tag, tarball: { name: `fleet-console-${version}.tgz`, size: 1, sha256: "0".repeat(64) } };
@@ -20,6 +21,20 @@ describe("release checker", () => {
     // 정식 릴리스는 같은 버전의 실험 빌드를 대체하고, 최초 설치는 무엇이든 받는다.
     await expect(checker.check("2.0.0-exp.3")).resolves.toMatchObject({ release: { version: "2.0.0" } });
     await expect(checker.check("")).resolves.toMatchObject({ release: { version: "2.0.0" } });
+  });
+
+  it("switches packages once and binds a shipped Console offer to the Core release of that tag", async () => {
+    const web = manifest("2.0.0");
+    const core = { ...web, package: FLEET_CORE_PACKAGE_NAME, tarball: { name: "fleet-core-2.0.0.tgz", size: 2, sha256: "1".repeat(64) } };
+    const fetch: ReleaseFetch = async (url) => Response.json(url.endsWith("/fleet-core-release.json") ? core : web);
+    const checker = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS, dependencies: { fetch }, environment: {} });
+    await expect(checker.check("2.0.0", CONSOLE_PACKAGE_NAME)).resolves.toEqual({ release: core });
+    await expect(checker.check("2.0.0", FLEET_CORE_PACKAGE_NAME)).resolves.toEqual({ release: null });
+    await expect(checker.check("2.1.0", CONSOLE_PACKAGE_NAME)).resolves.toEqual({ release: null });
+    const { release } = await checker.check("1.9.0", CONSOLE_PACKAGE_NAME);
+    await expect(verifyDelegatedArtifact(release!, true, web.tarball, { fetch })).resolves.toBeUndefined();
+    await expect(verifyDelegatedArtifact(release!, true, core.tarball, { fetch })).rejects.toThrow("target_changed");
+    await expect(verifyDelegatedArtifact(release!, false, web.tarball, { fetch })).rejects.toThrow("target_changed");
   });
 
   it("accepts an experiment build only when the release tag override names it", async () => {

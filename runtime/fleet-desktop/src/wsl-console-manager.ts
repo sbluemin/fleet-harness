@@ -6,12 +6,13 @@ import { createConsoleHealthClient, observeConsoleLockFile, requestConsoleStop, 
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagedPhase, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
 
+import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
-import { isNewerConsoleVersion } from "./runtime/release-check.js";
+import { isNewerConsoleVersion, verifyDelegatedArtifact } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import type { WslDistro, WslHost, WslRunResult } from "./wsl-host.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
@@ -109,11 +110,13 @@ export interface WslConsoleManagerOptions {
   readonly desktopVersion: string;
   readonly development: boolean;
   readonly packageName: string;
+  /** Only WSL previously installed the web package under this managed prefix. */
+  readonly previousPackageName?: string;
   readonly nodeManifest: () => NodeRuntimeManifest;
   /** A verified Console package tarball on the Windows side. */
   readonly consoleTarball: () => Promise<string>;
   /** Same release as a fresh install. Resolving metadata downloads no runtime and starts no distribution. */
-  readonly consoleTarget?: () => Promise<{ readonly version: string; readonly tarball: (directory: string) => Promise<string> }>;
+  readonly consoleTarget?: () => Promise<{ readonly version: string; readonly release?: ConsoleReleaseManifest; readonly tarball: (directory: string) => Promise<string> }>;
   /** Windows checks the staged package metadata (and the delegated manifest digest) before any stop. */
   readonly verifyCandidate?: (file: string, version: string, artifact: DelegatedUpdate["artifact"]) => Promise<void>;
   readonly confirmMaintenance?: (label: string, offer: MaintenanceOffer) => Promise<boolean>;
@@ -422,14 +425,14 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
     // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
     if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
-    await this.ensureRuntime(record);
-    return this.launch(record);
+    const packageName = await this.ensureRuntime(record);
+    return this.launch(record, packageName);
   }
 
-  private async launch(record: WslConsoleRecord): Promise<string> {
+  private async launch(record: WslConsoleRecord, packageName = this.options.packageName): Promise<string> {
     if (this.quitting) throw new Error("wsl_console_quitting");
     if (this.busy.get(record.id)?.phase === "installing") this.setPhase(record.id, "starting");
-    const launched = await this.options.host.sh(record.distro, record.user, this.launchScript(record), 60_000);
+    const launched = await this.options.host.sh(record.distro, record.user, this.launchScript(record, packageName), 60_000);
     if (launched.code !== 0 || !launched.stdout.includes("launched")) { this.options.log.error(`wsl start ${record.distro}: ${launched.stderr.slice(-400)}`); throw this.fail(record, "start"); }
     const deadline = Date.now() + (this.options.startTimeoutMs ?? 60_000);
     while (Date.now() < deadline) {
@@ -586,7 +589,13 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           if (changeConsole && target) {
             tarball = await target.tarball(download);
             if (!this.options.verifyCandidate) throw new Error("unverified_installation");
-            await this.options.verifyCandidate(tarball, target.version, intent.kind === "delegated" ? intent.artifact : null);
+            let artifact = intent.kind === "delegated" ? intent.artifact : null;
+            if (artifact && initial.packageName === this.options.previousPackageName) {
+              if (!target.release || target.release.version !== target.version) throw new Error("target_changed");
+              await verifyDelegatedArtifact(target.release, true, artifact);
+              artifact = target.release.tarball;
+            }
+            await this.options.verifyCandidate(tarball, target.version, artifact);
             tarball = await this.packageArchive(record, tarball, download);
           }
         } catch (error) {
@@ -596,6 +605,9 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
         }
         if (confirmation && !await this.options.confirmMaintenance?.(record.distro, confirmation)) throw new Error("handoff_aborted");
         if (this.quitting || !same(await prove())) throw new Error("target_changed");
+        const nextPackage = changeConsole ? this.options.packageName : initial.packageName;
+        const migrating = changeConsole && initial.packageName === this.options.previousPackageName;
+        let stopped = false;
         let promoted = false;
         try {
           if (archive) {
@@ -607,10 +619,13 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
             if (handed.code !== 0) throw this.fail(record, "install");
           }
           if (this.quitting) throw new Error("wsl_console_quitting");
+          const script = this.updateScript(record, stage, update, changeNode, changeConsole, nextPackage);
+          // A migration can finish npm in a separate tree before requesting permission to stop the old process.
+          if (migrating) await this.stageUpdate(record, script);
           // Downloading may have taken minutes: authority is proved again immediately before the stop request.
           if (!(await this.readDistros()).some((d) => d.name === record.distro && d.running)) throw this.fail(record, "other-owner");
           const installedBeforeStop = await this.runtime(record);
-          if (!installedBeforeStop.ok || installedBeforeStop.consoleVersion !== initial.consoleVersion || installedBeforeStop.nodeVersion !== initial.nodeVersion
+          if (!installedBeforeStop.ok || installedBeforeStop.packageName !== initial.packageName || installedBeforeStop.consoleVersion !== initial.consoleVersion || installedBeforeStop.nodeVersion !== initial.nodeVersion
             || !same(await prove())) throw new Error("target_changed");
           if (legacy) {
             const check = await readManagedContract(origin, undefined, this.contractHeaders(expected));
@@ -622,11 +637,8 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           await this.requestStop(record, expected);
           if ((await this.observe(record)).lifecycle !== "stopped") throw this.fail(record, "other-owner");
           await this.recover(record);
-          const installed = await this.options.host.sh(record.distro, record.user, this.updateScript(record, stage, update, changeNode, changeConsole), INSTALL_TIMEOUT_MS);
-          if (installed.code !== 0 || !installed.stdout.includes("prepared")) {
-            this.options.log.error(`wsl update install ${record.distro}: ${installed.stderr.slice(-600)}`);
-            throw this.fail(record, "install");
-          }
+          stopped = true;
+          if (!migrating) await this.stageUpdate(record, script);
           // A timed-out npm command can keep running in WSL. It only writes staging: promotion is a separate step.
           if (this.quitting) throw new Error("wsl_console_quitting");
           if ((await this.observe(record)).lifecycle !== "stopped" || this.quitting) throw this.fail(record, "other-owner");
@@ -637,7 +649,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           }
           promoted = true;
           await this.recover(record).catch((error) => { this.failures.delete(record.id); this.options.log.error(`wsl update cleanup ${record.distro}: ${String(error)}`); });
-          const nextOrigin = await this.launch(record);
+          const nextOrigin = await this.launch(record, nextPackage);
           const next = await prove();
           if (next.version !== update.console.target || next.token === expected.token) throw new Error("version_mismatch");
           if (legacy) {
@@ -646,6 +658,12 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           }
           return nextOrigin;
         } catch (error) {
+          if (migrating && stopped && !promoted && !this.quitting && (await this.observe(record)).lifecycle === "stopped") {
+            const restored = await this.runtime(record);
+            if (restored.ok && restored.packageName === initial.packageName && restored.consoleVersion === initial.consoleVersion) {
+              await this.launch(record, restored.packageName);
+            }
+          }
           if (!this.failures.has(record.id) && !this.quitting) this.failures.set(record.id, "install");
           throw error;
         } finally {
@@ -657,7 +675,15 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     });
   }
 
-  private updateScript(record: WslConsoleRecord, stage: string, update: ConsoleRuntimeUpdate, changeNode: boolean, changeConsole: boolean): string {
+  private async stageUpdate(record: WslConsoleRecord, script: string): Promise<void> {
+    const result = await this.options.host.sh(record.distro, record.user, script, INSTALL_TIMEOUT_MS);
+    if (result.code !== 0 || !result.stdout.includes("prepared")) {
+      this.options.log.error(`wsl update install ${record.distro}: ${result.stderr.slice(-600)}`);
+      throw new Error("wsl_console_install");
+    }
+  }
+
+  private updateScript(record: WslConsoleRecord, stage: string, update: ConsoleRuntimeUpdate, changeNode: boolean, changeConsole: boolean, packageName: string): string {
     const { runtime } = this.layout(record);
     const nodeRoot = changeNode ? `${stage}/node` : `${runtime}/node`;
     const expectedNode = changeNode ? update.node.target : update.node.installed;
@@ -672,9 +698,9 @@ mkdir -p "$runtime/.installer/home" "$runtime/.installer/tmp"
 ${changeConsole ? this.installCommand(record, { archive: "$stage/console.tgz", prefix: "$stage/console", bin: `${nodeRoot}/bin`, npmrc: "$stage" }) : `cp -a "$runtime/console/latest" "$stage/console"
 cd "$stage/console"
 ${this.rebuildCommand(record, { bin: `${nodeRoot}/bin`, npmrc: "$stage" })}`}
-"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("ws")' "$stage/console/node_modules/${this.options.packageName}" "${expectedConsole}"
-[ -f "$stage/console/node_modules/${this.options.packageName}/dist/cli.mjs" ]
-${this.markerCommands(`$stage/console/node_modules/${this.options.packageName}`).join("\n")}
+"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("ws")' "$stage/console/node_modules/${packageName}" "${expectedConsole}"
+[ -f "$stage/console/node_modules/${packageName}/dist/cli.mjs" ]
+${this.markerCommands(`$stage/console/node_modules/${packageName}`).join("\n")}
 echo prepared
 `;
   }
@@ -905,10 +931,10 @@ echo installed
     return new Error(`wsl_console_${failure.replace("-", "_")}`);
   }
 
-  protected layout(record: WslConsoleRecord): Layout {
+  protected layout(record: WslConsoleRecord, packageName = this.options.packageName): Layout {
     const fleet = `${record.home}/${this.options.fleetDirectory}`;
     const runtime = `${fleet}/desktop/runtime`;
-    const pkg = `${runtime}/console/latest/node_modules/${this.options.packageName}`;
+    const pkg = `${runtime}/console/latest/node_modules/${packageName}`;
     const data = this.options.isolatedData ? `${fleet}/console` : null;
     // The standard slot is the one a terminal `fleet` uses too, so one lock guards the user's data whoever starts it.
     const lock = data ? `${data}/console.lock` : resolveCanonicalStableConsolePaths({ tmpDir: "/tmp", uid: record.uid, fleetDataDir: fleet }).lockFile.replace(/\\/gu, "/");
@@ -959,12 +985,15 @@ echo installed
     throw this.fail(record, "stop");
   }
 
-  protected async runtime(record: WslConsoleRecord): Promise<{ readonly ok: boolean; readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly missingTools: readonly string[]; readonly hasRollback: boolean }> {
-    const { runtime, node, cli, pkg } = this.layout(record);
+  protected async runtime(record: WslConsoleRecord): Promise<{ readonly ok: boolean; readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly missingTools: readonly string[]; readonly hasRollback: boolean; readonly packageName: string }> {
+    const { runtime, node, pkg } = this.layout(record);
+    const previous = this.options.previousPackageName && this.layout(record, this.options.previousPackageName).pkg;
     const result = await this.options.host.sh(record.distro, record.user, `
 echo node=$("${node}" -v 2>/dev/null)
-[ -f "${cli}" ] && echo console=1
-echo console_version=$("${node}" -p 'require(process.argv[1]).version' "${pkg}/package.json" 2>/dev/null)
+pkg="${pkg}"
+${previous ? `if [ ! -f "$pkg/dist/cli.mjs" ] && [ -f "${previous}/dist/cli.mjs" ]; then pkg="${previous}"; echo previous=1; fi` : ""}
+[ -f "$pkg/dist/cli.mjs" ] && echo console=1
+echo console_version=$("${node}" -p 'require(process.argv[1]).version' "$pkg/package.json" 2>/dev/null)
 for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 || echo "tool=$tool"; done
 [ -d "${runtime}/.update-rollback" ] && echo rollback=1
 :
@@ -975,6 +1004,7 @@ for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 
       ok: result.code === 0,
       node: /^\d+\.\d+\.\d+/u.test(nodeVersion),
       console: read.has("console"),
+      packageName: read.has("previous") && this.options.previousPackageName ? this.options.previousPackageName : this.options.packageName,
       nodeVersion,
       consoleVersion: read.get("console_version") ?? "",
       missingTools: result.stdout.split(/\r?\n/u).filter((line) => line.startsWith("tool=")).map((line) => line.slice(5).trim()),
@@ -1007,8 +1037,8 @@ for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 
   }
 
   /** Gives the installed package root the marker it lacks. Only this Desktop's own runtime package is written. */
-  private async restoreMarker(record: WslConsoleRecord): Promise<void> {
-    const { pkg, cli } = this.layout(record);
+  private async restoreMarker(record: WslConsoleRecord, packageName = this.options.packageName): Promise<void> {
+    const { pkg, cli } = this.layout(record, packageName);
     const file = `${pkg}/${DESKTOP_RESOURCE_ROOT_MARKER}`;
     const restored = await this.options.host.sh(record.distro, record.user, `
 set -eu
@@ -1044,7 +1074,7 @@ ${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
   }
 
   /** Installs what is missing of the managed runtime. Files are downloaded and verified on Windows, then handed in. */
-  private async ensureRuntime(record: WslConsoleRecord): Promise<void> {
+  private async ensureRuntime(record: WslConsoleRecord): Promise<string> {
     // Check runtime and build tools before cleanup/install so a missing build-tools environment fails fast.
     const initial = await this.runtime(record);
     if (!initial.console && initial.missingTools.length > 0 && !initial.hasRollback) {
@@ -1054,10 +1084,13 @@ ${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
     await this.recover(record, { cleanup: true });
     const present = initial.hasRollback ? await this.runtime(record) : initial;
     // A Console installed before the marker was written is repaired in place, with no reinstall.
-    if (present.console) await this.restoreMarker(record);
+    if (present.console) await this.restoreMarker(record, present.packageName);
     if (present.node && present.console) {
       this.setMissingTools(record.id, undefined, false);
-      return;
+      if (present.packageName === this.options.previousPackageName) {
+        return this.migrateStoppedConsole(record, present);
+      }
+      return present.packageName;
     }
     // Desktop does not run sudo: the person installs the build tools, then starts again.
     if (!present.console && present.missingTools.length > 0) {
@@ -1091,11 +1124,51 @@ cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp
       if (installed.code !== 0 || !installed.stdout.includes("installed")) { this.options.log.error(`wsl console install ${record.distro}: ${installed.stderr.slice(-600)}`); throw this.fail(record, "install"); }
     }
     this.setMissingTools(record.id, undefined, false);
+    return present.console ? present.packageName : this.options.packageName;
+  }
+
+  /** Only a stopped, Desktop-managed installation is eligible. Never change a running Console on discovery. */
+  private async migrateStoppedConsole(record: WslConsoleRecord, installed: InstalledVersions & { packageName: string }): Promise<string> {
+    const { runtime } = this.layout(record);
+    const stage = `${runtime}/.runtime-staging-${randomUUID()}`;
+    try {
+      const target = await this.options.consoleTarget?.();
+      if (!target || !installed.consoleVersion || (target.version !== installed.consoleVersion && !isNewerConsoleVersion(target.version, installed.consoleVersion))) {
+        return installed.packageName;
+      }
+      await fs.promises.mkdir(this.options.cacheDirectory, { recursive: true });
+      const download = await fs.promises.mkdtemp(path.join(this.options.cacheDirectory, "migrate-"));
+      try {
+        const file = await target.tarball(download);
+        if (!this.options.verifyCandidate) throw new Error("unverified_installation");
+        await this.options.verifyCandidate(file, target.version, target.release?.tarball ?? null);
+        const sent = await this.options.host.pipe(record.distro, record.user, { file }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
+        if (sent.code !== 0) throw new Error("transfer_failed");
+      } finally { await fs.promises.rm(download, { recursive: true, force: true }); }
+      const update = {
+        node: { installed: installed.nodeVersion, target: installed.nodeVersion },
+        console: { installed: installed.consoleVersion, target: target.version },
+      };
+      const script = this.updateScript(record, stage, update, false, true, this.options.packageName);
+      await this.stageUpdate(record, script);
+    } catch (error) {
+      this.options.log.error(`wsl package migration deferred: ${String(error)}`);
+      return installed.packageName;
+    }
+    const current = await this.runtime(record);
+    if (!current.ok || current.packageName !== installed.packageName || current.consoleVersion !== installed.consoleVersion
+      || current.nodeVersion !== installed.nodeVersion || (await this.observe(record)).lifecycle !== "stopped" || this.quitting) throw this.fail(record, "other-owner");
+    const promoted = await this.options.host.sh(record.distro, record.user, this.promoteScript(record, stage, false), 20_000);
+    await this.recover(record, { cleanup: true });
+    if (promoted.code === 0 && promoted.stdout.includes("installed")) return this.options.packageName;
+    const restored = await this.runtime(record);
+    if (!restored.ok || !restored.console) throw this.fail(record, "install");
+    return restored.packageName;
   }
 
   /** The Console's environment as shell assignments: who manages it, where its package and data are, and nothing inherited. */
-  protected launchAssignments(record: WslConsoleRecord): string {
-    const { pkg, data, fleet } = this.layout(record);
+  protected launchAssignments(record: WslConsoleRecord, packageName = this.options.packageName): string {
+    const { pkg, data, fleet } = this.layout(record, packageName);
     const environment: Record<string, string> = {
       ...this.options.extraEnvironment,
       [DESKTOP_OWNER_KIND_ENV]: "desktop", [DESKTOP_OWNER_ID_ENV]: this.options.ownerId, [DESKTOP_PROTOCOL_VERSION_ENV]: String(DESKTOP_PROTOCOL_VERSION), [DESKTOP_RESOURCE_ROOT_ENV]: pkg,
@@ -1115,9 +1188,9 @@ cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp
    * stopped by job control and never answers. The command returns only once the Console leads its own session: the
    * session that carried the command is torn down the moment it returns, and a Console still in it dies with it.
    */
-  protected launchScript(record: WslConsoleRecord): string {
-    const { node, cli, runtime } = this.layout(record);
-    const assignments = this.launchAssignments(record);
+  protected launchScript(record: WslConsoleRecord, packageName = this.options.packageName): string {
+    const { node, cli, runtime } = this.layout(record, packageName);
+    const assignments = this.launchAssignments(record, packageName);
     return `
 cd "$HOME" || exit 1
 name=$(id -un)
