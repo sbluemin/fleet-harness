@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SshConsoleManager } from "../src/ssh-console-manager.js";
+import { SshConsoleManager, type SshConsoleManagerOptions } from "../src/ssh-console-manager.js";
 import { classifySshFailure, createSshHost, parseSshDestination, readSshConfigHosts, type SshHost } from "../src/ssh-host.js";
 
 const FINGERPRINT_KEY = Buffer.from("first key").toString("base64");
@@ -75,13 +75,15 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
   let openStatus: number;
   const registryFile = (): string => path.join(root, "ssh-consoles.json");
   const currentToken = (): string | null => { try { return (JSON.parse(fs.readFileSync(path.join(slot(), "console.lock"), "utf8")) as { token: string }).token; } catch { return null; } };
-  const slot = (): string => path.join(server.home, ".fleet-test", "console");
-  const runtime = (): string => path.join(server.home, ".fleet-test", "desktop", "runtime");
+  let directory: string;
+  const slot = (): string => path.join(server.home, directory, "console");
+  const runtime = (): string => path.join(server.home, directory, "desktop", "runtime");
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-ssh-")));
     server = fakeServer(root);
     openStatus = 401;
+    directory = ".fleet-test";
     requests = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
       const key = new Headers(init?.headers).get("authorization") === `Bearer ${currentToken()}`;
@@ -97,11 +99,11 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
   });
   afterEach(() => { host.dropAll(); vi.unstubAllGlobals(); fs.rmSync(root, { recursive: true, force: true }); });
 
-  function makeManager(): SshConsoleManager {
+  function makeManager(options: Partial<SshConsoleManagerOptions> = {}): SshConsoleManager {
     return new SshConsoleManager({
       host, ownerId: "this-desktop", registryFile: registryFile(), cacheDirectory: root, fleetDirectory: ".fleet-test", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
       packageName: "@dotobokuri/fleet-core", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "", bundle: async () => "",
-      log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 5_000, quitWaitMs: 200,
+      log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 5_000, quitWaitMs: 200, ...options,
     });
   }
   function publish(token = "secret"): void {
@@ -191,6 +193,53 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     publish();
     await manager.uninstall("one");
     expect(fs.readFileSync(path.join(units, name!), "utf8")).toBe("[Service]\nExecStart=/usr/bin/true\n");
+  });
+
+  it("adds a server in this fleet's own directory, and finds the data of an earlier registration again", async () => {
+    const units = path.join(server.home, ".config", "systemd", "user");
+    const add = async (address: string): Promise<unknown> => {
+      manager.connect(address);
+      await vi.waitFor(() => expect(manager.job(address)?.result).not.toBeNull(), 10_000);
+      const result = manager.job(address)!.result;
+      manager.forgetJob(address);
+      return result;
+    };
+    const stored = (address: string): unknown => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: { distro: string }[] }).consoles.find((entry) => entry.distro === address);
+    const installedBy = (owner: string): void => {
+      fs.mkdirSync(path.join(server.home, ".fleet", "desktop", "runtime"), { recursive: true });
+      fs.writeFileSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"), `FLEET_CONSOLE_OWNER_ID="${owner}"\n`);
+    };
+    server.say("systemd", "");
+    let fleet = "11111111-1111-4111-8111-111111111111";
+    const options = { fleetDirectory: ".fleet", isolatedData: false, newDirectory: () => `.fleet/fleets/${fleet}` };
+
+    // Another Desktop's installation in the shared directory is not this fleet's.
+    installedBy("another-desktop");
+    directory = options.newDirectory();
+    publish();
+    manager = makeManager(options);
+    await expect(add("gpu")).resolves.toMatchObject({ ok: true, autostart: true });
+    expect(stored("gpu")).toMatchObject({ directory });
+    expect(fs.readdirSync(units)).toEqual([`fleet-console-${fleet}.service`]);
+    expect(fs.readFileSync(path.join(units, `fleet-console-${fleet}.service`), "utf8")).toContain(`ExecStart=${runtime()}/start-console.sh`);
+
+    // Uninstalled and added again, it goes back to its data even if the fleet's id has changed since.
+    await manager.uninstall((stored("gpu") as { id: string }).id);
+    expect(fs.existsSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"))).toBe(true);
+    fleet = "22222222-2222-4222-8222-222222222222";
+    publish();
+    manager = makeManager(options);
+    await expect(add("gpu")).resolves.toMatchObject({ ok: true });
+    expect(stored("gpu")).toMatchObject({ directory });
+
+    // One this Desktop installed in the shared directory and forgot before it remembered places.
+    installedBy("this-desktop");
+    directory = ".fleet";
+    publish();
+    manager = makeManager({ ...options, isolatedData: true });
+    await expect(add("old-box")).resolves.toMatchObject({ ok: true });
+    expect(stored("old-box")).toMatchObject({ directory: ".fleet" });
+    expect(stored("build-box")).toMatchObject({ directory: ".fleet" });
   });
 
   it("deletes nothing through a link that leads out of the Fleet directory", async () => {

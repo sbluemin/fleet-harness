@@ -51,9 +51,17 @@ export interface WslConsoleRecord {
   readonly uid: number;
   readonly home: string;
   readonly arch: "x64" | "arm64";
+  /**
+   * The Fleet directory this Console is installed in, relative to the home. Fixed when the place is added. A registration
+   * without it is from before each fleet had its own and means the user's `.fleet`.
+   */
+  readonly directory?: string;
   /** WSL only: the Console was on when it was last seen, so the next Desktop launch turns it back on. */
   readonly resume?: boolean;
 }
+
+/** Where a forgotten registration kept its Console, so adding the same account again finds the same data. */
+type FormerPlace = Required<Pick<WslConsoleRecord, "distro" | "user" | "home" | "directory">>;
 
 /** One "install and connect" the person asked for. It outlives the window that started it. */
 export interface ConsoleSetupJob {
@@ -100,6 +108,8 @@ export interface WslConsoleManagerOptions {
   readonly cacheDirectory: string;
   /** The user's Fleet directory inside the distribution, relative to their home: `.fleet`, or an isolated one in development. */
   readonly fleetDirectory: string;
+  /** Where a newly added Console goes when it does not share `fleetDirectory`: this fleet's own directory. Throws while the fleet has no id. */
+  readonly newDirectory?: () => string;
   /** Development runs keep their data beside their runtime instead of in the user's standard slot. */
   readonly isolatedData: boolean;
   readonly desktopVersion: string;
@@ -161,6 +171,9 @@ export interface Observed {
 
 export const STOPPED: Observed = { management: "this-desktop", lifecycle: "stopped", identityProven: false, origin: null, version: null, lock: null };
 export const LINUX_PATH = /^\/[A-Za-z0-9._/-]+$/u;
+/** A Fleet directory below the home. No segment is `.` or `..`, so a registry cannot point a deletion elsewhere. */
+const FLEET_DIRECTORY = /^\.fleet[A-Za-z0-9-]*(?:\/[A-Za-z0-9-]+)*$/u;
+export const FLEETS_DIRECTORY = ".fleet/fleets";
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
 const MINIMUM_GLIBC = [2, 28] as const;
 /** The Node and package archives, what they unpack to, and a second copy while an update is staged. */
@@ -185,6 +198,7 @@ export type ManagedLockLook =
  */
 export class WslConsoleManager {
   protected records: WslConsoleRecord[] = [];
+  private former: readonly FormerPlace[] = [];
   protected readonly busy = new Map<string, { readonly phase: ConsoleManagedPhase; readonly startedAt: number }>();
   private targetCache: { until: number; value: Promise<ConsoleTarget>; resolved: ConsoleTarget | null } | null = null;
   private readonly discoveries = new Map<string, RuntimeDiscovery>();
@@ -203,8 +217,9 @@ export class WslConsoleManager {
 
   constructor(protected readonly options: WslConsoleManagerOptions) {
     try {
-      const stored = JSON.parse(fs.readFileSync(options.registryFile, "utf8")) as { readonly consoles?: unknown };
-      if (Array.isArray(stored.consoles)) this.records = stored.consoles.filter(isRecord);
+      const stored = JSON.parse(fs.readFileSync(options.registryFile, "utf8")) as { readonly consoles?: unknown; readonly former?: unknown };
+      if (Array.isArray(stored.consoles)) this.records = stored.consoles.filter(isRecord).map((record) => ({ ...record, directory: record.directory ?? options.fleetDirectory }));
+      if (Array.isArray(stored.former)) this.former = stored.former.filter(isFormerPlace);
     } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
   }
 
@@ -342,8 +357,23 @@ export class WslConsoleManager {
     return { reason: await this.options.host.wsl2Unavailable?.().catch(() => false) ? "wsl2" : "unreachable" };
   }
 
+  /**
+   * Shell lines that name the directory an earlier registration of this account used, while it still holds something.
+   * What this Desktop remembers comes last and wins. A registration forgotten before Desktop kept that memory is recognized by
+   * the runtime it left in the shared directory.
+   */
+  private formerPlaces(address: string): string {
+    const remembered = this.former.filter((place) => place.distro === address)
+      .map((place) => `[ "$(id -un)" = "${place.user}" ] && [ "$HOME" = "${place.home}" ] && { [ -d "$HOME/${place.directory}/console" ] || [ -d "$HOME/${place.directory}/desktop/runtime" ]; } && echo kept=${place.directory}`);
+    const shared = this.options.fleetDirectory;
+    return [`${this.installedHere(`$HOME/${shared}/desktop/runtime`)} && echo kept=${shared}`, ...remembered].join("\n");
+  }
+  /** Whether this Desktop installed the runtime at `runtime`. A distribution belongs to one Windows user, so what is there came from this side. */
+  protected installedHere(runtime: string): string { return `{ [ -d "${runtime}/console/latest/node_modules/@dotobokuri" ] && [ ! -e "${runtime}/start-console.sh" ]; }`; }
+
   /** Looks at the account before anything is written to it. */
   private async prepare(address: string): Promise<{ readonly record: WslConsoleRecord; readonly claudeMissing: boolean } | { readonly unsupported: BridgeServerSetupFailure }> {
+    const known = this.find(address);
     const result = await this.options.host.sh(address, null, `
 echo system=$(uname -s); echo machine=$(uname -m); echo user=$(id -un); echo uid=$(id -u); echo home=$HOME
 [ -r /etc/os-release ] && (. /etc/os-release; echo name=$PRETTY_NAME)
@@ -351,6 +381,7 @@ echo libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
 echo free=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
 shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
 echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\\n" "$(command -v claude)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_CLAUDE__//p' | tail -1)
+${known || !this.options.newDirectory ? "" : this.formerPlaces(address)}
 :
 `, 45_000);
     const read = fields(result.stdout);
@@ -367,9 +398,11 @@ echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\
     const uid = Number(read.get("uid"));
     const home = read.get("home") ?? "";
     if (!user || !Number.isSafeInteger(uid) || uid < 0 || !LINUX_PATH.test(home)) return { unsupported: { reason: "os", detail: name } };
-    const record: WslConsoleRecord = { id: randomUUID(), distro: address, user, uid, home, arch };
+    const directory = known?.directory ?? read.get("kept") ?? this.options.newDirectory?.() ?? this.options.fleetDirectory;
+    if (!FLEET_DIRECTORY.test(directory)) throw new Error("fleet_directory_invalid");
+    const record: WslConsoleRecord = { id: randomUUID(), distro: address, user, uid, home, arch, directory };
     const free = Number(read.get("free"));
-    if (!this.find(address) && Number.isFinite(free) && free > 0 && free < MINIMUM_FREE_KIB && !(await this.runtime(record)).console) return { unsupported: { reason: "disk", detail: name } };
+    if (!known && Number.isFinite(free) && free > 0 && free < MINIMUM_FREE_KIB && !(await this.runtime(record)).console) return { unsupported: { reason: "disk", detail: name } };
     const claude = read.get("claude") ?? "";
     // WSL adds the Windows PATH to a login shell, and the Console starts without it.
     return { record, claudeMissing: !claude || (this.accessPath === "wsl" && claude.startsWith("/mnt/")) };
@@ -447,6 +480,10 @@ echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\
   }
 
   protected forget(key: string): void {
+    const record = this.records.find((entry) => entry.id === key);
+    if (!record) return;
+    const { distro, user, home, directory = this.options.fleetDirectory } = record;
+    this.former = [...this.former.filter((place) => place.distro !== distro || place.user !== user || place.home !== home), { distro, user, home, directory }];
     this.records = this.records.filter((record) => record.id !== key);
     this.failures.delete(key);
     this.runningFailures.delete(key);
@@ -966,11 +1003,12 @@ echo installed
   }
 
   protected layout(record: WslConsoleRecord, packageName = this.options.packageName): Layout {
-    const fleet = `${record.home}/${this.options.fleetDirectory}`;
+    const directory = record.directory ?? this.options.fleetDirectory;
+    const fleet = `${record.home}/${directory}`;
     const runtime = `${fleet}/desktop/runtime`;
     const pkg = `${runtime}/console/latest/node_modules/${packageName}`;
-    const data = this.options.isolatedData ? `${fleet}/console` : null;
-    // The standard slot is the one a terminal `fleet` uses too, so one lock guards the user's data whoever starts it.
+    const data = this.options.isolatedData || directory !== this.options.fleetDirectory ? `${fleet}/console` : null;
+    // A fleet's own directory holds its lock, so it runs beside any other Console of this user. The standard slot is the one a terminal `fleet` uses too, so one lock guards the user's data whoever starts it.
     const lock = data ? `${data}/console.lock` : resolveCanonicalStableConsolePaths({ tmpDir: "/tmp", uid: record.uid, fleetDataDir: fleet }).lockFile.replace(/\\/gu, "/");
     return { fleet, runtime, node: `${runtime}/node/bin/node`, pkg, cli: `${pkg}/dist/cli.mjs`, lock, data };
   }
@@ -1245,7 +1283,7 @@ echo launched
   protected save(notify = true): void {
     fs.mkdirSync(path.dirname(this.options.registryFile), { recursive: true });
     const staging = `${this.options.registryFile}.${process.pid}.tmp`;
-    fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records }, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records, ...(this.former.length ? { former: this.former } : {}) }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(staging, this.options.registryFile);
     if (notify) this.options.onChange?.();
   }
@@ -1287,5 +1325,16 @@ function isRecord(value: unknown): value is WslConsoleRecord {
   if (value === null || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
   return typeof record.id === "string" && typeof record.distro === "string" && typeof record.user === "string" && Number.isSafeInteger(record.uid)
-    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64");
+    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64")
+    && (record.directory === undefined || isFleetDirectory(record.directory));
+}
+
+function isFleetDirectory(value: unknown): value is string { return typeof value === "string" && FLEET_DIRECTORY.test(value); }
+
+function isFormerPlace(value: unknown): value is FormerPlace {
+  if (value === null || typeof value !== "object") return false;
+  const place = value as Record<string, unknown>;
+  // The user is written into a shell line.
+  return typeof place.distro === "string" && typeof place.user === "string" && /^[A-Za-z0-9._@-]+$/u.test(place.user)
+    && typeof place.home === "string" && LINUX_PATH.test(place.home) && isFleetDirectory(place.directory);
 }

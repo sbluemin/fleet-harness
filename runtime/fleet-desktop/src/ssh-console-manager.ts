@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
 import type { ConsoleLockFilePayload } from "@fleet-console/lifecycle";
-import { DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED } from "@fleet-console/protocol/desktop";
+import { DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_OWNER_ID_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { classifyConsoleLockContent } from "@fleet-console/protocol/lifecycle";
 
@@ -9,7 +9,7 @@ import type { BridgeServerSetupFailure } from "../bridge/index.js";
 import { parseSshDestination, SshError, type SshFailure, type SshHost } from "./ssh-host.js";
 import { sshConnectionKey } from "./browser-connection.js";
 import type { WslRunResult } from "./wsl-host.js";
-import { fields, unknown, WslConsoleManager, type ManagedLockLook, type Observed, type WslConsoleManagerOptions, type WslConsoleRecord, type WslConsoleView } from "./wsl-console-manager.js";
+import { fields, FLEETS_DIRECTORY, unknown, WslConsoleManager, type ManagedLockLook, type Observed, type WslConsoleManagerOptions, type WslConsoleRecord, type WslConsoleView } from "./wsl-console-manager.js";
 
 /** `autostart`: true and false are the person's choice as it stands on the server; null means the server cannot do it. */
 export interface SshConsoleRecord extends WslConsoleRecord { readonly autostart?: boolean | null; }
@@ -190,18 +190,24 @@ echo launched
 `;
   }
   private launcher(record: WslConsoleRecord): string { return `${this.layout(record).runtime}/start-console.sh`; }
-  private unit(): string { return this.options.isolatedData ? `fleet-console-dev-${this.options.ownerId.replace(/[^A-Za-z0-9]/gu, "").slice(0, 8)}.service` : "fleet-console.service"; }
+  /** One unit for each Fleet directory, so fleets on one account start side by side. The shared directory keeps the name it always had. */
+  private unit(record: WslConsoleRecord): string {
+    if (this.options.isolatedData) return `fleet-console-dev-${this.options.ownerId.replace(/[^A-Za-z0-9]/gu, "").slice(0, 8)}.service`;
+    return record.directory?.startsWith(`${FLEETS_DIRECTORY}/`) ? `fleet-console-${record.directory.slice(FLEETS_DIRECTORY.length + 1)}.service` : "fleet-console.service";
+  }
+  /** Several Desktops may reach one account: the start file names the one that installed it. */
+  protected override installedHere(runtime: string): string { return `grep -qF '${DESKTOP_OWNER_ID_ENV}="${this.options.ownerId}"' "${runtime}/start-console.sh" 2>/dev/null`; }
 
   // ── the person's choices ─────────────────────────────────────────────────────
 
   /** Starts the Console after a server restart through the account's own systemd, without sudo. */
   async setAutostart(key: string, on: boolean): Promise<boolean | null> {
     const record = this.record(key);
-    const unit = this.unit();
+    const unit = this.unit(record);
     const result = await this.ssh.sh(record.distro, record.user, on ? `
 command -v systemctl >/dev/null 2>&1 && command -v loginctl >/dev/null 2>&1 || { echo autostart=unavailable; exit 0; }
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-${this.foreignUnit()} && { echo autostart=unavailable; exit 0; }
+${this.foreignUnit(unit)} && { echo autostart=unavailable; exit 0; }
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/${unit}" <<'FLEET_UNIT'
 ${UNIT_MARK}
@@ -218,7 +224,7 @@ FLEET_UNIT
 loginctl enable-linger >/dev/null 2>&1 </dev/null
 if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] && systemctl --user daemon-reload 2>/dev/null && systemctl --user enable "${unit}" >/dev/null 2>&1; then echo autostart=on
 else rm -f "$HOME/.config/systemd/user/${unit}"; echo autostart=unavailable; fi
-` : this.disableAutostart(), 30_000);
+` : this.disableAutostart(unit), 30_000);
     const state = fields(result.stdout).get("autostart");
     if (result.code !== 0 || state === undefined) throw new Error("ssh_autostart_failed");
     const value = state === "on" ? true : state === "off" ? false : null;
@@ -230,17 +236,17 @@ else rm -f "$HOME/.config/systemd/user/${unit}"; echo autostart=unavailable; fi
    * True when the account already has a unit of this name that Desktop did not write, wherever systemd finds it. A person
    * who runs a Console as a service would pick the same name, so theirs is neither replaced nor disabled.
    */
-  private foreignUnit(): string {
-    const file = `"$HOME/.config/systemd/user/${this.unit()}"`;
-    return `{ if [ -e ${file} ] || [ -L ${file} ]; then [ -L ${file} ] || ! grep -qxF '${UNIT_MARK}' ${file}; else [ -n "$(systemctl --user show -p FragmentPath --value "${this.unit()}" 2>/dev/null)" ]; fi; }`;
+  private foreignUnit(unit: string): string {
+    const file = `"$HOME/.config/systemd/user/${unit}"`;
+    return `{ if [ -e ${file} ] || [ -L ${file} ]; then [ -L ${file} ] || ! grep -qxF '${UNIT_MARK}' ${file}; else [ -n "$(systemctl --user show -p FragmentPath --value "${unit}" 2>/dev/null)" ]; fi; }`;
   }
   /** Lingering stays as it is: the account may use it for something else. */
-  private disableAutostart(): string {
+  private disableAutostart(unit: string): string {
     return `
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-if ${this.foreignUnit()}; then echo autostart=unavailable; else
-if command -v systemctl >/dev/null 2>&1; then systemctl --user disable "${this.unit()}" >/dev/null 2>&1; fi
-rm -f "$HOME/.config/systemd/user/${this.unit()}"
+if ${this.foreignUnit(unit)}; then echo autostart=unavailable; else
+if command -v systemctl >/dev/null 2>&1; then systemctl --user disable "${unit}" >/dev/null 2>&1; fi
+rm -f "$HOME/.config/systemd/user/${unit}"
 if command -v systemctl >/dev/null 2>&1; then systemctl --user daemon-reload >/dev/null 2>&1; fi
 echo autostart=off
 fi
@@ -262,9 +268,11 @@ fi
       await this.stopLocked(record);
       const { runtime, fleet } = this.layout(record);
       if (!runtime.startsWith(`${record.home}/`) || !runtime.endsWith("/desktop/runtime")) throw this.fail(record, "stop");
+      // Every directory between the home and the runtime: nothing is deleted through a link.
+      const parents = fleet.slice(record.home.length + 1).split("/").map((_, index, all) => `[ ! -L "${record.home}/${all.slice(0, index + 1).join("/")}" ]`).join(" && ");
       const removed = await this.ssh.sh(record.distro, record.user, `
-${this.disableAutostart()}
-[ ! -L "${fleet}" ] && [ ! -L "${fleet}/desktop" ] && [ ! -L "${runtime}" ] || exit 3
+${this.disableAutostart(this.unit(record))}
+${parents} && [ ! -L "${fleet}/desktop" ] && [ ! -L "${runtime}" ] || exit 3
 rm -rf "${runtime}"
 rmdir "${fleet}/desktop" 2>/dev/null
 [ ! -e "${runtime}" ] && echo removed=1
