@@ -12,7 +12,7 @@ import { marshUVToWorld, worldToMarshUV } from "../wetland-boat/boat-navigation.
 import { CREW_LINES, DRAGONBOAT_COPY as copy, GRADE_LABEL } from "./copy.js";
 import { CREW_NEED, EAST_YAW, GATE_UV, MOOR_UV, createCoursePoint, wrapAngle, type RaceTier } from "./course.js";
 import {
-  createDragonboatMaterials, createFog, flatPlane, flatRing, hideInstance, instances, loadDragonboatParts, recolorHull,
+  createDragonboatMaterials, createFog, flatPlane, hideInstance, instances, loadDragonboatParts, recolorHull,
   type DragonboatParts,
 } from "./models.js";
 import { beatDelta, createRace, racePlace, stepRace, type BoatTrack, type RaceState } from "./race.js";
@@ -87,7 +87,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   const fog = createFog(materials);
   root.add(fog);
   const wakeGeometry = flatPlane(5.4, 12.5);
-  const rippleGeometry = flatRing();
+  const rippleGeometry = flatPlane(2, 2);
   const whirlGeometry = flatPlane(1, 1);
 
   const makeHull = (): Hull => {
@@ -121,6 +121,8 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     return mesh;
   });
   const ripples = instances(rippleGeometry, materials.ripple, RIPPLES);
+  const rippleTint = new Color();
+  for (let i = 0; i < RIPPLES; i += 1) ripples.setColorAt(i, rippleTint.setScalar(0));
   ripples.renderOrder = 2;
   root.add(ripples);
   const rippleState = Array.from({ length: RIPPLES }, () => ({ x: 0, z: 0, age: 9, size: 1 }));
@@ -131,7 +133,8 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   const target = materials.sprite("target");
   const cues: Sprite[] = [materials.sprite("cue"), materials.sprite("cue")];
   const grade = materials.sprite("target");
-  grade.scale.set(1.9, 0.72, 1);
+  grade.scale.set(1.55, 0.58, 1);
+  grade.renderOrder = 41;
   grade.visible = false;
   cue.add(target, ...cues, grade);
   cue.visible = false;
@@ -189,6 +192,8 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   let race: RaceState | null = null;
   let crew: CrewMember[] = [];
   let lastCrewIds: readonly string[] = [];
+  /** 자리가 없거나 늦게 온 동행. 물 위로 따라오지 않게 나루에서 기다린다. */
+  let waiting: WorldMonggleLease[] = [];
   let night = 0;
   let snow = false;
   let fogAmount = 0;
@@ -197,6 +202,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   let gradeAge = 9;
   let drumAge = 9;
   let lineAt = -9;
+  let chatting = false;
   let turnLean = 0;
   let lastHit: boolean | undefined;
   let padDip = -1;
@@ -216,6 +222,10 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   const say = (lines: readonly ActivityLocalizedText[], everyone = false) => {
     if (!everyone && clock - lineAt < 2.2) return;
     lineAt = clock;
+    if (!chatting) {
+      chatting = true;
+      for (const { lease } of crew) lease.setLabelHidden(false);
+    }
     const speakers = everyone ? crew : crew.slice(Math.floor(clock * 7) % Math.max(1, crew.length)).slice(0, 1);
     speakers.forEach(({ lease }, i) => lease.speak(pickActivityText(lines[(i + Math.floor(clock)) % lines.length]!, host.getLocale()), 1.7));
   };
@@ -233,7 +243,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     hull.group.rotation.x = (Math.cos(clock * 1.15 + seed) * 0.012 - speed * 0.005) * k;
     hull.group.rotation.z = Math.sin(clock * 1.3 + seed * 2) * 0.02 * k;
     const wake = hull.wake.material as typeof materials.wake;
-    wake.opacity = Math.min(0.85, Math.max(0, speed - 0.6) * 0.17);
+    wake.opacity = Math.min(0.85, Math.max(0, speed - 0.6) * 0.17) * (1 - night * 0.55);
     hull.wake.visible = wake.opacity > 0.01;
     hull.wake.scale.set(1, 1, 0.7 + speed * 0.06);
   }
@@ -416,27 +426,29 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   function animateCue(state: RaceState): void {
     const show = state.phase !== "done";
     cue.visible = true;
-    cue.position.copy(v.set(0, 3.35, -2.6).applyMatrix4(boat.group.matrixWorld));
+    cue.position.copy(v.set(0, 2.95, -2.2).applyMatrix4(boat.group.matrixWorld));
     target.visible = show;
     const flash = Math.max(0, 1 - gradeAge * 4);
-    target.scale.setScalar(1.25 * (1 + flash * 0.25));
+    target.scale.setScalar(1.4 * (1 + flash * 0.25));
     target.material.color.setHex(gradeAge < 0.35 ? (lastHit ? 0xffd766 : 0xff6a5c) : 0xf4ffff);
     cues.forEach((sprite, i) => {
       const delta = beatDelta(state, i);
       const t = delta / 0.95;
       sprite.visible = show && t > -0.12 && t < 1;
-      sprite.scale.setScalar(1.25 * (1 + Math.max(0, t) * 1.7));
+      sprite.scale.setScalar(1.4 * (1 + Math.max(0, t) * 1.7));
       sprite.material.opacity = Math.min(1, (1 - t) * 2.2) * (i ? 0.55 : 1);
       sprite.material.color.setHex(0x5ff5dd);
     });
     grade.visible = gradeAge < 0.55;
-    grade.position.y = 0.95 + gradeAge * 0.9 * calm();
+    grade.position.y = 0.06 + gradeAge * 0.35 * calm();
     grade.material.opacity = Math.min(1, (0.55 - gradeAge) * 5);
   }
 
   function releaseCrew(): void {
     for (const { lease } of crew) lease.release();
+    for (const lease of waiting) lease.release();
     crew = [];
+    waiting = [];
   }
 
   function clearRace(): void {
@@ -491,7 +503,17 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
         lease.release();
         continue;
       }
+      lease.setLabelHidden(true);
       crew.push(member);
+    }
+    if (crew.length > 0) {
+      resting.filter((r) => r.isCompanion && !crew.some((c) => c.lease.actorId === r.id)).forEach((r, i) => {
+        const lease = host.borrowMonggle(r.id, { includeCompanions: true });
+        if (!lease) return;
+        const place = marshUVToWorld(JETTY.u - 1.5 + (i % 3) * 1.5, JETTY.end + 5.4 + Math.floor(i / 3) * 1.5, { x: 0, z: 0 });
+        lease.moveTo(place.x, place.z, { faceX: moor.x, faceZ: moor.z });
+        waiting.push(lease);
+      });
     }
     lastCrewIds = crew.map((c) => c.lease.actorId);
     return crew.length > 0;
@@ -540,6 +562,11 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       if (input.actionEdge) {
         drumAge = 0;
         host.playSfx("drum");
+      }
+      if (chatting && clock - lineAt > 1.8) {
+        // 말할 때만 이름표를 띄워 박자 고리를 가리지 않는다.
+        chatting = false;
+        for (const { lease } of crew) lease.setLabelHidden(true);
       }
       const events = stepRace(state, { turn: Math.sign(input.turn), drum: input.actionEdge && state.time > -0.3 }, dt);
       placeTrack(boat, state.player, state.course);
@@ -602,6 +629,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
         if (state.won) {
           host.triggerPlayerEmote("cheer");
           for (const { lease } of crew) lease.emote("cheer", 2.4);
+          for (const lease of waiting) lease.emote("cheer", 2.4);
           for (const [dx, color] of [[-2.4, 0xffd766], [0, 0xff8fbd], [2.4, 0x7ff5e0]] as const) {
             v.set(dx, 2.6, 2).applyMatrix4(boat.group.matrixWorld);
             host.spawnBurst(v.x, v.y, v.z, color, 16);
@@ -664,6 +692,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
         host.pushToast(copy.noCrew);
         return false;
       }
+      chatting = false;
       gradeAge = 9;
       lastHit = undefined;
       finishDelay = -1;
@@ -721,12 +750,15 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
           hideInstance(ripples, i);
           return;
         }
-        const r = slot.size * (0.4 + 1.3 * ease(t));
+        const r = slot.size * (0.35 + 1.0 * ease(t));
         m.makeScale(r, 1, r);
         m.setPosition(slot.x, WATER + 0.04, slot.z);
         ripples.setMatrixAt(i, m);
+        // 퍼질수록 옅어지고 밤에는 물빛에 묻힌다.
+        ripples.setColorAt(i, rippleTint.setHex(0xbfeef0).multiplyScalar((1 - t) ** 1.4 * (0.5 - night * 0.3)));
       });
       ripples.instanceMatrix.needsUpdate = true;
+      if (ripples.instanceColor) ripples.instanceColor.needsUpdate = true;
     },
     onCommand(command) {
       if (command === "world-leave") controls.stop();

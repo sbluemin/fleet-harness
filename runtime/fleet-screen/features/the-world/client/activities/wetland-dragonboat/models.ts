@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BackSide, BufferAttribute, CanvasTexture, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, RingGeometry, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial,
+  MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial,
   SRGBColorSpace, type BufferGeometry, type Material,
 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
@@ -78,24 +78,40 @@ function ringTexture(width: number, glow: number): CanvasTexture {
     g.shadowBlur = glow;
     g.lineWidth = width;
     g.beginPath();
-    g.arc(64, 64, 50, 0, Math.PI * 2);
+    g.arc(64, 64, 42, 0, Math.PI * 2);
     g.stroke();
   });
 }
 
+/** 물 위에 번지는 부드러운 고리. */
+function rippleTexture(): CanvasTexture {
+  return canvasTexture(128, 128, (g) => {
+    const ring = g.createRadialGradient(64, 64, 40, 64, 64, 63);
+    ring.addColorStop(0, "rgba(255,255,255,0)");
+    ring.addColorStop(0.55, "rgba(255,255,255,0.55)");
+    ring.addColorStop(0.72, "rgba(255,255,255,0.9)");
+    ring.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = ring;
+    g.fillRect(0, 0, 128, 128);
+  });
+}
+
 function wakeTexture(): CanvasTexture {
-  return canvasTexture(128, 256, (g) => {
+  return canvasTexture(256, 512, (g) => {
+    g.scale(2, 2);
+    g.shadowColor = "#fff";
+    g.shadowBlur = 9;
     // 위쪽이 뱃머리다. 양옆으로 벌어지는 물살과 가운데 포말.
     for (const side of [-1, 1]) {
       for (let i = 0; i < 3; i += 1) {
         const fade = g.createLinearGradient(0, 0, 0, 256);
-        fade.addColorStop(0, `rgba(255,255,255,${0.95 - i * 0.25})`);
+        fade.addColorStop(0, `rgba(255,255,255,${0.62 - i * 0.17})`);
         fade.addColorStop(1, "rgba(255,255,255,0)");
         g.strokeStyle = fade;
-        g.lineWidth = 7 - i * 2;
+        g.lineWidth = 4.6 - i * 1.3;
         g.beginPath();
         g.moveTo(64 + side * 4, 6 + i * 26);
-        g.quadraticCurveTo(64 + side * 26, 80 + i * 22, 64 + side * (58 - i * 6), 250);
+        g.quadraticCurveTo(64 + side * 26, 80 + i * 22, 64 + side * (48 - i * 6), 246);
         g.stroke();
       }
     }
@@ -221,7 +237,7 @@ export function createDragonboatMaterials(): DragonboatMaterials {
     ghost,
     wake: flat(own(wakeTexture()), { opacity: 0 }),
     whirl: flat(own(whirlTexture())),
-    ripple: flat(null, { color: 0xe6ffff, opacity: 0.42 }),
+    ripple: flat(own(rippleTexture()), { blending: AdditiveBlending }),
     fog,
     sprite(kind) {
       const material = own(new SpriteMaterial({
@@ -265,12 +281,6 @@ export function flatPlane(width: number, length: number): PlaneGeometry {
   geometry.rotateX(-Math.PI / 2);
   // 캔버스의 위쪽(v=1)이 뱃머리(+z)를 보게 돌린다.
   geometry.rotateY(Math.PI);
-  return geometry;
-}
-
-export function flatRing(): RingGeometry {
-  const geometry = new RingGeometry(0.84, 1, 28);
-  geometry.rotateX(-Math.PI / 2);
   return geometry;
 }
 
