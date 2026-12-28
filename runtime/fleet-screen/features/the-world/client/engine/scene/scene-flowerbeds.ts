@@ -61,7 +61,7 @@ export function initFlowerbedsState(ctx: SceneContext): void {
   ctx.flowerbeds.flowerbedPlacements = [];
 }
 
-// V1: 정제된 원형 화단 공용 지오메트리 빌더 (베벨 곡면 석재 연석 · 둥근 흙 침대 · 아치형 잎 로제트 · 5엽 꽃송이)
+// V1: 정제된 원형 화단 공용 지오메트리 빌더 (서로 맞물린 자연석 연석 · 둥근 흙 침대 · 아치형 잎 로제트 · 5엽 꽃송이)
 function createFlowerbedGeometry(
   positions: number[],
   colors: number[],
@@ -78,59 +78,67 @@ function createFlowerbedGeometry(
   return markSharedGeometry(geo);
 }
 
+// 크기와 색이 조금씩 다른 둥근 자연석 13개를 맞물려 두른다. 바깥 반경은 0.775로 충돌 반경(0.88) 안쪽이다.
 function createFlowerbedCurbGeometry(): BufferGeometry {
-  const stoneCount = 12;
-  const segsPerStone = 4;
-  const radialSegs = stoneCount * segsPerStone;
-  // 외곽 바닥 → 외벽 → 외곽 베벨 → 둥근 상단 크레스트 → 내곽 베벨 → 내벽
-  const profile: readonly [number, number][] = [
-    [0.775, -0.02],
-    [0.76, 0.13],
-    [0.722, 0.212],
-    [0.665, 0.24],
-    [0.608, 0.212],
-    [0.575, 0.115],
+  const stoneCount = 13;
+  const columns = 5;
+  // 외곽 바닥 → 외곽 어깨 → 둥근 윗면 → 내벽
+  const profile: readonly (readonly [number, number])[] = [
+    [0.768, -0.02],
+    [0.775, 0.12],
+    [0.728, 0.216],
+    [0.628, 0.222],
+    [0.572, 0.10],
   ];
-  const stoneTones = [0xd6dce3, 0xc9d1da, 0xc0c9d3, 0xd4d0c8] as const;
+  const tones = [0xd6c7ae, 0xb9b8b4, 0xc9b594, 0xa8a49d, 0xe0d5c1, 0xc2b8a8, 0x9fa3a3] as const;
+  const mid = 0.67;
   const positions: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
-  const tmpCol = new Color();
-  const row = radialSegs + 1;
+  const side = new Color();
+  const top = new Color();
+  const moss = new Color(0x93a468);
+  const col = new Color();
 
-  for (let ip = 0; ip < profile.length; ip += 1) {
-    const [baseR, baseY] = profile[ip]!;
-    const profT = ip / (profile.length - 1);
-    for (let ix = 0; ix <= radialSegs; ix += 1) {
-      const wrappedIx = ix % radialSegs;
-      const theta = (wrappedIx / radialSegs) * Math.PI * 2;
-      const stoneIdx = Math.floor(wrappedIx / segsPerStone) % stoneCount;
-      const inStone = wrappedIx % segsPerStone;
-      const isJoint = inStone === 0;
-      const stoneHeightOffset = ((stoneIdx * 5 + 3) % 3 - 1) * 0.011;
-      const midR = 0.668;
-      const rScale = isJoint ? 0.87 : 1.0 + (inStone === 2 ? 0.035 : 0.0);
-      const r = midR + (baseR - midR) * rScale;
-      const y = baseY <= 0 ? baseY : baseY + stoneHeightOffset - (isJoint ? 0.018 : 0.0);
-      positions.push(Math.cos(theta) * r, y, Math.sin(theta) * r);
-      uvs.push((ix / radialSegs) * 4.0, profT);
-
-      tmpCol.setHex(stoneTones[stoneIdx % stoneTones.length]!);
-      const seamShade = isJoint ? 0.84 : 1.0;
-      const aoShade = ip === 0 ? 0.82 : ip === 5 ? 0.88 : 1.0;
-      colors.push(tmpCol.r * seamShade * aoShade, tmpCol.g * seamShade * aoShade, tmpCol.b * seamShade * aoShade);
+  let start = 0;
+  for (let si = 0; si < stoneCount; si += 1) {
+    // 폭을 번갈아 달리하되 합은 정확히 한 바퀴다.
+    const step = (Math.PI * 2 / stoneCount) * (1 + 0.16 * (Math.cos(si * Math.PI * 4 / stoneCount) + 0.4 * Math.cos(si * Math.PI * 10 / stoneCount)));
+    const rise = 0.93 + ((si * 7) % 5) * 0.045;
+    side.setHex(tones[(si * 3) % tones.length]!);
+    top.copy(side);
+    if (si % 4 === 1) top.lerp(moss, 0.62);
+    // 재질의 벽돌 무늬가 줄눈째 비치지 않도록 돌마다 벽돌 한 장의 안쪽만 본다.
+    const brickRow = si % 6;
+    const brickU = ((si % 3) + 0.5 + (brickRow % 2) * 0.5) / 4;
+    const brickV = 1 - (brickRow + 0.5) / 6;
+    const base = positions.length / 3;
+    for (let ci = 0; ci < columns; ci += 1) {
+      const t = ci / (columns - 1);
+      const theta = start + step * t;
+      const full = Math.pow(Math.sin(Math.PI * t), 0.6);
+      const plump = 0.80 + 0.20 * full;
+      for (let pi = 0; pi < profile.length; pi += 1) {
+        const [r0, y0] = profile[pi]!;
+        const r = mid + (r0 - mid) * plump;
+        const y = y0 <= 0 ? y0 : y0 * rise * (0.88 + 0.12 * full);
+        positions.push(Math.cos(theta) * r, y, Math.sin(theta) * r);
+        uvs.push(brickU + (t - 0.5) * 0.17, brickV + (pi / (profile.length - 1) - 0.5) * 0.10);
+        const joint = ci === 0 || ci === columns - 1 ? 0.62 : 1;
+        const ground = pi === 0 ? 0.68 : pi === profile.length - 1 ? 0.80 : 1;
+        col.copy(pi === 2 || pi === 3 ? top : side).multiplyScalar(joint * ground * (pi === 2 ? 1.05 : 1));
+        colors.push(col.r, col.g, col.b);
+      }
     }
-  }
-
-  for (let ip = 0; ip < profile.length - 1; ip += 1) {
-    for (let ix = 0; ix < radialSegs; ix += 1) {
-      const a = ip * row + ix;
-      const b = a + 1;
-      const c = a + row;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+    for (let ci = 0; ci < columns - 1; ci += 1) {
+      for (let pi = 0; pi < profile.length - 1; pi += 1) {
+        const a = base + ci * profile.length + pi;
+        const b = a + profile.length;
+        indices.push(a, a + 1, b, b, a + 1, b + 1);
+      }
     }
+    start += step;
   }
 
   return createFlowerbedGeometry(positions, colors, indices, uvs);
@@ -209,6 +217,7 @@ function createFlowerbedFoliageGeometry(): BufferGeometry {
     [0.0, 0.21, 0.0, 0.42, 0.145, 0.40, 0x457d4a],
     [0.18, 0.20, 0.12, 0.27, 0.115, 0.26, 0x518b52],
     [-0.17, 0.195, -0.11, 0.26, 0.11, 0.25, 0x3e7244],
+    [-0.12, 0.19, 0.26, 0.24, 0.12, 0.22, 0x57924f],
   ];
   for (const [cx, cy, cz, rx, ry, rz, baseHex] of domes) {
     const segs = 12;
@@ -233,7 +242,7 @@ function createFlowerbedFoliageGeometry(): BufferGeometry {
     }
   }
 
-  // 2) 자연스럽게 휘어진 아치형 원예 잎사귀 16장 (외곽 10장 + 내곽 6장)
+  // 2) 자연스럽게 휘어진 아치형 원예 잎사귀 22장 (연석에 기대는 외곽 14장 + 내곽 8장)
   const addArchingLeaf = (
     ox: number,
     oy: number,
@@ -273,8 +282,8 @@ function createFlowerbedFoliageGeometry(): BufferGeometry {
     );
   };
 
-  for (let i = 0; i < 10; i += 1) {
-    const ang = (i / 10) * Math.PI * 2 + (i % 2) * 0.14;
+  for (let i = 0; i < 14; i += 1) {
+    const ang = (i / 14) * Math.PI * 2 + (i % 2) * 0.12;
     const startR = 0.20 + (i % 3) * 0.04;
     addArchingLeaf(
       Math.cos(ang) * startR,
@@ -289,8 +298,8 @@ function createFlowerbedFoliageGeometry(): BufferGeometry {
       i % 3 === 0 ? 0x6ea965 : 0x5d985a,
     );
   }
-  for (let i = 0; i < 6; i += 1) {
-    const ang = (i / 6) * Math.PI * 2 + 0.32;
+  for (let i = 0; i < 8; i += 1) {
+    const ang = (i / 8) * Math.PI * 2 + 0.32;
     const startR = 0.06 + (i % 2) * 0.04;
     addArchingLeaf(
       Math.cos(ang) * startR,
@@ -329,7 +338,7 @@ function createFlowerbedBlossomGeometry(isSakura: boolean): BufferGeometry {
     return idx;
   };
 
-  // 잎 쿠션 위로 자연스럽게 고개를 내민 5엽 컵형 꽃송이 11송이
+  // 잎 쿠션 위로 자연스럽게 고개를 내민 5엽 컵형 꽃송이 15송이
   const blooms: readonly [number, number, number, number, number, number][] = [
     [0.02, 0.41, 0.02, 0.132, 0.10, 0.25],
     [0.24, 0.365, 0.15, 0.122, 0.34, 0.55],
@@ -342,6 +351,10 @@ function createFlowerbedBlossomGeometry(isSakura: boolean): BufferGeometry {
     [0.05, 0.335, -0.32, 0.105, 0.44, -1.42],
     [0.26, 0.31, 0.27, 0.098, 0.50, 0.78],
     [-0.26, 0.315, 0.26, 0.098, 0.50, 2.32],
+    [0.10, 0.385, 0.20, 0.094, 0.30, 1.10],
+    [-0.10, 0.385, -0.03, 0.090, 0.24, 3.60],
+    [0.40, 0.285, 0.12, 0.086, 0.62, 0.29],
+    [-0.36, 0.285, -0.21, 0.086, 0.62, 3.67],
   ];
 
   for (let bi = 0; bi < blooms.length; bi += 1) {
@@ -467,7 +480,7 @@ export function mountFlowerbeds(ctx: SceneContext, pass: WorldRebuildPass): void
   } = ctx.flowerbeds;
   const { worldEpochGroup } = pass;
 
-  // V1: 정제된 원형 3D 화단 배치 컴파일 (베벨 석재 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 4~5 draw calls)
+  // V1: 정제된 원형 3D 화단 배치 컴파일 (자연석 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 4~5 draw calls)
   if (flowerbedPlacements.length > 0) {
     const fbGroup = new Group();
     fbGroup.name = "meadow-storybook-flowerbeds";

@@ -2,7 +2,12 @@
 
 import type { InstancedMesh } from "three";
 
-import type { InstancedSlotPrewarm, InstancedSlotTransform, WorldModelSlot } from "../world-asset-registry.js";
+import {
+  type InstancedSlotPrewarm,
+  type InstancedSlotTransform,
+  VILLAGE_KIT_SLOTS,
+  type WorldModelSlot,
+} from "../world-asset-registry.js";
 import type { SceneContext } from "./scene-context.js";
 import {
   applyCustomizerClearanceForGroup,
@@ -59,6 +64,12 @@ const VILLAGE_SLOT_PREWARMS: readonly InstancedSlotPrewarm[] = [
     "district-tier5", "district-tier5-b", "district-tier5-c",
   ] as const).map((slot) => ({ slot, castShadow: true, receiveShadow: true, roofTinted: true })),
   { slot: "trophy-statue", castShadow: true, receiveShadow: true, roofTinted: false },
+  ...(["village-post", "village-wall", "village-yard", "village-woodpile", "village-lantern"] as const)
+    .map((slot) => ({ slot, castShadow: true, receiveShadow: true, roofTinted: slot === "village-woodpile" })),
+  ...([
+    "village-crown", "village-fence", "village-flag", "village-medallion", "village-garden", "village-bed",
+    "village-tuft", "village-ivy",
+  ] as const).map((slot) => ({ slot, castShadow: false, receiveShadow: true, roofTinted: slot === "village-crown" })),
   { slot: "campfire", castShadow: false, receiveShadow: true, roofTinted: false },
 ];
 
@@ -91,6 +102,14 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
     "mossy-boulder",
     "fern-cluster",
     "hay-bale",
+    "village-crown",
+    "village-fence",
+    "village-flag",
+    "village-medallion",
+    "village-garden",
+    "village-bed",
+    "village-tuft",
+    "village-ivy",
   ]);
   const TREE_LOD_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
     "tree-oak",
@@ -104,6 +123,7 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
   ]);
   const PRESERVE_ORIGIN_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
     "fishing-dock",
+    ...VILLAGE_KIT_SLOTS,
   ]);
   const placedModelSamples: Record<string, { readonly x: number; readonly z: number }[]> = {};
   for (const [slot, transforms] of ctx.lod.instancedSlotQueues) {
