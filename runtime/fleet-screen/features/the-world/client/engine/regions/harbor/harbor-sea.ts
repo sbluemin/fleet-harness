@@ -1,4 +1,6 @@
-import { BufferAttribute, BufferGeometry, Color, GLSL3, Mesh, ShaderMaterial, Vector3, Vector4 } from "three";
+import {
+  BufferAttribute, BufferGeometry, Color, GLSL3, type IUniform, Mesh, type Object3D, ShaderMaterial, Vector3, Vector4,
+} from "three";
 import { brookProfile } from "../../brook-geometry.js";
 import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { WORLD_CAMERA_FAR, WORLD_TERRAIN_SIZE, worldGlslFloat } from "../../world-scale.js";
@@ -222,6 +224,37 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
+const SEA_MATERIAL = "harbor-sea";
+
+/**
+ * 앞바다와 같은 색·빛·안개를 쓰는 별도 수면 재질. 시간과 날씨 값은 장면의 바다와 같은 객체를 읽는다.
+ * 바다가 아직 없으면 null이다. 정점 셰이더는 `vWorld`와 `vSea`를 채워야 한다.
+ */
+export function deriveSeaMaterial(scene: Object3D, options: {
+  readonly vertexShader: string;
+  readonly fragment: (source: string) => string;
+  readonly uniforms: Record<string, IUniform>;
+}): ShaderMaterial | null {
+  let source: ShaderMaterial | null = null;
+  scene.traverse((node) => {
+    if (!source && node instanceof Mesh && node.material instanceof ShaderMaterial && node.material.name === SEA_MATERIAL) {
+      source = node.material;
+    }
+  });
+  const sea = source as ShaderMaterial | null;
+  if (!sea) return null;
+  const material = new ShaderMaterial({
+    glslVersion: GLSL3,
+    defines: { ...sea.defines },
+    transparent: true,
+    fog: true,
+    vertexShader: options.vertexShader,
+    fragmentShader: options.fragment(SEA_FRAGMENT),
+  });
+  material.uniforms = { ...sea.uniforms, ...options.uniforms };
+  return material;
+}
+
 export interface SeaSurface {
   createMesh(geometry: BufferGeometry): Mesh;
   update(frame: RegionFrame): void;
@@ -238,6 +271,7 @@ export function createSeaSurface(uniforms: RegionSharedUniforms): SeaSurface {
     new Vector4(PLACE.x + LIGHTHOUSE.x + 14, PLACE.z + LIGHTHOUSE.z, 26, 0.8),
   ];
   const material = new ShaderMaterial({
+    name: SEA_MATERIAL,
     glslVersion: GLSL3,
     defines: NAVAL_BASE_ENABLED ? { NAVAL_SEA: 1 } : {},
     transparent: true,
