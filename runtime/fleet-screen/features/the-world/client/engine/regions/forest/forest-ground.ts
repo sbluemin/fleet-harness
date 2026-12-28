@@ -24,6 +24,7 @@ import {
   pathEdgeDistance,
   smoothstep,
 } from "./forest-layout.js";
+import { SWING_COLLIDERS, SWING_SNAG, SWING_START } from "../../../activities/forest-swing/place.js";
 
 /** 숲 땅의 높이·막힘·색·충돌체. 화면 없이도 길찾기가 읽으므로 three는 타입만 가져온다. */
 
@@ -136,6 +137,7 @@ function buildColliders(): readonly RegionCollider[] {
   for (const t of TOWER_RUBBLE) if (t.scale > 0.6) out.push({ x: t.x, z: t.z, r: t.scale });
   alongFallenGiant((x, z, radius) => out.push({ x, z, r: radius }));
   out.push({ x: GUARDIAN.x, z: GUARDIAN.z, r: 2.6 });
+  out.push(...SWING_COLLIDERS);
   return out;
 }
 
@@ -145,6 +147,7 @@ function buildOccluders(): readonly RegionOccluder[] {
   const out: RegionOccluder[] = [
     { x: TOWER.x, z: TOWER.z, radius: TOWER.radius, height: TOWER.height, kind: "wall" },
     { x: GUARDIAN.x, z: GUARDIAN.z, radius: 2.5, height: 5.2, kind: "prop" },
+    { x: SWING_SNAG.x, z: SWING_SNAG.z, radius: 2.4, height: SWING_SNAG.deckY, kind: "tree" },
   ];
   for (const g of gatePillars) out.push({ x: g.x, z: g.z, radius: g.r, height: 8, kind: "wall" });
   for (const c of AVENUE_COLUMNS) out.push({ x: c.x, z: c.z, radius: AVENUE_COLUMN_R * 1.2, height: c.scale + 0.8, kind: "prop" });
@@ -168,4 +171,5 @@ export const FOREST_LAMPS: readonly RegionPoint[] = [
   { x: -4.6, z: TOWER.z + 9 },
   { x: 4.6, z: TOWER.z + 9 },
   ...GLOW_MUSHROOMS.map(({ x, z }) => ({ x, z })),
+  { x: SWING_START.x, z: SWING_START.z },
 ];
