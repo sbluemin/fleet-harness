@@ -5,7 +5,7 @@ import { Color, MeshStandardMaterial } from "three";
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { BROOK_REACH_MAX_Z, BROOK_REACH_MIN_Z, BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
 import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
-import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL } from "../meadow-shaders.js";
+import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL, TERRAIN_NORMAL_FRAGMENT } from "../meadow-shaders.js";
 import {
   WORLD_PLAY_RADIUS,
   WORLD_RIM_COLOR_END_RADIUS,
@@ -117,14 +117,14 @@ export function setupTerrainMesh(ctx: SceneContext): void {
   const terrainMat = (ctx.terrain.terrainMat = new MeshStandardMaterial({
     vertexColors: true,
     map: textures.terrainMap,
-    bumpMap: textures.terrainBump,
-    bumpScale: 0.085,
     roughness: 0.90,
     metalness: 0.02,
   }));
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v18";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v19";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
+    shader.uniforms["uTurf"] = { value: textures.turfTile };
+    shader.uniforms["uEarth"] = { value: textures.earthTile };
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uSunset"] = meadowSunsetUniform;
@@ -143,6 +143,10 @@ export function setupTerrainMesh(ctx: SceneContext): void {
       .replace(
         "#include <color_fragment>",
         TERRAIN_COLOR_FRAGMENT,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        TERRAIN_NORMAL_FRAGMENT,
       )
       .replace(
         "#include <fog_fragment>",
@@ -552,11 +556,11 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
         }
       }
       if (roadMask > 0.004) {
-        // 리본의 닳은 가장자리 아래로 풀빛이 비치게 하고, 길 바깥에 균일한 황토 띠가 남지 않게 한다.
+        // 길 색은 리본이 낸다. 정점 간격(2m)으로 번진 황토가 길 밖에 뿌연 띠로 남지 않게 가운데에만 옅게 깐다.
         const edge = roadInfo.dist / roadRibbonHalfWidth(roadInfo.halfWidth);
-        const undercoat = 1 - smoothstep(0.38, 0.90 + patch * 0.12, edge);
+        const undercoat = 1 - smoothstep(0.10, 0.62, edge);
         const isPlazaCore = !NAVAL_BASE_ENABLED && Math.hypot(vx, vz + 1.6) < 5.0;
-        tmpCol.lerp(isPlazaCore ? cCobble : cPath, undercoat * roadMask * 0.88);
+        tmpCol.lerp(isPlazaCore ? cCobble : cPath, undercoat * roadMask * (isPlazaCore ? 0.88 : 0.36));
       }
     }
 

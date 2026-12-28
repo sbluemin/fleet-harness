@@ -186,7 +186,7 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
     metalness: 0.0,
     side: DoubleSide,
   }));
-  grassMat.customProgramCacheKey = () => "the-world-grass-v6";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v7";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -246,7 +246,7 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         /* glsl */ `
         #include <color_fragment>
         // 잎허리는 청록빛, 볕을 받는 잎끝은 노랑이 감돌도록 정점 색 위에 얹는다.
-        vec3 bladeGrad = mix(vec3(0.87, 0.92, 1.0), vec3(0.64, 0.82, 0.92), smoothstep(0.0, 0.45, vBladeH));
+        vec3 bladeGrad = mix(vec3(0.46, 0.60, 0.62), vec3(0.64, 0.82, 0.92), smoothstep(0.0, 0.45, vBladeH));
         bladeGrad += vec3(1.82, 0.52, 0.10) * smoothstep(0.48, 1.0, vBladeH);
         // 바람이 스칠 때 잎끝이 햇살을 머금고 연둣빛으로 반짝이는 효과 (밤에는 차분하게 억제)
         bladeGrad *= mix(1.0, 1.10, vGust * vBladeH * (1.0 - uNight * 0.75));
@@ -1318,7 +1318,8 @@ const grassGold = new Color(0x9ce05a);
 function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index: number, spread: number): void {
   foliageDummy.position.set(x, y - 0.02, z);
   foliageDummy.rotation.set((hash2(x, z) - 0.5) * 0.24, hash2(z, x) * Math.PI * 2, (hash2(x + 3, z) - 0.5) * 0.24);
-  const sc = (0.96 + hash2(x * 2, z * 2) * 0.88) * spread;
+  // 셋 중 둘은 바닥의 잔풀과 이어지는 낮은 포기다.
+  const sc = (0.96 + hash2(x * 2, z * 2) * 0.88) * spread * (hash2(z * 3, x * 5) < 0.66 ? 0.56 : 1);
   // 한 구획 안에서 낮고 넓은 포기와 키가 큰 속잎을 섞는다.
   const sun = meadowSunPatch(x, z);
   const growth = hash2(index, 3.1) * 0.7 + sun * 0.3;

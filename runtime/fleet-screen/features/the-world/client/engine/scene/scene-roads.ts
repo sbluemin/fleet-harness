@@ -114,7 +114,8 @@ export function setupRoadMaterials(ctx: SceneContext): void {
       uNight: { value: 0 },
       uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
-      uRoadGravel: { value: textures.villageGravelBump },
+      uRoadGravel: { value: textures.gravelTile },
+      uTurf: { value: textures.turfTile },
       // 값은 렌더러가 장면 안개에서 채운다.
       fogColor: { value: new Color() },
       fogDensity: { value: 0 },

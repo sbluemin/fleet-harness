@@ -1,3 +1,4 @@
+import { GROUND_TILE_METERS, GROUND_TILE_SLOPE } from "./ground-tiles.js";
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { Vector4 } from "three";
 import {
@@ -696,7 +697,11 @@ void main() {
   vec3 col = mix(outerCol, coreCol, uCore);
   col *= (1.0 + flicker) * (1.00 + uNight * 0.26);
 
-  fragColor = vec4(col, alpha);
+  // 길가는 높은 풀잎이 먼저 덮고 낮은 틈으로 흙이 나온다. 잎 바로 아래에는 짧은 그늘이 진다.
+  float overhang = dEdge + (turf.a - 0.5) * 0.44 - (stones.a - 0.5) * 0.16;
+  float bare = (1.0 - smoothstep(0.66, 0.76, overhang)) * (1.0 - smoothstep(0.88, 1.0, vRoadEdge));
+  col *= 1.0 - 0.34 * smoothstep(0.50, 0.70, overhang) * (1.0 - uSnow);
+  fragColor = vec4(col, bare * plazaFade * brookFade * 0.97);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -883,25 +888,34 @@ uniform float uNight;
 uniform float uSnow;
 uniform vec3 uSunDir;
 uniform sampler2D uRoadGravel;
+uniform sampler2D uTurf;
 
 ${ROAD_RIBBON_ALPHA_PREAMBLE}
 
 void main() {
-  // 월드 좌표로 마을의 자갈 범프를 이어 쓴다. discard 전에 미분해야 경계에서도 올바른 밉을 고른다.
-  vec2 gravelUv = mat2(0.36, -0.14, 0.14, 0.36) * vWorldPos.xz;
-  vec2 gravelDx = dFdx(gravelUv);
-  vec2 gravelDy = dFdy(gravelUv);
+  // discard 전에 읽어야 경계에서도 올바른 밉을 고른다.
+  vec4 stones = texture(uRoadGravel, vWorldPos.xz * ${worldGlslFloat(1 / GROUND_TILE_METERS.gravel)});
+  vec4 turf = texture(uTurf, vWorldPos.xz * ${worldGlslFloat(1 / GROUND_TILE_METERS.turf)});
 ${ROAD_RIBBON_MASK_BODY}
 
   // 발길에 다져진 크림빛 흙은 폭이 완만하게 변하고, 잔돌은 덜 밟힌 길섶에 도드라진다.
   float wearEdge = vRoadEdge + (nBroad - 0.5) * 0.18 + (nFine - 0.5) * 0.09;
   float worn = 1.0 - smoothstep(0.12, 0.46, wearEdge);
   float shoulder = smoothstep(0.38, 0.84, dEdge);
-  float gravel = textureGrad(uRoadGravel, gravelUv, gravelDx, gravelDy).r - 0.38;
+  // 밟힌 가운데는 흙이 돌 사이를 메워 높은 돌머리만 남고, 길섶으로 갈수록 자갈이 드러난다.
+  float bury = worn * 0.58;
+  float stone = smoothstep(0.44 + bury * 0.5, 0.60 + bury * 0.5, stones.a);
   vec3 base = mix(vec3(0.64, 0.48, 0.28), vec3(0.46, 0.32, 0.17), shoulder);
   base += vec3(0.11, 0.12, 0.105) * worn * (0.50 + nBroad);
   base *= 0.86 + nBroad * 0.14 + nFine * 0.14;
-  base += vec3(0.46, 0.45, 0.43) * gravel * (1.0 - 0.74 * worn);
+  base = mix(base * (0.80 + 0.40 * smoothstep(0.08, 0.46, stones.a)), vec3(0.60, 0.56, 0.48) * (0.80 + 0.20 * nBroad), stone * 0.80);
+  base *= 1.0 + (stones.b - 0.5) * mix(1.7, 1.0, worn);
+  // 자갈의 기울기로 해와 달을 받는다. 평평한 흙이 1이 되게 나눠 길 전체의 밝기는 그대로다.
+  vec2 stoneSlope = (stones.rg - 0.502) * ${worldGlslFloat(2 * GROUND_TILE_SLOPE)} * mix(1.0, 0.52, worn);
+  vec3 stoneN = normalize(vec3(-stoneSlope.x, 1.0, -stoneSlope.y));
+  vec3 lightDir = normalize(mix(uSunDir, vec3(-0.46, 0.72, -0.46), smoothstep(0.46, 0.94, uNight)));
+  float lit = clamp(dot(stoneN, lightDir) / max(lightDir.y, 0.34), 0.30, 1.62);
+  base *= mix(1.0, lit, 0.72 - 0.44 * uSnow);
   // 지역 길은 밝기 무늬를 그대로 두고 색만 옮긴다(0.5는 초원 흙길의 평균 밝기).
   base = mix(base, vRoadTint.rgb * dot(base, vec3(0.299, 0.587, 0.114)) / 0.5, vRoadTint.a);
 
@@ -951,7 +965,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 `;
 
 /** 지형 재질의 조각 셰이더에 끼우는 선언·색·대기 원근. */
-export const TERRAIN_FRAGMENT_DECL = /* glsl */ `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n
+export const TERRAIN_FRAGMENT_DECL = /* glsl */ `uniform sampler2D uPlazaStone;\nuniform sampler2D uTurf;\nuniform sampler2D uEarth;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n
 // 월드 좌표 값 노이즈(0..1). 주기가 없어 넓은 땅에서도 같은 얼룩이 되풀이되지 않는다.
 float terrainHash(vec2 p) {
   p = fract(p * vec2(0.1031, 0.1137));
@@ -1018,21 +1032,26 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         float tPasture = smoothstep(0.26, 0.74, tBroad * 0.32 + tMid * 0.28 + tSweep * 0.40);
         vec3 pastureTint = mix(vec3(0.67, 0.89, 1.06), vec3(1.44, 1.14, 0.62), tPasture);
         pastureTint *= mix(vec3(0.85, 0.93, 0.94), vec3(1.16, 1.09, 0.87), smoothstep(0.25, 0.75, tFine));
-        // 가까운 잔디에는 짧고 가늘어진 붓자국을 남기고 한 획이 한 화소보다 작아지기 전에 지운다.
-        vec2 strokeUV = tWind * vec2(1.65, 2.35) + vec2(tFine, tSweep) * 1.65;
-        float pixel = max(length(dFdx(strokeUV)), length(dFdy(strokeUV)));
-        float seed = terrainHash(floor(strokeUV));
-        vec2 brush = fract(strokeUV) - 0.5;
-        brush.x += (fract(seed * 71.0) - 0.5) * 0.46;
-        brush.y += (fract(seed * 9.0) - 0.5) * 0.48 + brush.x * (0.3 - fract(seed * 37.0) * 0.6);
-        brush.x *= 1.36 + fract(seed * 13.0);
-        float stroke = 1.0 - smoothstep(0.025, 0.12, abs(brush.y) + brush.x * brush.x);
-        stroke *= smoothstep(0.15, 0.45, fract(seed * 5.0)) * (1.0 - smoothstep(0.035, 0.19, pixel));
-        pastureTint += stroke * (seed < 0.5 ? vec3(-0.30, -0.18, -0.10) : vec3(0.48, 0.23, 0.04));
         diffuseColor.rgb *= mix(vec3(1.0), pastureTint, tGrass);
-        float tSoil = smoothstep(0.67, 0.78, terrainNoise(tXZ * 0.125 + 88.3) * 0.66 + tFine * 0.34) * tGrass;
+        float tSoil = smoothstep(0.62, 0.80, terrainNoise(tXZ * 0.125 + 88.3) * 0.66 + tFine * 0.34) * smoothstep(0.30, 0.90, tGrass);
         tSoil *= 1.0 - smoothstep(${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)}, ${worldGlslFloat(WORLD_RIM_ATMO_START_RADIUS)} + 24.0, length(tXZ));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.42, 0.86, 0.62), tSoil * 0.62);
+        // 풀잎과 흙알은 실제로 심어 구운 무늬다. 높은 잎부터 흙을 덮어 풀밭의 끝이 번지지 않고 잎 모양으로 갈라진다.
+        vec4 turf = texture2D(uTurf, tXZ * ${worldGlslFloat(1 / GROUND_TILE_METERS.turf)});
+        vec4 earth = texture2D(uEarth, tXZ * ${worldGlslFloat(1 / GROUND_TILE_METERS.earth)});
+        // 누렇게 마른 풀밭(가을 지역)은 흙과 잔풀이 얼룩으로 섞인다. 붉은 모래와 눈에는 풀결이 없다.
+        float tStraw = smoothstep(0.30, 0.62, (diffuseColor.g - diffuseColor.b) / max(diffuseColor.g, 0.001)) * (1.0 - smoothstep(1.06, 1.22, diffuseColor.r / max(diffuseColor.g, 0.001)));
+        float tTurf = max(tGrass, tStraw * smoothstep(0.28, 0.62, tFine * 0.6 + tMid * 0.4) * 0.86);
+        float tCover = smoothstep(0.34, 0.66, tTurf * (1.0 - tSoil * 0.86) + (turf.a - 0.5) * 0.62);
+        // 넓은 얼룩마다 결의 세기를 달리해 같은 무늬가 줄지어 보이지 않게 한다.
+        float tCrisp = 0.76 + 0.48 * tFine;
+        vec3 bladeTone = mix(vec3(0.66, 0.78, 0.84), vec3(1.28, 1.17, 0.96), clamp((turf.a - 0.5) * tCrisp + 0.5, 0.0, 1.0));
+        bladeTone *= 1.0 + (turf.b - 0.5) * 1.9 * tCrisp;
+        // 흰 눈밭과 밝은 모래에서는 흙알이 자갈밭처럼 튀지 않게 낮춘다.
+        float tPale = smoothstep(0.42, 0.80, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
+        vec3 soilTone = mix(vec3(1.0), vec3(1.46, 0.80, 0.56), tSoil * 0.80);
+        soilTone *= 1.0 + ((earth.b - 0.5) * 2.4 + (earth.a - 0.5) * 0.34) * (1.0 - 0.62 * tPale);
+        diffuseColor.rgb *= mix(soilTone, bladeTone, tCover);
+        vec2 tSlope = mix((earth.rg - 0.502) * (1.0 - 0.45 * tPale), (turf.rg - 0.502) * 0.62, tCover) * ${worldGlslFloat(2 * GROUND_TILE_SLOPE)} * (1.0 - 0.80 * uSnow);
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);
@@ -1157,6 +1176,11 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
           vec3 snowTree = mix(vec3(0.020, 0.085, 0.055), vec3(0.50, 0.62, 0.66), smoothstep(0.52, 0.92, woodTree.y) * 0.75);
           diffuseColor.rgb = mix(diffuseColor.rgb, snowTree * woodNight, woodTree.x * woods * 0.88 * uSnow);
         }
+        `;
+
+/** 색 조각이 구해 둔 기울기로 빛을 받는 면을 눕힌다. */
+export const TERRAIN_NORMAL_FRAGMENT = /* glsl */ `
+        normal = normalize(normal - (viewMatrix * vec4(tSlope.x, 0.0, tSlope.y, 0.0)).xyz);
         `;
 
 export const TERRAIN_FOG_FRAGMENT = /* glsl */ `

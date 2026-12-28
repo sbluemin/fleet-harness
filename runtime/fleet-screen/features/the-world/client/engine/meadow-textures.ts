@@ -3,9 +3,11 @@ import {
   ClampToEdgeWrapping,
   RepeatWrapping,
   SRGBColorSpace,
+  type DataTexture,
   type Texture,
 } from "three";
 
+import { createGroundTile } from "./ground-tiles.js";
 import { WORLD_TERRAIN_SIZE } from "./world-scale.js";
 
 /**
@@ -18,7 +20,10 @@ import { WORLD_TERRAIN_SIZE } from "./world-scale.js";
 
 export interface MeadowTexturePack {
   readonly terrainMap: CanvasTexture;
-  readonly terrainBump: CanvasTexture;
+  /** 가까운 잔풀·흙·자갈. 채널 뜻은 ground-tiles.ts. */
+  readonly turfTile: DataTexture;
+  readonly earthTile: DataTexture;
+  readonly gravelTile: DataTexture;
   readonly plasterMap: CanvasTexture;
   readonly plasterBump: CanvasTexture;
   readonly woodMap: CanvasTexture;
@@ -102,43 +107,34 @@ function drawWrapped(
 /** 지형 무늬 한 장이 덮는 길이(m). 지형이 커져도 붓결 크기는 그대로다. */
 const TERRAIN_TILE_METERS = 760 / 14;
 
-function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
+function buildTerrainMap(): CanvasTexture {
   const size = 512;
-  const [cCol, ctxC] = makeCanvas(size);
-  const [cBmp, ctxB] = makeCanvas(size);
+  const [canvas, ctx] = makeCanvas(size);
   const rng = mulberry32(101);
 
   // 정점 컬러(잔디·오솔길·광장 돌·강변)와 곱해지므로 밝은 중립 회화 톤을 베이스로 둔다
-  ctxC.fillStyle = "#ecece6";
-  ctxC.fillRect(0, 0, size, size);
-  ctxB.fillStyle = "#808080";
-  ctxB.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#ecece6";
+  ctx.fillRect(0, 0, size, size);
 
-  // 원경에는 따뜻한 볕과 서늘한 그늘이 큰 덩어리로 남고, 가까이선 그 위의 짧은 붓결이 보인다.
-  const layers = [ctxC, ctxB];
+  // 멀리서 보이는 따뜻한 볕과 서늘한 그늘 덩어리. 가까운 결은 ground-tiles.ts가 맡는다.
   for (let i = 0; i < 1680; i += 1) {
     const x = rng() * size;
     const y = rng() * size;
     const rx = 7 + rng() * 22;
     const ry = rx * (0.26 + rng() * 0.36);
     const rot = (rng() - 0.5) * 1.8;
-    const lit = rng() > 0.48;
-    ctxC.fillStyle = lit ? "rgba(255,253,221,0.28)" : "rgba(198,215,212,0.24)";
-    ctxB.fillStyle = lit ? "rgba(166,166,166,0.28)" : "rgba(94,94,94,0.28)";
+    ctx.fillStyle = rng() > 0.48 ? "rgba(255,253,221,0.28)" : "rgba(198,215,212,0.24)";
     drawWrapped(size, x, y, rx, (px, py) => {
-      for (const ctx of layers) {
-        ctx.beginPath();
-        ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
     });
   }
 
-  // 같은 씨앗으로 그늘 두 획과 햇빛 두 획을 짝짓고 색·높이별로 한 번씩 묶어 칠한다.
+  // 같은 씨앗으로 그늘 두 획과 햇빛 두 획을 짝짓고 색별로 한 번씩 묶어 칠한다.
   for (const bright of [false, true]) {
-    ctxC.fillStyle = bright ? "rgba(255,255,234,0.62)" : "rgba(139,162,134,0.32)";
-    ctxB.fillStyle = bright ? "rgba(188,188,188,0.40)" : "rgba(72,72,72,0.38)";
-    for (const ctx of layers) ctx.beginPath();
+    ctx.fillStyle = bright ? "rgba(255,255,234,0.62)" : "rgba(139,162,134,0.32)";
+    ctx.beginPath();
     const tuft = mulberry32(107);
     for (let i = 0; i < 1600; i += 1) {
       const x = tuft() * size;
@@ -149,23 +145,18 @@ function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
         for (let j = 0; j < 2; j += 1) {
           const len = span * (1 - j * 0.32);
           const bend = len * (lean + j * 0.6) - (bright ? 1.25 : 0);
-          for (const ctx of layers) {
-            ctx.moveTo(px, py);
-            ctx.quadraticCurveTo(px + len * 0.46, py + bend * 0.5 - 1.5, px + len, py + bend);
-            ctx.lineTo(px + 1, py + 0.65);
-            ctx.closePath();
-          }
+          ctx.moveTo(px, py);
+          ctx.quadraticCurveTo(px + len * 0.46, py + bend * 0.5 - 1.5, px + len, py + bend);
+          ctx.lineTo(px + 1, py + 0.65);
+          ctx.closePath();
         }
       });
     }
-    for (const ctx of layers) ctx.fill();
+    ctx.fill();
   }
 
   const repeat = WORLD_TERRAIN_SIZE / TERRAIN_TILE_METERS;
-  return [
-    finalizeTexture(cCol, repeat, repeat, true),
-    finalizeTexture(cBmp, repeat, repeat, false),
-  ];
+  return finalizeTexture(canvas, repeat, repeat, true);
 }
 
 function buildPlasterPair(): [CanvasTexture, CanvasTexture] {
@@ -1362,7 +1353,7 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
   }
 
   const isEn = localeKey === "en";
-  const [terrainMap, terrainBump] = buildTerrainPair();
+  const terrainMap = buildTerrainMap();
   const [plasterMap, plasterBump] = buildPlasterPair();
   const [woodMap, woodBump] = buildWoodPair();
   const [barkMap, barkBump] = buildBarkPair();
@@ -1381,7 +1372,9 @@ function ensureCachedMeadowTextures(): CachedMeadowTextures {
 
   const pack = {
     terrainMap,
-    terrainBump,
+    turfTile: createGroundTile("turf"),
+    earthTile: createGroundTile("earth"),
+    gravelTile: createGroundTile("gravel"),
     plasterMap,
     plasterBump,
     woodMap,
