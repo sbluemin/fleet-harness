@@ -6401,13 +6401,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (store.sidebarFocusRequest !== null) return;
     // 제독은 콘솔 가운데 화면이 없어 맞출 대화가 없다.
     if (isAdmiralSelected) return;
-    if (store.inspectedObjectiveId !== null) {
+    // 지휘관에게 바로 말을 걸면 살펴보는 목표가 따로 없다. 대화 패널과 같은 규칙으로 그 지휘관의 목표를 쓴다.
+    const viewedObjectiveId = store.inspectedObjectiveId
+      ?? (selectedActor && selectedActor.role !== "commodore" ? selectedActor.rootObjectiveId ?? selectedActor.objectiveId ?? null : null);
+    if (viewedObjectiveId !== null) {
       const objectiveCommodoreId = selectedActor?.commodoreId
-        ?? deps.resolveObjectiveCommodoreId?.(store.inspectedObjectiveId)
+        ?? deps.resolveObjectiveCommodoreId?.(viewedObjectiveId)
         ?? "";
       if (!objectiveCommodoreId) return;
-      if (deps.getViewedObjectiveId?.() === store.inspectedObjectiveId) return;
-      deps.syncSelectedObjectiveInWorld?.(objectiveCommodoreId, store.inspectedObjectiveId);
+      if (deps.getViewedObjectiveId?.() === viewedObjectiveId) return;
+      deps.syncSelectedObjectiveInWorld?.(objectiveCommodoreId, viewedObjectiveId);
       return;
     }
     if (!selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) return;
