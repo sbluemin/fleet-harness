@@ -356,6 +356,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     if (rivalHulls[0]) rivalHulls[0].visible = tier < 3;
     if (ghostHull) ghostHull.visible = tier === 3;
     rivals[1]!.group.visible = tier < 3;
+    for (const rival of rivals) rival.wake.visible = false;
   }
 
   function animateCourse(state: RaceState, dt: number): void {
