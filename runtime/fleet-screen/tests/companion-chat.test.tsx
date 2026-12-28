@@ -1010,7 +1010,7 @@ describe("mountScreen in a floating window", () => {
     const server = (id: "home" | "lab") => createFakeServerConnection({
       id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
       onRequest: async (path, init) => {
-        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, theWorld: true } }));
         if (path === "/api/v1/admiral/state") {
           return jsonResponse({
             enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
@@ -1040,7 +1040,7 @@ describe("mountScreen in a floating window", () => {
       target = openTarget("lab");
       handle = mountScreen(root, bundle.slots, {
         initialTarget: target, onTalk: tell,
-        onSelectServer: (connectionId) => tell({ type: "chat" }, connectionId),
+        onSelectServer: (connectionId) => tell({ type: "server" }, connectionId),
       });
     });
     const go = async (connectionId: string) => {
@@ -1112,6 +1112,15 @@ describe("mountScreen in a floating window", () => {
     expect(messages.map((message) => message.server)).toEqual(["lab", "lab"]);
     expect(messages.at(-1)!.body).toMatchObject({ text: "lab text", attachmentIds: ["lab-image"], plan: true });
     expect(revoked).toEqual(["blob:1"]);
+
+    // Moving between servers is not a new call for the chat: The World someone was in is still there on return.
+    act(() => { enterTheWorld({ reducedMotion: true }); });
+    act(() => tell({ type: "server" }, "home"));
+    await flushUi();
+    act(() => tell({ type: "server" }, "lab"));
+    await flushUi();
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    act(() => { unloadAllTheWorlds(); });
 
     // Forgetting a server frees its previews.
     act(() => { readAdmiralDraft().attachments.add([new File(["x"], "b.png", { type: "image/png" })]); });

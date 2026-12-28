@@ -37,6 +37,13 @@ interface ConsoleChatProps {
 
 export function ConsoleChat(props: ConsoleChatProps) {
   const server = useOptionalActiveServerStore();
+  const talk = useContext(WindowChatContext)?.talk;
+  const nonce = talk?.selectionNonce;
+  const chatting = talk?.form === "chat";
+  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 서버마다 다시 서는 `ServerChat`에 두면 서버를 바꿀 때 보던 월드까지 내린다.
+  useLayoutEffect(() => {
+    if (nonce !== undefined && chatting) showConsoleChat();
+  }, [chatting, nonce]);
   return server ? <ServerChat key={server.id} server={server} {...props} /> : null;
 }
 
@@ -77,11 +84,6 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
       send({ type: "chat", mode: "chat" });
     }
   }, [form, send, target, visible, windowChat]);
-
-  const nonce = windowChat?.talk?.selectionNonce;
-  useLayoutEffect(() => {
-    if (nonce !== undefined && form === "chat") showConsoleChat();
-  }, [form, nonce]);
 
   useLayoutEffect(() => {
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });

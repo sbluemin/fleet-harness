@@ -2761,6 +2761,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (next.form === "chat") lastScreenConnectionId = connectionId;
     if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
       emitChatTargetChanged();
+      // 바탕화면의 제독도 새 서버를 따라간다.
+      if (movesServer) emitStateChanged();
       return { ok: true };
     }
     // 퀵 입력이 열린 채 채팅으로 넓어져도 연 순간의 제독 곁에 선다.
