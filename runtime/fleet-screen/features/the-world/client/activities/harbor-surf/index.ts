@@ -53,7 +53,7 @@ function start(tier: SurfTier, ctx: WorldActivityActionContext): boolean {
         reported = true;
         ctx.challenge.finish({
           success: result.success,
-          perfect: result.perfect,
+          perfect: tier < 3 && result.perfect,
           stats: [
             { label: SURF_COPY.gates, value: `${result.gates}/${state.stage.gates.length}` },
             { label: SURF_COPY.tricks, value: String(result.tricks) },
