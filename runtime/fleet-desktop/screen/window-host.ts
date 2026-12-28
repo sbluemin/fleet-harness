@@ -162,6 +162,26 @@ function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
   document.documentElement.style.colorScheme = resolved;
 }
 
+/**
+ * 앞 걸음이 처리된 뒤에 가장 새 자리만 보낸다. Windows에서 창을 옮기는 일은 화면 한 장에 가까운 시간이 들어, 걸음마다 보내면
+ * 메인 프로세스에 밀린 걸음이 쌓이고 창과 카드가 따로 간다. 시작과 끝, 모니터를 넘으려는 걸음의 표시는 버리지 않는다.
+ */
+export function latestMove(send: (move: CompanionMoveChatInput) => Promise<unknown>): (move: CompanionMoveChatInput) => void {
+  const waiting: CompanionMoveChatInput[] = [];
+  let busy = false;
+  const next = (): void => {
+    const move = waiting.shift();
+    busy = move !== undefined;
+    if (move) void send(move).catch(() => undefined).then(next);
+  };
+  return (move) => {
+    const last = waiting.at(-1);
+    if (last?.phase === "move" && move.phase === "move") waiting[waiting.length - 1] = last.dragging ? { ...move, dragging: true } : move;
+    else waiting.push(move);
+    if (!busy) next();
+  };
+}
+
 export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections: ConnectionSlot) {
   const { bootstrap, companion, on } = bridge;
   const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop, pickImages, reportFlowOpen } = companion;
@@ -194,7 +214,7 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
     ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
-    ...(moveChat ? { onMove: (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
+    ...(moveChat ? { onMove: bootstrap.platform === "win32" ? latestMove(moveChat) : (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
     ...(enlargeChat ? { onEnlarge: (on: boolean) => { void enlargeChat({ on }).catch(() => undefined); } } : {}),
     ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => chatHop(hop).catch(() => undefined) } : {}),
     onReady: () => {
