@@ -871,7 +871,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
     const id = servers.activeId.get();
     if (following || !id || state.store.get().form === "away") return;
     // 호스트의 답을 기다리는 동안 대화가 빠졌다 다시 서지 않게, 창의 대상을 먼저 옮긴다.
-    state.store.update({ connectionId: id });
+    state.store.moveServer(id);
     state.host.onSelectServer?.(id);
   });
   return {

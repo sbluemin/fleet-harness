@@ -1,5 +1,7 @@
 import { exhibition } from "../../../activities/gallery/exterior.js";
+import { garden } from "./garden/index.js";
 import { headquarters } from "./headquarters.js";
+import { plaza } from "./plaza/index.js";
 import { portFacilities } from "./port/index.js";
 import { west } from "./west.js";
 import { ships } from "./ships.js";
@@ -34,7 +36,9 @@ export const NAVAL_BASE_STRUCTURES: readonly NavalBaseStructure[] = [
   portFacilities,
   west,
   woods,
+  garden,
   ships,
   operationsTable,
   operationSignals,
+  plaza,
 ];

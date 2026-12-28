@@ -991,6 +991,69 @@ describe("mountScreen in a floating window", () => {
     expect(readAdmiralDraft().read().text).toBe("lab text");
   });
 
+  it("opens another machine's Commodore on the first press, without showing its Admiral on the way", async () => {
+    const server = (id: "home" | "lab", commodoreId: string, alias: string) => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", accessPath: id === "home" ? "loopback" : "ssh", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript" || path === "/api/v1/commodore/transcript") {
+          return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        }
+        if (path === "/api/v1/desktop/unified-sidebar") return jsonResponse({ v: 1, layout: null });
+        if (path === "/api/v1/console-roster") {
+          return jsonResponse({ v: 1, more: 0, sections: [], commodores: [
+            { id: commodoreId, name: alias, run: "quiet", preview: "Ready", look: { base: 1, tone: "teal" }, commanders: [] },
+          ] });
+        }
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({ commodores: [{ commodoreId, alias, label: alias, theaters: [], run: { phase: "idle" } }] });
+        }
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(commodoreId, alias, THEATER_B));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/objectives/records") return jsonResponse({ objectiveRecords: [] });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home", COMMODORE_A, "Alpha");
+    const { slots } = createFakeScreenSlots({ connections: [home, server("lab", COMMODORE_B, "Beta")], home, preferred: "home" });
+    act(() => {
+      // The person called the Admiral by hand, and the window's owner answers after the screen has already moved.
+      target = openTarget("home", { type: "toggle-chat" });
+      handle = mountScreen(root, slots, {
+        initialTarget: target, onTalk: tell,
+        onSelectServer: (connectionId) => { setTimeout(() => act(() => tell({ type: "server" }, connectionId)), 50); },
+      });
+    });
+    const row = () => root.querySelector<HTMLElement>(`li[data-commodore-id="${COMMODORE_B}"] .side-bar-theater-activate`);
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+      expect(row()).toBeTruthy();
+    });
+
+    const partner = () => {
+      const shown = root.querySelector('[data-testid="companion-partner-avatar"]');
+      return shown && !shown.closest("[hidden]") ? shown.getAttribute("aria-label") : null;
+    };
+    const seen: Array<string | null> = [];
+    const watch = new MutationObserver(() => {
+      if (seen.at(-1) !== partner()) seen.push(partner());
+    });
+    watch.observe(root, { attributes: true, childList: true, subtree: true });
+    act(() => { row()!.click(); });
+    await flushUi(300);
+    watch.disconnect();
+    expect(target.connectionId).toBe("lab");
+    expect(partner()).toContain("Beta");
+    expect(seen.filter((label) => label !== null && !label.includes("Beta"))).toEqual([]);
+  });
+
   it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {
     const revoked: string[] = [];
     let previews = 0;
