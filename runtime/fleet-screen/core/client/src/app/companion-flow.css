@@ -33,8 +33,7 @@
 /* 움직임이 끝나며 층이 새로 나뉘어도 복사본이 덮지 않는 이것들은 제 층을 그대로 지켜 비지 않는다. */
 .companion-flow,
 .companion-flow :is(.command-board-shell-bar, .command-board-dock),
-.companion-flow-admiral,
-.companion-chat-shell:has(.companion-flow) > .companion-chat-close { will-change: opacity; }
+.companion-flow-admiral { will-change: opacity; }
 
 /* 머리 줄. 빈 곳을 끌면 창이 움직인다. */
 .companion-flow .command-board-shell-bar {
@@ -44,8 +43,9 @@
   -webkit-app-region: var(--companion-chat-drag, no-drag);
   user-select: none;
 }
-/* 컴패니언 창에서는 왼쪽 위 닫기 단추만큼 비운다. */
-.companion-chat-card .companion-flow .command-board-shell-bar { padding-left: 46px; }
+/* 창 버튼이 선 만큼 비운다. */
+html[data-titlebar-leading="true"] .companion-flow .command-board-shell-bar { padding-left: calc(var(--titlebar-leading-width) + var(--space-1)); }
+html[data-titlebar-trailing="true"] .companion-flow .command-board-shell-bar { padding-right: calc(var(--titlebar-trailing-width) + var(--space-1)); }
 .companion-flow .command-board-shell-bar :is(button, input, label) { -webkit-app-region: no-drag; }
 .companion-flow .command-board-shell-mark { display: none; }
 
@@ -112,8 +112,6 @@
   .admiral-welcome-avatar-float
 ) { opacity: 0; transition: none; }
 .companion-flow-admiral > .admiral-avatar { transform-origin: 50% 90%; will-change: transform; }
-/* 창을 여닫는 비행 아바타가 있는 동안에는 그것이 제독이다. */
-.companion-chat-shell:is([data-hop-opening], [data-hop-closing]) .companion-flow-admiral { opacity: 0; }
 .companion-flow-admiral:focus-visible { outline: none; box-shadow: var(--focus-face); }
 @media (forced-colors: active) {
   .companion-flow-admiral:focus-visible { outline: 2px solid Highlight; }

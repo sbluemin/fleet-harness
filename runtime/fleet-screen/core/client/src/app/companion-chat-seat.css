@@ -1,0 +1,29 @@
+/* 플로우를 여닫을 때 제독이 창 안의 두 자리 사이를 나는 층. */
+.companion-chat-seat-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.companion-chat-seat-actor {
+  position: absolute;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.companion-chat-seat-actor[data-waiting-paint] { opacity: 0; }
+
+.companion-chat-seat-actor > .admiral-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 제독이 바탕화면에 나가 있거나 아직 들어오는 중이면 앉을 자리를 비운다. 앉거나 떠나는 장에 바로 바뀌도록 흐려지지 않는다. */
+.companion-chat-shell[data-admiral-out] :is([data-testid="admiral-header-avatar"], .admiral-welcome-avatar-float, .companion-partner-side.is-back :is(.admiral-avatar, .companion-partner-mark), .companion-flow-admiral > .admiral-avatar),
+.companion-chat-shell[data-admiral-out] ~ .companion-chat-seat-layer {
+  opacity: 0;
+  transition: none;
+}

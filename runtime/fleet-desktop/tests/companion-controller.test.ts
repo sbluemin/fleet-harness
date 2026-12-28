@@ -29,7 +29,7 @@ import {
 import {
   createCompanionController,
   createElectronCompanionDisplaySource,
-  type CompanionChatWindowLike,
+  type CompanionScreenLike,
   type CompanionController,
   type CompanionDisplaySource,
   type CompanionOverlayWindowLike,
@@ -58,7 +58,7 @@ import { isMacFullScreenSpace, type MacWindowRow } from "../src/macos-fullscreen
 import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
 import { createConnectionRegistry } from "../src/connection-registry.js";
 import { configureTray } from "../src/tray.js";
-import { isAdmiralOnDeck, type CompanionResizeChatInput } from "../bridge/companion.js";
+import { isAdmiralOnDeck } from "../bridge/companion.js";
 import type { WebContents } from "electron";
 
 interface FakeWebContents extends CompanionWebContentsLike {
@@ -190,37 +190,31 @@ function createFakeOverlayWindow(
   };
 }
 
-function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, width: 1, height: 1 }) {
-  const webContents = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+function createFakeHostWindow() {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
-  let destroyed = false;
   let visible = false;
-  let bounds: CompanionBounds = { ...initialBounds };
-  let viewport: CompanionBounds | null = null;
-  const loadedUrls: string[] = [];
+  let bounds: CompanionBounds = { x: 0, y: 0, width: 1, height: 1 };
+  const on = (event: string, listener: (...args: unknown[]) => void): void => {
+    listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
+  };
   const showCalls = vi.fn(() => { visible = true; });
+  const hideCalls = vi.fn(() => { visible = false; });
   const focusCalls = vi.fn();
   const blurCalls = vi.fn();
-  const hideCalls = vi.fn(() => { visible = false; });
   const ignoreCalls: boolean[] = [];
-
-  const emit = (event: string, ...args: unknown[]): void => {
-    for (const listener of [...(listeners.get(event) ?? [])]) {
-      listener(...args);
-    }
-  };
-
-  const win: CompanionChatWindowLike = {
-    webContents,
-    isDestroyed: () => destroyed,
-    isVisible: () => visible && !destroyed,
-    isFocused: () => visible && !destroyed,
+  const win = {
+    isDestroyed: () => false,
+    isVisible: () => visible,
+    isFocused: () => visible,
+    isMaximized: () => false,
+    isFullScreen: () => false,
     setOpacity: vi.fn(),
     getBounds: () => ({ ...bounds }),
-    setIgnoreMouseEvents: (ignore) => { ignoreCalls.push(ignore); },
+    getContentBounds: () => ({ ...bounds }),
+    getNormalBounds: () => ({ ...bounds }),
+    setBounds: (next: CompanionBounds) => { bounds = { ...next }; },
+    setIgnoreMouseEvents: (ignore: boolean) => { ignoreCalls.push(ignore); },
     setShape: vi.fn(),
-    setBounds: (next) => { bounds = { ...next }; },
-    setViewport: (next) => { viewport = next; },
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     show: showCalls,
@@ -228,49 +222,47 @@ function createFakeChatWindow(initialBounds: CompanionBounds = { x: 0, y: 0, wid
     focus: focusCalls,
     blur: blurCalls,
     hide: hideCalls,
-    on(event, listener) {
-      let bucket = listeners.get(event);
-      if (!bucket) {
-        bucket = new Set();
-        listeners.set(event, bucket);
-      }
-      bucket.add(listener);
-    },
-    once(event, listener) {
-      const wrapped = (...args: unknown[]) => {
-        listeners.get(event)?.delete(wrapped);
-        listener(...args);
-      };
-      this.on(event, wrapped);
-    },
+    on,
+    once: on,
   };
-
   return {
-    win,
-    webContents,
-    showCalls,
-    focusCalls,
-    blurCalls,
-    hideCalls,
-    ignoreCalls,
+    win, showCalls, hideCalls, focusCalls, blurCalls, ignoreCalls,
     getBounds: () => bounds,
-    getViewport: () => viewport,
-    emit,
+    emit(event: string, ...args: unknown[]) { for (const listener of [...(listeners.get(event) ?? [])]) listener(...args); },
   };
 }
 
-/** The chat window is a transparent room. What a person sees is the card, so placement is about the card on the screen. */
-function cardOnScreen(chat: ReturnType<typeof createFakeChatWindow>, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
-  const { x, y } = chat.getBounds();
-  const { card } = controller.getChatTarget();
-  const viewport = chat.getViewport();
-  return { ...card, x: x + (viewport?.x ?? 0) + card.x, y: y + (viewport?.y ?? 0) + card.y };
+/** One document that stands in the ordinary console window or in the clear quick panel. Bare members read the window it stands in now. */
+function createFakeScreen() {
+  const webContents = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+  const consoleWindow = createFakeHostWindow();
+  const panel = createFakeHostWindow();
+  let host = consoleWindow;
+  const win: CompanionScreenLike = {
+    webContents,
+    console: consoleWindow.win,
+    panel: panel.win,
+    host: (where) => { host = where === "panel" ? panel : consoleWindow; },
+  };
+  return {
+    win, webContents, console: consoleWindow, panel,
+    get live() { return host.win; },
+    get showCalls() { return host.showCalls; },
+    get hideCalls() { return host.hideCalls; },
+    get focusCalls() { return host.focusCalls; },
+    get blurCalls() { return host.blurCalls; },
+    get ignoreCalls() { return host.ignoreCalls; },
+    getBounds: () => host.getBounds(),
+    emit(event: string, ...args: unknown[]) { host.emit(event, ...args); },
+  };
 }
 
-function dragChatEdge(controller: Pick<CompanionController, "resizeChat">, edge: CompanionResizeChatInput["edge"], dx: number, dy: number): void {
-  controller.resizeChat({ edge, dx: 0, dy: 0, phase: "start" });
-  controller.resizeChat({ edge, dx, dy, phase: "move" });
-  controller.resizeChat({ edge, dx, dy, phase: "end" });
+/** What a person sees on the screen: the whole console window, or the quick card inside its clear panel. */
+function cardOnScreen(chat: ReturnType<typeof createFakeScreen>, controller: Pick<CompanionController, "getChatTarget">): CompanionBounds {
+  const { talk, card } = controller.getChatTarget();
+  if (talk.form === "chat") return chat.console.getBounds();
+  const { x, y } = chat.panel.getBounds();
+  return { ...card, x: x + card.x, y: y + card.y };
 }
 
 function createFakeIpcMain() {
@@ -337,7 +329,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
   it("persists hidden (snoozed) state across restarts and opens chat/Flow without unhiding the floating Admiral", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const chats: ReturnType<typeof createFakeScreen>[] = [];
     const displays = createFakeDisplays(workArea);
     const emitted: Array<{ topic: string; payload: unknown }> = [];
     const fakeBridge = {
@@ -364,8 +356,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
+      getScreen: () => {
+        const fake = createFakeScreen();
         chats.push(fake);
         return fake.win;
       },
@@ -415,7 +407,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
   it("runs always-on alongside the main window, steps back only while The World is visible, and stays visible over own full-screen Console", () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const chats: ReturnType<typeof createFakeScreen>[] = [];
     const displays = createFakeDisplays(workArea);
     const showMainWindow = vi.fn();
     let bridge: ScreenBridge | null = null;
@@ -435,8 +427,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
+      getScreen: () => {
+        const fake = createFakeScreen();
         chats.push(fake);
         return fake.win;
       },
@@ -496,7 +488,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.openChat();
     controller.setWorldVisible(true);
     expect(controller.getState().chatOpen).toBe(true);
-    expect(chats[0]!.win.isVisible()).toBe(true);
+    expect(chats[0]!.live.isVisible()).toBe(true);
     expect(controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
     expect(controller.getOverlayBootstrapData().overlayVisible).toBe(false);
     controller.setMainWindowMinimized(true);
@@ -511,16 +503,20 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.notifyMainWindowFullScreenChanged();
     expect(overlay.workspacesCalls.at(-1)).toEqual({ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } });
 
-    // A fullscreen close must keep the pre-Space bounds until macOS restores them.
-    const original = cardOnScreen(chats[0]!, controller);
+    // Leaving a full-screen window, for the deck or for good, waits until macOS has left the Space.
     const pending: Array<() => void> = [];
-    chats[0]!.win.deferFullScreenClose = (close) => { pending.push(close); return true; };
-    controller.notifyMainWindowFullScreenChanged(true);
+    chats[0]!.win.console.deferFullScreenClose = (close) => { if (!ownFullScreen) return false; pending.push(close); return true; };
+    controller.talk({ event: { type: "planning", on: true } });
+    expect(controller.getChatTarget().talk.form).toBe("chat");
+    ownFullScreen = false;
+    pending.pop()!();
+    expect(controller.getChatTarget().talk.form).toBe("deck");
+    controller.talk({ event: { type: "chat" } });
+    ownFullScreen = true;
     controller.closeScreen();
     expect(controller.getState().chatOpen).toBe(true);
-    controller.notifyMainWindowFullScreenChanged(false);
-    expect(cardOnScreen(chats[0]!, controller)).toEqual(original);
-    pending[0]!();
+    ownFullScreen = false;
+    pending.pop()!();
     expect(controller.getState().chatOpen).toBe(false);
 
     // Display workArea change resizes overlay immediately.
@@ -537,7 +533,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
   it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on close", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const chats: ReturnType<typeof createFakeScreen>[] = [];
     const displays = createFakeDisplays(workArea);
     const ipc = createFakeIpcMain();
     let bridge: ScreenBridge | null = null;
@@ -555,8 +551,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
+      getScreen: () => {
+        const fake = createFakeScreen();
         chats.push(fake);
         return fake.win;
       },
@@ -611,10 +607,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     const chat = chats[0]!;
     expect(chat.showCalls).toHaveBeenCalledTimes(1);
     expect(chat.focusCalls).toHaveBeenCalledTimes(1);
-    // A new window stays invisible until its composer can take keys, so nobody types into a page that drops them.
-    expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
-    controller.chatReady();
-    await vi.waitFor(() => expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1));
 
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left with clearance and clamps y).
     const chatBounds = cardOnScreen(chat, controller);
@@ -631,8 +623,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(initialBootstrap.companionChat.talk.form).toBe("chat");
     expect(initialBootstrap.companionChat.connectionId).toBe("home");
 
-    dragChatEdge(controller, "se", 530 - chatBounds.width, 485 - chatBounds.height);
-    expect(cardOnScreen(chat, controller)).toEqual({ ...chatBounds, width: 530, height: 485 });
+    chat.win.console.setBounds({ ...chatBounds, width: 530, height: 485 });
     // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
     controller.talk({ event: { type: "pick", notice: { kind: "ask", id: "branch:ask" } }, anchor: { x: 200, y: 200 } });
     expect(chats).toHaveLength(1);
@@ -644,14 +635,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(targetPush?.envelope.payload).toMatchObject({
       talk: { ...ADMIRAL_TALK_AWAY, form: "chat", notice: { kind: "ask", id: "branch:ask" }, selectionNonce: 2 },
       connectionId: "home",
-      card: controller.getChatTarget().card,
-      hop: { phase: "open", anchor: { x: 200, y: 200 } },
+      seat: { vacant: true, ask: true },
     });
 
     // Closing chat blurs + hides chat window (returning input to underlying app) and leaves the Admiral reachable.
     controller.setPointerPassthrough(false);
     controller.talk({ event: { type: "close" } });
-    expect(chat.blurCalls).toHaveBeenCalledTimes(1);
     expect(chat.hideCalls).toHaveBeenCalledTimes(1);
     expect(overlay.ignoreCalls.at(-1)?.ignore).toBe(false);
     await ipc.invokeCall(overlay.webContents, input, { passthrough: true, shape: [] });
@@ -662,29 +651,26 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
     // Switching to another app leaves the chat visible without taking focus back.
     controller.talk({ event: { type: "chat" }, anchor: { x: 300, y: 300 } });
-    expect(chat.win.isVisible()).toBe(true);
+    expect(chat.live.isVisible()).toBe(true);
     expect(chat.webContents.sent.findLast((m) => m.envelope.topic === "companion.chatTargetChanged")?.envelope.payload)
       .toMatchObject({
         talk: { ...ADMIRAL_TALK_AWAY, form: "chat", openComposer: true, selectionNonce: 3 },
         connectionId: "home",
-        card: controller.getChatTarget().card,
-        hop: { phase: "open", anchor: { x: 300, y: 300 } },
+        seat: { vacant: true, ask: true },
       });
     chat.emit("blur");
-    expect(chat.win.isVisible()).toBe(true);
+    expect(chat.live.isVisible()).toBe(true);
     expect(controller.getState().chatOpen).toBe(true);
-    expect(chat.blurCalls).toHaveBeenCalledTimes(1);
 
     controller.talk({ event: { type: "chat" }, anchor: { x: 200, y: 200 } });
     expect(controller.closeScreen()).toBe(true);
-    expect(chat.win.isDestroyed()).toBe(false);
+    expect(chat.live.isDestroyed()).toBe(false);
     expect(controller.getState().chatOpen).toBe(false);
 
-    // Quick input becomes the chat inside a window that stays put and keeps its focus, so an IME composition survives.
+    // Quick input stands in the clear panel. Growing into the chat hands the same document to the ordinary window.
     controller.talk({ event: { type: "press" }, anchor: { x: 1380, y: 780 } });
     const room = chat.getBounds();
     const quickCard = cardOnScreen(chat, controller);
-    const presented = [chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length];
     controller.setQuickSize({
       height: quickCard.height + 60,
       top: 0,
@@ -700,14 +686,13 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(cardOnScreen(chat, controller)).toMatchObject({ width: quickCard.width, height: quickCard.height + 60 });
     expect(chat.getBounds()).toEqual(room);
     // Windows setShape includes each quick bubble with shadow margin alongside the card rect.
-    const latestWinShape = (chat.win.setShape as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as CompanionBounds[];
+    const latestWinShape = (chat.live.setShape as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as CompanionBounds[];
     expect(latestWinShape.length).toBe(3);
     expect(controller.getChatTarget().quickOccupied?.y).toBeLessThan(quickCard.y);
     controller.talk({ event: { type: "chat" } });
     expect(controller.getChatTarget().talk.form).toBe("chat");
-    expect(cardOnScreen(chat, controller)).toMatchObject({ width: 530, height: 485 });
-    expect(chat.getBounds()).toEqual(room);
-    expect([chat.showCalls.mock.calls.length, chat.focusCalls.mock.calls.length]).toEqual(presented);
+    expect(chat.console.getBounds()).toMatchObject({ width: 530, height: 485 });
+    expect([chat.console.win.isVisible(), chat.panel.win.isVisible()]).toEqual([true, false]);
     controller.talk({ event: { type: "close" } });
 
     // Ordinary companion.enter() rejects unexpected resume payloads, keeps main window visible, and keeps admiral select validation intact.
@@ -733,7 +718,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
 
   it("never blocks explicit quit or shell updater quitAndInstall with close guards", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const chats: ReturnType<typeof createFakeScreen>[] = [];
     const displays = createFakeDisplays(workArea);
 
     const controller = createCompanionController({
@@ -748,8 +733,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
+      getScreen: () => {
+        const fake = createFakeScreen();
         chats.push(fake);
         return fake.win;
       },
@@ -784,7 +769,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     controller.enter();
     controller.talk({ event: { type: "chat" }, anchor: { x: 100, y: 100 } });
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.live.isDestroyed()).toBe(false);
 
     // While companion is enabled and not quitting, closing the main window hides it and keeps both companion windows alive.
     const beforeQuitCloseEvent = { preventDefault: vi.fn() };
@@ -792,9 +777,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(beforeQuitCloseEvent.preventDefault).toHaveBeenCalledOnce();
     expect(mainWindow.hide).toHaveBeenCalledTimes(1);
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.live.isDestroyed()).toBe(false);
     expect(overlays[0]!.win.isVisible()).toBe(true);
-    expect(chats[0]!.win.isVisible()).toBe(true);
+    expect(chats[0]!.live.isVisible()).toBe(true);
 
     // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) drops the overlay and releases the screen for
     // `quitAndInstall` and drops the main close guard so Squirrel/NSIS window shutdown is never blocked.
@@ -821,7 +806,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         const duringQuitCloseEvent = { preventDefault: vi.fn() };
         for (const listener of mainCloseListeners) listener(duringQuitCloseEvent);
         observedAtQuitAndInstall.overlayDestroyed = overlays[0]!.win.isDestroyed();
-        observedAtQuitAndInstall.chatDestroyed = chats[0]!.win.isDestroyed();
+        observedAtQuitAndInstall.chatDestroyed = chats[0]!.live.isDestroyed();
         observedAtQuitAndInstall.isQuitting = lifecycle.isQuitting();
         observedAtQuitAndInstall.mainClosePrevented = duringQuitCloseEvent.preventDefault.mock.calls.length > 0;
       }),
@@ -846,7 +831,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     });
     expect(mainWindow.hide).toHaveBeenCalledTimes(1);
     expect(overlays[0]!.win.isDestroyed()).toBe(true);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.live.isDestroyed()).toBe(false);
   });
 
   it("clamps chat bounds strictly inside small work areas and keeps open companion windows in bounds across DPI changes", () => {
@@ -873,7 +858,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const area100: CompanionWorkArea = { x: 0, y: 0, width: 1974, height: 1063, scaleFactor: 1 };
       const displays = createFakeDisplays(area100);
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const chats: ReturnType<typeof createFakeScreen>[] = [];
       const targets: CompanionChatTarget[] = [];
       const controller = createCompanionController({
         platform: "win32",
@@ -887,8 +872,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
+        getScreen: () => {
+          const fake = createFakeScreen();
           chats.push(fake);
           return fake.win;
         },
@@ -902,57 +887,22 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       });
 
       controller.enter();
-      controller.talk({ event: { type: "chat" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
+      controller.talk({ event: { type: "press" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
       const overlay = overlays[0]!;
       const chat = chats[0]!;
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 1268, width: 460, height: 620 });
 
-      // 100% -> 125% -> 150%: anchor scales with workArea and card stays strictly inside bounds.
-      displays.setWorkArea(shrunk125);
-      const card125 = cardOnScreen(chat, controller);
-      expect(card125.x).toBeGreaterThanOrEqual(0);
-      expect(card125.x + card125.width).toBeLessThanOrEqual(shrunk125.width);
-      expect(card125.y).toBeGreaterThanOrEqual(0);
-      expect(card125.y + card125.height).toBeLessThanOrEqual(shrunk125.height);
-      expect(targets.at(-1)?.hop?.anchor?.x).toBeLessThan(shrunk125.width);
-
+      // 150% -> 100%: simulate Windows WM_DPICHANGED reverting both clear windows back to the 150% size.
       displays.setWorkArea(shrunk150);
-      const card150 = cardOnScreen(chat, controller);
-      expect(card150.x).toBeGreaterThanOrEqual(0);
-      expect(card150.x + card150.width).toBeLessThanOrEqual(shrunk150.width);
-      expect(card150.y).toBeGreaterThanOrEqual(0);
-      expect(card150.y + card150.height).toBeLessThanOrEqual(shrunk150.height);
-
-      // 150% -> 100%: simulate Windows WM_DPICHANGED reverting both windows back to the 150% size.
       displays.setWorkArea(area100);
       overlay.win.setBounds({ x: 0, y: 0, width: shrunk150.width, height: shrunk150.height });
-      chat.win.setBounds({ x: 0, y: 0, width: shrunk150.width, height: shrunk150.height });
-      const shapesBeforeSettle = vi.mocked(chat.win.setShape!).mock.calls.length;
+      chat.win.panel.setBounds({ x: 0, y: 0, width: shrunk150.width, height: shrunk150.height });
+      const shapesBeforeSettle = vi.mocked(chat.win.panel.setShape).mock.calls.length;
       vi.advanceTimersByTime(200);
       expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height });
       expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: area100.width, height: area100.height - 1 });
-      expect(vi.mocked(chat.win.setShape!).mock.calls.length).toBeGreaterThan(shapesBeforeSettle);
+      expect(vi.mocked(chat.win.panel.setShape).mock.calls.length).toBeGreaterThan(shapesBeforeSettle);
 
-      // User-moved card stays put when it fits inside the new workArea, clamps only on overflow, and restores on grow-back.
-      controller.moveChat({ x: 120, y: 60, phase: "start" });
-      controller.moveChat({ x: 120, y: 60, phase: "move" });
-      controller.moveChat({ x: 120, y: 60, phase: "end" });
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
-
-      displays.setWorkArea(shrunk125);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
-
-      displays.setWorkArea(shrunk150);
-      const clampedMoved = cardOnScreen(chat, controller);
-      expect(clampedMoved.x).toBe(120);
-      expect(clampedMoved.y + clampedMoved.height).toBeLessThanOrEqual(shrunk150.height);
-
-      displays.setWorkArea(area100);
-      expect(cardOnScreen(chat, controller)).toMatchObject({ x: 120, y: 60, width: 460, height: 620 });
-
-      // Quick input and planning deck also stay inside the scaled workArea.
-      controller.talk({ event: { type: "close" } });
-      controller.talk({ event: { type: "press" }, anchor: { x: 1804, y: 900, actorSize: 45 } });
+      // Quick input and planning deck stay inside the scaled workArea.
       displays.setWorkArea(shrunk150);
       const quick150 = cardOnScreen(chat, controller);
       expect(quick150.x).toBeGreaterThanOrEqual(0);
@@ -1018,7 +968,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => createFakeChatWindow().win,
+        getScreen: () => createFakeScreen().win,
         showMainWindow: vi.fn(),
         getBridge: () => null,
       });
@@ -1073,11 +1023,10 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       ];
       let cursor = { x: 960, y: 500 };
       let saved: CompanionPrefs = { enabled: true };
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const chats: ReturnType<typeof createFakeScreen>[] = [];
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly hop?: { readonly seq: number }; readonly card: CompanionBounds }[] = [];
+      const targets: { readonly talk: { readonly form: string }; readonly deck?: { readonly anchor: unknown; readonly placed?: true; readonly area: unknown }; readonly seat?: { readonly seq: number }; readonly card: CompanionBounds }[] = [];
       const restoreFrontmostApp = vi.fn();
-      let pressed = false;
       const controller = createCompanionController({
         platform: "darwin",
         store: { load: () => saved, save: (next) => { saved = next; } },
@@ -1091,7 +1040,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           getCursorScreenPoint: () => cursor,
           subscribe: () => () => undefined,
         },
-        isPointerPressed: () => pressed,
         captureFrontmostApp: () => 777,
         restoreFrontmostApp,
         createOverlayWindow: (area) => {
@@ -1099,8 +1047,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
+        getScreen: () => {
+          const fake = createFakeScreen();
           fake.focusCalls.mockImplementation(() => fake.emit("focus"));
           chats.push(fake);
           return fake.win;
@@ -1142,12 +1090,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       chat.emit("blur");
       expect(state()).toEqual([false, true]);
       expect(chat.ignoreCalls.at(-1)).toBe(true);
-      expect(chat.win.isVisible()).toBe(true);
+      expect(chat.live.isVisible()).toBe(true);
       expect(restoreFrontmostApp).not.toHaveBeenCalled();
       controller.setDeck({ rects: [], moving: false, gone: true });
       expect(state()).toEqual([false, false]);
       vi.advanceTimersByTime(200);
-      expect(chat.win.isVisible()).toBe(false);
+      expect(chat.live.isVisible()).toBe(false);
 
       // A screen that never answers still gives the Admiral back.
       controller.talk({ event: { type: "planning", on: true }, connectionId: "home", anchor: near });
@@ -1178,35 +1126,17 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(saved).toMatchObject({ displayId: 2, position: { xRatio: 0.45, yRatio: 0.5 } });
       expect(state()).toEqual([true, true]);
 
-      // Going from the deck to Flow never sends the Admiral back to the desktop on the way.
+      // The deck leaves with its panel, so the desktop first draws the Admiral over the one on the deck. Only then does the window open.
+      controller.setDeck({ rects: [], moving: false, drawn: true, star: { x: 580, y: 330, size: 60 } });
       controller.talk({ event: { type: "flow" } });
-      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", openFlow: true }, hop: { phase: "open" } });
-      expect(controller.getState().chatAvatarHeld).toBe(true);
-      controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
-
-      // On Mac a drag holds the window still over the work area and slides only the card. Moving both tears the card.
-      const small = chat.getBounds();
-      const card = targets.at(-1)!.card;
-      const held = cardOnScreen(chat, controller);
-      expect(small.width).toBeLessThan(1280);
-      const setBounds = vi.spyOn(chat.win, "setBounds");
-      pressed = true;
-      controller.moveChat({ x: card.x, y: card.y, phase: "start" });
-      for (const step of [10, 20, 30]) controller.moveChat({ x: card.x - step, y: card.y, phase: "move" });
-      expect(setBounds.mock.calls).toEqual([[screenOf(areas[1]!)]]);
-      expect(cardOnScreen(chat, controller)).toEqual({ ...held, x: held.x - 30 });
-      controller.moveChat({ x: card.x - 30, y: card.y, phase: "end" });
-      expect(chat.getBounds()).toMatchObject({ width: small.width, height: small.height });
-      expect(cardOnScreen(chat, controller)).toEqual({ ...held, x: held.x - 30 });
-      // A release the screen never reports must not leave a screen-sized window taking every click.
-      controller.moveChat({ x: card.x - 30, y: card.y, phase: "start" });
-      controller.moveChat({ x: card.x, y: card.y, phase: "move" });
-      vi.advanceTimersByTime(1_000);
-      expect(chat.getBounds()).toEqual(screenOf(areas[1]!));
-      pressed = false;
-      vi.advanceTimersByTime(1_000);
-      expect(chat.getBounds()).toEqual(small);
-      expect(cardOnScreen(chat, controller)).toEqual(held);
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "deck" } });
+      expect(controller.getState().avatarFlight).toMatchObject({ way: "out", seat: { x: 580, y: 330 } });
+      controller.avatarFlight({ seq: controller.getState().avatarFlight!.seq, phase: "drawn" });
+      expect(targets.at(-1)).toMatchObject({ talk: { form: "chat", openFlow: true }, seat: { vacant: true, ask: true } });
+      expect(controller.getState().avatarFlight).toMatchObject({ way: "in" });
+      expect([chat.console.win.isVisible(), chat.panel.win.isVisible()]).toEqual([true, false]);
+      controller.avatarFlight({ seq: controller.getState().avatarFlight!.seq, phase: "landed" });
+      controller.chatSeat({ seq: targets.at(-1)!.seat!.seq, shown: true });
       controller.talk({ event: { type: "planning", on: true } });
       drawn();
       expect(state()).toEqual([true, true]);
@@ -1227,295 +1157,13 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     }
   });
 
-  it("coordinates chat avatar hop drawn/landed/gone, stale seq, rapid reversals, and display carry", async () => {
-    vi.useFakeTimers();
-    try {
-      const areas = [
-        { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 },
-        { x: 1440, y: 0, width: 1920, height: 1080, scaleFactor: 2 },
-      ];
-      let cursor = { x: 400, y: 300 };
-      const displays: CompanionDisplaySource = {
-        getPrimaryWorkArea: () => areas[0]!,
-        getAllDisplays: () => [
-          { id: 1, primary: true, workArea: areas[0]!, bounds: areas[0]! },
-          { id: 2, primary: false, workArea: areas[1]!, bounds: areas[1]! },
-        ],
-        getDisplayMatching: (bounds) => {
-          const hit = bounds.x >= 1440 ? 1 : 0;
-          return { id: hit + 1, primary: hit === 0, workArea: areas[hit]!, bounds: areas[hit]! };
-        },
-        getCursorScreenPoint: () => cursor,
-        subscribe: () => () => undefined,
-      };
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
-      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; enlarge?: string; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
-      let saved: CompanionPrefs = { enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } };
-      const showMainWindow = vi.fn();
-      const controller = createCompanionController({
-        platform: "win32",
-        store: { load: () => saved, save: (next) => { saved = next; } },
-        initialLocale: "ko",
-        initialTheme: "dark",
-        initialHomeConnectionId: "home",
-        displays,
-        createOverlayWindow: (workArea) => {
-          const fake = createFakeOverlayWindow(workArea);
-          overlays.push(fake);
-          return fake.win;
-        },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
-          fake.focusCalls.mockImplementation(() => fake.emit("focus"));
-          chats.push(fake);
-          return fake.win;
-        },
-        showMainWindow,
-        getBridge: () => ({
-          attach: () => () => undefined,
-          emit: (topic: string, payload: unknown) => {
-            if (topic === "companion.chatTargetChanged") targets.push(payload as typeof targets[number]);
-          },
-        }) as unknown as ScreenBridge,
-      });
-      const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
-      controller.enter();
-      controller.prepareScreen();
-      controller.setWorldVisible(true);
-      controller.closeScreen();
-      controller.setMainWindowVisible(false);
-      controller.reportAnchor(near);
-      controller.summonChat();
-      vi.advanceTimersByTime(700);
-      const chat = chats[0]!;
-      controller.setMainWindowVisible(true);
-      controller.notifyMainWindowFocused();
-      // Reusing the window for quick input must not revive The World or reveal its last frame.
-      const size = { height: 80, top: 0, right: 0, bottom: 0, left: 0 };
-      controller.setQuickSize({ ...size, drawn: false });
-      vi.advanceTimersByTime(2_000);
-      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
-      expect(controller.getState().overlayVisible).toBe(true);
-      controller.setQuickSize({ ...size, drawn: true });
-      vi.advanceTimersByTime(100);
-      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
-      controller.summonChat();
-      controller.setWorldVisible(false);
-      const openSeq = targets.at(-1)!.hop!.seq;
-      expect(targets.at(-1)!.hop?.phase).toBe("open");
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      const lastShape = () => vi.mocked(chat.win.setShape!).mock.calls.at(-1)?.[0];
-      // The Windows host stays short of maximization during flight. Outside clicks still pass through.
-      expect(chat.getBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 899 });
-      expect(lastShape()).toEqual([chat.getBounds()]);
-      cursor = { x: 10, y: 10 };
-      vi.advanceTimersByTime(32);
-      expect(chat.ignoreCalls.at(-1)).toBe(true);
-
-      // The flight avatar waits for the desktop Admiral to stand, but not for one that never answers.
-      const answered = vi.fn();
-      void Promise.resolve(controller.chatHop({ phase: "leaving", seq: openSeq })).then(answered);
-      controller.stood(targets.at(-1)!.talk.selectionNonce - 1);
-      await Promise.resolve();
-      expect(answered).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(300);
-      await vi.waitFor(() => expect(answered).toHaveBeenCalled());
-      expect(controller.chatHop({ phase: "leaving", seq: openSeq })).toEqual({ ok: true });
-
-      // Stale seq is ignored; drawn hides the overlay Admiral; landed clips Windows shape back to card.
-      controller.chatHop({ phase: "drawn", seq: openSeq + 99 });
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      controller.chatHop({ phase: "drawn", seq: openSeq });
-      expect(controller.getState().chatAvatarHeld).toBe(true);
-      controller.chatHop({ phase: "landed", seq: openSeq });
-      expect(lastShape()?.[0]?.width).toBeLessThan(1440);
-      expect(chat.ignoreCalls.at(-1)).toBe(false);
-
-      // Dragging the chat card onto the second display moves both windows and keeps the anchor inside it.
-      controller.moveChat({ x: 100, y: 100, phase: "start" });
-      cursor = { x: 1600, y: 200 };
-      controller.moveChat({ x: 1500, y: 120, phase: "move", dragging: true });
-      controller.moveChat({ x: 200, y: 120, phase: "end" });
-      expect(chat.getBounds().x).toBeGreaterThanOrEqual(1440);
-      expect(chat.getBounds().width).toBeLessThan(1920);
-      expect(overlays[0]!.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1080 });
-
-      // Closing holds the overlay Admiral hidden until gone + DRAWN_MS * 2; rapid reopen cancels hide.
-      const hidesBefore = chat.hideCalls.mock.calls.length;
-      controller.talk({ event: { type: "close" } });
-      expect(targets.at(-1)!.hop?.phase).toBe("close");
-      expect(controller.getState().chatAvatarHeld).toBe(true);
-      controller.talk({ event: { type: "chat" } });
-      expect(targets.at(-1)!.hop?.phase).toBe("open");
-      vi.advanceTimersByTime(1_000);
-      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore);
-
-      // Final close finishes cleanly after gone and DRAWN_MS * 2.
-      controller.talk({ event: { type: "close" } });
-      const finalCloseSeq = targets.at(-1)!.hop!.seq;
-      controller.chatHop({ phase: "gone", seq: finalCloseSeq });
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore);
-      vi.advanceTimersByTime(100);
-      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 1);
-
-      // Closing before drawn skips the close flight and hides immediately; timeout while hidden restores the overlay Admiral.
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      controller.talk({ event: { type: "close" } });
-      expect(chat.hideCalls.mock.calls.length).toBe(hidesBefore + 2);
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
-      chat.win.hide();
-      vi.advanceTimersByTime(2_100);
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      controller.talk({ event: { type: "close" } });
-
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
-      const standing = controller.chatHop({ phase: "leaving", seq: targets.at(-1)!.hop!.seq });
-      controller.stood(targets.at(-1)!.talk.selectionNonce);
-      await expect(standing).resolves.toEqual({ ok: true });
-      controller.talk({ event: { type: "close" } });
-
-      // Drawn arriving at 1.8s re-arms the 2s flight limit instead of cutting off mid-flight at 2.0s.
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
-      const lateDrawnSeq = targets.at(-1)!.hop!.seq;
-      // The last close hid a fully drawn chat. Neither the composer, the time limit, nor an earlier opening may reveal it.
-      const veil = controller.getChatTarget().veil!;
-      controller.chatReady();
-      controller.chatReady({ drawn: veil - 1 });
-      controller.chatHop({ phase: "drawn", seq: lateDrawnSeq });
-      vi.advanceTimersByTime(1_800);
-      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(0);
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      controller.chatReady({ drawn: veil });
-      expect(chat.win.setOpacity).toHaveBeenLastCalledWith(1);
-      expect(controller.getState().chatAvatarHeld).toBe(true);
-      vi.advanceTimersByTime(500);
-      expect(targets.at(-1)!.hop?.phase).toBe("open");
-      expect(lastShape()?.[0]?.width).toBe(1920);
-      controller.chatHop({ phase: "landed", seq: lateDrawnSeq });
-      expect(targets.at(-1)!.hop?.phase).toBe("idle");
-      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
-      controller.talk({ event: { type: "close" } });
-      vi.advanceTimersByTime(300);
-      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
-      vi.advanceTimersByTime(100);
-
-      // Drawn arriving past the initial 2s limit (3.0s) still arms a fresh 2s recovery timer if landed never arrives.
-      controller.talk({ event: { type: "chat" }, connectionId: "home", anchor: { x: 400, y: 400, actorSize: 45 } });
-      const slowSeq = targets.at(-1)!.hop!.seq;
-      vi.advanceTimersByTime(3_000);
-      expect(controller.getState().chatAvatarHeld).toBe(false);
-      controller.chatHop({ phase: "drawn", seq: slowSeq });
-      expect(controller.getState().chatAvatarHeld).toBe(true);
-      vi.advanceTimersByTime(1_500);
-      expect(targets.at(-1)!.hop?.phase).toBe("open");
-      vi.advanceTimersByTime(600);
-      expect(targets.at(-1)!.hop?.phase).toBe("idle");
-      expect(lastShape()?.[0]?.width).toBeLessThan(1920);
-      controller.talk({ event: { type: "close" } });
-      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
-      vi.advanceTimersByTime(100);
-
-      // Closing Flow must not undo a work-area expansion from the chat header.
-      controller.talk({ event: { type: "chat" }, connectionId: "home" });
-      const beforeExpand = targets.at(-1)!.card;
-      controller.toggleWorkArea();
-      expect(chat.getBounds()).toEqual({ x: 1440, y: 0, width: 1920, height: 1079 });
-      expect(cardOnScreen(chat, controller)).toEqual(chat.getBounds());
-      expect(targets.at(-1)!.enlarge).toBeUndefined();
-      controller.enlargeChat({ on: false });
-      expect(targets.at(-1)!.card.width).toBe(1920);
-      controller.toggleWorkArea();
-      expect(targets.at(-1)!.card).toEqual(beforeExpand);
-      controller.talk({ event: { type: "close" } });
-      vi.advanceTimersByTime(2_000);
-
-      // Flow opens inside the chat window without waking the Console, and enlarging it never replaces the size the person chose.
-      controller.talk({ event: { type: "flow" }, connectionId: "home", anchor: { x: 1200, y: 760, actorSize: 45 } });
-      const flow = targets.at(-1)!;
-      expect(flow).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can", hop: { phase: "open" } });
-      controller.enlargeChat({ on: true });
-      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { width: 1180, height: 820 } });
-      controller.enlargeChat({ on: false });
-      expect(targets.at(-1)!.card).toEqual(flow.card);
-      expect(saved.chatSize).toBeUndefined();
-      // The enlarged card moves too, and shrinks back as far from its first place as it was moved.
-      controller.enlargeChat({ on: true });
-      const wide = targets.at(-1)!.card;
-      controller.moveChat({ x: wide.x, y: wide.y, phase: "start" });
-      controller.moveChat({ x: wide.x - 9_999, y: wide.y, phase: "move" });
-      controller.moveChat({ x: wide.x + 60, y: wide.y - 40, phase: "end" });
-      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: { ...wide, x: wide.x + 60, y: wide.y - 40 } });
-      controller.enlargeChat({ on: false });
-      expect(targets.at(-1)!.card).toEqual({ ...flow.card, x: flow.card.x + 60, y: flow.card.y - 40 });
-      vi.advanceTimersByTime(1_000);
-      // Windows clips what is drawn outside the window shape, so the shape waits for the card to finish shrinking on screen.
-      controller.chatHop({ phase: "drawn", seq: flow.hop!.seq });
-      controller.chatHop({ phase: "landed", seq: flow.hop!.seq });
-      vi.advanceTimersByTime(1_000);
-      const small = lastShape();
-      controller.enlargeChat({ on: true });
-      const large = lastShape();
-      expect(large![0]!.width).toBeGreaterThan(small![0]!.width);
-      controller.enlargeChat({ on: false });
-      expect(lastShape()).toEqual(large);
-      vi.advanceTimersByTime(340);
-      expect(lastShape()).toEqual(large);
-      vi.advanceTimersByTime(1_000);
-      expect(lastShape()).toEqual(small);
-      // On a smaller display the enlarged card still fits, and so does the size it shrinks back to.
-      const [firstArea] = areas;
-      areas[0] = { ...firstArea!, width: 1024, height: 700 };
-      controller.enlargeChat({ on: true });
-      const far = targets.at(-1)!.card;
-      cursor = { x: 900, y: 200 };
-      controller.moveChat({ x: far.x, y: far.y, phase: "start" });
-      controller.moveChat({ x: -500, y: 120, phase: "move", dragging: true });
-      controller.moveChat({ x: 300, y: 120, phase: "end" });
-      const inside = ({ x, y, width, height }: CompanionBounds) => x >= 0 && y >= 0 && x + width <= 1024 && y + height <= 700;
-      expect(targets.at(-1)!).toMatchObject({ enlarge: "on", card: expect.toSatisfy(inside) });
-      controller.enlargeChat({ on: false });
-      expect(targets.at(-1)!.card).toEqual(expect.toSatisfy(inside));
-      areas[0] = firstArea!;
-      controller.enlargeChat({ on: true });
-      controller.talk({ event: { type: "planning", on: true } });
-      controller.talk({ event: { type: "flow" } });
-      expect(targets.at(-1)!).toMatchObject({ talk: { form: "chat", openFlow: true }, enlarge: "can" });
-      expect(showMainWindow).not.toHaveBeenCalled();
-      // A card the person sized by its edge fits the smaller display too, and gets its chosen size back on the larger one.
-      areas[0] = { ...firstArea!, width: 1024, height: 700 };
-      const carry = (from: CompanionAnchor, to: CompanionAnchor, x: number) => {
-        cursor = from;
-        controller.moveChat({ x: 0, y: 0, phase: "start" });
-        cursor = to;
-        controller.moveChat({ x, y: 40, phase: "move", dragging: true });
-        controller.moveChat({ x, y: 40, phase: "end" });
-        return targets.at(-1)!.card;
-      };
-      carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40);
-      controller.resizeChat({ edge: "se", dx: 0, dy: 0, phase: "start" });
-      controller.resizeChat({ edge: "se", dx: 900, dy: 400, phase: "end" });
-      const chosen = { width: targets.at(-1)!.card.width, height: targets.at(-1)!.card.height };
-      expect(chosen.width).toBeGreaterThan(1024);
-      expect(chosen.height).toBeGreaterThan(700);
-      expect(carry({ x: 1600, y: 200 }, { x: 900, y: 200 }, -300)).toEqual(expect.toSatisfy(inside));
-      expect(saved.chatSize).toEqual(chosen);
-      expect(carry({ x: 900, y: 200 }, { x: 1600, y: 200 }, 40)).toMatchObject(chosen);
-      controller.dispose();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("stands the Admiral on the desktop while another app covers the open chat, and brings it back with the chat", () => {
     vi.useFakeTimers();
     try {
       const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
       let focused = false;
       let ownWindow = false;
-      let chat!: ReturnType<typeof createFakeChatWindow>;
+      let chat!: ReturnType<typeof createFakeScreen>;
       const state = () => controller.getState();
       const target = () => controller.getChatTarget();
       const controller = createCompanionController({
@@ -1526,9 +1174,9 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         initialHomeConnectionId: "home",
         displays: createFakeDisplays(area).source,
         createOverlayWindow: (workArea) => createFakeOverlayWindow(workArea).win,
-        getChatWindow: () => {
-          chat = createFakeChatWindow();
-          vi.spyOn(chat.win, "isFocused").mockImplementation(() => focused);
+        getScreen: () => {
+          chat = createFakeScreen();
+          vi.spyOn(chat.win.console, "isFocused").mockImplementation(() => focused);
           chat.focusCalls.mockImplementation(() => {
             if (focused) return;
             focused = true;
@@ -1558,19 +1206,25 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.enter();
       const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
       controller.talk({ event: { type: "chat" }, anchor: near });
+      expect(state()).toMatchObject({ chatOpen: true, chatAvatarHeld: false });
       controller.chatReady({ drawn: target().veil! });
-      controller.chatHop({ phase: "drawn", seq: target().hop!.seq });
-      controller.chatHop({ phase: "landed", seq: target().hop!.seq });
+      controller.chatSeat({ seq: target().seat!.seq, spot });
+      expect(state().avatarFlight).toMatchObject({ way: "in" });
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      expect(target().seat?.vacant).toBeUndefined();
+      expect(state().chatAvatarHeld).toBe(false);
+      controller.chatSeat({ seq: target().seat!.seq, shown: true });
       expect(state()).toMatchObject(inChat);
+      const seated = target().seat;
 
       // A short visit and another window of our own app leave the Admiral seated.
       visit(200);
-      chat.win.focus();
+      chat.console.win.focus();
       vi.advanceTimersByTime(1_000);
-      expect(target().seat).toBeUndefined();
+      expect(target().seat).toEqual(seated);
       ownWindow = true;
       visit(1_000);
-      expect(target().seat).toBeUndefined();
+      expect(target().seat).toEqual(seated);
       ownWindow = false;
 
       // The seat empties only after the desktop drew the Admiral over it. The chat stays open behind.
@@ -1599,7 +1253,6 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.chatSeat({ seq: target().seat!.seq, shown: true });
       expect(state()).toMatchObject(inChat);
       expect(state().avatarFlight).toBeUndefined();
-      expect(target().hop?.anchor).toEqual(moved);
 
       // Hiding the Admiral seats it again. A renderer that never answers cannot leave it missing.
       leave();
@@ -1608,18 +1261,39 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       controller.setSnoozed(false);
       vi.advanceTimersByTime(3_000);
       expect(state()).toMatchObject(onDesktop);
-      chat.win.focus();
+      chat.console.win.focus();
       vi.advanceTimersByTime(3_000);
       expect(state()).toMatchObject(inChat);
 
-      // Closing while it is out only fades the card.
+      // Closing while it is out just takes the window away.
       leave();
       controller.closeScreen();
       expect(state()).toMatchObject({ chatOpen: false, chatAvatarHeld: false });
-      controller.chatHop({ phase: "gone", seq: target().hop!.seq });
-      vi.advanceTimersByTime(100);
-      expect(chat.win.isVisible()).toBe(false);
-      expect(target().seat?.vacant).toBeUndefined();
+      expect(chat.live.isVisible()).toBe(false);
+
+      // Closing a seated window keeps it until the desktop has drawn the Admiral over it and the seat is empty. Then it opens where the person left it.
+      controller.talk({ event: { type: "chat" }, anchor: near });
+      vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject(inChat);
+      chat.win.console.setBounds({ x: 40, y: 60, width: 700, height: 500 });
+      controller.closeScreen();
+      expect(target()).toMatchObject({ talk: { form: "away" }, chatClosing: true, seat: { ask: true } });
+      controller.chatSeat({ seq: target().seat!.seq, spot });
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
+      expect(target()).toMatchObject({ chatClosing: true, seat: { vacant: true } });
+      expect(chat.live.isVisible()).toBe(true);
+      controller.chatSeat({ seq: target().seat!.seq, shown: true });
+      expect(chat.live.isVisible()).toBe(false);
+      expect(state().avatarFlight).toMatchObject({ way: "out" });
+      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
+      expect(state().avatarFlight).toBeUndefined();
+      controller.talk({ event: { type: "chat" }, anchor: near });
+      expect(chat.console.getBounds()).toEqual({ x: 40, y: 60, width: 700, height: 500 });
+      controller.closeScreen();
+      controller.savePosition({ xRatio: 0.5, yRatio: 0.5 });
+      controller.talk({ event: { type: "chat" }, anchor: near });
+      expect(chat.console.getBounds()).toMatchObject({ width: 700, height: 500 });
+      expect(chat.console.getBounds().x).toBeGreaterThan(40);
       controller.dispose();
     } finally {
       vi.useRealTimers();
@@ -1630,7 +1304,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     vi.useFakeTimers();
     try {
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const chats: ReturnType<typeof createFakeScreen>[] = [];
       const ipc = createFakeIpcMain();
       let bridge: ScreenBridge | null = null;
       const overlayEventListeners: Array<(_event: unknown, envelope: unknown) => void> = [];
@@ -1661,8 +1335,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
+        getScreen: () => {
+          const fake = createFakeScreen();
           chats.push(fake);
           return fake.win;
         },
@@ -1766,7 +1440,7 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       await vi.advanceTimersByTimeAsync(120);
       expect(isOverlayIgnoringMouse()).toBe(true);
 
-      // The chat window is wider than its card. Only the card takes clicks; the transparent rest leaves them to the app behind,
+      // The quick panel is wider than its card. Only the card takes clicks; the transparent rest leaves them to the app behind,
       // and a card that grows under a still cursor takes them again.
       const chatTakesClicksAt = async (point: { readonly x: number; readonly y: number }): Promise<boolean> => {
         cursorPoint = point;
@@ -1785,13 +1459,8 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(await chatTakesClicksAt({ x: room.x + bubble1.x + bubble1.width + 30, y: room.y + bubble1.y + 20 })).toBe(false);
       expect(await chatTakesClicksAt({ x: room.x + bubble2.x + 20, y: room.y + bubble2.y + 20 })).toBe(true);
       const widened = computeCompanionChatBounds(workArea, { x: actor.hitX, y: actor.hitY });
-      const onlyInChat = { x: widened.x + 20, y: widened.y + widened.height - 20 };
-      expect(await chatTakesClicksAt(onlyInChat)).toBe(false);
       controller.talk({ event: { type: "chat" } });
       expect(cardOnScreen(chat, controller)).toEqual(widened);
-      expect(chat.getBounds()).toEqual(room);
-      expect(await chatTakesClicksAt(onlyInChat)).toBe(true);
-      expect(await chatTakesClicksAt({ x: room.x + 2, y: room.y + 2 })).toBe(false);
 
       controller.talk({ event: { type: "close" } });
       cursorPoint = { x: workArea.x + 60, y: workArea.y + 60 };
@@ -1857,7 +1526,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
-      "stood",
       "talk",
       "wordsShown",
     ]);
@@ -2009,7 +1677,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => createFakeChatWindow().win,
+      getScreen: () => createFakeScreen().win,
       showMainWindow: vi.fn(),
       getBridge: () => bridge,
     });
@@ -2140,7 +1808,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => createFakeChatWindow().win,
+      getScreen: () => createFakeScreen().win,
       showMainWindow: showMain,
       getBridge: () => null,
       onStateChanged: stateChangeSpy,
@@ -2273,7 +1941,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       dispose: vi.fn(),
     } as unknown as ScreenBridge;
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const chats: ReturnType<typeof createFakeScreen>[] = [];
     let saved: CompanionPrefs = { enabled: true };
     const controller = createCompanionController({
       platform: "darwin",
@@ -2295,8 +1963,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => {
-        const fake = createFakeChatWindow();
+      getScreen: () => {
+        const fake = createFakeScreen();
         chats.push(fake);
         return fake.win;
       },
@@ -2319,7 +1987,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     // Pressing global shortcut again toggles chat closed while keeping overlay visible (no macOS app.hide()).
     registered.get("Alt+Shift+M")?.();
     expect(controller.getState().chatOpen).toBe(false);
-    expect(chats[0]!.win.isVisible()).toBe(false);
+    expect(chats[0]!.live.isVisible()).toBe(false);
     expect(overlays[0]!.win.isVisible()).toBe(true);
 
     // Planning from the tray opens the chat beside the Admiral in planning mode, and never toggles it closed.
@@ -2348,8 +2016,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await controller.openMainWindow({ ...target, askId: "a_pending" });
     expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, "a_pending");
     controller.setMainWindowVisible(true);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
-    expect(chats[0]!.win.isVisible()).toBe(true);
+    expect(chats[0]!.live.isDestroyed()).toBe(false);
+    expect(chats[0]!.live.isVisible()).toBe(true);
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
     expect(chats).toHaveLength(1);
 
@@ -2362,7 +2030,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.talk({ event: { type: "close" } });
     controller.setMainWindowVisible(true);
     expect(chats).toHaveLength(1);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.live.isDestroyed()).toBe(false);
 
     // 렌더러가 죽으면 같은 창의 새 문서에 채팅을 복원한다.
     controller.talk({ event: { type: "chat" }, connectionId: "home-1" });
@@ -2416,7 +2084,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         dispose: vi.fn(),
       } as unknown as ScreenBridge;
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const chats: ReturnType<typeof createFakeScreen>[] = [];
       const captureFrontmostApp = vi.fn<() => number | null>(() => 777);
       const restoreFrontmostApp = vi.fn();
       const showMain = vi.fn();
@@ -2440,8 +2108,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
+        getScreen: () => {
+          const fake = createFakeScreen();
           chats.push(fake);
           return fake.win;
         },
@@ -2489,7 +2157,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         expect(controller.getState().chatOpen).toBe(true);
       });
       chats[0]!.emit("blur");
-      expect(chats[0]!.win.isVisible()).toBe(false);
+      expect(chats[0]!.live.isVisible()).toBe(false);
       expect(controller.getState()).toMatchObject({ chatOpen: false, chatConnectionId: null, overlayVisible: true });
       expect(restoreFrontmostApp).toHaveBeenCalledTimes(1);
 
@@ -2632,7 +2300,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         dispose: vi.fn(),
       } as unknown as ScreenBridge;
       const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
-      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const chats: ReturnType<typeof createFakeScreen>[] = [];
       let saved: CompanionPrefs = { enabled: true };
       const controller = createCompanionController({
         platform: "darwin",
@@ -2658,8 +2326,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
           overlays.push(fake);
           return fake.win;
         },
-        getChatWindow: () => {
-          const fake = createFakeChatWindow();
+        getScreen: () => {
+          const fake = createFakeScreen();
           chats.push(fake);
           return fake.win;
         },
@@ -2673,7 +2341,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         anchor: { x: 200, y: 200 },
       });
       expect(chats.length).toBe(1);
-      expect(chats[0]!.win.isVisible()).toBe(true);
+      expect(chats[0]!.live.isVisible()).toBe(true);
       expect(controller.getState().chatOpen).toBe(true);
 
       // P1: setBackgroundThrottling symmetric restore on close/reopen.
@@ -2687,14 +2355,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
       controller.setPreferences({ hideOnFullScreen: false });
       // Chat is an ordinary window that can go behind other apps. Quick input stays above them.
-      const { setAlwaysOnTop, setVisibleOnAllWorkspaces } = chats[0]!.win;
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
-      expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      controller.toggleWorkArea();
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
-      expect(setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
-      controller.toggleWorkArea();
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
+      const { panel, console: consoleWindow } = chats[0]!.win;
+      expect(consoleWindow.setAlwaysOnTop).not.toHaveBeenCalled();
+      expect(panel.setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+      expect(panel.setVisibleOnAllWorkspaces).toHaveBeenLastCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
       // Coming back from another app asks the screen to put the cursor in the message box.
       const returned = () => controller.getChatTarget().returned ?? 0;
@@ -2711,7 +2375,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       expect(returned()).toBe(1);
 
       // The shortcut brings a chat that another app covers to the front. Only a focused chat closes.
-      const isFocused = vi.spyOn(chats[0]!.win, "isFocused").mockReturnValue(false);
+      const isFocused = vi.spyOn(chats[0]!.win.console, "isFocused").mockReturnValue(false);
       controller.summonChat();
       expect(controller.getState().chatOpen).toBe(true);
       expect(chats[0]!.focusCalls).toHaveBeenCalled();
@@ -2719,9 +2383,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       controller.summonChat();
       expect(controller.getState().chatOpen).toBe(false);
       controller.talk({ event: { type: "press" } });
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+      expect([consoleWindow.isVisible(), panel.isVisible()]).toEqual([false, true]);
       controller.talk({ event: { type: "chat" } });
-      expect(setAlwaysOnTop).toHaveBeenLastCalledWith(false);
+      expect([consoleWindow.isVisible(), panel.isVisible()]).toEqual([true, false]);
 
       // P1: setPowerPaused stops macOS pointer polling & emits companion.powerPaused; resume restarts polling.
       overlays[0]!.webContents.emit("did-finish-load");
@@ -2760,12 +2424,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       ).toBe(true);
 
       // P2: withNativeDialogFocusGuard lowers alwaysOnTop during OS dialog and restores afterwards.
-      const setAlwaysOnTopSpy = chats[0]!.win.setAlwaysOnTop as ReturnType<typeof vi.fn>;
+      const setAlwaysOnTopSpy = chats[0]!.win.panel.setAlwaysOnTop as ReturnType<typeof vi.fn>;
       setAlwaysOnTopSpy.mockClear();
       await controller.withNativeDialogFocusGuard(async () => {
         expect(setAlwaysOnTopSpy).toHaveBeenCalledWith(false);
       });
-      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(false);
+      expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
 
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });
@@ -2869,7 +2533,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialConnections: toCompanionConnections(registry, managedLifecycle.cachedDetails),
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      getChatWindow: () => createFakeChatWindow().win,
+      getScreen: () => createFakeScreen().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
@@ -2960,8 +2624,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       save: (next) => { savedPrefs = next; },
     };
 
-    const macChat = createFakeChatWindow();
-    macChat.focusCalls.mockImplementation(() => { order.push("focus"); });
+    const macChat = createFakeScreen();
+    for (const { focusCalls } of [macChat.console, macChat.panel]) focusCalls.mockImplementation(() => { order.push("focus"); });
     const macController = createCompanionController({
       platform: "darwin",
       store,
@@ -2970,7 +2634,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      getChatWindow: () => macChat.win,
+      getScreen: () => macChat.win,
       showMainWindow: vi.fn(),
       captureFrontmostApp: () => new Promise<number | null>((resolve) => {
         order.push("captureStart");
@@ -2987,26 +2651,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       anchor: { x: 200, y: 200 },
     });
     expect(order).toEqual(["captureStart"]);
-    const lastHopSeq = () => (
-      emitted.filter((e) => e.topic === "companion.chatTargetChanged").at(-1)?.payload as { hop?: { seq: number } } | undefined
-    )?.hop?.seq;
-    const pendingSeq = lastHopSeq()!;
-    let drawnResolved = false;
-    const drawnPromise = Promise.resolve(macController.chatHop({ phase: "drawn", seq: pendingSeq })).then(() => {
-      drawnResolved = true;
-    });
-    await new Promise((r) => setTimeout(r, 15));
-    expect(drawnResolved).toBe(false);
-    expect(macController.getState().chatAvatarHeld).toBe(false);
+    // The Admiral waits on the desktop until the window is up.
+    expect(macController.getChatTarget().seat?.ask).toBeUndefined();
     resolveCapture!(4242);
-    await drawnPromise;
-    expect(order).toEqual(["captureStart", "focus"]);
-    expect(macController.getState().chatAvatarHeld).toBe(true);
-    macController.chatHop({ phase: "landed", seq: pendingSeq });
-
+    await vi.waitFor(() => expect(order).toEqual(["captureStart", "focus"]));
+    expect(macController.getChatTarget().seat).toMatchObject({ vacant: true, ask: true });
     macController.talk({ event: { type: "close" } });
-    macController.chatHop({ phase: "gone", seq: lastHopSeq()! });
-    await new Promise((r) => setTimeout(r, 90));
     expect(restoredPids).toEqual([4242]);
 
     // A quick panel can load and draw while the previous app still owns the keyboard.
@@ -3016,9 +2666,9 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     macController.setQuickSize({ height: 80, top: 0, right: 0, bottom: 0, left: 0, drawn: true });
     await new Promise((r) => setTimeout(r, 40));
     expect(order).toEqual(["captureStart"]);
-    expect(macChat.win.setOpacity).toHaveBeenLastCalledWith(0);
+    expect(macChat.live.setOpacity).toHaveBeenLastCalledWith(0);
     resolveCapture!(4242);
-    await vi.waitFor(() => expect(macChat.win.setOpacity).toHaveBeenLastCalledWith(1));
+    await vi.waitFor(() => expect(macChat.live.setOpacity).toHaveBeenLastCalledWith(1));
     expect(order).toEqual(["captureStart", "focus"]);
 
     // 2. P2: batteryStillActive forced state + direct calm/lively click override + AC reset
@@ -3042,7 +2692,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     // 3. P2: Win11 hideOnFullScreen polls, hides on full-screen, restores on exit, and stops detector on disable/dispose
     let winFullScreen = true;
-    let winChat: ReturnType<typeof createFakeChatWindow> | null = null;
+    let winChat: ReturnType<typeof createFakeScreen> | null = null;
     let winPrefs: CompanionPrefs = { enabled: true };
     const winStore: CompanionStateStore = {
       load: () => winPrefs,
@@ -3056,8 +2706,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: "home",
       displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      getChatWindow: () => {
-        winChat = createFakeChatWindow();
+      getScreen: () => {
+        winChat = createFakeScreen();
         return winChat.win;
       },
       showMainWindow: vi.fn(),
@@ -3080,9 +2730,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     winFullScreen = true;
     await new Promise((r) => setTimeout(r, 240));
     expect(winController.getState().overlayVisible).toBe(true);
-    winController.chatReady();
-    await new Promise((r) => setTimeout(r, 60));
     winController.talk({ event: { type: "planning", on: true } });
+    winController.chatReady({ drawn: winController.getChatTarget().veil! });
     winController.setDeck({ rects: [], moving: true, drawn: true });
     expect(isAdmiralOnDeck(winController.getState())).toBe(true);
     winChat!.emit("blur");
@@ -3098,7 +2747,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
   });
 
   it("keeps the screen reachable without an avatar, server or shortcut", () => {
-    const chat = createFakeChatWindow();
+    const chat = createFakeScreen();
     const controller = createCompanionController({
       platform: "darwin",
       store: createInMemoryCompanionStore({ enabled: true, snoozed: true, chatSize: { width: 520, height: 700 } }),
@@ -3107,18 +2756,23 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialHomeConnectionId: null,
       displays: createFakeDisplays({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }).source,
       createOverlayWindow: vi.fn(),
-      getChatWindow: () => chat.win,
+      getScreen: () => chat.win,
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
+    // The app has already shown this window over its start screen.
+    chat.win.console.setBounds(controller.getInitialBounds());
+    chat.win.console.show();
     controller.start();
     controller.prepareScreen();
     expect(cardOnScreen(chat, controller)).toEqual({ x: 1440 - 12 - 520, y: 900 - 12 - 700, width: 520, height: 700 });
     controller.setShortcut({ enabled: false });
+    chat.win.console.setBounds({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.closeScreen()).toBe(true);
     controller.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
-    expect(chat.win.isVisible()).toBe(true);
+    expect(chat.live.isVisible()).toBe(true);
     controller.dispose();
   });
 });
@@ -3170,7 +2824,7 @@ describe("companion.openMainWindow argument validation", () => {
         overlays.push(fake);
         return fake.win;
       },
-      getChatWindow: () => createFakeChatWindow().win,
+      getScreen: () => createFakeScreen().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
@@ -3230,7 +2884,7 @@ describe("companion.openMainWindow argument validation", () => {
         : { id: 1, primary: true, workArea: areas[0]!, bounds: areas[0]! }),
       subscribe: () => () => undefined,
     };
-    const targets: Array<{ talk: AdmiralTalk; card: CompanionBounds; hop?: { phase: string; seq: number; anchor: CompanionAnchor | null } }> = [];
+    const targets: Array<{ talk: AdmiralTalk; seat?: CompanionChatTarget["seat"] }> = [];
     const fakeBridge = {
       attach: () => () => undefined,
       emit: (topic: string, payload: unknown) => {
@@ -3245,48 +2899,38 @@ describe("companion.openMainWindow argument validation", () => {
       initialHomeConnectionId: "home",
       displays,
       createOverlayWindow: (wa) => createFakeOverlayWindow(wa).win,
-      getChatWindow: () => createFakeChatWindow().win,
+      getScreen: () => createFakeScreen().win,
       showMainWindow: vi.fn(),
       getBridge: () => fakeBridge,
     });
     try {
       controller.start();
       const liveAnchor: CompanionAnchor = { x: 1180, y: 720, actorSize: 45 };
+      const arriving = { vacant: true, ask: true };
       controller.reportAnchor(liveAnchor);
 
       // Console openChat hops from the live reported anchor and hops back on close.
       expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
-      const chatOpenTarget = targets.at(-1)!;
-      expect(chatOpenTarget.hop).toMatchObject({ phase: "open", anchor: liveAnchor });
-      controller.chatHop({ phase: "drawn", seq: chatOpenTarget.hop!.seq });
-      controller.chatHop({ phase: "landed", seq: chatOpenTarget.hop!.seq });
+      expect(targets.at(-1)!.seat).toMatchObject(arriving);
       controller.talk({ event: { type: "close" } });
-      expect(targets.at(-1)!.hop).toMatchObject({ phase: "close", anchor: liveAnchor });
-      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
-      await vi.advanceTimersByTimeAsync(100);
 
-      // Console openFlow also hops from the live anchor, and preserves user-moved bounds when already open.
       const movedAnchor: CompanionAnchor = { x: 640, y: 500, actorSize: 45 };
       controller.reportAnchor(movedAnchor);
       expect(controller.openFlow({ direct: true })).toEqual({ ok: true });
-      expect(targets.at(-1)!.hop).toMatchObject({ phase: "open", anchor: movedAnchor });
-      controller.chatHop({ phase: "drawn", seq: targets.at(-1)!.hop!.seq });
-      controller.chatHop({ phase: "landed", seq: targets.at(-1)!.hop!.seq });
+      expect(targets.at(-1)!.seat).toMatchObject(arriving);
       controller.talk({ event: { type: "close" } });
-      controller.chatHop({ phase: "gone", seq: targets.at(-1)!.hop!.seq });
-      await vi.advanceTimersByTimeAsync(100);
 
       // Switching displays clears the stale anchor so openChat does not hop from the old display's spot.
       controller.selectDisplay(2);
       expect(controller.openChat({ openMode: "chat" })).toEqual({ ok: true });
-      expect(targets.at(-1)!.hop).toMatchObject({ phase: "idle", anchor: null });
+      expect(targets.at(-1)!.seat?.vacant).toBeUndefined();
       controller.talk({ event: { type: "close" } });
 
       // Entering The World clears live anchor; opening Flow right as World exits opens without a stale hop.
       controller.reportAnchor(liveAnchor);
       controller.setWorldVisible(true, true);
       expect(controller.openFlow({ direct: true })).toEqual({ ok: true });
-      expect(targets.at(-1)!.hop).toMatchObject({ phase: "idle", anchor: null });
+      expect(targets.at(-1)!.seat?.vacant).toBeUndefined();
       controller.talk({ event: { type: "close" } });
 
       // Summon fallback timeout uses the live anchor when visible and omits it when snoozed/cleared.
@@ -3295,7 +2939,7 @@ describe("companion.openMainWindow argument validation", () => {
       await vi.advanceTimersByTimeAsync(700);
       expect(targets.at(-1)!.talk.form).toBe("quick");
       controller.talk({ event: { type: "chat" } });
-      expect(targets.at(-1)!.hop).toMatchObject({ phase: "open", anchor: liveAnchor });
+      expect(targets.at(-1)!.seat).toMatchObject(arriving);
       controller.talk({ event: { type: "close" } });
     } finally {
       controller.dispose();

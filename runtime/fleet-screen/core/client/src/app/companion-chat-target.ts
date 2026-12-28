@@ -41,8 +41,6 @@ export interface AdmiralTalkStore<Extra extends object> {
   /** 창을 가진 쪽의 답보다 먼저 서버를 옮긴다. 앞 서버의 제독을 부른 요청은 새 서버로 가져가지 않는다. */
   moveServer(connectionId: string): void;
   update(patch: Partial<Extra>): void;
-  /** 화면에 이미 옮겨 그린 값을 적어만 둔다. 구독자에게 알리지 않고, 다음에 그릴 때 읽힌다. */
-  note(patch: Partial<Extra>): void;
 }
 
 /**
@@ -95,10 +93,6 @@ export function createAdmiralTalkStore<Extra extends object>(
       if (next === rest) return;
       rest = next;
       emit();
-    },
-    note(patch) {
-      rest = { ...rest, ...patch };
-      snapshot = { ...talk, ...rest };
     },
   };
 }

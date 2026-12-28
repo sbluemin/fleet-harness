@@ -233,7 +233,6 @@ export type OwnScreenCompanionPort = Pick<
   | "getShortcut"
   | "getOverlayBootstrapData"
   | "getChatTarget"
-  | "toggleWorkArea"
   | "enter"
   | "setEnabled"
   | "setShortcut"
@@ -248,7 +247,6 @@ export type OwnScreenCompanionPort = Pick<
   | "setPreferences"
   | "selectDisplay"
   | "dragToDisplay"
-  | "stood"
   | "displayDrawn"
   | "reportAnchor"
   | "setPointerPassthrough"
@@ -258,10 +256,6 @@ export type OwnScreenCompanionPort = Pick<
   | "pickImages"
   | "pointerPressed"
   | "wordsShown"
-  | "resizeChat"
-  | "moveChat"
-  | "enlargeChat"
-  | "chatHop"
   | "chatSeat"
   | "avatarFlight"
   | "chatReady"
@@ -367,7 +361,15 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     };
   };
 
-  const readCutouts = (): BridgeTitleBarCutouts => ({ bandHeight, leading: null, trailing: null });
+  const readCutouts = (): BridgeTitleBarCutouts => {
+    const win = deps.getWindow();
+    return computeTitleBarCutouts({
+      platform: deps.platform,
+      fullscreen: win && !win.base.isDestroyed() ? win.base.isFullScreen() : false,
+      zoomFactor: win && !win.consoleContents.isDestroyed() ? win.consoleContents.getZoomFactor() : 1,
+      bandHeight,
+    });
+  };
 
   const readInsets = (): BridgeInsets => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
@@ -393,7 +395,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
   };
 
   const applyNativeAppearance = (): void => {
-    // 카드 밖은 테마와 관계없이 투명해야 한다.
     deps.onAppearanceChanged?.(appearance, backdropTransparent);
   };
 
@@ -495,7 +496,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         }
         return { ok: true as const };
       }
-      deps.companion?.toggleWorkArea();
+      const base = deps.getWindow()?.base;
+      if (base && !base.isDestroyed()) {
+        if (base.isMaximized()) base.unmaximize();
+        else base.maximize();
+      }
       return { ok: true as const };
     },
 
@@ -800,16 +805,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.pickImages": () => deps.companion?.pickImages() ?? { files: [] },
 
-    "companion.resizeChat": (input) => {
-      if (deps.companion) return deps.companion.resizeChat(input);
-      return { ok: true as const };
-    },
-
-    "companion.moveChat": (input) => deps.companion?.moveChat(input) ?? { ok: true as const },
-
-    "companion.enlargeChat": (input) => deps.companion?.enlargeChat(input) ?? { ok: true as const },
-    "companion.chatHop": (input) => deps.companion?.chatHop(input) ?? { ok: true as const },
-
     "companion.chatReady": (input) => {
       if (deps.companion) return deps.companion.chatReady(input);
       return { ok: true as const };
@@ -918,8 +913,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "companion.avatarFlight": (input) => deps.companion?.avatarFlight(input) ?? { ok: true as const },
 
-    "companion.stood": ({ nonce }) => deps.companion?.stood(nonce) ?? { ok: true as const },
-
     "companion.displayDrawn": () => deps.companion?.displayDrawn() ?? { ok: true as const },
 
     "companion.reportAnchor": ({ anchor }) => deps.companion?.reportAnchor(anchor) ?? { ok: true as const },
@@ -978,8 +971,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           state: readWindowState(),
           insets: readInsets(),
           titleBar: {
-            supported: false,
-            supportsBackdropTransparent: false,
+            supported: platform === "darwin" || platform === "win32",
+            supportsBackdropTransparent: platform === "win32",
             cutouts: readCutouts(),
           },
         },

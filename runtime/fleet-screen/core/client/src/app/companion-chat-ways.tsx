@@ -12,20 +12,20 @@ export interface ChatAdmiralWays {
   readonly onFlow?: (() => void) | undefined;
 }
 
-/** 460px 창의 왼쪽에 둘이 나란히 서야 이름표와 닫기 단추를 덮지 않는다. */
+/** 460px 창의 왼쪽에 둘이 나란히 서야 이름표와 창 버튼을 덮지 않는다. */
 const PAIR_WIDTH = 122;
 const widthOf = (count: number): number => count === 2 ? PAIR_WIDTH : admiralWaysWidth(count);
 const GAP = 6;
 const EDGE = 8;
 /** 낮은 창에서는 이름표가 옆에 서므로 갈래는 아래로 간다. `companion-partner.css`의 낮은 창과 같다. */
 const LOW_HEIGHT = 560;
-/** 제독이나 창이 움직이거나, 이름표가 펴져 있거나, 사람이 창을 끌고 있다. */
-const BUSY_SHELL = "[data-gesture], [data-hop-opening], [data-hop-closing], [data-avatar-hop-target], [data-flow-seat]";
+/** 제독이 오가거나 이름표가 펴져 있다. */
+const BUSY_SHELL = "[data-admiral-out], [data-chat-closing], [data-flow-seat]";
 const BUSY_INSIDE = '.companion-partner-list, .companion-partner-flight, .companion-partner > .avatar-context-trigger[aria-expanded="true"]';
 
 interface Placement { readonly side: "left" | "below" | "above"; readonly x: number; readonly y: number; readonly area: { readonly width: number; readonly height: number } }
 
-/** 창 밖은 잘리고 바탕화면에서는 눌리지도 않는다. 왼쪽에 자리가 없거나 닫기 단추를 덮으면 아래에 선다. */
+/** 창 밖은 잘리고 바탕화면에서는 눌리지도 않는다. 왼쪽에 자리가 없거나 창 버튼을 덮으면 아래에 선다. */
 function placeWays(seat: HTMLElement, box: HTMLElement, width: number, above: boolean): Placement | null {
   const shell = seat.closest<HTMLElement>(".companion-chat-shell");
   const parent = box.offsetParent;
@@ -34,11 +34,12 @@ function placeWays(seat: HTMLElement, box: HTMLElement, width: number, above: bo
   const origin = parent.getBoundingClientRect();
   const actor = seat.getBoundingClientRect();
   const { height } = ADMIRAL_WAYS_SIZE;
-  const close = shell.querySelector(".companion-chat-close")?.getBoundingClientRect();
+  const buttons = getComputedStyle(shell.ownerDocument.documentElement);
+  const reserved = (name: string): number => Number.parseFloat(buttons.getPropertyValue(name)) || 0;
   const left = actor.left - GAP - width;
   // 몸은 캔버스의 가운데보다 조금 아래에 있다.
   const top = actor.top + actor.height * 0.66 - height / 2;
-  const blocked = close !== undefined && left < close.right + 2 && top < close.bottom + 2;
+  const blocked = left < reserved("--titlebar-leading-width") + 2 && top < reserved("--titlebar-leading-height");
   const beside = !above && card.height > LOW_HEIGHT && left >= card.left + EDGE && !blocked;
   const x = beside ? left : Math.max(card.left + EDGE, Math.min(actor.left, card.right - EDGE - width));
   const y = above ? actor.top - height - GAP : beside ? top : actor.bottom + 4;

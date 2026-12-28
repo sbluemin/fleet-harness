@@ -226,10 +226,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.talk": () => ({ ok: true }),
     "companion.setQuickSize": () => ({ ok: true }),
     "companion.setDeck": () => ({ ok: true }),
-    "companion.resizeChat": () => ({ ok: true }),
-    "companion.moveChat": () => ({ ok: true }),
-    "companion.enlargeChat": () => ({ ok: true }),
-    "companion.chatHop": () => ({ ok: true }),
     "companion.chatSeat": () => ({ ok: true }),
     "companion.avatarFlight": () => ({ ok: true }),
     "companion.pickImages": () => ({ files: [] }),
@@ -274,7 +270,6 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.dragToDisplay": () => ({ ok: true }),
     "companion.displayDrawn": () => ({ ok: true }),
     "companion.reportAnchor": () => ({ ok: true }),
-    "companion.stood": () => ({ ok: true }),
   };
 }
 
@@ -570,20 +565,16 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.companion).sort()).toEqual([
-      "chatHop",
       "chatReady",
       "chatSeat",
       "closeFlow",
-      "enlargeChat",
       "enter",
       "getState",
-      "moveChat",
       "openChat",
       "openFlow",
       "openMainWindow",
       "pickImages",
       "reportFlowOpen",
-      "resizeChat",
       "setDeck",
       "setEnabled",
       "setPreferences",

@@ -13,8 +13,8 @@ export interface DesktopLifecycleOptions {
   readonly onBeforeQuit?: () => void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 정리했던 부가 창을 복원할 수 있다. */
   readonly onQuitPreparationFailed?: () => void | Promise<void>;
-  /** Dock·트레이·링크가 숨은 창을 꺼내기 전에 채팅을 준비한다. */
-  readonly onReveal?: () => void;
+  /** Dock·트레이·링크가 콘솔을 꺼낸다. 직접 앞에 세웠으면 true를 돌려준다. */
+  readonly onReveal?: () => boolean;
   /** 채팅의 접기 동작이 창까지 숨기는 경우 true를 돌려준다. */
   readonly onClose?: () => boolean;
 }
@@ -64,10 +64,11 @@ export function createDesktopLifecycle(
   const show = async (): Promise<DesktopShellWindow> => {
     const activeWindow = window && !window.isDestroyed() ? window : await ensureWindow();
     if (!quitPreparation) {
-      if (activeWindow.isMinimized?.()) activeWindow.restore();
-      options.onReveal?.();
-      activeWindow.show();
-      activeWindow.focus();
+      if (options.onReveal?.() !== true) {
+        if (activeWindow.isMinimized?.()) activeWindow.restore();
+        activeWindow.show();
+        activeWindow.focus();
+      }
     }
     return activeWindow;
   };

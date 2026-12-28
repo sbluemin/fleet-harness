@@ -250,15 +250,13 @@ describe("mountScreen in a floating window", () => {
     const { connection: home } = createCompanionFixture({ admiral: true });
     home.status.set("reconnecting");
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
-    const onReady = vi.fn();
     act(() => {
       target = { ...openTarget("home", { type: "press" }), measured: true };
-      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell, onReady });
+      handle = mountScreen(root, slots, { initialTarget: target, onTalk: tell });
     });
     await vi.waitFor(async () => {
       await flushUi(20);
       expect(root.querySelector('[data-companion-admiral-state="reconnecting"]')).toBeTruthy();
-      expect(onReady).toHaveBeenCalled();
     });
     act(() => home.status.set("open"));
     await vi.waitFor(async () => {
@@ -493,7 +491,6 @@ describe("mountScreen in a floating window", () => {
     });
     const { slots } = createFakeScreenSlots({ connections: [home], home, preferred: "home" });
     const onClose = vi.fn();
-    const onMove = vi.fn();
     const planningCalls: boolean[] = [];
     act(() => {
       target = openTarget("home");
@@ -504,7 +501,6 @@ describe("mountScreen in a floating window", () => {
           if (event.type === "close") onClose();
           else tell(event);
         },
-        onMove,
       });
     });
     const resume = () => vi.waitFor(async () => {
@@ -535,19 +531,6 @@ describe("mountScreen in a floating window", () => {
     boardKey();
     await flushUi();
     expect(flow()).not.toBeNull();
-    // The empty part of Flow's top row moves the window; what is pressed inside it does not.
-    const bar = flow()!.querySelector<HTMLElement>(".command-board-shell-bar")!;
-    const drag = (from: Element) => {
-      onMove.mockClear();
-      const send = (type: string, x: number, buttons: number) => from.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons, clientX: x, clientY: 20 }));
-      act(() => { send("pointerdown", 100, 1); send("pointermove", 160, 1); send("pointerup", 160, 0); });
-      return onMove.mock.calls.map(([move]) => move.phase);
-    };
-    expect(drag(bar)).toEqual(["start", "move", "end"]);
-    const panel = bar.appendChild(document.createElement("div"));
-    panel.setAttribute("role", "dialog");
-    expect(drag(panel)).toEqual([]);
-    panel.remove();
     boardKey();
     await flushUi();
     expect(flow()).toBeNull();
@@ -1434,18 +1417,6 @@ describe("mountScreen in a floating window", () => {
     act(() => handle!.setTarget(structuredClone(target)));
     await flushUi();
     expect(shownAsk()).toBe("shared");
-
-    // A drag step only slides the card. Any later change still puts it where the window's owner says, even back at the start.
-    const card = root.querySelector<HTMLElement>("[data-companion-chat-root]")!;
-    const at = () => [card.style.left, card.style.top];
-    const { x, y } = target.card;
-    act(() => handle!.setTarget({ ...structuredClone(target), card: { ...target.card, x: x + 40, y: y + 15 } }));
-    expect(at()).toEqual([`${x + 40}px`, `${y + 15}px`]);
-    expect(shownAsk()).toBe("shared");
-    act(() => handle!.setTarget({ ...structuredClone(target), enlarge: "can" }));
-    expect(at()).toEqual([`${x}px`, `${y}px`]);
-    act(() => handle!.setTarget(structuredClone(target)));
-    await flushUi();
 
     // Reopening before the Commodore's questions arrive keeps the unsent answer.
     let release = () => {};

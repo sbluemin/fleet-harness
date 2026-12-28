@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import { latestMove } from "./window-host.js";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("@fleet-console/screen/companion", async (original) => ({
@@ -39,34 +38,4 @@ it("treats a chat left behind another app as closed, so the desktop Admiral keep
   expect(chatOpen()).toBe(false);
   stateChanged(state(true));
   expect(chatOpen()).toBe(true);
-});
-
-it("keeps one window move in flight without losing the newest place, the drop or a display crossing", async () => {
-  const sent: unknown[] = [];
-  let settle: Array<(failed?: boolean) => void> = [];
-  const move = latestMove((step) => {
-    sent.push(step);
-    return new Promise<void>((resolve, reject) => { settle.push((failed) => { if (failed) reject(new Error("rate_limited")); else resolve(); }); });
-  });
-  const answer = async (failed?: boolean) => {
-    const [first, ...rest] = settle;
-    settle = rest;
-    first!(failed);
-    await new Promise((resolve) => { setTimeout(resolve); });
-  };
-  move({ x: 0, y: 0, phase: "start" });
-  move({ x: 1, y: 0, phase: "move" });
-  move({ x: 2, y: 0, phase: "move", dragging: true });
-  move({ x: 3, y: 0, phase: "move" });
-  expect(sent).toEqual([{ x: 0, y: 0, phase: "start" }]);
-  await answer();
-  expect(sent.slice(1)).toEqual([{ x: 3, y: 0, phase: "move", dragging: true }]);
-  // A rejected step must not hold back the drop, and the next drag starts after it.
-  move({ x: 4, y: 0, phase: "move" });
-  move({ x: 5, y: 0, phase: "end" });
-  move({ x: 5, y: 0, phase: "start" });
-  await answer(true);
-  await answer();
-  await answer();
-  expect(sent.slice(2)).toEqual([{ x: 4, y: 0, phase: "move" }, { x: 5, y: 0, phase: "end" }, { x: 5, y: 0, phase: "start" }]);
 });

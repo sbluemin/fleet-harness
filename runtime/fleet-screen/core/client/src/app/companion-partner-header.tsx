@@ -12,7 +12,6 @@ import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.j
 import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
-import { claimChatOpenHopForWelcome } from "./companion-chat-hop.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";
 import "./companion-partner.css";
@@ -194,7 +193,8 @@ function useRiseFromWelcome(rowRef: RefObject<HTMLElement | null>, avatarRef: Re
   const origin = useRef<DOMRectReadOnly | null | undefined>(undefined);
   useLayoutEffect(() => {
     if (origin.current === undefined) origin.current = takeAdmiralWelcomeAvatarRect();
-    if (claimChatOpenHopForWelcome()) return undefined;
+    // 바탕화면에서 아직 들어오는 중이면 새 자리로 바로 방향을 튼다.
+    if (avatarRef.current?.closest("[data-admiral-out]")) return undefined;
     const from = origin.current;
     const avatar = avatarRef.current;
     if (!from || !avatar || typeof avatar.animate !== "function" || motionReduced(avatar.ownerDocument)) return undefined;

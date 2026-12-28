@@ -6,7 +6,7 @@ import type { CompanionBounds } from "@fleet-console/protocol/features/workspace
 import { COMPANION_BRIDGE_ACTIONS } from "../bridge/companion.js";
 import {
   createCompanionController,
-  type CompanionChatWindowLike,
+  type CompanionScreenLike,
   type CompanionOverlayWindowLike,
 } from "../src/companion-controller.js";
 import type { ScreenBridge } from "../src/screen-bridge.js";
@@ -28,9 +28,13 @@ function fakeWindow() {
     isDestroyed: () => false,
     isVisible: () => visible,
     isFocused: () => visible,
+    isMaximized: () => false,
+    isFullScreen: () => false,
     getBounds: () => bounds,
+    getContentBounds: () => bounds,
+    getNormalBounds: () => bounds,
     setBounds: (next: CompanionBounds) => { bounds = next; },
-    setViewport() {}, setShape() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
+    setShape() {}, setOpacity() {}, setAlwaysOnTop() {}, setVisibleOnAllWorkspaces() {}, setIgnoreMouseEvents() {},
     show: () => { visible = true; },
     showInactive: () => { visible = true; },
     focus() {}, blur() {},
@@ -45,7 +49,15 @@ function fakeWindow() {
 /** 바탕화면의 진짜 제어기를, 오버레이와 채팅 창이 하는 대로 부른다. */
 function desktopHost() {
   const overlay = fakeWindow();
-  const chat = fakeWindow();
+  const consoleWindow = fakeWindow();
+  const panel = fakeWindow();
+  let chat = consoleWindow;
+  const screen = {
+    webContents: consoleWindow.window.webContents,
+    console: consoleWindow.window,
+    panel: panel.window,
+    host: (where: "console" | "panel") => { chat = where === "panel" ? panel : consoleWindow; },
+  };
   let press = (): void => undefined;
   const controller = createCompanionController({
     platform: "win32",
@@ -56,7 +68,7 @@ function desktopHost() {
     initialMainWindowVisible: false,
     displays: { getPrimaryWorkArea: () => WORK_AREA, subscribe: () => () => undefined },
     createOverlayWindow: () => overlay.window as unknown as CompanionOverlayWindowLike,
-    getChatWindow: () => chat.window as unknown as CompanionChatWindowLike,
+    getScreen: () => screen as unknown as CompanionScreenLike,
     showMainWindow() {},
     globalShortcut: { register: (_accelerator, run) => { press = run; return true; }, unregister() {} },
     getBridge: () => ({
@@ -82,7 +94,7 @@ function desktopHost() {
       else tell(event);
     },
     talk: () => controller.getChatTarget().talk,
-    isShown: chat.isVisible,
+    isShown: () => chat.isVisible(),
     /** 접히는 갑판은 다 내려간 뒤에 창을 돌려준다. 접히는 중이 아니면 아무 일도 없다. */
     deckGone: () => { if (!controller.getState().chatOpen) controller.setDeck({ rects: [], moving: false, gone: true }); },
     dispose: () => controller.dispose(),
@@ -98,7 +110,7 @@ describe("Admiral talk contract on the desktop", () => {
         host.does(does);
         host.deckGone();
         // 제독 곁의 말이 이어받는 동안 비운 창이 잠깐 남는다.
-        vi.advanceTimersByTime(300);
+        vi.advanceTimersByTime(400);
         return { does, view: admiralTalkContractView(host.talk()), window: host.isShown() };
       });
       // 데스크톱의 콘솔은 같은 채팅 카드에서 열린다.

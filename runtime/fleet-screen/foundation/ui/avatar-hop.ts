@@ -33,13 +33,8 @@ export type AvatarHopTarget = AvatarHopSpot | (() => AvatarHopSpot | null);
 /** 이동이 끝난 이유. `arrived`만 실제 도착이고, 교체·중단은 `cancelled`, 화면 사라짐은 `disposed`다. */
 export type AvatarHopOutcome = "arrived" | "cancelled" | "disposed";
 
-/** 처음 `start`의 출발은 `"from"`, 도착은 `"to"`이며 여러 번 `reverse()`해도 기준이 유지된다. */
-export type AvatarHopSide = "to" | "from";
-
 export interface AvatarHopResult {
   readonly outcome: AvatarHopOutcome;
-  /** 도착한(또는 향하던) 쪽. */
-  readonly at: AvatarHopSide;
   /** 끝난 순간 그려진 자리. 아직 자리를 알지 못해 기다리다 끝났으면 `null`. */
   readonly spot: AvatarHopSpot | null;
 }
@@ -74,19 +69,9 @@ export interface AvatarHopStartOptions {
   readonly onDone?: (result: AvatarHopResult) => void;
 }
 
-export interface AvatarHopReverseOptions extends Omit<AvatarHopStartOptions, "from" | "to"> {
-  /** 되돌아갈 자리를 새로 넘기거나 함수로 다시 읽을 때 쓴다. 생략하면 직전 끝점(함수 포함)을 쓴다. */
-  readonly to?: AvatarHopTarget;
-}
-
 export interface AvatarHopHandle {
   /** 새 이동을 시작한다. 뛰는 중이면 이전 이동에 `cancelled`를 한 번 알리고 현재 자리·크기에서 방향을 바꾼다. */
   start(options: AvatarHopStartOptions): void;
-  /**
-   * 현재 보이는 자리·크기에서 반대 끝점으로 바로 되돌아간다. 연속 호출해도 원래 양 끝점(`"from"`/`"to"`)을 유지하고,
-   * 아직 도착 자리를 기다리는 중이면 바로 `"from"` 도착(`arrived`)으로 끝난다.
-   */
-  reverse(options?: AvatarHopReverseOptions): void;
   /** 진행 중인 이동을 멈추고 `cancelled`를 한 번 알린다. 현재 보이는 자리와 크기는 유지한다. */
   cancel(): void;
   /** 지금 화면에 보이는 자리(`base() + 현재 이동량`). 시작 전이면 `null`. */
@@ -174,7 +159,6 @@ interface ActiveFlight {
   readonly fromLineY: number;
   readonly fromLift: number;
   readonly to: AvatarHopTarget;
-  readonly at: AvatarHopSide;
   readonly kind: AvatarHopKind;
   readonly durationMs: number | undefined;
   readonly rest: AvatarHopRest;
@@ -205,8 +189,6 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
   let active: ActiveFlight | null = null;
   let offset: Offset = ZERO_OFFSET;
   let lift = 0;
-  let pair: { readonly from: AvatarHopTarget; readonly to: AvatarHopTarget } | null = null;
-  let lastSide: AvatarHopSide = "to";
 
   const visibleSpot = (base: AvatarHopSpot): AvatarHopSpot => ({
     x: base.x + offset.dx,
@@ -280,7 +262,7 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       stopFrame();
       setWatchingHidden(false);
     }
-    flight.onDone?.({ outcome, at: flight.at, spot });
+    flight.onDone?.({ outcome, spot });
   };
 
   const nowMs = (): number => view?.performance?.now() ?? Date.now();
@@ -372,11 +354,9 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
   const launch = (
     startOptions: Omit<AvatarHopStartOptions, "from" | "to">,
     to: AvatarHopTarget,
-    at: AvatarHopSide,
     fromSpot: AvatarHopSpot,
     fromLineY: number,
     fromLift: number,
-    nextPair: { readonly from: AvatarHopTarget; readonly to: AvatarHopTarget },
   ): void => {
     if (disposed) return;
     const previous = active;
@@ -387,7 +367,6 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       fromLineY,
       fromLift,
       to,
-      at,
       kind: startOptions.kind ?? "hop",
       durationMs: startOptions.durationMs,
       rest: startOptions.rest ?? "auto",
@@ -404,10 +383,8 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       lastTo: null,
       settled: false,
     };
-    // 이전 onDone 안에서 다시 start()/reverse()/cancel()을 불러도 안쪽 이동이 덮이지 않게 새 이동을 먼저 세운다.
+    // 이전 onDone 안에서 다시 start()/cancel()을 불러도 안쪽 이동이 덮이지 않게 새 이동을 먼저 세운다.
     active = flight;
-    pair = nextPair;
-    lastSide = at;
     if (previous) settle(previous, "cancelled", previousSpot);
     if (flight.settled || active !== flight || disposed) return;
     const target = readTarget(flight.to);
@@ -427,63 +404,7 @@ export function createAvatarHop(element: HTMLElement, options: AvatarHopOptions)
       const fromSpot = explicitFrom ? readSpot(startOptions.from!) : visibleSpot(base);
       const fromLift = explicitFrom ? 0 : lift;
       const fromLineY = fromSpot.y + fromLift;
-      const nextPair = { from: startOptions.from ?? fromSpot, to: startOptions.to };
-      launch(startOptions, startOptions.to, "to", fromSpot, fromLineY, fromLift, nextPair);
-    },
-    reverse(reverseOptions = {}) {
-      if (!pair || disposed) return;
-      const previous = active;
-      const nextSide: AvatarHopSide = lastSide === "to" ? "from" : "to";
-      const nextTarget = reverseOptions.to ?? pair[nextSide];
-      const nextPair = reverseOptions.to !== undefined
-        ? (nextSide === "from" ? { ...pair, from: reverseOptions.to } : { ...pair, to: reverseOptions.to })
-        : pair;
-      const base = readSpot(options.base);
-      // 아직 출발 자리를 떠나지 못한 대기 중이면 바로 반대쪽 도착으로 끝낸다.
-      if (previous && previous.startTime === null) {
-        const previousSpot = started ? visibleSpot(base) : null;
-        const land = readTarget(nextTarget) ?? previous.from;
-        const arrivedFlight: ActiveFlight = {
-          from: previous.from,
-          fromLineY: previous.fromLineY,
-          fromLift: previous.fromLift,
-          to: nextTarget,
-          at: nextSide,
-          kind: reverseOptions.kind ?? "fold",
-          durationMs: reverseOptions.durationMs,
-          rest: reverseOptions.rest ?? "auto",
-          reduced: true,
-          maxStepMs: undefined,
-          onDone: reverseOptions.onDone,
-          duration: 0,
-          maxWallMs: 0,
-          startTime: null,
-          lastTickTime: 0,
-          elapsedMs: 0,
-          lastTo: land,
-          settled: false,
-        };
-        active = arrivedFlight;
-        pair = nextPair;
-        lastSide = nextSide;
-        settle(previous, "cancelled", previousSpot);
-        if (arrivedFlight.settled || active !== arrivedFlight || disposed) return;
-        applyRest(land, readSpot(options.base), arrivedFlight.rest);
-        settle(arrivedFlight, "arrived", land);
-        return;
-      }
-      const fromSpot = visibleSpot(base);
-      const fromLift = lift;
-      const fromLineY = fromSpot.y + fromLift;
-      launch(
-        { ...reverseOptions, kind: reverseOptions.kind ?? "fold" },
-        nextTarget,
-        nextSide,
-        fromSpot,
-        fromLineY,
-        fromLift,
-        nextPair,
-      );
+      launch(startOptions, startOptions.to, fromSpot, fromLineY, fromLift);
     },
     cancel() {
       const previous = active;

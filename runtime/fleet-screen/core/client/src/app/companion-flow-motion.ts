@@ -3,7 +3,7 @@
  * 하나씩 바꿔 끼우면 그때마다 창의 층이 새로 나뉘어 큰 창에서 한 장씩 빈다. 끝에 한 번만, 진짜가 화면에 오른 뒤에 복사본을 걷는다.
  * 모든 움직임이 한 시간축에 있어, 도중에 다시 누르면 방향만 뒤집어 지금 보이는 곳에서 되돌아간다.
  */
-import { findChatAdmiral, flyChatSeat, type ChatSeat } from "./companion-chat-hop.js";
+import { findChatAdmiral, flyChatSeat, type ChatSeat } from "./companion-chat-seat.js";
 import { pictureOf } from "./companion-partner-header.js";
 
 export type FlowScene = "chat" | "flow";
@@ -15,8 +15,6 @@ const GATHER_AT_MS = 90;
 const DEAL_AT_MS = 360;
 /** 창이 플로우로 열리면 뛰어드는 제독이 떠나고 이만큼 뒤에, 내려앉기 직전부터 펼친다. */
 const OPENING_DEAL_MS = 200;
-/** 제독이 끝내 떠나지 못해도 카드는 나온다. 창을 여는 이동의 한도와 같다. */
-const OPENING_LEAVE_LIMIT_MS = 2_000;
 /** 하나씩 늦추는 간격과, 많을 때 모두 합한 한도. */
 const PACE_MS = 30;
 const SPREAD_MS = 230;
@@ -231,7 +229,6 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   running.add(clock);
 
   const origin = air.getBoundingClientRect();
-  // 크게 펼친 창이 줄어드는 동안에도 제독이 선 왼쪽 아래를 기준으로 난다.
   air.style.cssText = `inset: auto auto 0 0; width: ${origin.width}px; height: ${origin.height}px;`;
   const seat = admiral.getBoundingClientRect();
   const hand = { x: seat.left - origin.left + seat.width / 2, y: seat.top - origin.top + seat.height / 2 };
@@ -268,7 +265,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
 
   // 제독은 왼쪽 아래에서 거두고 펼친 뒤에야 대화로 돌아간다. 앉은 제독은 `data-flow-seat`이 가리키는 한 자리에만 보이고,
   // 나는 동안(`air`)에는 비행 아바타가 제독이다.
-  const managed = !fresh && !shell.dataset.hopOpening && !shell.dataset.hopClosing;
+  const managed = !fresh && shell.dataset.admiralOut === undefined && shell.dataset.chatClosing === undefined;
   let beat = 0;
   let heading: ChatSeat = first === "flow" ? "chat" : "corner";
   let flying = false;
@@ -291,7 +288,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   const canSit = (seat: ChatSeat): boolean => seat === "corner";
   const settle = (): void => { if (land && canSit(heading)) land(); };
   const steer = (): void => {
-    if (shell.dataset.hopLeaving || shell.dataset.hopClosing) return;
+    if (shell.dataset.chatClosing !== undefined) return;
     const seat = seatNow();
     if (seat !== heading) {
       heading = seat;
@@ -388,6 +385,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
     delete shell.dataset.flowMoving;
     air.ownerDocument.removeEventListener("visibilitychange", finish);
     leaving.disconnect();
+    view.removeEventListener("resize", finish);
     lift();
     for (const animation of running) animation.cancel();
     running.clear();
@@ -396,7 +394,7 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
   };
   function finish(): void {
     if (ended) return;
-    const leaving = shell.dataset.hopClosing !== undefined;
+    const leaving = shell.dataset.chatClosing !== undefined;
     if (flying && !land && !leaving && !air.ownerDocument.hidden) {
       waiting = true;
       return;
@@ -433,9 +431,10 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
 
   clock.onfinish = reveal;
   air.ownerDocument.addEventListener("visibilitychange", finish);
-  // 창이 닫히면 비행 아바타가 제독이다. 붙들어 둔 제독을 놓아야 둘이 되지 않는다. 사람이 크기를 바꾸면 잰 자리가 맞지 않는다.
-  const leaving = new MutationObserver(() => { if (shell.dataset.hopClosing || shell.dataset.gesture === "resize") finish(); });
-  leaving.observe(shell, { attributes: true, attributeFilter: ["data-hop-closing", "data-gesture"] });
+  // 닫히는 창은 앉은 제독의 자리를 다시 잰다. 붙들어 둔 제독을 놓아야 둘이 되지 않는다. 창의 크기가 바뀌면 잰 자리가 맞지 않는다.
+  const leaving = new MutationObserver(() => { if (shell.dataset.chatClosing !== undefined) finish(); });
+  leaving.observe(shell, { attributes: true, attributeFilter: ["data-chat-closing"] });
+  view.addEventListener("resize", finish);
   if (fresh) deal();
   else schedule();
 
@@ -458,8 +457,8 @@ export function startFlowMotion(parts: FlowMotionParts, first: FlowScene, gather
 }
 
 /**
- * 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 떠난 뒤 뛰어드는 사이에 펼친다.
- * 제독의 첫 장이 늦으면 카드도 함께 기다린다. 뛰어드는 제독이 없으면 바로 펼친다.
+ * 닫혀 있던 창이 플로우로 열린다. 테두리는 창과 함께 보이고, 카드는 제독이 뛰어드는 사이에 펼친다.
+ * 뛰어드는 제독이 없으면 바로 펼친다.
  */
 export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowMotion {
   const { shell } = parts;
@@ -469,11 +468,9 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
   let motion: FlowMotion | null = null;
   let frame = 0;
   let timer = 0;
-  let limit = 0;
   const release = (): void => {
     view.cancelAnimationFrame(frame);
     view.clearTimeout(timer);
-    view.clearTimeout(limit);
     timer = 0;
     flight.disconnect();
     doc.removeEventListener("visibilitychange", wait);
@@ -483,8 +480,8 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
     motion = startFlowMotion(parts, "flow", { pieces: [], admiral: null }, true, onEnd);
   };
   const follow = (): void => {
-    if (shell.dataset.hopOpening === undefined) begin();
-    else if (shell.dataset.hopFlying !== undefined && !timer) timer = view.setTimeout(begin, OPENING_DEAL_MS);
+    if (shell.dataset.admiralArriving === undefined) begin();
+    else timer ||= view.setTimeout(begin, OPENING_DEAL_MS);
   };
   const flight = new MutationObserver(follow);
   /** 숨어 있던 창은 보인 때부터 본다. */
@@ -494,11 +491,10 @@ export function openFlowMotion(parts: FlowMotionParts, onEnd: () => void): FlowM
       doc.addEventListener("visibilitychange", wait);
       return;
     }
-    limit = view.setTimeout(begin, OPENING_LEAVE_LIMIT_MS);
     // 창을 여는 비행은 이 그리기에서 함께 정해진다. 한 장 뒤에도 없으면 숨긴 제독처럼 비행 없이 열린 것이다.
     frame = view.requestAnimationFrame(() => {
       frame = view.requestAnimationFrame(() => {
-        flight.observe(shell, { attributes: true, attributeFilter: ["data-hop-opening", "data-hop-flying"] });
+        flight.observe(shell, { attributes: true, attributeFilter: ["data-admiral-arriving"] });
         follow();
       });
     });

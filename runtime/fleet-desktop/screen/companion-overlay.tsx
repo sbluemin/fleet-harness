@@ -120,7 +120,6 @@ export interface CompanionOverlayBridgeApi {
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
     readonly dragToDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
-    readonly stood?: ((args: { readonly nonce: number }) => Promise<unknown>) | undefined;
     readonly avatarFlight?: ((args: { readonly seq: number; readonly phase: "drawn" | "landed" }) => Promise<unknown>) | undefined;
     readonly displayDrawn?: (() => Promise<unknown>) | undefined;
     readonly reportAnchor?: ((args: { readonly anchor: CompanionAnchorPoint | null }) => Promise<unknown>) | undefined;
@@ -438,9 +437,6 @@ export function mountCompanionOverlayDocument(
           void bridge.companion.savePosition?.({ ...position, anchor }).catch(() => {});
         },
         onDragToDisplay: dragToDisplay && ((displayId) => dragToDisplay({ displayId })),
-        onStood(nonce) {
-          void bridge.companion.stood?.({ nonce }).catch(() => {});
-        },
         onSeatFlight(step) {
           void bridge.companion.avatarFlight?.(step).catch(() => {});
         },

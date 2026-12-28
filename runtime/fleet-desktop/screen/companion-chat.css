@@ -1,4 +1,4 @@
-/* 창의 그림자는 카드가 그린다. */
+/* 퀵 입력과 갑판 둘레는 비쳐야 한다. 콘솔의 바탕은 화면이 그린다. */
 html[data-view-mode="desktop"],
 html[data-view-mode="desktop"] body,
 html[data-view-mode="desktop"] #app {
@@ -6,6 +6,6 @@ html[data-view-mode="desktop"] #app {
   overflow: hidden;
 }
 
-.companion-chat-shell[data-pointer-move] {
-  --companion-chat-drag: no-drag;
+.companion-chat-card[data-form="chat"] {
+  --companion-chat-drag: drag;
 }

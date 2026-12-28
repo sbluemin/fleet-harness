@@ -61,8 +61,10 @@ export interface CompanionShortcutPrefs {
 }
 
 export interface CompanionPrefs {
-  /** 사람이 고른 제독 채팅의 크기. */
+  /** 사람이 고른 콘솔 창의 크기. */
   readonly chatSize?: { readonly width: number; readonly height: number };
+  /** 사람이 콘솔 창을 옮겨 놓은 자리. */
+  readonly chatPlace?: { readonly x: number; readonly y: number };
   readonly displayId?: number;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
@@ -198,6 +200,8 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   const chatSize = isRecord(size) && isFiniteNumber(size.width) && size.width > 0 && isFiniteNumber(size.height) && size.height > 0
     ? { width: size.width, height: size.height }
     : undefined;
+  const place = record.chatPlace;
+  const chatPlace = isRecord(place) && isFiniteNumber(place.x) && isFiniteNumber(place.y) ? { x: place.x, y: place.y } : undefined;
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
   const position = isRecord(saved) && isFiniteNumber(saved.xRatio) && isFiniteNumber(saved.yRatio)
@@ -223,6 +227,7 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     enabled,
     ...(snoozed ? { snoozed } : {}),
     ...(chatSize ? { chatSize } : {}),
+    ...(chatPlace ? { chatPlace } : {}),
     ...(displayId !== undefined ? { displayId } : {}),
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),

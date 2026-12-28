@@ -46,7 +46,6 @@
 /* 오른쪽 카드 열은 창을 끄는 영역에서 뺀다. */
 .companion-admiral.conversation-column {
   --conversation-overlay-top: 40px;
-  --context-rail-top: 4px;
 }
 
 .companion-chat-handle {
@@ -468,162 +467,29 @@
 }
 
 /* ── 카드 ──
-   콘솔에서는 화면 위에, 바탕화면에서는 투명한 창 안에 이 카드 하나가 선다. 퀵 입력에서 채팅으로 넓어지는 동안만 움직이고,
-   끌거나 크기를 바꿀 때는 손을 바로 따른다. */
+   퀵 입력은 투명한 패널 안에 이 카드 하나로 서고, 채팅이면 보통 창을 가득 채운다. */
 .companion-chat-shell.companion-chat-card {
   position: absolute;
   border-radius: 14px;
 }
 
-/* 서버 줄 위로 테두리를 두른다. 퀵 입력은 펼친 목록에 선이 지나지 않도록 셸에 그대로 둔다.
-   `contain: layout`으로 콘솔 영역(`.console-area`)과 같은 고정 위치 기준을 맞춰, 포털 팝오버가 카드 안에 선다. */
-.companion-chat-card[data-form="chat"] {
-  box-shadow: var(--companion-chat-drop);
+/* 콘솔은 창을 가득 채우고, 테두리와 그림자는 OS가 그린다.
+   `contain: layout`으로 콘솔 영역(`.console-area`)과 같은 고정 위치 기준을 맞춰, 포털 팝오버가 창 안에 선다. */
+.companion-chat-shell.companion-chat-card[data-form="chat"] {
+  border-radius: 0;
+  box-shadow: none;
   contain: layout;
-}
-
-.companion-chat-card[data-form="chat"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 62;
-  border-radius: inherit;
-  box-shadow: var(--companion-chat-rim);
-  pointer-events: none;
 }
 
 .companion-chat-shell.companion-chat-card { transition: none; }
 .companion-chat-shell.companion-chat-card[data-form="quick"] { justify-content: flex-end; }
 
-/* 플로우를 크게 펼치거나 되돌릴 때만 카드의 변이 이어서 움직인다. */
-.companion-chat-shell.companion-chat-card[data-enlarging]:not([data-gesture]) {
-  transition: left 340ms var(--ease-spring), top 340ms var(--ease-spring), width 340ms var(--ease-spring), height 340ms var(--ease-spring);
-}
-
-/* 퀵 입력에서 채팅까지 이어서 자라는 카드의 면. 본문은 최종 폭으로 놓인 채 그 위에 떠오른다. */
-.companion-chat-shell.companion-chat-growth {
-  /* 퀵 입력 카드의 자리. 카드마다 인라인으로 준다. */
-  --grow-left: 0px;
-  --grow-top: 0px;
-  --grow-width: 0px;
-  --grow-height: 0px;
-  position: absolute;
-  border-radius: 14px;
-  pointer-events: none;
-  animation: companion-chat-grow 340ms var(--ease-spring);
-}
-@keyframes companion-chat-grow {
-  from {
-    left: var(--grow-left);
-    top: var(--grow-top);
-    width: var(--grow-width);
-    height: var(--grow-height);
-    background: var(--popover-face);
-  }
-}
-.companion-chat-shell.companion-chat-card[data-growing] { background: none; box-shadow: none; }
-.companion-chat-card[data-growing]::after { box-shadow: none; }
-
 .companion-chat-card[data-placing] :is(.objective-records-side-bar, .conversation-stage, .conversation-band) {
   transition: none;
 }
-/* 배치 중에는 닫기 단추도 본문과 함께 가린다. 비행 층은 카드 밖에서 계속 움직인다. */
-.companion-chat-card[data-placing][data-widened] { opacity: 0; }
-
-.companion-chat-card[data-growing]:not([data-placing], [data-hop-closing]) { animation: companion-chat-unfold 240ms ease-out; }
-@keyframes companion-chat-unfold {
-  0%, 15% { opacity: 0; }
-}
-
-:root[data-reduce-motion="on"] .companion-chat-shell:is(.companion-chat-growth, .companion-chat-card[data-growing]) { animation: none; }
-:root[data-reduce-motion="on"] .companion-chat-shell.companion-chat-card[data-enlarging] { transition: none; }
-@media (prefers-reduced-motion: reduce) {
-  .companion-chat-shell.companion-chat-growth, .companion-chat-card[data-growing]:not([data-placing], [data-hop-closing]) { animation: none; }
-  .companion-chat-shell.companion-chat-card[data-enlarging] { transition: none; }
-}
-
 /* 높이를 재기 전의 모습은 보이지 않는다. */
 /* 접히는 갑판은 스스로 내려간다. */
 .companion-chat-card:not([data-placed], [data-form="deck"]) { opacity: 0; }
-
-.companion-chat-close {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  -webkit-app-region: no-drag;
-  z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: var(--surface-round-control);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: left var(--duration-base) ease, top var(--duration-base) ease;
-}
-
-/* 대화에서는 사이드바 머리 단추들과 같은 가로줄에 서고, 머리 줄이 낮은 Flow에서는 그 줄에 맞춘다. */
-.companion-chat-shell:has(.companion-flow) > .companion-chat-close {
-  top: 8px;
-}
-
-/* 사이드바가 좁은 열로 접히면 닫기도 그 열(72px)의 가운데 축에 선다. Flow는 사이드바를 덮으므로 제자리를 지킨다. */
-.companion-chat-shell:has(.objective-records-side-bar.is-compact):not(:has(.companion-flow)) > .companion-chat-close {
-  left: 22px;
-}
-
-html[data-viewport-resizing="true"] .companion-chat-close { transition: none; }
-@media (prefers-reduced-motion: reduce) {
-  .companion-chat-close { transition: none; }
-}
-
-.companion-chat-close svg {
-  width: 12px;
-  height: 12px;
-}
-
-.companion-chat-close:hover {
-  background: color-mix(in oklch, var(--text-primary) 10%, var(--surface-round-control));
-  color: var(--text-primary);
-}
-
-.companion-chat-close:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-/* 작전 서랍은 자체 닫기 단추를 쓴다. */
-.companion-chat-card:has(.companion-chat-body.is-drawer-open) > .companion-chat-close {
-  display: none;
-}
-
-@media (forced-colors: active) {
-  .companion-chat-close:focus-visible { outline: 2px solid Highlight; }
-}
-
-.companion-chat-edge {
-  /* 대화의 머리 위에서도 창 이동보다 크기 조절이 먼저다. */
-  -webkit-app-region: no-drag;
-  position: absolute;
-  z-index: 61;
-  touch-action: none;
-}
-
-.companion-chat-edge:is(.is-n, .is-s) { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
-.companion-chat-edge:is(.is-e, .is-w) { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
-.companion-chat-edge.is-n { top: 0; }
-.companion-chat-edge.is-s { bottom: 0; }
-.companion-chat-edge.is-e { right: 0; }
-.companion-chat-edge.is-w { left: 0; }
-.companion-chat-edge:is(.is-ne, .is-nw, .is-se, .is-sw) { width: 12px; height: 12px; }
-.companion-chat-edge.is-ne { top: 0; right: 0; cursor: nesw-resize; }
-.companion-chat-edge.is-nw { top: 0; left: 0; cursor: nwse-resize; }
-.companion-chat-edge.is-se { bottom: 0; right: 0; cursor: nwse-resize; }
-.companion-chat-edge.is-sw { bottom: 0; left: 0; cursor: nesw-resize; }
 
 /* ── 퀵 입력 ──
    채팅과 같은 화면에서 머리와 대화만 걷은 모습이다. 입력창을 새로 만들지 않아 넓어져도 쓰던 글, 커서, 조합이 이어진다.

@@ -14,10 +14,8 @@ import {
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
-  COMPANION_CHAT_EDGES,
   type AdmiralWaysPlacement,
   type CompanionBounds,
-  type CompanionChatEdge,
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { isValidConnectionId } from "./connections.js";
@@ -140,7 +138,7 @@ export interface CompanionStateSnapshot {
   readonly chatConnectionId: string | null;
   /** 갑판에 제독이 함께 선다. 갑판이 걷힐 때까지 바탕화면의 제독은 내린다. */
   readonly chatPlanning: boolean;
-  /** 채팅 창이 제독 아바타를 쥐고 있다(열기 비행·열림·닫기 비행). 내려놓을 때까지 바탕화면의 제독은 숨는다. */
+  /** 콘솔 창 안에 제독이 앉아 있다. 그동안 바탕화면의 제독은 숨는다. */
   readonly chatAvatarHeld?: boolean;
   /** 채팅 창이 그려져 앞에 있다. 퀵 입력은 카드가 제자리에 그려진 뒤에야 참이다. */
   readonly chatInFront: boolean;
@@ -200,10 +198,8 @@ export interface CompanionChatTarget {
   readonly folding?: true;
   /** 작전 입안의 갑판이 설 자리. */
   readonly deck?: CompanionDeckTarget;
-  /** 채팅 여닫기 아바타 이동 정보. */
-  readonly hop?: CompanionChatHopTarget;
-  /** 카드를 잠시 크게 펼칠 수 있거나(`can`) 펼쳐 두었다(`on`). 키울 자리가 없으면 없다. */
-  readonly enlarge?: "can" | "on";
+  /** 콘솔이 닫히는 중이다. 제독이 떠날 때까지 보던 화면을 그대로 둔다. */
+  readonly chatClosing?: true;
   /** 콘솔에서 보낸 플로우 열기·닫기 요청. */
   readonly flowRequest?: CompanionFlowRequest;
   /** 가린 창의 번호. 이 상태의 그림이 화면에 오르면 `chatReady`의 `drawn`으로 돌려준다. */
@@ -212,7 +208,7 @@ export interface CompanionChatTarget {
   readonly returned?: number;
   /**
    * 채팅 안에서 제독이 앉는 자리. `vacant`면 제독이 바탕화면에 나가 있어 비워 둔다. `ask`면 자리를 재어 `chatSeat`으로 알린다.
-   * 둘 다 없이 `seq`만 바뀌면 돌아온 제독을 그린 뒤 `shown`으로 알린다.
+   * 비우거나 돌아와 앉은 그림이 화면에 오르면 `shown`으로 알린다.
    */
   readonly seat?: { readonly seq: number; readonly vacant?: true; readonly ask?: true };
 }
@@ -231,7 +227,7 @@ export interface CompanionAvatarSpot {
   readonly size: number;
 }
 
-/** 채팅을 연 채 다른 앱으로 가면 나오고(`out`), 채팅으로 돌아오면 들어간다(`in`). `seat`은 작업 영역에서 잰 채팅 안의 자리다. */
+/** 창을 열거나 창으로 돌아오면 들어가고(`in`), 닫거나 다른 앱으로 가면 나온다(`out`). `seat`은 작업 영역에서 잰 창 안의 자리다. */
 export interface CompanionAvatarFlight {
   readonly seq: number;
   readonly way: "out" | "in";
@@ -244,32 +240,9 @@ export interface CompanionAvatarFlightInput {
   readonly phase: "drawn" | "landed";
 }
 
-/** `drawn`이 없으면 글을 받을 준비가 됐다는 뜻이다. */
+/** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */
 export interface CompanionChatReadyInput {
-  readonly drawn?: number;
-}
-
-export type CompanionChatHopPhase = "idle" | "open" | "close";
-
-export interface CompanionChatHopTarget {
-  readonly phase: CompanionChatHopPhase;
-  readonly seq: number;
-  /** 작업 영역의 화면 좌표와 크기. */
-  readonly area: CompanionBounds;
-  readonly anchor: CompanionAnchor | null;
-}
-
-export interface CompanionChatHopInput {
-  readonly phase: "leaving" | "drawn" | "landed" | "gone";
-  readonly seq: number;
-}
-
-export interface CompanionMoveChatInput {
-  readonly x: number;
-  readonly y: number;
-  readonly phase: "start" | "move" | "end";
-  /** 아직 끌고 있어 화면 경계를 넘었을 때만 다른 모니터로 옮긴다. */
-  readonly dragging?: true;
+  readonly drawn: number;
 }
 
 export interface CompanionDeckTarget {
@@ -293,6 +266,8 @@ export interface CompanionDeckInput {
   readonly dragging?: true;
   /** 갑판에 선 제독이 그려졌다. 처음 그리는 데 몇 초가 걸릴 수 있어, 그때까지 바탕화면의 제독이 남는다. */
   readonly drawn?: true;
+  /** 갑판에 선 제독의 자리. 작업 영역 왼쪽 위에서 잰다. */
+  readonly star?: CompanionAvatarSpot;
   /** 접는 움직임이 끝났다. 창을 거둔다. */
   readonly gone?: true;
 }
@@ -314,18 +289,6 @@ export interface CompanionQuickSizeInput {
 
 export interface CompanionPickedImages {
   readonly files: readonly { readonly name: string; readonly type: string; readonly data: Uint8Array }[];
-}
-
-export interface CompanionResizeChatInput {
-  readonly edge: CompanionChatEdge;
-  readonly dx: number;
-  readonly dy: number;
-  readonly phase: "start" | "move" | "end";
-}
-
-/** 플로우를 보는 동안만 카드를 키운다. 사람이 고른 크기와 자리는 바꾸지 않는다. */
-export interface CompanionEnlargeChatInput {
-  readonly on: boolean;
 }
 
 export interface CompanionReportAnchorInput {
@@ -591,7 +554,9 @@ function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
   const rects = readShape(raw.rects, MAX_DECK_RECTS);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (!rects || anchor === null || (raw.gone !== undefined && raw.gone !== true) || (raw.dragging !== undefined && raw.dragging !== true) || (raw.drawn !== undefined && raw.drawn !== true)) return null;
-  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.drawn ? { drawn: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+  const star = raw.star === undefined ? undefined : readSpot(raw.star);
+  if (star === null) return null;
+  return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.drawn ? { drawn: true as const } : {}), ...(star ? { star } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
 function validateAnchor(raw: unknown): CompanionAnchor | null {
@@ -660,32 +625,20 @@ function validateQuickSizeArgs(raw: unknown): CompanionQuickSizeInput | null {
   };
 }
 
-function validateResizeChatArgs(raw: unknown): CompanionResizeChatInput | null {
-  if (!isPlainRecord(raw)) return null;
-  const { edge, dx, dy, phase } = raw;
-  if (!isSpan(dx, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD) || !isSpan(dy, MAX_ANCHOR_COORD, -MAX_ANCHOR_COORD)) return null;
-  if (phase !== "start" && phase !== "move" && phase !== "end") return null;
-  const known = COMPANION_CHAT_EDGES.find((item) => item === edge);
-  return known ? { edge: known, dx: Math.round(dx), dy: Math.round(dy), phase } : null;
-}
-
-function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
-  if (!isPlainRecord(raw)) return null;
-  const { phase, seq } = raw;
-  if (phase !== "leaving" && phase !== "drawn" && phase !== "landed" && phase !== "gone") return null;
-  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
-  return { phase, seq };
-}
-
 const isSeq = (raw: unknown): raw is number => typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0;
+
+function readSpot(raw: unknown): CompanionAvatarSpot | null {
+  if (!isPlainRecord(raw) || !isSpan(raw.x, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(raw.y, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(raw.size, 1_000, 1)) return null;
+  return { x: raw.x, y: raw.y, size: raw.size };
+}
 
 function validateChatSeatArgs(raw: unknown): CompanionChatSeatInput | null {
   if (!isPlainRecord(raw) || !isSeq(raw.seq)) return null;
   const { seq, spot, shown } = raw;
   if (shown !== undefined) return shown === true ? { seq, shown } : null;
   if (spot === null) return { seq, spot };
-  if (!isPlainRecord(spot) || !isSpan(spot.x, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(spot.y, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(spot.size, 1_000, 1)) return null;
-  return { seq, spot: { x: spot.x, y: spot.y, size: spot.size } };
+  const read = readSpot(spot);
+  return read && { seq, spot: read };
 }
 
 function validateAvatarFlightArgs(raw: unknown): CompanionAvatarFlightInput | null {
@@ -694,31 +647,7 @@ function validateAvatarFlightArgs(raw: unknown): CompanionAvatarFlightInput | nu
 }
 
 function validateChatReadyArgs(raw: unknown): CompanionChatReadyInput | null {
-  if (raw === undefined) return {};
-  if (!isPlainRecord(raw)) return null;
-  const { drawn, ...rest } = raw;
-  if (Object.keys(rest).length > 0) return null;
-  if (drawn === undefined) return {};
-  return typeof drawn === "number" && Number.isSafeInteger(drawn) && drawn >= 0 ? { drawn } : null;
-}
-
-function validateStoodArgs(raw: unknown): { readonly nonce: number } | null {
-  if (!isPlainRecord(raw)) return null;
-  const { nonce } = raw;
-  return typeof nonce === "number" && Number.isSafeInteger(nonce) && nonce >= 0 ? { nonce } : null;
-}
-
-function validateEnlargeChatArgs(raw: unknown): CompanionEnlargeChatInput | null {
-  return isPlainRecord(raw) && typeof raw.on === "boolean" ? { on: raw.on } : null;
-}
-
-function validateMoveChatArgs(raw: unknown): CompanionMoveChatInput | null {
-  if (!isPlainRecord(raw)) return null;
-  const { x, y, phase, dragging } = raw;
-  if (!isSpan(x, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(y, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD)) return null;
-  if (phase !== "start" && phase !== "move" && phase !== "end") return null;
-  if (dragging !== undefined && dragging !== true) return null;
-  return { x: Math.round(x), y: Math.round(y), phase, ...(dragging ? { dragging: true as const } : {}) };
+  return isPlainRecord(raw) && isSeq(raw.drawn) ? { drawn: raw.drawn } : null;
 }
 
 export function isValidCompanionMotionMode(value: unknown): value is CompanionMotionMode {
@@ -936,38 +865,6 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateDeckArgs,
   }),
-  /** 채팅의 변이나 모서리를 끌고 있다. */
-  resizeChat: defineCompanionAction<"companion.resizeChat", CompanionResizeChatInput, { readonly ok: true }>({
-    name: "companion.resizeChat",
-    budget: { capacity: 240, refillPerSecond: 120 },
-    detachedAllowed: false,
-    allowedRoles: ["main"],
-    validate: validateResizeChatArgs,
-  }),
-  /** 채팅 카드를 끌어 옮기고 있다. */
-  moveChat: defineCompanionAction<"companion.moveChat", CompanionMoveChatInput, { readonly ok: true }>({
-    name: "companion.moveChat",
-    budget: { capacity: 240, refillPerSecond: 120 },
-    detachedAllowed: false,
-    allowedRoles: ["main"],
-    validate: validateMoveChatArgs,
-  }),
-  /** 채팅 카드를 잠시 크게 펼치거나 되돌린다. */
-  enlargeChat: defineCompanionAction<"companion.enlargeChat", CompanionEnlargeChatInput, { readonly ok: true }>({
-    name: "companion.enlargeChat",
-    budget: { capacity: 20, refillPerSecond: 5 },
-    detachedAllowed: false,
-    allowedRoles: ["main"],
-    validate: validateEnlargeChatArgs,
-  }),
-  /** 채팅 여닫기 아바타 이동의 단계(떠날 채비·그림·도착·복귀 완료)를 알린다. */
-  chatHop: defineCompanionAction<"companion.chatHop", CompanionChatHopInput, { readonly ok: true }>({
-    name: "companion.chatHop",
-    budget: { capacity: 120, refillPerSecond: 60 },
-    detachedAllowed: false,
-    allowedRoles: ["main"],
-    validate: validateChatHopArgs,
-  }),
   /** 채팅 안에서 제독이 앉는 자리를 알린다. */
   chatSeat: defineCompanionAction<"companion.chatSeat", CompanionChatSeatInput, { readonly ok: true }>({
     name: "companion.chatSeat",
@@ -1008,7 +905,7 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
-  /** 글을 받을 준비가 됐거나 이번에 연 그림이 화면에 올랐다. 메인 프로세스는 둘 다 올 때까지 창을 투명하게 둔다. */
+  /** 이번에 연 그림이 화면에 올랐다. 메인 프로세스는 그때까지 창을 투명하게 둔다. */
   chatReady: defineCompanionAction<"companion.chatReady", CompanionChatReadyInput, { readonly ok: true }>({
     name: "companion.chatReady",
     budget: { capacity: 20, refillPerSecond: 5 },
@@ -1140,14 +1037,6 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["companion-overlay"],
     validate: validateSelectDisplayArgs,
-  }),
-  /** 채팅으로 떠나려는 제독을 선 자세로 그렸다. */
-  stood: defineCompanionAction<"companion.stood", { readonly nonce: number }, { readonly ok: true }>({
-    name: "companion.stood",
-    budget: { capacity: 30, refillPerSecond: 20 },
-    detachedAllowed: false,
-    allowedRoles: ["companion-overlay"],
-    validate: validateStoodArgs,
   }),
   /** 옮겨 간 창에 제독을 그렸다. */
   displayDrawn: defineCompanionAction<"companion.displayDrawn", Record<string, never>, { readonly ok: true }>({

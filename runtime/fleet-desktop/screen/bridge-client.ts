@@ -249,10 +249,6 @@ export interface DesktopBridgeClient {
     | "talk"
     | "setQuickSize"
     | "setDeck"
-    | "resizeChat"
-    | "moveChat"
-    | "enlargeChat"
-    | "chatHop"
     | "chatSeat"
     | "pickImages"
     | "chatReady"
@@ -496,10 +492,6 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "talk",
     "setQuickSize",
     "setDeck",
-    "resizeChat",
-    "moveChat",
-    "enlargeChat",
-    "chatHop",
     "chatSeat",
     "pickImages",
     "chatReady",
@@ -1647,22 +1639,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async setDeck(input) {
         record("companion.setDeck", input ?? {});
-        return { ok: true as const };
-      },
-      async resizeChat(input) {
-        record("companion.resizeChat", input ?? {});
-        return { ok: true as const };
-      },
-      async moveChat(input) {
-        record("companion.moveChat", input ?? {});
-        return { ok: true as const };
-      },
-      async enlargeChat(input) {
-        record("companion.enlargeChat", input ?? {});
-        return { ok: true as const };
-      },
-      async chatHop(input) {
-        record("companion.chatHop", input ?? {});
         return { ok: true as const };
       },
       async chatSeat(input) {
