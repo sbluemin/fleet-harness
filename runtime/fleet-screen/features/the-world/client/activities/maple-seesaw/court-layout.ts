@@ -21,7 +21,7 @@ export function courtPoint(x: number, z: number): RegionPoint {
 export const courtDistance = (x: number, z: number): number => Math.hypot(x - COURT.x, z - COURT.z);
 
 /** 산책로에서 갈라져 마당으로 드는 길. */
-export const COURT_PATH = [hill(1.8, 17), hill(-2.5, 20), hill(-6.4, 22), hill(-9.6, 22.8)];
+export const COURT_PATH = [hill(1.8, 17), hill(-2.5, 20), hill(-5.6, 21.8), hill(-7.4, 22.4)];
 
 /** 마당 둘레 땅을 바닥 높이로 고르게 잇는다. */
 export function levelCourt(x: number, z: number, natural: number): number {

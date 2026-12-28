@@ -3,7 +3,7 @@ import type { PropSignature } from "../../contract.js";
 
 const TAILS = 9;
 const SEGMENTS = 12;
-const LENGTH = 1.08;
+const LENGTH = 1.16;
 const ROOT_Y = -0.12;
 /** 여우불 하나는 서로 엇갈린 마름모 두 장이다. */
 const ORB_QUADS = 2;
@@ -56,7 +56,7 @@ const nineTailsFlame: PropSignature = (kit) => {
         float flow = .5 + .5 * sin(uv.y * 17. - clock * 2. + across * 2.6);
         vec3 tint = mix(deep, flame, smoothstep(.05, .55, uv.y));
         tint = mix(tint, light, smoothstep(.55, 1., uv.y) * .75 + flow * .22);
-        float alpha = edge * (.34 + .34 * flow) * smoothstep(0., .22, uv.y) * smoothstep(1., .78, uv.y);
+        float alpha = edge * (.5 + .4 * flow) * smoothstep(0., .22, uv.y) * smoothstep(1., .78, uv.y);
         return vec4(tint, alpha);
       }`,
   });
@@ -68,20 +68,22 @@ const nineTailsFlame: PropSignature = (kit) => {
     const beat = wave + tail * 0.7;
     let x = 0, y = ROOT_Y;
     let angle = side * 0.36;
-    let z = -0.17 - Math.abs(side) * 0.004;
+    const base = -0.2 - Math.abs(side) * 0.006;
+    let z = base;
     const reach = LENGTH * (1 - Math.abs(side) * 0.018);
     for (let i = 0; i <= SEGMENTS; i += 1) {
       const t = i / SEGMENTS;
       const bend = side * 0.36 + side * 0.055 * Math.sin(t * Math.PI) + Math.sin(beat - t * 3.4) * 0.34 * t;
       angle = bend;
-      const wide = 0.115 * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.88)) ** 0.8;
+      const wide = 0.13 * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.88)) ** 0.8;
       const at = tail * (SEGMENTS + 1) * 2 + i * 2;
       const nx = Math.cos(angle) * wide, ny = -Math.sin(angle) * wide;
       position.setXYZ(at, x - nx, y - ny, z);
       position.setXYZ(at + 1, x + nx, y + ny, z);
       x += Math.sin(angle) * reach / SEGMENTS;
       y += Math.cos(angle) * reach / SEGMENTS;
-      z -= 0.007 * Math.cos(beat);
+      // 모델 꼬리의 불룩한 뒷면 바깥을 감싸고 지나가야 뒤에서도 보인다.
+      z = base - 0.25 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.08)) - 0.03 * Math.cos(beat - t * 2);
     }
     // 여우불은 꼬리 끝에서 작은 원을 그린다.
     const cx = x + Math.cos(orbit + tail * 1.4) * 0.035;
@@ -99,7 +101,7 @@ const nineTailsFlame: PropSignature = (kit) => {
 
   return {
     node,
-    reach: 1.32,
+    reach: 1.4,
     update({ phase }) {
       const wave = phase(3.2), orbit = phase(4.8);
       for (let tail = 0; tail < TAILS; tail += 1) pose(tail, wave, orbit);
