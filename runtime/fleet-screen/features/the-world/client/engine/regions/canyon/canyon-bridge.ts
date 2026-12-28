@@ -38,7 +38,8 @@ export function buildBridgeGeometry(): BufferGeometry {
     const plank = new BoxGeometry(BRIDGE_DECK_HALF * 2 + (coordRandom(i, 1) - 0.5) * 0.24, 0.12, PLANK_STEP - 0.07);
     plank.applyMatrix4(m.makeRotationX(-slope));
     plank.applyMatrix4(m.makeRotationY((coordRandom(i, 2) - 0.5) * 0.04));
-    plank.translate(0, bridgeDeckY(z) - 0.06, z);
+    // 땅에 얹힌 디딤판은 거친 땅 메쉬에 파묻히지 않게 조금 띄운다.
+    plank.translate(0, bridgeDeckY(z) - (Math.abs(z) > BRIDGE_POST_Z ? 0 : 0.06), z);
     parts.push(painted(plank, 0xd99a5b, 0.82 + coordRandom(i, 3) * 0.36));
   }
 
@@ -73,6 +74,19 @@ export function buildBridgeGeometry(): BufferGeometry {
     const lash = new CylinderGeometry(0.28, 0.28, 0.34, 10);
     lash.translate(p.x, PLATEAU_Y + 1.75, p.z);
     parts.push(painted(lash, 0xf0c27a));
+  }
+  // 디딤판 양옆을 잡아 주는 통나무와 끝의 문턱.
+  for (const end of [-1, 1]) {
+    const length = BRIDGE_END_Z - BRIDGE_POST_Z + 0.5;
+    for (const side of [-1, 1]) {
+      const log = new CylinderGeometry(0.17, 0.19, length, 9);
+      log.rotateX(Math.PI / 2);
+      log.translate(side * (BRIDGE_DECK_HALF + 0.12), PLATEAU_Y + 0.05, end * (BRIDGE_POST_Z + length / 2));
+      parts.push(painted(log, 0x8a5230));
+    }
+    const sill = new BoxGeometry(BRIDGE_DECK_HALF * 2 + 0.7, 0.2, 0.3);
+    sill.translate(0, PLATEAU_Y, end * (BRIDGE_END_Z + 0.12));
+    parts.push(painted(sill, 0x9a5f38));
   }
   for (const z of [-BRIDGE_POST_Z, BRIDGE_POST_Z]) {
     const beam = new BoxGeometry(BRIDGE_DECK_HALF * 2 + 1.1, 0.24, 0.26);

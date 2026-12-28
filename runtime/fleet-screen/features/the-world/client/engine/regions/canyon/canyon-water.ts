@@ -1,28 +1,14 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, GLSL3, ShaderMaterial, Vector4 } from "three";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import type { RegionSharedUniforms } from "../region-contract.js";
-import { coordRandom } from "./canyon-layout.js";
-import { GORGE_END_Z, GORGE_MOUTH_X, GORGE_TIP_S, GORGE_WATER_Y, STREAM, STREAM_HALF, STREAM_Y, gorgePoint } from "./canyon-shape.js";
+import { FALLS, coordRandom } from "./canyon-layout.js";
+import { GORGE_MOUTH_X, GORGE_TIP_S, GORGE_WATER_Y, STREAM, STREAM_HALF, STREAM_Y, gorgePoint } from "./canyon-shape.js";
 
 /** 강·폭포·물보라를 재질 하나로 그린다. 종류는 정점의 `aKind`(0 강, 1 폭포, 2 물보라)로 가른다. */
 export interface CanyonWaterMaterial {
   readonly material: ShaderMaterial;
   advance(dt: number, reducedMotion: boolean): void;
 }
-
-interface Fall {
-  readonly lip: { readonly x: number; readonly z: number };
-  readonly foot: { readonly x: number; readonly z: number };
-  readonly lipY: number;
-  readonly half: number;
-}
-
-const streamEnd = STREAM.at(-1)!;
-/** 서쪽 큰 바위의 폭포, 남쪽 시내가 떨어지는 폭포. */
-const FALLS: readonly [Fall, Fall] = [
-  { lip: { x: -86, z: GORGE_END_Z }, foot: { x: -75.5, z: GORGE_END_Z }, lipY: 22.5, half: 5.6 },
-  { lip: { x: streamEnd.x + 0.8, z: streamEnd.z + 2.9 }, foot: { x: streamEnd.x - 1.2, z: streamEnd.z - 5 }, lipY: STREAM_Y, half: 2.3 },
-];
 
 class WaterMesh {
   private readonly position: number[] = [];
