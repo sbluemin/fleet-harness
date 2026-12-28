@@ -5,6 +5,37 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.382.0] - 2026-12-28
+
+### fleet-console
+
+#### Changed
+- The World's alpine peaks now have sharper ridges, with snow settling in gullies and on layered rock ledges.
+- Dress the Admiral, Commodores, and Commanders in one place in The World. Everyone can wear hats, capes, and trails, and selecting a worn item again takes it off.
+- Conversations, the sidebar, and goal panels respond faster while replies arrive, most noticeably on slower computers.
+- In The World, icons mark places you can interact with. Move closer to see a name and click the sign to use it.
+
+#### Fixed
+- Objective and operation names in chat and the Admiral's thought bubble now follow the phone's theme even when Console uses a different theme.
+- Resizing the window no longer leaves the sidebar expanded or collapsed at the wrong width, or an open menu out of place.
+
+#### Removed
+- The row of server names at the top of the chat no longer appears when a remote machine is connected. Switch machines from the sidebar.
+
+### fleet-desktop
+
+#### Changed
+- The chat window no longer stays on top of other apps. Click another app and it comes to the front while the chat stays open behind it. If the chat is behind another app, the shortcut brings it forward instead of closing it.
+- Switch back to an open chat with Alt+Tab or Cmd+Tab and you can type right away to the Admiral or Commodore you were talking to.
+- Fleet Console quits without the extra wait of several seconds, and opens faster, most noticeably on Windows.
+- On Mac, the Admiral's quick input appears sooner after you press the shortcut or click the Admiral.
+
+#### Fixed
+- On Windows, the shortcut brings back a minimized chat.
+- On Mac, closing the chat returns you to the app you used last, not the one you were in when you opened it.
+- The Admiral no longer covers the first message in a short Companion chat window while a question awaits your answer.
+- Dragging the Fleet window on Windows lags less behind the pointer, most noticeably on slower PCs.
+
 ## [1.381.0] - 2026-12-27
 
 ### fleet-console
