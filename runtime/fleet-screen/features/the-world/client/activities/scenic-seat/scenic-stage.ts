@@ -2,6 +2,7 @@ import { Group, Mesh, MeshStandardMaterial } from "three";
 
 import { createInstancedBucketBuilder, disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { applyAlpineTimber } from "../../engine/regions/alpine/alpine-timber.js";
+import { NAVAL_BASE_ENABLED } from "../../engine/regions/naval-base/layout.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import type {
@@ -125,7 +126,9 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     const wy = ctx.getGroundHeight(coords.x, coords.z);
     const faceYaw = Math.atan2(coords.faceX - coords.x, coords.faceZ - coords.z);
     const standardBench = () => buildBenchGroup(seat, coords.x, wy, coords.z, faceYaw, woodMat, frameMat, cushionMat, lanternMat);
-    const group = seat.regionId === "alpine" || seat.regionId === "springs" ? new Group() : standardBench();
+    // 해군기지 주 부두의 의자는 광장 모델과 함께 배치된다.
+    const ownModel = seat.regionId === "alpine" || seat.regionId === "springs" || (seat.regionId === "harbor" && NAVAL_BASE_ENABLED);
+    const group = ownModel ? new Group() : standardBench();
     if (seat.regionId === "springs") {
       void loadNavalModel(new URL("./springs-seat.glb.gz", import.meta.url)).then(({ scene }) => {
         if (disposed) return disposeObjectTree(scene);

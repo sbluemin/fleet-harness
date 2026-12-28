@@ -13,7 +13,7 @@ import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from ".
 import type { NavalBaseStructure } from "../structures.js";
 import { createFlags } from "./flags.js";
 import {
-  CAFE, type PlazaSite, FLAGS, FOUNTAIN, plazaBounds, PLAZA_LANTERNS, PLAZA_ORIGIN as origin, PLAZA_SITES, STATUES, STREET_TREES,
+  AVENUE_LANTERNS, CAFE, type PlazaSite, FLAGS, FOUNTAIN, plazaBounds, PLANTERS, PLAZA_LANTERNS, PLAZA_ORIGIN as origin, PLAZA_SITES, STATUES, STREET_TREES,
 } from "./plaza-layout.js";
 import { createFountainWater } from "./water.js";
 
@@ -110,16 +110,19 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): L
       const mesh = new Mesh(mergeGeometries(geometries), material);
       for (const geometry of geometries) geometry.dispose();
       mesh.receiveShadow = shadows;
-      mesh.castShadow = shadows && name !== "glow" && name !== "pane";
+      // 잎과 꽃잎의 그림자는 안쪽 덩어리가 대신한다.
+      mesh.castShadow = shadows && name !== "glow" && name !== "pane" && name !== "leaf";
       group.add(mesh);
     }
   }
   const near = new Group();
   const far = new Group();
   // 시작 자리에서는 등 뒤의 분수와 안벽을 그리지 않도록 세 구역으로 나눈다.
-  const quay = PLAZA_SITES.filter(p => p.x > 380);
+  // 멀리 떨어진 전망대 의자도 따로 묶어, 그 앞에서 안벽 전체를 그리지 않는다.
+  const quay = PLAZA_SITES.filter(p => p.x > 380 && p.x < 400);
   const inland = PLAZA_SITES.filter(p => p.x <= 380);
   batch(near, quay, true);
+  batch(near, PLAZA_SITES.filter(p => p.x >= 400), true);
   batch(near, inland.filter(p => p.z < -20), true);
   batch(near, inland.filter(p => p.z >= -20), true);
   batch(far, [{ model: "Far", ...origin }], false);
@@ -144,6 +147,12 @@ export const plaza: NavalBaseStructure = {
     });
     for (const { x, z } of STREET_TREES) addContactShadow(ctx, buckets, x, z, 1.5, 1.5, 0, 0.05);
     for (const { x, z } of PLAZA_LANTERNS) ctx.architecture.lampGroundAnchors.push(new Vector3(x, base.plazaY, z));
+    for (const { x, z } of PLANTERS) addContactShadow(ctx, buckets, x, z, 1.14);
+    for (const { x, z } of AVENUE_LANTERNS) {
+      addContactShadow(ctx, buckets, x, z, 0.48);
+      ctx.architecture.streetlampAnchors.push(new Vector3(x, base.plazaY + 0.18, z));
+      ctx.architecture.streetlampPoles.push({ x, z, yaw: 0 });
+    }
     let disposed = false;
     async function mount() {
       const { scene } = await loadNavalModel(new URL("./plaza.glb.gz", import.meta.url));
