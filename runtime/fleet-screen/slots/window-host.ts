@@ -70,6 +70,8 @@ export interface CompanionChatTarget {
   readonly flowRequest?: CompanionFlowRequestTarget | null;
   /** 창을 가린 쪽이 붙인 번호. 이 상태의 그림이 화면에 오르면 `onDrawn`으로 돌려준다. */
   readonly veil?: number | null;
+  /** 다른 앱에 갔다가 채팅으로 돌아올 때마다 는다. 늘면 보고 있는 대화의 입력창에 초점을 준다. */
+  readonly returned?: number;
 }
 
 export interface CompanionChatHopPlace {
