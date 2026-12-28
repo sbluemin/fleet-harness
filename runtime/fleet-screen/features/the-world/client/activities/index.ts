@@ -23,6 +23,7 @@ import { stoneSkipActivity } from "./stone-skip/index.js";
 import { stoneTowerActivity } from "./stone-tower/index.js";
 import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 import { wetlandBoatActivity } from "./wetland-boat/index.js";
+import { wetlandDragonboatActivity } from "./wetland-dragonboat/index.js";
 
 /**
  * 「더 월드」 명소·광장 놀이 활동 등록부.
@@ -36,6 +37,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   onsenBathActivity,
   shellSnackShareActivity,
   wetlandBoatActivity,
+  wetlandDragonboatActivity,
   steleStoryActivity,
   canyonEchoActivity,
   stoneTowerActivity,
