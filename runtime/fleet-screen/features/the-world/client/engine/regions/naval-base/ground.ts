@@ -26,6 +26,13 @@ function onPier(x: number, z: number): boolean {
   return inside(x, z, pier.deck) || inside(x, z, pier.lookout);
 }
 
+/** 신호 요새의 정면 계단과 별채를 감싼 단. 아래 경사보다 높아 먼저 판정한다. */
+function signalDeck(x: number, z: number): number | null {
+  const { signalStairs: s, signalTerrace: t } = base;
+  if (inside(x, z, s)) return plazaY + (quays.signal.y - plazaY) * ramp(s.z1, s.z0, z);
+  return inside(x, z, t) && (x >= t.houseX || z >= t.houseZ) ? quays.signal.y : null;
+}
+
 /** 지면 밖의 계단과 수면 위 상판. 모델과 이동 판정 모두 월드 높이를 쓴다. */
 function deckHeight(lx: number, lz: number): number | null {
   const x = lx + center.x;
@@ -34,6 +41,8 @@ function deckHeight(lx: number, lz: number): number | null {
   if (onPier(x, z) || (x >= pier.deck.x0 - 1 && x < pier.deck.x0 && z >= pier.deck.z0 && z <= pier.deck.z1)) return pier.y;
   const s = headquarters.stairs;
   if (inside(x, z, s)) return plazaY + s.rise * ramp(s.z1, s.landingZ, z);
+  const signal = signalDeck(x, z);
+  if (signal !== null) return signal;
   const garden = gardenDeck(x, z);
   if (garden !== null) return plazaY + garden;
   const quay = coastAt(z);

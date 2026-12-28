@@ -142,6 +142,22 @@ function stairs(face: Face): void {
   }
 }
 
+/** 별채를 감싼 단의 옹벽과, 경사 위로 뜨는 별채 받침 밑단. */
+function signalFooting(face: Face): void {
+  const { signalStairs: s, signalTerrace: t, quays } = base;
+  const top = quays.signal.y;
+  seawall(face, t.x1, t.z0, t.x1, t.z1, top);
+  seawall(face, t.x1, t.z1, s.x1, t.z1, top);
+  seawall(face, t.x0, t.z1, t.x0, t.houseZ, top);
+  // 모델 받침은 세 단이다. 각 단의 밑을 조금 물려 겹치고 땅속까지 내린다.
+  const west = 399.78, east = 411.22;
+  for (const [z0, z1, y] of [[-72.56, t.houseZ, 4.1], [-75.28, -72.51, 5.52], [-77.97, -75.23, 6.94]] as const) {
+    const bottom = navalGroundHeight(west, z1) - 0.3;
+    face([west, bottom, z1], [east, bottom, z1], [east, y, z1], [west, y, z1]);
+    for (const x of [west, east]) face([x, bottom, z0], [x, bottom, z1], [x, y, z1], [x, y, z0]);
+  }
+}
+
 /** 차량 통로·배수 홈·계류 위치·조선소 레일. 수평 구역의 포장과 같은 버퍼에 담는다. */
 function apron(face: Face): void {
   const paint = 0xffbf53, drain = 0x505e68, lane = 0x929fa5;
@@ -228,6 +244,9 @@ export function buildRevetment(materials: NavalMaterials): Group {
   const { deck, lookout } = pier;
   faces(root, materials.paving.clone(), face => {
     for (const q of NAVAL_COAST) pad(face, Math.max(center.x, q.x0), q.x1, q.z0, q.z1);
+    const t = base.signalTerrace;
+    pad(face, t.x0, t.x1, t.houseZ, t.z1, base.quays.signal.y);
+    pad(face, t.houseX, t.x1, t.z0, t.houseZ, base.quays.signal.y);
     apron(face);
     courtGarden(face);
     pad(face, deck.x0, deck.x1, deck.z0, deck.z1, pier.y);
@@ -235,6 +254,7 @@ export function buildRevetment(materials: NavalMaterials): Group {
   });
   faces(root, weatheredStone(materials.limestone), face => {
     stairs(face);
+    signalFooting(face);
     for (const [index, q] of NAVAL_COAST.entries()) {
       const prev = NAVAL_COAST[index - 1];
       const west = Math.max(q.x0, center.x);

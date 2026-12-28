@@ -1,4 +1,5 @@
-import { DoubleSide, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from "three";
+import { BoxGeometry, DoubleSide, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadNavalModel } from "../load-model.js";
 import { createLighthouseBeam } from "../../harbor/harbor-lighthouse.js";
 import { disposeObjectTree } from "../../../instanced-buckets.js";
@@ -6,7 +7,7 @@ import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { batchHorizon } from "./horizon.js";
-import { works, watch } from "./index.js";
+import { terraceRails, works, watch } from "./index.js";
 
 // 마감석 윗면은 보행 판정보다 18mm 높다.
 const finishOffset = 0.018;
@@ -68,6 +69,25 @@ function rigHoist(scene: Group): void {
   }
 }
 
+// 정면 계단의 철제 난간을 별채를 감싼 단까지 잇는다. 좌표는 요새 원점 기준이다.
+function createTerraceRail(materials: NavalMaterials): Mesh {
+  const parts: BoxGeometry[] = [];
+  function box(x: number, y: number, z: number, w: number, h: number, d: number) {
+    parts.push(new BoxGeometry(w, h, d).translate(x - tower.x, y, z - tower.z));
+  }
+  for (const [x0, z0, x1, z1] of terraceRails) {
+    const w = x1 - x0, d = z1 - z0;
+    for (const y of [0.52, 0.93]) box((x0 + x1) / 2, y, (z0 + z1) / 2, w + 0.08, 0.08, d + 0.08);
+    const count = Math.ceil((w + d) / 1.3);
+    for (let i = 0; i <= count; i++) box(x0 + w * i / count, 0.49, z0 + d * i / count, 0.12, 0.98, 0.12);
+  }
+  const rail = new Mesh(mergeGeometries(parts), materials.steel.clone());
+  for (const part of parts) part.dispose();
+  rail.name = "signal-terrace-rail";
+  rail.castShadow = rail.receiveShadow = true;
+  return rail;
+}
+
 export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx, parent) => {
   const shared = acquireNavalMaterials();
   let disposed = false;
@@ -109,6 +129,7 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
         shade.position.y = 0.006;
         scene.add(shade);
       }
+      if (name === "signal-fort") scene.add(createTerraceRail(shared.materials));
       const lod = new LOD();
       lod.name = name;
       lod.position.set(x, y, z);

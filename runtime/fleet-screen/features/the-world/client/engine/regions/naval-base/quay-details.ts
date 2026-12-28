@@ -54,12 +54,14 @@ function placements() {
     place("Edge", turn.x1, z, outer);
     place(z === turn.z0 + 9 ? "Light" : "Rail", turn.x1, z, outer);
   }
-  const half = (turn.x1 - turn.x0) / 2;
-  for (const x of [turn.x0 + half / 2, turn.x1 - half / 2]) {
-    place("Edge", x, turn.z1, 0, half);
-    place("Rail", x, turn.z1, 0, half);
+  const spans = Math.round((turn.x1 - turn.x0) / 6);
+  const span = (turn.x1 - turn.x0) / spans;
+  for (let i = 0; i < spans; i++) {
+    const x = turn.x0 + span * (i + 0.5);
+    place("Edge", x, turn.z1, 0, span);
+    place("Rail", x, turn.z1, 0, span);
+    if (i > 0) place("Light", x - span / 2, turn.z1, 0);
   }
-  place("Light", turn.x0 + half, turn.z1, 0);
   for (const [from, to] of [[turn.z1, deck.z0], [deck.z1, base.quays.central.z1]] as const) {
     for (let z = from + 3; z <= to - 3; z += 6) {
       place("Edge", deck.x0, z, outer);
