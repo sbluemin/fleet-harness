@@ -151,16 +151,17 @@ function whirlTexture(): CanvasTexture {
 }
 
 function labelTexture(text: string, color: string): CanvasTexture {
-  return canvasTexture(256, 96, (g) => {
+  const width = Math.min(512, 80 + Math.ceil([...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 54 : 32), 0)));
+  return canvasTexture(width, 96, (g) => {
     g.font = "900 56px system-ui, sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
     g.lineWidth = 12;
     g.strokeStyle = "rgba(12,30,48,0.88)";
-    g.strokeText(text, 128, 50);
+    g.strokeText(text, width / 2, 50, width - 14);
     g.fillStyle = color;
-    g.fillText(text, 128, 50);
+    g.fillText(text, width / 2, 50, width - 14);
   });
 }
 
@@ -251,7 +252,9 @@ export function createDragonboatMaterials(): DragonboatMaterials {
       const key = `${color}:${text}`;
       let material = labels.get(key);
       if (!material) {
-        material = own(new SpriteMaterial({ map: own(labelTexture(text, color)), transparent: true, depthTest: false, depthWrite: false }));
+        const map = own(labelTexture(text, color));
+        material = own(new SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false }));
+        material.userData.aspect = (map.image as HTMLCanvasElement).width / 96;
         labels.set(key, material);
       }
       return material;
