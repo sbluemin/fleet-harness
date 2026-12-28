@@ -2943,6 +2943,14 @@ export function useAdmiralOutfit() {
   return useWorldSelector(selectAdmiralOutfit);
 }
 
+/** 지금 보고 있지 않은 서버의 제독 차림. 아직 읽지 않은 서버면 기본 차림이다. */
+export function useServerAdmiralOutfit(server: ServerStore) {
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(server, listener), [server]);
+  const read = useCallback(() => resolveBucket(server).bucket.state, [server]);
+  const state = useSyncExternalStore(subscribe, read, read);
+  return { worn: selectAdmiralOutfit(state) ?? undefined, collection: state.collection };
+}
+
 const selectCollection = (snap: WorldStoreSnapshot) => snap.collection;
 
 export function useWorldCollection() {

@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 
 import "../the-world.css";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
 import {
@@ -434,6 +435,18 @@ function WorldWarpVeilCanvas({
     return startWormholeCanvas(canvas, { mode, reducedMotion });
   }, [mode, reducedMotion]);
   return <canvas ref={canvasRef} className="the-world-warp-canvas" aria-hidden="true" />;
+}
+
+/** 다른 함대로 건너갈 때의 마지막 장면. 3D 자원은 비우고 그림 한 장만 남겨, 돌아오면 다시 그리는 동안 보인다. */
+const lastFrames = new WeakMap<ServerStore, HTMLCanvasElement>();
+
+function WorldLastFrame({ frame }: { readonly frame: HTMLCanvasElement }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    frame.className = "the-world-last-frame-canvas";
+    hostRef.current?.replaceChildren(frame);
+  }, [frame]);
+  return <div ref={hostRef} className="the-world-last-frame" aria-hidden="true" />;
 }
 
 const TONE_ARCH_HEX: Readonly<Record<string, number>> = {
@@ -865,6 +878,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [bootCompiling, setBootCompiling] = useState(false);
+  const stageServer = useOptionalActiveServerStore();
+  const [lastFrame, setLastFrame] = useState(() => stageServer ? lastFrames.get(stageServer) ?? null : null);
   const [runtimeRetryNonce, setRuntimeRetryNonce] = useState(0);
   const companionShellRef = useRef<HTMLDivElement | null>(null);
   const ringGuideElRef = useRef<HTMLDivElement | null>(null);
@@ -2237,7 +2252,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           cancelWorldEntryVeil();
         },
         onContextRestored: () => setContextLost(false),
-        onBootStateChange: (state) => setBootCompiling(state === "compiling"),
+        onBootStateChange: (state) => {
+          setBootCompiling(state === "compiling");
+          if (state === "ready") setLastFrame(null);
+        },
         onBootProgress: (progress) => {
           if (progress.stage === "ready") {
             beginWorldEntryReveal({ reducedMotion: deps.isReducedMotion() });
@@ -2295,10 +2313,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
     return () => {
       unregisterAdmiralBridge();
+      if (stageServer) {
+        // 월드를 스스로 나간 것이면 다음에는 입장부터 시작하므로 남기지 않는다.
+        const frame = getWorldStoreSnapshot(stageServer).lifecycle === "open" ? runtime.captureFrame() : null;
+        if (frame) lastFrames.set(stageServer, frame);
+        else lastFrames.delete(stageServer);
+      }
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [deps, handleFramePositions, pushToast, runtimeRetryNonce, showLandedFlightNav, triggerStamp]);
+  }, [deps, handleFramePositions, pushToast, runtimeRetryNonce, showLandedFlightNav, stageServer, triggerStamp]);
 
   // 입장 웰컴 브리핑 (진입당 1회, 액터 로드 0.9초 후 가장 가까운 사령관이 달려와 브리핑)
   const briefingSentRef = useRef(false);
@@ -6843,6 +6867,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           && !contextLost
           && store.lifecycle === "open";
         const isEscapingVeil = store.lifecycle === "escaping";
+        if (lastFrame && store.lifecycle === "open" && !runtimeError && !contextLost) return <WorldLastFrame frame={lastFrame} />;
         const showStageVeil = restoringOpenContext || isEscapingVeil;
         const veilMode: WormholeCanvasMode = isEscapingVeil ? "escape" : "loading";
         return (

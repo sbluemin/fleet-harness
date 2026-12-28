@@ -4,7 +4,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
-import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
@@ -43,8 +43,13 @@ let switchGeneration = 0;
 let pendingSwitchReconnect = false;
 let loadedOpenInSwitch = false;
 
+/** 서버마다 마지막으로 받은 책. 돌아오면 다시 받기 전에 먼저 그린다. */
+const lastBooks = new WeakMap<ServerStore, AvatarBook>();
+
 function publish(next: AvatarBook, announce: boolean): void {
   book = next;
+  const server = getActiveServer();
+  if (server) lastBooks.set(server, next);
   loadedAt = Date.now();
   for (const listener of listeners) listener();
   if (announce && typeof document !== "undefined") document.dispatchEvent(new CustomEvent(BOOK_EVENT, { detail: next }));
@@ -70,6 +75,13 @@ registerConnectionSwitchReset("workspace:avatar-book", () => {
   pendingClaims.clear();
   refusedClaimKeys.clear();
   writeChain = Promise.resolve();
+  for (const listener of listeners) listener();
+});
+
+subscribeActiveServer((server) => {
+  const kept = server ? lastBooks.get(server) : undefined;
+  if (!kept || book) return;
+  book = kept;
   for (const listener of listeners) listener();
 });
 

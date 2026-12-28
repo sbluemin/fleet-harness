@@ -514,6 +514,8 @@ export interface WorldRuntimeHandle {
   triggerPhotoGroupPose(): void;
   triggerAdmiralEmote(emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit"): void;
   captureSnapshotDataUrl(): string | null;
+  /** 지금 장면을 한 장 그려 돌려준다. 첫 프레임 전이거나 그릴 수 없으면 null. */
+  captureFrame(): HTMLCanvasElement | null;
   rallyAllToPlaza(): void;
   /** (#5) 현재 위치(광장 또는 마을)에서 따뜻한 종이 풍등 축제를 띄운다. */
   launchSkyLanternFestival(): void;
@@ -6671,6 +6673,24 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         playerHatVel -= 1.8;
       }
       director.triggerAdmiralEmoteReaction(px, pz, emote);
+    },
+    captureFrame() {
+      if (!firstFrameNotified || disposed || contextLost || rendererDisposedForContextLoss) return null;
+      try {
+        const source = renderer.domElement;
+        const scale = Math.min(1, (source.clientWidth || source.width) / source.width);
+        const frame = document.createElement("canvas");
+        frame.width = Math.max(1, Math.round(source.width * scale));
+        frame.height = Math.max(1, Math.round(source.height * scale));
+        const context = frame.getContext("2d");
+        if (!context) return null;
+        if (lastRenderStats.bloomEnabled && bloomPipeline) bloomPipeline.composer.render();
+        else renderer.render(scene, camera);
+        context.drawImage(source, 0, 0, frame.width, frame.height);
+        return frame;
+      } catch {
+        return null;
+      }
     },
     captureSnapshotDataUrl() {
       if (disposed || contextLost || rendererDisposedForContextLoss) return null;

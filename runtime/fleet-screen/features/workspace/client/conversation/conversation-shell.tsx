@@ -72,7 +72,8 @@ import { useInlineRename } from "../../../../core/client/src/integration/use-inl
 import { openTaskforceRequest } from "../../../commodore/client/taskforce/nav.js";
 import { closeConversationSurface, getTaskforceOrigin, setTaskforceOrigin, useTaskforceOrigin, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
-import { ConsoleGlyph } from "../sidebar/sidebar-menu-icons.js";
+import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
+import { MachineIcon } from "../sidebar/sidebar-menu-icons.js";
 import { theaterLabelOf as theaterLabelFromOwner } from "../../../commodore/client/theater-owner.js";
 import { ConversationWorkbench } from "./workbench/conversation-workbench.js";
 import { computeWorkbenchGeometry } from "./workbench/workbench-geometry.js";
@@ -134,14 +135,16 @@ const PlusGlyph = () => (
 
 /**
  * 사이드바 맨 위 줄 오른쪽 — 플릿 앰블럼 메뉴(도움말·설정), 찾기(⌘K)와 만들기 메뉴. 「+」에서 새 사령관과 새 TaskForce를 고른다.
- * Desktop 셸이 콘솔 추가를 받을 때는 맨 아래에 구분선과 콘솔 추가를 둔다. 좁은 열에는 앰블럼만 남는다.
+ * 이 기기의 함대를 보고 있고 앱이 머신을 설치할 수 있으면 맨 아래에 머신 추가를 둔다. 좁은 열에는 앰블럼만 남는다.
  * 새 Theater는 새 세션 화면의 「Theater 추가…」와 팔레트(⌘K)에 있다.
  */
 export function ConversationSideBarActions() {
   const t = useT();
   const compact = useSideBarContentCompact();
   const slots = useOptionalScreenSlots();
-  const canAddServer = slots?.connections.manage !== null && slots !== null;
+  // 설치는 앉아 있는 컴퓨터의 앱이 한다. 다른 함대를 보는 동안에는 엉뚱한 함대에 붙지 않게 내놓지 않는다.
+  const { isHome } = useFleets();
+  const canAddMachine = isHome && !!slots?.shell.managed?.servers;
   // 좁은 열은 앰블럼만 남긴다. 찾기(⌘K)와 만들기는 팔레트·단축키로 닿고, 플릿 브라우저는 대화 우측 레일 맨 아래 칩이 연다.
   if (compact) return <span className="conversation-side-actions"><SidebarEmblemMenu /></span>;
   return (
@@ -150,10 +153,10 @@ export function ConversationSideBarActions() {
       <button type="button" className="conversation-round" onClick={toggleObjectiveSearch} aria-label={t("conversation.side.search")} title={t("conversation.side.search")}>
         <SearchGlyph />
       </button>
-      <TaskforceCreateMenu extraCount={canAddServer ? 1 : 0} extra={canAddServer ? (close) => (
+      <TaskforceCreateMenu extraCount={canAddMachine ? 1 : 0} extra={canAddMachine ? (close) => (
         <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { close(); openAddServerModal(); }}>
-          <span className="theater-menu-check" aria-hidden="true"><ConsoleGlyph remote /></span>
-          <span className="theater-menu-label">{t("chrome.hosts.add")}</span>
+          <span className="theater-menu-check" aria-hidden="true"><MachineIcon /></span>
+          <span className="theater-menu-label">{t("fleet.addMachineMenu")}</span>
         </button>
       ) : undefined}><PlusGlyph /></TaskforceCreateMenu>
     </span>

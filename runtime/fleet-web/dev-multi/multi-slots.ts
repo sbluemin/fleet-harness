@@ -61,6 +61,8 @@ export interface MultiServerDescriptor {
   readonly kind: "home" | "remote";
   readonly label: string;
   readonly labelFixed?: boolean;
+  /** `ssh` stands for a machine the app manages, so it joins the home fleet. Otherwise a non-home server is another fleet. */
+  readonly accessPath?: "ssh" | "remote";
   readonly detail?: string | null;
   readonly mark?: MultiServerMark | null;
   readonly closed?: boolean;
@@ -239,6 +241,7 @@ function parseDescriptor(value: unknown): MultiServerDescriptor | null {
     kind: value.kind,
     label: value.label,
     labelFixed: value.labelFixed === true,
+    ...(value.accessPath === "ssh" ? { accessPath: "ssh" as const } : {}),
     detail: typeof value.detail === "string" ? value.detail : null,
     mark,
     closed: value.closed === true,
@@ -335,6 +338,7 @@ export function createMultiServerSlots(
     const connection = createConnection(transport, {
       id: descriptor.id,
       kind: descriptor.kind,
+      accessPath: descriptor.accessPath ?? (descriptor.kind === "home" ? "loopback" : "remote"),
       label,
       detail,
       mark,
@@ -501,6 +505,8 @@ export function createMultiServerSlots(
     },
     window: null,
     managed: null,
+    // `?layout=compact` shows the phone arrangement, which this harness otherwise never uses.
+    ...(new URLSearchParams(win?.location?.search ?? "").get("layout") === "compact" ? { layout: "compact" as const, mobile: true } : {}),
   }));
 
   return {

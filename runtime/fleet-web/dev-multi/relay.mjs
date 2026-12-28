@@ -917,6 +917,7 @@ export function createMultiRelayServer(options = {}) {
       kind: entry.kind,
       label: entry.label,
       labelFixed: entry.labelFixed,
+      accessPath: entry.accessPath,
       detail: entry.detail,
       mark: entry.mark,
       closed: entry.simulatedMode === "closed",
@@ -937,6 +938,7 @@ export function createMultiRelayServer(options = {}) {
       kind: spec.kind === "home" ? "home" : "remote",
       label: spec.label || id,
       labelFixed: Boolean(spec.labelFixed),
+      accessPath: spec.accessPath === "ssh" ? "ssh" : null,
       detail: typeof spec.detail === "string" ? spec.detail : null,
       mark: spec.mark ?? null,
       target,
@@ -1572,6 +1574,7 @@ function parseCliArgs(argv) {
   let port = 0;
   let distDir = DEFAULT_DIST_DIR;
   let preferred = null;
+  const machines = new Set();
   let stateFile = null;
   let quiet = false;
 
@@ -1600,11 +1603,14 @@ function parseCliArgs(argv) {
       assertIsolatedRunDir(path.dirname(resolvedState));
       stateFile = resolvedState;
       i += 1;
+    } else if (arg === "--machine" && argv[i + 1]) {
+      machines.add(argv[i + 1]);
+      i += 1;
     } else if (arg === "--quiet") {
       quiet = true;
     } else if (arg === "--help" || arg === "-h") {
       process.stdout.write(
-        "Usage: node runtime/fleet-web/dev-multi/relay.mjs [--count 2] [--isolated <id>=[<label>=]<isolatedRunDir> ...] [--port 0] [--dist-dir <dir>] [--preferred <id>] [--state-file <isolatedPath>]\n"
+        "Usage: node runtime/fleet-web/dev-multi/relay.mjs [--count 2] [--isolated <id>=[<label>=]<isolatedRunDir> ...] [--port 0] [--dist-dir <dir>] [--preferred <id>] [--machine <id> ...] [--state-file <isolatedPath>]\n"
           + "Note: Always spawns and owns isolated Consoles under os.tmpdir() or <repo>/.fleet/e2e-* with fake-claude.mjs; manual attach to arbitrary ports is refused.\n",
       );
       process.exit(0);
@@ -1612,7 +1618,7 @@ function parseCliArgs(argv) {
       throw new Error(`Unknown or disallowed argument: ${arg}`);
     }
   }
-  return { isolatedSpecs, count, port, distDir, preferred, stateFile, quiet };
+  return { isolatedSpecs, count, port, distDir, preferred, machines, stateFile, quiet };
 }
 
 async function runCli(argv) {
@@ -1704,6 +1710,7 @@ async function runCli(argv) {
         kind: spec.kind,
         label: spec.label,
         labelFixed: spec.labelFixed,
+        accessPath: parsed.machines.has(spec.id) ? "ssh" : null,
         target: launched.target,
       });
     }

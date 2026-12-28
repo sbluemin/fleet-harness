@@ -95,51 +95,6 @@
 .mobile-fold-console-btn:active {
   background: var(--m-selected);
 }
-.mobile-fold-console-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mobile-fold-console-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  color: var(--m-idle);
-  background: currentColor;
-  border-radius: 50%;
-}
-.mobile-fold-console-dot[data-state="reconnecting"] {
-  color: var(--m-running);
-}
-.mobile-fold-console-dot[data-state="failed"] {
-  color: var(--m-danger);
-}
-.mobile-fold-console-badge {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  color: var(--m-text-muted);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
-  background: var(--m-chip);
-  border-radius: var(--radius-pill);
-}
-.mobile-fold-console-badge.is-urgent {
-  color: var(--m-awaiting);
-  background: var(--m-awaiting-glow);
-}
-.mobile-fold-console-caret {
-  flex: none;
-  color: var(--m-text-muted);
-}
-
 .mobile-fold-list-icon-btn {
   position: relative;
   display: grid;

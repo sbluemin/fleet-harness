@@ -83,42 +83,8 @@
   border-radius: 50%;
   background: var(--warn);
 }
-.sidebar-emblem-status.is-with-kind {
-  top: -1px;
-  bottom: auto;
-}
 .sidebar-emblem-status[data-connection="live"] { background: var(--positive); }
 .sidebar-emblem-status[data-connection="offline"] { background: var(--coral); }
-
-/* 비로컬 콘솔 종류 표식(WSL · 원격) — 앰블럼 오른쪽 아래에 얹어 메뉴를 열지 않아도 지금 콘솔을 알아본다. */
-.sidebar-emblem-kind {
-  position: absolute;
-  right: -6px;
-  bottom: -4px;
-  padding: 0 3px;
-  border-radius: 4px;
-  background: var(--canvas-side);
-  box-shadow: inset 0 0 0 1px var(--aurora);
-  color: var(--aurora);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1.1;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.sidebar-emblem-kind[data-console-kind="remote"][data-connection="live"] {
-  box-shadow: inset 0 0 0 1px var(--positive);
-  color: var(--positive);
-}
-.sidebar-emblem-kind[data-connection="connecting"] {
-  box-shadow: inset 0 0 0 1px var(--warn);
-  color: var(--warn);
-}
-.sidebar-emblem-kind[data-connection="offline"] {
-  box-shadow: inset 0 0 0 1px var(--coral);
-  color: var(--coral);
-}
 
 /* 접힌 열(72px) — 검색·+가 없으니 앰블럼이 맨 위 가운데에 선다. */
 .console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip:has(.sidebar-emblem-host) {

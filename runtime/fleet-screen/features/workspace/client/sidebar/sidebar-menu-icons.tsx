@@ -67,12 +67,10 @@ export function ConsoleManageIcon() {
   );
 }
 
-export function ConsoleGlyph({ remote = false }: { readonly remote?: boolean }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-      <rect x="2" y="3" width="12" height="8" rx="1.5" />
-      <path d="M6 14h4M8 11v3" />
-      {remote ? <path d="M5 7h6M8 4v6" /> : null}
-    </svg>
-  );
+export function LinkIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6.7 9.3a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.3 6.7a2.6 2.6 0 0 0-3.7 0L3.5 8.8a2.6 2.6 0 0 0 3.7 3.7l.7-.7" /></svg>;
+}
+
+export function MachineIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1.5" /><path d="M6 14h4M8 11v3" /></svg>;
 }

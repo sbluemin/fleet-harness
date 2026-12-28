@@ -78,6 +78,7 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
+import { isNonHomeScopedRecoveryMode } from "../runtime/server-navigation.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
@@ -237,7 +238,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     && activeServerManaged.displayState === "restarting"
     && connectionDropped;
   const restartingConsoleLabel = activeServerLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
-  const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped;
+  // 가운데 화면이 이미 끊김과 다시 연결을 말하는 동안에는 띠로 되풀이하지 않는다.
+  const activeStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
+  const stageSaysStopped = isNonHomeScopedRecoveryMode(useOptionalScreenSlots(), activeServer, mobileLayout)
+    && (activeStatus === "closed" || activeStatus === "unauthorized" || activeStatus === "incompatible" || activeStatus === "connecting");
+  const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped && !stageSaysStopped;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
   const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);

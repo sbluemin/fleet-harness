@@ -397,7 +397,7 @@ describe("mountScreen in a floating window", () => {
     act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");
-    expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
+    expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/") && !/\/(?:style|state)$/u.test(path))).toBe(false);
   });
 
   it("is ready to type in when a person opens it, and leaves the focus alone when a notice does", async () => {
@@ -1193,14 +1193,14 @@ describe("mountScreen in a floating window", () => {
     await expandCard();
     expect(picked()).toEqual([true, false]);
 
-    // Another server does not see it, and an empty screen drawn before the state arrives does not erase it.
+    // Another server does not see it. Coming back shows the last look at once, before the state arrives again.
     act(() => tell({ type: "chat" }, "home"));
     await flushUi();
     let release = () => {};
     stateGate = new Promise((resolve) => { release = resolve; });
     act(() => tell({ type: "chat" }, "lab"));
     await flushUi();
-    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')).not.toBeNull();
     release();
     await expandCard();
     expect(picked()).toEqual([true, false]);

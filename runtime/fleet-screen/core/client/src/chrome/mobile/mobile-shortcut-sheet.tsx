@@ -9,6 +9,9 @@ import { useMobileAttentionRows } from "./mobile-attention.js";
 import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, renderEntryIcon, useMobileDestinationBindings, useMobileDestinationTrailing } from "./mobile-destinations.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
 import { MobileSheet } from "./mobile-sheet.js";
+import { useFleets } from "../../runtime/fleets.js";
+import { useOptionalScreenSlots } from "../../runtime/screen-context.js";
+import { LinkIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
@@ -89,6 +92,8 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
     run: () => openMobilePluginDestination(binding.entry.id, getViewedTheaterId(), getViewedCommodoreId()),
   }));
   rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
+  // 함대가 둘 이상이면 이름 단추의 시트에 있다.
+  const canConnectFleet = useFleets().fleets.length < 2 && !!useOptionalScreenSlots()?.connections.manage;
   return (
     <MobileSheet direction="left" className="mobile-glass-drawer" ariaLabel={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}
       footer={<>
@@ -140,6 +145,12 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
           ) : row.count > 0 ? <span className="mobile-conv-chip-count">{row.count}</span> : null}
         </button>
       ))}
+      {canConnectFleet ? (
+        <button type="button" className="mobile-sheet-row" onClick={() => pushMobileSheet({ kind: "connect-fleet" })}>
+          <span className="mobile-sheet-row-glyph" aria-hidden="true"><LinkIcon /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("fleet.connect")}</strong></span>
+        </button>
+      ) : null}
     </MobileSheet>
   );
 }

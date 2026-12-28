@@ -282,8 +282,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector(".screen-add-notice")).toBeNull();
       expect(root.querySelector(".screen-readonly-notice")).toBeNull();
 
-      // Switching back to Open Alpha via the StoppedConnectionCard server switcher restores retained records immediately without reopening core:sse
-      const openAlphaBtn = root.querySelector<HTMLButtonElement>('.screen-server-btn[data-server-id="srv-open"]');
+      // Switching back to Open Alpha from the name bar restores retained records immediately without reopening core:sse
+      vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") });
+      act(() => { root.querySelector<HTMLButtonElement>("button.fleet-name")!.click(); });
+      const openAlphaBtn = document.querySelector<HTMLButtonElement>('[data-fleet-id="srv-open"] [role="menuitemradio"]');
       expect(openAlphaBtn).not.toBeNull();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
@@ -589,7 +591,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(allReconnectButtons.length).toBe(1);
       expect(root.querySelector(".screen-stop-overlay")?.contains(allReconnectButtons[0]!)).toBe(true);
 
-      // Transition unauthorized -> connecting keeps overlay visible with disabled connecting button, then open lifts it
+      // Transition unauthorized -> connecting keeps overlay visible with its button disabled, then open lifts it
       act(() => { connA.status.set("connecting"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       const connectingOverlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
@@ -1135,10 +1137,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     // 1) Canary keys remain verbatim in both ko and en (1-console parity)
     expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
     expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
-    expect(tKo("chrome.hosts.add")).toBe("콘솔 추가...");
-    expect(tEn("chrome.hosts.add")).toBe("Add console...");
-    expect(tKo("chrome.hosts.addTitle")).toBe("콘솔 추가");
-    expect(tEn("chrome.hosts.addTitle")).toBe("Add a console");
     expect(tKo("chrome.hosts.addLede")).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 주세요. 브라우저는 인증서를 대조할 수 없어서 Fleet Console 앱에서만 열려요.");
     expect(tEn("chrome.hosts.addLede")).toBe("Paste an access link from another Fleet Console. Opening one needs the Fleet Console app; a browser cannot check its certificate.");
     expect(tKo("settings.remote.hosts.title")).toBe("다른 콘솔");
@@ -1154,10 +1152,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       if (key.startsWith("screen.addDialog.")) continue;
       expect(value, `screenEn[${key}] must not contain 'server'`).not.toMatch(/\bservers?\b/i);
     }
-    expect(tKo("screen.servers.otherServerBadge", { count: "4" })).toBe("다른 콘솔에 확인할 일 4개");
-    expect(tEn("screen.servers.otherServerBadge", { count: "4" })).toBe("Other consoles: 4 need attention");
 
-    // 3) Wide 2+ console sidebar uses chrome.hosts.add ('콘솔 추가...') and opens AddHostDialog with screen.addDialog.lede when manage !== null
+    // 3) With two fleets the name bar's menu opens the connect window, which carries the app's lede when manage !== null
     const okJson = (body: unknown) => new Response(JSON.stringify(body), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -1199,6 +1195,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       removeListener() {},
       dispatchEvent: () => false,
     }));
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") });
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("EventSource", class {
       onmessage: ((e: MessageEvent) => void) | null = null;
@@ -1213,18 +1210,16 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         activeHandle = mountScreenForTest(root, bundle.slots);
         await Promise.resolve();
       });
-      const createMenuBtn = root.querySelector<HTMLButtonElement>('.conversation-side-actions [data-create-menu="sidebar"]');
-      expect(createMenuBtn).not.toBeNull();
-      act(() => { createMenuBtn!.click(); });
+      act(() => { root.querySelector<HTMLButtonElement>("button.fleet-name")!.click(); });
       await act(async () => { await Promise.resolve(); });
       const addRowBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-        .find((btn) => btn.textContent?.trim() === "콘솔 추가...");
-      expect(addRowBtn?.textContent?.trim()).toBe("콘솔 추가...");
+        .find((btn) => btn.textContent?.trim() === tKo("fleet.connectMenu"));
+      expect(addRowBtn).toBeDefined();
       act(() => { addRowBtn!.click(); });
       await act(async () => { await Promise.resolve(); });
       const dialog = document.body.querySelector<HTMLElement>(".add-host-card");
       expect(dialog).not.toBeNull();
-      expect(dialog!.querySelector(".add-host-note")?.textContent).toBe("다른 Fleet Console에서 받은 링크를 그대로 붙여넣어 주세요. 여기 있는 콘솔은 각자의 링크로 받은 인증서에 고정돼요.");
+      expect(dialog!.querySelector(".add-host-note")?.textContent).toBe(tKo("screen.addDialog.linkHint"));
       expect(dialog!.textContent).not.toContain("브라우저는 인증서를 대조할 수 없어서");
       act(() => { dialog!.querySelector<HTMLButtonElement>(".add-host-close")?.click(); });
     } finally {

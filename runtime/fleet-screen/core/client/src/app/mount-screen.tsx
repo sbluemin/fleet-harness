@@ -676,15 +676,7 @@ function MountedScreenRoot({
     return onExternalAdd((result) => {
       if (result.ok) {
         setExternalAddNotice(null);
-        const homeId = slots.connections.home?.id ?? null;
-        if (homeId === null || result.id === homeId) {
-          registry.select(result.id);
-        } else {
-          const added = registry.get(result.id);
-          if (added?.connection.status.get() === "open") {
-            registry.select(result.id);
-          }
-        }
+        registry.select(result.id);
         return;
       }
       if (result.reason === "approval_canceled") {
@@ -779,7 +771,8 @@ function MountedScreenRoot({
       <div className="screen-root-body">{content}</div>
       {addServerModal.open ? (
         <AddHostDialog
-          linkOnly={addServerModal.initialStep === "link"}
+          key={addServerModal.initialStep}
+          mode={addServerModal.initialStep === "link" ? "fleet" : "machine"}
           jobPlace={addServerModal.jobPlace}
           onClose={closeAddServerModal}
         />

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
 import type { ConnectionStatus, ScreenSlots, ServerAddResult, ServerSetupPlace } from "../../../../slots/index.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import {
   getServerAttentionSnapshot,
+  refreshServerAdmiralAttention,
   startServerAttention,
   subscribeServerAttention,
   type ServerAttentionSnapshot,
@@ -193,75 +194,25 @@ export function serverStatusMessageKey(status: ConnectionStatus): CoreMessageKey
   }
 }
 
-export interface OtherServersAttentionSummary {
-  readonly urgentCount: number;
-  readonly unreadCount: number;
-  readonly workingCount: number;
+/** 그 서버에 사람을 기다리는 일이 있는가. 제독의 질문과 승인도 센다. */
+export function isServerWaiting(store: ServerStore, attention = getServerAttentionSnapshot(store)): boolean {
+  return store.connection.status.get() === "open" && (attention.admiralWaiting || serverUrgentCount(attention) > 0);
 }
 
-const ZERO_SUMMARY: OtherServersAttentionSummary = { urgentCount: 0, unreadCount: 0, workingCount: 0 };
-
-/**
- * 현재 보이지 않는(비활성) 서버들의 주의 표시 합계를 구독한다.
- * 서버가 1대뿐이면 구독과 네트워크 요청을 0건으로 유지한다.
- */
-export function useOtherServersAttentionSummary(
-  stores: readonly ServerStore[],
-  activeId: string | null,
-): OtherServersAttentionSummary {
-  const inactiveStores = stores.length > 1
-    ? stores.filter((store) => store.id !== activeId)
-    : [];
-  const inactiveKey = inactiveStores.map((store) => store.id).join("\0");
-  const storesRef = useRef<readonly ServerStore[]>(inactiveStores);
-  storesRef.current = inactiveStores;
-
+/** 보고 있지 않은 서버들 가운데 사람을 기다리는 곳이 있는가. 목록이 비면 구독도 요청도 하지 않는다. */
+export function useServersWaiting(stores: readonly ServerStore[]): boolean {
   useEffect(() => {
-    const current = storesRef.current;
-    if (current.length === 0) return undefined;
-    const cleanups = current.map((store) => startServerAttention(store));
-    return () => {
-      for (const stop of cleanups) stop();
-    };
-  }, [inactiveKey]);
-
-  const cachedRef = useRef<OtherServersAttentionSummary>(ZERO_SUMMARY);
-  const readSummary = (): OtherServersAttentionSummary => {
-    const current = storesRef.current;
-    if (current.length === 0) return ZERO_SUMMARY;
-    let urgentCount = 0;
-    let unreadCount = 0;
-    let workingCount = 0;
-    for (const store of current) {
-      if (store.connection.status.get() !== "open") continue;
-      const snap = getServerAttentionSnapshot(store);
-      urgentCount += serverUrgentCount(snap);
-      unreadCount += snap.unread;
-      workingCount += snap.working;
-    }
-    const prev = cachedRef.current;
-    if (prev.urgentCount === urgentCount && prev.unreadCount === unreadCount && prev.workingCount === workingCount) {
-      return prev;
-    }
-    const next: OtherServersAttentionSummary = { urgentCount, unreadCount, workingCount };
-    cachedRef.current = next;
-    return next;
-  };
-
-  return useSyncExternalStore(
-    (listener) => {
-      const current = storesRef.current;
-      if (current.length === 0) return () => undefined;
-      const unsubs = current.map((store) => {
-        const offAtt = subscribeServerAttention(store, listener);
-        const offStatus = store.connection.status.subscribe(listener);
-        return () => { offAtt(); offStatus(); };
-      });
-      return () => {
-        for (const off of unsubs) off();
-      };
-    },
-    readSummary,
-    () => ZERO_SUMMARY,
-  );
+    const cleanups = stores.map((store) => {
+      const stop = startServerAttention(store);
+      refreshServerAdmiralAttention(store);
+      const offStatus = store.connection.status.subscribe(() => refreshServerAdmiralAttention(store));
+      return () => { stop(); offStatus(); };
+    });
+    return () => { for (const cleanup of cleanups) cleanup(); };
+  }, [stores]);
+  const subscribe = useCallback((listener: () => void) => {
+    const offs = stores.flatMap((store) => [subscribeServerAttention(store, listener), store.connection.status.subscribe(listener)]);
+    return () => { for (const off of offs) off(); };
+  }, [stores]);
+  return useSyncExternalStore(subscribe, () => stores.some((store) => isServerWaiting(store)), () => false);
 }

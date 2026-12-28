@@ -368,7 +368,7 @@
 }
 
 /* 멈춤 오버레이(`design.md` 2.3절): 팝업 층(`slots.popups`) 대신 작업 영역 안 덮개로 그려
-   서버 전환 막대·스위처가 언제든 클릭된다. `unauthorized`·미개봉 서버는 불투명 스크림으로 배경을 가린다. */
+   서버 전환 막대·스위처가 언제든 클릭된다. 연결이 끊긴 뒤에는 대화 내용이 비치지 않게 바탕을 다 가린다. */
 .screen-stop-overlay {
   position: absolute;
   inset: 0;
@@ -377,12 +377,8 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: color-mix(in oklch, var(--ink-abyss) 84%, transparent);
-  color: var(--text-primary);
-}
-
-.screen-stop-overlay[data-opaque="true"] {
   background: var(--ink-abyss);
+  color: var(--text-primary);
 }
 
 .screen-workspace-body[data-stop-overlay-open="true"] .app-toast-host,
@@ -405,7 +401,6 @@
   color: var(--text-primary);
 }
 
-.screen-server-mark.is-large,
 .screen-brand-badge {
   display: inline-flex;
   align-items: center;
@@ -453,67 +448,34 @@
   color: var(--warn-ink);
 }
 
-.screen-server-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-
-.screen-server-dot[data-status="open"] { background: var(--positive); }
-.screen-server-dot[data-status="reconnecting"],
-.screen-server-dot[data-status="connecting"] { background: var(--warn); }
-.screen-server-dot[data-status="unauthorized"],
-.screen-server-dot[data-status="incompatible"] { background: var(--coral); }
-
+/* 사이드바가 없는 화면에서 다른 함대로 가는 줄. 상자 없이 휴대폰 시트의 함대 줄과 같은 모양이다. */
 .screen-status-switcher {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
   width: 100%;
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
-  text-align: left;
-}
-
-.screen-status-switcher-title {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-}
-
-.screen-status-switcher-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  margin-top: var(--space-6);
 }
 
 .screen-status-switch-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--hairline);
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-capsule, var(--ink-abyss));
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--t-sm);
+  font-size: var(--t-md);
   text-align: left;
   cursor: pointer;
 }
 
-.screen-status-switch-btn:hover,
-.screen-status-switch-btn:focus-visible {
-  background: var(--wash-hover);
-  border-color: var(--hairline-strong);
-  outline: none;
-}
+.screen-status-switch-btn:hover { background: var(--wash-hover); }
+.screen-status-switch-btn:focus-visible { outline: none; box-shadow: var(--focus-face); }
 
 .screen-status-switch-label {
   flex: 1 1 auto;
@@ -524,28 +486,27 @@
   font-weight: var(--weight-medium);
 }
 
-.screen-status-switch-status {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-}
-
-.screen-server-reopen-btn,
 .screen-server-btn {
-  padding: 4px 10px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel);
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
   color: var(--text-primary);
-  font-size: var(--t-xs);
+  font: inherit;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
 
-.screen-server-btn.is-primary {
-  border-color: transparent;
-  background: var(--brass);
-  color: var(--text-on-brass);
-}
+.screen-server-btn:hover:not(:disabled) { background: var(--control-rest-hover); }
+.screen-server-btn:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.screen-server-btn:disabled { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
+
+.screen-server-btn.is-primary { background: var(--brass); color: var(--text-on-brass); }
+.screen-server-btn.is-primary:hover:not(:disabled) { background: color-mix(in oklch, var(--brass) 86%, var(--text-primary)); }
+.screen-server-btn.is-quiet { background: transparent; color: var(--text-secondary); }
+.screen-server-btn.is-quiet:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
 
 .screen-status-shell {
   display: flex;
@@ -557,41 +518,44 @@
   color: var(--text-primary);
 }
 
+/* 가운데 한 줄 상태 — 상자 없이 대화의 빈 화면과 같은 글자 크기와 간격을 쓴다. */
 .screen-status-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  max-width: 420px;
+  gap: var(--space-1);
+  max-width: 340px;
   width: 100%;
-  padding: var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface-panel);
   text-align: center;
 }
 
-/* The management surface is a bubble-menu body; inside the card it reads as a section with real buttons. */
+.screen-status-card > h1 {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+.screen-status-card > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+
+.screen-status-card > :is(.screen-server-add-actions, .screen-server-add-form) { margin-top: var(--space-3); }
+
+/* The management surface is a bubble-menu body; here it opens under the buttons as a plain section. */
 .screen-status-card .console-management {
   width: 100%;
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
-}
-
-/* Card rows read as real buttons: one outline, one height; gaps come from the group, not sibling margins. */
-.screen-status-card .console-management-actions > button {
-  border: 1px solid var(--hairline-strong);
-  background: var(--surface-panel);
-}
-
-.screen-status-card .console-management-actions {
-  gap: var(--space-1);
-}
-
-.screen-status-detail {
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
+  margin-top: var(--space-4);
+  text-align: left;
 }
 
 /* The app can start without a home server, including with the keyboard open. */
@@ -606,7 +570,7 @@
   max-width: 360px;
   padding: var(--space-2);
 }
-.screen-status-shell[data-pairing] h1 { margin: var(--space-2) 0 0; font-size: var(--t-xl); }
+.screen-status-shell[data-pairing] .screen-status-card > h1 { margin: var(--space-2) 0 0; font-size: var(--t-xl); }
 .screen-status-shell[data-pairing] p { line-height: 1.6; word-break: keep-all; text-wrap: balance; }
 .screen-server-add-form[data-pairing] :is(.screen-server-btn, .screen-server-add-input) {
   min-height: 46px;
@@ -626,11 +590,15 @@
 
 .screen-server-add-input {
   width: 100%;
-  padding: 8px 10px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 12px;
   border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-xs);
-  background: var(--ink-abyss);
+  border-radius: var(--radius-md);
+  background: var(--control-field);
   color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-sm);
 }
 
 .screen-server-add-actions {

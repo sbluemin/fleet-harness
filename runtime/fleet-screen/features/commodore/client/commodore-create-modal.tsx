@@ -20,13 +20,17 @@ import { createCommodore } from "./theaters-api.js";
 import { readCommodoreList, refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
 
 let open = false;
+/** 처음 골라 둘 머신. 없으면 이 함대의 본체다. */
+let initialMachine: string | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-export function requestCommodoreCreate(): void {
+export function requestCommodoreCreate(machineId?: unknown): void {
+  // 단추의 onClick에 그대로 걸리기도 하므로 글자일 때만 머신으로 읽는다.
+  initialMachine = typeof machineId === "string" ? machineId : null;
   open = true;
   emit();
 }
@@ -58,7 +62,7 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [createReason, setCreateReason] = useState<UnifiedCreateReason | null>(null);
-  const [targetId, setTargetId] = useState<string>(UNIFIED_SIDEBAR_HOME);
+  const [targetId, setTargetId] = useState<string>(() => initialMachine ?? UNIFIED_SIDEBAR_HOME);
   const unified = useUnifiedSidebar();
   const activeServer = useOptionalActiveServerStore();
   const slots = useOptionalScreenSlots();

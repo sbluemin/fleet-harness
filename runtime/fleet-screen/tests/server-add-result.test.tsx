@@ -353,7 +353,7 @@ describe("AddHostDialog", () => {
     expect(getInput().value).toBe("");
   });
 
-  it("tells an SSH address from a link in one field, asks about an unknown server, and follows the job", async () => {
+  it("moves a link and an SSH address to the window each belongs in, asks about an unknown server, and follows the job", async () => {
     const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
     const calls: string[] = [];
     const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ via: "ssh", address: "build-box", step, stepStartedAt: Date.now(), result });
@@ -373,11 +373,21 @@ describe("AddHostDialog", () => {
 
     expect([...getCard().querySelectorAll(".add-host-known button")].map((row) => row.querySelector("span")?.textContent)).toEqual(["build-box", "Ubuntu-26.04"]);
     act(() => { setValue("fleet://join?code=abc"); });
-    expect(getCard().querySelector(".add-host-submit")?.textContent).toBe(screenKo["screen.addDialog.connect"]);
+    await click(".add-host-submit");
+    expect(getAlert()?.textContent).toBe(screenKo["screen.addDialog.isLink"]);
+    expect(manage.addCalls).toEqual([]);
+    await click(".add-host-move");
+    expect(getCard().getAttribute("aria-label")).toBe(screenKo["fleet.connect"]);
+    expect(getInput().value).toBe("fleet://join?code=abc");
     await click(".add-host-submit");
     expect(manage.addCalls).toEqual(["fleet://join?code=abc"]);
     expect(calls).toEqual([]);
 
+    act(() => { setValue("dev@build-box"); });
+    await click(".add-host-submit");
+    expect(getAlert()?.textContent).toBe(screenKo["screen.addDialog.isAddress"]);
+    expect(manage.addCalls).toHaveLength(1);
+    await click(".add-host-move");
     act(() => { setValue("build-box"); });
     expect(getCard().querySelector(".add-host-submit")?.textContent).toBe(screenKo["screen.addDialog.installAndConnect"]);
     await click(".add-host-submit");
@@ -468,7 +478,7 @@ describe("AddHostDialog", () => {
     expect(getCard().getAttribute("aria-label")).toContain(screenKo["screen.addDialog.wsl.failed.unreachable.title"].replace("{name}", "older"));
   });
 
-  it("installs in a picked WSL distribution inside the same window, in Settings too", async () => {
+  it("installs in a picked WSL distribution, while Settings and re-pairing take only links", async () => {
     const bundle = slotsWith({ withManaged: true });
     const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
     const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ via: "wsl", address: "Ubuntu-26.04", step, stepStartedAt: Date.now(), result });
@@ -480,6 +490,11 @@ describe("AddHostDialog", () => {
     act(() => { root.querySelectorAll<HTMLButtonElement>('[role="tab"].remote-subtab')[1]!.click(); });
     await flushUi();
     act(() => { root.querySelector<HTMLButtonElement>('[data-remote-card="hosts"] .remote-create.is-primary')!.click(); });
+    await flushUi();
+    expect(getCard().getAttribute("aria-label")).toBe(screenKo["fleet.connect"]);
+    expect(getCard().querySelector(".add-host-known")).toBeNull();
+    await click(".add-host-close");
+    act(() => { openAddServerModal(); });
     await flushUi();
     await click(".add-host-known button");
     await click(".add-host-submit");

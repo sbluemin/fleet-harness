@@ -362,6 +362,7 @@ export type MobileSheetKind =
   | { readonly kind: "folder" }
   | { readonly kind: "create" }
   | { readonly kind: "console" }
+  | { readonly kind: "connect-fleet" }
   | { readonly kind: "custom"; readonly render: (close: () => void) => ReactNode; readonly onBack?: () => void }
   | { readonly kind: "confirm"; readonly spec: MobileConfirmSpec; readonly resolve: (confirmed: boolean) => void }
   | { readonly kind: "rename"; readonly objectiveId: string };

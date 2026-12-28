@@ -27,12 +27,15 @@ import { presenceDeviceName } from "../../../../core/client/src/runtime/server-p
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { PresenceActivityView } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
+import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
+import { FleetMachinesPopover } from "../sidebar/fleet-switcher.js";
+import { LinkIcon } from "../sidebar/sidebar-menu-icons.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
 import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
-import { ConsoleGlyph, ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
+import { ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
 import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js";
 import { PresenceDeviceGlyph, SidebarPresenceAvatars, useSidebarPresence, type SidebarPresenceRow } from "./sidebar-presence-avatars.js";
 import "./conversation-dock.css";
@@ -345,17 +348,18 @@ export function SidebarEmblemMenu() {
     };
   }, [open]);
 
-  // 로컬 정상이면 앰블럼에 아무것도 두지 않는다. 비로컬은 콘솔 종류 표식을 두고, 원격 연결 초록 점과 모든 콘솔의 끊김·재연결·중지 신호는 유지한다.
-  const showKindBadge = active.kind !== "local";
-  const showStatus = active.dotConnection !== "live" || active.kind === "remote" || active.kind === "ssh";
+  // 정상이면 앰블럼에 아무것도 두지 않는다. 지금 함대는 이름줄이 말하고, 끊김·재연결·중지만 점으로 알린다.
+  const showStatus = active.dotConnection !== "live";
+  const { fleets, isHome: homeFleet } = useFleets();
   const sideSubmenus = useSideSubmenuGroup();
 
   const homeStoreId = slots?.connections.home?.id ?? null;
   const homeStore = homeStoreId !== null
     ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
     : null;
-  const canReturnHome = !active.isHome && homeStore !== null && serverRegistry !== null;
-  const canAddConsole = slots !== null && slots.connections.manage !== null;
+  const canReturnHome = homeFleet && !active.isHome && homeStore !== null && serverRegistry !== null;
+  // 함대가 둘 이상이면 함대를 고르는 이름줄의 메뉴에 있다.
+  const canConnectFleet = slots !== null && slots.connections.manage !== null && fleets.length < 2;
 
   const handleManageThis = () => {
     const opener = triggerRef.current;
@@ -370,10 +374,10 @@ export function SidebarEmblemMenu() {
     serverRegistry.select(homeStore.id);
   };
 
-  const handleAddConsole = () => {
+  const handleConnectFleet = () => {
     setMenu(null);
     triggerRef.current?.focus({ preventScroll: true });
-    openAddServerModal();
+    openAddServerModal({ initialStep: "link" });
   };
 
   return (
@@ -407,27 +411,17 @@ export function SidebarEmblemMenu() {
           <FleetEmblemGlyph />
           {showStatus ? (
             <span
-              className={`sidebar-emblem-status${showKindBadge ? " is-with-kind" : ""}`}
+              className={`sidebar-emblem-status`}
               data-connection={active.dotConnection}
               aria-hidden="true"
             />
-          ) : null}
-          {showKindBadge ? (
-            <span
-              className="sidebar-emblem-kind"
-              data-console-kind={active.kind}
-              data-connection={active.dotConnection}
-              aria-hidden="true"
-            >
-              {t(kindLabelKey(active.kind))}
-            </span>
           ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
         <ConsoleUpdateNotice suppressed={menu !== null || !!profile} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
-      {profile && active.store && active.id === profile.id ? <ConsoleManagementPopover {...profile} store={active.store} onClose={() => setProfile(null)} /> : null}
+      {profile && active.store && active.id === profile.id ? <FleetMachinesPopover anchor={profile.anchor} opener={profile.opener} onClose={() => setProfile(null)} /> : null}
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
           다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
       <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
@@ -436,6 +430,18 @@ export function SidebarEmblemMenu() {
           <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
         </div>
         {open && devices}
+        {canConnectFleet ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="sidebar-emblem-menu-item"
+            data-action="connect-fleet"
+            onClick={handleConnectFleet}
+          >
+            <LinkIcon />
+            <span className="conversation-dock-label">{t("fleet.connectMenu")}</span>
+          </button>
+        ) : null}
         {active.store ? (
           <button
             type="button"
@@ -445,7 +451,7 @@ export function SidebarEmblemMenu() {
             onClick={handleManageThis}
           >
             <ConsoleManageIcon />
-            <span className="conversation-dock-label">{t("chrome.consoles.manageThis")}</span>
+            <span className="conversation-dock-label">{t("fleet.machines")}</span>
           </button>
         ) : null}
         {canReturnHome ? (
@@ -459,21 +465,6 @@ export function SidebarEmblemMenu() {
             <ConsoleKindGlyph kind="local" />
             <span className="conversation-dock-label">{t("chrome.consoles.home")}</span>
           </button>
-        ) : null}
-        {canAddConsole ? (
-          <>
-            <div className="sidebar-emblem-menu-sep" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              className="sidebar-emblem-menu-item"
-              data-action="add-console"
-              onClick={handleAddConsole}
-            >
-              <ConsoleGlyph remote />
-              <span className="conversation-dock-label">{t("chrome.hosts.add")}</span>
-            </button>
-          </>
         ) : null}
         <div className="sidebar-emblem-menu-sep" role="separator" />
         <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
@@ -503,7 +494,8 @@ export function SideBarRosterFailureBar() {
     setMachineCard(null);
   }, [active.id]);
 
-  if (!failed || !active.store) return null;
+  // 꺼졌거나 끊긴 머신은 흐린 행과 가운데 카드가 이미 말한다.
+  if (!failed || !active.store || (active.kind !== "local" && active.dotConnection === "offline")) return null;
   const store = active.store;
 
   const openProfile = (opener: HTMLButtonElement) => {
