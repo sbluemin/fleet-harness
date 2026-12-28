@@ -1,27 +1,75 @@
 import {
-  BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial,
-  QuadraticBezierCurve3, ShaderMaterial, TubeGeometry, Vector3,
+  BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial,
+  QuadraticBezierCurve3, Quaternion, ShaderMaterial, TubeGeometry, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 
+// Three-strand lines. The lay is shaded, so a rope needs few triangles, and the
+// diameter grows into the spliced eye at each end.
+function rope(curve: QuadraticBezierCurve3, radius: number) {
+  const geometry = new TubeGeometry(curve, 20, radius, 6);
+  const uv = geometry.getAttribute("uv");
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const length = curve.getLength();
+  for (let i = 0; i < uv.count; i++) {
+    const metres = uv.getX(i) * length;
+    const splice = Math.max(0, 1 - Math.min(metres, length - metres) / 1.3) * 0.5 * radius;
+    position.setXYZ(i, position.getX(i) + normal.getX(i) * splice, position.getY(i) + normal.getY(i) * splice, position.getZ(i) + normal.getZ(i) * splice);
+    uv.setX(i, metres);
+  }
+  return geometry;
+}
+
 export function moorings() {
   const carrier = layout.carriers.find(c => c.id === "center")!;
   const pier = layout.pier;
-  const ropes: BufferGeometry[] = [];
+  const pieces: BufferGeometry[] = [];
+  function tint(geometry: BufferGeometry, color: readonly [number, number, number]) {
+    const colors = new Float32Array(geometry.getAttribute("position").count * 3);
+    for (let i = 0; i < colors.length; i++) colors[i] = color[i % 3]!;
+    geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+    pieces.push(geometry);
+  }
+  const manila = [0.25, 0.165, 0.09] as const;
   for (const [dx, targetX] of [[-65, pier.lookout.x1 - 1], [-42, pier.x + 36], [-11, pier.end.x]] as const) {
     for (const side of [-1, 1]) {
       const start = new Vector3(carrier.x + dx + side * 0.65, layout.carrier.waterY + 6.53, carrier.z - 17);
       const end = new Vector3(targetX + side * 0.23, pier.y, dx === -65 ? pier.lookout.z1 : pier.deck.z1);
-      const midpoint = start.clone().lerp(end, 0.5);
-      midpoint.y -= 1.75;
-      ropes.push(new TubeGeometry(new QuadraticBezierCurve3(start, midpoint, end), 12, 0.096, 6));
+      const midpoint = start.clone().lerp(end, 0.55);
+      // The weather line hangs slacker than its partner.
+      midpoint.y -= side < 0 ? 1.6 : 2.3;
+      const line = new QuadraticBezierCurve3(start, midpoint, end);
+      tint(rope(line, 0.1), manila);
+      // A conical rat guard rides each line below the hull.
+      const guard = new CylinderGeometry(0.13, 0.46, 0.34, 12);
+      guard.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), line.getTangentAt(0.24)));
+      guard.translate(...line.getPointAt(0.24).toArray());
+      // A negative length tells the shader to leave the guard plain.
+      const uv = guard.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setX(i, -1);
+      tint(guard.toNonIndexed(), [0.46, 0.5, 0.49]);
     }
   }
-  const geometry = mergeGeometries(ropes);
-  for (const rope of ropes) rope.dispose();
-  return new Mesh(geometry, new MeshStandardMaterial({ color: 0x796756, roughness: 0.92 }));
+  const flat = pieces.map(piece => piece.index ? piece.toNonIndexed() : piece);
+  const geometry = mergeGeometries(flat);
+  for (const piece of [...pieces, ...flat]) piece.dispose();
+  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  material.customProgramCacheKey = () => "naval-laid-rope";
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = "varying vec2 lay;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nlay = uv;");
+    shader.fragmentShader = "varying vec2 lay;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+      #include <color_fragment>
+      if (lay.x >= 0.) {
+        float turn = lay.x * 1.7 + lay.y * 3.;
+        float soften = 1. - smoothstep(.15, .6, fwidth(turn));
+        float strand = abs(sin(3.14159 * turn));
+        diffuseColor.rgb *= mix(.86, .4 + .8 * strand, soften) * (.9 + .16 * sin(lay.x * .8));
+      }`);
+  };
+  return new Mesh(geometry, material);
 }
 
 // The strips follow the waterplane sections, including the tapered bows.
