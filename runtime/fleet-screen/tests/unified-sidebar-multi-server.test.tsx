@@ -1338,6 +1338,34 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
   });
 
+  it("keeps a machine with an older version on the phone list and says that it needs an update", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const wsl = makeFakeServer({ id: WSL_CONNECTION_ID, machineId: WSL_MACHINE_ID, kind: "remote", label: "fleet-ux-probe", status: "incompatible", commodores: [] });
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, wsl.connection],
+      home: home.connection,
+      withWindow: false,
+      withManage: false,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreenForTest(root, { ...bundle.slots, shell: { ...bundle.slots.shell, layout: "compact" } }); });
+    await flushUi(500);
+
+    const machine = root.querySelector<HTMLElement>(`[data-server-section="${WSL_CONNECTION_ID}"]`);
+    expect(machine?.textContent).toContain("fleet-ux-probe");
+    expect(machine?.textContent).toContain("Update required");
+    act(() => { machine!.querySelector("button")!.click(); });
+    await flushUi(300);
+    expect(root.querySelector(".screen-status-card h1")?.textContent).toBe("fleet-ux-probe");
+  });
+
   it("shows fleets in the name bar only from the second one, keeps their lists apart, and offers machines and fleets in their own places", async () => {
     const home = makeFakeServer({
       id: "home",

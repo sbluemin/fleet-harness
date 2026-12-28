@@ -16,6 +16,7 @@ import {
   useSlotValue,
 } from "../../runtime/screen-context.js";
 import { announceDesktopReady } from "../../integration/desktop-ready.js";
+import { MachineIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
 import { ServerAdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { openConsoleSwitcher } from "../../integration/mobile-appearance-store.js";
 import { useFleetName, useFleets, useOtherFleetsWaiting } from "../../runtime/fleets.js";
@@ -156,7 +157,17 @@ function MobileMachineRows({ store, names }: { readonly store: ServerStore; read
   const status = useSlotValue(store.connection.status);
   const managed = useManagedServer(store);
   const rows = useServerAttention(store).roster?.commodores ?? [];
-  if (status === "unauthorized" || status === "incompatible") return null;
+  if (status === "unauthorized") return null;
+  // 버전이 맞지 않으면 사령관 목록을 받을 수 없다. 빠진 것으로 보이지 않게 머신 이름으로 한 줄을 세우고, 누르면 안내로 간다.
+  if (status === "incompatible") return <div className="mobile-machine-rows is-off" data-server-section={store.id}>
+    <article className="mobile-home-commodore"><button type="button" data-press="r1" className="mobile-conv-row is-commodore" onClick={() => runtime?.servers.select(store.id)}>
+      <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static"><MachineIcon /></span></span>
+      <span className="mobile-conv-row-copy">
+        <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{label}</span></span>
+        <span className="mobile-conv-row-sub">{t(managed.statusLabel)}</span>
+      </span>
+    </button></article>
+  </div>;
   const off = managed.displayState === "stopped" ? t("fleet.machineOff") : managed.label || status !== "open" ? t(managed.statusLabel) : null;
   return <div className={`mobile-machine-rows${off ? " is-off" : ""}`} data-server-section={store.id}>
     {rows.map((commodore) => <MobileRosterRow key={commodore.id} consoleId={store.id} commodore={off ? { ...commodore, run: "quiet" } : commodore}

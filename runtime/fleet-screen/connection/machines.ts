@@ -43,7 +43,7 @@ export function createMachineConnections(
 
   const create = (machine: MachineSummary): Entry => {
     const label = value(machine.name);
-    const connection = createConnection(machineTransport(parent, transport, machine.id), {
+    const own = createConnection(machineTransport(parent, transport, machine.id), {
       ...options,
       id: machineConnectionId(parent.id, machine.id),
       fleetId: parent.id,
@@ -53,6 +53,8 @@ export function createMachineConnections(
       detail: value(null),
       mark: value(null),
     });
+    // Everything here goes through the server, so a person who reconnects a machine means the server first.
+    const connection: ManagedConnection = { ...own, reopen: () => { parent.reopen(); own.reopen(); } };
     return { connection, setLabel: label.set, state: machine.state };
   };
 
@@ -96,13 +98,22 @@ export function createMachineConnections(
   };
 
   const follow = (): void => {
-    if (disposed || parent.status.get() !== "open") return;
+    if (disposed) return;
+    const status = parent.status.get();
+    // The server's own end is the machines' end too: they say so at once and come back with it, instead of trying a closed door.
+    if (status === "closed" || status === "unauthorized") for (const { connection } of entries.values()) connection.wake("online");
+    if (status !== "open") return;
     if (!parent.contract.get()?.capabilities.includes(MACHINE_RELAY_CAPABILITY)) return;
     if (events === null) {
       events = parent.events();
       events.on(MACHINES_CHANGED_EVENT, () => { void read(); });
       // A change told while the stream was down is not repeated.
       events.state.subscribe(() => { if (events?.state.get() === "open") void read(); });
+    }
+    for (const { connection } of entries.values()) {
+      connection.paired();
+      connection.reopen();
+      if (connection.status.get() === "reconnecting") connection.wake("online");
     }
     void read();
   };
@@ -130,7 +141,8 @@ function machineTransport(parent: ManagedConnection, transport: ConnectionTransp
       return await parent.request(path, init);
     } catch (error) {
       if (init?.signal?.aborted) throw error;
-      throw createTransportError("unreachable");
+      if (parent.status.get() === "closed") return new Response(JSON.stringify({ error: "unauthorized", reason: "server_closed" }), { status: 401, headers: { "Content-Type": "application/json" } });
+      throw createTransportError(parent.status.get() === "unauthorized" ? "pairing-needed" : "unreachable");
     }
   };
   return {
@@ -141,6 +153,7 @@ function machineTransport(parent: ManagedConnection, transport: ConnectionTransp
     },
     async join() {
       const answer = await send(machineAttachPath(machine), { method: "POST" });
+      if (answer.status === 401 && parent.status.get() === "closed") return { kind: "ended", reason: "server_closed" };
       // An outdated machine has no session to give; the contract request that follows says so.
       if (answer.status === 404) return { kind: "joined", access: null };
       const body = answer.ok ? await answer.json() as { readonly access?: unknown } : null;

@@ -211,10 +211,16 @@ export function createConnectionSlot(
   let latestUnheardExternalAdd: BridgeExternalAddResult | null = null;
   const pendingSuccessesWaitingForList: Array<{ readonly ok: true; readonly id: string }> = [];
 
+  /** A new link is the person asking for this server: it opens again from `unauthorized`, and from `closed` when its owner had ended the session. */
+  const repaired = (id: string): void => {
+    const connection = byId.get(id)?.connection;
+    connection?.paired();
+    connection?.reopen();
+  };
+
   const deliverExternalAdd = (result: BridgeExternalAddResult): void => {
     if (result.ok) {
-      // No-op unless the connection was `unauthorized` (re-pair via OS link transitions it back to `open`).
-      byId.get(result.id)?.connection.paired();
+      repaired(result.id);
     }
     if (externalAddListeners.size === 0) {
       latestUnheardExternalAdd = result;
@@ -262,9 +268,9 @@ export function createConnectionSlot(
         return sanitizeServerAddResult(result);
       }
       // If main re-paired an existing connection (same id), notify the shared connection so
-      // `unauthorized` transitions back through `connecting` -> `join("open")` -> `open`.
+      // it transitions back through `connecting` to `open`.
       if (result.repaired === true || existingIdsBefore.has(result.id)) {
-        byId.get(result.id)?.connection.paired();
+        repaired(result.id);
       }
       return { ok: true, id: result.id };
     },

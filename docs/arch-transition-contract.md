@@ -308,7 +308,7 @@ export interface ServerManagement {
 }
 ```
 
-Pairing again: `add` with a link to a server that is already registered re-pairs **that** connection and resolves with its existing id; the runtime decides "same server" from what it pinned. This is the way out of `unauthorized`. The connection object, its id and the screen state keyed by it survive; `status` goes back through `connecting`.
+Pairing again: `add` with a link to a server that is already registered re-pairs **that** connection and resolves with its existing id; the runtime decides "same server" from what it pinned. This is the way out of `unauthorized`, and it also reopens a `closed` one. The connection object, its id and the screen state keyed by it survive; `status` goes back through `connecting`.
 
 Who draws what:
 

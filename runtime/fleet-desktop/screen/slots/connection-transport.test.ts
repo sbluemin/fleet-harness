@@ -487,6 +487,30 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
     }
   });
 
+  it("opens a server whose owner had ended the session as soon as a new link for it is added", async () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [{ id: "remote-ended", kind: "remote", label: "Ended", status: "closed", closed: true, contract: null, access: "full" }],
+          homeId: null,
+          preferredId: "remote-ended",
+        },
+      },
+    });
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: vi.fn(async () => makeJsonResponse(CONTRACT_OK, 200)) });
+    try {
+      const conn = slot.all.get()[0]!;
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("closed");
+      fake.setNextAddResult({ ok: true, id: "remote-ended", repaired: true });
+      await slot.manage!.add("fleet://join?code=fresh");
+      await flushMicrotasks();
+      expect(conn.status.get()).toBe("open");
+    } finally {
+      dispose();
+    }
+  });
+
   it("calls paired() when manage.add re-pairs an existing unauthorized connection and wake() on bridge wake push", async () => {
     const fake = createMemoryDesktopBridge({
       bootstrap: {
