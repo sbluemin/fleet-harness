@@ -67,7 +67,7 @@ export function initWaterState(ctx: SceneContext): void {
 
 /** 시냇물 수면을 만든다. */
 export function setupBrookWater(ctx: SceneContext): void {
-  const { meadowSnowUniform, root } = ctx.core;
+  const { meadowSnowUniform, root, textures } = ctx.core;
   const { brookWarmLightUniforms } = ctx.water;
 
   // 2. 시냇물 & 연못 수면 메쉬 (S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
@@ -83,6 +83,7 @@ export function setupBrookWater(ctx: SceneContext): void {
       uRain: { value: 0 },
       uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
+      uBed: { value: textures.gravelTile },
       uWarmLights: { value: brookWarmLightUniforms },
       uWarmLightCount: { value: 0 },
     },
@@ -120,7 +121,7 @@ export function setupIceHoles(ctx: SceneContext): void {
 export function buildBrookBridgesAndFlora(ctx: SceneContext, b: InstancedBucketBuilder): void {
   const { assetRegistry } = ctx.core;
   const {
-    matFoliageBase, matLotus, matPad, matSteppingStone, matSteppingWet, matStone, matStoneDark, matTimber, matWood,
+    matFoliageBase, matLotus, matPad, matSteppingStone, matSteppingWet, matTimber, matWood,
     matWoodLight,
   } = ctx.materials;
   const hasCustomBridge = assetRegistry.hasCustomModel("bridge");
@@ -183,60 +184,24 @@ export function buildBrookBridgesAndFlora(ctx: SceneContext, b: InstancedBucketB
       const pilingX = hw - 0.22;
 
       for (const endSign of [-1, 1] as const) {
-        // 1) 다리 데크 하부 석재 기초 턱(sill): 양안 경사와 데크 아래 틈새·회백 평면 노출을 자연스럽게 막음
-        b.addBox(
-          matStoneDark,
-          [0, -0.10, endSign * (hs - 0.76)],
-          [hw * 2.12, 0.96, 1.24],
-          undefined,
-          { castShadow: true, receiveShadow: true },
-        );
-        b.addBox(
-          matStone,
-          [0, 0.34, endSign * (hs - 0.30)],
-          [hw * 2.08, 0.18, 0.92],
-          undefined,
-          { receiveShadow: true },
-        );
+        // 1) 데크 아래 틈을 막는 석재 턱. 거의 가려지므로 상자로 둔다.
+        b.addBox(matSteppingWet, [0, -0.10, endSign * (hs - 0.76)], [hw * 2.12, 0.96, 1.24], undefined, { castShadow: true, receiveShadow: true });
+        b.addBox(matSteppingStone, [0, 0.34, endSign * (hs - 0.30)], [hw * 2.08, 0.18, 0.92], undefined, { receiveShadow: true });
 
-        // 2) 좌·우 낮은 회화풍 석재 교대 받침석 & 바깥으로 완만히 벌어진 석재 날개벽(wing wall)
+        // 2) 교대 받침과 바깥으로 낮아지는 날개벽. 층진 자연석을 쌓고 납작한 돌로 덮는다.
         for (const side of [-1, 1] as const) {
-          b.addBox(
-            matStoneDark,
-            [side * pierX, -0.02, endSign * (hs - 0.54)],
-            [0.64, 1.06, 1.18],
-            undefined,
-            { castShadow: true, receiveShadow: true },
-          );
-          b.addBox(
-            matStone,
-            [side * pierX, 0.54, endSign * (hs - 0.54)],
-            [0.72, 0.16, 1.26],
-            undefined,
-            { castShadow: true, receiveShadow: true },
-          );
-          // 바깥쪽 단차 석재 날개벽 (제방 경사로 자연스레 스며드는 계단형 마감)
-          b.addBox(
-            matStoneDark,
-            [side * (pierX + 0.36), 0.08, endSign * (hs + 0.06)],
-            [0.52, 0.80, 0.92],
-            [0, -side * endSign * 0.42, 0],
-            { castShadow: true, receiveShadow: true },
-          );
-          b.addBox(
-            matStone,
-            [side * (pierX + 0.36), 0.49, endSign * (hs + 0.06)],
-            [0.58, 0.12, 0.98],
-            [0, -side * endSign * 0.42, 0],
-            { castShadow: true, receiveShadow: true },
-          );
-          b.addBox(
-            matStoneDark,
-            [side * (pierX + 0.68), 0.16, endSign * (hs + 0.56)],
-            [0.44, 0.54, 0.64],
-            [0, -side * endSign * 0.56, 0],
-            { receiveShadow: true },
-          );
+          const turn = side * endSign;
+          const stones: readonly [mat: MeshStandardMaterial, x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw: number, color: number][] = [
+            [matSteppingWet, pierX, -0.06, hs - 0.54, 0.86, 1.02, 1.40, 0.05, 0xc6d2cc],
+            [matSteppingStone, pierX + 0.02, 0.50, hs - 0.78, 0.92, 0.26, 0.86, 0.22, 0xf0e8da],
+            [matSteppingStone, pierX, 0.48, hs - 0.20, 0.86, 0.24, 0.74, 2.9, 0xd9dfe2],
+            [matSteppingWet, pierX + 0.40, 0.04, hs + 0.06, 0.74, 0.80, 1.10, 0.42, 0xd2d6cc],
+            [matSteppingStone, pierX + 0.38, 0.43, hs + 0.08, 0.76, 0.20, 0.92, 0.75, 0xe6ddcc],
+            [matSteppingStone, pierX + 0.74, 0.12, hs + 0.56, 0.66, 0.54, 0.82, 0.56, 0xd2d8d4],
+          ];
+          for (const [mat, x, y, z, sx, sy, sz, yaw, color] of stones) {
+            b.add("fieldStone", mat, [side * x, y, endSign * z], [sx, sy, sz], [0, -turn * yaw + (endSign > 0 ? 0 : Math.PI), 0], { castShadow: true, receiveShadow: true, color });
+          }
 
           // 3) 수변 물속까지 단단히 박힌 목재 말뚝 받침 + 젖은 강돌 기단 칼라
           const pilingTop = pilingArchY - 0.08;
@@ -258,12 +223,13 @@ export function buildBrookBridgesAndFlora(ctx: SceneContext, b: InstancedBucketB
             { tapered: true, castShadow: true, receiveShadow: true },
           );
           // 말뚝 발치 젖은 강돌 칼라
-          b.addDodeca(
+          b.add(
+            "fieldStone",
             matSteppingWet,
             [side * pilingX, BROOK_WATER_Y - 0.03, endSign * pilingZ],
             [0.44, 0.24, 0.42],
             [0.12, side * 0.7 + endSign * 0.4, 0.08],
-            { flat: true, receiveShadow: true },
+            { receiveShadow: true },
           );
         }
 
@@ -296,12 +262,13 @@ export function buildBrookBridgesAndFlora(ctx: SceneContext, b: InstancedBucketB
           const gy = getTerrainBaseHeight(ctx, wp.x, wp.z);
           const py = isWet ? Math.min(BROOK_WATER_Y + 0.02, Math.max(gy, BROOK_WATER_Y - 0.14)) : gy - 0.02;
           const sc = rad * (0.85 + hash2(wp.x, wp.z) * 0.35);
-          b.addDodeca(
+          b.add(
+            "fieldStone",
             isWet ? matSteppingWet : matSteppingStone,
             [wp.x, py + sc * 0.18, wp.z],
             [sc * 1.25, sc * 0.52, sc * 1.05],
             [0.15 * (pi % 3), hash2(wp.z, wp.x) * Math.PI, 0.1 * ((pi + 1) % 2)],
-            { flat: true, receiveShadow: true },
+            { receiveShadow: true },
           );
         }
       }

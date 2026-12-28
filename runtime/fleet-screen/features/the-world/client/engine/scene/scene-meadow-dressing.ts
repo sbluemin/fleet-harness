@@ -45,8 +45,8 @@ function outcrop(ctx: SceneContext, pass: WorldRebuildPass, x: number, z: number
     if (k === 0 && Math.hypot(x, z) > WORLD_MEADOW_CORE_RADIUS + 50 && ctx.core.assetRegistry.hasCustomModel("mossy-boulder")) {
       queueInstancedSlot(ctx, "mossy-boulder", { x: px, y: y - 0.16, z: pz, rotationY: a, scale: size });
     } else {
-      b.addDodeca(ctx.vegetation.matGladeRock, [px, y + size * 0.31, pz], [size * 1.8, size * 1.4, size * 1.25],
-        [0.18, a, -0.23], { flat: true, receiveShadow: true, color: k % 2 ? 0xa5c17d : 0xffeccb });
+      b.add("fieldStone", ctx.vegetation.matGladeRock, [px, y + size * 0.31, pz], [size * 1.8, size * 1.4, size * 1.25],
+        [0.18, a, -0.23], { receiveShadow: true, color: k % 2 ? 0xa5c17d : 0xffeccb });
     }
     addContactShadow(ctx, b, px, pz, size * 1.18, size * 0.94, a);
     addGrassClearZone(ctx, px, pz, size * 0.7);

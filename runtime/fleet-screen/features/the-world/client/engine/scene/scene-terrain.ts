@@ -504,7 +504,7 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const cSnowFloor = new Color(0xeaf4fc);
   const cSnowRim = new Color(0xd6e8f8);
   const cBank = new Color(0xdcc9a4);
-  const cBankWet = new Color(0x9a8c72);
+  const cBankWet = new Color(0x6a5a42);
   pass.tmpCol = new Color();
   const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
   const villageStonePaved: readonly boolean[] = villages.map((v, idx) => v.overallTier >= 3 || villageThemes[idx] === "citadel");
@@ -625,9 +625,9 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
       const bd = Math.abs(vz - bp.centerZ);
       if (bd < bp.halfWidth + 2.6 && vy < 0.34) {
         const sandW = 1 - smoothstep(-0.08, 0.34, vy);
-        const wetW = 1 - smoothstep(-0.24, 0.08, vy);
+        const wetW = 1 - smoothstep(-0.10, 0.17, vy);
         tmpCol.lerp(cBank, sandW * 0.84);
-        tmpCol.lerp(cBankWet, wetW * 0.62);
+        tmpCol.lerp(cBankWet, wetW * 0.78);
       }
     }
 

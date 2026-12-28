@@ -3,7 +3,7 @@
  * 경량 곡면 지오메트리·공유 셰이더 빌더.
  *
  * 삼각형·드로콜 예산 준수:
- * - mossy-boulder: ≤ 700 tris (실제 576 tris, 단일 병합 버텍스 컬러 메시, +0 draw call)
+ * - mossy-boulder: ≤ 700 tris (실제 485 tris, 단일 버텍스 컬러 메시, +0 draw call)
  * - wildflower-cluster: ≤ 650 tris (실제 597 tris, 단일 병합 버텍스 컬러 메시, +0 draw call)
  * - village flag cloth (`bannerInstGeo`): ≤ 72 tris (실제 48 tris, 단일 InstancedMesh, +0 draw call)
  * - market awning (`district-tier1-b` RoofTint): ≤ 400 tris (실제 212 tris, +0 draw call)
@@ -16,9 +16,11 @@ import {
   Color,
   DoubleSide,
   Matrix4,
+  Mesh,
   SphereGeometry,
   Vector3,
   type MeshStandardMaterial,
+  type Object3D,
   type RingGeometry,
 } from "three";
 
@@ -244,108 +246,24 @@ function appendArchedLeafBlade(
   }
 }
 
-/**
- * V2 — 회화풍 부드러운 곡면 이끼 바위 군집 (`mossy-boulder.glb` 대체 지오메트리).
- *
- * 원본 바운딩(`x ∈ [-1.07, 1.07]`, `y ∈ [0, 1.20]`, `z ∈ [-0.73, 0.73]`) 안에
- * 별빛 연못 강돌과 질감·실루엣이 어우러지는 둥근 바위 3덩이 + 부드러운 이끼 쿠션 2개를 구성한다.
- * 삼각형 수: 224 + 144 + 64 + 80 + 64 = 576 tris (예산 ≤ 700 tris).
- */
-export function buildSmoothMossyBoulderGeometry(): BufferGeometry {
-  const data = createMeshBuilderData();
-
-    // 1. 주 이끼 바위 (둥근 강돌 실루엣, 따뜻한 회갈-연회 수채화 톤 — 연못 돌과 조화)
-  appendOrganicBoulderBlob(data, {
-    cx: -0.18,
-    cy: 0.36,
-    cz: -0.02,
-    rx: 0.84,
-    ry: 0.58,
-    rz: 0.64,
-    widthSegs: 14,
-    heightSegs: 9,
-    seed: 1.4,
-    flattenBottom: 0.42,
-    baseHex: 0x626664,
-    midHex: 0x8a8c84,
-    topHex: 0xa6a59a,
-    mossBlendHex: 0x6c8856,
-    mossBlendStrength: 0.34,
+/** Blender에서 정점 색과 바람 가중치(`_SWAY`)까지 칠해 둔 소품을 유기물 재질이 읽는 이름으로 바꿔 꺼낸다. */
+function takePaintedGeometry(model: Object3D): BufferGeometry {
+  const painted: BufferGeometry[] = [];
+  model.traverse((child) => {
+    if (child instanceof Mesh) painted.push(child.geometry as BufferGeometry);
   });
+  const geo = painted[0]?.clone();
+  if (!geo?.hasAttribute("color") || !geo.hasAttribute("_sway")) throw new Error("Missing painted prop attributes");
+  geo.setAttribute("aSway", geo.getAttribute("_sway"));
+  geo.deleteAttribute("_sway");
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
 
-  // 2. 옆에 기대앉은 보조 바위 (약간 차분한 쿨그레이 톤으로 명도 층위 형성)
-  appendOrganicBoulderBlob(data, {
-    cx: 0.56,
-    cy: 0.24,
-    cz: 0.18,
-    rx: 0.48,
-    ry: 0.36,
-    rz: 0.42,
-    widthSegs: 12,
-    heightSegs: 7,
-    seed: 3.7,
-    flattenBottom: 0.45,
-    baseHex: 0x54595a,
-    midHex: 0x767b78,
-    topHex: 0x93958d,
-    mossBlendHex: 0x648050,
-    mossBlendStrength: 0.28,
-  });
-
-  // 3. 전경 낮은 둥근 조약돌 (실루엣 자연스러운 단차)
-  appendOrganicBoulderBlob(data, {
-    cx: -0.66,
-    cy: 0.12,
-    cz: 0.36,
-    rx: 0.30,
-    ry: 0.20,
-    rz: 0.25,
-    widthSegs: 8,
-    heightSegs: 5,
-    seed: 5.9,
-    flattenBottom: 0.48,
-    baseHex: 0x5d615e,
-    midHex: 0x80837b,
-    topHex: 0x9b9b91,
-    mossBlendHex: 0x6c8856,
-    mossBlendStrength: 0.2,
-  });
-
-  // 4. 주 바위 상단 부드러운 이끼 쿠션 (과한 형광 녹색 없이 차분한 세이지-올리브)
-  appendOrganicBoulderBlob(data, {
-    cx: -0.14,
-    cy: 0.85,
-    cz: -0.05,
-    rx: 0.48,
-    ry: 0.18,
-    rz: 0.37,
-    widthSegs: 10,
-    heightSegs: 5,
-    seed: 2.2,
-    flattenBottom: 0.58,
-    baseHex: 0x4b653d,
-    midHex: 0x67854f,
-    topHex: 0x819e62,
-  });
-
-  // 5. 보조 바위 어깨 이끼 쿠션
-  appendOrganicBoulderBlob(data, {
-    cx: 0.50,
-    cy: 0.52,
-    cz: 0.14,
-    rx: 0.28,
-    ry: 0.12,
-    rz: 0.24,
-    widthSegs: 8,
-    heightSegs: 5,
-    seed: 4.8,
-    flattenBottom: 0.58,
-    baseHex: 0x49613c,
-    midHex: 0x64814d,
-    topHex: 0x7c995f,
-  });
-
-  return finalizeOrganicGeometry(data);
+/** 기운 층마다 깨진 옆면과 닳은 모서리가 드러나는 이끼 바위 군집(485삼각형). */
+export function buildSmoothMossyBoulderGeometry(model: Object3D): BufferGeometry {
+  return takePaintedGeometry(model);
 }
 
 /**
@@ -1079,253 +997,9 @@ export function polishAquaticProp(geo: BufferGeometry, mat: MeshStandardMaterial
   }
 }
 
-/**
- * 수변 갈대 잎 리본(4단 가느다란 곡선 + 뾰족한 끝 = 7 tris)을 빌더에 추가한다.
- */
-function appendCurvedReedBlade(
-  target: MeshBuilderData,
-  opts: {
-    readonly bx: number;
-    readonly bz: number;
-    readonly yaw: number;
-    readonly height: number;
-    readonly leanDist: number;
-    readonly width: number;
-    readonly baseHex: number;
-    readonly tipHex: number;
-    readonly swayTip: number;
-  },
-): void {
-  const segs = 4;
-  const cosY = Math.cos(opts.yaw);
-  const sinY = Math.sin(opts.yaw);
-  const perpX = -sinY;
-  const perpZ = cosY;
-
-  TMP_COL_A.setHex(opts.baseHex);
-  TMP_COL_B.setHex(opts.tipHex);
-
-  const rowStarts: number[] = [];
-  for (let s = 0; s < segs; s += 1) {
-    const t = s / segs;
-    const bend = Math.pow(t, 1.9) * opts.leanDist;
-    const curl = Math.sin(opts.yaw * 3) * Math.sin(t * Math.PI) * 0.041;
-    const cx = opts.bx + cosY * bend + perpX * curl;
-    const cy = Math.sin(t * Math.PI * 0.59) * opts.height;
-    const cz = opts.bz + sinY * bend + perpZ * curl;
-    const halfW = opts.width * 0.5 * (0.8 + 0.33 * Math.sin(Math.PI * t) - 0.61 * t);
-    const sway = 0.08 + smoothstep(0.05, 1.0, t) * (opts.swayTip - 0.08);
-
-    TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, t);
-    const nL = new Vector3(cosY * 0.25 - perpX * 0.35, 0.86, sinY * 0.25 - perpZ * 0.35).normalize();
-    const nR = new Vector3(cosY * 0.25 + perpX * 0.35, 0.86, sinY * 0.25 + perpZ * 0.35).normalize();
-
-    const rowIdx = target.positions.length / 3;
-    rowStarts.push(rowIdx);
-
-    // 잎 한쪽을 비틀고 반대쪽에 가는 햇빛 띠를 남긴다.
-    const roll = halfW * Math.sin(t * 3.8 + opts.yaw) * t;
-    target.positions.push(cx - perpX * halfW, cy - roll, cz - perpZ * halfW);
-    target.normals.push(nL.x, nL.y, nL.z);
-    target.colors.push(TMP_COL_MIX.r * 0.66, TMP_COL_MIX.g * 0.78, TMP_COL_MIX.b * 0.9);
-    target.sways.push(sway);
-
-    target.positions.push(cx + perpX * halfW, cy + roll, cz + perpZ * halfW);
-    target.normals.push(nR.x, nR.y, nR.z);
-    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
-    target.sways.push(sway);
-  }
-
-  // 끝단 가느다란 포인트 (약간 아래로 부드럽게 고개 숙임)
-  const tipX = opts.bx + cosY * (opts.leanDist * 1.18);
-  const tipY = Math.max(0.12, opts.height * 0.94);
-  const tipZ = opts.bz + sinY * (opts.leanDist * 1.18);
-  const nTip = new Vector3(cosY * 0.32, 0.88, sinY * 0.32).normalize();
-  const tipIdx = target.positions.length / 3;
-  target.positions.push(tipX, tipY, tipZ);
-  target.normals.push(nTip.x, nTip.y, nTip.z);
-  target.colors.push(TMP_COL_B.r, TMP_COL_B.g, TMP_COL_B.b);
-  target.sways.push(opts.swayTip);
-
-  for (let s = 0; s < segs - 1; s += 1) {
-    const r0 = rowStarts[s]!;
-    const r1 = rowStarts[s + 1]!;
-    target.indices.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
-  }
-  const lastRow = rowStarts[segs - 1]!;
-  target.indices.push(lastRow, tipIdx, lastRow + 1);
-}
-
-/**
- * 부드러운 둥근 부들 이삭(6각 캡슐 = 36 tris) + 상단 가는 침 끝을 줄기 끝단에 추가한다.
- */
-function appendCattailSpike(
-  target: MeshBuilderData,
-  opts: {
-    readonly cx: number;
-    readonly cy: number;
-    readonly cz: number;
-    readonly tiltX: number;
-    readonly tiltZ: number;
-    readonly radius: number;
-    readonly length: number;
-    readonly baseHex: number;
-    readonly topHex: number;
-    readonly sway: number;
-  },
-): void {
-  const up = new Vector3(opts.tiltX, 1.0, opts.tiltZ).normalize();
-  const ref = Math.abs(up.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1);
-  const right = new Vector3().crossVectors(up, ref).normalize();
-  const fwd = new Vector3().crossVectors(right, up).normalize();
-
-  const toPos = (lx: number, ly: number, lz: number): Vector3 =>
-    new Vector3(
-      opts.cx + right.x * lx + up.x * ly + fwd.x * lz,
-      opts.cy + right.y * lx + up.y * ly + fwd.y * lz,
-      opts.cz + right.z * lx + up.z * ly + fwd.z * lz,
-    );
-  const toNorm = (nx: number, ny: number, nz: number): Vector3 =>
-    new Vector3(
-      right.x * nx + up.x * ny + fwd.x * nz,
-      right.y * nx + up.y * ny + fwd.y * nz,
-      right.z * nx + up.z * ny + fwd.z * nz,
-    ).normalize();
-
-  TMP_COL_A.setHex(opts.baseHex);
-  TMP_COL_B.setHex(opts.topHex);
-
-  const sides = 6;
-  const rings: readonly { readonly yFrac: number; readonly rFrac: number; readonly ny: number; readonly colT: number }[] = [
-    { yFrac: -0.50, rFrac: 0.35, ny: -0.65, colT: 0.0 },
-    { yFrac: -0.37, rFrac: 1.09, ny: -0.15, colT: 0.12 },
-    { yFrac: 0.32, rFrac: 1.14, ny: 0.15, colT: 0.46 },
-    { yFrac: 0.44, rFrac: 0.35, ny: 0.72, colT: 1.0 },
-  ];
-
-  const ringStarts: number[] = [];
-  for (let ri = 0; ri < rings.length; ri += 1) {
-    const ring = rings[ri]!;
-    const ly = ring.yFrac * opts.length;
-    const rad = ring.rFrac * opts.radius;
-    TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, ring.colT);
-    const start = target.positions.length / 3;
-    ringStarts.push(start);
-    for (let k = 0; k < sides; k += 1) {
-      const a = (k / sides) * Math.PI * 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const p = toPos(ca * rad, ly, sa * rad);
-      const n = toNorm(ca * 0.85, ring.ny + 0.25, sa * 0.85);
-      target.positions.push(p.x, p.y, p.z);
-      target.normals.push(n.x, n.y, n.z);
-      target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
-      target.sways.push(opts.sway);
-    }
-  }
-
-  for (let ri = 0; ri < rings.length - 1; ri += 1) {
-    const r0 = ringStarts[ri]!;
-    const r1 = ringStarts[ri + 1]!;
-    for (let k = 0; k < sides; k += 1) {
-      const kn = (k + 1) % sides;
-      target.indices.push(r0 + k, r1 + k, r0 + kn, r0 + kn, r1 + k, r1 + kn);
-    }
-  }
-
-  // 상단 둥근 마감 캡 + 아주 가는 뾰족 침
-  const topCapIdx = target.positions.length / 3;
-  const topP = toPos(0, opts.length * 0.62, 0);
-  const topN = toNorm(0, 1, 0);
-  target.positions.push(topP.x, topP.y, topP.z);
-  target.normals.push(topN.x, topN.y, topN.z);
-  target.colors.push(TMP_COL_B.r, TMP_COL_B.g, TMP_COL_B.b);
-  target.sways.push(opts.sway);
-  const topRing = ringStarts[rings.length - 1]!;
-  for (let k = 0; k < sides; k += 1) {
-    const kn = (k + 1) % sides;
-    target.indices.push(topRing + k, topCapIdx, topRing + kn);
-  }
-}
-
-/**
- * V1 — 회화풍 곡선 수변 갈대·부들 다발 (`reeds.glb` 대체 지오메트리).
- *
- * 원본 바운딩(`x ∈ [-0.39, 0.39]`, `y ∈ [0, 1.12]`, `z ∈ [-0.36, 0.36]`) 안에서
- * 각진 갈대 조각을 16장의 가느다란 곡선 갈대 잎 + 5개의 완만히 휘어진 부들 줄기·이삭 단일 메시로 교체한다.
- * 삼각형 수: 16×7(잎 112) + 5×18(줄기 90) + 5×42(이삭 210) = 412 tris (원본 3서브메시 → 1서브메시 통합, 드로우콜 절감).
- */
-export function buildSmoothReedsGeometry(): BufferGeometry {
-  const data = createMeshBuilderData();
-
-  // 16장의 가느다란 곡선 수변 갈대 잎 (사방으로 우아하게 휘어지는 잎 다발)
-  for (let i = 0; i < 16; i += 1) {
-    const yaw = (i / 16) * Math.PI * 2 + (i % 3) * 0.14;
-    const ring = i < 9 ? 0.12 + (i % 3) * 0.045 : 0.04 + (i % 2) * 0.035;
-    const isOuter = i < 9;
-    appendCurvedReedBlade(data, {
-      bx: Math.cos(yaw) * ring,
-      bz: Math.sin(yaw) * ring,
-      yaw,
-      height: isOuter ? 0.46 + (i % 4) * 0.085 : 0.66 + (i % 3) * 0.095,
-      leanDist: isOuter ? 0.18 + (i % 3) * 0.05 : 0.11 + (i % 2) * 0.04,
-      width: isOuter ? 0.064 : 0.052,
-      baseHex: i % 2 === 0 ? 0x23594c : 0x316744,
-      tipHex: i % 2 === 0 ? 0x86b961 : 0xb0c966,
-      swayTip: isOuter ? 0.86 : 0.96,
-    });
-  }
-
-  // 5개의 부드럽게 휘어진 부들 줄기 + 벨벳 브라운 이삭
-  const stalkSpecs: readonly {
-    readonly bx: number;
-    readonly bz: number;
-    readonly height: number;
-    readonly leanAngle: number;
-    readonly leanDist: number;
-    readonly spikeLen: number;
-    readonly spikeRad: number;
-  }[] = [
-    { bx: 0.02, bz: 0.01, height: 0.98, leanAngle: 0.55, leanDist: 0.09, spikeLen: 0.21, spikeRad: 0.032 },
-    { bx: -0.09, bz: 0.06, height: 0.88, leanAngle: 2.35, leanDist: 0.12, spikeLen: 0.19, spikeRad: 0.030 },
-    { bx: 0.10, bz: -0.07, height: 0.84, leanAngle: -0.82, leanDist: 0.11, spikeLen: 0.18, spikeRad: 0.029 },
-    { bx: -0.05, bz: -0.10, height: 0.78, leanAngle: -2.05, leanDist: 0.13, spikeLen: 0.17, spikeRad: 0.028 },
-    { bx: 0.08, bz: 0.09, height: 0.72, leanAngle: 1.25, leanDist: 0.12, spikeLen: 0.16, spikeRad: 0.027 },
-  ];
-
-  for (let i = 0; i < stalkSpecs.length; i += 1) {
-    const sp = stalkSpecs[i]!;
-    const stalkStart = data.sways.length;
-    const tip = appendCurvedFlowerStem(data, {
-      bx: sp.bx,
-      bz: sp.bz,
-      height: sp.height,
-      leanAngle: sp.leanAngle,
-      leanDist: sp.leanDist,
-      radiusBase: 0.014,
-      radiusTop: 0.009,
-      baseHex: 0x355c39,
-      topHex: 0x5c844a,
-    });
-    // 뿌리 쪽도 식물 셰이더 분기로 부드럽게 이어지도록 최소 sway 하한 적용
-    for (let si = stalkStart; si < data.sways.length; si += 1) {
-      data.sways[si] = Math.max(0.16, data.sways[si]!);
-    }
-    appendCattailSpike(data, {
-      cx: tip.tipX,
-      cy: tip.tipY - sp.spikeLen * 0.22,
-      cz: tip.tipZ,
-      tiltX: tip.tiltX,
-      tiltZ: tip.tiltZ,
-      radius: sp.spikeRad,
-      length: sp.spikeLen,
-      baseHex: 0x603324,
-      topHex: i % 2 === 0 ? 0xd18a47 : 0xbe7544,
-      sway: 0.96,
-    });
-  }
-
-  return finalizeOrganicGeometry(data);
+/** 접힌 긴 잎 18장과 벨벳 이삭·마른 수꽃대가 나뉜 부들 다발(537삼각형). */
+export function buildSmoothReedsGeometry(model: Object3D): BufferGeometry {
+  return takePaintedGeometry(model);
 }
 
 /**

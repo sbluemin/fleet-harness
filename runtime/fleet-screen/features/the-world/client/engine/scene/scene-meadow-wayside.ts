@@ -74,8 +74,8 @@ function camp(ctx: SceneContext, b: InstancedBucketBuilder, color: number): void
   }
   for (let i = 0; i < 10; i++) {
     const a = i * Math.PI / 5;
-    b.addDodeca(ctx.vegetation.matGladeRock, [0.57 * Math.cos(a), 0.08, 0.57 * Math.sin(a)], [0.36, 0.26, 0.33],
-      [0.13, a, 0.1], { flat: true, receiveShadow: true, color: 0xf8e6c9 });
+    b.add("fieldStone", ctx.vegetation.matGladeRock, [0.57 * Math.cos(a), 0.08, 0.57 * Math.sin(a)], [0.36, 0.26, 0.33],
+      [0.13, a, 0.1], { receiveShadow: true, color: 0xf8e6c9 });
   }
   b.addBox(matTimber, [-1.76, 0.6, -1.12], [0.1, 1.4, 0.1]);
   b.addBox(matTimber, [-1.76, 1.24, -0.89], [0.09, 0.09, 0.65]);
@@ -118,8 +118,8 @@ function bridge(ctx: SceneContext, b: InstancedBucketBuilder, ground: (dx: numbe
       const x = 1.22 * Math.sin(a);
       const z = side * 3.02 * Math.cos(a);
       const size = 0.36 + 0.34 * hash2(i, side);
-      b.addDodeca(ctx.vegetation.matGladeRock, [x, 0.03, z], [size, size * 0.55, size * 1.2], [0.1, a, 0],
-        { flat: true, receiveShadow: true, color: i % 2 ? 0xc5d49c : 0xffebc8 });
+      b.add("fieldStone", ctx.vegetation.matGladeRock, [x, 0.03, z], [size, size * 0.55, size * 1.2], [0.1, a, 0],
+        { receiveShadow: true, color: i % 2 ? 0xc5d49c : 0xffebc8 });
       if (i % 3 === 0) {
         for (const lean of [-0.3, 0, 0.3]) {
           b.add("leafCrown", matBushCrown, [x - lean * 0.4, 0.31, z], [0.12, 0.86, 0.12], [0, 0, lean],

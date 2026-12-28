@@ -794,11 +794,11 @@ export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: n
     }
 
     // 풍화 이끼 강돌 악센트
-    b.addDodeca(matGladeRock, [-0.42, 0.13, 0.20], [0.68 + rise, 0.38 - rise, 0.52], [0.22, 0.8 + seed, 0.14], {
-      flat: true, receiveShadow: true, color: seed > 0.5 ? 0xe2eab8 : 0xffedd7,
+    b.add("fieldStone", matGladeRock, [-0.42, 0.13, 0.20], [0.68 + rise, 0.38 - rise, 0.52], [0.22, 0.8 + seed, 0.14], {
+      receiveShadow: true, color: seed > 0.5 ? 0xe2eab8 : 0xffedd7,
     });
-    b.addDodeca(matGladeRock, [-0.60, 0.07, 0.34], [0.32, 0.18 + rise * 0.6, 0.26], [0.1, 1.4 - seed, 0.08], {
-      flat: true, receiveShadow: true, color: 0xbfc9c1,
+    b.add("fieldStone", matGladeRock, [-0.60, 0.07, 0.34], [0.32, 0.18 + rise * 0.6, 0.26], [0.1, 1.4 - seed, 0.08], {
+      receiveShadow: true, color: 0xbfc9c1,
     });
   }));
 }
@@ -1330,6 +1330,10 @@ function plantGrassAt(ctx: SceneContext, x: number, y: number, z: number, index:
     .copy(grassDeep)
     .lerp(grassGold, sun)
     .lerp(foliageTint.setHex(GRASS_COLORS[index % GRASS_COLORS.length]!), 0.56);
+  // 눈이나 낙엽이 덮인 지역에서는 풀포기도 땅빛을 따라 바랜다.
+  const { regionField, regionTintScratch } = ctx.regions;
+  regionField.tint(x, z, y, foliageTint.copy(foliageColor), regionTintScratch);
+  foliageColor.lerp(foliageTint, 0.8);
   pushFoliage(ctx.vegetation.grassTiles, x, y, z, foliageDummy.matrix, foliageColor);
 }
 

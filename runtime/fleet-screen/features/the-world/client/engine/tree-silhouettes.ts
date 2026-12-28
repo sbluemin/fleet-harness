@@ -6,7 +6,7 @@
  * - `aSnow`는 잎 덩어리마다 아래 0에서 꼭대기 1까지로, 눈이 쌓이는 높이다.
  */
 
-import { BufferAttribute, BufferGeometry, IcosahedronGeometry, MeshStandardMaterial } from "three";
+import { BufferAttribute, BufferGeometry, MeshStandardMaterial } from "three";
 
 export type TreeSilhouetteKind = "round" | "pointed";
 
@@ -51,70 +51,52 @@ class SilhouetteBuilder {
     }
   }
 
-  /** 둥근 잎 덩어리(20삼각형). 아래쪽 정점은 그늘색으로 이어진다. */
-  puff(center: Vec3, radius: Vec3, top: Rgb, shade: Rgb): void {
-    const ico = new IcosahedronGeometry(1, 0);
-    const src = ico.getAttribute("position");
-    const seen = new Map<string, number>();
-    for (let i = 0; i < src.count; i += 1) {
-      const u: Vec3 = [src.getX(i), src.getY(i), src.getZ(i)];
-      const key = u.map((v) => v.toFixed(3)).join();
-      let idx = seen.get(key);
-      if (idx === undefined) {
-        const t = u[1] * 0.5 + 0.5;
-        idx = this.vertex(
-          [center[0] + u[0] * radius[0], center[1] + u[1] * radius[1], center[2] + u[2] * radius[2]],
-          [u[0] / radius[0], u[1] / radius[1], u[2] / radius[2]],
-          [shade[0] + (top[0] - shade[0]) * t, shade[1] + (top[1] - shade[1]) * t, shade[2] + (top[2] - shade[2]) * t],
-          1,
-          t,
-        );
-        seen.set(key, idx);
-      }
-      this.indices.push(idx);
+  /** 잎 끝이 들쭉날쭉한 수관 한 단. 톱니 테두리 위로 봉긋하고 밑은 그늘진다(16삼각형). */
+  clump(center: Vec3, radius: Vec3, turn: number, top: Rgb, shade: Rgb): void {
+    const [x, y, z] = center;
+    const crown = this.vertex([x, y + radius[1], z], [0, 1, 0], top, 1, 1);
+    const under = this.vertex([x, y - radius[1] * 0.55, z], [0, -1, 0], [shade[0] * 0.78, shade[1] * 0.84, shade[2] * 0.9], 1);
+    const rim = this.leaves.length;
+    for (let i = 0; i < 8; i += 1) {
+      const a = i * Math.PI / 4 + turn;
+      const tip = i % 2 === 0;
+      const r = tip ? 1 : 0.8;
+      const t = tip ? 0.3 : 0.68;
+      this.vertex(
+        [x + Math.cos(a) * radius[0] * r, y + radius[1] * (tip ? -0.34 : 0.26), z + Math.sin(a) * radius[2] * r],
+        [Math.cos(a), tip ? 0.32 : 0.75, Math.sin(a)],
+        [shade[0] + (top[0] - shade[0]) * t, shade[1] + (top[1] - shade[1]) * t, shade[2] + (top[2] - shade[2]) * t],
+        1, t,
+      );
     }
-    ico.dispose();
-  }
-
-  /** 좌우 곁가지의 작은 잎 뭉치. 두 사각 고리를 엇갈려 잇는다(16삼각형). */
-  lobe(x: number, y: number, z: number): void {
-    const bottom = this.vertex([x, y - 0.21, z], [0, -1, 0], [0.55, 0.66, 0.71], 1);
-    for (const sign of [-1, 1]) {
-      for (let i = 0; i < 4; i += 1) {
-        const a = i * Math.PI / 2 + sign * 0.22;
-        const u = Math.cos(a);
-        const v = Math.sin(a);
-        this.vertex([x + u * 0.25, y + sign * 0.09, z + v * 0.26], [u, sign * 0.42, v],
-          sign < 0 ? [0.66, 0.77, 0.78] : [0.98, 1.02, 0.92], 1, sign < 0 ? 0.22 : 0.68);
-      }
-    }
-    const top = this.vertex([x, y + 0.21, z], [0, 1, 0], [1.16, 1.13, 1.0], 1, 1);
-    for (let i = 0; i < 4; i += 1) {
-      const a = bottom + 1 + i;
-      const b = bottom + 1 + (i + 1) % 4;
-      this.indices.push(bottom, a, b, a, a + 4, b, b, a + 4, b + 4, b + 4, a + 4, top);
+    for (let i = 0; i < 8; i += 1) {
+      const p = rim + i;
+      const q = rim + (i + 1) % 8;
+      this.indices.push(crown, q, p, under, p, q);
     }
   }
 
-  /** 밑면을 막은 침엽수 치마 한 단(12삼각형). */
-  skirt(baseY: number, topY: number, radius: number, side: Rgb, under: Rgb, turn: number): void {
-    const segs = 7;
+  /** 가지 끝과 골이 번갈아 나오는 침엽수 치마 한 단. 밑면을 막으면 14삼각형, 열면 8삼각형이다. */
+  skirt(baseY: number, topY: number, radius: number, side: Rgb, under: Rgb, turn: number, closed = true): void {
+    const segs = 8;
     const rim: number[] = [];
     const floor: number[] = [];
     const slope = radius / (topY - baseY);
-    const points: Vec3[] = [];
     for (let i = 0; i < segs; i += 1) {
       const a = (i / segs) * Math.PI * 2 + turn;
-      points.push([Math.cos(a) * radius, baseY, Math.sin(a) * radius]);
-      rim.push(this.vertex(points[i]!, [Math.cos(a), slope, Math.sin(a)], side, 1, 0.1));
-      floor.push(this.vertex(points[i]!, [0, -1, 0], under, 1));
+      const tip = i % 2 === 0;
+      const r = radius * (tip ? 1.06 : 0.8);
+      const p: Vec3 = [Math.cos(a) * r, baseY + (tip ? -0.02 : 0.035), Math.sin(a) * r];
+      const light = tip ? 1.12 : 0.76;
+      rim.push(this.vertex(p, [Math.cos(a), slope, Math.sin(a)], [side[0] * light, side[1] * light, side[2] * light], 1, tip ? 0.1 : 0.3));
+      if (closed) floor.push(this.vertex(p, [0, -1, 0], under, 1));
     }
     for (let i = 0; i < segs; i += 1) {
       const mid = ((i + 0.5) / segs) * Math.PI * 2 + turn;
-      const tip = this.vertex([0, topY, 0], [Math.cos(mid), slope, Math.sin(mid)], side, 1, 1);
-      this.indices.push(rim[i]!, tip, rim[(i + 1) % segs]!);
+      const peak = this.vertex([0, topY, 0], [Math.cos(mid), slope, Math.sin(mid)], side, 1, 1);
+      this.indices.push(rim[i]!, peak, rim[(i + 1) % segs]!);
     }
-    for (let i = 1; i < segs - 1; i += 1) this.indices.push(floor[0]!, floor[i]!, floor[i + 1]!);
+    if (closed) for (let i = 1; i < segs - 1; i += 1) this.indices.push(floor[0]!, floor[i]!, floor[i + 1]!);
   }
 
   build(): BufferGeometry {
@@ -135,15 +117,15 @@ export function createTreeSilhouetteGeometry(kind: TreeSilhouetteKind): BufferGe
   const b = new SilhouetteBuilder();
   if (kind === "round") {
     b.trunk(0.54, 0.064, 0.036, TRUNK, 0.025);
-    b.lobe(0.18, 0.57, 0.055);
-    b.lobe(-0.18, 0.62, -0.055);
-    b.puff([0.02, 0.76, 0], [0.32, 0.28, 0.33], [1.22, 1.16, 1.02], [0.74, 0.82, 0.8]);
+    b.clump([0.12, 0.575, 0.05], [0.35, 0.20, 0.36], 0.2, [1.04, 1.06, 0.95], [0.58, 0.69, 0.73]);
+    b.clump([-0.13, 0.665, -0.06], [0.33, 0.20, 0.34], 0.75, [1.14, 1.11, 0.98], [0.66, 0.77, 0.78]);
+    b.clump([0.03, 0.805, 0.01], [0.27, 0.195, 0.28], 0.45, [1.26, 1.19, 1.03], [0.78, 0.86, 0.83]);
   } else {
     b.trunk(0.25, 0.045, 0.034, TRUNK);
     b.skirt(0.17, 0.54, 0.30, [0.68, 0.75, 0.79], [0.42, 0.54, 0.61], 0);
     b.skirt(0.34, 0.72, 0.26, [0.83, 0.87, 0.86], [0.51, 0.62, 0.66], 0.48);
-    b.skirt(0.51, 0.86, 0.21, [0.98, 1.02, 0.92], [0.62, 0.70, 0.70], 0.96);
-    b.skirt(0.68, 1, 0.15, [1.16, 1.14, 1.0], [0.67, 0.76, 0.74], 1.44);
+    b.skirt(0.51, 0.86, 0.21, [0.98, 1.02, 0.92], [0.62, 0.70, 0.70], 0.96, false);
+    b.skirt(0.68, 1, 0.15, [1.16, 1.14, 1.0], [0.67, 0.76, 0.74], 1.44, false);
   }
   return b.build();
 }
