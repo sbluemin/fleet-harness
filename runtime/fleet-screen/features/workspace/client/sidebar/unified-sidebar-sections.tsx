@@ -30,7 +30,6 @@ import { requestCommodoreCreate } from "../../../commodore/client/commodore-crea
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
-import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.js";
@@ -468,10 +467,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     setChipCard(null);
     if (homeHere) {
       if (commanderId !== null) {
-        dispatchSidebarObjectiveSelection(theWorld, row.commodoreId, commanderId, (commodoreId, objectiveId) => {
-          if (theWorld.getContext() === "world") openCommanderConversation(commodoreId, objectiveId);
-          else openObjectiveDetail({ commodoreId, objectiveId });
-        });
+        dispatchSidebarObjectiveSelection(theWorld, row.commodoreId, commanderId, openCommanderConversation);
         if (!row.commodoreId.startsWith("taskforce:")) selectBrowserSpaceForCommodore(row.commodoreId);
       } else onOpenHomeCommodore(row);
       return;

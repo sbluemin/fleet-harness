@@ -1274,14 +1274,18 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
   </div>;
 }
 
-function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
+export function TaskforceSurfaceBody({ id, language, onOpenObjective }: {
+  readonly id: string;
+  readonly language: "ko" | "en";
+  readonly onOpenObjective?: (commodoreId: string, objectiveId: string) => void;
+}) {
   const chatWidth = useCommodoreChatWidth();
   const surface = useConversationSurface();
   const request = useMemo(() => {
     const params = surface?.params;
     return params?.taskforceId === id && typeof params.requestSeq === "number" ? { seq: params.requestSeq } : undefined;
   }, [surface, id]);
-  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} request={request} />;
+  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} request={request} onOpenReportDetail={onOpenObjective} onOpenBoardAction={onOpenObjective} />;
 }
 
 function RoundtableContinueGlyph() {

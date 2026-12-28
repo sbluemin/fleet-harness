@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import type { ConversationSurfaceSelection } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
@@ -19,9 +21,23 @@ import { useConsoleChatBindings } from "./console-chat-bindings.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import "./companion-chat.css";
 
-export function ConsoleChat({ visible }: { readonly visible: boolean }) {
+/** 상대는 서버별 대화 선택 한 곳에서 정한다. 창, 페이지, 월드에서 돌아올 때 모두 같은 선택을 읽는다. */
+export interface ChatDestination {
+  readonly surface: ConversationSurfaceSelection | null;
+  readonly objectiveId: string | null;
+  readonly memberId: string | null;
+  readonly objectiveBody: ReactNode;
+  readonly tools: ReactNode;
+}
+
+interface ConsoleChatProps {
+  readonly visible: boolean;
+  readonly destination: ChatDestination;
+}
+
+export function ConsoleChat(props: ConsoleChatProps) {
   const server = useOptionalActiveServerStore();
-  return server ? <ServerChat key={server.id} server={server} visible={visible} /> : null;
+  return server ? <ServerChat key={server.id} server={server} {...props} /> : null;
 }
 
 /** 페이지에는 접어 둘 창이 없으므로 갑판에서 돌아오면 대화가 다시 보인다. */
@@ -31,7 +47,7 @@ function createPageTalk() {
   return store;
 }
 
-function ServerChat({ server, visible }: { readonly server: ServerStore; readonly visible: boolean }) {
+function ServerChat({ server, visible, destination }: ConsoleChatProps & { readonly server: ServerStore }) {
   const windowChat = useContext(WindowChatContext);
   const [page] = useState(createPageTalk);
   const pageTalk = useSyncExternalStore(page.subscribe, page.get, page.get);
@@ -62,6 +78,7 @@ function ServerChat({ server, visible }: { readonly server: ServerStore; readonl
   const chat = (
     <ConversationPresenceSurface.Provider value={visible && windowChat ? "companion" : visible ? "flow" : null}>
       <CompanionAdmiralChat
+        destination={destination}
         visible={visible || form === "quick"}
         server={server}
         language={language}

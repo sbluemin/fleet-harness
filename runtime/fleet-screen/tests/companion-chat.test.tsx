@@ -1532,13 +1532,16 @@ describe("mountScreen in a floating window", () => {
     expect(menu()).toBeNull();
     expect(target.talk.form).toBe("chat");
 
-    // The Commander takes over this window, and one step back shows the same list again.
+    // The Commander shares the same header. The star returns to Admiral even after visiting a Commodore.
     click((await rightClick())[0]);
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeTruthy());
     expect(row()?.closest("[inert]")).toBeTruthy();
     click(root.querySelector('[data-testid="companion-partner-back"]'));
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeNull());
-    expect(row()?.closest("[inert]")).toBeNull();
+    expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+    click(root.querySelector('[data-testid="companion-partner-avatar"]'));
+    click(root.querySelector(`[data-partner-id="${COMMODORE_A}"]`));
+    await until(() => expect(row()?.closest("[inert]")).toBeNull());
 
     click((await rightClick())[1]);
     await flushUi();

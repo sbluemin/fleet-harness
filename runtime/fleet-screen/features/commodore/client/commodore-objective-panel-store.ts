@@ -270,7 +270,6 @@ let sharedUi: ObjectivePanelSharedUiState = DEFAULT_SHARED_UI_STATE;
 let commanderUi: CommanderObjectivePanelSnapshot = DEFAULT_COMMANDER_PANEL_STATE;
 let commodoreFocusNonce = 0;
 let commanderFocusNonce = 0;
-let activeCommanderPanelHostId: string | null = null;
 interface ObjectiveDetailReturnContext {
   readonly objectiveId: string;
   readonly commodoreId: string | null;
@@ -839,15 +838,6 @@ export function focusCommanderObjectivePanel(
   readDeviceStorage()?.set(COMMANDER_OBJECTIVE_PANEL_OPEN_KEY, "1");
 }
 
-/** 현재 데스크톱 대화 스테이지에 지휘관 목표 상세 패널 호스트가 서 있는 목표 id를 기록한다. */
-export function setActiveCommanderPanelHost(objectiveId: string | null): void {
-  activeCommanderPanelHostId = objectiveId;
-}
-
-export function getActiveCommanderPanelHostId(): string | null {
-  return activeCommanderPanelHostId;
-}
-
 /** 테스트 격리용 초기화 — 메모리 상태를 비우고 바인딩된 `storage.device`가 있으면 재수화한다. */
 export function resetObjectivePanelStore(): void {
   commodoreData.clear();
@@ -857,7 +847,6 @@ export function resetObjectivePanelStore(): void {
   commanderUi = DEFAULT_COMMANDER_PANEL_STATE;
   commodoreFocusNonce = 0;
   commanderFocusNonce = 0;
-  activeCommanderPanelHostId = null;
   detailReturnContext = null;
   hydrateDevicePrefsIfNeeded(false);
   emit();

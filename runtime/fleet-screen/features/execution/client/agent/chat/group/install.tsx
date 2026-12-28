@@ -60,17 +60,7 @@ function GroupConversationBody({ context }: { readonly context: ConversationBody
   if (status === "single") return <>{context.defaultBody}</>;
   // 데스크톱 가운데 칸의 그룹 대화는 루트(지휘관) Objective 본문 대신 선다 — 그 본문의 채팅 링크 경계를 잃지 않게 같은 길로 감싼다.
   const links: GroupLinkPorts = { navigate: context.navigate, ...(context.openObjectiveBrowser ? { openObjectiveBrowser: context.openObjectiveBrowser } : {}) };
-  return <RootBody root={context.objectiveRecord} language={context.language} links={links} />;
-}
-
-/** 제독 대화창에 세우는 지휘관 대화. 가운데 칸과 같은 본문과 입력창이고, 폭이 좁으면 휴대폰의 세로 흐름으로 선다. */
-export function CommanderConversation({ root, language, narrow, navigate }: {
-  readonly root: ObjectiveRecord;
-  readonly language: "en" | "ko";
-  readonly narrow: boolean;
-  readonly navigate: ConversationBodyContext["navigate"];
-}) {
-  return <RootBody root={root} language={language} phone={narrow} links={{ navigate }} />;
+  return <RootBody root={context.objectiveRecord} language={context.language} phone={context.narrow} links={links} />;
 }
 
 /** 모바일 Objective 화면의 그룹 대화 — 살아 있는 그룹 채팅 루트에서 0.31.0 수직 thread 문법으로 세운다. */

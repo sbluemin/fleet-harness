@@ -1473,7 +1473,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     })).toHaveLength(1);
   });
 
-  it("first-visit switch (sw1) to a specific remote Objective opens 0 Objective session sockets and lands directly on the owning Commodore's Objective detail, and revisit stays intact", async () => {
+  it("first-visit switch waits for the remote roster and opens only the selected Commander on entry and revisit", async () => {
     const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
     const { serverB, bundle, shell } = await mountTwoServers(
       {},
@@ -1564,24 +1564,24 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
     expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
 
-    // Release commodore/list so pendingJump consumes: lands directly on owning Commodore + right Objective detail.
+    // Release commodore/list so pendingJump consumes: open only the requested Commander and its detail.
     serverB.state.interceptRequest = undefined;
     act(() => { releaseCommodoreList?.(); });
     await flushUi(300);
-    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
     expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
     expect(root.querySelector(`[data-command-board-sheet="${BETA_OBJECTIVE_2_ID}"]`)).not.toBeNull();
 
-    // Revisit switch B -> A -> B: Commodore conversation + Objectives panel stays active with 0 Objective session sockets.
+    // Revisit switch B -> A -> B: the same Commander remains selected.
     selectServer("srv-a");
     await flushUi(300);
     const revisitSocketStart = serverB.connection.sockets.length;
     selectServer("srv-b");
     await flushUi(300);
-    expect(getState().activeObjectiveId).toBeNull();
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
     expect(root.querySelector("[data-objective-panel]")).not.toBeNull();
-    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(0);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(1);
     expect(countChatSockets(BETA_OBJECTIVE_ID, revisitSocketStart)).toBe(0);
   });
 

@@ -65,6 +65,14 @@
 .companion-admiral.has-partner > .companion-chat-handle { height: 52px; }
 .companion-partner-slot { display: contents; }
 
+/* 도구는 왼쪽에 두고 중앙에는 상대와 제독의 자리를 남긴다. */
+.companion-admiral .conversation-pill-row.companion-tools {
+  justify-content: flex-start;
+  padding-inline: var(--space-3);
+  right: calc(50% + 88px);
+  -webkit-app-region: no-drag;
+}
+
 /* 맨 위 카드를 펼치면 상세의 윗부분이 손잡이 위에 뜬다. */
 .companion-admiral .context-rail-fly { -webkit-app-region: no-drag; }
 
@@ -276,7 +284,8 @@
 .companion-commander-layer .objectives-fresh-start + .group-standin-dock { pointer-events: none; }
 .companion-commander-layer .objectives-fresh-start + .group-standin-dock .group-composer-wrap > * { pointer-events: auto; }
 
-.conversation-body[data-behind-commander] { visibility: hidden; }
+/* DOM과 스크롤 위치를 유지하되 창 크기가 바뀌어도 가려진 대화의 줄바꿈은 다시 계산하지 않는다. */
+.conversation-body[data-behind-commander] { visibility: hidden; content-visibility: hidden; }
 .companion-side-panel { display: contents; }
 .companion-side-panel[data-behind-commander] { display: none; }
 

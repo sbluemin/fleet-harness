@@ -3,15 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useViewportFit } from "@fleet-console/ui/react";
-import { objectiveRecordAvatarKey, type MongleRole } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleRole } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import type { ConsoleState, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { ChevronGlyph } from "../../../../foundation/ui/react.js";
-import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { ConversationPillTakeover } from "../../shared/conversation-pill.js";
 import type { ConversationAvatarHeaderConfig, ConversationHeaderMember } from "../../shared/conversation-surfaces.js";
 import { useAvatarAccent } from "../avatar-accent.js";
-import { KeyedAvatar, objectiveRecordMongleState } from "../avatars.js";
+import { KeyedAvatar } from "../avatars.js";
 import { ClusterRowAvatar } from "../sidebar/side-bar-cluster-row.js";
 import { ConversationPill } from "./pill-takeover.js";
 import { AvatarContextPill } from "./context-rail/avatar-context-pill.js";
@@ -19,91 +17,6 @@ import { useContextFlyout } from "./context-rail/store.js";
 
 /** 데스크톱 아바타 헤더의 대표(사령관·지휘관·태스크포스) 무대 크기. */
 const LEAD_AVATAR_SIZE = 80;
-
-export interface ResolvedObjectiveRosterMember {
-  readonly id: string;
-  readonly name: string;
-  readonly hasSession: boolean;
-}
-
-/**
- * 목표 묶음 헤더에 세울 구성원 명단 — `cluster.conversation?.members` → `cluster.members`(비-pending, 명부 order 순)
- * → `nestedObjectiveRecords`(생성 순)에서 지휘관(`rootId`)을 제외하고 중복 없이 전원 수집한다.
- * 세션이 아직 없는 구성원도 누락 없이 포함한다.
- */
-export function resolveObjectiveRosterMembers(
-  rootId: string,
-  cluster: ObjectiveCluster | null,
-  nested: readonly Pick<ObjectiveRecord, "id" | "title" | "ts">[],
-): readonly ResolvedObjectiveRosterMember[] {
-  const nestedIds = new Set(nested.map((candidate) => candidate.id));
-  const seen = new Set<string>([rootId]);
-  const result: ResolvedObjectiveRosterMember[] = [];
-
-  for (const member of cluster?.conversation?.members ?? []) {
-    const id = member.objectiveId;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const name = member.name.trim() || id.slice(0, 6);
-    result.push({ id, name, hasSession: nestedIds.has(id) });
-  }
-
-  const sortedClusterMembers = [...(cluster?.members ?? [])]
-    .filter((member) => !member.pending && Boolean(member.objectiveId))
-    .sort((left, right) => (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER));
-  for (const member of sortedClusterMembers) {
-    const id = member.objectiveId;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const name = (member.name?.trim() || member.label.trim()) || id.slice(0, 6);
-    result.push({ id, name, hasSession: nestedIds.has(id) });
-  }
-
-  const sortedNested = [...nested].sort(
-    (left, right) => left.ts.createdAt - right.ts.createdAt || left.id.localeCompare(right.id),
-  );
-  for (const candidate of sortedNested) {
-    if (seen.has(candidate.id)) continue;
-    seen.add(candidate.id);
-    const name = candidate.title.trim() || candidate.id.slice(0, 6);
-    result.push({ id: candidate.id, name, hasSession: true });
-  }
-
-  return result;
-}
-
-/** `ConversationColumn`의 목표 묶음에서 아바타 헤더 구성원 목록을 완성한다. */
-export function buildObjectiveHeaderMembers({
-  rootId,
-  cluster,
-  nested,
-  state,
-  clusters,
-  activeMemberId,
-  formatCrewAria,
-  onSelectMember,
-}: {
-  readonly rootId: string;
-  readonly cluster: ObjectiveCluster | null;
-  readonly nested: readonly ObjectiveRecord[];
-  readonly state: Pick<ConsoleState, "objectiveRecords" | "nestedObjectiveRecords" | "objectiveRecordRuntime">;
-  readonly clusters: readonly ObjectiveCluster[];
-  readonly activeMemberId: string | null;
-  readonly formatCrewAria: (name: string) => string;
-  readonly onSelectMember: (member: ResolvedObjectiveRosterMember) => void;
-}): readonly ConversationHeaderMember[] {
-  return resolveObjectiveRosterMembers(rootId, cluster, nested).map((member) => ({
-    id: member.id,
-    name: member.name,
-    avatarKey: objectiveRecordAvatarKey(member.id),
-    role: "member",
-    state: objectiveRecordMongleState(member.id, state, clusters),
-    activityObjectiveId: member.hasSession ? member.id : null,
-    active: activeMemberId === member.id,
-    ariaLabel: formatCrewAria(member.name),
-    onPress: () => onSelectMember(member),
-  }));
-}
 
 function roleLabelOf(role: MongleRole | undefined, t: ReturnType<typeof useT>): string {
   if (role === "commander") return t("conversation.pill.roleCommander");
@@ -250,16 +163,6 @@ function ConversationRosterPopover({ title, subtitle, entries, anchorRef, trigge
   );
 }
 
-export interface ConversationAvatarLeadTrigger {
-  readonly label: string;
-  readonly expanded?: boolean;
-  readonly active?: boolean;
-  readonly buttonRef?: RefObject<HTMLButtonElement | null>;
-  readonly onPress: () => void;
-  readonly badge?: ReactNode;
-  readonly testAttr?: string;
-}
-
 export interface ConversationAvatarHeaderProps {
   readonly config: ConversationAvatarHeaderConfig;
   readonly title: ReactNode;
@@ -271,19 +174,9 @@ export interface ConversationAvatarHeaderProps {
   /** 상위 표면에서 프로필 팝오버 등이 열릴 때 명단 팝오버를 상호 배타적으로 닫는다. */
   readonly externalOverlayOpen?: boolean;
   readonly onRosterOpen?: () => void;
-  /** 단독 아바타 호스트 상호작용(컴패니언 프로필·전환 팝오버 등). */
-  readonly leadTrigger?: ConversationAvatarLeadTrigger | undefined;
-  /** 호스트 보조 배지(컴패니언 원격·WSL 서버 표시 등). */
-  readonly hostAccessory?: ReactNode;
 }
 
-/**
- * 데스크톱·브라우저 대화의 부유 아바타 헤더 — 3화면 모두 대화 영역 정중앙 위에 부유하는 80×80 아바타 무대와
- * 30px 알칩(`margin-top: -14px`, 총 0..96px) 정체성을 공유한다.
- * - 사령관: 80×80 단독 아바타 + `AvatarContextPill`
- * - 지휘관 목표: 좌측 사이드바 `ClusterRowAvatar` 재사용(69px 지휘관 + 최대 3명 37px 미니) + `N명 ▾` 명단 팝오버
- * - 태스크포스: 좌측 사이드바 `TaskforceStack` 재사용(80×80 대각/역삼각/2×2) + `방 이름 · N명 ▾` 명단 팝오버 + 프로필·폭 컨트롤
- */
+/** 제독을 쓸 수 없는 서버의 사령관·시작 전 목표·태스크포스 머리. */
 export function ConversationAvatarHeader({
   config,
   title,
@@ -293,8 +186,6 @@ export function ConversationAvatarHeader({
   takeover,
   externalOverlayOpen = false,
   onRosterOpen,
-  leadTrigger,
-  hostAccessory = null,
 }: ConversationAvatarHeaderProps) {
   const t = useT();
   const members = config.members ?? [];
@@ -404,23 +295,8 @@ export function ConversationAvatarHeader({
                   size={LEAD_AVATAR_SIZE}
                   decorative
                 />
-              ) : leadTrigger ? (
-                <button
-                  ref={leadTrigger.buttonRef}
-                  type="button"
-                  className={`conversation-avatar-lead-trigger${leadTrigger.active ? " is-active" : ""}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={leadTrigger.expanded}
-                  aria-label={leadTrigger.label}
-                  title={leadTrigger.label}
-                  {...(leadTrigger.testAttr ? { [leadTrigger.testAttr]: "true" } : {})}
-                  onClick={leadTrigger.onPress}
-                >
-                  {leadAvatar}
-                </button>
               ) : leadAvatar}
             </span>
-            {leadTrigger?.badge}
             {lead.tooltip ? <span className="conversation-avatar-tip" aria-hidden="true">{lead.tooltip}</span> : null}
           </div>
         ) : null}
@@ -458,7 +334,6 @@ export function ConversationAvatarHeader({
           ) : null}
         </ConversationPill>
       )}
-      {hostAccessory}
       {rosterOpen && hasRoster ? (
         <ConversationRosterPopover
           title={rosterDialogTitle}

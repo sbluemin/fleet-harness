@@ -1,5 +1,7 @@
+import { useAdmiralSettled } from "../../../admiral/client/admiral-state.js";
+import { useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
 import { ConsoleChat } from "../../../../core/client/src/app/console-chat.js";
-import { showConsoleChat } from "./show-console-chat.js";
+import { selectAdmiral, showConsoleChat } from "./show-console-chat.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { createPortal } from "react-dom";
@@ -53,19 +55,17 @@ import {
   type PendingServerJump,
 } from "../../../../core/client/src/runtime/server-navigation.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
-import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
-import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
+import { useObjectiveClusters } from "../objective-clusters.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { CommanderObjectivePanel } from "../../../commodore/client/commodore-objective-panel.js";
 import {
-  setActiveCommanderPanelHost,
   useCommanderObjectivePanelState,
+  useObjectivePanelDrawerMode,
 } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
-import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
-import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./conversation-avatar-header.js";
+import { ConversationAvatarHeader } from "./conversation-avatar-header.js";
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
@@ -529,7 +529,7 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
   const objectiveRecordOf = (id: string | null) => id === null ? null : state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id) ?? null;
   if (pendingJump !== null) {
     // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
-    // 좌측 목표 행 점프 역시 사령관 1:1 + 우측 공용 상세로 직행하므로 목표 세션 소켓을 미리 열지 않는다.
+    // 좌측 목표 행 점프도 명단이 준비된 뒤 선택한 지휘관의 소켓만 연다.
     lastRef.current = null;
     return null;
   }
@@ -552,7 +552,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const surface = useConversationSurface();
   const { conversationSurfaces } = useFeatureRegistry();
   const surfaceDescriptor = surface === null ? null : conversationSurfaces.find((descriptor) => descriptor.id === surface.surfaceId) ?? null;
-  const stageSubject = subject;
+  const stageSubject = surfaceDescriptor ? null : subject;
+  const admiral = useAdmiralSettled();
+  const settings = useGlobalSettingsStore();
+  // 첫 설정을 읽는 동안 대체 화면의 본문과 소켓을 먼저 열지 않는다.
+  const unified = admiral.installed && (settings.loadStatus === "pending" || settings.state?.experiments.admiral === true);
   const server = useManagedServer(activeServer);
   const stageConnectionStopped = activeServer !== null
     && isNonHomeScopedRecoveryMode(slots, activeServer)
@@ -586,7 +590,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   // 손잡이가 있는 동안 올리는 값은 하나(최신 손잡이를 읽는 고정 함수)라 대화를 바꿔도 깜빡이지 않고, 대화를 떠나면 거둔다.
   const sessionAttachRef = useRef(sessionAttach);
   sessionAttachRef.current = sessionAttach;
-  const hasSessionAttach = sessionAttach !== null;
+  const hasSessionAttach = !unified && sessionAttach !== null;
   useEffect(() => {
     if (!hasSessionAttach) return undefined;
     return publishBrowserPluginAttach((files) => { sessionAttachRef.current?.(files); });
@@ -598,7 +602,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   // 보고 있는 대화만큼 정리된다. 크롬을 눌러 활성이 풀려도 칸의 대화는 그대로이므로 다시 활성으로 세운다.
   const activeObjectiveId = state.activeObjectiveId;
   useEffect(() => {
-    // 플러그인 대화가 선 동안에는 어느 Objective 도 칸에 없다 — 사이드바의 Objective 줄 선택을 걷는다(대화를 걷으면 되돌아온다).
+    // 사령관과 단체방을 보는 동안 이전 목표가 첨부·포커스를 받지 않게 한다.
     if (surfaceDescriptor !== null) {
       if (activeObjectiveId !== null) setActiveObjective(null);
       return;
@@ -774,28 +778,19 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const commanderPanelState = useCommanderObjectivePanelState();
   const stageObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => (subject ? findAnyObjective(subject.id) : null),
+    () => stageSubject ? findAnyObjective(stageSubject.id) : null,
     () => null,
   );
-  const subjectCluster = subject
-    ? objectiveRecordClusters.find((candidate) => candidate.conversation?.objectiveId === subject.id || candidate.root === subject.id) ?? null
+  const subjectCluster = stageSubject
+    ? objectiveRecordClusters.find((candidate) => candidate.conversation?.objectiveId === stageSubject.id || candidate.root === stageSubject.id)
     : null;
-  const isCommanderObjectiveStage = !stageConnectionStopped
-    && !worldActive
-    && !stageViewOpen
-    && surfaceDescriptor === null
-    && subject !== null
-    && (subjectCluster !== null || stageObjective !== null);
-  const commanderPanelObjectiveId = isCommanderObjectiveStage ? subject.id : null;
-  const commanderPanelCommodoreId = isCommanderObjectiveStage
-    ? (stageObjective?.commodoreId ?? subjectCluster?.commodoreId ?? subject.commodoreId ?? null)
-    : null;
-  useLayoutEffect(() => {
-    setActiveCommanderPanelHost(commanderPanelObjectiveId);
-    return () => { setActiveCommanderPanelHost(null); };
-  }, [commanderPanelObjectiveId]);
+  const objectiveId = standInId ?? stageSubject?.id ?? null;
+  const memberId = stageSubject ? state.nestedObjectiveRecords.find((record) =>
+    record.parentObjectiveId === stageSubject.id && record.id === state.nestedBodySelection[stageSubject.id])?.id ?? null : null;
+  const ownerId = stageObjective?.commodoreId ?? subjectCluster?.commodoreId ?? stageSubject?.commodoreId ?? null;
+  const fallbackPanel = !unified && !worldActive && !stageViewOpen && stageSubject && (stageObjective || subjectCluster) ? stageSubject.id : null;
   let surfaceSidePanelOpen = false;
-  if (!worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
+  if (!unified && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
     try {
       surfaceSidePanelOpen = surfaceDescriptor.sidePanelOpen({
         params: surface.params,
@@ -807,16 +802,36 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       surfaceSidePanelOpen = false;
     }
   }
-  const commanderSidePanelOpen = isCommanderObjectiveStage && (commanderPanelState.dockedOpen ?? true);
-  const chatVisible = !worldActive && !stageViewOpen && !surfaceDescriptor && !subject && !pendingJump;
+  // 제독 채팅은 실측 폭이 모자라면 자체 서랍을 쓴다. 바깥 셸에서 사이드바까지 접으면 지휘관과 연결 복구 단추가 사라진다.
+  const fallbackPanelOpen = fallbackPanel !== null && (commanderPanelState.dockedOpen ?? true);
+  const chatVisible = !worldActive && !stageViewOpen && (unified || (!surfaceDescriptor && !subject)) && !pendingJump;
   const backLabel = language === "ko" ? "채팅으로 돌아가기" : "Back to chat";
   const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
-  const hasSurfaceSidePanel = !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
-  const hasSidePanel = hasSurfaceSidePanel || isCommanderObjectiveStage;
-  useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || commanderSidePanelOpen);
+  const hasSurfaceSidePanel = !unified && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
+  const hasSidePanel = hasSurfaceSidePanel || fallbackPanel !== null;
+  useConversationSidebarCompact(stageConnectionStopped ? null : stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || fallbackPanelOpen);
   const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
+  const objectiveBody = stageSubject ? (
+    <ObjectiveContent
+      key={stageSubject.id}
+      state={state}
+      objectiveRecord={stageSubject}
+      language={language}
+      objectiveRecordKinds={objectiveRecordKinds}
+      onClose={onClose}
+      browserSurfaceOpen={browserOpen}
+      suppressContextRail={worldActive}
+      tools={tools}
+      unified={unified}
+      ownerId={ownerId}
+      memberId={memberId}
+    />
+  ) : null;
+  const surfaceContext = unified && surface && surfaceDescriptor ? {
+    params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id),
+  } : null;
   if (stageConnectionStopped && activeServer !== null) {
     const opaque = activeServerStatus === "unauthorized" || !activeServerBoot.everOpened;
     return (
@@ -846,7 +861,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         className="conversation-chat-action is-back"
         style={{ left: `calc(var(--objective-panel-sidebar-width, ${insets.left}px) + 8px)` }}
         type="button"
-        onClick={showConsoleChat}
+        onClick={() => { showConsoleChat(); if (!unified) selectAdmiral(); }}
         aria-label={backLabel}
         title={backLabel}
       >
@@ -877,14 +892,27 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       <ConversationDockHost.Provider value={stageElement}>
       <ConversationStageComposerContext.Provider value={activeStageConversationId}>
       <div className="conversation-chat" hidden={!chatVisible}>
-        <ConsoleChat visible={chatVisible} />
+        <ConsoleChat visible={chatVisible} destination={{
+          surface, objectiveId, memberId, objectiveBody,
+          tools: surfaceContext && surfaceDescriptor ? (
+            <div className="conversation-pill-row companion-tools">
+              <ConversationReturnChip />
+              {surfaceDescriptor.actions?.(surfaceContext)}
+              {tools(null, surfaceDescriptor.toolbarTail?.(surfaceContext))}
+            </div>
+          ) : null,
+        }} />
       </div>
       {activeStageView ? (
         <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
           <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
         </div>
-      ) : surfaceDescriptor && surface ? (
-        <ConversationSurfaceColumn
+      ) : pendingJump ? (
+        <div className="conversation-column">
+          <div className="conversation-pill-row">{tools(null)}</div>
+        </div>
+      ) : unified ? null : surfaceDescriptor && surface ? (
+        <FallbackSurfaceColumn
           descriptor={surfaceDescriptor}
           selection={surface}
           language={language}
@@ -894,31 +922,17 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         />
       ) : subject ? (
         <>
-          <ConversationColumn
-            key={subject.id}
-            state={state}
-            objectiveRecord={subject}
-            language={language}
-            objectiveRecordKinds={objectiveRecordKinds}
-            onClose={onClose}
-            browserSurfaceOpen={browserOpen}
-            suppressContextRail={worldActive}
-            tools={tools}
-          />
-          {commanderPanelObjectiveId ? (
+          {objectiveBody}
+          {fallbackPanel ? (
             <FeatureErrorBoundary fallback={null}>
               <CommanderObjectivePanel
-                objectiveId={commanderPanelObjectiveId}
-                commodoreId={commanderPanelCommodoreId}
+                objectiveId={fallbackPanel}
+                commodoreId={ownerId}
                 language={language}
               />
             </FeatureErrorBoundary>
           ) : null}
         </>
-      ) : pendingJump !== null ? (
-        <div className="conversation-column">
-          <div className="conversation-pill-row">{tools(null)}</div>
-        </div>
       ) : null}
       </ConversationStageComposerContext.Provider>
       </ConversationDockHost.Provider>
@@ -1115,7 +1129,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       if (children.length === 0) return true;
       const style = getComputedStyle(row);
       const content = row.getBoundingClientRect().width - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
-      const extent = children[children.length - 1]!.getBoundingClientRect().right - children[0]!.getBoundingClientRect().left;
+      const extent = tools.getBoundingClientRect().right - children[0]!.getBoundingClientRect().left;
       return extent <= content + 0.01;
     };
     const schedule = () => { if (frame === 0) frame = requestAnimationFrame(measure); };
@@ -1128,7 +1142,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       frame = 0;
       // 캡슐은 대화 머리 위에 선다. 사령관·지휘관 전환과 세션 교체 때마다 실제 줄을 다시 찾는다.
       // 칸은 하나뿐이고 그 뒤에 고스트 레일이 형제로 붙으므로 마지막 자식인지는 묻지 않는다.
-      const row = stage.querySelector<HTMLElement>(":scope > .conversation-column > .conversation-pill-row");
+      const row = tools.closest<HTMLElement>(".conversation-pill-row");
       if (row !== observedRow) {
         releaseRow();
         resize?.disconnect();
@@ -1425,10 +1439,10 @@ function ConversationReturnChip() {
 }
 
 /**
- * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
+ * 제독을 지원하지 않는 서버에서만 쓰는 대체 화면. 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
+function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
@@ -1598,7 +1612,10 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   );
 }
 
-function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+  readonly unified: boolean;
+  readonly memberId: string | null;
+  readonly ownerId: string | null;
   readonly state: ConsoleState;
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
@@ -1613,7 +1630,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
 }) {
   const t = useT();
   const capabilities = useHostCapabilities();
-  const clusterIndex = useClusterIndex();
   const bodyRenderer = useConversationBodyRenderer();
   const renameObjective = useConversationObjectiveRename();
   const [profileOpen, setProfileOpen] = useState(false);
@@ -1625,11 +1641,10 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     setContextFlyout(null);
     setProfileOpen((open) => !open);
   }, []);
-  const pill = useConversationPillHost({ kind: "objective", id: objectiveRecord.id });
-  const clusterRoot = clusterIndex.rootOf.get(objectiveRecord.id) ?? null;
+  // 제독 머리를 쓰는 동안 전언의 닫기 단추는 전언 본문 안에 둔다.
+  const pill = useConversationPillHost({ kind: "objective", id: objectiveRecord.id }, !unified);
   const nested = state.nestedObjectiveRecords.filter((candidate) => candidate.parentObjectiveId === objectiveRecord.id);
-  const chosen = state.nestedBodySelection[objectiveRecord.id];
-  const bodyOwner = (chosen ? nested.find((candidate) => candidate.id === chosen) : undefined) ?? objectiveRecord;
+  const bodyOwner = nested.find((candidate) => candidate.id === memberId) ?? objectiveRecord;
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "objective", objectiveId: objectiveRecord.id, bodyObjectiveId: bodyOwner.id }), [objectiveRecord.id, bodyOwner.id]);
   const runtimeState = pluginRuntimeState(state.objectiveRecordRuntime, state.objectiveRecordRuntimeHydration, bodyOwner.id);
   const descriptor = findAgentObjectiveKind(objectiveRecordKinds);
@@ -1700,8 +1715,9 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     } : {}),
   };
   const defaultBody = <ObjectiveBodySlot key={bodyOwner.id} objectiveId={bodyOwner.id} config={config} className="conversation-body-slot" />;
+  const { isDrawer } = useObjectivePanelDrawerMode();
   const custom = bodyRenderer?.({
-    objectiveRecord, bodyObjective: bodyOwner, nestedObjectiveRecords: nested, language, defaultBody,
+    objectiveRecord, bodyObjective: bodyOwner, nestedObjectiveRecords: nested, language, defaultBody, narrow: unified && isDrawer,
     navigate: capabilities.navigate,
     ...(offersBrowser ? { openObjectiveBrowser } : {}),
   }) ?? null;
@@ -1735,68 +1751,9 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       <PluginObjectiveRenderer {...captionRender} render={descriptor.captionActions} />
     </FeatureErrorBoundary>
   );
-  // 구성원 수는 묶음 대화 명부(세션 없는 구성원 포함)와 이 대화의 하위 Objective 의 합집합, 지휘관 제외.
-  // 명부는 구조 없는 묶음(임무·떠 있는 구성원 없이 세션 없는 구성원만 있는 목표)에도 서므로 rootOf 가 아니라 묶음 전체에서 찾는다.
-  const cluster = clusterIndex.clusters.find((candidate) => candidate.conversation?.objectiveId === objectiveRecord.id || candidate.root === objectiveRecord.id) ?? null;
-  const roster = cluster?.conversation?.members ?? [];
-  const memberIds = new Set([...roster.flatMap((member) => (member.objectiveId ? [member.objectiveId] : [])), ...nested.map((candidate) => candidate.id)]);
-  memberIds.delete(objectiveRecord.id);
-  const memberCount = memberIds.size;
-  const isObjectiveCluster = cluster !== null || clusterRoot !== null;
-  useEffect(() => { if (isObjectiveCluster) setProfileOpen(false); }, [isObjectiveCluster]);
-  const objectiveMongleState = objectiveRecordMongleState(objectiveRecord.id, state, clusterIndex.clusters);
-  // 아바타 헤더를 쓰지 않는 일반 `<ConversationPill>` 폴백에서만 사령관 소유 칩(「사령관 ⇄ 목표」)을 붙인다.
-  const chipCommodoreId = commanderOwnerOf(clusterIndex.clusters, objectiveRecord.id);
+  const clusters = useObjectiveClusters();
+  const objectiveMongleState = objectiveRecordMongleState(objectiveRecord.id, state, clusters);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
-  const bodyOwnerLabel = bodyOwner !== objectiveRecord
-    ? (clusterRoot?.cluster.conversation?.members.find((member) => member.objectiveId === bodyOwner.id)?.name
-      ?? clusterRoot?.formation.byObjectiveId.get(bodyOwner.id)?.member.name
-      ?? bodyOwner.title)
-    : null;
-  const headerLeadChip = chipCommodoreId === null
-    ? undefined
-    : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
-  const objectiveHeaderMembers = isObjectiveCluster ? buildObjectiveHeaderMembers({
-    rootId: objectiveRecord.id,
-    cluster: cluster ?? clusterRoot?.cluster ?? null,
-    nested,
-    state,
-    clusters: clusterIndex.clusters,
-    activeMemberId: bodyOwner !== objectiveRecord ? bodyOwner.id : null,
-    formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
-    onSelectMember: () => {
-        openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" });
-    },
-  }) : [];
-  const clusterHeaderConfig = isObjectiveCluster ? {
-    lead: {
-      key: objectiveRecordAvatarKey(objectiveRecord.id),
-      role: objectiveRecordAvatarRole(objectiveRecord),
-      label: objectiveRecord.title,
-      state: objectiveMongleState,
-      activityObjectiveId: objectiveRecord.id,
-      tooltip: t("chrome.objectiveRecordSearch.roleCommander"),
-    },
-    members: objectiveHeaderMembers,
-    ...(objectiveHeaderMembers.length > 0 ? {
-      roster: {
-        count: 1 + objectiveHeaderMembers.length,
-        triggerMode: "chip" as const,
-        leadEntry: {
-          id: objectiveRecord.id,
-          name: t("conversation.pill.roleCommander"),
-          avatarKey: objectiveRecordAvatarKey(objectiveRecord.id),
-          role: objectiveRecordAvatarRole(objectiveRecord),
-          state: objectiveMongleState,
-          activityObjectiveId: objectiveRecord.id,
-          active: bodyOwner === objectiveRecord,
-          ariaLabel: t("conversation.pill.memberCrewAria", { name: t("conversation.pill.roleCommander") }),
-          onPress: () => { openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" }); },
-        },
-      },
-    } : {}),
-  } : null;
-
   const { theWorld } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
     (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
@@ -1807,10 +1764,10 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     [theWorld],
   );
   const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
-  const worldCommodoreId = chipCommodoreId ?? objectiveRecord.commodoreId ?? findAnyObjective(objectiveRecord.id)?.commodoreId ?? "";
+  const worldCommodoreId = ownerId ?? "";
   const canOpenWorldQuest = theWorldEnabled
     && typeof theWorld?.enterObjectiveQuest === "function"
-    && (isObjectiveCluster || Boolean(worldCommodoreId));
+    && Boolean(worldCommodoreId);
   const worldQuestLabel = t("conversation.pill.openInWorld");
   const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objectiveRecord.title });
   const worldQuestControl = canOpenWorldQuest ? (
@@ -1829,36 +1786,30 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     </CaptionTipHost>
   ) : null;
 
+  const toolbar = (
+    <div className={unified ? "conversation-pill-row companion-tools" : "conversation-pill-row"} ref={pillRowRef}>
+      <ConversationReturnChip />
+      {unified ? worldQuestControl : (
+        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
+          controls={worldQuestControl}>
+            <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
+            <span className="conversation-pill-title"><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</span>
+        </ConversationPill>
+      )}
+      <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
+      {tools(toolsLead)}
+    </div>
+  );
+  const body = (
+    <div className={unified ? "conversation-body is-surface companion-commander-layer" : "conversation-body"} ref={bodyRef} onPointerDownCapture={activate}>
+      <ConversationPillContext.Provider value={pill.port}>{bodyOwner !== objectiveRecord ? defaultBody : custom ?? defaultBody}</ConversationPillContext.Provider>
+    </div>
+  );
+  if (unified) return <>{toolbar}{body}</>;
   return (
-    <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
-      <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationReturnChip />
-        {clusterHeaderConfig ? (
-          <ConversationAvatarHeader
-            config={clusterHeaderConfig}
-            title={<><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</>}
-            subtitle={bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
-            controls={worldQuestControl}
-            groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
-            takeover={pill.takeover}
-          />
-        ) : (
-          <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
-            lead={headerLeadChip}
-            controls={worldQuestControl}>
-              <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
-              <span className="conversation-pill-title"><SwarmGlyph mode={objectiveRecord.executionMode} />{objectiveRecord.title}</span>
-              {bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
-              {memberCount > 0 ? (
-                <span className="conversation-pill-sub">· {t(memberCount === 1 ? "conversation.pill.members_one" : "conversation.pill.members_other", { count: memberCount })}</span>
-              ) : null}
-          </ConversationPill>
-        )}
-        {/* 사용 표식·시선 말풍선은 pill 바로 뒤의 면 없는 선반에 남긴다. Objective 메뉴는 사이드바 우클릭이 맡는다. */}
-        <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
-        {tools(toolsLead)}
-      </div>
-      {profileOpen && !isObjectiveCluster ? (
+    <div className="conversation-column">
+      {toolbar}
+      {profileOpen ? (
         <ConversationProfilePopover
           title={objectiveRecord.title}
           avatar={{
@@ -1875,11 +1826,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
           onClose={closeProfile}
         />
       ) : null}
-      {/* 구성원은 pill 의 「구성원 n」과 목표 팝업이 말한다. 본문(그룹 대화든 터미널이든) 위에 노드 줄을 따로 세우지 않는다. */}
       <ContextRailHost scope={railScope} hidden={suppressContextRail}>
-        <div className="conversation-body" ref={bodyRef} onPointerDownCapture={activate}>
-          <ConversationPillContext.Provider value={pill.port}>{custom ?? defaultBody}</ConversationPillContext.Provider>
-        </div>
+        {body}
       </ContextRailHost>
     </div>
   );

@@ -32,25 +32,6 @@ export {
 let subject: ObjectiveRecord | null = null;
 const subjectListeners = new Set<() => void>();
 
-/** 제독 채팅 칩에서 고른 대화. 별도 화면을 열지 않고 도구 문맥만 바꾼다. */
-interface ChatPartner {
-  readonly taskforceId: string | null;
-  readonly commodoreId: string | null;
-  readonly objectiveId: string | null;
-}
-
-let chatPartner: ChatPartner | null = null;
-
-export function publishChatPartner(next: ChatPartner | null): void {
-  if (next?.taskforceId === chatPartner?.taskforceId && next?.commodoreId === chatPartner?.commodoreId && next?.objectiveId === chatPartner?.objectiveId) return;
-  chatPartner = next;
-  for (const listener of subjectListeners) listener();
-}
-
-export function getChatPartner(): ChatPartner | null {
-  return chatPartner;
-}
-
 export function publishConversationSubject(next: ObjectiveRecord | null): void {
   if (subject === next) return;
   subject = next;
@@ -131,7 +112,6 @@ export function useConversationClusters(): readonly ObjectiveCluster[] {
 // 옛 서버 id로 서버 조회를 쏘므로, 여기서는 값만 비우고 리스너는 부르지 않는다.
 registerConnectionSwitchReset("workspace:conversation-slots", () => {
   subject = null;
-  chatPartner = null;
   standIn = null;
   clusters = [];
 });
@@ -168,6 +148,7 @@ export interface ConversationBodyContext {
   readonly objectiveRecord: ObjectiveRecord;
   /** 지금 본문을 보이는 Objective — 오른쪽 「구성원」 탭에서 구성원을 고르면 그 구성원, 아니면 주인. */
   readonly bodyObjective: ObjectiveRecord;
+  readonly narrow?: boolean;
   /** 주인의 구성원(코어의 부모 관계). 없으면 빈 배열. */
   readonly nestedObjectiveRecords: readonly ObjectiveRecord[];
   readonly language: "en" | "ko";

@@ -1,3 +1,5 @@
+import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
+import { setAdmiralRailOpen } from "../../admiral/client/admiral-state.js";
 import { useSyncExternalStore } from "react";
 
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
@@ -9,9 +11,7 @@ import { registerObjectiveDetailOpener } from "../../objectives/client/unified-d
 import {
   clearObjectiveDetailReturn,
   focusCommanderObjectivePanel,
-  getActiveCommanderPanelHostId,
   isCurrentObjectivePanelDrawerLayout,
-  setExpandedObjective,
   setObjectivePanelOpen,
 } from "./commodore-objective-panel-store.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
@@ -207,14 +207,10 @@ export function connectCommodoreConversation(next: ClientConversationCapability 
       ...(onReturn || opener ? { autoFocus: true } : {}),
     };
     const returnOptions = onReturn ? { onReturn } : undefined;
-    if (getActiveCommanderPanelHostId() === objectiveId) {
-      focusCommanderObjectivePanel(objectiveId, detailFocus, isCurrentObjectivePanelDrawerLayout(), returnOptions);
-      return;
-    }
-    if (!commodoreId || !openCommodoreConversation(commodoreId)) return;
-    setCommodoreMapMode(commodoreId, "chat");
-    setExpandedObjective(commodoreId, objectiveId, detailFocus, returnOptions);
-    setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout());
+    if (!port?.isActive()) return;
+    openCommanderConversation(commodoreId ?? "", objectiveId);
+    focusCommanderObjectivePanel(objectiveId, detailFocus, isCurrentObjectivePanelDrawerLayout(), returnOptions);
+    setAdmiralRailOpen(true);
   });
   return () => {
     unregisterDetail();
@@ -224,6 +220,7 @@ export function connectCommodoreConversation(next: ClientConversationCapability 
 }
 
 export interface CommodoreConversationOptions {
+  readonly openSingleReview?: boolean;
   readonly askId?: string;
   /** 이 시각을 덮는 턴을 드러낸다(행위 곁 칸·목표 대화의 사령관 행위 줄). */
   readonly revealAt?: number;
@@ -319,6 +316,7 @@ export function openCommodoreConversation(commodoreId: string, options: Commodor
 export function openCommodoreTasksPanel(commodoreId: string): void {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return;
   setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
+  setAdmiralRailOpen(true);
 }
 
 /**

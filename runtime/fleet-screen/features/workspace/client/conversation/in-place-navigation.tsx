@@ -3,7 +3,7 @@ import type { OpenObjectiveDetailRequest } from "../../../objectives/client/unif
 
 /**
  * 목표와 상대를 이 대화가 선 창에서 여는 길. 제독 대화창이 넘긴다.
- * 콘솔 가운데 화면과 휴대폰에는 없고, 그때는 각자 가던 곳으로 간다.
+ * 휴대폰과 월드 등 자체 탐색을 쓰는 화면은 각자의 경로를 따른다.
  */
 export interface InPlaceNavigation {
   /** 지휘관이나 시작 전 목표의 대화로 간다. */

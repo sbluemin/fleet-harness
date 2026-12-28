@@ -47,12 +47,12 @@ export function BrowserSessionHost({ language, services }: {
 
   usePageAttachmentReceiver(pages, surface, (file) => {
     // 컴포저에 칩이 서는 것이 곧 결과다 — 안내 문구를 따로 띄우지 않는다.
-    if (attach) {
-      pushComposerInbox(attach.objectiveId, { files: [file] });
-      return true;
-    }
     if (pluginAttach) {
       pluginAttach([file]);
+      return true;
+    }
+    if (attach) {
+      pushComposerInbox(attach.objectiveId, { files: [file] });
       return true;
     }
     setNotice(t("terminal.browser.attachFailed"));
