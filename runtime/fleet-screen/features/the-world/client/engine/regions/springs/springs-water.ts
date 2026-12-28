@@ -113,12 +113,12 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
         vec2 bedAt = p + run * basin(p);
         float deep = basin(bedAt);
         bedAt = p + run * deep;
-        vec2 cell = bedAt * 2.1 + .22 * vec2(noise(bedAt * 2.), noise(bedAt * 2. + 9.));
+        vec2 cell = bedAt * 2.1 + .55 * vec2(noise(bedAt * 1.7), noise(bedAt * 1.7 + 9.));
         vec2 stone = pebbles(cell);
         float fine = 1. - smoothstep(.12, .55, length(fwidth(cell)));
         vec3 bed = mix(vec3(.30, .33, .29), vec3(.70, .63, .50), stone.x);
         bed = mix(bed, vec3(.36, .52, .44), step(.72, fract(stone.x * 7.)));
-        bed *= mix(.92, mix(.36, 1.08, smoothstep(.02, .26, stone.y)), fine);
+        bed *= mix(.92, mix(.56, 1.06, smoothstep(0., .34, stone.y)), fine);
         float day = 1. - uNight;
         float web = caustics(bedAt, t * .9) * (1. - smoothstep(24., 60., reach));
         bed *= .86 + web * (1.5 * day + .25) * (1. - .32 * deep / 1.9);
@@ -137,8 +137,9 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
         float eaves = smoothstep(2.8, 3.8, p.y) * (1. - smoothstep(4.2, 5.8, abs(p.x))) * (1. - step(3., vLevel));
         col *= 1. - .30 * eaves * day;
         col = mix(col, col * vec3(1.25, .74, .55) + vec3(.05, .012, 0.), uSunset * .55);
-        col *= mix(vec3(1.), vec3(.15, .24, .36), uNight);
-        col += uNight * mineral * .055;
+        col *= mix(vec3(1.), vec3(.13, .30, .46), uNight);
+        // 빛나는 버섯 사이에서 물도 옅게 빛을 머금는다.
+        col += uNight * mix(vec3(.004, .085, .125), vec3(.006, .095, .075), terrace) * (.55 + .7 * cloud + .5 * web);
 
         float fresnel = .02 + .62 * pow(clamp(1. - dot(n, eye), 0., 1.), 4.6);
         vec3 bounce = reflect(-eye, normalize(n * vec3(1.6, 1., 1.6)));
@@ -154,9 +155,9 @@ export function bathWater(ctx: RegionStageContext, clock: { value: number }, sun
           for (int i = 0; i < ${REFLECTED_LAMPS.length}; i++) {
             vec3 l = uLamps[i] - vLocal;
             float d = length(l);
-            warm += pow(max(0., dot(bounce, l / d)), 90.) * 1.5 / (1. + d * .05) + .022 / (1. + d * d * .05);
+            warm += pow(max(0., dot(bounce, l / d)), 120.) * .55 / (1. + d * .05) + .012 / (1. + d * d * .05);
           }
-          col += uNight * warm * vec3(1., .60, .22);
+          col += uNight * min(warm, .8) * vec3(1., .52, .16);
         }
 
         // Lapping line, bubbles under the spout and a drifting film of mist.
@@ -292,7 +293,7 @@ export function steam(ctx: RegionStageContext, clock: { value: number }): Instan
         vec3 tint = mix(mix(vec3(.94, .98, 1.), vec3(.30, .66, .79), uSnow), vec3(1.25), smoothstep(.10, .5, density));
         tint = mix(tint, vec3(1.18, .84, .66), uSunset * .5);
         tint = mix(tint, vec3(.42, .60, .82), uNight);
-        gl_FragColor = vec4(tint, density * vNear * (.80 + .15 * uSnow - .40 * uNight));
+        gl_FragColor = vec4(tint, density * vNear * (.68 + .15 * uSnow - .40 * uNight));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
