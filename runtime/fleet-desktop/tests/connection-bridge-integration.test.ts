@@ -432,10 +432,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       managedWsl: {
         list: managedWslList,
         run: managedWslRun,
-        distros: async () => [],
-        inspect: async () => { throw new Error("wsl_unavailable"); },
-        add: () => { throw new Error("wsl_unavailable"); },
-        checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
         maintenance: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,
@@ -545,7 +541,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "migrate-legacy" })).resolves.toEqual({ ok: false, reason: "not_managed" });
     const countsBeforeDetached = new Map(handlerCallCounts);
     const detachedProbes: ReadonlyArray<readonly [string, unknown]> = [
-      ["shell.chooseStartupConsole", {}],
       ["shell.managedRun", { target: "home", action: "restart" }],
       ["connections.add", { accessLink: link }],
       ["connections.forget", { id: remoteId }],
@@ -688,7 +683,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "pages.viewportChanged",
       "shell.insetsChanged",
       "shell.managedDetailsChanged",
-      "shell.managedSshJobsChanged",
+      "shell.managedServerJobsChanged",
       "shell.managedTargetsChanged",
       "shell.openBrowserHandoff",
       "shell.storagePrefixRemoved",
@@ -790,8 +785,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "popups.completeToastMouse",
       "popups.setSlots",
       "popups.setState",
-      "shell.chooseStartupConsole",
-      "shell.managedCheckTools",
       "shell.managedClearCapture",
       "shell.managedGetDetails",
       "shell.managedMaintenance",
@@ -800,16 +793,13 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
+      "shell.managedServerConnect",
+      "shell.managedServerDismiss",
+      "shell.managedServerList",
+      "shell.managedServerTrust",
       "shell.managedSetAutostart",
-      "shell.managedSshConnect",
-      "shell.managedSshDismiss",
-      "shell.managedSshList",
-      "shell.managedSshTrust",
       "shell.managedTakeOver",
       "shell.managedUninstall",
-      "shell.managedWslAdd",
-      "shell.managedWslInspect",
-      "shell.managedWslList",
       "shell.openExternal",
       "shell.openLocalPath",
       "shell.setAppearance",
@@ -990,7 +980,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       has: (key) => key === "server-1",
       list: async () => [{ key: "server-1", label: "build-box", origin: homeServer.origin, version: "1.0.0", path: "ssh", localKey: LOCK_TOKEN_SECRET,
         ssh: { link: null, connected: true, autostart: true }, state: { management: "this-desktop", lifecycle: "running", identityProven: true } }],
-      candidates: () => [{ address: "gpu-lab", detail: null }],
+      candidates: async () => [{ via: "ssh", address: "gpu-lab", detail: null }],
       jobs: () => [{ address: "build-box", step: "tunnel", startedAt: 1, stepStartedAt: 1, result: { ok: true, key: "server-1", autostart: true, claudeMissing: false } }],
       connect: () => undefined, trust: async () => undefined, dismiss: () => undefined, remove: async () => false,
       run: async () => null, takeOver: async () => undefined, maintenance: async () => undefined,
@@ -1220,28 +1210,23 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.titleBarSetBackdropTransparent", { transparent: true });
     await callAction("shell.managedRun", { target: "home", action: "restart" });
     await callAction("shell.managedGetDetails", { target: "home" });
-    await callAction("shell.managedCheckTools", { target: "home" });
     await callAction("shell.managedRequestPermission", { target: "home", kind: "screen-recording" });
     await callAction("shell.managedPrepareCapture", { target: "home", windowId: "win-1" });
     await callAction("shell.managedClearCapture", {});
-    await callAction("shell.chooseStartupConsole", {});
-    await callAction("shell.managedWslList", {});
-    await callAction("shell.managedWslInspect", { distro: "Ubuntu" });
-    await callAction("shell.managedWslAdd", { distro: "Ubuntu" });
     await callAction("shell.managedTakeOver", { target: "home" });
     await callAction("shell.managedMaintenance", { target: "home", kind: "node-only" });
     await callAction("shell.managedRemove", { target: "home" });
     await callAction("shell.managedOpenLogsFolder", { target: "home" });
     await managedLifecycle.syncManagedWsl();
-    await callAction("shell.managedSshList", {});
-    await callAction("shell.managedSshConnect", { address: "build-box" });
-    await callAction("shell.managedSshTrust", { address: "build-box", fingerprint: `SHA256:${"a".repeat(43)}` });
-    await callAction("shell.managedSshDismiss", { address: "build-box" });
+    await callAction("shell.managedServerList", {});
+    await callAction("shell.managedServerConnect", { via: "ssh", address: "build-box" });
+    await callAction("shell.managedServerTrust", { address: "build-box", fingerprint: `SHA256:${"a".repeat(43)}` });
+    await callAction("shell.managedServerDismiss", { via: "ssh", address: "build-box" });
     await callAction("shell.managedGetDetails", { target: "ssh-server-1" });
     await callAction("shell.managedSetAutostart", { target: "ssh-server-1", on: false });
     await callAction("shell.managedUninstall", { target: "ssh-server-1" });
     expect(registry.snapshotRequestCredentials("ssh-server-1")?.localKey).toBe(LOCK_TOKEN_SECRET);
-    bridge.emit("shell.managedSshJobsChanged", { jobs: managedLifecycle.sshJobs() });
+    bridge.emit("shell.managedServerJobsChanged", { jobs: managedLifecycle.setupJobs() });
     await callAction("updates.check", {});
     await callAction("updates.download", {});
     await callAction("updates.install", {});

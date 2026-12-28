@@ -10,6 +10,9 @@ import {
   type BridgeStorageSetResult,
 } from "../bridge/shell.js";
 
+/** 화면이 마지막에 보인 서버의 연결 id를 적는 키 (`fleet-screen`의 `screen-storage.ts`와 같은 값). */
+export const ACTIVE_CONNECTION_STORAGE_KEY = "fleet-console.active-connection";
+
 export interface DeviceStorageFileSystem {
   readFileSync(filePath: string, encoding: "utf8"): string;
   mkdirSync(dirPath: string, options: { recursive: true }): unknown;

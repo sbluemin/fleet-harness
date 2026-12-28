@@ -605,11 +605,6 @@ export function createServerStoreRegistry(options: CreateServerStoreRegistryOpti
       return true;
     };
     if (allowPreferred) {
-      const startup = connections.startup ?? null;
-      if (isSelectableStartupTarget(startup)) {
-        screenStorage.device.set(ACTIVE_CONNECTION_STORAGE_KEY, startup);
-        return startup;
-      }
       const stored = screenStorage.device.get(ACTIVE_CONNECTION_STORAGE_KEY);
       if (isSelectableStartupTarget(stored)) return stored;
       if (isSelectableStartupTarget(connections.preferred)) return connections.preferred;

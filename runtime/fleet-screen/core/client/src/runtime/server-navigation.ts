@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
-import type { ConnectionStatus, ScreenSlots, ServerAddResult } from "../../../../slots/index.js";
+import type { ConnectionStatus, ScreenSlots, ServerAddResult, ServerSetupPlace } from "../../../../slots/index.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import {
@@ -36,19 +36,19 @@ export type AddServerModalStep = "choose" | "link";
 export interface OpenAddServerModalOptions {
   readonly initialStep?: AddServerModalStep;
   /** 이 서버의 설치 일감부터 보여 준다. 생략하면 가장 최근 일감이다. */
-  readonly jobAddress?: string;
+  readonly jobPlace?: ServerSetupPlace;
 }
 
 export interface AddServerModalState {
   readonly open: boolean;
   readonly initialStep: AddServerModalStep;
-  readonly jobAddress: string | null;
+  readonly jobPlace: ServerSetupPlace | null;
 }
 
 const CLOSED_ADD_SERVER_MODAL: AddServerModalState = {
   open: false,
   initialStep: "choose",
-  jobAddress: null,
+  jobPlace: null,
 };
 
 let addServerModalState: AddServerModalState = CLOSED_ADD_SERVER_MODAL;
@@ -152,13 +152,13 @@ export function openAddServerModal(options?: OpenAddServerModalOptions): void {
   if (
     addServerModalState.open
     && addServerModalState.initialStep === nextStep
-    && addServerModalState.jobAddress === (options?.jobAddress ?? null)
+    && addServerModalState.jobPlace === (options?.jobPlace ?? null)
   ) {
     return;
   }
   addServerModalState = {
     open: true,
-    jobAddress: options?.jobAddress ?? null,
+    jobPlace: options?.jobPlace ?? null,
     initialStep: nextStep,
   };
   addServerModalListeners.emit();

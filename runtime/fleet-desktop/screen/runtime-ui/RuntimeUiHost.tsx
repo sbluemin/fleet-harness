@@ -8,7 +8,6 @@ import {
   type ScreenPopupPlacement,
 } from "../slots/popups.js";
 import { createSlotValue } from "../slots/slot-value.js";
-import { AddManagedDialog } from "./AddManagedDialog.js";
 import { ManagedDetailsDialog } from "./ManagedDetailsDialog.js";
 import "./runtime-ui.css";
 import type { RuntimeUiController } from "./types.js";
@@ -58,11 +57,10 @@ export interface RuntimeUiHostProps {
   readonly popups: PopupLayerSlot;
   readonly controller: RuntimeUiController;
   readonly screenRoot?: HTMLElement | null;
-  readonly onManagedAdded?: (target: string) => void;
 }
 
 /**
- * Mounts Desktop runtime-owned dialogs (`openAddManaged`, `openDetails`).
+ * Mounts the Desktop runtime-owned management dialog (`openDetails`).
  *
  * Contract §6.3 Rule 1 / SC2 open-time placement check:
  * - Decides ONCE when the dialog opens (never relocating while open).
@@ -75,7 +73,6 @@ export function RuntimeUiHost({
   popups,
   controller,
   screenRoot,
-  onManagedAdded,
 }: RuntimeUiHostProps) {
   const state = useSyncExternalStore(
     (listener) => controller.subscribe(listener),
@@ -83,11 +80,7 @@ export function RuntimeUiHost({
     () => controller.getState(),
   );
 
-  const dialogKey = state.dialog === null
-    ? null
-    : state.dialog.kind === "managed-details"
-      ? `managed-details:${state.dialog.target}`
-      : state.dialog.kind;
+  const dialogKey = state.dialog?.target ?? null;
 
   // Evaluate placement strictly at dialog open time (keyed only by `dialogKey`, never on resize while open).
   const openDecision = useMemo(() => {
@@ -100,18 +93,7 @@ export function RuntimeUiHost({
 
   return (
     <PopupLayerProvider slot={openDecision.slot} screenRoot={screenRoot ?? null}>
-      {state.dialog?.kind === "add-managed" ? (
-        <AddManagedDialog
-          bridge={bridge}
-          locale={state.locale}
-          placement={openDecision.placement}
-          onClose={() => controller.close()}
-          {...(state.dialog.onBack ? { onBack: state.dialog.onBack } : {})}
-          {...(state.dialog.distro ? { initialDistro: state.dialog.distro } : {})}
-          {...(onManagedAdded ? { onAdded: onManagedAdded } : {})}
-        />
-      ) : null}
-      {state.dialog?.kind === "managed-details" ? (
+      {state.dialog ? (
         <ManagedDetailsDialog
           bridge={bridge}
           target={state.dialog.target}

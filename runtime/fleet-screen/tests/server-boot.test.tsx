@@ -1154,8 +1154,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       if (key.startsWith("screen.addDialog.")) continue;
       expect(value, `screenEn[${key}] must not contain 'server'`).not.toMatch(/\bservers?\b/i);
     }
-    expect(tKo("screen.servers.addManaged")).toBe("이 기기 콘솔 추가");
-    expect(tEn("screen.servers.addManaged")).toBe("Add local console");
     expect(tKo("screen.servers.otherServerBadge", { count: "4" })).toBe("다른 콘솔에 확인할 일 4개");
     expect(tEn("screen.servers.otherServerBadge", { count: "4" })).toBe("Other consoles: 4 need attention");
 

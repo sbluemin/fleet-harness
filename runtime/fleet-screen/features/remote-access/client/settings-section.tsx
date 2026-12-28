@@ -316,7 +316,6 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
       {addModal ? (
         <AddHostDialog
           openerRef={addRef}
-          onReopenFromManaged={() => setAddModal(true)}
           onClose={() => setAddModal(false)}
         />
       ) : null}

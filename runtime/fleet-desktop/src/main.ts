@@ -31,8 +31,7 @@ import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, P
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
-import { chooseWindowsStartup, type StartupChoices } from "./windows-startup.js";
-import { chooseStartupConsole, pushEntrySnapshot, waitForEntryAction, waitForEntryClose, type EntryPalette } from "./entry-page.js";
+import { pushEntrySnapshot, waitForEntryAction, waitForEntryClose, type EntryPalette } from "./entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
@@ -50,7 +49,7 @@ import { createDesktopLogger, describeError, type DesktopLogger } from "./loggin
 import { createManagedUpdateSubscriptions, readManagedContract, type DelegatedUpdate } from "./desktop-update-sync.js";
 import { installApplicationMenu } from "./menu.js";
 import { resolveDesktopResourcePaths } from "./resource-paths.js";
-import { createConsoleInstallerDependencies, installConsole, prepareConsole, promotePreparedConsole, reconcileConsoleInstallations, sweepConsolePreparations } from "./runtime/console-installer.js";
+import { createConsoleInstallerDependencies, installConsole, reconcileConsoleInstallations } from "./runtime/console-installer.js";
 import { bootstrapNodeRuntime, isManagedNodeRuntimeValid, reconcileNodeRuntime, satisfiesNodeEngine, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import { createReleaseChecker, downloadVerifiedConsoleTarball, selectPackagedConsoleProcurement, verifyDelegatedArtifact } from "./runtime/release-check.js";
 import { resolveRuntimePaths } from "./runtime/runtime-paths.js";
@@ -116,7 +115,7 @@ import {
   createDetachedPresenceRelay,
   type DetachedPresenceRelay,
 } from "./detached-presence-relay.js";
-import { createDeviceStorage } from "./device-storage.js";
+import { ACTIVE_CONNECTION_STORAGE_KEY, createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
 import { createScreenSession } from "./screen-session.js";
@@ -161,8 +160,9 @@ import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
-/** 막 열린 화면이 첫 내용을 채우는 동안에는 내려받기와 npm 설치가 끼어들지 않게 한다. */
-const CONSOLE_PREPARATION_DELAY_MS = 10_000;
+/** 마지막에 쓰던 WSL Console이 켜지기를 진입 화면에서 기다리는 한도. 설치나 패키지 전환이 끼면 더 기다린다. */
+const WSL_RESUME_WAIT_MS = 45_000;
+const WSL_RESUME_INSTALL_WAIT_MS = 4 * 60_000;
 /** 컴패니언 채팅에 붙일 수 있는 이미지. 화면이 다시 확인하고 줄이므로 여기서는 읽을 만한 것만 거른다. */
 const COMPANION_IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
@@ -336,12 +336,11 @@ async function boot(): Promise<void> {
   const releases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS });
   const requiredReleases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS, timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
   let skipNextPackagedReleaseCheck = false;
-  let applyPreparedConsole = false;
   let pushRuntimeProgress: RuntimeProgress | null = null;
   const initialServiceVersion = readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot) ?? "";
   const supervisor = new SidecarSupervisor({
     ...(isPackaged
-      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck, applyPrepared: applyPreparedConsole }) }
+      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck }) }
       : { nodePath: desktopResources.nodePath, cliPath: desktopResources.cliPath, serviceRoot: desktopResources.serviceRoot }),
     env: environment.serviceEnv,
     lockFile: path.join(environment.consoleDir, "console.lock"),
@@ -919,23 +918,19 @@ async function boot(): Promise<void> {
     if (metadata.name !== FLEET_CORE_PACKAGE_NAME || typeof metadata.version !== "string" || !/^\d+\.\d+\.\d+(?:-exp\.\d+)?$/u.test(metadata.version)) throw new Error("wsl_console_tarball_invalid");
     return { version: metadata.version, capable: Array.isArray(metadata.fleetConsoleCapabilities) && metadata.fleetConsoleCapabilities.includes(CONSOLE_UPDATE_CAPABILITY) };
   };
-  const wslConsoleTarget = async () => {
+  /** The package for a Console on Linux. A development run takes it from the file `local` names, never from a release. */
+  const linuxConsoleTarget = async (local: string | undefined, cache: string) => {
     if (!isPackaged) {
-      const local = process.env.FLEET_DESKTOP_WSL_CONSOLE_TARBALL;
-      if (!local || !path.isAbsolute(local)) throw new Error("wsl_console_tarball_unset");
-      const { version } = await readTarball(local);
-      return { version, tarball: async (directory?: string) => {
-        if (!directory) return local;
-        const file = path.join(directory, "console.tgz");
-        await fs.promises.copyFile(local, file);
-        return file;
-      } };
+      if (!local || !path.isAbsolute(local)) throw new Error("core_tarball_unset");
+      return { version: (await readTarball(local)).version, tarball: async () => local };
     }
-    const decision = selectPackagedConsoleProcurement(await releases.check(""), null);
-    if (decision.action !== "install") throw new Error("console_release_unavailable");
+    const decision = selectPackagedConsoleProcurement(await requiredReleases.check(""), null);
+    if (decision.action !== "install") throw new Error("core_release_unavailable");
     const release = decision.release;
-    return { version: release.version, release, tarball: (directory = wslCache) => downloadVerifiedConsoleTarball(release, { directory }) };
+    return { version: release.version, release, tarball: (directory = cache) => downloadVerifiedConsoleTarball(release, { directory }) };
   };
+  const linuxConsoleBundle = (directory: string) => (tarball: string, arch: "x64" | "arm64") =>
+    createServerBundle({ tarball, arch, directory, node: desktopResources.nodePath, npmCli: npmCliBeside(fs.realpathSync(desktopResources.nodePath)) });
   const verifyPackage = async (file: string, version: string, artifact: DelegatedUpdate["artifact"]): Promise<void> => {
     if (artifact) {
       const hash = createHash("sha256");
@@ -950,17 +945,7 @@ async function boot(): Promise<void> {
    * development run keeps runtime and data apart on the server too, and takes its package from FLEET_DESKTOP_SSH_CORE_TARBALL.
    */
   const sshCache = path.join(app.getPath("userData"), "ssh-runtime-cache");
-  const sshConsoleTarget = async () => {
-    const local = isPackaged ? undefined : process.env.FLEET_DESKTOP_SSH_CORE_TARBALL;
-    if (local !== undefined || !isPackaged) {
-      if (!local || !path.isAbsolute(local)) throw new Error("ssh_core_tarball_unset");
-      return { version: (await readTarball(local)).version, tarball: async () => local };
-    }
-    const decision = selectPackagedConsoleProcurement(await requiredReleases.check(""), null);
-    if (decision.action !== "install") throw new Error("core_release_unavailable");
-    const release = decision.release;
-    return { version: release.version, tarball: (directory = sshCache) => downloadVerifiedConsoleTarball(release, { directory }) };
-  };
+  const sshConsoleTarget = () => linuxConsoleTarget(process.env.FLEET_DESKTOP_SSH_CORE_TARBALL, sshCache);
   const sshHost = createSshHost({
     targets: () => sshConsoles.addresses(),
     log: (message) => logger.info(message),
@@ -983,7 +968,7 @@ async function boot(): Promise<void> {
     consoleTarball: async () => (await sshConsoleTarget()).tarball(),
     verifyCandidate: verifyPackage,
     confirmMaintenance: (label, offer) => confirmMaintenance(label, offer),
-    bundle: (tarball, arch) => createServerBundle({ tarball, arch, directory: sshCache, node: desktopResources.nodePath, npmCli: npmCliBeside(fs.realpathSync(desktopResources.nodePath)) }),
+    bundle: linuxConsoleBundle(sshCache),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_SSH_CONSOLE_ENV) }),
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
@@ -999,6 +984,7 @@ async function boot(): Promise<void> {
   let ownScreenWslSyncHook: (() => void) | null = null;
   let ownScreenHomeDetailsHook: (() => void) | null = null;
   let ownScreenUpdateEmitHook: ((state: BridgeAppUpdateState) => void) | null = null;
+  const wslConsoleTarget = () => linuxConsoleTarget(process.env.FLEET_DESKTOP_WSL_CONSOLE_TARBALL, wslCache);
   const wslConsoles = wslHost === null ? null : new WslConsoleManager({
     host: wslHost,
     ownerId: environment.ownerId,
@@ -1017,6 +1003,7 @@ async function boot(): Promise<void> {
     verifyCandidate: verifyPackage,
     confirmMaintenance,
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
+    bundle: linuxConsoleBundle(wslCache),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
@@ -1066,35 +1053,6 @@ async function boot(): Promise<void> {
     await supervisor.proveUpdate(proof, intent.targetVersion);
     localConsoleOrigin = origin;
     return origin;
-  }
-  /**
-   * WSL로 시작하면 이 컴퓨터 Console의 업데이트를 기다리지 않는다. 대신 화면이 열린 뒤 다음 시작에 쓸 설치본을 준비한다.
-   * 실행 중인 Console과 `latest`는 건드리지 않으므로 전환 잠금(exclusiveHome)도 잡지 않는다.
-   */
-  const consolePreparation = new AbortController();
-  let consolePreparationPending = false;
-  const scheduleConsolePreparation = (prepare: boolean): void => {
-    if (consolePreparationPending || consolePreparation.signal.aborted) return;
-    consolePreparationPending = true;
-    setTimeout(() => {
-      void prepareNextConsole(prepare)
-        .catch((error: unknown) => { if (!consolePreparation.signal.aborted) logger.error(`home Console preparation failed: ${describeError(error)}`); })
-        .finally(() => { consolePreparationPending = false; });
-    }, CONSOLE_PREPARATION_DELAY_MS).unref();
-  };
-  async function prepareNextConsole(prepare: boolean): Promise<void> {
-    const { signal } = consolePreparation;
-    if (signal.aborted) return;
-    await sweepConsolePreparations(runtimePaths);
-    const installed = readInstalledPackage(runtimePaths.latest);
-    if (!prepare || !installed) return;
-    const current = readInstalledPackage(runtimePaths.prepared) ?? installed;
-    const { release } = await requiredReleases.check(current.version, current.name);
-    const node = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
-    if (!release || signal.aborted || !await isManagedNodeRuntimeValid(runtimePaths.node, node, process.platform)) return;
-    const { version } = await prepareConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: FLEET_CORE_PACKAGE_NAME, release, signal,
-      allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: node.version, platform: process.platform });
-    logger.info(`home Console ${version} is ready for the next start`);
   }
   const managedUpdates = createManagedUpdateSubscriptions({
     async run(intent) {
@@ -1382,6 +1340,7 @@ async function boot(): Promise<void> {
       },
       log: (message) => logger.info(message),
     });
+    const wslPort = wslConsoles === null ? null : createManagedWslPort(wslConsoles);
     const sshPort = createManagedSshPort(sshConsoles, () => readSshConfigHosts());
     const ownScreenManagedLifecycle = createManagedLifecycleBridge({
       registry: ownScreenRegistry,
@@ -1403,7 +1362,8 @@ async function boot(): Promise<void> {
         version: () => readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot),
         permissions: () => readMacOsPermissions(),
       },
-      managedWsl: joinManagedPorts(wslConsoles === null ? null : createManagedWslPort(wslConsoles), sshPort),
+      managedWsl: joinManagedPorts(wslPort, sshPort),
+      ...(wslPort ? { wslSetup: wslPort } : {}),
       managedSsh: sshPort,
       powerMonitor,
       emitWake: (event) => {
@@ -1448,7 +1408,7 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenWslSyncHook = () => {
-      void ownScreenManagedLifecycle.syncManagedWsl().then(() => screenBridge?.emit("shell.managedSshJobsChanged", { jobs: ownScreenManagedLifecycle.sshJobs() }));
+      void ownScreenManagedLifecycle.syncManagedWsl().then(() => screenBridge?.emit("shell.managedServerJobsChanged", { jobs: ownScreenManagedLifecycle.setupJobs() }));
     };
     // The first list pass above also registers servers restored from the last run.
     const wakeServers = (): void => sshConsoles.wake();
@@ -2034,11 +1994,13 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
-    // 컴패니언은 시작할 때 고른 서버를 따른다. 등록이 사라졌거나 고르지 않았으면 집 서버다.
-    const startupConnectionId = (): string | null => {
-      const key = wslConsoles ? desktopState.startupConsole.load() : null;
-      return key && key !== HOME_CONNECTION_ID ? ownScreenRegistry.findByManagedKey(key)?.id ?? null : null;
+    // 컴패니언은 이 컴퓨터에서 마지막에 쓰던 Console(집 또는 WSL)을 따른다. 다른 컴퓨터의 서버를 보는 동안은 그대로 있는다.
+    let companionWslId: string | null = ownScreenDeviceStorage.get(ACTIVE_CONNECTION_STORAGE_KEY);
+    const isWslConnection = (id: string): boolean => {
+      const key = ownScreenRegistry.get(id)?.managedKey;
+      return key != null && wslConsoles?.has(key) === true;
     };
+    const companionServerId = (): string | null => companionWslId !== null && isWslConnection(companionWslId) ? companionWslId : null;
     const companionController = createCompanionController({
       showChatInactive: startInactive,
       platform: process.platform,
@@ -2046,7 +2008,7 @@ async function boot(): Promise<void> {
       initialLocale: desktopState.locale.load() ?? entryLanguage,
       initialTheme: initialCompanionTheme,
       initialHomeConnectionId: ownScreenRegistry.homeId(),
-      initialStartupConnectionId: startupConnectionId(),
+      initialServerConnectionId: companionServerId(),
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
@@ -2172,77 +2134,44 @@ async function boot(): Promise<void> {
     } catch {
       // 초기 배터리 전원 조회 실패는 무시한다.
     }
-    // 진입 선택은 배포판 등록에만 묶는다. 화면의 최근 연결이나 수신한 링크는 WSL을 깨울 권한이 없다.
-    let startupId: string | null = null;
-    let choosingStartup = false;
-    const selectStartup = async (launching: boolean): Promise<string | null> => {
-      const current = window;
-      if (!wslConsoles || !current || choosingStartup || quitting || current.isDestroyed()) return null;
-      const lang = (desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en";
-      const closing = () => quitting || current.isDestroyed() || current !== window;
-      const choose = async (choices: StartupChoices) => {
-        if (launching) {
-          const entry = startupEntry?.webContents;
-          if (!entry || entry.isDestroyed()) return null;
-          return chooseStartupConsole(entry, { ...choices, lang });
-        }
-        // 실행 중에도 같은 선택판을 채팅 위에 얹는다. 전환을 취소하면 문서와 쓰던 글이 그대로 남는다.
-        const choice = createEntryView();
-        const contents = choice.webContents;
-        const layout = () => choice.setBounds(current.stack.layoutConsole());
-        const cancel = () => { if (!contents.isDestroyed()) contents.close(); };
-        current.base.once("hide", cancel);
-        current.base.once("closed", cancel);
-        app.once("before-quit", cancel);
-        try {
-          await contents.loadFile(desktopResources.entryPagePath);
-          if (closing() || contents.isDestroyed() || !current.isVisible()) return null;
-          layout();
-          current.base.on("resize", layout);
-          current.stack.presentVeil(choice);
-          void waitForEntryClose(contents, lang).then((clicked) => { if (clicked) cancel(); });
-          contents.focus();
-          return await chooseStartupConsole(contents, { ...choices, lang, switching: true });
-        } finally {
-          current.base.off("hide", cancel);
-          current.base.off("closed", cancel);
-          current.base.off("resize", layout);
-          app.off("before-quit", cancel);
-          if (!current.isDestroyed()) current.stack.removeVeil(choice);
-          cancel();
-          if (!closing() && current.base.isFocused() && !current.consoleContents.isDestroyed()) current.consoleContents.focus();
-        }
-      };
-      choosingStartup = true;
-      try {
-        return await chooseWindowsStartup({
-          remembered: launching ? desktopState.startupConsole.load() : null,
-          targets: () => wslConsoles.startupTargets(),
-          choose,
-          closing,
-          start: async ({ key, distro }) => {
-            if (launching) await pushRuntimeProgress?.("wsl", distro);
-            const origin = await wslConsoles.start(key);
-            await ownScreenManagedLifecycle.syncManagedWsl();
-            const connection = ownScreenRegistry.findByManagedKey(key);
-            if (!connection || connection.origin !== origin) throw new Error("wsl_startup_unavailable");
-            return connection.id;
-          },
-          remember: (key) => {
-            desktopState.startupConsole.save(key);
-            companionController.setStartupConnectionId(startupConnectionId());
-          },
-        });
-      } catch {
-        logger.info("Could not load Windows startup choices");
-        return launching ? HOME_CONNECTION_ID : null;
-      } finally {
-        choosingStartup = false;
+    const followConnection = (id: string | null): void => {
+      if (id === null || id === HOME_CONNECTION_ID) companionWslId = null;
+      else if (isWslConnection(id)) companionWslId = id;
+      companionController.setServerConnectionId(companionServerId());
+    };
+    /**
+     * 지난번에 켜져 있던 WSL Console을 다시 켠다. 마지막에 쓰던 서버가 그중 하나면 화면을 싣기 전에 잠시 기다려 그 서버로 연다.
+     * 켜지지 않거나 늦으면 이 컴퓨터 Console로 열고, 기억한 서버는 그대로 둔다.
+     */
+    const resumeWslConsoles = async (): Promise<void> => {
+      if (!wslConsoles) return;
+      await ownScreenManagedLifecycle.syncManagedWsl();
+      const legacy = desktopState.takeStartupConsole();
+      if (legacy !== null) {
+        const id = legacy === HOME_CONNECTION_ID ? HOME_CONNECTION_ID : ownScreenRegistry.findByManagedKey(legacy)?.id;
+        if (id) ownScreenDeviceStorage.applyEntries([{ key: ACTIVE_CONNECTION_STORAGE_KEY, value: id }]);
+        wslConsoles.setResume(legacy, true);
       }
+      const last = ownScreenRegistry.get(ownScreenDeviceStorage.get(ACTIVE_CONNECTION_STORAGE_KEY) ?? "");
+      const starts = await wslConsoles.resume();
+      const starting = last?.managedKey ? starts.get(last.managedKey) : undefined;
+      if (!last || !starting) return followConnection(last && isWslConnection(last.id) && last.origin === null ? null : last?.id ?? null);
+      await pushRuntimeProgress?.("wsl", last.label);
+      let settled = false;
+      const started = starting.then(() => true, () => false).finally(() => { settled = true; });
+      const began = Date.now();
+      let limit = WSL_RESUME_WAIT_MS;
+      while (!settled && !quitting && Date.now() - began < limit) {
+        if (wslConsoles.isInstalling(last.managedKey!)) limit = WSL_RESUME_INSTALL_WAIT_MS;
+        await Promise.race([started, new Promise((resolve) => setTimeout(resolve, 500))]);
+      }
+      const ready = settled && await started;
+      if (ready) await ownScreenManagedLifecycle.syncManagedWsl();
+      else logger.info("the last used WSL Console is not running; opening this computer's Console");
+      followConnection(ready ? last.id : null);
     };
     const ownScreenController = createOwnScreenController({
-      startupId: () => consoleShown ? null : startupId,
-      chooseStartupConsole: () => consoleShown ? selectStartup(false) : Promise.resolve(null),
+      onActiveConnectionChanged: followConnection,
       platform: process.platform,
       appVersion: app.getVersion(),
       initialLocale: entryLanguage,
@@ -2329,7 +2258,7 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
-      companionController.setStartupConnectionId(startupConnectionId());
+      companionController.setServerConnectionId(companionServerId());
       companionController.setConnections(
         toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       );
@@ -2634,25 +2563,15 @@ async function boot(): Promise<void> {
         ownScreenBrowserOpenHandoff.markDocumentReady();
         companionFocusReady = true;
         deliverCompanionFocus();
-        if (isPackaged) scheduleConsolePreparation(startupId !== null && startupId !== HOME_CONNECTION_ID);
       },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
-      beforeStart: async () => {
-        startupId = await selectStartup(true);
-      },
-      startOrAdopt: async (report) => {
-        // 통합 사이드바에는 집 Console이 필요하다. WSL로 들어갈 때만 설치된 버전을 우선하며
-        // 기존 웹 패키지의 Core 전환과 설치본 부재·API 불일치에 대한 설치·복구는 그대로 거친다.
-        // 미룬 업데이트는 화면이 열린 뒤 따로 준비하고, 여기서는 지난번에 준비된 것만 켜기 전에 바꿔 넣는다.
-        skipNextPackagedReleaseCheck = applyPreparedConsole = startupId !== null && startupId !== HOME_CONNECTION_ID;
-        try {
-          return await startHomeConsole(report);
-        } finally {
-          skipNextPackagedReleaseCheck = applyPreparedConsole = false;
-        }
-      },
+      startOrAdopt: (report) => startHomeConsole(report),
+      beforeScreen: () => resumeWslConsoles().catch((error: unknown) => {
+        followConnection(null);
+        logger.error(`WSL Consoles were not turned back on: ${describeError(error)}`);
+      }),
       checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),
       ...(isPackaged
         ? {
@@ -2780,7 +2699,6 @@ async function boot(): Promise<void> {
     shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isAlive() === true,
     onBeforeQuit: () => {
       quitting = true;
-      consolePreparation.abort();
       appliedManagedSyncGeneration = ++managedSyncGeneration;
       managedConnections.settle([]);
       if (browserSyncTimer) clearInterval(browserSyncTimer);
@@ -2921,7 +2839,7 @@ async function resolvePackagedRuntime(
   releases: ReturnType<typeof createReleaseChecker>,
   progress: RuntimeProgress,
   logger: DesktopLogger,
-  options: { readonly skipReleaseCheck?: boolean; readonly applyPrepared?: boolean } = {},
+  options: { readonly skipReleaseCheck?: boolean } = {},
 ): Promise<SidecarRuntime> {
   try {
     if (!options.skipReleaseCheck) await progress("checking");
@@ -2929,18 +2847,9 @@ async function resolvePackagedRuntime(
     const engine = readConsoleNodeEngine(runtimePaths.latest);
     if (!satisfiesNodeEngine(manifest.version, engine)) throw new Error("managed_node_engine_unsupported");
     await reconcileConsoleInstallations(runtimePaths, createInstallerFileSystem());
-    if (options.applyPrepared) {
-      try {
-        const version = await promotePreparedConsole(runtimePaths, manifest.version);
-        if (version) logger.info(`home Console ${version} was prepared earlier and is now installed`);
-      } catch (error) {
-        logger.error(`prepared Console was not used: ${describeError(error)}`);
-      }
-    }
     const installed = readInstalledPackage(runtimePaths.latest);
     const installedVersion = installed?.version ?? null;
-    // WSL 시작도 첫 패키지 전환은 이번에 한다. Core의 일반 버전 갱신만 다음 시작으로 미룬다.
-    if (!options.skipReleaseCheck || !installedVersion || installed?.name === CONSOLE_PACKAGE_NAME) {
+    if (!options.skipReleaseCheck || !installedVersion) {
       const result = await releases.check(installedVersion ?? "", installed?.name);
       const decision = selectPackagedConsoleProcurement(result, installedVersion);
       if (decision.action === "refuse") throw new Error("console_runtime_unavailable");

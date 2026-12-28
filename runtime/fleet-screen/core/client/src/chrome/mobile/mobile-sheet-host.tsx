@@ -616,7 +616,7 @@ function ConsoleSheet() {
   const managed = slots?.shell.managed ?? null;
   const managedTargets = useOptionalSlotValue(managed?.targets ?? null, EMPTY_MANAGED_IDS);
 
-  if (stores.length === 0 || (stores.length === 1 && manage === null && !managed?.openAddManaged)) {
+  if (stores.length === 0 || (stores.length === 1 && manage === null)) {
     const only = stores[0] ?? null;
     const name = only?.connection.label.get().trim() || appearance.console?.label || "Fleet Console";
     const mark = only ? resolveServerMark(only.connection) : null;
@@ -656,7 +656,7 @@ function ConsoleSheet() {
           />
         );
       })}
-      {manage !== null || managed?.openAddManaged ? <div className="mobile-sheet-sep" role="separator" /> : null}
+      {manage !== null ? <div className="mobile-sheet-sep" role="separator" /> : null}
       {manage !== null ? (
         <button
           type="button"
@@ -668,16 +668,6 @@ function ConsoleSheet() {
         >
           <span className="mobile-sheet-row-glyph"><MobileIcon name="plus" /></span>
           <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.addServer")}</strong></span>
-        </button>
-      ) : null}
-      {managed?.openAddManaged ? (
-        <button
-          type="button"
-          className="mobile-sheet-row"
-          onClick={() => { managed.openAddManaged?.(); closeMobileSheets(); }}
-        >
-          <span className="mobile-sheet-row-glyph"><MobileIcon name="plus" /></span>
-          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.addManaged")}</strong></span>
         </button>
       ) : null}
     </MobileSheet>

@@ -120,7 +120,7 @@ describe("Diagnostic screen", () => {
             cutouts: { bandHeight: 52, leading: { width: 92, height: 52 }, trailing: null },
           },
         },
-        managed: { targets: [], canAddManaged: false, canRequestPermission: true, canCaptureWindow: true },
+        managed: { targets: [], canRequestPermission: true, canCaptureWindow: true },
         pages: { viewport: null, presentations: [] },
         fonts: { scale: 1 },
         updates: { enabled: false, state: { phase: "idle" } },
@@ -193,26 +193,9 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedRequestPermission", args });
           return { ok: false };
         },
-        async chooseStartupConsole() { return { target: null }; },
-        async managedWslList() {
-          realCalls.push({ method: "managedWslList", args: {} });
-          return { ok: true, distros: [] };
-        },
-        async managedWslInspect(args) {
-          realCalls.push({ method: "managedWslInspect", args });
-          return { ok: false, error: "failed" };
-        },
-        async managedWslAdd(args) {
-          realCalls.push({ method: "managedWslAdd", args });
-          return { ok: false, error: "failed" };
-        },
         async managedGetDetails(args) {
           realCalls.push({ method: "managedGetDetails", args });
           return { details: null };
-        },
-        async managedCheckTools(args) {
-          realCalls.push({ method: "managedCheckTools", args });
-          return { ok: false };
         },
         async managedTakeOver(args) {
           realCalls.push({ method: "managedTakeOver", args });
@@ -226,10 +209,10 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedRemove", args });
           return { ok: false, reason: "not_managed" };
         },
-        async managedSshList() { return { candidates: [], jobs: [] }; },
-        async managedSshConnect() { return { job: null }; },
-        async managedSshTrust() { return { ok: true }; },
-        async managedSshDismiss() { return { ok: true }; },
+        async managedServerList() { return { candidates: [], jobs: [] }; },
+        async managedServerConnect() { return { job: null }; },
+        async managedServerTrust() { return { ok: true }; },
+        async managedServerDismiss() { return { ok: true }; },
         async managedSetAutostart() { return { ok: true }; },
         async managedUninstall() { return { ok: true }; },
         async managedOpenLogsFolder(args) {
@@ -449,7 +432,7 @@ describe("Diagnostic screen", () => {
         },
         shellStoragePrefixRemoved: () => () => {},
         shellManagedTargetsChanged: () => () => {},
-        shellManagedSshJobsChanged: () => () => {},
+        shellManagedServerJobsChanged: () => () => {},
         shellManagedDetailsChanged: () => () => {},
         shellOpenBrowserHandoff: () => () => {},
         connectionsChanged: () => () => {},
@@ -548,10 +531,9 @@ describe("Diagnostic screen", () => {
     }
 
     // Missing methods/topics in preload mode NEVER fall back to fake data:
-    // methods reject with `bridge_unavailable:*`, topics subscribe as silent no-ops,
-    // and AddManagedDialog surfaces the failure instead of fake WSL distros.
+    // methods reject with `bridge_unavailable:*` and topics subscribe as silent no-ops.
     const partialShell = { ...preloadApi.shell } as Record<string, unknown>;
-    delete partialShell.managedWslList;
+    delete partialShell.managedServerList;
     const partialChrome = { ...preloadApi.chrome } as Record<string, unknown>;
     delete partialChrome.navigate;
     const partialOn = { ...preloadApi.on } as Record<string, unknown>;
@@ -564,7 +546,6 @@ describe("Diagnostic screen", () => {
         bootstrap: {
           ...preloadApi.bootstrap,
           platform: "win32",
-          managed: { ...preloadApi.bootstrap.managed, canAddManaged: true },
         },
         shell: partialShell,
         chrome: partialChrome,
@@ -580,15 +561,15 @@ describe("Diagnostic screen", () => {
     expect(partialResolved.domainSources.updates).toBe("unavailable");
     expect(partialResolved.domainSources.on).toBe("preload-partial");
     expect(partialResolved.missingMethods).toEqual([
-      "shell.managedWslList",
+      "shell.managedServerList",
       "chrome.navigate",
       "updates.check",
       "updates.download",
       "updates.install",
     ]);
     expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged", "chromeSnapshot"]);
-    await expect(partialResolved.bridge.shell.managedWslList()).rejects.toThrow(
-      /bridge_unavailable:shell\.managedWslList/u,
+    await expect(partialResolved.bridge.shell.managedServerList()).rejects.toThrow(
+      /bridge_unavailable:shell\.managedServerList/u,
     );
     await expect(
       partialResolved.bridge.chrome.navigate({
@@ -604,43 +585,6 @@ describe("Diagnostic screen", () => {
     expect(typeof unsubMissingTopic).toBe("function");
     unsubMissingTopic();
     expect(noopListener).not.toHaveBeenCalled();
-
-    // Render AddManagedDialog against the partial preload and prove it displays failure UI with zero fake distros.
-    const partialSlots = createDesktopScreenSlots(partialResolved.bridge);
-    const screenRoot = document.createElement("div");
-    const hostMount = document.createElement("div");
-    document.body.appendChild(screenRoot);
-    document.body.appendChild(hostMount);
-    const rtuiRoot = createRoot(hostMount);
-    try {
-      await act(async () => {
-        rtuiRoot.render(
-          <RuntimeUiHost
-            bridge={partialResolved.bridge}
-            popups={partialSlots.slots.popups}
-            controller={partialSlots.runtimeUi}
-            screenRoot={screenRoot}
-          />,
-        );
-      });
-      await act(async () => {
-        partialSlots.runtimeUi.openAddManaged();
-        await flushTimers(50);
-      });
-      const dialog = document.querySelector("[data-testid='rtui-add-managed-dialog']");
-      expect(dialog).not.toBeNull();
-      expect(dialog?.querySelector("[data-testid='rtui-wsl-error']")).not.toBeNull();
-      expect(dialog?.querySelector("[data-testid='rtui-wsl-list']")).toBeNull();
-      expect(dialog?.textContent ?? "").not.toContain("Ubuntu-24.04");
-      expect(dialog?.textContent ?? "").not.toContain("Debian");
-    } finally {
-      await act(async () => {
-        rtuiRoot.unmount();
-      });
-      partialSlots.dispose();
-      hostMount.remove();
-      screenRoot.remove();
-    }
   });
 
   it("maintains exact 1:1 parity between real preload/api.ts exposure and screen/bridge-client.ts consumption", async () => {
@@ -660,7 +604,7 @@ describe("Diagnostic screen", () => {
           cutouts: { bandHeight: 52, leading: null, trailing: null },
         },
       },
-      managed: { targets: [], canAddManaged: true, canRequestPermission: false, canCaptureWindow: true },
+      managed: { targets: [], canRequestPermission: false, canCaptureWindow: true },
       pages: { viewport: null, presentations: [] },
       fonts: { scale: 1 },
       updates: { enabled: true, state: { phase: "idle" } },

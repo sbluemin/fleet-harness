@@ -1227,19 +1227,6 @@ function DiagnosticApp({
             >
               managed.openDetails()
             </button>
-            {slots.shell.managed?.openAddManaged ? (
-              <button
-                type="button"
-                className="diag-btn"
-                data-testid="btn-managed-open-add"
-                onClick={() => {
-                  slots.shell.managed?.openAddManaged?.();
-                  recordResult("shell-managed-open-add", "ok", { opened: true });
-                }}
-              >
-                managed.openAddManaged()
-              </button>
-            ) : null}
           </div>
         </section>
 

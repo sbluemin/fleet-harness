@@ -407,7 +407,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     try {
       await act(async () => { screen = mountScreen(rootEl, desktop.slots); });
       await waitUntil(() => isServerActive(rootEl, "Home"));
-      await act(async () => { await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" }); });
+      await act(async () => { 
+        fake.emitManagedTargets(["home", id]);
+        fake.emitManagedDetails(id, {
+          target: id, label: "Ubuntu", home: false, version: null, management: "this-desktop", path: "wsl", lifecycle: "stopped", phase: null, phaseStartedAt: null, revision: 1,
+          unmanage: "allowed", actions: ["start"], installing: false, updating: false, takeover: false, removable: true, failure: null, unverified: false, maintenance: null,
+        });
+       });
       await act(async () => { await flush(50); });
       const menu = appMenu(rootEl);
       expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Home");

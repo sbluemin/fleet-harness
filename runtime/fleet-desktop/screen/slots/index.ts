@@ -33,10 +33,6 @@ export function createDesktopScreenSlots(
   const connections = createConnectionSlot(bridge, options.connections);
   const shell = createShellSlot(bridge, {
     ...options.shell,
-    onOpenAddManaged(openOptions) {
-      runtimeUi.openAddManaged(openOptions);
-      options.shell?.onOpenAddManaged?.(openOptions);
-    },
     onOpenManagedDetails(target) {
       runtimeUi.openDetails(target);
       options.shell?.onOpenManagedDetails?.(target);

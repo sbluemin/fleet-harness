@@ -415,7 +415,7 @@ export interface ManagedServerState {
   readonly management?: ConsoleManagementRelation;
   readonly version?: string | null;
   readonly unverified?: boolean;
-  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop" | null;
+  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop" | null;
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly actions: readonly ConsoleLifecycleAction[];
 }
@@ -427,8 +427,6 @@ export interface ManagedConsoleControls {
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
-  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
-  readonly openAddManaged: (() => void) | null;
   /** Open the runtime's own details view of a managed server. Null where there is none. */
   readonly openDetails: ((target: string) => void) | null;
   /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */
@@ -887,3 +885,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.60 | 2026-12-20 | Section 6.2 records the Desktop Companion slot and its optional `resume(CompanionResumeRequest)` action. Ordinary `enter()` keeps its overlay-only behavior. |
 | v0.61 | 2026-12-20 | Section 6.2 retires `DesktopCompanionControls.resume(CompanionResumeRequest)` and `@fleet-console/protocol/desktop/companion-resume`. Ordinary `enter()` and Companion-to-Console return stay unchanged. |
 | v0.62 | 2026-12-23 | Section 6.2: `DesktopCompanionMainWindowScreen`, the `screen` argument of `DesktopCompanionControls.onFocusCommodore`, adds `{ surface: "taskforce"; taskforceId }` so the Companion opens a TaskForce in the Console main window. Existing arguments and screens stay unchanged. |
+| v0.63 | 2026-12-28 | Section 6.2: `managed.openAddManaged` and the `build-tools` failure are retired. WSL distributions are added through `managed.servers`, whose places carry `via` (`ssh` or `wsl`), as SSH servers are. |

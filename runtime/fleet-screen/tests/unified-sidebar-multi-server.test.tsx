@@ -1483,7 +1483,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(300);
     expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
 
-    // 4) Non-Windows (openAddManaged = null) hides Add WSL console...; browser (no manage/managed) keeps the common management entry.
+    // 4) A Desktop offers adding a console; a browser (no manage/managed) keeps the common management entry.
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     const macBundle = createFakeScreenSlots({
       connections: [home.connection],
@@ -1495,14 +1495,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    const macSlots = {
-      ...macBundle.slots,
-      shell: {
-        ...macBundle.slots.shell,
-        managed: { ...macBundle.slots.shell.managed!, openAddManaged: null },
-      },
-    };
-    act(() => { activeHandle = mountScreenForTest(root, macSlots); });
+    act(() => { activeHandle = mountScreenForTest(root, macBundle.slots); });
     await flushUi(300);
     menu = openConsoleMenu(root);
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();

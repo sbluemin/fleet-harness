@@ -295,7 +295,6 @@ export function createConnectionSlot(
     },
     manage,
     preferred: preferredId,
-    startup: bridge.bootstrap.connections.startupId ?? null,
   };
 
   return {

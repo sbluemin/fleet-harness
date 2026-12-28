@@ -460,15 +460,15 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(overlayBootstrap.homeConnectionId).toBe("home");
     expect(overlayBootstrap.serverConnectionId).toBe("home");
 
-    // A Console chosen at startup becomes the default target, and stays one while WSL is stopped and off the list.
+    // The last used WSL Console becomes the default target, and stays one while WSL is stopped and off the list.
     const home = { id: "home", kind: "home", label: "Home" } as const;
     controller.setConnections([home, { id: "wsl-1", kind: "wsl", label: "Ubuntu" }]);
-    controller.setStartupConnectionId("wsl-1");
+    controller.setServerConnectionId("wsl-1");
     controller.setConnections([home]);
     expect(controller.getState()).toMatchObject({ homeConnectionId: "home", serverConnectionId: "wsl-1", enabled: true, overlayVisible: true });
     expect(controller.getState().connections?.map(({ id, label }) => `${id} ${label}`)).toEqual(["home Home", "wsl-1 Ubuntu"]);
     expect(controller.getChatTarget().connectionId).toBe("wsl-1");
-    controller.setStartupConnectionId(null);
+    controller.setServerConnectionId(null);
     controller.setConnections([home]);
     expect(controller.getState()).toMatchObject({ serverConnectionId: "home", connections: [home] });
 
@@ -2812,10 +2812,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       managedWsl: {
         list: async () => wslViews,
         run: async () => null,
-        distros: async () => [],
-        inspect: async () => { throw new Error("wsl_unavailable"); },
-        add: () => { throw new Error("wsl_unavailable"); },
-        checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
         maintenance: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,

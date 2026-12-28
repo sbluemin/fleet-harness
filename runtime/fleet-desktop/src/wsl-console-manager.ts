@@ -16,6 +16,7 @@ import { isNewerConsoleVersion, verifyDelegatedArtifact } from "./runtime/releas
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import type { WslDistro, WslHost, WslRunResult } from "./wsl-host.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
+import type { BridgeServerSetupFailure, BridgeServerSetupStep } from "../bridge/index.js";
 
 export type MaintenanceKind = "node-only" | "migrate-legacy";
 export type WslUpdateIntent = DelegatedUpdate | { kind: MaintenanceKind };
@@ -27,7 +28,7 @@ export interface ConsoleRuntimeUpdate {
 
 export interface ConsoleManagedDetail {
   readonly installing?: true;
-  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop";
+  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop";
   readonly unverified?: true;
   readonly takeover?: true;
   readonly maintenance?: MaintenanceOffer;
@@ -50,12 +51,23 @@ export interface WslConsoleRecord {
   readonly uid: number;
   readonly home: string;
   readonly arch: "x64" | "arm64";
-  /** Cached missing build tools while the managed runtime is not yet installed; omitted once runtime is ready or unknown. */
-  readonly missingTools?: readonly string[];
+  /** WSL only: the Console was on when it was last seen, so the next Desktop launch turns it back on. */
+  readonly resume?: boolean;
+}
+
+/** One "install and connect" the person asked for. It outlives the window that started it. */
+export interface ConsoleSetupJob {
+  readonly address: string;
+  readonly step: BridgeServerSetupStep;
+  readonly startedAt: number;
+  readonly stepStartedAt: number;
+  readonly result: null
+    | { readonly ok: true; readonly key: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
+    | { readonly ok: false; readonly failure: BridgeServerSetupFailure };
 }
 
 /** `unverified`: a start was refused because this look could not tell whether a Console holds the slot; another try may judge it. */
-export type WslConsoleFailure = "build-tools" | "download" | "install" | "start" | "other-owner" | "unverified" | "stop";
+export type WslConsoleFailure = "download" | "install" | "start" | "other-owner" | "unverified" | "stop";
 
 export interface WslConsoleView {
   readonly key: string;
@@ -69,8 +81,6 @@ export interface WslConsoleView {
   readonly phase: ConsoleManagedPhase | null;
   /** Epoch ms when the current transition phase began, or null when idle. */
   readonly phaseStartedAt: number | null;
-  /** Cached missing build tools while runtime is not yet installed; [] means checked and ready; null means unknown or runtime installed. */
-  readonly missingTools: readonly string[] | null;
   readonly identityProven: boolean;
   /** The runtime is being installed before the first start. */
   readonly installing: boolean;
@@ -80,21 +90,6 @@ export interface WslConsoleView {
   readonly update: ConsoleRuntimeUpdate | null;
   readonly maintenance?: MaintenanceOffer;
   readonly updating: boolean;
-}
-
-/** What one look inside a distribution found, before the person adds it. */
-export interface WslInspection {
-  readonly distro: string;
-  readonly user: string;
-  readonly version: 1 | 2 | null;
-  readonly runtime: "ready" | "missing";
-  readonly runtimeDirectory: string;
-  /** Build tools the Console's native module needs and the distribution lacks. Desktop never installs them. */
-  readonly missingTools: readonly string[];
-  /** A Console already in this user's standard slot, by who manages it. `stale` is a lock an ended Console left. */
-  readonly existing: "none" | "stale" | ConsoleManagementRelation;
-  /** The user installed `fleet` themselves. It is left alone and never run. */
-  readonly ownFleet: boolean;
 }
 
 export interface WslConsoleManagerOptions {
@@ -113,14 +108,16 @@ export interface WslConsoleManagerOptions {
   /** Only WSL previously installed the web package under this managed prefix. */
   readonly previousPackageName?: string;
   readonly nodeManifest: () => NodeRuntimeManifest;
-  /** A verified Console package tarball on the Windows side. */
+  /** A verified Console package tarball on this side. */
   readonly consoleTarball: () => Promise<string>;
+  /** Resolves the package's dependencies for Linux here and returns the archive to hand in. */
+  readonly bundle: (tarball: string, arch: "x64" | "arm64") => Promise<string>;
   /** Same release as a fresh install. Resolving metadata downloads no runtime and starts no distribution. */
   readonly consoleTarget?: () => Promise<{ readonly version: string; readonly release?: ConsoleReleaseManifest; readonly tarball: (directory: string) => Promise<string> }>;
   /** Windows checks the staged package metadata (and the delegated manifest digest) before any stop. */
   readonly verifyCandidate?: (file: string, version: string, artifact: DelegatedUpdate["artifact"]) => Promise<void>;
   readonly confirmMaintenance?: (label: string, offer: MaintenanceOffer) => Promise<boolean>;
-  /** Whether Node in the distribution also trusts the system's certificate authorities (TLS-inspecting proxies). Decided by the host. */
+  /** Whether the Console's Node also trusts the system's certificate authorities (TLS-inspecting proxies). Decided by the host. */
   readonly systemCa: boolean;
   /** Extra variables for the Console's environment (development isolation only). */
   readonly extraEnvironment?: Readonly<Record<string, string>>;
@@ -164,8 +161,10 @@ export interface Observed {
 
 export const STOPPED: Observed = { management: "this-desktop", lifecycle: "stopped", identityProven: false, origin: null, version: null, lock: null };
 export const LINUX_PATH = /^\/[A-Za-z0-9._/-]+$/u;
-const BUILD_TOOLS: readonly string[] = ["python3", "make", "g++"];
-const INSTALL_TIMEOUT_MS = 15 * 60_000;
+const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const MINIMUM_GLIBC = [2, 28] as const;
+/** The Node and package archives, what they unpack to, and a second copy while an update is staged. */
+const MINIMUM_FREE_KIB = 1_000_000;
 const TRANSFER_TIMEOUT_MS = 5 * 60_000;
 const QUIT_LIST_ATTEMPTS = 3;
 const QUIT_LIST_RETRY_DELAY_MS = 250;
@@ -192,7 +191,7 @@ export class WslConsoleManager {
   /** Update failures can remain relevant even while the previous Console is still running. */
   protected readonly runningFailures = new Set<string>();
   protected readonly failures = new Map<string, WslConsoleFailure>();
-  protected readonly inspections = new Map<string, WslConsoleRecord>();
+  protected readonly jobs = new Map<string, ConsoleSetupJob>();
   private readonly health = createConsoleHealthClient();
   /** The transition each Console is in, so Quit can wait for it instead of skipping a Console that is busy. */
   protected readonly inFlight = new Map<string, Promise<unknown>>();
@@ -209,8 +208,6 @@ export class WslConsoleManager {
     } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
   }
 
-  /** Tools the package installation needs in the distribution. */
-  protected readonly buildTools: readonly string[] = BUILD_TOOLS;
   /** The path a proved Console is reached by, and the key its managed connection is hosted under. */
   protected readonly accessPath: ManagedBrowserConnection["accessPath"] = "wsl";
   protected connectionKey(id: string): string { return wslConnectionKey(id); }
@@ -220,27 +217,18 @@ export class WslConsoleManager {
   protected managerEnvironment(): Record<string, string> { return { [UPDATE_MANAGER_ENV]: "wsl-v1" }; }
   /** Credentials for the version contract of a Console, which an open loopback does not need. */
   protected contractHeaders(_lock: ConsoleLockFilePayload): Record<string, string> { return {}; }
-  /** Turns the verified package tarball into the file handed to the distribution. */
-  protected async packageArchive(_record: WslConsoleRecord, tarball: string, _directory: string): Promise<string> { return tarball; }
-  /** Shell commands that install `archive` under `prefix`, run with `bin` as the Node directory. */
-  protected installCommand(record: WslConsoleRecord, input: { readonly archive: string; readonly prefix: string; readonly bin: string; readonly npmrc: string }): string {
-    return `env -i ${this.installerEnvironment(record)} PATH="${input.bin}:/usr/local/bin:/usr/bin:/bin" npm_config_userconfig="${input.npmrc}/.no-user-npmrc" npm_config_globalconfig="${input.npmrc}/.no-global-npmrc" npm_config_update_notifier=false npm install --prefix "${input.prefix}" --no-audit --no-fund --loglevel=error "${input.archive}" </dev/null`;
-  }
-  /** Shell commands that make a copied installation in the current directory fit a replaced Node. */
-  protected rebuildCommand(record: WslConsoleRecord, input: { readonly bin: string; readonly npmrc: string }): string {
-    return `env -i ${this.installerEnvironment(record)} PATH="${input.bin}:/usr/local/bin:/usr/bin:/bin" npm_config_userconfig="${input.npmrc}/.no-user-npmrc" npm_config_globalconfig="${input.npmrc}/.no-global-npmrc" npm_config_update_notifier=false npm rebuild --no-audit --no-fund --loglevel=error </dev/null`;
+  /** Unpacks a finished package tree into `directory` with the Node at `node`. */
+  protected async placePackage(record: WslConsoleRecord, archive: string, directory: string, node: string): Promise<WslRunResult> {
+    // The bundle's top directory is `node_modules`, and the unpacker drops one level.
+    const target = `${directory}/node_modules`;
+    const prepared = await this.options.host.sh(record.distro, record.user, `set -eu\nmkdir -p "${target}"\n${this.writeUntar(target)}`, 20_000);
+    if (prepared.code !== 0) return prepared;
+    return this.options.host.pipe(record.distro, record.user, { archive }, this.untarCommand(node, target), INSTALL_TIMEOUT_MS);
   }
   protected async lookAtLock(record: WslConsoleRecord, lockFile: string): Promise<ManagedLockLook> {
     const seen = observeConsoleLockFile(this.options.host.windowsPath(record.distro, lockFile));
     if (seen.kind === "absent" || seen.kind === "unknown") return { kind: seen.kind };
     return seen.kind !== "owner" || seen.untrusted !== null ? { kind: "refused" } : { kind: "owner", payload: seen.instance.payload };
-  }
-
-  /** Only registered distributions still present on Windows. Listing never wakes them. */
-  async startupTargets(): Promise<readonly { key: string; distro: string }[]> {
-    if (!this.records.length) return [];
-    const available = new Set((await this.readDistros()).map(entry => entry.name));
-    return this.records.filter(record => available.has(record.distro)).map(record => ({ key: record.id, distro: record.distro }));
   }
 
   /** Distributions as `wsl.exe` lists them, with which ones are already managed. Starts none. Throws when `wsl.exe` could not list them. */
@@ -250,12 +238,142 @@ export class WslConsoleManager {
     return listed.map((distro) => ({ ...distro, managed: managed.has(distro.name) }));
   }
 
-  /** True only when `wsl.exe --status` definitively reports that WSL 2 cannot be used on this PC. Starts no distro. */
-  async wsl2Unavailable(): Promise<boolean> {
-    if (!this.options.host.wsl2Unavailable) return false;
-    return this.options.host.wsl2Unavailable().catch(() => false);
+  has(key: string): boolean { return this.records.some((record) => record.id === key); }
+  protected find(address: string): WslConsoleRecord | undefined { return this.records.find((record) => record.distro === address); }
+
+  /**
+   * Turns on what was on when Desktop last ended, and answers with each start under way. A registration the person
+   * stopped, or one whose distribution is gone, is left alone. A failure stays in that Console's own state.
+   */
+  async resume(): Promise<ReadonlyMap<string, Promise<unknown>>> {
+    const wanted = this.records.filter((record) => record.resume);
+    if (wanted.length === 0) return new Map();
+    const listed = new Set((await this.readDistros()).map((distro) => distro.name));
+    return new Map(wanted.filter((record) => listed.has(record.distro)).map((record) => {
+      const start = this.start(record.id);
+      start.catch((error: unknown) => this.options.log.error(`wsl resume ${record.distro}: ${String(error)}`));
+      return [record.id, start] as const;
+    }));
+  }
+  isInstalling(key: string): boolean { return this.busy.get(key)?.phase === "installing"; }
+  resumes(key: string): boolean { return this.records.some((record) => record.id === key && record.resume === true); }
+  setResume(key: string, resume: boolean): void {
+    if (this.accessPath !== "wsl" || !this.has(key) || this.resumes(key) === resume) return;
+    this.records = this.records.map((record) => record.id === key ? { ...record, resume } : record);
+    this.save(false);
   }
 
+  // ── adding ───────────────────────────────────────────────────────────────────
+
+  job(address: string): ConsoleSetupJob | null { return this.jobs.get(address) ?? null; }
+  /** Unfinished and unread jobs, newest first, so a reopened window shows what happened. */
+  listJobs(): readonly ConsoleSetupJob[] { return [...this.jobs.values()].sort((a, b) => b.startedAt - a.startedAt); }
+  forgetJob(address: string): void { if (this.jobs.get(address)?.result) { this.jobs.delete(address); this.options.onChange?.(); } }
+
+  /** Starts, or joins, the job for one address. Failures are the job's result, never an exception. */
+  connect(address: string): ConsoleSetupJob {
+    const running = this.jobs.get(address);
+    if (running && running.result === null) return running;
+    const now = Date.now();
+    const job: ConsoleSetupJob = { address, step: "check", startedAt: now, stepStartedAt: now, result: null };
+    this.jobs.set(address, job);
+    this.options.onChange?.();
+    void this.runJob(address);
+    return job;
+  }
+
+  protected setJob(address: string, patch: Partial<Pick<ConsoleSetupJob, "step" | "result">>): void {
+    const job = this.jobs.get(address);
+    if (!job || job.result !== null || (patch.step === job.step && patch.result === undefined)) return;
+    this.jobs.set(address, { ...job, ...patch, ...(patch.step ? { stepStartedAt: Date.now() } : {}) });
+    this.options.onChange?.();
+  }
+
+  private async runJob(address: string): Promise<void> {
+    const known = this.find(address);
+    let added: string | null = null;
+    try {
+      await this.reach(address);
+      const seen = await this.prepare(address);
+      if ("unsupported" in seen) {
+        if (!known) this.release(address);
+        this.setJob(address, { result: { ok: false, failure: seen.unsupported } });
+        return;
+      }
+      const record = known ?? seen.record;
+      if (!known) {
+        this.records = [...this.records, record];
+        this.save();
+        added = record.id;
+      }
+      await this.start(record.id);
+      const autostart = await this.settled(record.id, !known);
+      this.setJob(address, { result: { ok: true, key: record.id, autostart, claudeMissing: seen.claudeMissing } });
+    } catch (error) {
+      const failure = await this.describe(error, address, added ?? known?.id ?? null);
+      this.options.log.error(`${this.accessPath} connect ${address}: ${error instanceof Error ? error.message : String(error)}`);
+      // A place that never ran a Console for the person is not left in their list.
+      if (added !== null) this.forget(added);
+      else if (!known) this.release(address);
+      this.setJob(address, { result: { ok: false, failure } });
+    }
+  }
+
+  /** Makes sure commands can run there. The person asked for it, so a stopped distribution may start afterwards. */
+  protected async reach(address: string): Promise<void> {
+    if (!(await this.readDistros()).some((distro) => distro.name === address)) throw new Error("wsl_distro_unknown");
+  }
+  /** Lets go of an address that was not kept. */
+  protected release(_address: string): void { /* A distribution holds nothing open. */ }
+  /** What is left to do once the Console runs. Answers whether it starts with its server; null where that has no meaning. */
+  protected async settled(_key: string, _added: boolean): Promise<boolean | null> { return null; }
+
+  protected async describe(error: unknown, address: string, key: string | null): Promise<BridgeServerSetupFailure> {
+    const record = this.records.find((entry) => entry.id === key);
+    const failure = record ? this.failures.get(record.id) ?? null : null;
+    if (record && (failure === "other-owner" || failure === "unverified")) {
+      const seen = await this.observe(record).catch(() => unknown());
+      return seen.management === "other-desktop" ? { reason: "occupied-desktop" } : { reason: "occupied-cli", command: "fleet console stop" };
+    }
+    if (failure === "download" || failure === "install") return { reason: failure };
+    if (record) return { reason: "start" };
+    if (error instanceof Error && error.message === "wsl_distro_unknown") return { reason: "not-found" };
+    this.options.log.error(`wsl reach ${address}: ${String(error)}`);
+    return { reason: await this.options.host.wsl2Unavailable?.().catch(() => false) ? "wsl2" : "unreachable" };
+  }
+
+  /** Looks at the account before anything is written to it. */
+  private async prepare(address: string): Promise<{ readonly record: WslConsoleRecord; readonly claudeMissing: boolean } | { readonly unsupported: BridgeServerSetupFailure }> {
+    const result = await this.options.host.sh(address, null, `
+echo system=$(uname -s); echo machine=$(uname -m); echo user=$(id -un); echo uid=$(id -u); echo home=$HOME
+[ -r /etc/os-release ] && (. /etc/os-release; echo name=$PRETTY_NAME)
+echo libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
+echo free=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
+echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\\n" "$(command -v claude)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_CLAUDE__//p' | tail -1)
+:
+`, 45_000);
+    const read = fields(result.stdout);
+    if (result.code === null || !read.has("system")) throw new Error("command_unanswered");
+    const system = read.get("system")!;
+    const machine = read.get("machine") ?? "";
+    const name = read.get("name") || system;
+    if (system !== "Linux") return { unsupported: { reason: "os", detail: system === "Darwin" ? "macOS" : name || "unknown" } };
+    const arch = machine === "x86_64" ? "x64" : machine === "aarch64" ? "arm64" : null;
+    if (arch === null) return { unsupported: { reason: "arch", detail: machine } };
+    const libc = /^glibc (\d+)\.(\d+)/u.exec(read.get("libc") ?? "");
+    if (!libc || Number(libc[1]) < MINIMUM_GLIBC[0] || (Number(libc[1]) === MINIMUM_GLIBC[0] && Number(libc[2]) < MINIMUM_GLIBC[1])) return { unsupported: { reason: "libc", detail: name } };
+    const user = read.get("user") ?? "";
+    const uid = Number(read.get("uid"));
+    const home = read.get("home") ?? "";
+    if (!user || !Number.isSafeInteger(uid) || uid < 0 || !LINUX_PATH.test(home)) return { unsupported: { reason: "os", detail: name } };
+    const record: WslConsoleRecord = { id: randomUUID(), distro: address, user, uid, home, arch };
+    const free = Number(read.get("free"));
+    if (!this.find(address) && Number.isFinite(free) && free > 0 && free < MINIMUM_FREE_KIB && !(await this.runtime(record)).console) return { unsupported: { reason: "disk", detail: name } };
+    const claude = read.get("claude") ?? "";
+    // WSL adds the Windows PATH to a login shell, and the Console starts without it.
+    return { record, claudeMissing: !claude || (this.accessPath === "wsl" && claude.startsWith("/mnt/")) };
+  }
   /** The origins of managed Consoles that proved themselves just now; the window may be sent to these. */
   async origins(): Promise<readonly string[]> {
     return (await this.list()).filter((view) => view.origin !== null && view.identityProven).map((view) => view.origin!);
@@ -301,12 +419,7 @@ export class WslConsoleManager {
       const phase = activeBusy?.phase ?? null;
       const phaseStartedAt = activeBusy?.startedAt ?? null;
       if (seen.lifecycle !== "running") this.invalidateVersions(record.id);
-      else {
-        if (!this.runningFailures.has(record.id)) this.failures.delete(record.id);
-        if (seen.management === "this-desktop" && seen.identityProven && record.missingTools !== undefined) {
-          this.setMissingTools(record.id, undefined, false);
-        }
-      }
+      else if (!this.runningFailures.has(record.id)) this.failures.delete(record.id);
       const eligible = !phase && !this.quitting && seen.management === "this-desktop" && seen.identityProven && seen.lifecycle === "running";
       // Neither release lookup nor the first installed-version read delays the directory or its periodic observation.
       const discovery = eligible && seen.lock && seen.origin ? this.refreshVersions(record, seen.origin, seen.lock) : null;
@@ -314,10 +427,9 @@ export class WslConsoleManager {
       const maintenance = update ? this.maintenanceOffer(update, discovery?.legacy.value === true) : null;
       const failure = this.failures.get(record.id) ?? null;
       const lifecycle = phase === "stopping" ? "stopping" : phase ? "starting" : failure && seen.lifecycle === "stopped" ? "failed" : seen.lifecycle;
-      const currentRecord = this.records.find((entry) => entry.id === record.id) ?? record;
       return {
         key: record.id, distro: record.distro, origin: seen.identityProven ? seen.origin : null, version: seen.version, management: seen.management, lifecycle,
-        phase, phaseStartedAt, missingTools: currentRecord.missingTools ?? null,
+        phase, phaseStartedAt,
         identityProven: seen.identityProven, installing: phase === "installing", failure: phase ? null : failure,
         takeover: !phase && seen.management === "cli" && seen.identityProven,
         update, ...(maintenance ? { maintenance } : {}), updating: phase === "updating",
@@ -325,98 +437,28 @@ export class WslConsoleManager {
     }));
   }
 
-  /** Looks inside one distribution. This is the person's explicit step, so a stopped distribution starts. */
-  async inspect(distro: string): Promise<WslInspection> {
-    const listed = (await this.options.host.distros()).find((entry) => entry.name === distro);
-    if (!listed) throw new Error("wsl_distro_unknown");
-    const result = await this.options.host.sh(distro, null, `
-echo user=$(id -un); echo uid=$(id -u); echo home=$HOME; echo machine=$(uname -m)
-for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 || echo "missing_$(echo "$tool" | tr -c 'a-z0-9\\n' '_')=1"; done
-shell=$(getent passwd "$(id -un)" | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
-own=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_OWN__%s\\n" "$(command -v fleet 2>/dev/null)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_OWN__//p' | grep '^/' | grep -v '^/mnt/' | tail -1)
-[ -n "$own" ] && echo own_fleet=1
-echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
-`, 45_000);
-    const read = fields(result.stdout);
-    const user = read.get("user") ?? "";
-    const uid = Number(read.get("uid"));
-    const home = read.get("home") ?? "";
-    const arch = read.get("machine") === "x86_64" ? "x64" : read.get("machine") === "aarch64" ? "arm64" : null;
-    if (result.code !== 0 || !user || !Number.isSafeInteger(uid) || uid < 0 || !LINUX_PATH.test(home) || arch === null) {
-      this.options.log.error(`wsl inspect ${distro} unusable: code=${result.code} user=${user} uid=${read.get("uid")} home=${home} machine=${read.get("machine")} ${result.stderr.slice(-300)}`);
-      throw new Error("wsl_distro_unusable");
-    }
-    const missingTools = this.buildTools.filter((tool) => read.has(`missing_${tool.replace(/[^a-z0-9]/gu, "_")}`));
-    const baseRecord: WslConsoleRecord = { id: randomUUID(), distro, user, uid, home, arch };
-    const runtime = await this.runtime(baseRecord);
-    const runtimeReady = runtime.node && runtime.console;
-    // Build tools are only needed to install the Console package; Node-only repair unpacks a prebuilt archive.
-    const record: WslConsoleRecord = runtime.console ? baseRecord : { ...baseRecord, missingTools };
-    this.inspections.set(distro, record);
-    // Consoles already in the standard slots of this distribution, by who manages them.
-    const ranked: WslInspection["existing"][] = [];
-    for (const slot of (read.get("slots") ?? "").split(" ").filter((entry) => /^\/tmp\/fleet-console-\d+-stable$/u.test(entry))) {
-      const seen = await this.observeLock(record, `${slot}/console.lock`).catch(() => unknown());
-      ranked.push(seen.management === "unknown" ? "unknown" : seen.lock === null ? "none" : seen.identityProven || seen.lifecycle !== "stopped" ? seen.management : "stale");
-    }
-    const order: readonly WslInspection["existing"][] = ["other-desktop", "this-desktop", "cli", "unknown", "stale", "none"];
-    const existing = order.find((kind) => ranked.includes(kind)) ?? "none";
-    return {
-      distro, user, version: listed.version, runtime: runtimeReady ? "ready" : "missing",
-      runtimeDirectory: this.layout(record).runtime,
-      missingTools, existing, ownFleet: read.has("own_fleet"),
-    };
-  }
-
-  /** Registers a distribution the person just inspected. Registering starts and installs nothing. */
-  add(distro: string): WslConsoleRecord {
-    const existing = this.records.find((record) => record.distro === distro);
-    if (existing) return existing;
-    const record = this.inspections.get(distro);
-    if (!record) throw new Error("wsl_distro_not_inspected");
-    this.records = [...this.records, record];
-    this.save();
-    return record;
-  }
-
   /** Forgets the registration only. The Console's data, the installed runtime, and the distribution stay. */
   async remove(key: string): Promise<boolean> {
     const view = (await this.list()).find((entry) => entry.key === key);
     // A Console this Desktop still runs would be left without a manager.
     if (this.quitting || !view || this.busy.has(key) || (view.management === "this-desktop" && view.lifecycle !== "stopped" && view.lifecycle !== "failed")) return false;
+    this.forget(key);
+    return true;
+  }
+
+  protected forget(key: string): void {
     this.records = this.records.filter((record) => record.id !== key);
     this.failures.delete(key);
     this.runningFailures.delete(key);
     this.invalidateVersions(key);
     this.save();
-    this.options.onChange?.();
-    return true;
-  }
-
-  /** Explicit user-initiated build-tool re-check. May wake a stopped distribution, on the same basis as `inspect()`. */
-  async checkTools(key: string): Promise<readonly string[]> {
-    const record = this.record(key);
-    if (this.quitting) throw new Error("wsl_console_quitting");
-    if (this.busy.has(record.id)) throw new Error("wsl_console_busy");
-    const present = await this.runtime(record);
-    if (!present.ok) throw new Error("wsl_check_tools_failed");
-    if (present.console) {
-      this.setMissingTools(record.id, undefined, false);
-      if (this.failures.get(record.id) === "build-tools") this.failures.delete(record.id);
-      this.options.onChange?.();
-      return [];
-    }
-    this.setMissingTools(record.id, present.missingTools, false);
-    if (present.missingTools.length === 0 && this.failures.get(record.id) === "build-tools") {
-      this.failures.delete(record.id);
-    }
-    this.options.onChange?.();
-    return present.missingTools;
   }
 
   async start(key: string): Promise<string> {
     const record = this.record(key);
-    return this.exclusive(record, "starting", () => this.startLocked(record));
+    const origin = await this.exclusive(record, "starting", () => this.startLocked(record));
+    this.setResume(key, true);
+    return origin;
   }
 
   protected async startLocked(record: WslConsoleRecord): Promise<string> {
@@ -448,6 +490,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
   async stop(key: string): Promise<void> {
     const record = this.record(key);
     await this.exclusive(record, "stopping", () => this.stopLocked(record));
+    this.setResume(key, false);
   }
 
   protected async stopLocked(record: WslConsoleRecord): Promise<void> {
@@ -596,7 +639,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
               artifact = target.release.tarball;
             }
             await this.options.verifyCandidate(tarball, target.version, artifact);
-            tarball = await this.packageArchive(record, tarball, download);
+            tarball = await this.options.bundle(tarball, record.arch);
           }
         } catch (error) {
           const failure = this.fail(record, "download");
@@ -606,7 +649,6 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
         if (confirmation && !await this.options.confirmMaintenance?.(record.distro, confirmation)) throw new Error("handoff_aborted");
         if (this.quitting || !same(await prove())) throw new Error("target_changed");
         const nextPackage = changeConsole ? this.options.packageName : initial.packageName;
-        const migrating = changeConsole && initial.packageName === this.options.previousPackageName;
         let stopped = false;
         let promoted = false;
         try {
@@ -615,13 +657,12 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
             if (placed.code !== 0) { this.options.log.error(`wsl update node ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
           }
           if (tarball) {
-            const handed = await this.options.host.pipe(record.distro, record.user, { file: tarball }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
-            if (handed.code !== 0) throw this.fail(record, "install");
+            const handed = await this.placePackage(record, tarball, `${stage}/console`, archive ? `${stage}/node/bin/node` : this.layout(record).node);
+            if (handed.code !== 0) { this.options.log.error(`wsl update install ${record.distro}: ${handed.stderr.slice(-600)}`); throw this.fail(record, "install"); }
           }
           if (this.quitting) throw new Error("wsl_console_quitting");
-          const script = this.updateScript(record, stage, update, changeNode, changeConsole, nextPackage);
-          // A migration can finish npm in a separate tree before requesting permission to stop the old process.
-          if (migrating) await this.stageUpdate(record, script);
+          // The whole replacement stands beside the running one before permission to stop is requested.
+          await this.stageUpdate(record, this.updateScript(record, stage, update, changeNode, changeConsole, nextPackage));
           // Downloading may have taken minutes: authority is proved again immediately before the stop request.
           if (!(await this.readDistros()).some((d) => d.name === record.distro && d.running)) throw this.fail(record, "other-owner");
           const installedBeforeStop = await this.runtime(record);
@@ -638,9 +679,6 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           if ((await this.observe(record)).lifecycle !== "stopped") throw this.fail(record, "other-owner");
           await this.recover(record);
           stopped = true;
-          if (!migrating) await this.stageUpdate(record, script);
-          // A timed-out npm command can keep running in WSL. It only writes staging: promotion is a separate step.
-          if (this.quitting) throw new Error("wsl_console_quitting");
           if ((await this.observe(record)).lifecycle !== "stopped" || this.quitting) throw this.fail(record, "other-owner");
           const placed = await this.options.host.sh(record.distro, record.user, this.promoteScript(record, stage, changeNode), 20_000);
           if (placed.code !== 0 || !placed.stdout.includes("installed")) {
@@ -658,7 +696,8 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
           }
           return nextOrigin;
         } catch (error) {
-          if (migrating && stopped && !promoted && !this.quitting && (await this.observe(record)).lifecycle === "stopped") {
+          // The previous installation is whole again, so the person gets the Console they had.
+          if (stopped && !promoted && !this.quitting && (await this.observe(record)).lifecycle === "stopped") {
             const restored = await this.runtime(record);
             if (restored.ok && restored.packageName === initial.packageName && restored.consoleVersion === initial.consoleVersion) {
               await this.launch(record, restored.packageName);
@@ -694,13 +733,10 @@ set -eu
 stage="${stage}"
 runtime="${runtime}"
 [ "$("${nodeRoot}/bin/node" -v)" = "v${expectedNode}" ]
-mkdir -p "$runtime/.installer/home" "$runtime/.installer/tmp"
-${changeConsole ? this.installCommand(record, { archive: "$stage/console.tgz", prefix: "$stage/console", bin: `${nodeRoot}/bin`, npmrc: "$stage" }) : `cp -a "$runtime/console/latest" "$stage/console"
-cd "$stage/console"
-${this.rebuildCommand(record, { bin: `${nodeRoot}/bin`, npmrc: "$stage" })}`}
-"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("ws")' "$stage/console/node_modules/${packageName}" "${expectedConsole}"
+${changeConsole ? "" : `cp -a "$runtime/console/latest" "$stage/console"
+`}"${nodeRoot}/bin/node" -e 'const p=process.argv[1]; if(require(p+"/package.json").version!==process.argv[2])process.exit(1); const r=require("node:module").createRequire(p+"/package.json"); r("ws")' "$stage/console/node_modules/${packageName}" "${expectedConsole}"
 [ -f "$stage/console/node_modules/${packageName}/dist/cli.mjs" ]
-${this.markerCommands(`$stage/console/node_modules/${packageName}`).join("\n")}
+${this.finishCommands("$stage/console", packageName).join("\n")}
 echo prepared
 `;
   }
@@ -724,7 +760,8 @@ if [ -d "$backup" ] && ${options.running ? '[ -f "$backup/committed" ]' : 'true'
 fi
 ${options.cleanup ? `for staging in "$runtime"/.runtime-staging-* "$runtime"/.update-????????-????-????-????-????????????; do
   [ ! -d "$staging" ] || rm -rf "$staging"
-done` : ''}
+done
+rm -rf "$runtime/.installer"` : ''}
 `;
   }
 
@@ -776,7 +813,7 @@ echo installed
       await this.requestStop(record, seen.lock);
       this.setPhase(record.id, "starting");
       return this.startLocked(record);
-    });
+    }).then((origin) => { this.setResume(key, true); return origin; });
   }
 
   /**
@@ -801,14 +838,21 @@ echo installed
   async stopAll(): Promise<void> {
     this.beginQuit();
     if (this.records.length === 0) return;
-    const running = (await this.listRunningForQuit()) ?? this.lastRunningDistros;
+    const listed = await this.listRunningForQuit();
+    const running = listed ?? this.lastRunningDistros;
+    // Ended outside Desktop, so the next launch does not wake it. One that failed to start is tried again.
+    const ended = (record: WslConsoleRecord) => { if (!this.failures.has(record.id)) this.setResume(record.id, false); };
+    if (listed) for (const record of this.records) if (!listed.has(record.distro)) ended(record);
     await Promise.all(this.records.filter((record) => running.has(record.distro)).map(async (record) => {
       try {
         const work = this.inFlight.get(record.id);
         if (this.busy.get(record.id)?.phase === "updating") await work;
         else await Promise.race([work, sleep(this.options.quitWaitMs ?? 15_000)]);
         const seen = await this.observe(record);
-        if (seen.management === "this-desktop" && seen.identityProven && seen.lock) await this.requestStop(record, seen.lock);
+        if (seen.management === "this-desktop" && seen.identityProven && seen.lock) {
+          this.setResume(record.id, true);
+          await this.requestStop(record, seen.lock);
+        } else if (seen.lifecycle === "stopped") ended(record);
       } catch (error) {
         this.options.log.error(`wsl stop on quit ${record.distro}: ${String(error)}`);
       }
@@ -862,7 +906,7 @@ echo installed
     this.watching = setInterval(() => {
       if (this.records.length === 0 || this.busy.size > 0) return;
       void this.list().then((views) => {
-        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.maintenance, view.updating, view.failure, view.missingTools]));
+        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.maintenance, view.updating, view.failure]));
         if (seen !== this.lastSeen) { this.lastSeen = seen; this.options.onChange?.(); }
       }).catch(() => undefined);
     }, intervalMs);
@@ -884,24 +928,9 @@ echo installed
     const current = this.busy.get(key);
     if (current?.phase === phase) return;
     this.busy.set(key, { phase, startedAt: Date.now() });
+    const address = this.records.find((record) => record.id === key)?.distro;
+    if (address && (phase === "installing" || phase === "starting")) this.setJob(address, { step: phase === "installing" ? "install" : "start" });
     this.options.onChange?.();
-  }
-
-  private setMissingTools(key: string, missingTools: readonly string[] | undefined, notify = true): void {
-    const idx = this.records.findIndex((entry) => entry.id === key);
-    if (idx < 0) return;
-    const current = this.records[idx]!;
-    const prev = current.missingTools;
-    const same = prev === undefined && missingTools === undefined
-      ? true
-      : prev !== undefined && missingTools !== undefined
-        && prev.length === missingTools.length
-        && prev.every((tool, i) => tool === missingTools[i]);
-    if (same) return;
-    const { missingTools: _omitted, ...rest } = current;
-    const updated: WslConsoleRecord = missingTools === undefined ? rest : { ...rest, missingTools: [...missingTools] };
-    this.records = this.records.map((entry, i) => (i === idx ? updated : entry));
-    this.save(notify);
   }
 
   protected async exclusive<T>(record: WslConsoleRecord, phase: ConsoleManagedPhase, run: () => Promise<T>): Promise<T> {
@@ -985,7 +1014,7 @@ echo installed
     throw this.fail(record, "stop");
   }
 
-  protected async runtime(record: WslConsoleRecord): Promise<{ readonly ok: boolean; readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly missingTools: readonly string[]; readonly hasRollback: boolean; readonly packageName: string }> {
+  protected async runtime(record: WslConsoleRecord): Promise<{ readonly ok: boolean; readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly hasRollback: boolean; readonly packageName: string }> {
     const { runtime, node, pkg } = this.layout(record);
     const previous = this.options.previousPackageName && this.layout(record, this.options.previousPackageName).pkg;
     const result = await this.options.host.sh(record.distro, record.user, `
@@ -994,7 +1023,6 @@ pkg="${pkg}"
 ${previous ? `if [ ! -f "$pkg/dist/cli.mjs" ] && [ -f "${previous}/dist/cli.mjs" ]; then pkg="${previous}"; echo previous=1; fi` : ""}
 [ -f "$pkg/dist/cli.mjs" ] && echo console=1
 echo console_version=$("${node}" -p 'require(process.argv[1]).version' "$pkg/package.json" 2>/dev/null)
-for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 || echo "tool=$tool"; done
 [ -d "${runtime}/.update-rollback" ] && echo rollback=1
 :
 `, 20_000);
@@ -1007,21 +1035,13 @@ for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 
       packageName: read.has("previous") && this.options.previousPackageName ? this.options.previousPackageName : this.options.packageName,
       nodeVersion,
       consoleVersion: read.get("console_version") ?? "",
-      missingTools: result.stdout.split(/\r?\n/u).filter((line) => line.startsWith("tool=")).map((line) => line.slice(5).trim()),
       hasRollback: read.has("rollback"),
     };
   }
 
-  /** Trust settings for every Node this manager runs: the Console itself and the npm commands that install it. */
+  /** Trust settings for the Console's Node. */
   private trustEnvironment(): Record<string, string> {
     return this.options.systemCa ? { NODE_USE_SYSTEM_CA: "1" } : {};
-  }
-
-  /** Procurement caches stay beside the managed runtime, not in the Linux user's real HOME. */
-  protected installerEnvironment(record: WslConsoleRecord): string {
-    const root = `${this.layout(record).runtime}/.installer`;
-    const trust = Object.entries(this.trustEnvironment()).map(([name, value]) => ` ${name}="${value}"`).join("");
-    return `HOME="${root}/home" XDG_CACHE_HOME="${root}/cache" TMPDIR="${root}/tmp" TMP="${root}/tmp" TEMP="${root}/tmp" npm_config_cache="${root}/npm-cache" npm_config_devdir="${root}/node-gyp"${trust}`;
   }
 
   /**
@@ -1034,6 +1054,11 @@ for tool in ${this.buildTools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 
     if (!/^[0-9]+\n$/u.test(content)) throw new Error("wsl_resource_marker_unsupported");
     const file = `${dir}/${DESKTOP_RESOURCE_ROOT_MARKER}`;
     return [`printf %s '${content}' > "${file}.tmp"`, `mv -f "${file}.tmp" "${file}"`, `[ "$(cat "${file}")" = "${content.trim()}" ]`];
+  }
+
+  /** What an unpacked tree needs before promotion. An archive made on Windows carries no executable bits. */
+  private finishCommands(directory: string, packageName: string): string[] {
+    return [`for tool in "${directory}"/node_modules/@vscode/ripgrep-*/bin/*; do [ ! -f "$tool" ] || chmod 755 "$tool"; done`, ...this.markerCommands(`${directory}/node_modules/${packageName}`)];
   }
 
   /** Gives the installed package root the marker it lacks. Only this Desktop's own runtime package is written. */
@@ -1057,47 +1082,40 @@ fi
   private async placeNode(record: WslConsoleRecord, archive: string, archiveName: string, directory: string): Promise<WslRunResult> {
     const top = /^(node-v\d+\.\d+\.\d+-linux-(?:x64|arm64))\.tar\.(?:xz|gz)$/u.exec(archiveName)?.[1];
     if (!top || !LINUX_PATH.test(directory)) return { code: 1, stdout: "", stderr: `wsl_node_archive_unexpected: ${archiveName}` };
-    const untar = `${directory}/.fleet-untar.cjs`;
     const host = this.options.host;
     const prepared = await host.sh(record.distro, record.user, `
 set -eu
 rm -rf "${directory}"
 mkdir -p "${directory}/bin"
-cat > "${untar}" <<'FLEET_UNTAR'
-${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
-`, 20_000);
+${this.writeUntar(directory)}`, 20_000);
     if (prepared.code !== 0) return prepared;
     const binary = await host.pipe(record.distro, record.user, { archive, member: `${top}/bin/node` }, `cat > ${directory}/bin/node && chmod 755 ${directory}/bin/node`, TRANSFER_TIMEOUT_MS);
     if (binary.code !== 0) return binary;
-    // Like every installer command, the unpacking Node inherits nothing (NODE_OPTIONS and the like) from the distribution.
-    return host.pipe(record.distro, record.user, { archive, exclude: `${top}/bin/node` }, `env -i ${directory}/bin/node ${untar} ${directory} && rm -f ${untar}`, TRANSFER_TIMEOUT_MS);
+    return host.pipe(record.distro, record.user, { archive, exclude: `${top}/bin/node` }, this.untarCommand(`${directory}/bin/node`, directory), TRANSFER_TIMEOUT_MS);
+  }
+
+  private writeUntar(directory: string): string {
+    return `cat > "${directory}/.fleet-untar.cjs" <<'FLEET_UNTAR'\n${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR\n`;
+  }
+  /** The unpacking Node inherits nothing (NODE_OPTIONS and the like) from the distribution. */
+  private untarCommand(node: string, directory: string): string {
+    return `env -i ${node} ${directory}/.fleet-untar.cjs ${directory} && rm -f ${directory}/.fleet-untar.cjs`;
   }
 
   /** Installs what is missing of the managed runtime. Files are downloaded and verified on Windows, then handed in. */
   private async ensureRuntime(record: WslConsoleRecord): Promise<string> {
-    // Check runtime and build tools before cleanup/install so a missing build-tools environment fails fast.
     const initial = await this.runtime(record);
-    if (!initial.console && initial.missingTools.length > 0 && !initial.hasRollback) {
-      this.setMissingTools(record.id, initial.missingTools, false);
-      throw this.fail(record, "build-tools");
-    }
     await this.recover(record, { cleanup: true });
     const present = initial.hasRollback ? await this.runtime(record) : initial;
     // A Console installed before the marker was written is repaired in place, with no reinstall.
     if (present.console) await this.restoreMarker(record, present.packageName);
     if (present.node && present.console) {
-      this.setMissingTools(record.id, undefined, false);
+      this.setJob(record.distro, { step: "start" });
       if (present.packageName === this.options.previousPackageName) {
         return this.migrateStoppedConsole(record, present);
       }
       return present.packageName;
     }
-    // Desktop does not run sudo: the person installs the build tools, then starts again.
-    if (!present.console && present.missingTools.length > 0) {
-      this.setMissingTools(record.id, present.missingTools, false);
-      throw this.fail(record, "build-tools");
-    }
-    if (!present.console) this.setMissingTools(record.id, [], false);
     if (this.busy.get(record.id)?.phase === "starting") this.setPhase(record.id, "installing");
     const { runtime } = this.layout(record);
     if (!present.node) {
@@ -1112,18 +1130,24 @@ ${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
       if (placed.code !== 0) { this.options.log.error(`wsl node install ${record.distro}: ${placed.stderr.slice(-400)}`); throw this.fail(record, "install"); }
     }
     if (!present.console) {
-      let tarball: string;
-      try { tarball = await this.packageArchive(record, await this.options.consoleTarball(), this.options.cacheDirectory); } catch (error) { this.options.log.error(`wsl console download: ${String(error)}`); throw this.fail(record, "download"); }
+      let archive: string;
+      try { archive = await this.options.bundle(await this.options.consoleTarball(), record.arch); } catch (error) { this.options.log.error(`wsl console download: ${String(error)}`); throw this.fail(record, "download"); }
       const home = `${runtime}/console`;
-      const handed = await this.options.host.pipe(record.distro, record.user, { file: tarball }, `mkdir -p ${home} && cat > ${home}/.incoming.tgz`, TRANSFER_TIMEOUT_MS);
+      await this.options.host.sh(record.distro, record.user, `rm -rf "${home}/.staging"`, 60_000);
+      const handed = await this.placePackage(record, archive, `${home}/.staging`, `${runtime}/node/bin/node`);
       const installed = handed.code !== 0 ? handed : await this.options.host.sh(record.distro, record.user, `
-cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp" && rm -rf .staging && ${this.installCommand(record, { archive: "./.incoming.tgz", prefix: ".staging", bin: `${runtime}/node/bin`, npmrc: home })} \\
-  && ${this.markerCommands(`.staging/node_modules/${this.options.packageName}`).join(" && ")} \\
-  && { [ ! -d latest ] || mv latest latest.old; } && { mv .staging latest || { [ ! -d latest.old ] || mv latest.old latest; exit 1; }; } && rm -rf latest.old .incoming.tgz && echo installed
+set -eu
+cd "${home}"
+[ -f ".staging/node_modules/${this.options.packageName}/dist/cli.mjs" ]
+${this.finishCommands(".staging", this.options.packageName).join("\n")}
+rm -rf latest.old
+[ ! -d latest ] || mv latest latest.old
+mv .staging latest || { [ ! -d latest.old ] || mv latest.old latest; exit 1; }
+rm -rf latest.old .incoming.tgz
+echo installed
 `, INSTALL_TIMEOUT_MS);
       if (installed.code !== 0 || !installed.stdout.includes("installed")) { this.options.log.error(`wsl console install ${record.distro}: ${installed.stderr.slice(-600)}`); throw this.fail(record, "install"); }
     }
-    this.setMissingTools(record.id, undefined, false);
     return present.console ? present.packageName : this.options.packageName;
   }
 
@@ -1142,8 +1166,9 @@ cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp
         const file = await target.tarball(download);
         if (!this.options.verifyCandidate) throw new Error("unverified_installation");
         await this.options.verifyCandidate(file, target.version, target.release?.tarball ?? null);
-        const sent = await this.options.host.pipe(record.distro, record.user, { file }, `mkdir -p ${stage} && cat > ${stage}/console.tgz`, TRANSFER_TIMEOUT_MS);
-        if (sent.code !== 0) throw new Error("transfer_failed");
+        if (this.busy.get(record.id)?.phase === "starting") this.setPhase(record.id, "installing");
+        const sent = await this.placePackage(record, await this.options.bundle(file, record.arch), `${stage}/console`, this.layout(record).node);
+        if (sent.code !== 0) throw new Error(`transfer_failed: ${sent.stderr.slice(-400)}`);
       } finally { await fs.promises.rm(download, { recursive: true, force: true }); }
       const update = {
         node: { installed: installed.nodeVersion, target: installed.nodeVersion },
@@ -1253,8 +1278,6 @@ export function isWslConnectionKey(key: string): boolean {
 function isRecord(value: unknown): value is WslConsoleRecord {
   if (value === null || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
-  const toolsOk = record.missingTools === undefined
-    || (Array.isArray(record.missingTools) && record.missingTools.every((item) => typeof item === "string"));
   return typeof record.id === "string" && typeof record.distro === "string" && typeof record.user === "string" && Number.isSafeInteger(record.uid)
-    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64") && toolsOk;
+    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64");
 }

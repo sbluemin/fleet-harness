@@ -136,69 +136,39 @@ export type BridgeManagedPrepareCaptureResult =
   | { readonly ok: true; readonly expiresInMs: number }
   | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
 
-export interface BridgeWslDistro {
-  readonly name: string;
-  readonly version: 1 | 2 | null;
-  readonly running: boolean;
-  readonly managed: boolean;
-}
-
-export interface BridgeWslInspection {
-  readonly distro: string;
-  readonly user: string;
-  readonly runtime: "ready" | "missing";
-  readonly runtimeDirectory?: string;
-  readonly missingTools: readonly string[];
-  readonly existing: "none" | "stale" | "cli" | "this-desktop" | "other-desktop" | "unknown";
-  readonly ownFleet: boolean;
-}
-
-export type BridgeManagedWslListResult =
-  | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
-  | { readonly ok: false; readonly error: "failed" };
-
-export type BridgeManagedWslInspectResult =
-  | { readonly ok: true; readonly inspection: BridgeWslInspection }
-  | { readonly ok: false; readonly error: "unusable" | "failed" };
-
-export type BridgeManagedWslAddResult =
-  | { readonly ok: true; readonly target: string }
-  | { readonly ok: false; readonly error: "unusable" | "failed" };
-
-/** One server the add window can offer. `address` is what `managedSshConnect` takes back. */
-export interface BridgeSshCandidate { readonly address: string; readonly detail: string | null; }
-export type BridgeSshConnectStep = "check" | "install" | "start" | "tunnel";
+/** How the add window reaches a place it can install on: a server over SSH, or a WSL distribution on this computer. */
+export type BridgeServerSetupVia = "ssh" | "wsl";
+/** Names one place. An SSH alias and a distribution may share an address, so `via` is always part of it. */
+export interface BridgeServerSetupPlace { readonly via: BridgeServerSetupVia; readonly address: string; }
+/** One place the add window can offer. */
+export interface BridgeServerSetupCandidate extends BridgeServerSetupPlace { readonly detail: string | null; }
+export type BridgeServerSetupStep = "check" | "install" | "start" | "tunnel";
 /**
  * Why a server did not connect. `fingerprint` is the key the person compares; `command` is one line for them to run in
  * a terminal. Both are shown, never executed or stored by the screen.
  */
-export interface BridgeSshFailure {
+export interface BridgeServerSetupFailure {
   readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
-    | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
   readonly detail?: string;
   readonly fingerprint?: string;
   readonly command?: string;
 }
-export interface BridgeSshJob {
-  readonly address: string;
-  readonly step: BridgeSshConnectStep;
+export interface BridgeServerSetupJob extends BridgeServerSetupPlace {
+  readonly step: BridgeServerSetupStep;
   readonly stepStartedAt: number;
   readonly result: null
     | { readonly ok: true; readonly target: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
-    | { readonly ok: false; readonly failure: BridgeSshFailure };
+    | { readonly ok: false; readonly failure: BridgeServerSetupFailure };
 }
-export interface BridgeManagedSshListResult { readonly candidates: readonly BridgeSshCandidate[]; readonly jobs: readonly BridgeSshJob[]; }
+export interface BridgeManagedServerListResult { readonly candidates: readonly BridgeServerSetupCandidate[]; readonly jobs: readonly BridgeServerSetupJob[]; }
 
 export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
 export type BridgeManagedPhase = ConsoleManagedPhase;
 export type BridgeManagedUnmanage = "allowed" | "stop-first" | null;
-export type BridgeManagedCheckToolsResult =
-  | { readonly ok: true; readonly missingTools: readonly string[] }
-  | { readonly ok: false };
 export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
 export type BridgeManagedPath = "loopback" | "wsl" | "ssh";
 export type BridgeManagedFailure =
-  | "build-tools"
   | "download"
   | "install"
   | "start"
@@ -226,7 +196,6 @@ export interface BridgeManagedConsoleDetails {
   readonly phase: ConsoleManagedPhase | null;
   readonly phaseStartedAt: number | null;
   readonly revision: number;
-  readonly missingTools: readonly string[] | null;
   readonly unmanage: BridgeManagedUnmanage;
   readonly actions: readonly BridgeManagedLifecycleAction[];
   readonly installing: boolean;
@@ -237,7 +206,7 @@ export interface BridgeManagedConsoleDetails {
   readonly unverified: boolean;
   readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
   /** Only for a server reached over SSH. `link` says why it is not connected; `autostart` is null where the server cannot. */
-  readonly ssh?: { readonly link: BridgeSshFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
+  readonly ssh?: { readonly link: BridgeServerSetupFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
   readonly permissions?: {
     readonly screenRecording: BridgeOsPermissionStatus;
     readonly accessibility: BridgeOsPermissionStatus;
@@ -256,7 +225,6 @@ export interface BridgeBrowserOpenHandoffEvent {
 }
 
 const MAX_SSH_ADDRESS_LENGTH = 400;
-export const MAX_WSL_DISTRO_NAME_LENGTH = 128;
 
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_STORAGE_BATCH_ENTRIES = 64;
@@ -409,19 +377,16 @@ function validateManagedPrepareCaptureArgs(raw: unknown): BridgeManagedPrepareCa
   return { target: raw.target, windowId: raw.windowId };
 }
 
-function validateManagedWslDistroArgs(raw: unknown): { readonly distro: string } | null {
-  if (!isPlainRecord(raw) || typeof raw.distro !== "string") return null;
-  const distro = raw.distro.trim();
-  if (distro.length === 0 || distro.length > MAX_WSL_DISTRO_NAME_LENGTH || /[\u0000-\u001f\u007f]/u.test(distro)) {
-    return null;
-  }
-  return { distro };
-}
-
 function validateSshAddressArgs(raw: unknown): { readonly address: string } | null {
   if (!isPlainRecord(raw) || Object.keys(raw).length !== 1 || typeof raw.address !== "string") return null;
   const address = raw.address.trim();
   return address.length > 0 && address.length <= MAX_SSH_ADDRESS_LENGTH && !/[\u0000-\u001f\u007f]/u.test(address) ? { address } : null;
+}
+
+function validateServerPlaceArgs(raw: unknown): BridgeServerSetupPlace | null {
+  if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || (raw.via !== "ssh" && raw.via !== "wsl")) return null;
+  const place = validateSshAddressArgs({ address: raw.address });
+  return place ? { via: raw.via, address: place.address } : null;
 }
 
 function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: string } | null {
@@ -550,38 +515,6 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  chooseStartupConsole: defineAction<"shell.chooseStartupConsole", Record<string, never>, { readonly target: string | null }>({
-    name: "shell.chooseStartupConsole",
-    budget: { capacity: 2, refillPerSecond: 0.2 },
-    detachedAllowed: false,
-    validate: validateEmptyObject,
-  }),
-  managedWslList: defineAction<
-    "shell.managedWslList",
-    Record<string, never>,
-    BridgeManagedWslListResult
-  >({
-    name: "shell.managedWslList",
-    budget: { capacity: 6, refillPerSecond: 1 },
-    detachedAllowed: false,
-    validate: validateEmptyObject,
-  }),
-  managedWslInspect: defineAction<
-    "shell.managedWslInspect",
-    { readonly distro: string },
-    BridgeManagedWslInspectResult
-  >({
-    name: "shell.managedWslInspect",
-    budget: { capacity: 6, refillPerSecond: 1 },
-    detachedAllowed: false,
-    validate: validateManagedWslDistroArgs,
-  }),
-  managedWslAdd: defineAction<"shell.managedWslAdd", { readonly distro: string }, BridgeManagedWslAddResult>({
-    name: "shell.managedWslAdd",
-    budget: { capacity: 4, refillPerSecond: 0.5 },
-    detachedAllowed: false,
-    validate: validateManagedWslDistroArgs,
-  }),
   managedGetDetails: defineAction<
     "shell.managedGetDetails",
     { readonly target: string },
@@ -589,16 +522,6 @@ export const SHELL_BRIDGE_ACTIONS = {
   >({
     name: "shell.managedGetDetails",
     budget: { capacity: 15, refillPerSecond: 5 },
-    detachedAllowed: false,
-    validate: validateManagedTargetArgs,
-  }),
-  managedCheckTools: defineAction<
-    "shell.managedCheckTools",
-    { readonly target: string },
-    BridgeManagedCheckToolsResult
-  >({
-    name: "shell.managedCheckTools",
-    budget: { capacity: 6, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
@@ -624,20 +547,20 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),
-  managedSshList: defineAction<"shell.managedSshList", Record<string, never>, BridgeManagedSshListResult>({
-    name: "shell.managedSshList",
+  managedServerList: defineAction<"shell.managedServerList", Record<string, never>, BridgeManagedServerListResult>({
+    name: "shell.managedServerList",
     budget: { capacity: 6, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
-  managedSshConnect: defineAction<"shell.managedSshConnect", { readonly address: string }, { readonly job: BridgeSshJob | null }>({
-    name: "shell.managedSshConnect",
+  managedServerConnect: defineAction<"shell.managedServerConnect", BridgeServerSetupPlace, { readonly job: BridgeServerSetupJob | null }>({
+    name: "shell.managedServerConnect",
     budget: { capacity: 6, refillPerSecond: 0.5 },
     detachedAllowed: false,
-    validate: validateSshAddressArgs,
+    validate: validateServerPlaceArgs,
   }),
-  managedSshTrust: defineAction<"shell.managedSshTrust", { readonly address: string; readonly fingerprint: string }, BridgeManagedRunResult>({
-    name: "shell.managedSshTrust",
+  managedServerTrust: defineAction<"shell.managedServerTrust", { readonly address: string; readonly fingerprint: string }, BridgeManagedRunResult>({
+    name: "shell.managedServerTrust",
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate(raw) {
@@ -646,11 +569,11 @@ export const SHELL_BRIDGE_ACTIONS = {
       return target ? { ...target, fingerprint: raw.fingerprint } : null;
     },
   }),
-  managedSshDismiss: defineAction<"shell.managedSshDismiss", { readonly address: string }, { readonly ok: true }>({
-    name: "shell.managedSshDismiss",
+  managedServerDismiss: defineAction<"shell.managedServerDismiss", BridgeServerSetupPlace, { readonly ok: true }>({
+    name: "shell.managedServerDismiss",
     budget: { capacity: 8, refillPerSecond: 1 },
     detachedAllowed: false,
-    validate: validateSshAddressArgs,
+    validate: validateServerPlaceArgs,
   }),
   managedSetAutostart: defineAction<"shell.managedSetAutostart", { readonly target: string; readonly on: boolean }, BridgeManagedRunResult>({
     name: "shell.managedSetAutostart",
@@ -711,11 +634,11 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellManagedDetailsChanged",
     BridgeManagedDetailsChangedEvent
   >("shell.managedDetailsChanged", "shellManagedDetailsChanged", { audience: "main" }),
-  "shell.managedSshJobsChanged": defineEvent<
-    "shell.managedSshJobsChanged",
-    "shellManagedSshJobsChanged",
-    { readonly jobs: readonly BridgeSshJob[] }
-  >("shell.managedSshJobsChanged", "shellManagedSshJobsChanged", { audience: "main" }),
+  "shell.managedServerJobsChanged": defineEvent<
+    "shell.managedServerJobsChanged",
+    "shellManagedServerJobsChanged",
+    { readonly jobs: readonly BridgeServerSetupJob[] }
+  >("shell.managedServerJobsChanged", "shellManagedServerJobsChanged", { audience: "main" }),
   "shell.openBrowserHandoff": defineEvent<
     "shell.openBrowserHandoff",
     "shellOpenBrowserHandoff",

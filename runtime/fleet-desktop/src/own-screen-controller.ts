@@ -37,7 +37,7 @@ import { HOME_CONNECTION_ID, type ConnectionProjection, type ConnectionRegistry 
 import type { ConnectionRelay } from "./connection-relay.js";
 import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
 import type { DesktopState } from "./desktop-state.js";
-import type { DeviceStorage } from "./device-storage.js";
+import { ACTIVE_CONNECTION_STORAGE_KEY, type DeviceStorage } from "./device-storage.js";
 import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page-slot-controller.js";
 import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
@@ -178,15 +178,11 @@ export interface OwnScreenConnectionsPorts {
     | "run"
     | "cachedDetails"
     | "getDetails"
-    | "checkTools"
     | "requestPermission"
-    | "wslList"
-    | "wslInspect"
-    | "wslAdd"
-    | "sshList"
-    | "sshConnect"
+    | "setupList"
+    | "setupConnect"
+    | "setupDismiss"
     | "sshTrust"
-    | "sshDismiss"
     | "setAutostart"
     | "uninstall"
     | "takeOver"
@@ -287,8 +283,8 @@ export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
   readonly initialLocale: string;
-  readonly startupId?: () => string | null;
-  readonly chooseStartupConsole?: () => Promise<string | null>;
+  /** 화면이 보이는 서버가 바뀌었다. */
+  readonly onActiveConnectionChanged?: (id: string) => void;
   readonly initialBandHeight?: number;
   readonly deviceStorage: DeviceStorage;
   readonly desktopState: Pick<DesktopState, "locale">;
@@ -449,7 +445,12 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "shell.storageSet": ({ entries }) => deps.deviceStorage.applyEntries(entries),
+    "shell.storageSet": ({ entries }) => {
+      const result = deps.deviceStorage.applyEntries(entries);
+      const active = entries.findLast((entry) => entry.key === ACTIVE_CONNECTION_STORAGE_KEY)?.value;
+      if (active) deps.onActiveConnectionChanged?.(active);
+      return result;
+    },
 
     "shell.openLocalPath": async ({ path: file }) => {
       const rejected = { ok: false, reason: "unsupported" } as const;
@@ -547,41 +548,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "shell.chooseStartupConsole": async () => ({ target: await deps.chooseStartupConsole?.() ?? null }),
-
-    "shell.managedWslList": async () => {
-      if (!deps.connections) {
-        return { ok: false, error: "failed" };
-      }
-      return deps.connections.managedLifecycle.wslList();
-    },
-
-    "shell.managedWslInspect": async ({ distro }) => {
-      if (!deps.connections) {
-        return { ok: false, error: "failed" };
-      }
-      return deps.connections.managedLifecycle.wslInspect(distro);
-    },
-
-    "shell.managedWslAdd": async ({ distro }) => {
-      if (!deps.connections) {
-        return { ok: false, error: "failed" };
-      }
-      return deps.connections.managedLifecycle.wslAdd(distro);
-    },
-
     "shell.managedGetDetails": async ({ target }) => {
       if (!deps.connections) {
         return { details: null };
       }
       return { details: await deps.connections.managedLifecycle.getDetails(target) };
-    },
-
-    "shell.managedCheckTools": async ({ target }) => {
-      if (!deps.connections) {
-        return { ok: false };
-      }
-      return deps.connections.managedLifecycle.checkTools(target);
     },
 
     "shell.managedTakeOver": async ({ target }) => {
@@ -605,15 +576,15 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return deps.connections.managedLifecycle.remove(target);
     },
 
-    "shell.managedSshList": () => deps.connections?.managedLifecycle.sshList() ?? { candidates: [], jobs: [] },
+    "shell.managedServerList": () => deps.connections?.managedLifecycle.setupList() ?? { candidates: [], jobs: [] },
 
-    "shell.managedSshConnect": ({ address }) => ({ job: deps.connections?.managedLifecycle.sshConnect(address) ?? null }),
+    "shell.managedServerConnect": (place) => ({ job: deps.connections?.managedLifecycle.setupConnect(place) ?? null }),
 
-    "shell.managedSshTrust": async ({ address, fingerprint }) =>
+    "shell.managedServerTrust": async ({ address, fingerprint }) =>
       deps.connections?.managedLifecycle.sshTrust(address, fingerprint) ?? { ok: false, reason: "not_managed" },
 
-    "shell.managedSshDismiss": ({ address }) => {
-      deps.connections?.managedLifecycle.sshDismiss(address);
+    "shell.managedServerDismiss": (place) => {
+      deps.connections?.managedLifecycle.setupDismiss(place);
       return { ok: true as const };
     },
 
@@ -981,7 +952,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     getBootstrapData(): DesktopBootstrapData {
       const storage = deps.deviceStorage.snapshot();
       const registry = deps.connections?.registry ?? null;
-      const startupId = deps.startupId?.();
       return {
         schemaVersion: 1,
         platform,
@@ -994,7 +964,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
             all: toBridgeConnectionRecords(registry.listProjections(), deps.connections?.managedLifecycle.cachedDetails),
             homeId: registry.homeId(),
             preferredId: registry.preferredId(),
-            ...(startupId && registry.get(startupId) ? { startupId } : {}),
           }
           : {
             all: [],
@@ -1019,7 +988,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
                   management: details.management, version: details.version, unverified: details.unverified, failure: details.failure }]
               : [];
           }) ?? [],
-          canAddManaged: platform === "win32",
           canAddServers: true,
           canRequestPermission: platform === "darwin",
           canCaptureWindow: platform === "darwin" || platform === "win32",
