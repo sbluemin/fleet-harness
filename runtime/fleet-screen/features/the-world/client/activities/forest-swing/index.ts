@@ -133,6 +133,7 @@ function launch(tier: WorldChallengeTier, ctx: WorldActivityActionContext): bool
         z: REGION.z + line.z + START_OFF.z * off,
         yaw: Math.atan2(line.dx * facing, line.dz * facing),
         speed: Math.abs(sim.vs),
+        airborne: sim.mode !== "deck" && sim.mode !== "raft" && sim.mode !== "finale" && sim.mode !== "done",
         pitch: vine ? -vine.theta * 0.8 : sim.mode === "air" ? Math.max(-0.4, Math.min(0.4, -sim.vy * 0.05)) : 0,
         playerPose: vine || sim.mode === "air" || sim.mode === "bounce" ? "sit" : "idle",
       };
