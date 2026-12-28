@@ -288,7 +288,7 @@ export function stepRace(race: RaceState, input: RaceInput, dtRaw: number): Race
     const gap = Math.abs(rival.s - player.s);
     if (gap < 13) {
       const side = Math.sign(rival.lat - player.lat) || 1;
-      const need = 2.9 * (1 - Math.max(0, gap - 9) / 4);
+      const need = 3.3 * (1 - Math.max(0, gap - 9) / 4);
       if (Math.abs(lane - player.lat) < need) lane = player.lat + side * need;
     }
     lane = Math.max(-at.halfWidth - 0.6, Math.min(at.halfWidth + 0.6, lane));
