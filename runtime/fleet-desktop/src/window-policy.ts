@@ -1,4 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
+import { COMPANION_CHAT_MIN_HEIGHT, COMPANION_CHAT_MIN_WIDTH } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, View, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
@@ -106,7 +107,7 @@ export function trafficLightPosition(zoomFactor: number, band: number = CONVERSA
 
 const SECURE_RENDERER_PREFERENCES = { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } as const;
 
-/** 독립 브라우저의 제목막대와 OS 창 컨트롤을 배치한다. */
+/** 콘솔과 독립 브라우저의 제목줄은 숨기고 OS 창 버튼만 남긴다. */
 export function consoleWindowChrome(options: Pick<SecureWindowOptions, "platform" | "titleBarOverlay" | "chromeBand">): BaseWindowConstructorOptions {
   return {
     ...(options.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: trafficLightPosition(1, options.chromeBand) } : {}),
@@ -129,7 +130,7 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
   };
 }
 
-/** 독립 브라우저만 OS 창 컨트롤을 쓴다. */
+/** 독립 브라우저 창. */
 export function createSecureShellWindow(
   BaseWindowCtor: typeof BaseWindow,
   WebContentsViewCtor: typeof WebContentsView,
@@ -207,36 +208,18 @@ export function createSecureCompanionOverlayWindow(
   return win;
 }
 
-/** 시작 안내부터 퀵 입력·채팅·월드까지 같은 창이다. 제독 오버레이만 별도의 패널이다. */
-export function createCompanionScreen(
+/** 콘솔의 보통 창. 문서와 팝업은 `viewport`에 담겨 퀵 입력 패널과 오간다. */
+export function createConsoleWindow(
   BaseWindowCtor: typeof BaseWindow,
   ViewCtor: typeof WebContentsView,
   viewport: View,
-  options: SecureCompanionWindowOptions,
+  options: SecureCompanionWindowOptions & Pick<SecureWindowOptions, "backgroundColor" | "titleBarOverlay" | "chromeBand">,
 ): DesktopShellWindow {
   const base = new BaseWindowCtor({
+    ...secureShellWindowOptions(options),
     ...options.bounds,
-    title: "Fleet Console",
-    icon: options.iconPath,
-    show: false,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    hasShadow: false,
-    roundedCorners: false,
-    acceptFirstMouse: true,
-    movable: true,
-    focusable: true,
-    alwaysOnTop: true,
-    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 panel이어야 한다.
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
-    // 하나뿐인 앱 창이라 예전 제독창에 없던 최대화, 전체 화면, 작업 표시줄을 더한다. Windows의 toolbar는 작업 표시줄과
-    // Alt+Tab에서 빠지는 종류라 쓰지 않고, 키보드 창 배치를 위해 크기 조절이 가능한 창으로 둔다.
-    resizable: options.platform === "win32",
-    maximizable: true,
-    minimizable: true,
-    fullscreenable: true,
-    skipTaskbar: false,
+    minWidth: COMPANION_CHAT_MIN_WIDTH,
+    minHeight: COMPANION_CHAT_MIN_HEIGHT,
   });
   keepWindowEnabled(base, options.platform);
   const view = new ViewCtor({
@@ -247,8 +230,40 @@ export function createCompanionScreen(
       session: options.screenSession,
     },
   });
+  // 패널에서는 카드 밖이 비쳐야 한다. 보통 창에서는 창의 바탕색이 비친다.
   view.setBackgroundColor("#00000000");
   return createDesktopShellWindow(base, view, createDesktopViewStack(base, view, viewport));
+}
+
+/** 퀵 입력과 갑판이 서는 투명한 패널. 전체 화면 앱 위에도 뜬다. */
+export function createQuickPanel(
+  BaseWindowCtor: typeof BaseWindow,
+  options: Pick<SecureCompanionWindowOptions, "bounds" | "iconPath" | "platform">,
+): BaseWindow {
+  const panel = new BaseWindowCtor({
+    ...options.bounds,
+    title: DESKTOP_WINDOW_TITLE,
+    icon: options.iconPath,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    roundedCorners: false,
+    acceptFirstMouse: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    // Dock 아이콘을 둔 채 전체 화면 앱 위에 뜨려면 panel이어야 한다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+  });
+  if (options.platform === "darwin") panel.excludedFromShownWindowsMenu = true;
+  keepWindowEnabled(panel, options.platform);
+  return panel;
 }
 
 export interface OwnScreenWindowPolicyOptions {

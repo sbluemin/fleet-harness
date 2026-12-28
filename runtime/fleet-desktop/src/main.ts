@@ -19,7 +19,7 @@ import { autoUpdater } from "electron-updater";
 
 import type { CompanionPickedImages } from "../bridge/companion.js";
 import { DEFAULT_COMPANION_BEHAVIOR_PREFERENCES, type BridgeAppUpdateState, type BridgeOsPermissionStatus, type CompanionFocusTarget } from "../bridge/index.js";
-import { companionChatWindow } from "./companion-window.js";
+import { companionScreen } from "./companion-window.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
   createCompanionController,
@@ -31,7 +31,7 @@ import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, P
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
-import { pushEntrySnapshot, waitForEntryAction, waitForEntryClose, type EntryPalette } from "./entry-page.js";
+import { pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
@@ -81,9 +81,11 @@ import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/brows
 import { createHiddenBrowserParkingHost, type DesktopShellWindow } from "./shell-window.js";
 import {
   applyOwnScreenWindowPolicy,
-  createCompanionScreen,
+  createConsoleWindow,
+  createQuickPanel,
   createSecureCompanionOverlayWindow,
   createSecureShellWindow,
+  trafficLightPosition,
   installDetachedSessionPermissionHandlers,
   CONVERSATION_TOP_ROW,
   resolveWindowsTitleBarOverlay,
@@ -355,7 +357,10 @@ async function boot(): Promise<void> {
   });
   let homeConsoleExited: () => void = () => {};
   let window: DesktopShellWindow | null = null;
+  let quickPanel: BaseWindow | null = null;
   let startupEntry: WebContentsView | null = null;
+  /** 콘솔 줌, 띠 높이나 시작 안내가 바뀌면 OS 창 버튼을 맨 위 줄에 다시 맞춘다. */
+  let placeWindowButtons: () => void = () => {};
   const dismissStartupEntry = (): void => {
     const view = startupEntry;
     startupEntry = null;
@@ -363,6 +368,7 @@ async function boot(): Promise<void> {
     if (!view) return;
     try { window?.stack.removeVeil(view); } catch { /* 창이 먼저 닫혔다. */ }
     try { view.webContents.close(); } catch { /* 이미 닫힌 렌더러. */ }
+    placeWindowButtons();
     if (startInactive) return;
     try { window?.consoleContents.focus(); } catch { /* 닫힌 창. */ }
   };
@@ -1118,7 +1124,6 @@ async function boot(): Promise<void> {
     });
     // 시작·종료 판은 수동적이다. Console 위에 합성할 뿐 항해·팝업·브리지 통로는 없다.
     view.setBackgroundColor("#00000000");
-    view.setBorderRadius(12);
     view.webContents.on("will-navigate", (event) => event.preventDefault());
     view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     return view;
@@ -1528,6 +1533,11 @@ async function boot(): Promise<void> {
       ...(rememberedTheme?.titleBarOverlay.height !== undefined ? { height: rememberedTheme.titleBarOverlay.height } : {}),
     });
     const detachedOverlays = new Set<TitleBarOverlayRefresher>();
+    const consoleOverlay = (): DesktopTitleBarOverlay => resolveWindowsTitleBarOverlay({
+      symbolColor: screenOverlay.symbolColor,
+      height: screenOverlay.height,
+      startupVeil: { active: startupEntry !== null, ...(entryPalette ? { scheme: entryPalette.scheme } : {}) },
+    });
     const browserOverlay = (): DesktopTitleBarOverlay => resolveWindowsTitleBarOverlay({
       symbolColor: screenOverlay.symbolColor,
       height: CONVERSATION_TOP_ROW,
@@ -2047,8 +2057,8 @@ async function boot(): Promise<void> {
       isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,
-      passFocusBelow: () => !!window && !window.isDestroyed()
-        && windowsOverlayInput?.passFocusBelow?.(window.base.getNativeWindowHandle()) === true,
+      passFocusBelow: () => [window?.base, quickPanel].some((base) => !!base && !base.isDestroyed()
+        && windowsOverlayInput?.passFocusBelow?.(base.getNativeWindowHandle()) === true),
       ...(process.platform === "darwin" ? { activateApp: () => app.focus({ steal: true }) } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector(),
       globalShortcut: {
@@ -2087,9 +2097,9 @@ async function boot(): Promise<void> {
         });
         return win as unknown as CompanionOverlayWindowLike;
       },
-      getChatWindow: () => {
-        if (!window || window.isDestroyed()) throw new Error("companion_screen_unavailable");
-        return companionChatWindow(window);
+      getScreen: () => {
+        if (!window || window.isDestroyed() || !quickPanel) throw new Error("companion_screen_unavailable");
+        return companionScreen(window, quickPanel);
       },
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2219,6 +2229,7 @@ async function boot(): Promise<void> {
           symbolColor: screenOverlay.symbolColor,
           height: nextBand,
         });
+        placeWindowButtons();
       },
       onSignalReady: () => {
         if (consoleShown) {
@@ -2246,6 +2257,8 @@ async function boot(): Promise<void> {
           height: ownScreenController.currentBandHeight(),
         });
         for (const caption of detachedOverlays) caption.applyOverlay(browserOverlay());
+        if (window && !window.isDestroyed()) window.base.setBackgroundColor(appearance.background);
+        placeWindowButtons();
       },
       publishShellHome: (origin) => ownScreenHomeRepublisher.noteActiveOrigin(origin),
       onHomeServerRegistered: () => {
@@ -2384,14 +2397,33 @@ async function boot(): Promise<void> {
     const launch = createLaunchController({
       startInactive,
       createWindow: async () => {
-        const createdWindow = createCompanionScreen(BaseWindow, WebContentsView, new View(), {
-          iconPath: desktopResources.iconPath,
-          platform: process.platform,
-          bounds: companionController.getInitialBounds(),
+        const placement = { iconPath: desktopResources.iconPath, platform: process.platform, bounds: companionController.getInitialBounds() };
+        const createdWindow = createConsoleWindow(BaseWindow, WebContentsView, new View(), {
+          ...placement,
           screenPreloadPath: desktopResources.screenPreloadPath,
           screenSession: ownScreenSession,
+          ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
+          titleBarOverlay: consoleOverlay(),
+          ...(chromeBand !== undefined ? { chromeBand } : {}),
         });
+        const panel = createQuickPanel(BaseWindow, placement);
+        panel.on("resize", () => createdWindow.stack.layoutConsole());
+        const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(createdWindow.base, {
+          screen,
+          initialOverlay: consoleOverlay(),
+          getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
+        }) : null;
+        placeWindowButtons = () => {
+          if (createdWindow.isDestroyed()) return;
+          caption?.applyOverlay(consoleOverlay());
+          if (process.platform !== "darwin") return;
+          // 넘겨주기 중에는 곧 적용될 저장 줌의 자리에 미리 세운다.
+          const pending = controls.pendingZoomLevel();
+          const zoom = pending === null ? createdWindow.consoleContents.getZoomFactor() : zoomFactorForLevel(pending);
+          createdWindow.base.setWindowButtonPosition(trafficLightPosition(zoom, chromeBand));
+        };
         window = createdWindow;
+        quickPanel = panel;
         ownScreenController.resetSignalReady();
         createdWindow.onVisibilityChange((visible) => {
           companionController.setMainWindowVisible(visible);
@@ -2405,30 +2437,12 @@ async function boot(): Promise<void> {
         createdWindow.base.on("show", () => {
           companionController.setMainWindowMinimized(false);
         });
-        createdWindow.base.on("enter-full-screen", () => {
-          companionController.notifyMainWindowFullScreenChanged(true);
-        });
-        createdWindow.base.on("leave-full-screen", () => {
-          companionController.notifyMainWindowFullScreenChanged(false);
-        });
-        if (process.platform === "win32") {
-          // Snap과 최대화는 Windows가 크기를 정한다. 전환이 끝난 뒤 실제 크기로 채운다.
-          let pending = false;
-          const syncPlacement = () => {
-            if (pending) return;
-            pending = true;
-            setImmediate(() => {
-              pending = false;
-              const { base } = createdWindow;
-              if (base.isDestroyed() || base.isMinimized()) return;
-              // 앱이 방금 맞춘 투명 창도 최대화로 보고될 수 있다. 전체 화면과 Snap은 크기에 관계없이 따른다.
-              const maximized = base.isMaximized() && !companionController.matchesChatPlacement(base.getBounds());
-              companionController.notifyMainWindowFullScreenChanged(base.isFullScreen() || base.isSnapped() || maximized);
-            });
-          };
-          createdWindow.base.on("resize", syncPlacement);
-          createdWindow.base.on("maximize", syncPlacement);
-          createdWindow.base.on("unmaximize", syncPlacement);
+        for (const event of ["enter-full-screen", "leave-full-screen"] as const) {
+          (createdWindow.base as NodeJS.EventEmitter).on(event, () => companionController.notifyMainWindowFullScreenChanged());
+        }
+        for (const event of ["maximize", "unmaximize", "restore"] as const) {
+          // 화면 붙이기는 moved 없이 배율이 다른 모니터로 건너갈 수 있다.
+          (createdWindow.base as NodeJS.EventEmitter).on(event, () => caption?.refresh());
         }
         createdWindow.base.on("focus", () => {
           const previousAppPid = lastDarwinFrontmostPid;
@@ -2451,7 +2465,11 @@ async function boot(): Promise<void> {
           try {
             if (!createdWindow.consoleContents.isDestroyed()) createdWindow.consoleContents.close();
           } catch { /* already torn down */ }
+          caption?.stop();
+          placeWindowButtons = () => {};
+          if (!panel.isDestroyed()) panel.destroy();
           window = null;
+          quickPanel = null;
           consoleShown = false;
         });
         controls.attachWindow(createdWindow);
@@ -2521,15 +2539,6 @@ async function boot(): Promise<void> {
         // attached/nonzero 뷰에서 먼저 적재해야 프레임이 멎지 않는다. 최상단 판이 아래 Console로의 입력을 막는다.
         createdWindow.stack.presentVeil(startupEntry);
         await startupEntry.webContents.loadFile(desktopResources.entryPagePath);
-        const entry = startupEntry;
-        const listenForClose = (): void => {
-          void waitForEntryClose(entry.webContents, entryLanguage).then((clicked) => {
-            if (!clicked || quitting || startupEntry !== entry || createdWindow.isDestroyed()) return;
-            createdWindow.base.close();
-            listenForClose();
-          });
-        };
-        listenForClose();
         if (!startInactive) startupEntry.webContents.focus();
         return createdWindow;
       },
@@ -2572,6 +2581,7 @@ async function boot(): Promise<void> {
       onConsoleLoaded: () => {
         consoleShown = true;
         controls.onConsoleLoaded();
+        placeWindowButtons();
         ownScreenController.notifyCutoutsChanged();
         ownScreenExternalAdd.markDocumentReady();
         ownScreenBrowserOpenHandoff.markDocumentReady();
@@ -2706,9 +2716,7 @@ async function boot(): Promise<void> {
     }
     ownScreenDisposeHook = null;
   }, {
-    onReveal: () => {
-      if (consoleShown) companionControllerRef?.revealScreen();
-    },
+    onReveal: () => consoleShown && companionControllerRef?.revealScreen() === true,
     onClose: () => consoleShown && companionControllerRef?.closeScreen() === true,
     shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isAlive() === true,
     onBeforeQuit: () => {

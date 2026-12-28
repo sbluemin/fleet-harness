@@ -17,10 +17,10 @@ export interface DesktopViewPointerTarget {
 
 export interface DesktopViewStack {
   readonly consoleView: WebContentsView;
-  /** 화면을 배치하고 시작·종료 가림막이 덮을 창의 실제 크기를 돌려준다. */
+  /** 문서를 지금 선 창에 맞추고 그 크기를 돌려준다. */
   layoutConsole(): Rectangle;
-  /** 창 안의 문서 좌표계. null이면 창과 일치한다. */
-  setViewport(bounds: Rectangle | null): void;
+  /** 문서와 팝업을 이 창으로 옮긴다. 가림막은 원래 창에 남는다. */
+  moveTo(host: BaseWindow): void;
   /**
    * `--own-screen` 팝업 층 뷰 풀(고정 4칸)의 주차·활성 뷰 목록을 스택에 반영한다.
    * - `parked`: 불투명한 `consoleView` 뒤에 두어 컴포지터를 따뜻하게 유지한다(0ms 빈 프레임 방지).
@@ -74,7 +74,7 @@ export interface DesktopShellWindow {
 }
 
 export function createDesktopViewStack(base: BaseWindow, consoleView: WebContentsView, viewport?: View): DesktopViewStack {
-  // 카드의 문서, 팝업과 페이지를 한 좌표계에 둔다. 가림막만 실제 창을 따른다.
+  // 문서와 팝업은 한 묶음으로 창을 옮겨 다닌다.
   const content = viewport ?? base.contentView;
   if (viewport) base.contentView.addChildView(viewport);
   const parked = new Set<WebContentsView>();
@@ -99,7 +99,7 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
 
   /** 이미 붙은 뷰는 remove 없이 addChildView(index) 로만 재정렬한다 — CDP 스냅샷마다 renderer churn 을 막는다. */
   const relayout = (): void => {
-    if (typeof base.isDestroyed === "function" && base.isDestroyed()) return;
+    if (typeof host.isDestroyed === "function" && host.isDestroyed()) return;
     const ordered: WebContentsView[] = [
       ...parked,
       ...(popupPool ? popupPool.parked : []),
@@ -109,20 +109,18 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
     if (veil) base.contentView.addChildView(veil);
   };
 
-  let pinned: Rectangle | null = null;
+  let host = base;
   let lastBounds: Rectangle | undefined;
 
   const layoutConsole = (): Rectangle => {
-    const { width, height } = base.getContentBounds();
-    const room = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
-    const bounds = pinned ?? room;
-    const resized = !lastBounds || lastBounds.width !== bounds.width || lastBounds.height !== bounds.height;
-    if (resized || lastBounds?.x !== bounds.x || lastBounds?.y !== bounds.y) {
+    const { width, height } = host.getContentBounds();
+    const bounds = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
+    if (lastBounds?.width !== bounds.width || lastBounds.height !== bounds.height) {
       viewport?.setBounds(bounds);
+      consoleView.setBounds(bounds);
       lastBounds = bounds;
     }
-    if (resized) consoleView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
-    return room;
+    return bounds;
   };
 
   const parkBrowser = (view: WebContentsView): void => {
@@ -162,9 +160,12 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   return {
     consoleView,
     layoutConsole,
-    setViewport(bounds) {
-      pinned = bounds;
+    moveTo(next) {
+      if (!viewport || host === next) return;
+      host = next;
+      next.contentView.addChildView(viewport);
       layoutConsole();
+      if (veil && next === base) base.contentView.addChildView(veil);
     },
     setPopupPool(next) {
       const previous = popupPool;

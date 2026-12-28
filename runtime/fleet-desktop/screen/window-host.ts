@@ -2,19 +2,14 @@ import { readAdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/
 import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import type { CompanionChatHandle, CompanionChatTheme, ConnectionSlot, ScreenWindowHost } from "@fleet-console/screen/slots";
 import type {
-  CompanionChatHopInput,
-  CompanionChatHopTarget,
   CompanionChatReadyInput,
   CompanionChatSeatInput,
   CompanionChatTarget,
   CompanionDeckInput,
   CompanionDeckTarget,
-  CompanionEnlargeChatInput,
   CompanionFlowRequest,
-  CompanionMoveChatInput,
   CompanionPickedImages,
   CompanionQuickSizeInput,
-  CompanionResizeChatInput,
 } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
 
@@ -30,13 +25,9 @@ export interface DesktopWindowBridge {
     talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
     readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
     readonly setDeck?: (args: CompanionDeckInput) => Promise<unknown>;
-    readonly resizeChat?: (args: CompanionResizeChatInput) => Promise<unknown>;
-    readonly moveChat?: (args: CompanionMoveChatInput) => Promise<unknown>;
-    readonly enlargeChat?: (args: CompanionEnlargeChatInput) => Promise<unknown>;
-    readonly chatHop?: (args: CompanionChatHopInput) => Promise<unknown>;
     readonly chatSeat?: (args: CompanionChatSeatInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
-    readonly chatReady?: (args?: CompanionChatReadyInput) => Promise<unknown>;
+    readonly chatReady?: (args: CompanionChatReadyInput) => Promise<unknown>;
     readonly reportFlowOpen?: (args: { readonly open: boolean }) => Promise<unknown>;
   };
   readonly on: {
@@ -73,7 +64,6 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const ways = normalizeWays(rec.ways);
   const deck = normalizeDeck(rec.deck);
-  const hop = normalizeHop(rec.hop);
   const seat = normalizeSeat(rec.seat);
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
@@ -87,30 +77,11 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(rec.folding === true ? { folding: true as const } : {}),
     ...(ways ? { ways } : {}),
     ...(deck ? { deck } : {}),
-    ...(hop ? { hop } : {}),
+    ...(rec.chatClosing === true ? { chatClosing: true as const } : {}),
     ...(seat ? { seat } : {}),
-    ...(rec.enlarge === "can" || rec.enlarge === "on" ? { enlarge: rec.enlarge } : {}),
     ...(flowRequest ? { flowRequest } : {}),
     ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
     ...(typeof rec.returned === "number" && Number.isSafeInteger(rec.returned) && rec.returned >= 0 ? { returned: rec.returned } : {}),
-  };
-}
-
-function normalizeHop(raw: unknown): CompanionChatHopTarget | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const { phase, seq, area, anchor } = raw as Partial<Record<keyof CompanionChatHopTarget, unknown>>;
-  if (phase !== "idle" && phase !== "open" && phase !== "close") return null;
-  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return null;
-  const size = normalizeCard(area);
-  if (size.width <= 0 || size.height <= 0) return null;
-  const at = typeof anchor === "object" && anchor !== null ? anchor as Record<string, unknown> : null;
-  return {
-    phase,
-    seq,
-    area: size,
-    anchor: at && typeof at.x === "number" && typeof at.y === "number"
-      ? { x: at.x, y: at.y, ...(typeof at.actorSize === "number" ? { actorSize: at.actorSize } : {}) }
-      : null,
   };
 }
 
@@ -173,29 +144,9 @@ function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
   document.documentElement.style.colorScheme = resolved;
 }
 
-/**
- * 앞 걸음이 처리된 뒤에 가장 새 자리만 보낸다. Windows에서 창을 옮기는 일은 화면 한 장에 가까운 시간이 들어, 걸음마다 보내면
- * 메인 프로세스에 밀린 걸음이 쌓이고 창과 카드가 따로 간다. 시작과 끝, 모니터를 넘으려는 걸음의 표시는 버리지 않는다.
- */
-export function latestMove(send: (move: CompanionMoveChatInput) => Promise<unknown>): (move: CompanionMoveChatInput) => void {
-  const waiting: CompanionMoveChatInput[] = [];
-  let busy = false;
-  const next = (): void => {
-    const move = waiting.shift();
-    busy = move !== undefined;
-    if (move) void send(move).catch(() => undefined).then(next);
-  };
-  return (move) => {
-    const last = waiting.at(-1);
-    if (last?.phase === "move" && move.phase === "move") waiting[waiting.length - 1] = last.dragging ? { ...move, dragging: true } : move;
-    else waiting.push(move);
-    if (!busy) next();
-  };
-}
-
 export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections: ConnectionSlot) {
   const { bootstrap, companion, on } = bridge;
-  const { setQuickSize, setDeck, resizeChat, moveChat, enlargeChat, chatHop, chatSeat, pickImages, reportFlowOpen } = companion;
+  const { setQuickSize, setDeck, chatSeat, pickImages, reportFlowOpen } = companion;
   const allowed = (id: string | null) =>
     isValidConnectionId(id) && connections.all.get().some((connection) => connection.id === id);
 
@@ -215,7 +166,6 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
   applyCompanionDocumentTheme(bootstrap.theme);
   const host: ScreenWindowHost = {
     initialTarget: toTarget(normalizeTargetPayload(bootstrap)),
-    // 창을 옮기거나 줄이는 동안 바깥 폭과 뷰포트는 서로 다른 프레임일 수 있다.
     getZoomFactor: bridge.getZoomFactor ?? (() => 1),
     initialTheme: bootstrap.theme,
     initialLocale: bootstrap.locale,
@@ -224,14 +174,7 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     },
     ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
-    ...(resizeChat ? { onResize: (resize: CompanionResizeChatInput) => { void resizeChat(resize).catch(() => undefined); } } : {}),
-    ...(moveChat ? { onMove: bootstrap.platform === "win32" ? latestMove(moveChat) : (move: CompanionMoveChatInput) => { void moveChat(move).catch(() => undefined); } } : {}),
-    ...(enlargeChat ? { onEnlarge: (on: boolean) => { void enlargeChat({ on }).catch(() => undefined); } } : {}),
-    ...(chatHop ? { onChatHop: (hop: CompanionChatHopInput) => chatHop(hop).catch(() => undefined) } : {}),
     ...(chatSeat ? { onChatSeat: (seat: CompanionChatSeatInput) => { void chatSeat(seat).catch(() => undefined); } } : {}),
-    onReady: () => {
-      void companion.chatReady?.().catch(() => undefined);
-    },
     onDrawn: (drawn) => {
       void companion.chatReady?.({ drawn }).catch(() => undefined);
     },

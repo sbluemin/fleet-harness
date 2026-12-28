@@ -1,12 +1,11 @@
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
-  type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent,
+  type ComponentProps, type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import type { CompanionChatLocale, CompanionChatTheme, CompanionDeckPlace, CompanionDeckShape, CompanionQuickSize } from "../../../../slots/index.js";
 import { useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
-import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { closeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
@@ -20,12 +19,8 @@ import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import { ConversationPresenceSurface, useActiveServerStore, useServerRegistry, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { pictureOf } from "./companion-partner-header.js";
-import { avatarSpotIn, CompanionChatHop, readChatSeat, readReducedMotion, type ChatHopStand } from "./companion-chat-hop.js";
+import { avatarSpotIn, CompanionChatSeats, readChatSeat, readReducedMotion } from "./companion-chat-seat.js";
 import { CompanionKeyboardWays } from "./companion-keyboard-ways.js";
-import { useCardMotion, useEnlargeTurns, useWidened } from "./companion-chat-card.js";
-import { startsChatMove } from "./companion-chat-drag.js";
-import { CompanionChatControls, type CompanionChatResize } from "./companion-chat-edges.js";
 import { handleAdmiralChatEscape } from "./companion-chat-escape.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import type { WindowState } from "./window-state.js";
@@ -253,7 +248,7 @@ const travels = (animation: Animation): boolean => "animationName" in animation
   : !("transitionProperty" in animation) || /^(?:left|top|width|height)$/u.test(String(animation.transitionProperty));
 
 /** 작전 입안의 갑판. 창은 갑판이 닿을 자리 전체라, 그려진 곳만 누를 수 있게 모양을 알린다. */
-function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, standRef, onTalk, onDeck, onReady, onGone }: {
+function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, onTalk, onDeck, onGone }: {
   readonly store: ServerStore;
   readonly place: CompanionDeckPlace;
   readonly open: boolean;
@@ -261,27 +256,11 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
   readonly locale: CompanionChatLocale;
   readonly zoom: number;
   readonly popupRoot: RefObject<HTMLElement | null>;
-  /** 갑판이 걷힐 때 선 제독의 모습을 남긴다. 채팅을 여는 비행이 이어받는다. */
-  readonly standRef: RefObject<ChatHopStand | null>;
   readonly onTalk: (event: AdmiralTalkEvent) => void;
   readonly onDeck: ((shape: CompanionDeckShape) => void) | undefined;
-  readonly onReady: (() => void) | undefined;
   readonly onGone: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const openRef = useRef(open);
-  openRef.current = open;
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    return () => {
-      // 접히며 닫힌 갑판의 제독은 이미 바탕화면으로 돌아갔다.
-      if (!openRef.current) return;
-      const star = root?.querySelector(".admiral-deck-star .admiral-avatar");
-      const spot = star && root ? avatarSpotIn(star, root) : null;
-      const picture = star && root ? pictureOf(star, root.ownerDocument) : null;
-      standRef.current = spot && picture ? { picture, spot } : null;
-    };
-  }, [standRef]);
   const rects = useCallback((): CompanionBounds[] => {
     const found = [
       ...rootRef.current?.querySelectorAll<HTMLElement>(`[data-admiral-deck-hit], ${OVERFLOWING}`) ?? [],
@@ -308,7 +287,10 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
       // 말하며 까딱이는 것까지 세면 말이 오갈 때마다 화면 전체가 클릭을 막는다. 멀리 가는 움직임만 센다.
       const moving = settling.some(travels);
       const drawn = root.querySelector(".admiral-deck-star [data-star-frames], .admiral-deck-star [data-star-renderer=\"fallback\"]") !== null;
-      const shape = { rects: rects(), moving, ...(drawn ? { drawn: true as const } : {}) };
+      const avatar = drawn ? root.querySelector(".admiral-deck-star .admiral-avatar") : null;
+      const spot = avatar && avatarSpotIn(avatar, root);
+      const star = spot && { x: Math.round(spot.x * zoom), y: Math.round(spot.y * zoom), size: Math.round(spot.size * zoom) };
+      const shape = { rects: rects(), moving, ...(drawn ? { drawn: true as const } : {}), ...(star ? { star } : {}) };
       const key = JSON.stringify(shape);
       if (key !== told) {
         told = key;
@@ -332,8 +314,7 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
       window.clearTimeout(quiet);
       cancelAnimationFrame(frame);
     };
-  }, [onDeck, open, place, rects]);
-  useEffect(() => { if (open) onReady?.(); }, [onReady, open]);
+  }, [onDeck, open, place, rects, zoom]);
   const status = useSlotValue(store.connection.status);
   const lost = status === "closed" || status === "unauthorized" || status === "incompatible";
   useEffect(() => { if (open && lost) onTalk({ type: "planning", on: false }); }, [lost, onTalk, open]);
@@ -364,14 +345,10 @@ function CompanionDeck({ store, place, open, theme, locale, zoom, popupRoot, sta
 /** 그림이 올랐다는 소식이 끝내 없을 때 창이 투명하게 남지 않게 하는 한도. */
 const VEIL_PRESENTED_LIMIT_MS = 5_000;
 
-const CHAT_CROSS_PX = 8;
-const CHAT_CROSS_AGAIN_MS = 250;
-
-
 /** 창 모양과 입력만 맡는다. 내부에는 페이지와 같은 서버·기능·라우터가 선다. */
 export default function ScreenWindowFrame({ state, children }: { readonly state: WindowState; readonly children: ReactNode }) {
   const { host, store: uiStore } = state;
-  const { getZoomFactor = actualSize, onQuickSize, onDeck, onResize, onMove, onEnlarge, onChatHop, onChatSeat, onReady, onDrawn, onFlowOpenChange } = host;
+  const { getZoomFactor = actualSize, onQuickSize, onDeck, onChatSeat, onDrawn, onFlowOpenChange } = host;
   const { shell } = useScreenSlots();
   const theme = useConsoleState().activeTheme;
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -383,9 +360,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     () => ({ form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce }),
     [form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce],
   );
-  const hopPlace = ui.hop;
   const admiralSnap = useAdmiralSettled();
-  const lastAdmiralFaceRef = useRef<AdmiralAvatarProps>({ state: "idle", activity: null, attentionTone: "warn" });
+  const lastAdmiralFaceRef = useRef<ComponentProps<typeof CompanionChatSeats>["admiralFace"]>({ state: "idle", activity: null, attentionTone: "warn" });
   if (admiralSnap.state) {
     lastAdmiralFaceRef.current = {
       state: admiralSnap.state.star.state,
@@ -403,22 +379,21 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useLayoutEffect(() => bindConsoleAreaPopupRoot(popupRootRef.current), []);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
   useLayoutEffect(() => bindConsoleAreaElement(shellRef.current), [ui.form]);
-  const standRef = useRef<ChatHopStand | null>(null);
   const quick = ui.form === "quick";
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
   const decking = ui.form === "deck";
   const [deckPlace, setDeckPlace] = useState<{ readonly server: ServerStore; readonly place: CompanionDeckPlace } | null>(null);
   if (decking && ui.deck && activeServer && deckPlace?.place !== ui.deck) setDeckPlace({ server: activeServer, place: ui.deck });
   else if (!decking && open && deckPlace) setDeckPlace(null);
-  /** 닫히는 채팅은 제독 아바타가 돌아갈 때까지 흐려지며 제자리에 남는다. */
+  /** 닫히는 콘솔은 제독이 떠날 때까지 보던 화면 그대로 남는다. */
   const isTargetActive = activeServer !== null && (!ui.connectionId || activeServer.id === ui.connectionId);
-  const [heldChat, setHeldChat] = useState<{ readonly server: ServerStore; readonly talk: AdmiralTalk; readonly card: CompanionBounds } | null>(null);
-  const closingChat = !open && hopPlace?.phase === "close" && heldChat !== null;
+  const [heldChat, setHeldChat] = useState<{ readonly server: ServerStore; readonly talk: AdmiralTalk } | null>(null);
+  const closingChat = !open && ui.chatClosing && heldChat !== null;
   if (open && ui.form === "chat" && isTargetActive && activeServer) {
-    if (!heldChat || heldChat.server !== activeServer || heldChat.talk !== liveTalk || heldChat.card !== ui.card) {
-      setHeldChat({ server: activeServer, talk: liveTalk, card: ui.card });
+    if (!heldChat || heldChat.server !== activeServer || heldChat.talk !== liveTalk) {
+      setHeldChat({ server: activeServer, talk: liveTalk });
     }
-  } else if (heldChat && !open && (!hopPlace || hopPlace.phase !== "close")) {
+  } else if (heldChat && !open && !ui.chatClosing) {
     setHeldChat(null);
   }
   /** 닫히거나 제독 곁의 말로 이어지는 퀵 입력은 전환이 끝날 때까지 제자리에 남는다. */
@@ -445,23 +420,17 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }
   useLayoutEffect(() => {
     if (ui.form === "chat") return;
-    standRef.current?.picture.remove();
-    standRef.current = null;
     // 열린 채팅에서 서버를 오갈 때는 각 상대를 기억한다. 창이 채팅을 떠나면 모두 제독으로 돌아간다.
     for (const server of servers.all.get()) selectAdmiral(server);
   }, [servers, ui.form]);
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
   const chatGone = ui.form !== "chat" && !closingChat;
   useEffect(() => { if (chatGone) closeCommandBoard(activeServer); }, [activeServer, chatGone]);
-  // 크게 펼친 것은 플로우를 보는 동안뿐이다. 닫히는 창은 보던 크기 그대로 흐려진다.
   const flowOpen = useCommandBoardOpen() && ui.form === "chat";
-  const enlargedChat = ui.enlarge === "on" && ui.form === "chat" && !flowOpen;
-  useEffect(() => { if (enlargedChat) onEnlarge?.(false); }, [enlargedChat, onEnlarge]);
   useEffect(() => { onFlowOpenChange?.(flowOpen); }, [flowOpen, onFlowOpenChange]);
   const [quickHeight, setQuickHeight] = useState(0);
   if (!quick && quickHeight !== 0) setQuickHeight(0);
   // 카드와 단축키 메뉴의 자리는 창 기준(DIP), 화면에서 잰 높이와 넘침은 CSS px다.
-  // 손잡이는 처음부터 화면 좌표(screenX/Y)의 차이를 보내므로 다시 환산하지 않는다.
   const zoom = useSyncExternalStore(subscribeWindowSize, getZoomFactor);
   const status = useOptionalSlotValue(activeServer?.connection.status ?? null, "closed");
   const unavailable = !isTargetActive || status === "closed" || status === "incompatible" || status === "unauthorized";
@@ -469,9 +438,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const heightDip = quick && unavailable && !quickHeight ? ui.card.height : Math.ceil(quickHeight * zoom);
   useQuickOverflow(shellRef, quick && heightDip > 0, heightDip, zoom, ui.measured && ui.card.height === heightDip, onQuickSize);
   const placed = open && (!quick || (heightDip > 0 && ui.measured));
-  const widened = useWidened(ui.form, ui.card);
-  const [growing, endGrowth] = useCardMotion(widened);
-  const [enlarging, endEnlarge] = useCardMotion(useEnlargeTurns(ui.enlarge));
   // 대화 폭은 사이드바를 배치한 다음 ResizeObserver로 온다. 두 측정 사이에 패널을 펼치지 않는다.
   const [placing, setPlacing] = useState(true);
   useLayoutEffect(() => {
@@ -484,97 +450,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     });
     return () => cancelAnimationFrame(frame);
   }, [ui.form]);
-  const [resizing, setResizing] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const handleResize = (resize: CompanionChatResize): void => {
-    setResizing(resize.phase !== "end");
-    onResize?.(resize);
-  };
-  const onMoveRef = useRef(onMove);
-  onMoveRef.current = onMove;
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const hopPlaceRef = useRef(hopPlace);
-  hopPlaceRef.current = hopPlace;
-  useLayoutEffect(() => {
-    state.onSlide((card) => {
-      const shell = shellRef.current;
-      // 자라는 면은 카드와 따로 그린다. 그동안은 함께 다시 그린다.
-      if (!shell || shell.dataset.form !== "chat" || shell.dataset.growing) return false;
-      const { left, top } = cardStyle(card, zoomRef.current);
-      shell.style.left = `${left}px`;
-      shell.style.top = `${top}px`;
-      return true;
-    });
-    return () => state.onSlide(null);
-  }, [state]);
-  const handleShellPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const shell = shellRef.current;
-    const move = onMoveRef.current;
-    if (!shell || !move || event.button !== 0 || uiStore.get().form !== "chat") return;
-    if (!startsChatMove(event)) return;
-    const { pointerId } = event;
-    const readCursor = (ev: Pick<globalThis.PointerEvent, "clientX" | "clientY" | "screenX" | "screenY" | "pointerType">) => {
-      const area = hopPlaceRef.current?.area;
-      const scale = zoomRef.current;
-      return area && ev.pointerType !== "touch"
-        ? { x: (ev.screenX - area.x) / scale, y: (ev.screenY - area.y) / scale }
-        : { x: ev.clientX, y: ev.clientY };
-    };
-    const startCursor = readCursor(event);
-    const startCard = uiStore.get().card;
-    const scale0 = zoomRef.current;
-    const offsetX = startCursor.x - startCard.x / scale0;
-    const offsetY = startCursor.y - startCard.y / scale0;
-    let moved = false;
-    let askedAt = 0;
-    let latestX = startCard.x;
-    let latestY = startCard.y;
-    const onPointerMove = (next: globalThis.PointerEvent): void => {
-      if (next.pointerId !== pointerId) return;
-      if (next.buttons === 0) {
-        onPointerUp(next);
-        return;
-      }
-      const cursor = readCursor(next);
-      if (!moved && Math.hypot(cursor.x - startCursor.x, cursor.y - startCursor.y) < 4) return;
-      if (!moved) {
-        moved = true;
-        setDragging(true);
-        move({ x: startCard.x, y: startCard.y, phase: "start" });
-      }
-      const curScale = zoomRef.current;
-      latestX = Math.round((cursor.x - offsetX) * curScale);
-      latestY = Math.round((cursor.y - offsetY) * curScale);
-      const area = hopPlaceRef.current?.area;
-      const areaW = area ? area.width / curScale : window.innerWidth;
-      const areaH = area ? area.height / curScale : window.innerHeight;
-      const pastEdge = next.pointerType !== "touch"
-        && Math.max(-cursor.x, cursor.x - areaW, -cursor.y, cursor.y - areaH) >= CHAT_CROSS_PX;
-      const canCross = pastEdge && next.timeStamp - askedAt >= CHAT_CROSS_AGAIN_MS;
-      if (canCross) askedAt = next.timeStamp;
-      move({ x: latestX, y: latestY, phase: "move", ...(canCross ? { dragging: true as const } : {}) });
-    };
-    const onPointerUp = (next: globalThis.PointerEvent): void => {
-      if (next.pointerId !== pointerId) return;
-      shell.removeEventListener("pointermove", onPointerMove);
-      shell.removeEventListener("pointerup", onPointerUp);
-      shell.removeEventListener("pointercancel", onPointerUp);
-      shell.removeEventListener("lostpointercapture", onPointerUp);
-      if (moved) {
-        setDragging(false);
-        move({ x: latestX, y: latestY, phase: "end" });
-      }
-    };
-    // 카드 전체로 포인터를 넘기면 두 번 누른 대상도 카드로 바뀌어 머리와 단추를 구별할 수 없다.
-    try { if (event.target instanceof Element) event.target.setPointerCapture(pointerId); } catch { /* 합성 이벤트 */ }
-    shell.addEventListener("pointermove", onPointerMove);
-    shell.addEventListener("pointerup", onPointerUp);
-    shell.addEventListener("pointercancel", onPointerUp);
-    shell.addEventListener("lostpointercapture", onPointerUp);
-  }, [uiStore]);
-
-
   const bindShellRef = useCallback((node: HTMLDivElement | null) => {
     shellRef.current = node;
     setQuickRoot(node);
@@ -635,23 +510,26 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }, [returned]);
 
   const { seat } = ui;
-  const seatSeen = useRef(seat?.seq ?? 0);
+  const seatSeen = useRef(`${seat?.seq ?? 0}:false`);
   useLayoutEffect(() => {
     if (!seat || !onChatSeat) return undefined;
     const { seq } = seat;
     if (!seat.ask) {
-      if (seat.vacant || seatSeen.current === seq) return undefined;
-      seatSeen.current = seq;
+      const state = `${seq}:${seat.vacant === true}`;
+      if (seatSeen.current === state) return undefined;
+      seatSeen.current = state;
       return waitPresentedThen(document.body, () => onChatSeat({ seq, shown: true }));
     }
+    const calm = readReducedMotion(lightMotion);
     let told = "";
     let frame = 0;
     const look = (): void => {
       const shell = shellRef.current;
-      const at = shell && !readReducedMotion(lightMotion) ? readChatSeat(shell) : null;
+      const at = shell && !calm ? readChatSeat(shell) : null;
       const spot = at && { x: Math.round(at.x * zoom), y: Math.round(at.y * zoom), size: Math.round(at.size * zoom) };
       const key = JSON.stringify(spot);
-      if (key !== told) onChatSeat({ seq, spot });
+      // 여는 창은 앉을 자리가 생길 때까지 기다린다. 나갈 제독이 없으면 바로 알린다.
+      if (key !== told && (spot || calm || !seat.vacant)) onChatSeat({ seq, spot });
       told = key;
       // 돌아오는 동안 카드를 옮기거나 플로우를 여닫으면 새 자리를 다시 알린다.
       frame = requestAnimationFrame(look);
@@ -696,10 +574,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }, [shell]);
 
 
-  useEffect(() => {
-    if (open && unavailable) onReady?.();
-  }, [onReady, open, unavailable]);
-
   // 창에 닫기 전의 그림이 남아 있다. 프레임 수만 세면 화면이 밀릴 때 그 그림이 먼저 드러난다.
   const { veil } = ui;
   useEffect(() => {
@@ -719,64 +593,32 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
 
   const holdingQuick = closingQuick || foldingQuick;
   const cardShown = open || closingChat || holdingQuick;
-  // 돌아가는 제독을 담으려고 창이 넓어지면 같은 화면 자리도 창 안의 좌표는 달라진다.
   const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
-  // 끄는 걸음은 React를 거치지 않고 카드를 옮긴다. React가 마지막에 그린 자리로 돌아오면 스타일을 다시 쓰지 않으므로 여기서 맞춘다.
-  useLayoutEffect(() => {
-    const shell = shellRef.current;
-    if (!shell || deckPlace) return;
-    const { left, top } = cardStyle(shownCard, zoom);
-    shell.style.left = `${left}px`;
-    shell.style.top = `${top}px`;
-  });
   const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
   const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
     : open && !decking && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
-  const { flowRequest, enlarge } = ui;
+  const { flowRequest } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
-  // 끌기를 시작하고 놓을 때는 새로 그린다. 그 사이의 걸음은 카드만 옮긴다(`onSlide`).
-  const dragStep = dragging ? ui.card : null;
   const windowChat = useMemo(() => ({
-    host, talk: chatTalk, flowRequest, enlarge, quickSide: chatSide,
+    host, talk: chatTalk, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- dragStep은 값을 쓰지 않고 새로 그리게만 한다.
-  }), [host, chatTalk, flowRequest, enlarge, chatSide, holdingQuick, quickRoot, dragStep]);
-  const hopRequest = useMemo(() => ({
-    phase: hopPlace?.phase ?? "idle" as const,
-    seq: hopPlace?.seq ?? 0,
-    anchor: hopPlace?.anchor ? scaled(hopPlace.anchor, zoom) : null,
-    reducedMotion: lightMotion,
-    vacant: seat?.vacant === true,
-  }), [hopPlace, lightMotion, seat?.vacant, zoom]);
+  }), [host, chatTalk, flowRequest, chatSide, holdingQuick, quickRoot]);
+  // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
+  const fills = deckPlace !== null || shownForm === "chat";
 
   return (
     <OpenUIHttpsContext.Provider value={handleOpenUIHttps}>
       <ObjectiveLinkOpenProvider value={handleOpenUIHttps}>
-        {growing ? (
-          // 카드의 면만 퀵 입력에서 채팅까지 자란다. 본문은 첫 장부터 최종 크기로 배치해 눌리지 않는다.
-          <div className="companion-chat-shell companion-chat-growth" aria-hidden="true" style={{
-            ...cardStyle(ui.card, zoom),
-            "--grow-left": `${growing.x / zoom}px`,
-            "--grow-top": `${growing.y / zoom}px`,
-            "--grow-width": `${growing.width / zoom}px`,
-            "--grow-height": `${growing.height / zoom}px`,
-          } as CSSProperties} />
-        ) : null}
         <div
           ref={bindShellRef}
           className="companion-chat-shell companion-chat-card console-area"
-          style={deckPlace ? { inset: 0 } : cardStyle(shownCard, zoom)}
-          onAnimationEnd={(event) => { if (event.target === event.currentTarget) endGrowth(); }}
-          onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "width") endEnlarge(); }}
+          style={fills ? { inset: 0 } : cardStyle(shownCard, zoom)}
           data-placed={(placed || closingChat || holdingQuick) || undefined}
           data-quick-closing={closingQuick ? "true" : undefined}
-          data-widened={widened ? true : undefined}
-          data-growing={growing ? true : undefined}
-          data-enlarging={enlarging ? true : undefined}
           data-placing={(placing && ui.form === "chat") || undefined}
-          data-gesture={resizing ? "resize" : dragging ? "move" : undefined}
-          data-pointer-move={onMove ? "true" : undefined}
+          data-admiral-arriving={(open && ui.form === "chat" && seat?.vacant && seat.ask) || undefined}
+          data-chat-closing={closingChat || undefined}
           inert={(closingChat || holdingQuick) || undefined}
           role="region"
           aria-label={locale === "ko" ? "플릿 콘솔" : "Fleet Console"}
@@ -785,10 +627,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           data-open={cardShown ? "true" : "false"}
           data-form={shownForm}
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
-          onPointerDown={handleShellPointerDown}
-          onDoubleClick={(event) => {
-            if (ui.form === "chat" && shell.window && startsChatMove(event)) shell.window.toggleMaximize();
-          }}
           onClick={handleShellClick}
         >
           <WindowChatContext.Provider value={windowChat}>
@@ -805,10 +643,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
                 locale={locale}
                 zoom={zoom}
                 popupRoot={popupRootRef}
-                standRef={standRef}
                 onTalk={uiStore.send}
                 onDeck={onDeck}
-                onReady={onReady}
                 onGone={() => {
                   setDeckPlace(null);
                   onDeck?.({ rects: [], moving: false, gone: true });
@@ -817,28 +653,8 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
             </ConversationPresenceSurface.Provider>
           ) : null}
           <div className="console-area-popup-root" ref={popupRootRef} />
-          {ui.form === "chat" && !closingChat ? <CompanionChatControls language={locale} onClose={() => uiStore.send({ type: "close" })} onResize={handleResize} /> : null}
         </div>
-        {deckPlace === null && hopPlace ? (
-          <CompanionChatHop
-            shellRef={shellRef}
-            request={hopRequest}
-            admiralFace={lastAdmiralFaceRef.current}
-            standRef={standRef}
-            acrossWindows
-            onLeaving={() => onChatHop?.({ phase: "leaving", seq: hopPlace.seq })}
-            onDrawn={() => onChatHop?.({ phase: "drawn", seq: hopPlace.seq })}
-            onLanded={() => onChatHop?.({ phase: "landed", seq: hopPlace.seq })}
-            onGone={() => {
-              const goneSeq = hopPlace.seq;
-              onChatHop?.({ phase: "gone", seq: goneSeq });
-              // 오버레이 제독이 다시 그려질 한 프레임을 벌어 닫기 직후 빈 순간을 막는다.
-              window.requestAnimationFrame(() => {
-                if (uiStore.get().form !== "chat" && hopPlaceRef.current?.phase !== "open") setHeldChat(null);
-              });
-            }}
-          />
-        ) : null}
+        {shownForm === "chat" ? <CompanionChatSeats shellRef={shellRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
         {quick && placed && ui.waysPlacement && activeServer ? (
           <CompanionKeyboardWays
             placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}

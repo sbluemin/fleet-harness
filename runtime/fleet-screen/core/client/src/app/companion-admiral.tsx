@@ -115,7 +115,6 @@ export interface CompanionAdmiralChatProps {
   readonly flowNavigation: Omit<FlowNavigation, "openCommodore" | "openObjective">;
   readonly server: ServerStore;
   /** 글을 받을 준비가 됐거나 이 서버에서 제독을 쓸 수 없다. */
-  readonly onReady: (() => void) | undefined;
   /** 별도 창의 테마. 주어지면 말풍선이 서버 설정이 아닌 이 창의 테마를 따른다. */
   readonly theme?: "dark" | "light" | undefined;
   /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */
@@ -168,7 +167,6 @@ function CompanionAdmiralStageContent({
   flowRequest,
   onTalk,
   server,
-  onReady,
   theme,
   admiralSide,
   quickClosing,
@@ -462,14 +460,6 @@ function CompanionAdmiralStageContent({
       (document.activeElement as HTMLElement).blur();
     }
   }, [askNonce, composerNonce, planNonce, ready]);
-
-  const settled = flowOpen || ready || reconnecting || (!enabled && settings.loadStatus !== "pending");
-  useEffect(() => {
-    // 말을 걸려고 열었으면 입력창이 초점을 가진 뒤에 알린다. 위에서 부른 초점은 다음 그리기에 옮겨진다.
-    if (!settled) return;
-    if (!flowOpen && ready && composerNonce && !document.activeElement?.matches('[data-testid="admiral-composer-input"]')) return;
-    onReady?.();
-  }, [composerNonce, flowOpen, onReady, ready, settled, snap.focusComposerNonce]);
 
   useEffect(() => {
     if (!ready || !composerNonce || !askNonce) return undefined;

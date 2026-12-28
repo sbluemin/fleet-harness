@@ -6,7 +6,6 @@ export const WindowChatContext = createContext<{
   readonly talk: AdmiralTalk | null;
   readonly host: ScreenWindowHost;
   readonly flowRequest: ScreenWindowHost["initialTarget"]["flowRequest"];
-  readonly enlarge: "can" | "on" | null;
   readonly quickSide: "left" | "right" | "center";
   readonly quickClosing: boolean;
   readonly quickRoot: HTMLElement | null;

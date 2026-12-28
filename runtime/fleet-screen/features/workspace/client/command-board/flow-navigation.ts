@@ -11,8 +11,6 @@ export interface FlowNavigation {
   readonly currentCommodoreId?: string | null | undefined;
   /** 새 목표를 대화의 입력창에서 쓴다. 돌아갈 대화가 없는 창에는 없고, 그때는 플로우 안의 창에서 쓴다. */
   readonly newObjective?: ((commodoreId: string) => void) | undefined;
-  /** 창을 잠시 키우고 되돌린다. 키울 자리가 없으면 넘기지 않는다. */
-  readonly enlarge?: { readonly on: boolean; readonly toggle: () => void } | undefined;
 }
 
 /** 플로우 밖에서 쓰는 목표 상세에는 없다. */

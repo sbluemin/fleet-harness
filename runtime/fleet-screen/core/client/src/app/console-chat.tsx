@@ -54,6 +54,8 @@ function createPageTalk() {
   return store;
 }
 
+const FLOW_NAVIGATION = { openArchive: openConsoleArchive };
+
 function ServerChat({ server, visible, destination }: ConsoleChatProps & { readonly server: ServerStore }) {
   const windowChat = useContext(WindowChatContext);
   const [page] = useState(createPageTalk);
@@ -64,12 +66,6 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
   const theme = useConsoleState().activeTheme;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   useConsoleChatBindings(server, send, form, visible, page.send);
-  const enlarge = windowChat?.enlarge;
-  const onEnlarge = windowChat?.host.onEnlarge;
-  const flowNavigation = useMemo(() => ({
-    openArchive: openConsoleArchive,
-    enlarge: enlarge && onEnlarge ? { on: enlarge === "on", toggle: () => onEnlarge(enlarge !== "on") } : undefined,
-  }), [enlarge, onEnlarge]);
 
   // 퀵 입력은 다른 포털에 다시 마운트된다. 그 바깥에서 채팅을 떠날 때의 상대와
   // 퀵 입력이 열린 뒤 새로 고른 상대를 구분한다.
@@ -101,12 +97,11 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
         theme={theme}
         talk={talk}
         onTalk={send}
-        onReady={windowChat?.host.onReady}
         onQuickHeight={windowChat?.onQuickHeight}
         quickClosing={windowChat?.quickClosing}
         admiralSide={windowChat?.quickSide}
         flowRequest={windowChat?.flowRequest ?? null}
-        flowNavigation={flowNavigation}
+        flowNavigation={FLOW_NAVIGATION}
       />
     </ConversationPresenceSurface.Provider>
   );
