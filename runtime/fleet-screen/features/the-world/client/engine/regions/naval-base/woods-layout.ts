@@ -130,13 +130,14 @@ function railing(): Circle[] {
 
 /**
  * 사령부의 큰 차폐 원은 네모난 뒷모서리와 평평한 뒷벽에 닿지 않아, 숲길에서 화면이 벽 속으로 들어간다.
- * 숲길을 마주한 벽면 바로 안쪽에 작은 원을 이어 그 틈을 메운다.
+ * 숲길을 마주한 벽면을 따라 작은 원을 이어 그 틈을 메운다. 달리며 모서리를 돌 때도 늦지 않게 벽보다 조금 내민다.
  */
 function headquartersBackWall() {
   const { x, z, width, depth } = base.headquarters;
   const main = { x0: x - width / 2, x1: x + width / 2, north: z - depth / 2 };
   const wing = { west: main.x0 - 16, north: z - 12, south: z + 16 };
   const radius = 2.5;
+  const inset = radius - 0.4;
   const row = (x0: number, z0: number, x1: number, z1: number) => {
     const count = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / radius);
     return Array.from({ length: count + 1 }, (_, i) => ({
@@ -144,11 +145,11 @@ function headquartersBackWall() {
     }));
   };
   return [
-    ...row(wing.west + radius, wing.south - radius, wing.west + radius, wing.north + radius),
-    ...row(wing.west + radius, wing.north + radius, main.x0, wing.north + radius),
-    ...row(main.x0 + radius, main.north + radius, main.x1 - radius, main.north + radius),
-    { x: wing.west + 0.9, z: wing.north + 0.9, radius: 0.9 },
-    { x: main.x0 + 0.9, z: main.north + 0.9, radius: 0.9 },
+    ...row(wing.west + inset, wing.south - inset, wing.west + inset, wing.north + inset),
+    ...row(wing.west + inset, wing.north + inset, main.x0, wing.north + inset),
+    ...row(main.x0 + inset, main.north + inset, main.x1 - inset, main.north + inset),
+    { x: wing.west + 0.6, z: wing.north + 0.6, radius: 1.1 },
+    { x: main.x0 + 0.6, z: main.north + 0.6, radius: 1.1 },
   ].map(site => ({ ...site, height: 30, kind: "building" as const }));
 }
 
