@@ -2726,7 +2726,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       setTalk(stepAdmiralTalk(talk, { type: "chat" }));
       chatConnectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       lastScreenConnectionId = chatConnectionId;
-      if (!screen.console.isVisible()) placeConsole();
+      if (screen.console.isVisible()) consolePlaced = screen.console.getBounds();
+      else placeConsole();
       emitChatTargetChanged();
       emitStateChanged();
     },

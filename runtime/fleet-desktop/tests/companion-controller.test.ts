@@ -2752,12 +2752,17 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
+    // The app has already shown this window over its start screen.
+    chat.win.console.setBounds(controller.getInitialBounds());
+    chat.win.console.show();
     controller.start();
     controller.prepareScreen();
     expect(cardOnScreen(chat, controller)).toEqual({ x: 1440 - 12 - 520, y: 900 - 12 - 700, width: 520, height: 700 });
     controller.setShortcut({ enabled: false });
+    chat.win.console.setBounds({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.closeScreen()).toBe(true);
     controller.openChat();
+    expect(chat.console.getBounds()).toEqual({ x: 30, y: 40, width: 600, height: 500 });
     expect(controller.getState()).toMatchObject({ chatOpen: true, overlayVisible: false });
     expect(chat.live.isVisible()).toBe(true);
     controller.dispose();
