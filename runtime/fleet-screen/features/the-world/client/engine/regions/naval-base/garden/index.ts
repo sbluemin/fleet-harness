@@ -13,6 +13,7 @@ import {
   GREENHOUSE_WALLS, PARTERRE, PERGOLA, POND, pondReach,
 } from "./garden-layout.js";
 import { plantGarden } from "./garden-planting.js";
+import { keepLeafNormals } from "./leaf-normals.js";
 import { createPondLife, createPondWater } from "./garden-pond.js";
 
 const files = import.meta.glob<string>("./garden*.glb.gz", { eager: true, query: "?url", import: "default" });
@@ -45,6 +46,10 @@ function finish(name: string, surfaces: NavalMaterials, night: { value: number }
   } else if (name === "leaf" || name === "lush" || name === "paint") {
     mat.roughness = 0.88;
     mat.side = DoubleSide;
+    if (name === "leaf") {
+      mat.customProgramCacheKey = () => "garden-leaf-v1";
+      mat.onBeforeCompile = keepLeafNormals;
+    }
     if (name === "lush") {
       // 온실 안은 밤에 켜 둔 등을 받는다. 점광원 대신 잎의 색을 그대로 밝힌다.
       mat.customProgramCacheKey = () => "garden-lush-v1";
@@ -94,6 +99,7 @@ function createFlora(ctx: SceneContext, models: ReadonlyMap<string, BufferGeomet
   material.customProgramCacheKey = () => "garden-flora-v1";
   material.onBeforeCompile = (shader, renderer) => {
     shade.call(material, shader, renderer);
+    keepLeafNormals(shader);
     shader.vertexShader = shader.vertexShader
       .replace("#include <color_vertex>", "vColor = vec4(color.rgb * mix(vec3(1.), instanceColor.rgb, step(.5, uv.x)), 1.);")
       .replace("float top =", "transformed.xz += vec2(sin(treePhase * 1.3), cos(treePhase)) * .035 * position.y * position.y;\n        float top =");
