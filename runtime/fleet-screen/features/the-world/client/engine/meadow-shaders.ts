@@ -1042,6 +1042,10 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         float tStraw = smoothstep(0.30, 0.62, (diffuseColor.g - diffuseColor.b) / max(diffuseColor.g, 0.001)) * (1.0 - smoothstep(1.06, 1.22, diffuseColor.r / max(diffuseColor.g, 0.001)));
         float tTurf = max(tGrass, tStraw * smoothstep(0.28, 0.62, tFine * 0.6 + tMid * 0.4) * 0.86);
         float tCover = smoothstep(0.34, 0.66, tTurf * (1.0 - tSoil * 0.86) + (turf.a - 0.5) * 0.62);
+        // 위에서 내려다본 무늬라 절벽에서는 세로로 늘어진다. 가파를수록 지운다.
+        float tFlat = smoothstep(0.42, 0.74, vTerrainWorldNormal.y);
+        turf = mix(vec4(0.502, 0.502, 0.5, 0.5), turf, tFlat);
+        earth = mix(vec4(0.502, 0.502, 0.5, 0.5), earth, tFlat);
         // 넓은 얼룩마다 결의 세기를 달리해 같은 무늬가 줄지어 보이지 않게 한다.
         float tCrisp = 0.76 + 0.48 * tFine;
         vec3 bladeTone = mix(vec3(0.66, 0.78, 0.84), vec3(1.28, 1.17, 0.96), clamp((turf.a - 0.5) * tCrisp + 0.5, 0.0, 1.0));
@@ -1049,9 +1053,9 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         // 흰 눈밭과 밝은 모래에서는 흙알이 자갈밭처럼 튀지 않게 낮춘다.
         float tPale = smoothstep(0.42, 0.80, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
         vec3 soilTone = mix(vec3(1.0), vec3(1.46, 0.80, 0.56), tSoil * 0.80);
-        soilTone *= 1.0 + ((earth.b - 0.5) * 2.4 + (earth.a - 0.5) * 0.34) * (1.0 - 0.62 * tPale);
+        soilTone *= 1.0 + ((earth.b - 0.5) * 2.4 + (earth.a - 0.5) * 0.34) * (1.0 - 0.84 * tPale);
         diffuseColor.rgb *= mix(soilTone, bladeTone, tCover);
-        vec2 tSlope = mix((earth.rg - 0.502) * (1.0 - 0.45 * tPale), (turf.rg - 0.502) * 0.62, tCover) * ${worldGlslFloat(2 * GROUND_TILE_SLOPE)} * (1.0 - 0.80 * uSnow);
+        vec2 tSlope = mix((earth.rg - 0.502) * (1.0 - 0.72 * tPale), (turf.rg - 0.502) * 0.62, tCover) * ${worldGlslFloat(2 * GROUND_TILE_SLOPE)} * (1.0 - 0.80 * uSnow);
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);
