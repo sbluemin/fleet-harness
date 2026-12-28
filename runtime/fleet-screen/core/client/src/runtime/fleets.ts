@@ -56,6 +56,8 @@ export function useFleets(): { readonly fleets: readonly Fleet[]; readonly curre
 }
 
 function fleetName(name: string, t: Translate<CoreMessageKey>): string {
+  // 기기 이름에 붙는 망 이름은 함대를 가리는 데 쓸모가 없다.
+  name = name.replace(/\.(?:local|shared|lan|home|internal|localdomain)$/iu, "");
   return /(?:함대|fleet)$/iu.test(name) ? name : t("fleet.name", { name });
 }
 
