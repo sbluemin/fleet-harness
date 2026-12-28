@@ -6,6 +6,7 @@ import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
 import { canyonGlideActivity } from "./canyon-glide/index.js";
 import { constellationActivity } from "./constellation/index.js";
+import { forestSwingActivity } from "./forest-swing/index.js";
 import { galleryAt } from "./gallery/index.js";
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import { GALLERY_SITE } from "./gallery/site.js";
@@ -24,6 +25,7 @@ import { stoneSkipActivity } from "./stone-skip/index.js";
 import { stoneTowerActivity } from "./stone-tower/index.js";
 import { sunflowerHideSeekActivity } from "./sunflower-hide-seek/index.js";
 import { wetlandBoatActivity } from "./wetland-boat/index.js";
+import { wetlandDragonboatActivity } from "./wetland-dragonboat/index.js";
 
 /**
  * 「더 월드」 명소·광장 놀이 활동 등록부.
@@ -37,6 +39,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   onsenBathActivity,
   shellSnackShareActivity,
   wetlandBoatActivity,
+  wetlandDragonboatActivity,
   steleStoryActivity,
   canyonEchoActivity,
   canyonGlideActivity,
@@ -54,6 +57,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   bubblePlayActivity,
   stoneSkipActivity,
   mapleSeesawActivity,
+  forestSwingActivity,
 ];
 
 export const WORLD_ACTIVITY_REGISTRY = createWorldActivityRegistry(WORLD_ACTIVITIES);

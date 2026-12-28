@@ -5,6 +5,7 @@ import {
 
 import { groundTiltInto } from "../ground-tilt.js";
 import type { SceneContext } from "./scene-context.js";
+import { DeerHerd } from "./scene-deer.js";
 import { getGroundHeight } from "./scene-terrain.js";
 
 export type Species = "sheep" | "rabbit" | "deer" | "goat" | "lizard";
@@ -30,7 +31,7 @@ const HORN = 0x633d31;
 const SIDES = [-1, 1] as const;
 const UP = new Vector3(0, 1, 0);
 
-// 각 종의 최대 부위 수(가지뿔을 포함한 수사슴)보다 넉넉하게 잡는다.
+// 각 종의 최대 부위 수(뿔 달린 염소)보다 넉넉하게 잡는다.
 const PARTS_PER_ANIMAL = 64;
 
 export function settleAnimal(ctx: SceneContext, a: Animal): void {
@@ -53,6 +54,7 @@ export class FaunaBatch {
   private readonly size = new Vector3();
   private readonly bounds = new Sphere();
   private readonly animalBounds = new Sphere();
+  private readonly deer: DeerHerd;
   private repack = true;
 
   constructor(private readonly ctx: SceneContext, capacity: number) {
@@ -62,6 +64,7 @@ export class FaunaBatch {
     this.shadows = new InstancedMesh(new PlaneGeometry().rotateX(-Math.PI / 2), ctx.materials.contactShadowMat, capacity);
     this.shadows.name = "fauna-shadows";
     this.shadows.renderOrder = 1;
+    this.deer = new DeerHerd(ctx);
     for (const mesh of [this.parts, this.shadows]) {
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.boundingSphere = this.bounds;
@@ -72,6 +75,7 @@ export class FaunaBatch {
   }
 
   dispose(): void {
+    this.deer.dispose();
     for (const mesh of [this.parts, this.shadows]) {
       mesh.removeFromParent();
       mesh.dispose();
@@ -82,10 +86,12 @@ export class FaunaBatch {
   begin(repack = true): void {
     this.repack = repack;
     this.bounds.makeEmpty();
+    this.deer.begin(repack);
     this.parts.count = this.shadows.count = 0;
   }
 
   end(): void {
+    this.deer.end();
     for (const mesh of [this.parts, this.shadows]) {
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) continue;
@@ -131,6 +137,7 @@ export class FaunaBatch {
     this.animalBounds.center.set(a.x, a.y + 1, a.z);
     this.animalBounds.radius = 2.6;
     this.bounds.union(this.animalBounds);
+    if (a.species === "deer") this.deer.draw(a, rest);
     if (rest && !this.repack) {
       this.parts.count += previousParts;
       this.shadows.count++;
@@ -140,7 +147,6 @@ export class FaunaBatch {
     const t = rest ? 0 : a.time;
     const rabbit = a.species === "rabbit";
     const lizard = a.species === "lizard";
-    const deer = a.species === "deer";
     const sheep = a.species === "sheep";
     const walking = !rest && a.moving && a.stride > 0;
     const stride = walking ? Math.sin(a.stride) : 0;
@@ -153,14 +159,15 @@ export class FaunaBatch {
     this.point.y = a.y + lift * a.scale;
     this.body.compose(this.point, a.tilt, this.size.setScalar(a.scale));
 
+    if (a.species === "deer") return 0;
     if (lizard) {
       this.lizard(a, t, stride);
       return this.parts.count - start;
     }
     const coat = sheep ? (a.variant ? 0xffefd0 : 0xfffbef)
       : rabbit ? (a.variant ? 0xcb9572 : 0xffedd5)
-      : deer ? (a.variant ? 0xb46232 : 0xd68a48) : (a.variant ? 0xffedc2 : 0xfffaf2);
-    const y = rabbit ? 0.32 : deer ? 1.04 : 0.83;
+      : (a.variant ? 0xffedc2 : 0xfffaf2);
+    const y = rabbit ? 0.32 : 0.83;
     if (sheep) {
       this.oval(this.body, coat, 0, y, 0, 0.53, 0.5, 0.76);
       for (const s of SIDES) {
@@ -178,14 +185,7 @@ export class FaunaBatch {
       this.oval(this.body, coat, 0, y, 0, 0.35, 0.38, 0.82);
       this.oval(this.body, MILK, 0, y - 0.17, 0.04, 0.31, 0.24, 0.59);
       this.oval(this.body, MILK, 0, y, -0.65, 0.25, 0.3, 0.21);
-      this.oval(this.body, coat, 0, y + 0.17, -0.81, 0.09, 0.17, 0.085, deer ? -0.46 : -1);
-      if (deer && !a.variant) {
-        for (const s of SIDES) {
-          for (let i = -2; i <= 1; i++) {
-            this.oval(this.body, MILK, s * (0.325 - i * i * 0.014), y + (i % 2 ? 0.13 : 0.08), i * 0.17, 0.035, 0.044, 0.054);
-          }
-        }
-      }
+      this.oval(this.body, coat, 0, y + 0.17, -0.81, 0.09, 0.17, 0.085, -1);
     }
     for (const side of SIDES) {
       for (const front of SIDES) {
@@ -195,15 +195,15 @@ export class FaunaBatch {
 
     const graze = rest ? 0.42 : a.graze;
     const dip = graze * (1 + 0.045 * Math.sin(t * 5));
-    const reach = rabbit ? 0.17 : sheep ? 0.48 : deer ? 0.85 : 0.61;
-    const angle = (rabbit ? 0.95 : sheep ? 1.31 : 0.48) + dip * (sheep ? 1.03 : rabbit ? 0.95 : deer ? 1.78 : 1.61);
+    const reach = rabbit ? 0.17 : sheep ? 0.48 : 0.61;
+    const angle = (rabbit ? 0.95 : sheep ? 1.31 : 0.48) + dip * (sheep ? 1.03 : rabbit ? 0.95 : 1.61);
     const j = this.joint;
     j.scale.setScalar(1);
     j.position.set(0, y, rabbit ? 0.17 : 0.48);
     j.rotation.set(angle, Math.sin(t * 1.43) * (rabbit ? 0.43 : 0.18), 0, "YXZ");
     j.updateMatrix();
     this.neck.multiplyMatrices(this.body, j.matrix);
-    const r = rabbit ? 0.13 : deer ? 0.185 : 0.24;
+    const r = rabbit ? 0.13 : 0.24;
     this.oval(this.neck, coat, 0, reach * 0.42, 0, r, reach * 0.64, r);
     j.position.set(0, reach, 0);
     j.scale.setScalar(rabbit ? 0.75 : sheep ? 1.09 : 1);
@@ -224,7 +224,7 @@ export class FaunaBatch {
     const foot = this.point.set(x, 0, z).applyMatrix4(this.body);
     const floor = (getGroundHeight(this.ctx, foot.x, foot.z) - foot.y) / a.scale;
     const bottom = rabbit ? floor + 0.32 * Math.abs(stride) : floor + Math.max(0, swing * side * front) * 0.1;
-    const r = rabbit ? 0.064 : a.species === "deer" ? 0.061 : 0.086;
+    const r = rabbit ? 0.064 : 0.086;
     const knee = bottom + (y - bottom) * 0.44;
     const bend = hip + step * 0.09 - (front < 0 ? 0.065 : 0);
     const leg = sheep ? 0x453741 : coat;
@@ -237,7 +237,6 @@ export class FaunaBatch {
     const h = this.head;
     const sheep = a.species === "sheep";
     const rabbit = a.species === "rabbit";
-    const deer = a.species === "deer";
     const face = sheep ? 0x39303a : coat;
     this.oval(h, face, 0, 0, 0, 0.252, 0.253, 0.29);
     this.oval(h, sheep ? 0x52414a : MILK, 0, -0.088, rabbit ? 0.2 : 0.25, 0.173, 0.137, rabbit ? 0.12 : 0.19);
@@ -255,12 +254,7 @@ export class FaunaBatch {
         this.oval(h, face, s * 0.305, sheep ? 0.071 : 0.173, -0.061, 0.19, 0.081, 0.088, 0, s * (sheep ? -0.38 : 0.54));
         this.oval(h, 0xe79c86, s * 0.33, sheep ? 0.066 : 0.185, 0, 0.115, 0.043, 0.028, 0, s * (sheep ? -0.38 : 0.54));
       }
-      if (deer && a.variant) {
-        this.link(h, HORN, 0.044, s * 0.13, 0.15, 0, s * 0.29, 0.48, -0.13);
-        this.link(h, HORN, 0.035, s * 0.29, 0.48, -0.13, s * 0.4, 0.72, -0.29);
-        this.link(h, HORN, 0.031, s * 0.24, 0.37, -0.09, s * 0.22, 0.58, 0.11);
-        this.link(h, HORN, 0.026, s * 0.33, 0.56, -0.19, s * 0.31, 0.78, -0.12);
-      } else if (a.species === "goat") {
+      if (a.species === "goat") {
         this.link(h, HORN, 0.071, s * 0.135, 0.14, 0, s * 0.2, 0.4, -0.08);
         this.link(h, HORN, 0.054, s * 0.2, 0.4, -0.08, s * 0.26, 0.51, -0.27);
         this.link(h, HORN, 0.038, s * 0.26, 0.51, -0.27, s * 0.27, 0.48, -0.47);

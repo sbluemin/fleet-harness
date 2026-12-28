@@ -74,7 +74,7 @@ describe("the-world shared resource ref-counting", () => {
 
     const packA = createMeadowTexturePack();
     const packB = createMeadowTexturePack();
-    expect(createdCanvases).toHaveLength(25);
+    expect(createdCanvases).toHaveLength(24);
     expect(packA.terrainMap).toBe(packB.terrainMap);
 
     const rigSpies = [
@@ -120,7 +120,7 @@ describe("the-world shared resource ref-counting", () => {
     // 다음 재입장 시 새 풀을 정상 생성한다.
     const packC = createMeadowTexturePack();
     expect(packC.terrainMap).not.toBe(packB.terrainMap);
-    expect(createdCanvases).toHaveLength(50);
+    expect(createdCanvases).toHaveLength(48);
     packC.dispose();
   });
 });

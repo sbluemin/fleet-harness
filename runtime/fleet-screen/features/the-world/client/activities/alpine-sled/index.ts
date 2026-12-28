@@ -1,6 +1,7 @@
 /**
  * 고산 눈썰매 활동 정의(`alpine-sled`).
  *
+ * - 정상의 도전 비석(`alpine-sled:challenge`)에서는 3단계 도전을 고른다(`challenge-*.ts`).
  * - 정상 출발대(`alpine-sled:summit`)와 대피소 출발대(`alpine-sled:shelter`) 두 곳에서 눈썰매를 탈 수 있다.
  * - `WorldRideHandle`을 통해 이동과 동적 추격 카메라를 구동하며, 주행 중에는 오버레이를 열지 않는다.
  * - 완주 시 `sled:best`, `sled:runs`, 출발지·코스별 최고 시간(`sled:<route>_best_ds`)을
@@ -13,6 +14,10 @@ import type {
   WorldActivityDefinition,
   WorldRideHandle,
 } from "../activity-contract.js";
+import { CHALLENGE_SPOT_PROMPT } from "./challenge-copy.js";
+import { CHALLENGE_MONUMENT, SLED_CHALLENGE_SPOT_ID } from "./challenge-course.js";
+import { CHALLENGE_RIDE_ID, challengeVisual, createSledChallenge } from "./challenge-run.js";
+import { createChallengeStage } from "./challenge-stage.js";
 import {
   SLED_RIDE_BANNER_FALLBACK,
   SLED_SPOT_SHELTER_PROMPT,
@@ -186,7 +191,25 @@ const AlpineSledOverlay = createAlpineSledOverlay({
 
 export const alpineSledActivity: WorldActivityDefinition = {
   id: ALPINE_SLED_ACTIVITY_ID,
+  challenge: createSledChallenge({
+    isReducedMotion: () => engineReducedMotion,
+    burst: (x, y, z, colorHex, count) => {
+      if (!engineReducedMotion) engineBurst?.(x, y, z, colorHex, count);
+    },
+    cheer: () => engineEmote?.("cheer"),
+  }),
   spots: [
+    {
+      id: SLED_CHALLENGE_SPOT_ID,
+      regionId: "alpine",
+      lx: CHALLENGE_MONUMENT.x,
+      lz: CHALLENGE_MONUMENT.z,
+      radius: 3.6,
+      prompt: CHALLENGE_SPOT_PROMPT,
+      icon: "trophy",
+      tone: "amber",
+      priority: "facility",
+    },
     {
       id: SLED_SUMMIT_SPOT_ID,
       regionId: "alpine",
@@ -214,12 +237,15 @@ export const alpineSledActivity: WorldActivityDefinition = {
     engineReducedMotion = ctx.isReducedMotion();
     engineBurst = (x, y, z, colorHex, count) => ctx.spawnBurst(x, y, z, colorHex, count);
     engineEmote = (emote) => ctx.triggerPlayerEmote(emote);
-    const stage = createAlpineSledStage(ctx, rideVisual);
+    const stage = createAlpineSledStage(ctx, rideVisual, challengeVisual);
+    const challenge = createChallengeStage(ctx, challengeVisual);
+    stage.root.add(challenge.root);
     return {
       ...stage,
       update(frame) {
         engineReducedMotion = ctx.isReducedMotion();
         stage.update?.(frame);
+        challenge.update(frame);
       },
       dispose() {
         engineBurst = null;
@@ -227,13 +253,20 @@ export const alpineSledActivity: WorldActivityDefinition = {
         lastRideEnvIsWalkable = null;
         rideVisual.active = false;
         rideVisual.pose = null;
+        challengeVisual.sim = null;
+        challengeVisual.pose = null;
+        challenge.dispose();
         stage.dispose?.();
       },
     };
   },
   onInteract(spot, ctx) {
-    if (ctx.activeRideId === ALPINE_SLED_RIDE_ID) {
+    if (ctx.activeRideId === ALPINE_SLED_RIDE_ID || ctx.activeRideId === CHALLENGE_RIDE_ID) {
       ctx.stopRide();
+      return;
+    }
+    if (spot.spot.id === SLED_CHALLENGE_SPOT_ID) {
+      ctx.challenge.open();
       return;
     }
     const launch = spot.spot.id === SLED_SHELTER_SPOT_ID ? "shelter" : "summit";

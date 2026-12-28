@@ -9,16 +9,21 @@ import {
   BRIDGE_DECK_HALF,
   BRIDGE_END_Z,
   BRIDGE_POST_Z,
+  GORGE_END_Z,
   GORGE_MOUTH_X,
   GORGE_TIP_S,
   PLATEAU_Y,
   RAMP_END_Z,
+  STREAM,
+  STREAM_Y,
   TIERS,
   TRAIL_OUTER,
   TRAIL_START_S,
   TRAIL_STOP_S,
   WALL_RUN,
+  canyonBlocked,
   canyonHeight,
+  canyonWaterLevel,
   gorgeCoordInto,
   gorgePoint,
   mesaCollapse,
@@ -26,6 +31,7 @@ import {
   rampCenterX,
   rampPoint,
   rampRise,
+  rampWallT,
   trailHeight,
 } from "./canyon-shape.js";
 
@@ -171,7 +177,7 @@ function distanceToPaths(x: number, z: number): number {
 }
 
 /** 고원 위 평지이고 길·바위기둥과 떨어진 자리만 고른다. */
-function plateauSpots(step: number, keep: number, salt: number): CanyonProp[] {
+function plateauSpots(step: number, keep: number, salt: number, margin = PATH_MARGIN): CanyonProp[] {
   const out: CanyonProp[] = [];
   for (let gx = -84; gx <= 84; gx += step) {
     for (let gz = -84; gz <= 84; gz += step) {
@@ -183,7 +189,7 @@ function plateauSpots(step: number, keep: number, salt: number): CanyonProp[] {
       for (const [ox, oz] of [[0, 0], [3.5, 0], [-3.5, 0], [0, 3.5], [0, -3.5]] as const) {
         if (Math.abs(canyonHeight(x + ox, z + oz, 0.56) - PLATEAU_Y) > 0.6) flat = false;
       }
-      if (!flat || distanceToPaths(x, z) < PATH_MARGIN) continue;
+      if (!flat || distanceToPaths(x, z) < margin) continue;
       if (BUTTES.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 2.5)) continue;
       if (LANDMARK_PROPS.some((p) => Math.hypot(x - p.x, z - p.z) < 3)) continue;
       if (Math.hypot(x - ARCH.ax, z - ARCH.az) < 6 || Math.hypot(x - ARCH.bx, z - ARCH.bz) < 6) continue;
@@ -201,6 +207,44 @@ export const BOULDERS: readonly CanyonProp[] = [
 ];
 export const BUSHES = plateauSpots(7, 0.36, 37)
   .filter((b) => [...CACTI, ...BOULDERS].every((c) => Math.hypot(b.x - c.x, b.z - c.z) > 2.4));
+
+/** 절벽 밖 붉은 흙에 흩어 놓는 자리. 길과 바위, 물을 피한다. */
+function lowlandSpots(step: number, keep: number, salt: number, margin: number): CanyonProp[] {
+  const out: CanyonProp[] = [];
+  const rocks = [...ISLANDS, ...SMALL_ISLANDS, ...MOUTH_PILLARS];
+  for (let gx = -126; gx <= 126; gx += step) {
+    for (let gz = -126; gz <= 126; gz += step) {
+      if (coordRandom(gx, gz, salt) > keep) continue;
+      const x = gx + (coordRandom(gx, gz, salt + 1) - 0.5) * step;
+      const z = gz + (coordRandom(gx, gz, salt + 2) - 0.5) * step;
+      const edge = Math.hypot(x, z) - mesaRadius(Math.atan2(z, x));
+      const onRamp = z < RAMP_END_Z - 12 && rampWallT(x, z) < -2.6;
+      if (Math.hypot(x, z) > 120 || (!onRamp && (edge < WALL_RUN + 3 || edge > 13))) continue;
+      if (canyonWaterLevel(x, z) !== null || canyonBlocked(x, z) || distanceToPaths(x, z) < margin) continue;
+      if (rocks.some((b) => Math.hypot(x - b.x, z - b.z) < b.r * 1.2 + 0.8)) continue;
+      out.push({ x, z, size: 0.75 + coordRandom(x, z, 3) * 0.6, turn: coordRandom(x, z, 4) * Math.PI * 2 });
+    }
+  }
+  return out;
+}
+
+const clearOf = (spots: readonly CanyonProp[], others: readonly CanyonProp[], gap: number): CanyonProp[] =>
+  spots.filter((b) => others.every((c) => Math.hypot(b.x - c.x, b.z - c.z) > gap));
+
+/** 빈 모래를 채우는 낮은 것들. 발에 걸리지 않는 높이라 충돌체가 없다. */
+export const OUTCROPS: readonly CanyonProp[] = clearOf(
+  [...plateauSpots(10, 0.4, 131, 3.4), ...lowlandSpots(12, 0.4, 137, 3.4)], [...CACTI, ...BOULDERS], 2.6,
+).map((p) => ({ ...p, size: 0.8 + coordRandom(p.x, p.z, 12) ** 2 * 1.5 }));
+export const GRAVEL: readonly CanyonProp[] = clearOf([...plateauSpots(5.2, 0.42, 141, 2.3), ...lowlandSpots(6.5, 0.45, 147, 2.3)], CACTI, 1);
+/** 마른 풀은 몇 포기씩 모여 난다. */
+export const GRASSES: readonly CanyonProp[] = clearOf([...plateauSpots(4.2, 0.55, 151, 2.4), ...lowlandSpots(5, 0.5, 157, 2.4)], BOULDERS, 1.5)
+  .flatMap((p) => Array.from({ length: 1 + Math.floor(coordRandom(p.x, p.z, 13) * 4) }, (_, i) => ({
+    x: p.x + (i ? Math.cos(p.turn + i * 2.2) * (0.35 + 0.18 * i) : 0),
+    z: p.z + (i ? Math.sin(p.turn + i * 2.2) * (0.35 + 0.18 * i) : 0),
+    size: p.size * (i ? 0.72 : 1),
+    turn: p.turn + i * 1.7,
+  })));
+export const LOWLAND_BUSHES: readonly CanyonProp[] = lowlandSpots(8, 0.42, 163, 3.2);
 
 /** 바깥 절벽과 입구 벽에서 반쯤 튀어나온 바위기둥. 벽 앞 막힌 띠 안에 머문다. */
 export const BUTTRESSES: readonly CanyonButte[] = (() => {
@@ -273,6 +317,34 @@ export const WATER_ROCKS: readonly CanyonProp[] = (() => {
   }
   return out;
 })();
+
+export interface CanyonFall {
+  readonly lip: RegionPoint;
+  readonly foot: RegionPoint;
+  readonly lipY: number;
+  readonly half: number;
+}
+
+const streamEnd = STREAM.at(-1)!;
+/** 서쪽 큰 바위의 폭포, 남쪽 시내가 떨어지는 폭포. */
+export const FALLS: readonly [CanyonFall, CanyonFall] = [
+  { lip: { x: -86, z: GORGE_END_Z }, foot: { x: -75.5, z: GORGE_END_Z }, lipY: 22.5, half: 5.6 },
+  { lip: { x: streamEnd.x + 0.8, z: streamEnd.z + 2.9 }, foot: { x: streamEnd.x - 1.2, z: streamEnd.z - 5 }, lipY: STREAM_Y, half: 2.3 },
+];
+
+/** 폭포 물줄기 양옆 발치의 바위. 모두 물 위라 걷는 길과 닿지 않는다. */
+export const FALL_ROCKS: readonly (CanyonProp & { readonly y: number })[] = FALLS.flatMap(({ lip, foot, half }, f) => {
+  const reach = Math.hypot(foot.x - lip.x, foot.z - lip.z);
+  const ux = (foot.x - lip.x) / reach;
+  const uz = (foot.z - lip.z) / reach;
+  const big = f === 0 ? 1 : 0.55;
+  return [-1, 1].flatMap((side) =>
+    ([[reach - 0.6, 1.1, 1.7, 0.1], [reach + 1.6, 0.1, 1.15, 0], [reach + 2.6, 1.9, 0.8, 0]] as const)
+      .map(([out, wide, size, y], i) => {
+        const across = side * (half * 1.12 + wide * big);
+        return { x: lip.x + ux * out - uz * across, z: lip.z + uz * out + ux * across, y, size: size * big, turn: i * 1.9 + side };
+      }));
+});
 
 export interface CanyonLamp extends RegionPoint {
   readonly y: number;

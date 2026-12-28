@@ -7,7 +7,7 @@ import { fireflies } from "./fireflies.js";
 import { addWillows, grove } from "./grove.js";
 import { createLake } from "./lake.js";
 import { deckMaterial } from "./marsh-materials.js";
-import { HALL, PIER, WATER, YAW, columns, lamps, local, marshGround, rails, trail, willows } from "./marsh-layout.js";
+import { DECK, HALL, JETTY, PIER, WATER, YAW, columns, jettyPosts, lamps, local, marshGround, rails, trail, willows } from "./marsh-layout.js";
 
 const nearRoots = new WeakMap<RegionStageContext, Group>();
 
@@ -93,6 +93,7 @@ export const wetlandRegion: WorldRegionDefinition = {
     ...willows.map(({ x, z, scale }) => ({ x, z, r: 1.12 * scale })),
     ...columns.map(({ u, v }) => ({ ...local(u, v), r: 0.36 })),
     ...lamps.map(({ u, v }) => ({ ...local(u, v), r: 0.23 })),
+    ...jettyPosts.map(({ u, v }) => ({ ...local(u, v), r: 0.34 })),
   ],
   occluders: [
     ...willows.flatMap(({ x, z, scale }) => {
@@ -104,6 +105,8 @@ export const wetlandRegion: WorldRegionDefinition = {
     }),
     { ...local(HALL.u, HALL.v), radius: 8.9, minY: 8, height: 16, kind: "building" },
     ...columns.map(({ u, v }) => ({ ...local(u, v), radius: 0.34, height: 9, kind: "prop" as const })),
+    ...jettyPosts.map(({ u, v }) => ({ ...local(u, v), radius: 0.3, height: DECK + 3.6, kind: "prop" as const })),
+    { ...local(JETTY.u, jettyPosts[0]!.v), radius: 2.6, minY: DECK + 3.3, height: DECK + 5.4, kind: "building" },
   ],
   createFar,
   createNear,

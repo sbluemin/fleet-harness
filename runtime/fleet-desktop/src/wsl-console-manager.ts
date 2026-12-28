@@ -426,7 +426,8 @@ export class WslConsoleManager {
     const job = this.jobs.get(address);
     if (!resolve || !job?.data || this.quitting) return false;
     this.choices.delete(address);
-    this.setJob(address, { step: move ? "move" : "start", data: { ...job.data, choice: move ? "move" : "fresh" } });
+    // A new place gets its runtime first; the move or the start says so itself when its turn comes.
+    this.setJob(address, { step: !job.data.inUse ? "install" : move ? "move" : "start", data: { ...job.data, choice: move ? "move" : "fresh" } });
     resolve(move);
     return true;
   }
@@ -614,6 +615,7 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
     // A move that was cut off left the runtime in either directory, so it is finished before anything is installed.
     if (this.unsettled(record)) return this.moveLocked(record);
     const packageName = await this.ensureRuntime(record);
+    this.setJob(record.distro, { step: "start" });
     return this.launch(record, packageName);
   }
 
@@ -1282,7 +1284,7 @@ echo installed
     if (current?.phase === phase) return;
     this.busy.set(key, { phase, startedAt: Date.now() });
     const address = this.records.find((record) => record.id === key)?.distro;
-    if (address && (phase === "installing" || phase === "starting")) this.setJob(address, { step: phase === "installing" ? "install" : "start" });
+    if (address && phase === "installing") this.setJob(address, { step: "install" });
     this.options.onChange?.();
   }
 
@@ -1463,7 +1465,6 @@ ${this.writeUntar(directory)}`, 20_000);
     // A Console installed before the marker was written is repaired in place, with no reinstall.
     if (present.console) await this.restoreMarker(record, present.packageName);
     if (present.node && present.console) {
-      this.setJob(record.distro, { step: "start" });
       if (present.packageName === this.options.previousPackageName) {
         return this.migrateStoppedConsole(record, present);
       }

@@ -33,6 +33,7 @@ import type {
   WorldActivityEngineStage,
   WorldRidePose,
 } from "../activity-contract.js";
+import type { ChallengeVisual } from "./challenge-stage.js";
 import {
   ALPINE_SLED_RIDE_ID,
   CHUTE_HALF_WIDTH,
@@ -381,6 +382,7 @@ export function buildActiveSledGeometry(): BufferGeometry {
 export function createAlpineSledStage(
   ctx: WorldActivityEngineContext,
   rideVisual: SledStageRideVisualState,
+  challenge: Readonly<ChallengeVisual>,
 ): WorldActivityEngineStage {
   const alpine = ctx.getRegionPlacement("alpine");
   const root = new Group();
@@ -421,7 +423,14 @@ export function createAlpineSledStage(
     },
     update(frame: WorldActivityEngineFrame) {
       const riding = rideVisual.active && ctx.getActiveRideId() === ALPINE_SLED_RIDE_ID && rideVisual.pose !== null;
-      sledMesh.visible = riding;
+      const dared = challenge.sim !== null ? challenge.pose : null;
+      sledMesh.visible = riding || dared !== null;
+      if (dared) {
+        // 도전의 눈보라는 `challenge-stage.ts`가 그린다.
+        sledMesh.position.set(dared.x, dared.y, dared.z);
+        sledMesh.rotation.set(dared.pitch ?? 0, dared.yaw, dared.roll ?? 0, "YXZ");
+        return;
+      }
       if (!riding || !rideVisual.pose) return;
 
       const pose = rideVisual.pose;

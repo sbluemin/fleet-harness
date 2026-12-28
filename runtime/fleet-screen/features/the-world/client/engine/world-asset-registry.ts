@@ -89,6 +89,19 @@ export type WorldModelSlot =
   | "village-gate-wood"
   | "village-gate-stone"
   | "village-signpost"
+  | "village-wall"
+  | "village-post"
+  | "village-crown"
+  | "village-fence"
+  | "village-flag"
+  | "village-medallion"
+  | "village-yard"
+  | "village-woodpile"
+  | "village-garden"
+  | "village-bed"
+  | "village-lantern"
+  | "village-tuft"
+  | "village-ivy"
   | "river-rock"
   | "reeds"
   | "lilypad"
@@ -128,6 +141,8 @@ export interface InstancedSlotTransform {
   readonly y: number;
   readonly z: number;
   readonly rotationY?: number | undefined;
+  /** 모델의 +Z 끝을 아래로 숙이는 각. */
+  readonly pitch?: number | undefined;
   readonly scale?: number | undefined;
   readonly scaleX?: number | undefined;
   readonly scaleY?: number | undefined;
@@ -719,10 +734,28 @@ const SURFACE_TINTED_ROOF = 4;
 /** 위를 덮는 처마가 없는 표면의 처마 거리. */
 const NO_EAVE = 99;
 
+/** Blender에서 원점과 실제 크기를 맞춰 온 마을 담·바닥·소품. 다듬은 돌이 줄눈을 이미 갖고 있어 회벽 표면으로 칠한다. */
+export const VILLAGE_KIT_SLOTS: ReadonlySet<WorldModelSlot> = new Set<WorldModelSlot>([
+  "village-wall",
+  "village-post",
+  "village-crown",
+  "village-fence",
+  "village-flag",
+  "village-medallion",
+  "village-yard",
+  "village-woodpile",
+  "village-garden",
+  "village-bed",
+  "village-lantern",
+  "village-tuft",
+  "village-ivy",
+]);
+
 function isBuildingSlot(slot: WorldModelSlot): boolean {
   return (
     isCitadelDistrictSlot(slot)
     || slot.startsWith("district-tier2") || slot.startsWith("district-tier3")
+    || VILLAGE_KIT_SLOTS.has(slot)
     || slot === "village-gate-stone" || slot === "village-gate-wood" || slot === "guild-hall"
   );
 }
@@ -1679,7 +1712,7 @@ export function createWorldAssetRegistry(
     }
     const result: TemplateSubMesh[] = [];
     const surfaces = matteMaterial === mergedBuildingMaterial && slot ? bakeBuildingSurface(raw, slot) : undefined;
-    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, matteMaterial, surfaces));
+    if (matte.length >= 2 || (surfaces && matte.length === 1)) result.push(mergeVertexColorBucket(matte, matteMaterial, surfaces));
     else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
@@ -2022,7 +2055,7 @@ export function createWorldAssetRegistry(
     let templateScene: Object3D = root;
     let subMeshes: readonly TemplateSubMesh[] = rawSubMeshes;
 
-    if (!hasAnimations && rawEntries.length >= 2) {
+    if (!hasAnimations && (rawEntries.length >= 2 || VILLAGE_KIT_SLOTS.has(slot))) {
       const pivotNode = foundPivot.node;
       if (pivotNode) {
         // 풍차 등 `BladePivot` 보유 GLB: 정적 본체와 회전 날개 서브트리를 각각 버텍스 컬러 병합해
@@ -2125,7 +2158,7 @@ export function createWorldAssetRegistry(
           slot,
         );
         subMeshes = compacted;
-        if (compacted.length < rawSubMeshes.length) {
+        if (compacted.length < rawSubMeshes.length || VILLAGE_KIT_SLOTS.has(slot)) {
           const compactRoot = new Group();
           compactRoot.name = `${slot}_compact`;
           for (let i = 0; i < compacted.length; i += 1) {
@@ -2459,7 +2492,7 @@ export function createWorldAssetRegistry(
           const tf = groupTransforms[i]!;
           const s = tf.scale ?? 1;
           TMP_POS.set(tf.x, tf.y, tf.z);
-          TMP_EULER.set(0, tf.rotationY ?? 0, 0);
+          TMP_EULER.set(tf.pitch ?? 0, tf.rotationY ?? 0, 0, "YXZ");
           TMP_QUAT.setFromEuler(TMP_EULER);
           TMP_SCALE.set((tf.scaleX ?? 1) * s, (tf.scaleY ?? 1) * s, (tf.scaleZ ?? 1) * s);
           TMP_INST_MAT.compose(TMP_POS, TMP_QUAT, TMP_SCALE);

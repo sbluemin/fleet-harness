@@ -2,7 +2,7 @@
 
 import { BufferAttribute, BufferGeometry, Color, type MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader } from "three";
 import type { RegionStageContext } from "../region-contract.js";
-import { ALPINE_GALLERY, ALPINE_ICE_ARCH_FEET } from "./alpine-layout.js";
+import { ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH_FEET, alpineSlope } from "./alpine-layout.js";
 import { bank } from "./blue-ice.json";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { ALPINE_BRIDGE_HALF_LENGTH, ALPINE_BRIDGE_S, ALPINE_TRAIL_LENGTH, alpineNoise, alpineTread, sampleAlpineTrail } from "./alpine-terrain.js";
@@ -100,10 +100,10 @@ type BaseHeight = (x: number, z: number) => number;
 const TERRAIN_CELL = 1;
 
 /**
- * 산길 바닥이 놓일 높이. 땅은 격자 사이를 평평한 세모로 이어 그리므로 계산한 높이보다 조금 솟는 곳이 있다.
+ * 산길 바닥과 들머리 눈밭이 놓일 높이. 땅은 격자 사이를 평평한 세모로 이어 그리므로 계산한 높이보다 조금 솟는 곳이 있다.
  * 둘 중 높은 쪽에 붙여, 바닥을 띄우지 않고도 땅이 뚫고 나오지 않게 한다.
  */
-function createBaseHeight(ctx: RegionStageContext): BaseHeight {
+export function createDrawnGround(ctx: RegionStageContext): BaseHeight {
   const corners = new Map<number, number>();
   const corner = (ix: number, iz: number): number => {
     const key = (ix + 512) * 1024 + iz + 512;
@@ -131,7 +131,7 @@ function pointAt(s: number, v: number): { x: number; z: number } {
 }
 
 export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeometry {
-  const base = createBaseHeight(ctx);
+  const base = createDrawnGround(ctx);
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
@@ -181,12 +181,23 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
     }
   }
   // 문과 회랑 끝에 쌓인 눈은 발자국이 없는 UV 가장자리를 쓴다. 반경 1.23m로 발 충돌체(1.25m) 안에 둔다.
-  for (const foot of [...ALPINE_ICE_ARCH_FEET, ALPINE_GALLERY[0]!, ALPINE_GALLERY[ALPINE_GALLERY.length - 1]!]) {
+  // 급경사의 얼음 기둥은 밑동을 눈더미로 둘러 벽에 붙인다. 걸을 수 없는 비탈에만 두어 발이 잠기지 않는다.
+  const piles = [
+    ...[...ALPINE_ICE_ARCH_FEET, ALPINE_GALLERY[0]!, ALPINE_GALLERY[ALPINE_GALLERY.length - 1]!].map(({ x, z }) => ({ x, z, size: 1 })),
+    ...ALPINE_ICE.filter((r) => alpineSlope(r.x, r.z) > 1.15).map((r) => {
+      // 골짜기 쪽으로 치우쳐 기둥을 아래에서 받친다. 위쪽 얼음은 드러난다.
+      const dx = ctx.groundHeight(r.x + 0.8, r.z) - ctx.groundHeight(r.x - 0.8, r.z);
+      const dz = ctx.groundHeight(r.x, r.z + 0.8) - ctx.groundHeight(r.x, r.z - 0.8);
+      const shift = (r.scale * 0.42) / (Math.hypot(dx, dz) || 1);
+      return { x: r.x - dx * shift, z: r.z - dz * shift, size: r.scale * 0.6 };
+    }),
+  ];
+  for (const foot of piles) {
     const start = positions.length / 3;
     for (let i = 0; i < bank.position.length; i += 3) {
-      const x = foot.x + bank.position[i]! * 0.001;
-      const z = foot.z + bank.position[i + 2]! * 0.001;
-      const rise = bank.position[i + 1]! * 0.001;
+      const x = foot.x + bank.position[i]! * 0.001 * foot.size;
+      const z = foot.z + bank.position[i + 2]! * 0.001 * foot.size;
+      const rise = bank.position[i + 1]! * 0.001 * Math.min(1.4, foot.size);
       positions.push(x, base(x, z) + rise, z);
       snowUv.push(x / ALPINE_TILE_METRES.snow, z / ALPINE_TILE_METRES.snow);
       trackUv.push(0.05 + (x - foot.x) * 0.03, z / 22.4);

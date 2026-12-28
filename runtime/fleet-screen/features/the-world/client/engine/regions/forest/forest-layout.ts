@@ -6,6 +6,7 @@
  */
 
 import type { RegionCollider, RegionLandmark, RegionPath, RegionPoint } from "../region-contract.js";
+import { SWING_STATIONS, swingCorridorDistance, swingTreeAt } from "../../../activities/forest-swing/place.js";
 
 export type GiantKind = "broad" | "conifer";
 export type UnderstoryKind = "oak" | "pine" | "birch" | "cypress";
@@ -131,6 +132,12 @@ function makeGiant(x: number, z: number, kind: GiantKind, height: number): Giant
 function buildGiants(): readonly GiantTree[] {
   // 입구의 쌍둥이 거목은 숲의 문 역할이라 자리를 고정한다.
   const out: GiantTree[] = [makeGiant(-15, 107, "broad", 21), makeGiant(12, 104, "broad", 22.5)];
+  // 덩굴 그네의 발판을 받치는 가장 오래된 거목들.
+  SWING_STATIONS.forEach((station, i) => {
+    if (!station.treeHeight) return;
+    const at = swingTreeAt(i);
+    out.push(makeGiant(at.x, at.z, "broad", station.treeHeight));
+  });
   scatter(14.5, 112, 11, (x, z, roll) => {
     const kind: GiantKind = hash2(x * 0.07, z * 0.05) + roll * 0.4 > 0.72 ? "conifer" : "broad";
     // 가장자리로 갈수록 낮아져 초원에서 볼 때 숲의 어깨가 둥글게 보인다.
@@ -142,6 +149,7 @@ function buildGiants(): readonly GiantTree[] {
     // 입구 앞에서는 쌍둥이 사이로 탑 꼭대기가 보여야 하므로 다른 거목을 두지 않는다.
     if (z > 84 && x > -14 && x < 12) return;
     if (out.some((t) => Math.hypot(t.x - x, t.z - z) < 8.5)) return;
+    if (swingCorridorDistance(x, z) < tree.trunkR) return;
     out.push(tree);
   });
   return out;
@@ -162,7 +170,7 @@ function buildUnderstory(): readonly UnderstoryTree[] {
     // 안쪽은 거목 밑이 트여야 하므로 성기게, 가장자리는 초원 숲과 이어지게 촘촘히 둔다.
     if (roll > 0.33 + 0.42 * smoothstep(80, 112, r)) return;
     if (pathEdgeDistance(x, z) < 2.6 || clearingDistance(x, z) < 2.2 || nearestGiantGap(x, z) < 2.6) return;
-    if (segmentDistance(x, z, REVEAL.ax, REVEAL.az, REVEAL.bx, REVEAL.bz) < 7) return;
+    if (segmentDistance(x, z, REVEAL.ax, REVEAL.az, REVEAL.bx, REVEAL.bz) < 7 || swingCorridorDistance(x, z) < 1) return;
     const pick = hash2(z * 0.7, x * 1.3);
     const kind: UnderstoryKind =
       pick < 0.36 ? "oak" : pick < 0.64 ? "pine" : pick < 0.86 ? "birch" : "cypress";

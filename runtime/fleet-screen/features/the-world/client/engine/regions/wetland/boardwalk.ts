@@ -1,7 +1,7 @@
 import { ExtrudeGeometry, Shape, type Group } from "three";
 import { GLOW, type PaintKit, type Vec3 } from "../harbor/harbor-paint.js";
 import { TIMBER, stamp } from "./marsh-materials.js";
-import { BANK, DECK, HALF_WIDTH, HALL, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
+import { BANK, DECK, HALF_WIDTH, HALL, JETTY, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
 
 const BEAM = 0x733e27;
 const POST = 0x8a5233;
@@ -90,7 +90,8 @@ export function fittings(kit: PaintKit, model: Group): void {
   for (const side of [-1, 1]) {
     let last: Vec3 | undefined;
     for (let u = -51; u <= 51; u += 3) {
-      if (Math.abs(u - HALL.u) < 8 || (side > 0 && Math.abs(u - PIER.u) < 4)) {
+      if (Math.abs(u - HALL.u) < 8 || (side > 0 && Math.abs(u - PIER.u) < 4)
+        || (side < 0 && Math.abs(u - JETTY.u) < 3.6)) {
         last = undefined;
         continue;
       }
