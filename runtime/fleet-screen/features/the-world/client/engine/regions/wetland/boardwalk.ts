@@ -1,11 +1,11 @@
-import { BoxGeometry } from "three";
+import { ExtrudeGeometry, Shape, type Group } from "three";
 import { GLOW, type PaintKit, type Vec3 } from "../harbor/harbor-paint.js";
+import { TIMBER, stamp } from "./marsh-materials.js";
 import { BANK, DECK, HALF_WIDTH, HALL, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
 
 const BEAM = 0x733e27;
-const GOLD = 0xffb647;
-const ROOF = 0x234c70;
-const PLANKS = [0xd88c4a, 0xe6a15b, 0xc47a43, 0xd99654];
+const POST = 0x8a5233;
+const PLANKS = [0xc98d56, 0xdaa36a, 0xb27746, 0xcf965c, 0xa66f45];
 
 function ringPoint(i: number, radius: number, y: number): Vec3 {
   const a = (i + 0.5) * Math.PI / 4;
@@ -23,23 +23,30 @@ export function skyline(kit: PaintKit): void {
   kit.box(BEAM, [HALL.u, DECK - 0.34, HALL.v], [13.8, 0.32, 13.8]);
 }
 
-function lantern(kit: PaintKit, u: number, y: number, v: number): void {
-  kit.cylinder(BEAM, [u, y - 0.54, v], 0.39, 0.26, 0.2, 8);
-  kit.ball(0xff962e, [u, y, v], [0.84, 1.07, 0.84], 10, undefined, GLOW);
-  kit.cylinder(GOLD, [u, y + 0.47, v], 0.3, 0.36, 0.13);
-  kit.cone(ROOF, [u, y + 0.68, v], 0.58, 0.34, 8);
-  kit.ball(GOLD, [u, y + 0.86, v], [0.18, 0.24, 0.18], 6);
+function lantern(kit: PaintKit, model: Group, u: number, y: number, v: number, tassel: boolean): void {
+  stamp(kit, model, "LanternPaper", [u, y, v], undefined, undefined, GLOW);
+  stamp(kit, model, "LanternFrame", [u, y, v]);
+  if (tassel) stamp(kit, model, "Tassel", [u, y - 0.65, v]);
 }
 
-function pavilion(kit: PaintKit): void {
-  columns.forEach(({ angle }, i) => {
+function pavilion(kit: PaintKit, model: Group): void {
+  for (let i = 0; i < columns.length; i++) {
     const [x, , z] = ringPoint(i, 8.25, 0);
-    kit.rod(BEAM, [x, 6.97, z], [x, 6.04, z], 0.04);
-    lantern(kit, x, 5.42, z);
-    kit.box(0xd03924, [x, 4.49, z], [0.11, 0.72, 0.11], [0, -angle, 0]);
-  });
-  kit.rod(BEAM, [HALL.u, 6.94, HALL.v], [HALL.u, 5.65, HALL.v], 0.06);
-  lantern(kit, HALL.u, 5.1, HALL.v);
+    kit.rod(BEAM, [x, 6.97, z], [x, 6.5, z], 0.04);
+    lantern(kit, model, x, 5.42, z, true);
+  }
+  kit.rod(BEAM, [HALL.u, 6.94, HALL.v], [HALL.u, 6.2, HALL.v], 0.06);
+  lantern(kit, model, HALL.u, 5.1, HALL.v, true);
+}
+
+/** Eased upper edges catch the light and leave a dark seam between neighbours. */
+function plankGeometry(width: number, length: number): ExtrudeGeometry {
+  const w = width / 2;
+  const plank = new ExtrudeGeometry(new Shape()
+    .moveTo(-w, -0.1).lineTo(w, -0.1).lineTo(w, 0.065).lineTo(w - 0.035, 0.1).lineTo(0.035 - w, 0.1).lineTo(-w, 0.065),
+  { depth: length, bevelEnabled: false });
+  plank.translate(0, 0, -length / 2);
+  return plank;
 }
 
 // Bend both ends of each plank onto the exact same curve as the walking surface.
@@ -47,34 +54,39 @@ function planks(kit: PaintKit): void {
   for (let i = 0; i < 4 * BANK; i++) {
     const u = -BANK + (i + 0.5) / 2;
     const width = Math.abs(u - HALL.u) < HALL.half ? HALL.half : HALF_WIDTH;
-    const plank = new BoxGeometry(0.484, 0.2, 2 * width + noise(i, 20) * 0.08);
+    const plank = plankGeometry(0.488, 2 * width + noise(i, 20) * 0.08);
     const p = plank.getAttribute("position");
     for (let j = 0; j < p.count; j++) {
       const x = u + p.getX(j);
       p.setXYZ(j, x, deckY(x) + p.getY(j) - 0.1, centerV(x) + p.getZ(j));
     }
     plank.computeVertexNormals();
-    kit.geometry(plank, PLANKS[Math.floor(noise(i, 14) * PLANKS.length)]!);
+    kit.geometry(plank, PLANKS[Math.floor(noise(i, 14) * PLANKS.length)]!,
+      undefined, undefined, undefined, TIMBER);
     for (const side of [-1, 1]) {
-      kit.cylinder(0x744125, [u, deckY(u), centerV(u) + side * (width - 0.48)], 0.048, 0.048, 0.018, 5);
+      kit.cylinder(0x4a3428, [u, deckY(u), centerV(u) + side * (width - 0.48)], 0.048, 0.048, 0.018, 5);
     }
   }
   const start = centerV(PIER.u) + HALF_WIDTH;
   const step = (PIER.end - start) / 21;
   for (let i = 0; i < 21; i++) {
-    kit.box(PLANKS[i % 4]!, [PIER.u, DECK - 0.1, start + step * (i + 0.5)], [PIER.half * 2, 0.2, step - 0.018]);
+    kit.geometry(plankGeometry(step - 0.012, PIER.half * 2), PLANKS[i % PLANKS.length]!,
+      [PIER.u, DECK - 0.1, start + step * (i + 0.5)], [0, Math.PI / 2, 0], undefined, TIMBER);
   }
 }
 
-function bollard(kit: PaintKit, u: number, v: number, top: number): void {
-  kit.cylinder(BEAM, [u, top / 2, v], 0.19, 0.24, top);
-  kit.cylinder(0xffc080, [u, top, v], 0.2, 0.2, 0.08);
-  kit.cylinder(0xe6b064, [u, top - 0.19, v], 0.21, 0.21, 0.15);
+function bollard(kit: PaintKit, model: Group, u: number, v: number, top: number): void {
+  kit.cylinder(POST, [u, (top - 0.45) / 2, v], 0.19, 0.23, top - 0.45, 10);
+  stamp(kit, model, "BollardCap", [u, top, v], [0, u * 1.7, 0]);
 }
 
 export function boardwalk(kit: PaintKit): void {
   planks(kit);
-  pavilion(kit);
+}
+
+/** Posts, twisted ropes and paper lanterns, placed once the model file is ready. */
+export function fittings(kit: PaintKit, model: Group): void {
+  pavilion(kit, model);
   for (const side of [-1, 1]) {
     let last: Vec3 | undefined;
     for (let u = -51; u <= 51; u += 3) {
@@ -85,22 +97,24 @@ export function boardwalk(kit: PaintKit): void {
       const v = centerV(u) + side * (HALF_WIDTH - 0.16);
       const top = deckY(u) + 1.06;
       const isLamp = lamps.some((l) => l.u === u && l.v === v);
-      if (!isLamp) bollard(kit, u, v, top);
-      const end: Vec3 = [u, top - 0.2, v];
+      if (!isLamp) bollard(kit, model, u, v, top);
+      const end: Vec3 = [u, top - 0.22, v];
       if (last) {
-        const mid: Vec3 = [u - 1.5, (last[1] + end[1]) / 2 - 0.25, (v + last[2]) / 2];
-        kit.rod(0xf0bd74, last, mid, 0.05);
-        kit.rod(0xf0bd74, mid, end, 0.05);
+        const [lu, ly, lv] = last;
+        const run = Math.hypot(u - lu, v - lv);
+        kit.frame(lu, ly, lv, -Math.atan2(v - lv, u - lu), () => {
+          stamp(kit, model, "RopeSpan", [0, 0, 0], [0, 0, Math.atan2(end[1] - ly, run)], [Math.hypot(run, end[1] - ly) / 3, 1, 1]);
+        });
       }
       last = end;
     }
     for (const v of [14, 18, 22.7]) {
       if (side < 0 && v === 22.7) continue;
-      bollard(kit, PIER.u + side * 2.8, v, 2);
+      bollard(kit, model, PIER.u + side * 2.8, v, 2);
     }
   }
   for (const { u, v } of lamps) {
-    bollard(kit, u, v, deckY(u) + 1.72);
-    lantern(kit, u, deckY(u) + 2.3, v);
+    bollard(kit, model, u, v, deckY(u) + 1.72);
+    lantern(kit, model, u, deckY(u) + 2.36, v, false);
   }
 }
