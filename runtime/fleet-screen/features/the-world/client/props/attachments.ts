@@ -125,9 +125,7 @@ export class PropAttachments {
         const model = template.clone();
         model.scale.multiplyScalar(prop.scale ?? 1);
         if (prop.offset) model.position.fromArray(prop.offset);
-        if (item.style && item.style.level > 1) {
-          item.finish = applyPropFinish(model, id, item.style.level, item.style.color);
-        }
+        item.finish = applyPropFinish(model, id, item.style?.level ?? 1, item.style?.color ?? 0);
         node.add(model);
         const bounds = item.bounds.setFromObject(model);
         const shape = bounds.clone();
@@ -161,7 +159,7 @@ export class PropAttachments {
   }
 
   update(center: Vector3, yaw: number, offset: Vector4, stretch: Vector4, pitch: number, bounce: number,
-    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number, loop = 0, reduced = false) {
+    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number, loop = 0, reduced = false, night = 0) {
     this.root.position.copy(center);
     this.root.rotation.y = yaw;
     // Invert the shader's toLocal transform (yaw, roll, pitch, then stretch).
@@ -185,7 +183,7 @@ export class PropAttachments {
       buddy.node.rotation.y = angle;
     }
     for (const item of this.slots.values()) {
-      item.finish?.update(time, reduced, loop);
+      item.finish?.update(time, reduced, loop, night);
       item.effect?.update(time, reduced, loop);
     }
     if (!this.steps.length) return;

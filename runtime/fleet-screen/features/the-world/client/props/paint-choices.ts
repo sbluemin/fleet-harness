@@ -75,7 +75,7 @@ export async function playPropEffect(prop: WorldProp, style: PropFinish, canvas:
     effect.dispose();
     return;
   }
-  const finish = applyPropFinish(model, prop.id, style.level === 1 ? 2 : style.level, style.color);
+  const finish = applyPropFinish(model, prop.id, style.level, style.color);
   const context = canvas.getContext("2d");
   const start = performance.now();
   let last = -Infinity;
