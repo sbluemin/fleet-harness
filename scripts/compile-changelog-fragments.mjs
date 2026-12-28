@@ -35,7 +35,12 @@ function main() {
     }
 
     const fragments = readFragments(options.fragmentsDir);
-    const entries = validateFragments(fragments);
+    const topic = options.check && options.fragmentsDir === DEFAULT_FRAGMENTS_DIR
+      ? readTopic(options.checkBranch) : null;
+    const entries = fragments.flatMap((fragment) => {
+      const added = topic && !topic.baseFiles.has(`${DEFAULT_FRAGMENTS_DIR}/${fragment.name}`);
+      return parseFragment(fragment, added ? topic.branch : null);
+    });
 
     if (entries.length === 0 && !options.allowEmpty) {
       throw new Error('No changelog fragments found. Add .changelog.d/*.md or pass --allow-empty.');
@@ -66,7 +71,7 @@ function parseArgs(args) {
     allowEmpty: false,
     changelogKoPath: DEFAULT_CHANGELOG_KO,
     changelogPath: DEFAULT_CHANGELOG,
-    check: false,
+    checkBranch: null,
     date: new Date().toISOString().slice(0, 10),
     dryRun: false,
     fragmentsDir: DEFAULT_FRAGMENTS_DIR,
@@ -77,11 +82,11 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--allow-empty') options.allowEmpty = true;
-    else if (arg === '--check') options.check = true;
     else if (arg === '--dry-run') options.dryRun = true;
-    else if (arg === '--name-for-branch') {
+    else if (arg === '--name-for-branch' || arg === '--check') {
       const value = readOptionalValue(args, index + 1);
-      options.nameForBranch = value ?? '';
+      if (arg === '--check') options.checkBranch = value ?? '';
+      else options.nameForBranch = value ?? '';
       if (value !== null) index += 1;
     }
     else if (arg === '--rewrite-history') options.rewriteHistory = readOptionValue(args, (index += 1), arg);
@@ -92,6 +97,7 @@ function parseArgs(args) {
     else if (arg === '--fragments-dir') options.fragmentsDir = readOptionValue(args, (index += 1), arg);
     else throw new Error(`Unknown option: ${arg}`);
   }
+  options.check = options.checkBranch !== null;
   if (options.rewriteHistory) {
     if (options.nameForBranch !== null || options.check || options.dryRun || options.version || options.allowEmpty) throw new Error('Editorial rewrite cannot be combined with release or validation modes.');
     return options;
@@ -178,15 +184,31 @@ export function branchFragmentName(branch) {
   return name;
 }
 
-function readCurrentBranch() {
+function readCurrentBranch(optional = false) {
   let branch = '';
   try {
-    branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim();
+    branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8', stdio: 'pipe' }).trim();
   } catch {
+    if (optional) return '';
     throw new Error('Could not read the current git branch. Pass it explicitly: --name-for-branch <branch>.');
   }
-  if (!branch) throw new Error('HEAD is detached, so there is no branch to derive a name from. Pass it explicitly: --name-for-branch <branch>.');
+  if (!branch && !optional) throw new Error('HEAD is detached, so there is no branch to derive a name from. Pass it explicitly: --name-for-branch <branch>.');
   return branch;
+}
+
+// Compare the working files (including staged and untracked notes) to the same fork point as PR CI.
+function readTopic(destination) {
+  const branch = destination || readCurrentBranch(true);
+  if (!branch || branch === 'canary' || branch === 'main' || branch.startsWith('sync/')) return null;
+  let base;
+  try {
+    base = execFileSync('git', ['merge-base', 'origin/canary', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  } catch {
+    console.warn('No merge base with origin/canary. Skipping PR branch comparison.');
+    return null;
+  }
+  const files = execFileSync('git', ['ls-tree', '-r', '--name-only', base, '--', DEFAULT_FRAGMENTS_DIR], { encoding: 'utf8' });
+  return { branch, baseFiles: new Set(files.split('\n')) };
 }
 
 function readFragments(fragmentsDir) {
@@ -213,12 +235,8 @@ function compareFragmentNames(left, right) {
   return left < right ? -1 : 1;
 }
 
-function validateFragments(fragments) {
-  return fragments.flatMap((fragment) => parseFragment(fragment));
-}
-
-function parseFragment(fragment) {
-  const body = readFragmentBody(fragment);
+function parseFragment(fragment, headBranch) {
+  const body = readFragmentBody(fragment, headBranch);
   const lines = body.split(/\r?\n/);
   const entries = [];
   let product = null;
@@ -257,7 +275,11 @@ function parseFragment(fragment) {
 }
 
 // The branch frontmatter is what makes a stale or hand-invented filename a loud failure instead of a silent one.
-function readFragmentBody(fragment) {
+function readFragmentBody(fragment, headBranch) {
+  const headName = headBranch && branchFragmentName(headBranch);
+  if (headName && fragment.name !== headName) {
+    throw new Error(`${fragment.name}: PR branch "${headBranch}" requires ${headName}. Check the added fragments and their branch: values.`);
+  }
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(fragment.content);
   if (fragment.name === CANARY_FRAGMENT_NAME) {
     if (match) throw new Error(`${CANARY_FRAGMENT_NAME}: direct-canary fragments must not declare branch frontmatter.`);
@@ -268,6 +290,9 @@ function readFragmentBody(fragment) {
   if (frontmatterLines.length !== 1 || !frontmatterLines[0].startsWith('branch:')) throw new Error(`${fragment.name}: frontmatter must contain exactly one branch: value.`);
   const branch = frontmatterLines[0].slice('branch:'.length).trim();
   if (!branch) throw new Error(`${fragment.name}: frontmatter branch: value is empty.`);
+  if (headBranch && branch !== headBranch) {
+    throw new Error(`${fragment.name}: branch "${branch}" must match PR branch "${headBranch}" exactly.`);
+  }
   const expected = branchFragmentName(branch);
   if (expected !== fragment.name) throw new Error(`${fragment.name}: branch "${branch}" derives ${expected}. Rename the file, or correct the branch: value.`);
   return match[2];
