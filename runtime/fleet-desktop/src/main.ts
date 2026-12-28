@@ -2644,7 +2644,7 @@ async function boot(): Promise<void> {
       },
       startOrAdopt: async (report) => {
         // 통합 사이드바에는 집 Console이 필요하다. WSL로 들어갈 때만 설치된 버전을 우선하며
-        // 설치본이 없거나 API가 맞지 않으면 아래 필수 설치·복구 경로를 그대로 거친다.
+        // 기존 웹 패키지의 Core 전환과 설치본 부재·API 불일치에 대한 설치·복구는 그대로 거친다.
         // 미룬 업데이트는 화면이 열린 뒤 따로 준비하고, 여기서는 지난번에 준비된 것만 켜기 전에 바꿔 넣는다.
         skipNextPackagedReleaseCheck = applyPreparedConsole = startupId !== null && startupId !== HOME_CONNECTION_ID;
         try {
@@ -2939,7 +2939,8 @@ async function resolvePackagedRuntime(
     }
     const installed = readInstalledPackage(runtimePaths.latest);
     const installedVersion = installed?.version ?? null;
-    if (!options.skipReleaseCheck || !installedVersion) {
+    // WSL 시작도 첫 패키지 전환은 이번에 한다. Core의 일반 버전 갱신만 다음 시작으로 미룬다.
+    if (!options.skipReleaseCheck || !installedVersion || installed?.name === CONSOLE_PACKAGE_NAME) {
       const result = await releases.check(installedVersion ?? "", installed?.name);
       const decision = selectPackagedConsoleProcurement(result, installedVersion);
       if (decision.action === "refuse") throw new Error("console_runtime_unavailable");
