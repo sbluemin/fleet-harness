@@ -4,6 +4,7 @@ import { alpineSledActivity } from "./alpine-sled/index.js";
 import { bathSaltsActivity } from "./bath-salts/index.js";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
+import { canyonGlideActivity } from "./canyon-glide/index.js";
 import { constellationActivity } from "./constellation/index.js";
 import { forestSwingActivity } from "./forest-swing/index.js";
 import { galleryAt } from "./gallery/index.js";
@@ -43,6 +44,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   wetlandDragonboatActivity,
   steleStoryActivity,
   canyonEchoActivity,
+  canyonGlideActivity,
   stoneTowerActivity,
   alpineSledActivity,
   harborSurfActivity,
