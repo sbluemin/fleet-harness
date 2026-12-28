@@ -4,7 +4,16 @@ import { BRIDGE_DECK_HALF, BRIDGE_END_Z, GORGE_WATER_Y, PLATEAU_Y, bridgeDeckY, 
 import { NEEDLES, NEEDLE_R, NEEDLE_TOP, PERCH, TOWER } from "./glide-courses.js";
 
 const MEADOW_Y = 0.56;
-const ROCKS = [...BUTTES, ...ISLANDS, ...MOUTH_PILLARS, FALLS_PILLAR];
+/** 암봉 모델(`KitMerge.butte`)의 높이 십분위마다 가장 튀어나온 폭. 밑자락이 넓고 위로 갈수록 좁다. */
+const BUTTE_PROFILE = [1.21, 1.18, 1, 0.97, 0.95, 0.94, 0.86, 0.87, 0.79, 0.75];
+const ROCKS = [...BUTTES, ...ISLANDS, ...MOUTH_PILLARS, { ...FALLS_PILLAR, r: FALLS_PILLAR.r * 1.3 }].map((b) => {
+  let foot = Infinity;
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    foot = Math.min(foot, canyonHeight(b.x + Math.cos(a) * b.r, b.z + Math.sin(a) * b.r, MEADOW_Y));
+  }
+  return { x: b.x, z: b.z, top: b.top, foot, width: b.r * 0.95 * (1 - (b.taper * Math.max(0, foot) * 0.75) / b.top) };
+});
 /** 날개 끝과 몸이 차지하는 반폭. */
 const BODY = 0.7;
 /** 발에서 돛 꼭대기까지. */
@@ -50,7 +59,8 @@ export function glideOverWater(x: number, z: number): boolean {
 export function glideBlocked(x: number, y: number, z: number, pad = BODY, sail = SAIL): boolean {
   for (const b of ROCKS) {
     if (y > b.top + 0.3) continue;
-    const r = b.r * (1 - b.taper * Math.max(0, y / b.top)) * 0.96 + pad;
+    const level = Math.floor(((y - b.foot) / (b.top - b.foot)) * BUTTE_PROFILE.length);
+    const r = b.width * BUTTE_PROFILE[Math.max(0, Math.min(BUTTE_PROFILE.length - 1, level))]! + pad;
     if ((x - b.x) ** 2 + (z - b.z) ** 2 < r * r) return true;
   }
   if (y < NEEDLE_TOP) {
