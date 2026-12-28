@@ -1,34 +1,32 @@
 import type { RenderOutfit } from "../../the-world/shared/prop-outfit.js";
 import { Color, Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
-import { propLight, propShine } from "../../the-world/client/props/prop-finish.js";
+import { propFragment, propVertex } from "../../the-world/client/props/prop-finish.js";
 import { isPropEffect } from "../../the-world/client/props/prop-effects.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
 import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "./admiral-3d-glsl.js";
 
+// Both sources use Three's shader names. Declare them here so every renderer compiles the same code.
 const vertex = `#version 300 es
+#define varying out
+#define USE_COLOR_ALPHA
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
-layout(location=2) in vec3 color;
-uniform mat4 model;
-uniform mat4 vp;
-out vec3 lit;
-out vec3 localPos;
-${propLight}
-void main() {
-  gl_Position = vp * model * vec4(position, 1.);
-  vec3 n = normalize(mat3(model) * normal);
-  localPos = position;
-  lit = propLit(color, n);
-}`;
-const fragment = `#version 300 es
+layout(location=2) in vec4 color;
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+${propVertex}`;
+const fragmentHead = `#version 300 es
 precision highp float;
-in vec3 lit;
-in vec3 localPos;
-${propShine}
+#define varying in
 out vec4 pixel;
-void main() { pixel = vec4(propGlow(lit, localPos), 1.); }`;
+#define gl_FragColor pixel
+vec3 sceneColor(vec3 display) { return display; }
+`;
+const fragment = `${fragmentHead}
+uniform vec3 cameraPosition;
+${propFragment}`;
 
-// Effects use Three's shader names. Declare them here so both renderers compile the same source.
 const effectVertex = `#version 300 es
 #define varying out
 layout(location=0) in vec3 position;
@@ -37,14 +35,6 @@ layout(location=2) in vec2 uv;
 uniform mat4 projectionMatrix;
 uniform mat4 modelViewMatrix;
 `;
-const effectFragment = `#version 300 es
-precision highp float;
-#define varying in
-out vec4 pixel;
-#define gl_FragColor pixel
-vec3 sceneColor(vec3 display) { return display; }
-`;
-
 function link(gl: WebGL2RenderingContext, sources: readonly [string, string]) {
   const program = gl.createProgram()!;
   sources.forEach((code, i) => {
@@ -73,7 +63,7 @@ function prepareEffect(gl: WebGL2RenderingContext, mesh: Mesh, programs: Map<str
   const material = mesh.material as ShaderMaterial;
   const key = material.vertexShader + material.fragmentShader;
   if (!programs.has(key)) {
-    programs.set(key, link(gl, [effectVertex + material.vertexShader, effectFragment + material.fragmentShader]));
+    programs.set(key, link(gl, [effectVertex + material.vertexShader, fragmentHead + material.fragmentShader]));
   }
   // A signature that fails to compile here leaves the accessory itself visible.
   const program = programs.get(key);
@@ -147,17 +137,17 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
   camera.position.set(0, 0, 3.38).applyQuaternion(camera.quaternion);
   camera.position.y += .11;
   camera.updateMatrixWorld();
-  const vp = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const program = link(gl, [vertex, fragment]);
   if (!program) {
     props.dispose();
     throw new Error("Could not link prop shader");
   }
-  const matrix = gl.getUniformLocation(program, "model");
+  const matrix = gl.getUniformLocation(program, "modelMatrix");
   const finish = gl.getUniformLocation(program, "finish");
-  const plain = new Vector4(-1, 0, 0, 0);
   const dye = gl.getUniformLocation(program, "dye");
-  const projection = gl.getUniformLocation(program, "vp");
+  const projection = gl.getUniformLocation(program, "projectionMatrix");
+  const viewing = gl.getUniformLocation(program, "viewMatrix");
+  const eye = gl.getUniformLocation(program, "cameraPosition");
   const meshes: { mesh: Mesh; paint: Vector4; pigment: Color; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }[] = [];
   const programs = new Map<string, WebGLProgram | null>();
   const effects: EffectMesh[] = [];
@@ -173,14 +163,13 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
     const pos = g.getAttribute("position");
     const normal = g.getAttribute("normal");
     const tint = g.getAttribute("color");
-    const base = mesh.material.color;
     const count = g.index?.count ?? pos.count;
-    const data = new Float32Array(count * 9);
+    const data = new Float32Array(count * 10);
     for (let i = 0; i < count; i++) {
       const k = g.index?.getX(i) ?? i;
+      // Models without alpha keep the plain finish.
       data.set([pos.getX(k), pos.getY(k), pos.getZ(k), normal.getX(k), normal.getY(k), normal.getZ(k),
-        (tint?.getX(k) ?? 1) * (base?.r ?? 1), (tint?.getY(k) ?? 1) * (base?.g ?? 1),
-        (tint?.getZ(k) ?? 1) * (base?.b ?? 1)], i * 9);
+        tint?.getX(k) ?? 1, tint?.getY(k) ?? 1, tint?.getZ(k) ?? 1, tint?.itemSize === 4 ? tint.getW(k) : 1], i * 10);
     }
     const vao = gl.createVertexArray()!;
     const buffer = gl.createBuffer()!;
@@ -189,10 +178,9 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     for (let i = 0; i < 3; i++) {
       gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, 12 * i);
+      gl.vertexAttribPointer(i, i === 2 ? 4 : 3, gl.FLOAT, false, 40, 12 * i);
     }
-    const paint = mesh.material instanceof ShaderMaterial ? mesh.material.uniforms.finish!.value : plain;
-    const pigment = mesh.material instanceof ShaderMaterial ? mesh.material.uniforms.dye!.value : new Color();
+    const { finish: { value: paint }, dye: { value: pigment } } = (mesh.material as ShaderMaterial).uniforms as { finish: { value: Vector4 }; dye: { value: Color } };
     meshes.push({ mesh, paint, pigment, vao, buffer, count });
   });
   gl.bindVertexArray(null);
@@ -209,7 +197,9 @@ export async function createPropPainter(gl: WebGL2RenderingContext, outfit: Rend
       props.showPortraitStep(r.offY);
       root.updateMatrixWorld();
       gl.useProgram(program);
-      gl.uniformMatrix4fv(projection, false, vp.elements);
+      gl.uniformMatrix4fv(projection, false, camera.projectionMatrix.elements);
+      gl.uniformMatrix4fv(viewing, false, camera.matrixWorldInverse.elements);
+      gl.uniform3f(eye, camera.position.x, camera.position.y, camera.position.z);
       for (const { mesh, paint, pigment, vao, count } of meshes) {
         if (!visible(mesh)) continue;
         gl.uniform3f(dye, pigment.r, pigment.g, pigment.b);

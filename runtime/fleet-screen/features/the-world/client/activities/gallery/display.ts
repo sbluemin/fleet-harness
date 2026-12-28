@@ -154,7 +154,8 @@ export function createDisplay(materials: NavalMaterials) {
       }
     },
     update(night: number, elapsed: number, reduced: boolean) {
-      for (const effect of finishes) effect.update(elapsed, reduced);
+      // The case lights stay on, so exhibits dim less than the plaza.
+      for (const effect of finishes) effect.update(elapsed, reduced, 0, night * .4);
       for (const surface of surfaces) {
         const glow = surface.name === "limestone" ? .17 : surface.name === "oak" ? .095 : .036;
         surface.emissive.setRGB(glow * night, glow * night * .62, glow * night * .32);
