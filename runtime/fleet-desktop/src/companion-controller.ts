@@ -897,7 +897,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const panel = screen?.panel;
     if (!panel || panel.isDestroyed()) return;
     if (nativeDialogGuardDepth > 0) panel.setAlwaysOnTop(false);
-    else panel.setAlwaysOnTop(true, "floating");
+    // Windows의 floating은 작업 표시줄 바로 뒤에 선다. 전체 화면 앱이 앞이면 작업 표시줄과 함께 그 앱 뒤로 내려간다.
+    else panel.setAlwaysOnTop(true, platform === "win32" ? "screen-saver" : "floating");
     if (platform === "darwin") panel.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   };
 
