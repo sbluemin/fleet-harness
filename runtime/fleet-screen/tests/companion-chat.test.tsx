@@ -1319,6 +1319,18 @@ describe("mountScreen in a floating window", () => {
     await flushUi();
     expect(shownAsk()).toBe("shared");
 
+    // A drag step only slides the card. Any later change still puts it where the window's owner says, even back at the start.
+    const card = root.querySelector<HTMLElement>("[data-companion-chat-root]")!;
+    const at = () => [card.style.left, card.style.top];
+    const { x, y } = target.card;
+    act(() => handle!.setTarget({ ...structuredClone(target), card: { ...target.card, x: x + 40, y: y + 15 } }));
+    expect(at()).toEqual([`${x + 40}px`, `${y + 15}px`]);
+    expect(shownAsk()).toBe("shared");
+    act(() => handle!.setTarget({ ...structuredClone(target), enlarge: "can" }));
+    expect(at()).toEqual([`${x}px`, `${y}px`]);
+    act(() => handle!.setTarget(structuredClone(target)));
+    await flushUi();
+
     // Reopening before the Commodore's questions arrive keeps the unsent answer.
     let release = () => {};
     viewGate = new Promise((resolve) => { release = resolve; });

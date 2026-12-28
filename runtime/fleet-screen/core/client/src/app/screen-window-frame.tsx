@@ -493,6 +493,18 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   zoomRef.current = zoom;
   const hopPlaceRef = useRef(hopPlace);
   hopPlaceRef.current = hopPlace;
+  useLayoutEffect(() => {
+    state.onSlide((card) => {
+      const shell = shellRef.current;
+      // 자라는 면은 카드와 따로 그린다. 그동안은 함께 다시 그린다.
+      if (!shell || shell.dataset.form !== "chat" || shell.dataset.growing) return false;
+      const { left, top } = cardStyle(card, zoomRef.current);
+      shell.style.left = `${left}px`;
+      shell.style.top = `${top}px`;
+      return true;
+    });
+    return () => state.onSlide(null);
+  }, [state]);
   const handleShellPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const shell = shellRef.current;
     const move = onMoveRef.current;
@@ -681,13 +693,21 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const cardShown = open || closingChat || holdingQuick;
   // 돌아가는 제독을 담으려고 창이 넓어지면 같은 화면 자리도 창 안의 좌표는 달라진다.
   const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
+  // 끄는 걸음은 React를 거치지 않고 카드를 옮긴다. React가 마지막에 그린 자리로 돌아오면 스타일을 다시 쓰지 않으므로 여기서 맞춘다.
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || deckPlace) return;
+    const { left, top } = cardStyle(shownCard, zoom);
+    shell.style.left = `${left}px`;
+    shell.style.top = `${top}px`;
+  });
   const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
   const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
     : open && !decking && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
   const { flowRequest, enlarge } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
-  // 끄는 동안은 예외다. 창과 카드가 함께 움직이는 박자가 이 그리기에 맞춰져 있다.
+  // 끌기를 시작하고 놓을 때는 새로 그린다. 그 사이의 걸음은 카드만 옮긴다(`onSlide`).
   const dragStep = dragging ? ui.card : null;
   const windowChat = useMemo(() => ({
     host, talk: chatTalk, flowRequest, enlarge, quickSide: chatSide,
