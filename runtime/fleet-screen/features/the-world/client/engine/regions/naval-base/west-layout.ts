@@ -1,4 +1,4 @@
-import { MAILBOX_YAW, NOTICE_BOARD_YAW, ROUNDTABLE_YAW } from "../../plaza-layout.js";
+import { ROUNDTABLE_YAW } from "../../plaza-layout.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
 import { wallSetback } from "./woods-layout.js";
 
@@ -31,10 +31,7 @@ export const barracks = [
   quarters("House", "C", 331, 35.5, -right),
 ];
 
-export const avenue: Prop[] = [
-  { model: "Border", x: 373, z: -21.2 },
-  { model: "Border", x: 373, z: -11.8 },
-];
+export const avenue: Prop[] = [];
 /** 가로수와 화단. 모델은 greens.ts가 따로 그리고, 충돌과 차폐는 아래에서 함께 잰다. */
 export const plantings: Prop[] = [];
 for (const side of [-1, 1]) {
@@ -67,11 +64,8 @@ export const furniture: Prop[] = [
   { model: "Court", ...base.snowman },
 ];
 
-// The three facades face local -X. The table is authored on the seat axes.
+// The table is authored on the seat axes. The plaza owns the other fixtures.
 export const fixtures: Prop[] = [
-  { model: "Board", ...base.noticeBoard, yaw: right + NOTICE_BOARD_YAW },
-  { model: "Belfry", ...base.paradeBell, yaw: right },
-  { model: "Postbox", ...base.mailbox, yaw: right + MAILBOX_YAW },
   { model: "Council", ...base.roundtable, yaw: ROUNDTABLE_YAW },
 ];
 

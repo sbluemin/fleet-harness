@@ -1,6 +1,6 @@
 /** 동화풍 원형 화단. */
 
-import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../regions/naval-base/layout.js";
+import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -441,12 +441,8 @@ export function placePlazaFlowerbeds(ctx: SceneContext, pass: WorldRebuildPass):
 
   // 넓힌 중앙 길드 광장 장식 화단 12기 (부드러운 다층 잎 + 차분한 파스텔 꽃송이, 야간 감광 연동)
   {
-    const { x, z } = NAVAL_BASE_LAYOUT.spawn;
-    const plazaFlowerbeds: readonly [number, number, number][] = NAVAL_BASE_ENABLED ? [
-      [x - 6, z + 3, 0.96], [x + 6, z + 3, 0.96],
-      [x - 8, z - 3, 0.92], [x + 8, z - 3, 0.92],
-      [x - 12, z - 10, 0.94], [x + 12, z - 10, 0.94],
-    ] : [
+    // 기지의 같은 자리에는 광장 모델의 돌 화분이 놓인다.
+    const plazaFlowerbeds: readonly [number, number, number][] = NAVAL_BASE_ENABLED ? [] : [
       [-4.1, 2.1, 0.96],
       [-2.0, 4.6, 0.90],
       [3.1, -5.6, 0.94],

@@ -1,3 +1,5 @@
+import { MAILBOX_YAW, NOTICE_BOARD_YAW } from "../../../plaza-layout.js";
+import { NAVAL_BASE_LAYOUT as base } from "../layout.js";
 import type { NavalFootprint } from "../structures.js";
 
 /** 광장과 부두 앞의 월드 좌표(m). 모델은 북쪽(-z)을 등지고 남쪽(+z)을 본다. */
@@ -52,6 +54,26 @@ const lanterns = [
   [354, -44.8], [368, -44.8], [354.8, -5.6], [366.2, -5.6], [355.6, 6.9], [365.6, 6.9],
   [386.6, -40], [386.6, -9.6], [386.6, 9.2],
 ] as const;
+/** 시작 자리를 감싸는 대로변. 등은 실내 조명 목록과 계절 장식도 함께 쓴다. */
+const { spawn } = base;
+export const AVENUE_LANTERNS = [-1, 1].flatMap(side => [
+  { x: spawn.x + side * 9, z: spawn.z + 3 }, { x: spawn.x + side * 12, z: spawn.z - 12 },
+]);
+export const PLANTERS = [-1, 1].flatMap(side => [
+  { model: "PlanterB", x: spawn.x + side * 6, z: spawn.z + 3 },
+  { model: "PlanterA", x: spawn.x + side * 8, z: spawn.z - 3 },
+  { model: "PlanterA", x: spawn.x + side * 12, z: spawn.z - 10 },
+]);
+const hedges = [{ x: 373, z: -21.2 }, { x: 373, z: -11.8 }] as const;
+/** 부두 입구(z -35~-25)와 작전대에서 항모가 보이는 구간은 비우거나 낮게 둔다. */
+const mooring = [
+  { model: "Cargo", x: 388.2, z: -41.8, r: 0.7 }, { model: "Ring", x: 388.7, z: -38.2, r: 0.42 },
+  { model: "Coil", x: 388.3, z: -22.3 }, { model: "Capstan", x: 388, z: -16.7, r: 0.72 },
+  { model: "Coil", x: 388.4, z: -11.3 }, { model: "Pots", x: 388.2, z: -7.3, r: 0.6 },
+  { model: "Reel", x: 388.3, z: -2.7, r: 0.5 }, { model: "Ring", x: 388.7, z: 2, r: 0.42 },
+  { model: "Cargo", x: 388.2, z: 6.8, r: 0.7 }, { model: "Pots", x: 388.2, z: 11.3, r: 0.6 },
+  { model: "Coil", x: 388.4, z: 16.1 }, { model: "Dinghy", x: 388, z: 22.4, r: 0.7 },
+] as const;
 const benches = [
   { x: 386.7, z: -19.1, yaw: east }, { x: 386.7, z: -0.4, yaw: east }, { x: 386.7, z: 18.4, yaw: east },
   { x: 353.6, z: 0.6, yaw: east }, { x: 367.4, z: -2.6, yaw: west }, { x: 360.5, z: -6.9 + 0.2, yaw: 0 },
@@ -62,6 +84,9 @@ const boxes = [
   { x: 320, z: -55.2, yaw: 0 },
 ] as const;
 
+/** 주 부두 의자는 신호탑과 먼바다 사이를 본다. 앉는 자리의 시선과 같다. */
+const PIER_SEAT_YAW = Math.atan2(28.8, -4);
+
 export const PLAZA_SITES: readonly PlazaSite[] = [
   { model: "Fountain", ...FOUNTAIN },
   { model: "Cafe", ...CAFE },
@@ -70,26 +95,46 @@ export const PLAZA_SITES: readonly PlazaSite[] = [
   ...STREET_TREES.map(({ x, z }) => ({ model: "Pit", x, z })),
   ...FLAGS.map(({ x, z }) => ({ model: "Mast", x, z })),
   ...tables.map(([x, z], i) => ({ model: "Table", x, z, yaw: i * 0.7 })),
-  ...lanterns.map(([x, z]) => ({ model: "Lantern", x, z, yaw: x > 380 ? east : 0 })),
+  ...lanterns.map(([x, z]) => ({ model: x > 380 ? "QuayLantern" : "Lantern", x, z, yaw: x > 380 ? west : 0 })),
+  ...AVENUE_LANTERNS.map(p => ({ model: "Lantern", ...p })),
+  ...PLANTERS,
+  ...hedges.map(p => ({ model: "Hedge", ...p, yaw: east })),
+  ...mooring.map(({ model, x, z }) => ({ model, x, z, yaw: west })),
+  { model: "Bike", x: 353.2, z: -47.4, yaw: 1.35 },
+  { model: "Board", ...base.noticeBoard, yaw: NOTICE_BOARD_YAW },
+  { model: "Belfry", ...base.paradeBell },
+  { model: "Postbox", ...base.mailbox, yaw: MAILBOX_YAW },
+  { model: "Seat", x: base.pier.seat.x, z: base.pier.seat.z, yaw: PIER_SEAT_YAW },
   ...benches.map(b => ({ model: "Bench", ...b })),
   ...boxes.map(b => ({ model: "Box", ...b })),
 ];
-export const PLAZA_LANTERNS = lanterns.map(([x, z]) => ({ x, z }));
+export const PLAZA_LANTERNS = [...lanterns.map(([x, z]) => ({ x, z })), ...AVENUE_LANTERNS];
 
-const alongBox = boxes.flatMap(({ x, z, yaw }) => [-1, 0, 1].map(t => ({
-  x: x + Math.cos(yaw) * t, z: z - Math.sin(yaw) * t, r: 0.6,
+const alongBox = [
+  ...boxes.map(b => ({ ...b, r: 0.6 })), ...hedges.map(p => ({ ...p, yaw: east, r: 0.72 })),
+].flatMap(({ x, z, yaw, r }) => [-1, 0, 1].map(t => ({
+  x: x + Math.cos(yaw) * t, z: z - Math.sin(yaw) * t, r,
 })));
+// 카페 테라스의 나무 화분, 꽃 상자, 진열대.
+const terrace = [-1, 1].flatMap(side => [
+  { x: CAFE.x + side * 6.42, z: CAFE.z + 9.62, r: 0.28 },
+  ...[-0.5, 0.5].map(t => ({ x: CAFE.x + side * 7.06, z: CAFE.z + 6.1 + t, r: 0.4 })),
+]);
 const solids: Solid[] = [
   { x: FOUNTAIN.x, z: FOUNTAIN.z, r: FOUNTAIN.radius, height: 2.2 },
   { ...admiral, r: 1.45, height: 4.6 }, { ...mongle, r: 1.3, height: 2.6 },
   ...STREET_TREES.map(({ x, z }) => ({ x, z, r: 0.42 })),
   ...FLAGS.map(({ x, z }) => ({ x, z, r: 0.34 })),
   ...tables.map(([x, z]) => ({ x, z, r: 0.95 })),
-  ...PLAZA_LANTERNS.map(p => ({ ...p, r: 0.28 })),
+  ...lanterns.map(([x, z]) => ({ x, z, r: 0.28 })),
+  ...AVENUE_LANTERNS.map(p => ({ ...p, r: 0.28, height: 2.65 })),
   ...benches.flatMap(({ x, z, yaw }) => [-0.5, 0.5].map(t => ({
     x: x + Math.cos(yaw) * t, z: z - Math.sin(yaw) * t, r: 0.36,
   }))),
-  ...alongBox,
+  ...alongBox, ...terrace,
+  { x: CAFE.x - 2.95, z: CAFE.z + 4.25, r: 0.5 }, { x: 353.2, z: -47.4, r: 0.45 },
+  ...PLANTERS.map(({ x, z }) => ({ x, z, r: 0.92, height: 2.1 })),
+  ...mooring.flatMap(p => "r" in p ? [{ x: p.x, z: p.z, r: p.r }] : []),
 ];
 
 const cafe: NavalFootprint = {

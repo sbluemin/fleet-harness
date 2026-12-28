@@ -472,13 +472,8 @@ export function placeRoadsideProps(ctx: SceneContext, pass: WorldRebuildPass): v
   const { bucketBuilder, villages, zones } = pass;
 
   // 4. 광장 및 초원 외곽 풍경림 · 울타리 · 길가 가로등 · 갈림길 이정표 · 초원 쉼터 배치
-  if (NAVAL_BASE_ENABLED) {
-    const { x, z } = NAVAL_BASE_LAYOUT.spawn;
-    for (const side of [-1, 1]) {
-      addHangingStreetlamp(ctx, bucketBuilder, x + side * 9, z + 3, -side * 0.4, true);
-      addHangingStreetlamp(ctx, bucketBuilder, x + side * 12, z - 12, -side * 0.8, true);
-    }
-  } else {
+  // 기지 대로의 가로등은 광장 모델이 함께 세운다.
+  if (!NAVAL_BASE_ENABLED) {
     // 중앙 광장 대표 가로등 4기 (넓힌 광장·우체통·원탁·연못 여유 확보)
     addHangingStreetlamp(ctx, bucketBuilder, -6.2, -5.8, 0.4, true);
     addHangingStreetlamp(ctx, bucketBuilder, 5.8, -6.4, -0.4, true);
