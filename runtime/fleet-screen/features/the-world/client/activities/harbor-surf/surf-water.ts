@@ -100,6 +100,10 @@ function waveFragment(source: string): string {
   float bubbles = mix(1.0, smoothstep(0.20, 0.62, vnoise(p * 1.7 + n1 * 2.0) * 0.6 + n3 * 0.4), 0.72 * fine);
   foam = max(foam, max(cap * bubbles * mix(1.0, 0.8, night), streaks * mid));
   vec3 foamCol = mix(mix(vec3(0.95, 0.99, 0.98)`);
+  // 가까이서 보는 폭풍의 빗방울은 크기와 짙기를 섞어 같은 무늬가 깔린 것처럼 보이지 않게 한다.
+  out = swap(out, "vec2 rp = p * 1.5;", "vec2 rp = p * 2.1 + vec2(n1, n2) * 1.6;");
+  out = swap(out, "- ph * 0.42)) * (1.0 - ph)", "- ph * (0.07 + 0.36 * rnd.y * rnd.y))) * (1.0 - ph)");
+  out = swap(out, "ring * uRain * fine * 0.5);", "ring * uRain * fine * 0.34 * smoothstep(0.35, 1.0, rnd.x));");
   return swap(out, "fragColor = vec4(col, alpha * horizon);", "fragColor = vec4(col, max(alpha, 0.99) * horizon * vRim);");
 }
 
