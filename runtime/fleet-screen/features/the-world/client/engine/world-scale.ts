@@ -50,11 +50,8 @@ export const WORLD_RIM_RISE_END_RADIUS = WORLD_PLAY_RADIUS + 172;
 /** 앞 언덕 어깨가 가장 높은 반경과 사라지는 반경. */
 export const WORLD_RIM_SHOULDER_PEAK_RADIUS = WORLD_PLAY_RADIUS + 65;
 export const WORLD_RIM_SHOULDER_END_RADIUS = WORLD_PLAY_RADIUS + 122;
-/** 언덕 정점 색이 완성되는 반경. */
-export const WORLD_RIM_COLOR_END_RADIUS = WORLD_PLAY_RADIUS + 129;
 /** 상부 능선 연무 구간. */
 export const WORLD_RIM_MIST_START_RADIUS = WORLD_PLAY_RADIUS + 69;
-export const WORLD_RIM_MIST_END_RADIUS = WORLD_PLAY_RADIUS + 179;
 /** 지형 셰이더의 능선 음영·골짜기 안개·대기 원근 구간. */
 export const WORLD_RIM_ATMO_START_RADIUS = WORLD_PLAY_RADIUS - 10;
 export const WORLD_RIM_RIDGE_SHADE_END_RADIUS = WORLD_PLAY_RADIUS + 32;
@@ -94,11 +91,6 @@ export const WORLD_RAINBOW_Z = -560;
 /** 지수 안개 농도(초기값·낮 기준값). 시야가 길어지면 외곽이 묻히지 않도록 낮춘다. */
 export const WORLD_FOG_DENSITY_INITIAL = 0.0008;
 export const WORLD_FOG_DENSITY_DAY = 0.00105;
-/** 구름이 바람 방향으로 순환하는 범위의 절반. 구름별 시작 위치 표도 함께 넓힌다. */
-export const WORLD_CLOUD_DRIFT_HALF = 900;
-/** 이 구간 안쪽의 구름을 더 높인다. 산맥 위치에 맞춰 옮긴다. */
-export const WORLD_CLOUD_INNER_LIFT_START_RADIUS = 560;
-export const WORLD_CLOUD_INNER_LIFT_END_RADIUS = 720;
 
 // 클릭 광선의 최대 거리(먼 조망 시점에서 맵 전체를 클릭하려면 늘린다)
 /** 마을·지면 클릭. */

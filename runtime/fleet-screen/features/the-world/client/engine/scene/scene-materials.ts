@@ -77,13 +77,6 @@ export interface MaterialsState {
   emberGlowTex: CanvasTexture<HTMLCanvasElement>;
   matFlameEmber: MeshBasicMaterial;
   contactShadowMat: MeshBasicMaterial;
-  matCloud: MeshStandardMaterial;
-  cloudDayTint: Color;
-  cloudSunsetTint: Color;
-  cloudNightTint: Color;
-  cloudDayEmissive: Color;
-  cloudSunsetEmissive: Color;
-  cloudNightEmissive: Color;
   smokeDayTint: Color;
   smokeNightTint: Color;
   smokePuffTex: CanvasTexture<HTMLCanvasElement>;
@@ -115,12 +108,6 @@ mat3 twNormalMat3(mat3 m) {
 export function initMaterialsState(ctx: SceneContext): void {
   ctx.materials.sharedMaterials = [];
   ctx.materials.bannerClothTimeUniform = { value: 0 };
-  ctx.materials.cloudDayTint = new Color(0xffffff);
-  ctx.materials.cloudSunsetTint = new Color(0xffe6d6);
-  ctx.materials.cloudNightTint = new Color(0x8fa8d4);
-  ctx.materials.cloudDayEmissive = new Color(0xdfefff);
-  ctx.materials.cloudSunsetEmissive = new Color(0x52322b);
-  ctx.materials.cloudNightEmissive = new Color(0x283e66);
   ctx.materials.smokeDayTint = new Color(0xeef2f6);
   ctx.materials.smokeNightTint = new Color(0x4c5d78);
 }
@@ -794,7 +781,6 @@ export function setupMaterials(ctx: SceneContext): void {
     depthWrite: false,
     opacity: 0.86,
   }));
-  ctx.materials.matCloud = ownMat(ctx, new MeshStandardMaterial({ color: 0xfafcff, roughness: 0.96, emissive: new Color(0x000000), emissiveIntensity: 0.0 }));
   const smokePuffTex = (ctx.materials.smokePuffTex = (() => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;

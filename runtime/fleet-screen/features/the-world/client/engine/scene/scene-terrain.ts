@@ -4,16 +4,11 @@ import { Color, MeshStandardMaterial } from "three";
 
 import type { WorldVillageSpec, WorldZoneSpec } from "../../../shared/world-types.js";
 import { BROOK_REACH_MAX_Z, BROOK_REACH_MIN_Z, BROOK_SPAN_HALF_X, brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
+import { rimHillHeight, tintRimHill } from "../horizon/rim-hills.js";
 import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import { TERRAIN_COLOR_FRAGMENT, TERRAIN_FOG_FRAGMENT, TERRAIN_FRAGMENT_DECL, TERRAIN_NORMAL_FRAGMENT } from "../meadow-shaders.js";
 import {
   WORLD_PLAY_RADIUS,
-  WORLD_RIM_COLOR_END_RADIUS,
-  WORLD_RIM_MIST_END_RADIUS,
-  WORLD_RIM_MIST_START_RADIUS,
-  WORLD_RIM_RISE_END_RADIUS,
-  WORLD_RIM_SHOULDER_END_RADIUS,
-  WORLD_RIM_SHOULDER_PEAK_RADIUS,
   WORLD_TERRAIN_SIZE,
 } from "../world-scale.js";
 import { BRIDGE_BANK_Y, BRIDGE_CACHE, getBridgeDeckHeight } from "./scene-bridges.js";
@@ -245,13 +240,7 @@ function computeTerrainBaseHeight(ctx: SceneContext, x: number, z: number): numb
   // 원경 목초지 언덕 & 산맥 실루엣 (이동 반경 밖에서 부드럽게 솟아오름)
   if (rCenter2 > WORLD_PLAY_RADIUS * WORLD_PLAY_RADIUS) {
     const rCenter = Math.sqrt(rCenter2);
-    const rimT = smoothstep(WORLD_PLAY_RADIUS, WORLD_RIM_RISE_END_RADIUS, rCenter);
-    const ang = Math.atan2(z, x);
-    const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
-    // 앞 언덕의 둥근 어깨와 뒤 능선의 안부를 엇갈리게 배치한다. 플레이 반경 안쪽은 그대로 둔다.
-    const fold = Math.sin(ang * 13 + Math.cos(ang * 4) * 1.5);
-    const shoulder = smoothstep(WORLD_PLAY_RADIUS + 12, WORLD_RIM_SHOULDER_PEAK_RADIUS, rCenter + fold * 12) * (1 - smoothstep(WORLD_RIM_SHOULDER_PEAK_RADIUS, WORLD_RIM_SHOULDER_END_RADIUS, rCenter));
-    h += shoulder * (6 + fold * 4) + rimT * rimT * (42 * ridge - fold * 4);
+    h += rimHillHeight(x, z, rCenter);
   }
 
   // 광장 · 정원 · 아웃포스트 평탄화 테라스
@@ -516,10 +505,6 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
   const cSnowRim = new Color(0xd6e8f8);
   const cBank = new Color(0xdcc9a4);
   const cBankWet = new Color(0x9a8c72);
-  const cHillCrest = new Color(0x78b26a);
-  const cHillSlope = new Color(0x529265);
-  const cHillHollow = new Color(0x3b715c);
-  const cHillMist = new Color(0x5d8b86);
   pass.tmpCol = new Color();
   const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
   const villageStonePaved: readonly boolean[] = villages.map((v, idx) => v.overallTier >= 3 || villageThemes[idx] === "citadel");
@@ -646,19 +631,8 @@ export function paintTerrain(ctx: SceneContext, pass: WorldRebuildPass): void {
       }
     }
 
-    // 외곽 언덕: 기슭 그늘·중턱 초원 사면·상부 햇살 능선으로 전체 고도(0..72m)를 3단 변주
     const rDist = Math.hypot(vx, vz);
-    if (rDist > WORLD_PLAY_RADIUS - 4) {
-      const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, WORLD_RIM_COLOR_END_RADIUS, rDist);
-      const slopeWave = Math.sin(vx * 0.026 + Math.cos(vz * 0.024) * 1.6) * 0.5 + 0.5;
-      const crestFactor = smoothstep(10.0, 58.0, vy);
-      const hollowFactor = 1 - smoothstep(1.2, 18.0, vy);
-      tmpCol.lerp(cHillSlope, hillT * 0.50);
-      tmpCol.lerp(cHillCrest, hillT * crestFactor * (0.30 + slopeWave * 0.24));
-      tmpCol.lerp(cHillHollow, hillT * hollowFactor * 0.34);
-      const farMistT = smoothstep(WORLD_RIM_MIST_START_RADIUS, WORLD_RIM_MIST_END_RADIUS, rDist);
-      tmpCol.lerp(cHillMist, farMistT * 0.28);
-    }
+    if (rDist > WORLD_PLAY_RADIUS - 6) tintRimHill(vx, vz, vy, rDist, tmpCol);
 
     regionField.tint(vx, vz, vy, tmpCol, regionTintScratch);
   };
