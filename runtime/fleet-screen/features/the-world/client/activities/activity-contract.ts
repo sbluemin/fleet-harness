@@ -171,7 +171,9 @@ export interface WorldRidePose {
   readonly speed: number;
   readonly roll?: number | undefined;
   readonly pitch?: number | undefined;
-  readonly playerPose?: "sit" | "idle" | undefined;
+  readonly playerPose?: "sit" | "idle" | "fly" | undefined;
+  /** 하늘을 나는 탈것. 제독 발밑의 빛과 그림자를 끄고, 실제 땅에서 떨어진 높이로 그린다. */
+  readonly airborne?: boolean | undefined;
   readonly camera?: WorldRideCameraSpec | undefined;
 }
 

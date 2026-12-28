@@ -194,6 +194,7 @@ export interface UseWorldShortcutsOptions {
   readonly activityOverlayOpenRef?: RefObject<boolean> | undefined;
   readonly activitySeatActiveRef?: RefObject<boolean> | undefined;
   readonly activityRideActiveRef?: RefObject<boolean> | undefined;
+  readonly challengeRunningRef?: RefObject<boolean> | undefined;
   readonly activityCameraOverrideActiveRef?: RefObject<boolean> | undefined;
   readonly onToggleControlsGuide: () => void;
   readonly onCloseControlsGuide: () => void;
@@ -363,6 +364,7 @@ export function useWorldShortcuts({
   activityOverlayOpenRef,
   activitySeatActiveRef,
   activityRideActiveRef,
+  challengeRunningRef,
   activityCameraOverrideActiveRef,
   onToggleControlsGuide,
   onCloseControlsGuide,
@@ -667,6 +669,11 @@ export function useWorldShortcuts({
         event.code === "KeyF"
         && isPlainShortcut(event)
       ) {
+        // 도전 중에는 하늘 순찰로 놀이를 끊지 않는다. 그만둘 때는 Esc나 `그만두기`를 쓴다.
+        if (challengeRunningRef?.current === true) {
+          event.preventDefault();
+          return;
+        }
         if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (activityOverlayOpen && onCloseActivityOverlay) {
@@ -972,6 +979,7 @@ export function useWorldShortcuts({
     activityOverlayOpenRef,
     activitySeatActiveRef,
     activityRideActiveRef,
+    challengeRunningRef,
     activityCameraOverrideActiveRef,
     controlsGuideOpenRef,
     onCancelFishing,

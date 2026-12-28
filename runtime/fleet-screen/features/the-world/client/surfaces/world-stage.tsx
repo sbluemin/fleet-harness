@@ -941,6 +941,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const activeActivityRideIdRef = useRef<string | null>(activeActivityRideId);
   activeActivityRideIdRef.current = activeActivityRideId;
   const activityRideActiveRef = useRef(false);
+  const challengeRunningRef = useRef(false);
   activityRideActiveRef.current = activeActivityRideId !== null;
   const activityCameraOverrideActiveRef = useRef(false);
   activityCameraOverrideActiveRef.current = activeCameraOverrideId !== null;
@@ -4124,9 +4125,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       setActiveActivitySession(screen && { activityId, spotId: `challenge:${activityId}`, payload: screen });
     },
     rideId: activeActivityRideId,
-    open: store.lifecycle === "open",
+    open: store.lifecycle === "open" && !store.overviewMode,
   });
   challengeControlsRef.current = challenge.controls;
+  challengeRunningRef.current = challenge.run !== null;
   leaveChallengeRef.current = challenge.leave;
   if (challengeSky !== challenge.atmosphere) setChallengeSky(challenge.atmosphere);
 
@@ -4228,6 +4230,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     activityOverlayOpenRef,
     activitySeatActiveRef,
     activityRideActiveRef,
+    challengeRunningRef,
     activityCameraOverrideActiveRef,
     onToggleControlsGuide: handleToggleControlsGuide,
     onCloseControlsGuide: handleCloseControlsGuide,
@@ -7092,7 +7095,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </span>
             </div>
           ) : null}
-          {companionActors.length > 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode ? (
+          {companionActors.length > 0 && !challenge.run && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode ? (
             <div
               ref={companionShellRef}
               className="the-world-companion-shell"
