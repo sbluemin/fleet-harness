@@ -16346,6 +16346,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-hud-glass: oklch(99.6% 0.002 240 / 68%);
   --world-hud-glass-hover: oklch(100% 0 none / 86%);
   --world-hud-glass-active: oklch(100% 0 none / 94%);
+  --world-place-sign-bg: oklch(94% 0.003 110 / 92%);
+  --world-place-sign-bg-hover: oklch(97% 0.002 110 / 95%);
   --world-hud-border: oklch(76% 0.012 245 / 34%);
   --world-hud-border-highlight: oklch(100% 0 none / 94%);
   --world-hud-ink: oklch(22% 0.018 250);
@@ -16552,6 +16554,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-hud-glass: oklch(22% 0.026 38 / 50%);
   --world-hud-glass-hover: oklch(28% 0.026 40 / 64%);
   --world-hud-glass-active: oklch(98% 0.020 72 / 18%);
+  --world-place-sign-bg: oklch(43% 0.022 45 / 92%);
+  --world-place-sign-bg-hover: oklch(40% 0.020 45 / 95%);
   --world-hud-border: oklch(92% 0.018 68 / 28%);
   --world-hud-border-highlight: oklch(97% 0.016 74 / 26%);
   --world-hud-ink: oklch(96% 0.012 76);
@@ -16767,6 +16771,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-hud-glass: oklch(14% 0.024 258 / 46%);
   --world-hud-glass-hover: oklch(20% 0.026 258 / 60%);
   --world-hud-glass-active: oklch(98% 0.012 248 / 18%);
+  --world-place-sign-bg: oklch(34% 0.006 265 / 92%);
+  --world-place-sign-bg-hover: oklch(32% 0.008 262 / 95%);
   --world-glass-chip-active-shadow: inset 0 1px 0 oklch(98% 0.012 248 / 22%);
   --world-hud-border: oklch(88% 0.026 245 / 22%);
   --world-hud-border-highlight: oklch(96% 0.022 242 / 20%);
@@ -17804,8 +17810,17 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: oklch(34% 0.016 250);
 }
 
+/* 시설 표지는 한 화면에 여러 개가 움직이는 3D 위에 뜬다. 흐림을 매 프레임 합성하지 않도록,
+   흐린 유리의 평균색에 맞춘 시간대별 불투명 바탕을 쓴다. */
 .the-world-root .the-world-place-sign {
+  background: var(--world-place-sign-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-color: var(--world-hud-border);
+}
+
+.the-world-root .the-world-place-sign:hover {
+  background: var(--world-place-sign-bg-hover);
 }
 
 .the-world-root .the-world-standup-pill {
@@ -26187,6 +26202,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-hud-glass: oklch(11% 0.018 258 / 93%);
   --world-hud-glass-hover: oklch(18% 0.020 258 / 97%);
   --world-hud-glass-active: oklch(26% 0.022 258 / 98%);
+  --world-place-sign-bg: var(--world-hud-glass);
+  --world-place-sign-bg-hover: var(--world-hud-glass-hover);
   --world-hud-border: oklch(92% 0.014 250 / 58%);
   --world-hud-border-highlight: oklch(100% 0 none / 42%);
   --world-hud-ink: oklch(98% 0.004 250);
