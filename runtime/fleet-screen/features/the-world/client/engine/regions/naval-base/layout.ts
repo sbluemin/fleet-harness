@@ -91,7 +91,10 @@ export const NAVAL_BASE_LAYOUT = {
     service: { x0: 348, x1: 424, z0: 94, z1: 130, y: 3.2 },
   },
   // 동관(동쪽 끝 x391)을 돌아 신호 요새로 오르는 접안부.
-  eastWalk: { x0: 390, x1: 399, z0: -65, z1: -47 },
+  eastWalk: { x0: 390, x1: 410, z0: -65, z1: -47 },
+  // 산책로에서 신호 요새로 오르는 정면 계단. 위쪽 단은 별채 앞과 동쪽을 돌아 요새 마당에 닿는다.
+  signalStairs: { x0: 402.9, x1: 408.1, z0: -67.3, z1: -58.85 },
+  signalTerrace: { x0: 402.92, x1: 414.2, z0: -78, z1: -67.3, houseX: 411, houseZ: -69.78 },
   dryDock: { x: 409, z: 60 },
   shipyard: { x: 419, z: -160 },
   supplyPort: { x: 426, z: 200 },

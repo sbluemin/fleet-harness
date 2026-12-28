@@ -13,6 +13,17 @@ const handrails = [ramp.x0 + 0.2, ramp.x1 - 0.2].flatMap(x =>
   ([[ramp.z0, ramp.lowZ0], [ramp.lowZ1, ramp.z1]] as const).map(([z0, z1]) => ({
     x0: x - 0.12, x1: x + 0.12, z0, z1,
   })));
+const { signalStairs: steps, signalTerrace: terrace } = layout;
+/** 별채 앞뒤로 열린 단의 난간. 모델과 이동 판정이 같은 선을 쓴다. */
+export const terraceRails = [
+  [steps.x0, terrace.houseZ, steps.x0, terrace.z1 - 0.14],
+  [steps.x1, terrace.z1 - 0.14, terrace.x1 - 0.12, terrace.z1 - 0.14],
+  [terrace.x1 - 0.12, terrace.z0, terrace.x1 - 0.12, terrace.z1 - 0.14],
+] as const;
+const signalRails = [
+  ...[steps.x0, steps.x1].map(x => [x, steps.z0, x, steps.z1] as const),
+  ...terraceRails,
+];
 const signalHouses = [
   { x0: tower.x - 22.68, x1: tower.x - 11.14, z0: tower.z - 17, z1: tower.z - 6 },
   { x0: tower.x - 20, x1: tower.x - 9, z0: tower.z + 8, z1: tower.z + 16 },
@@ -64,7 +75,7 @@ export const portFacilities: NavalBaseStructure = {
     { x0: watch.x + 7, x1: watch.x + 11, z0: watch.z - 14.3, z1: watch.z - 11.2 },
     { x0: depot.x - 45, x1: depot.x - 34.1, z0: depot.z - 34.3, z1: depot.z - 31.2 },
     { x0: depot.x - 6, x1: depot.x - 2.1, z0: depot.z - 34.3, z1: depot.z - 31.2 },
-    { x0: tower.x - 17.2, x1: tower.x - 11.8, z0: tower.z + 16, z1: tower.z + 24.6 },
+    ...signalRails.map(([x0, z0, x1, z1]) => ({ x0, x1, z0, z1 })),
     { x0: tower.x + 8.2, x1: tower.x + 12.1, z0: tower.z - 4.4, z1: tower.z - 1.3 },
     { x0: works.x - 15.2, x1: works.x + 16, z0: works.z - 14.7, z1: works.z + 14.7 },
     { x0: works.x - 9.4, x1: works.x + 8.2, z0: works.z - 17.82, z1: works.z - 14.7 },
