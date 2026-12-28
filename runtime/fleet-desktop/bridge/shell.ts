@@ -142,14 +142,14 @@ export type BridgeServerSetupVia = "ssh" | "wsl";
 export interface BridgeServerSetupPlace { readonly via: BridgeServerSetupVia; readonly address: string; }
 /** One place the add window can offer. */
 export interface BridgeServerSetupCandidate extends BridgeServerSetupPlace { readonly detail: string | null; }
-export type BridgeServerSetupStep = "check" | "install" | "start" | "tunnel";
+export type BridgeServerSetupStep = "check" | "choose" | "install" | "move" | "start" | "tunnel";
 /**
  * Why a server did not connect. `fingerprint` is the key the person compares; `command` is one line for them to run in
  * a terminal. Both are shown, never executed or stored by the screen.
  */
 export interface BridgeServerSetupFailure {
   readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
-    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "move" | "failed";
   readonly detail?: string;
   readonly fingerprint?: string;
   readonly command?: string;
@@ -157,6 +157,11 @@ export interface BridgeServerSetupFailure {
 export interface BridgeServerSetupJob extends BridgeServerSetupPlace {
   readonly step: BridgeServerSetupStep;
   readonly stepStartedAt: number;
+  /**
+   * Set where commodores are already there and the person chooses: move them into this fleet, or start anew beside them.
+   * `inUse` is a Console they already use here. `progress` counts bytes of records gone through.
+   */
+  readonly data?: { readonly inUse: boolean; readonly choice: "move" | "fresh" | null; readonly progress: { readonly done: number; readonly total: number } | null };
   readonly result: null
     | { readonly ok: true; readonly target: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
     | { readonly ok: false; readonly failure: BridgeServerSetupFailure };
@@ -173,8 +178,7 @@ export type BridgeManagedFailure =
   | "install"
   | "start"
   | "other-owner"
-  | "stop"
-  | "move";
+  | "stop";
 export type BridgeOsPermissionStatus =
   | "granted"
   | "denied"
@@ -206,10 +210,6 @@ export interface BridgeManagedConsoleDetails {
   readonly failure: BridgeManagedFailure | null;
   readonly unverified: boolean;
   readonly maintenance: { readonly kind: "node-only" | "migrate-legacy"; readonly installed: string; readonly target: string } | null;
-  /** It can move into this fleet's own directory. `asked` once the person has been shown that. */
-  readonly move: { readonly asked: boolean } | null;
-  /** While it moves: how much of the records is done, in bytes. */
-  readonly moveProgress: { readonly done: number; readonly total: number } | null;
   /** Only for a server reached over SSH. `link` says why it is not connected; `autostart` is null where the server cannot. */
   readonly ssh?: { readonly link: BridgeServerSetupFailure["reason"] | null; readonly connected: boolean; readonly autostart: boolean | null };
   readonly permissions?: {
@@ -546,17 +546,6 @@ export const SHELL_BRIDGE_ACTIONS = {
       return { target: target.target, kind: raw.kind };
     },
   }),
-  /** `start: false` only notes that the person has seen the offer. */
-  managedMove: defineAction<"shell.managedMove", { readonly target: string; readonly start: boolean }, BridgeManagedRunResult>({
-    name: "shell.managedMove",
-    budget: { capacity: 4, refillPerSecond: 0.5 },
-    detachedAllowed: false,
-    validate(raw) {
-      if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.start !== "boolean") return null;
-      const target = validateManagedTargetArgs({ target: raw.target });
-      return target ? { target: target.target, start: raw.start } : null;
-    },
-  }),
   managedRemove: defineAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({
     name: "shell.managedRemove",
     budget: { capacity: 4, refillPerSecond: 0.5 },
@@ -583,6 +572,16 @@ export const SHELL_BRIDGE_ACTIONS = {
       if (!isPlainRecord(raw) || Object.keys(raw).length !== 2 || typeof raw.fingerprint !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(raw.fingerprint)) return null;
       const target = validateSshAddressArgs({ address: raw.address });
       return target ? { ...target, fingerprint: raw.fingerprint } : null;
+    },
+  }),
+  managedServerChoose: defineAction<"shell.managedServerChoose", BridgeServerSetupPlace & { readonly move: boolean }, BridgeManagedRunResult>({
+    name: "shell.managedServerChoose",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate(raw) {
+      if (!isPlainRecord(raw) || Object.keys(raw).length !== 3 || typeof raw.move !== "boolean") return null;
+      const place = validateServerPlaceArgs({ via: raw.via, address: raw.address });
+      return place ? { ...place, move: raw.move } : null;
     },
   }),
   managedServerDismiss: defineAction<"shell.managedServerDismiss", BridgeServerSetupPlace, { readonly ok: true }>({

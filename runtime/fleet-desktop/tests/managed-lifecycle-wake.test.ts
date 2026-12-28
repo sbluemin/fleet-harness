@@ -435,8 +435,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         takeover: true,
         update: null,
         updating: false,
-        move: null,
-        moveProgress: null,
       }];
       jobs = [{ address: distro, step: "start", startedAt: 1, stepStartedAt: 1, result: { ok: true, key: "wsl-key-test", autostart: null, claudeMissing: false } }];
     });

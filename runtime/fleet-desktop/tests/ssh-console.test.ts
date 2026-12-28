@@ -197,27 +197,46 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(fs.readFileSync(path.join(units, name!), "utf8")).toBe("[Service]\nExecStart=/usr/bin/true\n");
   });
 
-  it("adds a server in this fleet's own directory and leaves the Console the machine already has", async () => {
+  /** Runs one job to its end, answering its question about data that is already there. */
+  async function add(address: string, answer: boolean | null = null): Promise<unknown> {
+    manager.connect(address);
+    if (answer !== null) {
+      await vi.waitFor(() => expect(manager.job(address)).toMatchObject({ step: "choose", result: null }), 10_000);
+      expect(manager.answer(address, answer)).toBe(true);
+    }
+    await vi.waitFor(() => expect(manager.job(address)?.result).not.toBeNull(), 10_000);
+    const { result } = manager.job(address)!;
+    manager.forgetJob(address);
+    return result;
+  }
+
+  it("asks once about data that is already on the server, and starting fresh leaves that data alone", async () => {
     const fleet = "11111111-1111-4111-8111-111111111111";
     const units = path.join(server.home, ".config", "systemd", "user");
-    const theirs = path.join(server.home, ".fleet", "console", "state.json");
+    const theirs = path.join(server.home, ".fleet", "console", "commodore", "theirs", "state.json");
     server.say("systemd", "");
-    fs.mkdirSync(path.join(server.home, ".fleet", "desktop", "runtime"), { recursive: true });
-    fs.mkdirSync(path.dirname(theirs));
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
     fs.writeFileSync(theirs, "theirs");
-    fs.writeFileSync(path.join(server.home, ".fleet", "desktop", "runtime", "start-console.sh"), 'FLEET_CONSOLE_OWNER_ID="this-desktop"\n');
     directory = `.fleet/fleets/${fleet}`;
-    publish();
     manager = makeManager({ fleetDirectory: ".fleet", isolatedData: false, newDirectory: () => directory });
     manager.connect("gpu");
+    await vi.waitFor(() => expect(manager.job("gpu")).toMatchObject({ step: "choose", data: { inUse: false, choice: null } }), 10_000);
+    expect(manager.registered()).toEqual(["build-box"]);
+    // The install itself is not what this is about: the fleet's own Console is up by the time it is looked for.
+    publish();
+    manager.answer("gpu", false);
     await vi.waitFor(() => expect(manager.job("gpu")?.result).toMatchObject({ ok: true, autostart: true }), 10_000);
-    expect(JSON.parse(fs.readFileSync(registryFile(), "utf8"))).toMatchObject({ consoles: [{ distro: "build-box", directory: ".fleet" }, { distro: "gpu", directory }] });
+    const stored = JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: { id: string }[] };
+    expect(stored).toMatchObject({ consoles: [{ distro: "build-box", directory: ".fleet" }, { distro: "gpu", directory }] });
     expect(fs.readdirSync(units)).toEqual([`fleet-console-${fleet}.service`]);
     expect(fs.readFileSync(path.join(units, `fleet-console-${fleet}.service`), "utf8")).toContain(`ExecStart=${runtime()}/start-console.sh`);
     expect(fs.readFileSync(theirs, "utf8")).toBe("theirs");
+
+    await manager.remove(stored.consoles[1]!.id);
+    await expect(add("gpu")).resolves.toMatchObject({ ok: true });
   });
 
-  it("moves an earlier Console into the fleet's directory when asked, and runs it where it was when that fails", async () => {
+  it("moves a Console already in use when the person chooses to, and runs it where it was when that fails", async () => {
     const units = path.join(server.home, ".config", "systemd", "user");
     const fleet = ".fleet/fleets/11111111-1111-4111-8111-111111111111";
     const at = (place: string, ...rest: string[]): string => path.join(server.home, place, ...rest);
@@ -245,22 +264,22 @@ umask 077; printf %s '${lock}' > "$FLEET_CONSOLE_DATA_DIR/console.lock"
     fs.writeFileSync(path.join(root, "refuse"), "");
     manager = makeManager({ fleetDirectory: ".fleet", isolatedData: true, newDirectory: () => fleet, startTimeoutMs: 1_500 });
 
-    await expect(manager.move("one")).rejects.toThrow("wsl_console_move");
-    expect((await manager.list())[0]).toMatchObject({ lifecycle: "running", failure: "move" });
+    await expect(add("build-box", true)).resolves.toMatchObject({ ok: false, failure: { reason: "move" } });
+    expect((await manager.list())[0]).toMatchObject({ lifecycle: "running", failure: null });
     expect(stored()).toMatchObject({ directory: ".fleet" });
     expect(stored()).not.toHaveProperty("moving");
     expect(fs.readFileSync(at(".fleet", "console", "state.json"), "utf8")).toBe(original);
 
     fs.rmSync(path.join(root, "refuse"));
-    await expect(manager.move("one")).resolves.toMatch(/^http:/u);
+    await expect(add("build-box", true)).resolves.toMatchObject({ ok: true });
     expect(stored()).toMatchObject({ directory: fleet });
     expect(stored()).not.toHaveProperty("movedFrom");
     expect(fs.existsSync(at(".fleet", "console"))).toBe(false);
     expect(JSON.parse(fs.readFileSync(at(fleet, "console", "state.json"), "utf8"))).toEqual({ at: at(fleet, "console", "x") });
     expect(fs.readdirSync(at(fleet)).sort()).toEqual(["console", "desktop"]);
     expect(fs.existsSync(units)).toBe(false);
-    // Once is all: it is not offered again.
-    await expect(manager.move("one")).rejects.toThrow();
+    // Once is all: the next time nothing is asked.
+    await expect(add("build-box")).resolves.toMatchObject({ ok: true });
   }, 20_000);
 
   it("deletes nothing through a link that leads out of the Fleet directory", async () => {

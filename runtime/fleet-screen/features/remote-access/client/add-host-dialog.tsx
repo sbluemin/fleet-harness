@@ -6,6 +6,7 @@ import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.j
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { addRemoteHost } from "./remote-hosts.js";
+import { awaitsDataChoice, SetupDataActions, SetupDataChoice, SetupMoveProgress, useOpenForDataChoice } from "./setup-data-choice.js";
 import "./add-host-dialog.css";
 
 type AddHostError =
@@ -112,7 +113,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   const abortRef = useRef<AbortController | null>(null);
 
   const job = place === null ? null : jobs.find((entry) => samePlace(entry, place)) ?? null;
-  const view = job === null ? "pick" : job.result === null ? "run" : job.result.ok ? "done" : job.result.failure.reason === "host-unknown" && job.result.failure.fingerprint ? "key" : "failed";
+  const view = job === null ? "pick" : awaitsDataChoice(job) ? "choose" : job.result === null ? "run" : job.result.ok ? "done" : job.result.failure.reason === "host-unknown" && job.result.failure.fingerprint ? "key" : "failed";
 
   useEffect(() => {
     // 개발 채널은 StrictMode로 렌더하므로 이 effect가 setup→cleanup→setup으로 돈다.
@@ -258,6 +259,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
   const failure = job?.result && !job.result.ok ? job.result.failure : null;
   const title = view === "pick" ? t("chrome.hosts.addTitle")
     : view === "key" ? t("screen.addDialog.key.title")
+    : view === "choose" ? t("screen.addDialog.choose.title", { name: job!.address })
     : view === "run" ? t("screen.addDialog.run.title", { name: job!.address })
     : view === "done" ? t("screen.addDialog.done.title", { name: job!.address })
     : t(worded(job!.via, failureKey(failure!, "title")), { name: job!.address });
@@ -312,6 +314,8 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
             </form>
           ) : null}
 
+          {view === "choose" ? <SetupDataChoice job={job!} /> : null}
+
           {view === "run" ? (
             <div className="add-host-body">
               <SetupSteps job={job!} />
@@ -335,7 +339,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
 
           {view === "done" && job?.result?.ok ? (
             <div className="add-host-body">
-              <p className="add-host-lede">{t(worded(job.via, "screen.addDialog.done.body"))}</p>
+              <p className="add-host-lede">{t(job.data?.choice === "move" ? "screen.addDialog.done.moved" : worded(job.via, "screen.addDialog.done.body"))}</p>
               {job.via === "wsl" ? null : <SetupAutostart target={job.result.target} initial={job.result.autostart} />}
               {job.result.claudeMissing ? (
                 <>
@@ -354,6 +358,11 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace =
                   {busy ? t("settings.remote.hosts.adding") : t(setup === null ? "settings.remote.hosts.add" : isLink ? "screen.addDialog.connect" : "screen.addDialog.installAndConnect")}
                 </button>
               </>
+            ) : view === "choose" ? (
+              <SetupDataActions job={job!} busy={busy} actionRef={actionRef} onChoose={(move) => {
+                setBusy(true);
+                void setup!.choose(job!, move).catch(() => false).then(() => { if (aliveRef.current) setBusy(false); });
+              }} />
             ) : view === "run" ? (
               <>
                 <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("screen.addDialog.another")}</button>
@@ -403,7 +412,9 @@ function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [job.step]);
-  const steps = STEPS[job.via];
+  // 이미 쓰던 콘솔은 확인과 설치를 거치지 않는다.
+  const steps = STEPS[job.via].filter((step) => !job.data?.inUse || step === "start" || step === "tunnel")
+    .flatMap((step): readonly ServerSetupStep[] => step === "start" && job.data?.choice === "move" ? ["move", "start"] : [step]);
   const at = steps.indexOf(job.step);
   const seconds = Math.max(0, Math.floor((now - job.stepStartedAt) / 1000));
   return (
@@ -417,6 +428,7 @@ function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
             </span>
             <span>{t(worded(job.via, `screen.addDialog.step.${step}${state === "on" ? ".on" : ""}` as CoreMessageKey))}</span>
             {state === "on" ? <time>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</time> : null}
+            {step === "move" && state === "on" ? <SetupMoveProgress job={job} /> : null}
           </li>
         );
       })}
@@ -449,6 +461,7 @@ export function ServerSetupNotice({ onOpen }: { readonly onOpen: (place: ServerS
   const t = useT();
   const setup = useOptionalScreenRuntime()?.slots.shell.managed?.servers ?? null;
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
+  useOpenForDataChoice(jobs, onOpen);
   const failed = jobs.find((job) => job.result?.ok === false);
   if (!setup || !failed) return null;
   return (

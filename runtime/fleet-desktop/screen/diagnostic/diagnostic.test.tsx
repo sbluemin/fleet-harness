@@ -201,10 +201,6 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedTakeOver", args });
           return { ok: false, reason: "not_managed" };
         },
-        async managedMove(args) {
-          realCalls.push({ method: "managedMove", args });
-          return { ok: false, reason: "not_managed" };
-        },
         async managedMaintenance(args) {
           realCalls.push({ method: "managedMaintenance", args });
           return { ok: false, reason: "not_managed" };
@@ -216,6 +212,7 @@ describe("Diagnostic screen", () => {
         async managedServerList() { return { candidates: [], jobs: [] }; },
         async managedServerConnect() { return { job: null }; },
         async managedServerTrust() { return { ok: true }; },
+        async managedServerChoose() { return { ok: true }; },
         async managedServerDismiss() { return { ok: true }; },
         async managedSetAutostart() { return { ok: true }; },
         async managedUninstall() { return { ok: true }; },

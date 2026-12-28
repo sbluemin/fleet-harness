@@ -39,7 +39,6 @@ const FAILURE_KEYS: Record<BridgeManagedFailure, RuntimeUiMessageKey> = {
   start: "managed.failure.start",
   "other-owner": "managed.failure.other-owner",
   stop: "managed.failure.stop",
-  move: "managed.failure.move",
 };
 
 const SSH_WORDING: Partial<Record<RuntimeUiMessageKey, RuntimeUiMessageKey>> = {
@@ -136,7 +135,6 @@ export function ManagedDetailsDialog({
   const [actionError, setActionError] = useState<string | null>(null);
   const [unmanagedLabel, setUnmanagedLabel] = useState<string | null>(null);
   const [gone, setGone] = useState<"unmanage" | "uninstall">("unmanage");
-  const [moved, setMoved] = useState(false);
   const [overSsh, setOverSsh] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -178,7 +176,6 @@ export function ManagedDetailsDialog({
     setConfirming(null);
     setActionError(null);
     setUnmanagedLabel(null);
-    setMoved(false);
 
     const applySnapshot = (next: BridgeManagedConsoleDetails | null): void => {
       if (!active) return;
@@ -293,24 +290,6 @@ export function ManagedDetailsDialog({
     }
   };
 
-  // Opening the offer is what the person needs to have seen once; it stays here afterwards.
-  const offersMove = details?.move?.asked === false;
-  useEffect(() => {
-    if (offersMove) void bridge.shell.managedMove({ target, start: false }).catch(() => undefined);
-  }, [bridge, target, offersMove]);
-
-  const handleMove = async (): Promise<void> => {
-    if (!details || busyAction) return;
-    setActionError(null);
-    try {
-      const res = await bridge.shell.managedMove({ target: details.target, start: true });
-      if (res.ok) setMoved(true);
-      else if (!latestHasFailureRef.current) setActionError(t("managed.actionFailed"));
-    } catch {
-      if (!latestHasFailureRef.current) setActionError(t("managed.actionFailed"));
-    }
-  };
-
   const handleRequestPermission = async (kind: "screen-recording" | "accessibility"): Promise<void> => {
     if (!details || busyAction) return;
     setBusyAction(`perm:${kind}`);
@@ -377,20 +356,7 @@ export function ManagedDetailsDialog({
     if (!details) return null;
 
     if (isBusy && displayState) {
-      if (displayState === "moving") {
-        const { done, total } = details.moveProgress ?? { done: 0, total: 0 };
-        const percent = total > 0 ? Math.floor((done / total) * 100) : 0;
-        return (
-          <>
-            <div className="rtui-move" data-testid="rtui-managed-move-progress">
-              <progress className="rtui-move-bar" max={100} value={percent} aria-label={t("managed.lifecycle.moving")} />
-              <span className="rtui-progress-elapsed">{percent}%</span>
-            </div>
-            <p className="rtui-lede rtui-lede--sm">{t("managed.progress.backgroundNote")}</p>
-          </>
-        );
-      }
-      if (displayState === "stopping" || displayState === "updating") {
+      if (displayState === "stopping" || displayState === "updating" || displayState === "moving") {
         return (
           <ul className="rtui-progress" data-testid="rtui-managed-progress">
             <li className="is-on">
@@ -462,7 +428,7 @@ export function ManagedDetailsDialog({
           : "managed.actionFailed";
       return (
         <div className="rtui-callout rtui-callout--fail" role="alert" data-testid="rtui-managed-failure">
-          <span className="rtui-callout-title">{t(details.failure === "move" ? "managed.move.failedTitle" : "managed.failureTitle")}</span>
+          <span className="rtui-callout-title">{t("managed.failureTitle")}</span>
           <p>{t(bodyKey)}</p>
           <div className="rtui-callout-links">
             <button
@@ -493,23 +459,6 @@ export function ManagedDetailsDialog({
         <div className="rtui-callout rtui-callout--warn" data-testid="rtui-ssh-link">
           <span className="rtui-callout-title">{t(link === null ? "ssh.link.connecting" : "ssh.link.title")}</span>
           <p>{t(link === "auth" ? "ssh.link.auth" : link === "host-changed" || link === "host-unknown" ? "ssh.link.key" : "ssh.link.unreachable")}</p>
-        </div>
-      );
-    }
-
-    if (moved) {
-      return (
-        <div className="rtui-callout rtui-callout--done" role="status" data-testid="rtui-managed-moved">
-          <p>{t("managed.move.done")}</p>
-        </div>
-      );
-    }
-
-    if (details.move) {
-      return (
-        <div className="rtui-callout rtui-callout--info" data-testid="rtui-managed-move">
-          <span className="rtui-callout-title">{t("managed.move.title")}</span>
-          <p>{t("managed.move.body")}</p>
         </div>
       );
     }
@@ -581,16 +530,7 @@ export function ManagedDetailsDialog({
 
     const buttons: ReactNode[] = [];
 
-    if (details.move) {
-      buttons.push(
-        <button key="later" type="button" className="rtui-btn rtui-btn--quiet" onClick={onClose} data-testid="rtui-action-move-later">
-          {t("managed.move.later")}
-        </button>,
-        <button key="move" type="button" className="rtui-btn rtui-btn--primary" disabled={busyAction !== null} onClick={() => { void handleMove(); }} data-testid="rtui-action-move">
-          {t("managed.move.start")}
-        </button>,
-      );
-    } else if (details.maintenance) {
+    if (details.maintenance) {
       buttons.push(
         <button
           key="update"

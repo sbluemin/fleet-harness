@@ -9,7 +9,8 @@
  * Only records are read, so the time it takes follows them and not the size of the data. It prints `progress=<done>/<total>`
  * in bytes as it goes, then `relocated=1`.
  *
- * Usage: `node <script> <home> <from> <to> <forward|back>`, the directories relative to the home. Both directions are
+ * Usage: `node <script> <home> <from> <to> <forward|back> [runtime]`, the directories relative to the home. With `runtime`
+ * the data stays where it is: the person starts anew. Both directions are
  * the same work with the ends swapped: the new prefix holds the fleet's id, so nothing else can match it on the way
  * back. Each step looks at what is there, so a run that was cut off is finished, or undone, by the next one. The
  * journal in the fleet's directory exists from before the first rename until Desktop has seen the Console run there.
@@ -22,7 +23,7 @@ export const FLEET_RELOCATION_SOURCE = String.raw`"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const [home, shared, fleet, direction] = process.argv.slice(2);
+const [home, shared, fleet, direction, only] = process.argv.slice(2);
 const back = direction === "back";
 const [source, target] = (back ? [fleet, shared] : [shared, fleet]).map((directory) => path.join(home, directory));
 const journal = path.join(home, fleet, "${".relocation.json"}");
@@ -30,20 +31,20 @@ const stat = (file) => { try { return fs.lstatSync(file); } catch (error) { if (
 const fail = (message) => { process.stderr.write("relocation: " + message + "\n"); process.exit(1); };
 
 // ── the two directories ──
-const parts = ["desktop/runtime", "console"];
-for (const root of [source, target]) for (let at = root; at !== home; at = path.dirname(at)) if (stat(at) && !stat(at).isDirectory()) fail("not a directory " + at);
 const begun = stat(journal) !== null;
+/** An interrupted move goes on with what it began. */
+const withData = begun ? JSON.parse(fs.readFileSync(journal, "utf8")).data : only !== "runtime";
+const parts = withData ? ["desktop/runtime", "console"] : ["desktop/runtime"];
+for (const root of [source, target]) for (let at = root; at !== home; at = path.dirname(at)) if (stat(at) && !stat(at).isDirectory()) fail("not a directory " + at);
 if (!begun) {
   if (back) fail("nothing to undo");
-  // Nothing left to move: another registration of this account already did.
-  if (!stat(path.join(source, "console")) && stat(path.join(target, "console"))) { process.stdout.write("relocated=1\n"); process.exit(0); }
   for (const part of parts) if (stat(path.join(target, part))) fail("the fleet directory already holds " + part);
 }
 for (const part of parts) for (const root of [source, target]) if (stat(path.join(root, part)) && !stat(path.join(root, part)).isDirectory()) fail("not a directory " + part);
 if (!begun) {
   fs.mkdirSync(path.join(home, fleet), { recursive: true, mode: 0o700 });
   const file = fs.openSync(journal, "wx", 0o600);
-  fs.writeSync(file, JSON.stringify({ v: 1, from: shared, at: Date.now() }) + "\n");
+  fs.writeSync(file, JSON.stringify({ v: 1, from: shared, data: withData, at: Date.now() }) + "\n");
   fs.fsyncSync(file);
   fs.closeSync(file);
 }
@@ -60,6 +61,12 @@ for (const part of parts) {
   fs.renameSync(from, to);
 }
 
+if (!withData) {
+  if (back) fs.rmSync(journal, { force: true });
+  process.stdout.write("relocated=1\n");
+  process.exit(0);
+}
+
 // ── what names them ──
 /** How Claude Code names a project's directory after its path. Longer names end in a hash of the path. */
 const encode = (value) => value.replace(/[^a-zA-Z0-9]/g, "-");
@@ -71,7 +78,7 @@ const projectKey = (value) => {
   return encoded.slice(0, 200) + "-" + Math.abs(hash).toString(36);
 };
 const data = path.join(target, "console");
-const moved = parts.map((part) => [path.join(source, part), path.join(target, part)]);
+const moved = ["desktop/runtime", "console"].map((part) => [path.join(source, part), path.join(target, part)]);
 const word = (byte) => byte !== undefined && (byte === 45 || byte === 46 || byte === 95 || (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122));
 const alphanumeric = (byte) => word(byte) && byte !== 45 && byte !== 46 && byte !== 95;
 const rules = moved.map(([from, to]) => ({ from: Buffer.from(from), to: Buffer.from(to), ends: (byte) => !word(byte) }));
