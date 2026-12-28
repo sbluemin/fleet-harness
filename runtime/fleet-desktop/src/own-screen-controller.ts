@@ -265,6 +265,8 @@ export type OwnScreenCompanionPort = Pick<
   | "moveChat"
   | "enlargeChat"
   | "chatHop"
+  | "chatSeat"
+  | "avatarFlight"
   | "chatReady"
   | "savePosition"
   | "openMainWindow"
@@ -936,6 +938,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.dragToDisplay": ({ displayId }) => deps.companion?.dragToDisplay(displayId) ?? { ok: true as const },
+
+    "companion.chatSeat": (input) => deps.companion?.chatSeat(input) ?? { ok: true as const },
+
+    "companion.avatarFlight": (input) => deps.companion?.avatarFlight(input) ?? { ok: true as const },
 
     "companion.stood": ({ nonce }) => deps.companion?.stood(nonce) ?? { ok: true as const },
 

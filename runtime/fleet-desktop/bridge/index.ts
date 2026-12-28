@@ -292,6 +292,7 @@ type NonMainActionName =
   | "companion.selectDisplay"
   | "companion.dragToDisplay"
   | "companion.stood"
+  | "companion.avatarFlight"
   | "companion.displayDrawn"
   | "companion.reportAnchor";
 type NonMainEventTopic =

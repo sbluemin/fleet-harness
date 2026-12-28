@@ -43,6 +43,8 @@ import {
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { formatAdmiralFixNote } from "../../admiral/client/i18n.js";
 import { admiralReplyText, admiralSummaryLines } from "../../admiral/client/admiral-summary-line.js";
+import { createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
+import { DRAWN_DELAY_FRAMES, floatingAdmiralHopSpot, waitAnimationFrames, waitPresentedThen } from "../../admiral/client/admiral-avatar-paint.js";
 import { AdmiralBerth, readAdmiralBerth, type AdmiralBerthPlan } from "./admiral-berth.js";
 import { AdmiralWays, createAdmiralWaysTracker, type AdmiralWaysTracker } from "./admiral-ways.js";
 import { AdmiralWords, computeFinishedLift } from "./admiral-words.js";
@@ -329,6 +331,8 @@ export interface CompanionOverlayMountState {
   readonly folding?: boolean | undefined;
   /** 입안의 갑판을 끌어 옮긴 자리. 갑판이 걷히면 제독이 여기에 선다. */
   readonly placed?: CompanionPlacementAnchor | null | undefined;
+  /** 채팅과 바탕화면 사이를 오가는 중이다. 제독이 채팅 안의 자리(`seat`)에서 나오거나(`out`) 그리로 간다(`in`). */
+  readonly flight?: CompanionSeatFlight | null | undefined;
   /** 사람이 마지막으로 놓은 자리. 처음 띄울 때만 쓴다. */
   readonly initialPosition?: CompanionSavedPosition | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
@@ -347,6 +351,18 @@ export interface CompanionOverlayMountState {
   /** 솜결을 호스트가 정할 때만 준다. 없으면 집 서버의 설정을 읽는다. */
   readonly avatarFuzz?: number | undefined;
 }
+
+export interface CompanionSeatFlight {
+  readonly seq: number;
+  readonly way: "out" | "in";
+  /** 작업 영역에서 잰 발 중앙과 크기. */
+  readonly seat: AvatarHopSpot;
+}
+
+/** 제독이 선 자세로 돌아왔다는 소식을 기다리는 한도. */
+const FLIGHT_STAND_LIMIT_MS = 300;
+/** 화면이 한 장 멈칫해도 궤적이 건너뛰지 않게 한다. 채팅을 여닫는 이동과 같다. */
+const FLIGHT_MAX_STEP_MS = 34;
 
 export type CompanionMenuToggle = "stillOnBattery" | "hideOnFullScreen";
 const ALL_MENU_TOGGLES: readonly CompanionMenuToggle[] = ["stillOnBattery", "hideOnFullScreen"];
@@ -380,12 +396,20 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     callbacks,
   } = props;
   const visible = props.visible && !props.onDeck;
+  const flight = props.flight ?? null;
+  const flying = flight !== null;
   const t = getCompanionT(locale);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 포인터를 받는 면. 캔버스는 이 안에서 제독을 따라다닌다. */
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  /** 채팅과 오가는 동안 제독의 그림만 옮긴다. */
+  const flightRef = useRef<HTMLDivElement | null>(null);
+  const flightHop = useRef<AvatarHopHandle | null>(null);
+  const flightStood = useRef<(() => void) | null>(null);
+  /** 나오려다 아직 채팅의 자리에 있다. */
+  const flightAtSeat = useRef(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   /** `actor`일 때 제독의 몸을 덮는 단추. */
   const hitRef = useRef<HTMLButtonElement | null>(null);
@@ -441,7 +465,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const answer = admiralReplyText(speech.reply);
     return answer.text.trim() !== "" || answer.hasCard;
   }, [speech.reply, speech.said, talk.words]);
-  const showsWords = visible && !chatOpen && hasWords;
+  const showsWords = visible && !flying && !chatOpen && hasWords;
   // 갑판에서 개시할 때 이전 답이 남지 않게 답만 비운다. 기다리던 보낸 말은 그대로 둔다.
   useEffect(() => {
     if (talk.form === "deck") setSpeech((current) => current.reply === "" ? current : { ...current, reply: "" });
@@ -667,7 +691,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     };
   }, [visible, props.onActorHitChange, contextMenu, waysOpen]);
 
-  const waysEnabled = visible && !isDraggingActor;
+  const waysEnabled = visible && !flying && !isDraggingActor;
   useEffect(() => {
     if (!waysEnabled) waysRef.current?.close();
   }, [waysEnabled]);
@@ -746,7 +770,10 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       behaviorPreferences: initial.behaviorPreferences,
       batteryStillActive: initial.batteryStillActive,
       onDragStateChange: setIsDraggingActor,
-      onStood: () => latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce),
+      onStood: () => {
+        flightStood.current?.();
+        latestPropsRef.current.callbacks?.onStood?.(latestPropsRef.current.talk.selectionNonce);
+      },
       onExternalPointer: (point, onActor) => {
         externalPointer.current = point !== null;
         if (point) waysRef.current?.move(point, onActor, false);
@@ -793,7 +820,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     const ways = createAdmiralWaysTracker({
       onChange: setWaysOpen,
       isPressedElsewhere: () => latestPropsRef.current.callbacks?.isPointerPressed?.() ?? null,
-      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging && latestPropsRef.current.visible && !latestPropsRef.current.onDeck,
+      mayOpen: () => !latest.current.menuOpen && !latest.current.dragging
+        && latestPropsRef.current.visible && !latestPropsRef.current.onDeck && !latestPropsRef.current.flight,
       box: () => {
         const box = waysBoxRef.current?.getBoundingClientRect();
         const area = surface.getBoundingClientRect();
@@ -1235,6 +1263,88 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setPaused(paused);
   }, [paused]);
 
+  useEffect(() => () => {
+    flightStood.current = null;
+    flightHop.current?.dispose();
+    flightHop.current = null;
+  }, []);
+  useLayoutEffect(() => {
+    const element = flightRef.current;
+    if (!element) return undefined;
+    if (!flight) {
+      // 채팅으로 들어갔으면 같은 장에서 그림도 숨는다. 제자리로 돌려놓아도 비치지 않는다.
+      flightHop.current?.dispose();
+      flightHop.current = null;
+      flightAtSeat.current = false;
+      element.style.opacity = "";
+      return undefined;
+    }
+    const { seq, way } = flight;
+    const tellFlight = (phase: "drawn" | "landed"): void => latestPropsRef.current.callbacks?.onSeatFlight?.({ seq, phase });
+    const toCssSpot = ({ x, y, size }: AvatarHopSpot): AvatarHopSpot => ({ x: x * toCssRef.current, y: y * toCssRef.current, size: size * toCssRef.current });
+    const readSeat = (): AvatarHopSpot => toCssSpot(latestPropsRef.current.flight?.seat ?? flight.seat);
+    const readHome = (): AvatarHopSpot | null => anchorRef.current && toCssSpot(floatingAdmiralHopSpot(anchorRef.current));
+    let cancel: (() => void) | null = null;
+    const go = (): void => {
+      flightAtSeat.current = false;
+      flightHop.current?.start({
+        to: way === "in" ? readSeat : readHome,
+        kind: way === "in" ? "hop" : "fold",
+        rest: "hold",
+        reducedMotion: false,
+        maxStepMs: FLIGHT_MAX_STEP_MS,
+        onDone: ({ outcome }) => { if (outcome === "arrived") tellFlight("landed"); },
+      });
+    };
+    if (flightHop.current) {
+      // 가던 길에 방향을 바꾼다.
+      if (way === "out" && flightAtSeat.current) tellFlight("drawn");
+      go();
+      return undefined;
+    }
+    // 채팅에 있던 제독은 그 자리에 그려진 뒤에 드러난다. 바탕화면의 자리에 먼저 비치지 않게 한다.
+    const fromSeat = way === "out" || flightAtSeat.current;
+    flightAtSeat.current = fromSeat;
+    if (fromSeat) element.style.opacity = "0";
+    const begin = (): void => {
+      flightStood.current = null;
+      window.clearTimeout(limit);
+      const home = readHome();
+      if (!home) {
+        element.style.opacity = "";
+        tellFlight("landed");
+        return;
+      }
+      const hop = createAvatarHop(element, { base: home, origin: `${home.x}px ${home.y}px` });
+      flightHop.current = hop;
+      if (!fromSeat) {
+        go();
+        return;
+      }
+      hop.start({ from: readSeat, to: () => null, rest: "hold", reducedMotion: false });
+      element.style.opacity = "";
+      if (way === "in") {
+        go();
+        return;
+      }
+      // 두 창은 따로 화면에 오른다. 채팅의 제독과 같은 자리에 겹쳐 선 뒤에 그쪽을 내린다.
+      cancel = waitPresentedThen(element, () => {
+        tellFlight("drawn");
+        cancel = waitAnimationFrames(DRAWN_DELAY_FRAMES, go);
+      });
+    };
+    const limit = window.setTimeout(begin, FLIGHT_STAND_LIMIT_MS);
+    flightStood.current = begin;
+    // 이미 서 있어도 한 장 그린 뒤에 다시 알린다.
+    runtimeRef.current?.setSelected(true, true);
+    return () => {
+      flightStood.current = null;
+      window.clearTimeout(limit);
+      cancel?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 가는 동안 바뀐 자리(`seat`)는 매 장 다시 읽는다.
+  }, [flight?.seq, flight?.way]);
+
   const { destination = talk.form } = props;
   const calling = destination !== "away";
   const leaving = destination === "chat" || destination === "deck";
@@ -1351,17 +1461,20 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       data-companion-hover={isHoveringActor ? "true" : "false"}
       data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
+      data-companion-flying={flying || undefined}
       data-companion-chat={talk.form === "chat" || undefined}
       data-companion-theme={theme}
       data-companion-reduced={still || undefined}
     >
       <div ref={surfaceRef} className="companion-overlay-surface">
-        <canvas
-          ref={canvasRef}
-          className="companion-overlay-canvas"
-          aria-label={pointerTarget === "actor" ? undefined : t("companion.overlay.canvasAria")}
-          aria-hidden={pointerTarget === "actor" || undefined}
-        />
+        <div ref={flightRef} className="companion-overlay-flight">
+          <canvas
+            ref={canvasRef}
+            className="companion-overlay-canvas"
+            aria-label={pointerTarget === "actor" ? undefined : t("companion.overlay.canvasAria")}
+            aria-hidden={pointerTarget === "actor" || undefined}
+          />
+        </div>
         {pointerTarget === "actor" && (
           <button
             ref={hitRef}
@@ -1375,7 +1488,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           />
         )}
       </div>
-      {visible && marker && markerLayout && (
+      {visible && !flying && marker && markerLayout && (
         <div className="companion-overlay-markers">
           <div
             className="companion-overlay-marker"
@@ -1452,7 +1565,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           />
         </div>
       )}
-      {berth && visible && !folding && anchor && talk.form === "away" && (!hasWords || talk.words?.phase === "passed") && (
+      {berth && visible && !flying && !folding && anchor && talk.form === "away" && (!hasWords || talk.words?.phase === "passed") && (
         <div {...noticeHover}>
           <AdmiralBerth
             plan={berth}
@@ -1467,7 +1580,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       )}
       <div {...noticeHover}>
         <AdmiralWays
-          open={waysOpen}
+          open={waysOpen && !flying}
           anchor={anchor}
           workArea={workArea}
           chatOpen={talk.form === "chat"}

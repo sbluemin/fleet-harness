@@ -7,7 +7,7 @@ import { createAvatarHop, type AvatarHopHandle, type AvatarHopResult, type Avata
 import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
-import { DRAWN_DELAY_FRAMES, isAvatarPainted, waitAnimationFrames, waitPaintedThen, waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
+import { DRAWN_DELAY_FRAMES, floatingAdmiralHopSpot, isAvatarPainted, waitAnimationFrames, waitPaintedThen, waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
 import "./companion-chat-hop.css";
 
 export type ChatAvatarHopPhase = "idle" | "open" | "close";
@@ -22,6 +22,8 @@ export interface ChatAvatarHopRequest {
   /** 갑판 등 다른 자리에서 바로 이어 뛸 때의 출발 자리. */
   readonly from?: AvatarHopSpot | null | undefined;
   readonly reducedMotion?: boolean | undefined;
+  /** 제독이 이미 바탕화면에 나가 있다. 닫을 때 카드만 흐려진다. */
+  readonly vacant?: boolean | undefined;
 }
 
 /** 채팅 열기 비행이 기다리거나 날아가는 동안 첫 화면→상단 상승(`useRiseFromWelcome`)과 겹치지 않게 막는 표시. */
@@ -46,16 +48,7 @@ export function claimChatOpenHopForWelcome(): boolean {
   return activeOpenHopCount > 0;
 }
 
-/**
- * 떠 있던 제독의 선 자세와 겹쳐 설 발 중앙 좌표와 캔버스 크기.
- * 두 그림은 여백과 원근이 다르다. 배율과 높이는 두 그림을 겹쳐 가장 잘 맞는 값을 잰 것이다.
- */
-export function floatingAdmiralHopSpot(anchor: CompanionPlacementAnchor): AvatarHopSpot {
-  const actorSize = anchor.actorSize ?? 45;
-  return { x: anchor.x, y: anchor.y + actorSize * 0.8, size: Math.round(actorSize * 1.707) };
-}
-
-function readReducedMotion(override: boolean | undefined): boolean {
+export function readReducedMotion(override: boolean | undefined): boolean {
   if (override === true) return true;
   if (typeof document !== "undefined" && document.documentElement.dataset.reduceMotion === "on") return true;
   return typeof window !== "undefined"
@@ -120,6 +113,12 @@ function findShownSeat(shell: HTMLElement | null, layer: HTMLElement): ResolvedS
   return (corner ? findSeat(shell, layer, "corner") : null) ?? findSeat(shell, layer, "chat");
 }
 
+/** 창 문서 왼쪽 위에서 잰 제독의 자리. 설정 화면처럼 앉은 제독이 보이지 않으면 `null`이다. */
+export function readChatSeat(shell: HTMLElement): AvatarHopSpot | null {
+  const seat = findShownSeat(shell, document.documentElement);
+  return seat && seat.element.checkVisibility?.({ visibilityProperty: true }) !== false ? seat.spot : null;
+}
+
 /** 플로우를 여닫을 때 창 안에서 자리를 옮기는 이동. 언제 어디로 갈지는 거두고 펼치는 시간축이 정한다. */
 export interface ChatSeatFlight {
   readonly to: ChatSeat;
@@ -141,6 +140,8 @@ const TARGET_WAIT_MS = 900;
 const PAINT_WAIT_MS = 180;
 /** 내려앉을 자리의 첫 장이 늦어도 그려질 때까지 비행 아바타가 제독이다. 끝내 못 그리는 때만 이 한도에 걷는다. */
 const SEAT_PAINT_WAIT_MS = 5_000;
+/** 제독 없이 닫히는 카드가 다 흐려지기까지. `companion-chat-hop.css`의 전환과 같다. */
+const CARD_FADE_MS = 260;
 /** 대형 창 합성이 한 장 멈칫해도 비행 궤적이 건너뛰지 않도록 프레임당 최대 진행 시각을 제한한다. */
 const CHAT_HOP_MAX_STEP_MS = 34;
 const MAX_ACTOR_CANVAS_PX = 112;
@@ -219,6 +220,8 @@ export function CompanionChatHop({
   const lastTargetRef = useRef<ChatAvatarHopTargetKind | null>(null);
   const lastSeqRef = useRef(-1);
   const lastPhaseRef = useRef<ChatAvatarHopPhase>("idle");
+  /** 제독 없이 카드만 닫히던 중이다. 다시 열면 바탕화면에서 새로 떠난다. */
+  const closedVacantRef = useRef(false);
   const releaseOpenFlagRef = useRef<(() => void) | null>(null);
   const drawnSentForSeqRef = useRef(-1);
   const waitTimerRef = useRef(0);
@@ -451,6 +454,17 @@ export function CompanionChatHop({
     clearTimers();
 
     const calm = readReducedMotion(reducedMotion);
+    if (phase === "close" && request.vacant) {
+      closedVacantRef.current = true;
+      hopRef.current?.cancel();
+      hideHop(false);
+      setShellHopState(shellRef.current, { target: null, opening: false, closing: true });
+      waitTimerRef.current = window.setTimeout(() => {
+        waitTimerRef.current = 0;
+        if (lastSeqRef.current === seq && lastPhaseRef.current === "close") callbacksRef.current.onGone?.();
+      }, calm ? 0 : CARD_FADE_MS);
+      return;
+    }
     if (!anchor) {
       hopRef.current?.cancel();
       hideHop();
@@ -472,7 +486,8 @@ export function CompanionChatHop({
     // 앞 비행이 내려앉으며 숨긴 층이 그대로일 수 있다. 숨은 층의 아바타는 그려지지 않아 떠나지 못한다.
     if (!calm) showLayer(true);
     const hop = hopRef.current;
-    const reversing = (prevPhase === "open" && phase === "close") || (prevPhase === "close" && phase === "open");
+    const reversing = (prevPhase === "open" && phase === "close") || (prevPhase === "close" && phase === "open" && !closedVacantRef.current);
+    closedVacantRef.current = false;
 
     if (phase === "open") {
       releaseOpenFlag();

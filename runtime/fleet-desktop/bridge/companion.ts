@@ -144,6 +144,8 @@ export interface CompanionStateSnapshot {
   readonly chatAvatarHeld?: boolean;
   /** 채팅 창이 그려져 앞에 있다. 퀵 입력은 카드가 제자리에 그려진 뒤에야 참이다. */
   readonly chatInFront: boolean;
+  /** 채팅과 바탕화면 사이를 오가는 제독. 바탕화면의 창이 그린다. */
+  readonly avatarFlight?: CompanionAvatarFlight;
   /** 컴패니언 대화 창이 지금 플로우를 보이고 있다. */
   readonly flowOpen?: boolean;
   /** 더 월드가 화면에 보이는 동안 바탕화면 제독이 물러나 있다. */
@@ -208,6 +210,38 @@ export interface CompanionChatTarget {
   readonly veil?: number;
   /** 다른 앱에 갔다가 채팅으로 돌아올 때마다 는다. 창 안을 눌러 돌아온 것은 세지 않는다. */
   readonly returned?: number;
+  /**
+   * 채팅 안에서 제독이 앉는 자리. `vacant`면 제독이 바탕화면에 나가 있어 비워 둔다. `ask`면 자리를 재어 `chatSeat`으로 알린다.
+   * 둘 다 없이 `seq`만 바뀌면 돌아온 제독을 그린 뒤 `shown`으로 알린다.
+   */
+  readonly seat?: { readonly seq: number; readonly vacant?: true; readonly ask?: true };
+}
+
+/** 채팅 문서 왼쪽 위에서 잰 발 중앙과 크기(DIP). 앉은 제독이 없으면 `null`이다. */
+export interface CompanionChatSeatInput {
+  readonly seq: number;
+  readonly spot?: CompanionAvatarSpot | null;
+  readonly shown?: true;
+}
+
+/** 발 중앙의 자리와 그림의 한 변. */
+export interface CompanionAvatarSpot {
+  readonly x: number;
+  readonly y: number;
+  readonly size: number;
+}
+
+/** 채팅을 연 채 다른 앱으로 가면 나오고(`out`), 채팅으로 돌아오면 들어간다(`in`). `seat`은 작업 영역에서 잰 채팅 안의 자리다. */
+export interface CompanionAvatarFlight {
+  readonly seq: number;
+  readonly way: "out" | "in";
+  readonly seat: CompanionAvatarSpot;
+}
+
+export interface CompanionAvatarFlightInput {
+  readonly seq: number;
+  /** `drawn`은 떠날 자리에 그려졌다는 뜻이다. */
+  readonly phase: "drawn" | "landed";
 }
 
 /** `drawn`이 없으면 글을 받을 준비가 됐다는 뜻이다. */
@@ -643,6 +677,22 @@ function validateChatHopArgs(raw: unknown): CompanionChatHopInput | null {
   return { phase, seq };
 }
 
+const isSeq = (raw: unknown): raw is number => typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0;
+
+function validateChatSeatArgs(raw: unknown): CompanionChatSeatInput | null {
+  if (!isPlainRecord(raw) || !isSeq(raw.seq)) return null;
+  const { seq, spot, shown } = raw;
+  if (shown !== undefined) return shown === true ? { seq, shown } : null;
+  if (spot === null) return { seq, spot };
+  if (!isPlainRecord(spot) || !isSpan(spot.x, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(spot.y, MAX_ANCHOR_COORD, MIN_ANCHOR_COORD) || !isSpan(spot.size, 1_000, 1)) return null;
+  return { seq, spot: { x: spot.x, y: spot.y, size: spot.size } };
+}
+
+function validateAvatarFlightArgs(raw: unknown): CompanionAvatarFlightInput | null {
+  if (!isPlainRecord(raw) || !isSeq(raw.seq)) return null;
+  return raw.phase === "drawn" || raw.phase === "landed" ? { seq: raw.seq, phase: raw.phase } : null;
+}
+
 function validateChatReadyArgs(raw: unknown): CompanionChatReadyInput | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
@@ -917,6 +967,22 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["main"],
     validate: validateChatHopArgs,
+  }),
+  /** 채팅 안에서 제독이 앉는 자리를 알린다. */
+  chatSeat: defineCompanionAction<"companion.chatSeat", CompanionChatSeatInput, { readonly ok: true }>({
+    name: "companion.chatSeat",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateChatSeatArgs,
+  }),
+  /** 채팅과 바탕화면 사이를 오가는 제독이 그려졌거나 도착했다. */
+  avatarFlight: defineCompanionAction<"companion.avatarFlight", CompanionAvatarFlightInput, { readonly ok: true }>({
+    name: "companion.avatarFlight",
+    budget: { capacity: 60, refillPerSecond: 20 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateAvatarFlightArgs,
   }),
   /** 어느 앱에서든 마우스 단추를 누르고 있는가. 끌던 것을 제독 위로 가져왔을 때 팝오버를 펴지 않는다. */
   pointerPressed: defineCompanionAction<"companion.pointerPressed", Record<string, never>, { readonly pressed: boolean }>({
