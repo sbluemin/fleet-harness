@@ -9,8 +9,10 @@ const right = Math.PI / 2;
 const spans = {
   Guard: [14, 10, 10.5], House: [18, 11, 12.5], Post: [12, 10, 9],
 } as const;
-function quarters(model: keyof typeof spans, x: number, z: number, yaw: number) {
-  const [width, depth, height] = spans[model];
+/** Blocks of one size share a plot; the variant letter picks the building on it. */
+function quarters(kind: keyof typeof spans, variant: "A" | "B" | "C", x: number, z: number, yaw: number) {
+  const model = kind + variant;
+  const [width, depth, height] = spans[kind];
   return {
     model, x, z, yaw,
     box: { x0: x - width / 2, x1: x + width / 2, z0: z - depth / 2, z1: z + depth / 2 },
@@ -21,12 +23,12 @@ function quarters(model: keyof typeof spans, x: number, z: number, yaw: number) 
 }
 
 export const barracks = [
-  quarters("Guard", 268, -48, right),
-  quarters("House", 265, -12.5, -right),
-  quarters("Post", 286, -10, -right),
-  quarters("House", 276, 17.5, right),
-  quarters("Guard", 299, 28, -right),
-  quarters("House", 331, 35.5, -right),
+  quarters("Guard", "A", 268, -48, right),
+  quarters("House", "A", 265, -12.5, -right),
+  quarters("Post", "A", 286, -10, -right),
+  quarters("House", "B", 276, 17.5, right),
+  quarters("Guard", "B", 299, 28, -right),
+  quarters("House", "C", 331, 35.5, -right),
 ];
 
 export const avenue: Prop[] = [
@@ -73,18 +75,18 @@ export const fixtures: Prop[] = [
   { model: "Council", ...base.roundtable, yaw: ROUNDTABLE_YAW },
 ];
 
-// The entrance mesh includes the first three spans on each side. The remaining
-// 9m sections follow chords of the same circle, meeting at their end faces.
+// The entrance mesh stops at its towers. 9m wall sections follow chords of the
+// same circle, meeting at their end faces.
 const wallRadius = radius - 1.8;
 const point = (angle: number) => {
   const reach = wallRadius + wallSetback(angle);
   return { x: center.x - reach * Math.cos(angle), z: center.z + reach * Math.sin(angle) };
 };
 const angleAt = (z: number) => Math.asin((z - center.z) / wallRadius);
-export const curtain: (Site & { yaw: number; width: number })[] = [];
+export const curtain: (Site & { model: string; yaw: number; width: number })[] = [];
 const walls: (Site & { r: number })[] = [];
 for (const side of [-1, 1]) {
-  const start = angleAt(gate.z + side * 41);
+  const start = angleAt(gate.z + side * 14);
   const end = side * right;
   const count = Math.ceil(Math.abs(end - start) * wallRadius / 9);
   const step = (end - start) / count;
@@ -92,7 +94,8 @@ for (const side of [-1, 1]) {
     const a = point(start + i * step);
     const b = point(start + (i + 1) * step);
     const yaw = Math.atan2((b.x - a.x) * Math.sign(step), (b.z - a.z) * Math.sign(step));
-    curtain.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, yaw, width: Math.hypot(a.x - b.x, a.z - b.z) });
+    // Banners, creeper and stores take turns along the wall.
+    curtain.push({ model: "Curtain" + "ABC"[i % 3], x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, yaw, width: Math.hypot(a.x - b.x, a.z - b.z) });
   }
   const from = angleAt(gate.z + side * 14);
   const samples = Math.ceil(Math.abs(end - from) * wallRadius / 1.65);
