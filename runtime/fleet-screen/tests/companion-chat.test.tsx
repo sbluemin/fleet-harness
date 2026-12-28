@@ -19,6 +19,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { findAnyObjective, subscribeObjective } from "../features/objectives/client/objectives-state.js";
+import { getConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
@@ -891,6 +892,35 @@ describe("mountScreen in a floating window", () => {
     await flushUi(100);
     const twice = requested.filter((path, index) => /^\/api\/v1\/(commodore|objectives|taskforce)\/(state|list)$/.test(path) && requested.indexOf(path) !== index);
     expect(twice).toEqual([]);
+
+    // Switching servers keeps each conversation until the window leaves chat.
+    const lab = getActiveServer();
+    expect(lab?.id).toBe("lab");
+    act(() => { openCommodoreConversation(COMMODORE_B); });
+    await flushUi();
+    const partner = () => root.querySelector('[data-testid="companion-partner-avatar"]');
+    expect(partner()?.getAttribute("aria-label")).toContain("Beta");
+    act(() => tell({ type: "server" }, "home"));
+    await ready();
+    expect(partner()).toBeNull();
+    act(() => tell({ type: "server" }, "lab"));
+    await flushUi();
+    expect(partner()?.getAttribute("aria-label")).toContain("Beta");
+
+    act(() => tell({ type: "server" }, "home"));
+    await ready();
+    act(() => tell({ type: "close" }));
+    await flushUi();
+    expect(getConversationSurface(lab)).toBeNull();
+    act(() => tell({ type: "summon" }, "lab"));
+    await flushUi();
+    expect(target.talk.form).toBe("quick");
+    expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
+    act(() => tell({ type: "summon" }));
+    await flushUi();
+    expect(target.talk.form).toBe("chat");
+    expect(partner()).toBeNull();
+    expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
   });
 
   it.each([

@@ -1,4 +1,5 @@
-import { closeObjectiveSearch, selectObjective, setActiveObjective } from "../../../../core/client/src/integration/store.js";
+import { clearObjectiveSelection, closeObjectiveSearch } from "../../../../core/client/src/integration/store.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { closeSettingsModal } from "../../../settings/client/settings-door.js";
 import { suspendTheWorld } from "../../../the-world/client/world-store.js";
 import { clearConversationStage } from "./conversation-surface-store.js";
@@ -12,8 +13,7 @@ export function showConsoleChat(): void {
   closeStageView();
 }
 
-export function selectAdmiral(): void {
-  clearConversationStage();
-  setActiveObjective(null);
-  selectObjective(null);
+export function selectAdmiral(server?: ServerStore): void {
+  clearConversationStage(server);
+  clearObjectiveSelection(server);
 }

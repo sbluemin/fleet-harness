@@ -72,11 +72,11 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
     const before = previous.current;
     previous.current = { form, target };
     if (form === "chat") return;
-    if (before.form === "chat" && visible) selectAdmiral();
+    if (!windowChat && before.form === "chat" && visible) selectAdmiral();
     else if (form === "quick" && before.form === "quick" && target && target !== before.target) {
       send({ type: "chat", mode: "chat" });
     }
-  }, [form, send, target, visible]);
+  }, [form, send, target, visible, windowChat]);
 
   const nonce = windowChat?.talk?.selectionNonce;
   useLayoutEffect(() => {

@@ -18,7 +18,7 @@ import { useConsoleLocale } from "../i18n/index.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { waitPresentedThen } from "../../../../features/admiral/client/admiral-avatar-paint.js";
-import { ConversationPresenceSurface, useActiveServerStore, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { ConversationPresenceSurface, useActiveServerStore, useServerRegistry, useScreenSlots, useSlotValue, useOptionalSlotValue } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { pictureOf } from "./companion-partner-header.js";
 import { avatarSpotIn, CompanionChatHop, type ChatHopStand } from "./companion-chat-hop.js";
@@ -395,6 +395,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   }
   const displaySettings = useDeviceDisplaySettingsStore();
   const lightMotion = displaySettings.state?.lightMotion === true;
+  const servers = useServerRegistry();
   const activeServer = useActiveServerStore();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
@@ -446,7 +447,9 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
     if (ui.form === "chat") return;
     standRef.current?.picture.remove();
     standRef.current = null;
-  }, [ui.form]);
+    // 열린 채팅에서 서버를 오갈 때는 각 상대를 기억한다. 창이 채팅을 떠나면 모두 제독으로 돌아간다.
+    for (const server of servers.all.get()) selectAdmiral(server);
+  }, [servers, ui.form]);
   // 창이 모두 물러난 뒤에 플로우를 접는다. 먼저 접으면 흐려지는 동안 대화가 비친다.
   const chatGone = ui.form !== "chat" && !closingChat;
   useEffect(() => { if (chatGone) closeCommandBoard(activeServer); }, [activeServer, chatGone]);
@@ -580,7 +583,6 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (open) return;
     resetUnifiedViewer();
-    selectAdmiral();
     blurFocusedElement(shellRef.current);
   }, [open]);
 
