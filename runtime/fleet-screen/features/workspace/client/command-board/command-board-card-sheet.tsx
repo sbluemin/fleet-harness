@@ -28,7 +28,7 @@ import { useAvatarAccent } from "../avatar-accent.js";
 import { usePanelFadeLeaving } from "../../../commodore/client/panel-fade.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
-import { useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
+import { useCommodoreRecord, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-reference-input.js";
@@ -385,13 +385,13 @@ function BoardTimeline({ commodoreId, language, objectiveId, children }: {
   commodoreId: string; language: "en" | "ko"; objectiveId: string;
   children: (timeline: ObjectivePanelTimeline | undefined) => ReactNode;
 }) {
-  const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
+  const { view, entries, hasMore, transcriptLoaded, clearedAt } = useCommodoreRecord(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const cutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const timeline = useMemo(() => projectCommodoreObjectiveSplit({
-    t: getCommodoreT(language), commodoreId, entries, live, objectives: index.live, finished: index.finished,
+    t: getCommodoreT(language), commodoreId, entries, live: [], objectives: index.live, finished: index.finished,
     asks: view?.state.asks, clearedAt: cutoff,
-  }).byObjective.get(objectiveId), [language, commodoreId, entries, live, index, view?.state.asks, cutoff, objectiveId]);
+  }).byObjective.get(objectiveId), [language, commodoreId, entries, index, view?.state.asks, cutoff, objectiveId]);
   return <>{children(timeline)}</>;
 }
 

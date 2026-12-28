@@ -177,9 +177,12 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
     </>
   );
   // 답 단추(OpenUI)는 이 말의 화자에게 기존 대화 전송 계약으로 보낸다. 초안 단추는 보내지 않고 입력창에 채운다.
+  // 보드의 소식마다 동작이 새 객체로 온다. 누를 때 최신 것을 읽어, 지난 루프를 다시 그리지 않는다.
+  const actionsRef = React.useRef(actions);
+  actionsRef.current = actions;
   const sendOpenUI = React.useCallback((text: string, speaker: ConversationSpeaker) => {
-    void actions?.send({ kind: speaker.kind === "commodore" ? "commodore" : "commander" }, text).catch(() => {});
-  }, [actions]);
+    void actionsRef.current?.send({ kind: speaker.kind === "commodore" ? "commodore" : "commander" }, text).catch(() => {});
+  }, []);
   const draftOpenUI = React.useCallback((text: string) => {
     fillGroupComposerDraft(root.id, text);
   }, [root.id]);

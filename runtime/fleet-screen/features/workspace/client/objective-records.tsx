@@ -46,6 +46,12 @@ const LazyObjectiveRecordsDesktop = lazy(() =>
   preloadObjectiveRecordsDesktop().then((Component) => ({ default: Component })),
 );
 
+/** 처음 설 때 고른 쪽을 끝까지 쓴다. 불러온 뒤 다른 쪽으로 바꾸면 React가 화면 전체를 새로 세워, 끌던 창이 멈춘다. */
+function DesktopShell(props: ObjectiveRecordsDesktopProps) {
+  const [Loaded] = useState(() => loadedDesktopComponent);
+  return Loaded ? <Loaded {...props} /> : <Suspense fallback={null}><LazyObjectiveRecordsDesktop {...props} /></Suspense>;
+}
+
 interface ObjectiveRecordsProps {
   readonly aliasEditor: CommodoreAliasEditor;
   readonly state: ConsoleState;
@@ -140,7 +146,6 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
     onSetCompanionPanelVisible: () => {},
   }), [handleClose, language, state.activeObjectiveId, state.activeTheme]);
 
-  const LoadedDesktop = loadedDesktopComponent;
   const desktopProps: ObjectiveRecordsDesktopProps = {
     aliasEditor,
     state,
@@ -165,13 +170,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
       onSelectObjective={setActiveObjective}
       onCloseObjective={handleClose}
     />
-  ) : LoadedDesktop ? (
-    <LoadedDesktop {...desktopProps} />
-  ) : (
-    <Suspense fallback={null}>
-      <LazyObjectiveRecordsDesktop {...desktopProps} />
-    </Suspense>
-  );
+  ) : <DesktopShell {...desktopProps} />;
   return (
     <ObjectiveBodyPool
       releaseParkedBodies={viewMode.effective !== "mobile"}

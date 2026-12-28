@@ -34,6 +34,7 @@ import {
   launchAdmiralPlan,
   loadAdmiralStyle,
   openAdmiralDelegationInRail,
+  readAdmiralSettled,
   readAdmiralSnapshot,
   readAdmiralStyle,
   recallAdmiralOperation,
@@ -1212,7 +1213,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot()).toMatchObject({ state: { planning: { id: "plan-1" } } });
     emit({ op: "live", event: { kind: "text-delta", turnId: "t-plan", planId: "plan-1", text: "함대를 편성했어요" } });
     expect(readAdmiralSnapshot().live.planId).toBe("plan-1");
-    expect(hasVisibleAdmiralTranscript(readAdmiralSnapshot())).toBe(false);
+    expect(hasVisibleAdmiralTranscript(readAdmiralSettled())).toBe(false);
 
     // 4. Closing the Admiral screen never closes the plan
     const host = document.createElement("div");

@@ -28,6 +28,8 @@ let boundElement: HTMLElement | null = null;
 let sharedObserver: ResizeObserver | null = null;
 let observedWindow: Window | null = null;
 let cachedRect: ConsoleAreaRect = EMPTY_RECT;
+/** 구독자에게 마지막으로 알린 값. 그 사이 누가 새 값을 읽어 가도 알림은 빠지지 않는다. */
+let toldRect: ConsoleAreaRect = EMPTY_RECT;
 
 const resizeListeners = new Set<ConsoleAreaResizeListener>();
 
@@ -125,6 +127,7 @@ function writeConsoleVw(el: HTMLElement | null, width: number): void {
 }
 
 function notifyResizeListeners(next: ConsoleAreaRect): void {
+  toldRect = next;
   for (const listener of [...resizeListeners]) {
     listener(next);
   }
@@ -139,11 +142,10 @@ function updateMeasurement(entry?: ResizeObserverEntry, forceNotify = false): Co
     writeConsoleVw(boundElement, next.width);
   }
 
-  const changed = !rectEquals(cachedRect, next);
-  if (changed) {
+  if (!rectEquals(cachedRect, next)) {
     cachedRect = next;
   }
-  if (changed || forceNotify) {
+  if (forceNotify || !rectEquals(toldRect, next)) {
     notifyResizeListeners(cachedRect);
   }
   return cachedRect;
@@ -263,9 +265,8 @@ export function bindConsoleAreaElement(element: HTMLElement | null): () => void 
   // 첫 그리기 전에 테두리 상자 폭을 읽어 `--console-vw`를 즉시 쓴다.
   const initial = readBorderBoxRect(element);
   writeConsoleVw(element, initial.width);
-  const changedOnBind = !rectEquals(cachedRect, initial);
   cachedRect = initial;
-  if (changedOnBind) {
+  if (!rectEquals(toldRect, initial)) {
     notifyResizeListeners(cachedRect);
   }
 

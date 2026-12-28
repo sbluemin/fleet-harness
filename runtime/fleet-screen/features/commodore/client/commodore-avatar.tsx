@@ -1,8 +1,9 @@
+import { memo } from "react";
 import { commodoreAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useCommodoreEffectiveHat } from "../../the-world/client/world-store.js";
 import { useMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
-import { useCommodore } from "./commodore-state.js";
+import { useCommodoreStep } from "./commodore-state.js";
 
 /**
  * 사령관의 몽글 아바타 — 사령관(UUID)마다 하나, 베이스 위에 왼쪽 위 brass 별 배지가 얹힌다.
@@ -16,12 +17,10 @@ import { useCommodore } from "./commodore-state.js";
  * `run.step`은 기록을 열지 않는 표면(사이드바 머리 표식)까지 닿으므로, 대화를 열지 않아도 연기가 흐른다.
  */
 export function useCommodoreMongleActivity(commodoreId: string | null | undefined): MongleActivity | null {
-  const { view } = useCommodore(commodoreId ?? null);
-  if (!view || view.run.phase !== "turn") return null;
-  return view.run.step ?? null;
+  return useCommodoreStep(commodoreId ?? null) ?? null;
 }
 
-export function CommodoreAvatar({ commodoreId, state, size, label, decorative = false, className, figure, hideBadge }: {
+export const CommodoreAvatar = memo(function CommodoreAvatar({ commodoreId, state, size, label, decorative = false, className, figure, hideBadge }: {
   readonly commodoreId: string;
   readonly state: MongleState;
   readonly size: number;
@@ -37,4 +36,4 @@ export function CommodoreAvatar({ commodoreId, state, size, label, decorative = 
   const activity = useCommodoreMongleActivity(state === "running" ? commodoreId : null);
   const hat = useCommodoreEffectiveHat(commodoreId);
   return <MongleAvatar base={look.base} tone={look.tone} role="commodore" state={state} activity={activity} hat={hat} size={size} label={label} decorative={decorative} className={className} figure={figure} hideBadge={hideBadge} />;
-}
+});

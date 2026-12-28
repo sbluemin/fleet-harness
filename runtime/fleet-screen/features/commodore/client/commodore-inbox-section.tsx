@@ -4,7 +4,7 @@ import { captureConversationDraft, restoreConversationDraft, readConversationDra
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { ComposerSendLabel } from "../../execution/client/composer-primitives/attachment-surface.js";
 
@@ -64,7 +64,7 @@ import {
   setCommodoreCoordinates,
   subscribeCommodore,
   subscribeCommodorePruned,
-  useCommodore,
+  useCommodoreView,
   commodoreTabOf,
   type CommodoreOutgoingReference,
   type CommodoreTab,
@@ -179,7 +179,7 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
   const t = getT(language);
   noteCommodoreLanguage(language);
   const tab: CommodoreTab = commodoreTabOf(pageId) ?? "routines";
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
     if (!commodoreId) return;
@@ -216,7 +216,7 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
 
 /* ── 설정 ─────────────────────────────────────────────────────────────── */
 
-type CommodoreView = NonNullable<ReturnType<typeof useCommodore>["view"]>;
+type CommodoreView = NonNullable<ReturnType<typeof useCommodoreView>>;
 
 /** 「기본값 사용」 — 설정 줄 설명 끝의 글자 단추. 기본값을 쓰는 중이면 서지 않는다. */
 function UseDefault({ t, onClick }: { readonly t: T; readonly onClick: () => void }) {
@@ -738,11 +738,11 @@ interface CommodoreComposerProps {
   readonly topSlot?: (references: readonly CommodoreOutgoingReference[], action: ReactNode, pendingName?: string) => { readonly tray: ReactNode; readonly sendTitle: string };
 }
 
-export function CommodoreComposer(props: CommodoreComposerProps) {
+export const CommodoreComposer = memo(function CommodoreComposer(props: CommodoreComposerProps) {
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
   return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.draftKey ?? props.theaterId}`} server={activeServer} {...props} />;
-}
+});
 
 /**
  * 캡슐은 지휘관 대화 입력창(그룹 입력창)과 같은 부품이다 — 왼쪽 「+」 원, 가운데 입력, 오른쪽 요약·보내기 원, 캡슐 맨 위 첨부 줄,

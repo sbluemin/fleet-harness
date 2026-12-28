@@ -262,4 +262,6 @@ const ko: Record<keyof typeof en, string> = {
   "taskforce.activity.treeAria": "참여 사령관 및 이 방의 목표",
 };
 
-export const taskforceT = (language: string) => createTranslator({ ko, en }, language === "ko" ? "ko" : "en");
+const translators = { en: createTranslator({ ko, en }, "en"), ko: createTranslator({ ko, en }, "ko") };
+/** 언어마다 늘 같은 함수다. 이 함수를 쓰는 계산이 그릴 때마다 다시 돌지 않는다. */
+export const taskforceT = (language: string) => translators[language === "ko" ? "ko" : "en"];

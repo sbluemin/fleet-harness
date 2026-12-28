@@ -220,6 +220,15 @@ export function useCommodoreList(): readonly ConsoleCommodoreSummary[] {
   return useCommodoreListSelector(selectCommodores);
 }
 
+/** 사령관 한 명의 선물 모자만 읽는다. 목록의 다른 값이 바뀌어도 아바타를 다시 그리지 않는다. */
+export function useCommodoreGiftHat(commodoreId: string | null | undefined): NonNullable<ConsoleCommodoreSummary["world"]>["giftHat"] {
+  const select = useCallback(
+    (bucket: CommodoreListBucket) => (commodoreId ? bucket.commodores.find((row) => row.commodoreId === commodoreId)?.world?.giftHat : undefined),
+    [commodoreId],
+  );
+  return useCommodoreListSelector(select);
+}
+
 /** 작전 구역 Theater 탭이 어느 사령관을 보는지. Inbox 의 theaterId 와 별개다. */
 export function setZoneCommodore(commodoreId: string | null): void {
   const { bucket, server } = resolveBucket();

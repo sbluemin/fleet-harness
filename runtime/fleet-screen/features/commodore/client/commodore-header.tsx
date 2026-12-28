@@ -12,7 +12,7 @@ import {
   COMMODORE_INBOX_SECTION_ID,
   setCommodorePeek,
   subscribeCommodore,
-  useCommodore,
+  useCommodoreView,
   useCommodoreName,
 } from "./commodore-state.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -64,7 +64,7 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   const t = getT(language);
   // 사이드바 머리는 사령관 줄이다 — 머리의 id 가 곧 사령관 UUID 다.
   const commodoreId = theater.id;
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   useEffect(() => { if (commodoreId && !finishedObjectivesLoaded(commodoreId)) loadFinishedObjectives(commodoreId); }, [commodoreId]);
   noteCommodoreLanguage(language);
@@ -121,7 +121,7 @@ export function formatCommodoreDecisionWords(
   return parts.length > 0 ? `${base} (${parts.join(" · ")})` : base;
 }
 
-type CommodoreView = ReturnType<typeof useCommodore>["view"];
+type CommodoreView = ReturnType<typeof useCommodoreView>;
 
 /** 완료한 목표의 후속도 사람 차례다. 두 목록에 걸친 목표는 현재 보드를 우선한다. */
 function countPersonHolds(objectives: readonly Objective[], finished: readonly Objective[]): number {
@@ -153,7 +153,7 @@ export function readCommodoreMongleState(commodoreId: string): MongleState {
 }
 
 export function useCommodoreMongleState(commodoreId: string): MongleState {
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const { objectives } = useObjectiveTheater(commodoreId);
   const holds = usePersonHoldCount(commodoreId, objectives);
   return commodoreMongleState(view, openAsks(commodoreId).length > 0 || holds > 0);

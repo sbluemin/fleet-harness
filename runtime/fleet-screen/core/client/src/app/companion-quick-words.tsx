@@ -5,7 +5,7 @@ import { referencePlainText } from "@fleet-console/protocol/features/execution/s
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 
 import { useAdmiralLines } from "../../../../features/admiral/client/admiral-lines.js";
-import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { useAdmiralSettled, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { admiralReplyBody, admiralSummaryLine } from "../../../../features/admiral/client/admiral-summary-line.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { QuickAdmiralBubbleStack } from "../../../../features/companion/client/quick-admiral-bubbles.js";
@@ -83,7 +83,7 @@ export function CompanionQuickWords({ words, reportId, language, onChat }: {
   readonly language: AdmiralLanguage;
   readonly onChat: () => void;
 }) {
-  const { state, transcript } = useAdmiralSnapshot();
+  const { state, transcript } = useAdmiralSettled();
   const report = reportId === null ? undefined : state?.delegations.find((item) => item.id === reportId);
   if (report) {
     const title = admiralSummaryLine(report.objectiveTitle ?? delegationHeadline(report.request, report.fields), language) || report.commodoreAlias;

@@ -32,7 +32,7 @@ import {
   setAdmiralReportLevel,
   toggleAdmiralRail,
   toggleAdmiralRoutine,
-  useAdmiralSnapshot,
+  useAdmiralSettled,
 } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 
@@ -46,7 +46,7 @@ const ActivityChipGlyph = () => (
 
 function ReportLevelPanel({ language }: { readonly language: AdmiralLanguage }) {
   const t = getAdmiralT(language);
-  const { state, installed } = useAdmiralSnapshot();
+  const { state, installed } = useAdmiralSettled();
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const select = async (level: AdmiralReportLevel) => {
@@ -158,7 +158,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const language: AdmiralLanguage = useConsoleLocale() === "ko" ? "ko" : "en";
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const roster = useAdmiralModelRoster();
   const nav = useAdmiralNavigation();
   const hostActivity = nav?.activityPanel;

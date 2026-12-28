@@ -25,7 +25,7 @@ import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFini
 import { CommodoreAskCard } from "./commodore-ask.js";
 import { sendComposerText } from "./commodore-composer-bridge.js";
 import { getT } from "./i18n/index.js";
-import { answerCommodoreAsk, openAsks, useCommodore, useCommodoreName } from "./commodore-state.js";
+import { answerCommodoreAsk, openAsks, useCommodoreView, useCommodoreName } from "./commodore-state.js";
 
 type Kind = CommodoreInboxKind | "ask";
 const KIND_ORDER: Record<Kind, number> = { criteria: 0, review: 1, followup: 2, ask: 3 };
@@ -95,7 +95,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
 }): CommodoreDecisionDock | null {
   const t = getT(language);
   const name = useCommodoreName(theaterId, t);
-  const { view } = useCommodore(theaterId);
+  const view = useCommodoreView(theaterId);
   const board = useObjectiveTheater(theaterId);
   const asks = openAsks(theaterId);
   const navigation = useContext(CommodoreLinkNavigation);

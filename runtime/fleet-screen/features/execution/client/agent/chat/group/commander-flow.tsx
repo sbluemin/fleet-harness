@@ -44,6 +44,7 @@ import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
 import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryAction } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
+import { reuseRows } from "../../../../../../core/client/src/runtime/reuse-equal.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
 import "./group-chat.css";
@@ -222,10 +223,13 @@ export function CommanderFlowConversation({
     return map;
   }, [objectiveParticipantIds, rawActivities, coreT]);
 
-  const model = React.useMemo(
-    () => buildCommanderFlow(snapshot, { language, awaitingCheckpoint, activityPhrases }),
-    [snapshot, language, awaitingCheckpoint, activityPhrases],
-  );
+  const lastLoopsRef = React.useRef<readonly FlowLoop[]>([]);
+  const model = React.useMemo(() => {
+    const next = buildCommanderFlow(snapshot, { language, awaitingCheckpoint, activityPhrases });
+    // 그대로인 루프는 앞 객체를 쓴다. 흘러나오는 글이 늘 때마다 지난 루프까지 다시 그리지 않는다.
+    lastLoopsRef.current = reuseRows(lastLoopsRef.current, next.loops);
+    return { ...next, loops: lastLoopsRef.current };
+  }, [snapshot, language, awaitingCheckpoint, activityPhrases]);
 
   const [toggledLoops, setToggledLoops] = React.useState<Readonly<Record<string, boolean>>>({});
   const [inspected, setInspected] = React.useState<InspectedItem | null>(null);

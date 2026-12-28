@@ -77,7 +77,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/com
 import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
 import {
   commodoreLanguage,
-  commodoreRevision,
+  commodoreLiveRevision,
   consolidateCommodoreMemory,
   loadCommodore,
   loadCommodoreMemory,
@@ -89,6 +89,7 @@ import {
   skipCommodoreFailed,
   stopCommodore,
   subscribeCommodore,
+  subscribeCommodoreLive,
   toggleCommodoreRoutine,
   transcriptNeeded,
   useAllCommodoreMemories,
@@ -974,7 +975,7 @@ interface AdmiralFeedCacheEntry {
 
 export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const commodoreRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
+  const commodoreRev = useSyncExternalStore(subscribeCommodoreLive, commodoreLiveRevision, commodoreLiveRevision);
   const admiralSnap = useAdmiralSnapshot();
   const admiralEnabled = admiralSnap.installed;
   const locale = activeLocale();

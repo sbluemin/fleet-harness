@@ -57,7 +57,7 @@ import {
   setAdmiralActivitySectionCollapsed,
   setAdmiralRailOpen,
   toggleAdmiralActivitySectionCollapsed,
-  useAdmiralSnapshot,
+  useAdmiralSettled,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
 import { useAdmiralOperationAdvance } from "./admiral-operation-hold.js";
@@ -556,7 +556,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const nav = useAdmiralNavigation();
   const here = useContext(InPlaceNavigationContext);
   const isEmbedded = embeddedOpen !== undefined;
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const state = snap.state;
   const consoleState = useConsoleState();
   const liveObjectiveRowsById = useLiveObjectiveRows(consoleState);

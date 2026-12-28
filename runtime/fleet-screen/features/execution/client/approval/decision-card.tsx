@@ -11,7 +11,7 @@ import { CommodoreAskCard } from "../../../commodore/client/commodore-ask.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { commodoreSectionLabel, readCommodoreList, useCommodoreList } from "../../../commodore/client/commodore-list.js";
-import { askObjectiveTitle, useCommodore } from "../../../commodore/client/commodore-state.js";
+import { askObjectiveTitle, useCommodoreView } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { TaskforcePause } from "../../../commodore/client/taskforce/chain-limit.js";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
@@ -84,7 +84,7 @@ function CommodoreDecisionCard({ decision, language, onEnded, ...fold }: Fold & 
   const { commodoreId } = decision;
   const ct = getCommodoreT(language);
   const board = useObjectiveTheater(commodoreId);
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   let objectiveId: string | null;
   let title: string | null;
   let reason: string;

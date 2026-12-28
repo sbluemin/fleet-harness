@@ -28,7 +28,7 @@ import {
 } from "./commodore-objective-panel-store.js";
 import { hasObjectiveUnread, projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
-import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
+import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodoreRecord, useCommodoreName } from "./commodore-state.js";
 import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
 import { taskforceT } from "./taskforce/i18n.js";
 import { useTaskforce } from "./taskforce/state.js";
@@ -77,7 +77,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const commodoreId = scope.kind === "surface" && scope.surfaceId === COMMODORE_SURFACE_ID && scope.params.readOnly !== true && typeof scope.params.commodoreId === "string"
     ? scope.params.commodoreId
     : null;
-  const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
+  const { view, entries, hasMore, transcriptLoaded, clearedAt } = useCommodoreRecord(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId ?? "");
   const name = useCommodoreName(commodoreId ?? "", t);
@@ -98,7 +98,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       t,
       commodoreId,
       entries,
-      live,
+      live: [],
       objectives: allGoals,
       asks: view?.state.asks,
       finished: index.finished,
@@ -113,7 +113,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       }
     }
     return false;
-  }, [usesObjectivePanel, commodoreId, t, entries, live, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff, panelState.readWatermarks]);
+  }, [usesObjectivePanel, commodoreId, t, entries, allGoals, view?.state.asks, index.finished, index.archived, name, consultationCutoff, panelState.readWatermarks]);
   if (commodoreId === null) return null;
 
   const openGoals = allGoals.filter((objective) => objective.done === null);

@@ -15,7 +15,7 @@ import { CommodoreDescription, fillCommodoreComposerDraft } from "../../../../fe
 import { requestCommodoreMapEdit, setCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
 import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
-import { useCommodore } from "../../../../features/commodore/client/commodore-state.js";
+import { useCommodoreView } from "../../../../features/commodore/client/commodore-state.js";
 import { getT } from "../../../../features/commodore/client/i18n/index.js";
 import { TaskforceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
@@ -33,7 +33,7 @@ export function CompanionCommodoreBody({ commodoreId, openSingleReview, language
   readonly navigation: AdmiralNavigationOverrides;
 }) {
   const t = getT(language);
-  const { view } = useCommodore(commodoreId);
+  const view = useCommodoreView(commodoreId);
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const chatWidth = useCommodoreChatWidth();

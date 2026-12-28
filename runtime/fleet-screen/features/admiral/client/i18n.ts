@@ -498,8 +498,7 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.daysAgo": "{n}일 전",
 };
 
-export function getAdmiralT(language: AdmiralLanguage) {
-  const dict = language === "ko" ? KO : EN;
+function createAdmiralT(dict: Readonly<Record<AdmiralMessageKey, string>>) {
   return (key: AdmiralMessageKey, vars?: Readonly<Record<string, string | number>>): string => {
     let text: string = dict[key] ?? EN[key];
     if (vars) {
@@ -509,6 +508,13 @@ export function getAdmiralT(language: AdmiralLanguage) {
     }
     return text;
   };
+}
+
+// 부를 때마다 새 함수를 주면 이 함수를 쓰는 계산이 그릴 때마다 모두 다시 돈다.
+const translators = { en: createAdmiralT(EN), ko: createAdmiralT(KO) };
+
+export function getAdmiralT(language: AdmiralLanguage) {
+  return translators[language === "ko" ? "ko" : "en"];
 }
 
 /** 사람 말로 바꿔 둔 오류 이름이면 그 문구. 모르는 이름이면 null. */

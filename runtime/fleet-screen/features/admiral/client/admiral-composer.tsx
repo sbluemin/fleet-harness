@@ -1,6 +1,6 @@
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
 import { type DeliveryDraft, DeliveryDismissed, DeliveryRejected, DeliveryReturned, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ADMIRAL_DEFAULT_COORDINATES, type AdmiralCommandMode } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
@@ -36,7 +36,7 @@ import {
   setAdmiralCoordinates,
   setAdmiralError,
   stopAdmiralTurn,
-  useAdmiralSnapshot,
+  useAdmiralSettled,
 } from "./admiral-state.js";
 import { formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import type { AdmiralComposerRingHandle } from "./ring/admiral-composer-ring.js";
@@ -91,7 +91,7 @@ interface AdmiralComposerRowProps extends AdmiralComposerSharedProps {
  * 입력창이 다른 틀로 옮겨 새로 생겨도 이 훅은 남아 있어야 초점이 따라간다.
  */
 export function useAdmiralComposer(language: AdmiralLanguage): AdmiralComposerControl {
-  const { focusComposerNonce, installed, pendingDraft } = useAdmiralSnapshot();
+  const { focusComposerNonce, installed, pendingDraft } = useAdmiralSettled();
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   // 입력칸은 틀을 옮길 때 새로 만들어진다. 쓰던 중이었으면 초점도 옮겨, 그때 친 글자를 잃지 않는다.
   const inputElementRef = useRef<HTMLElement | null>(null);
@@ -149,10 +149,10 @@ function admiralEditor(draft: ReturnType<typeof readAdmiralDraft>) {
 }
 
 /** 입력창 위에 서는 안내. 보내지 못한 까닭과 첨부하지 못한 까닭을 보인다. */
-export function AdmiralComposerNotices({ language }: { readonly language: AdmiralLanguage }) {
+export const AdmiralComposerNotices = memo(function AdmiralComposerNotices({ language }: { readonly language: AdmiralLanguage }) {
   const t = getAdmiralT(language);
   const compT = composerT(language);
-  const { error } = useAdmiralSnapshot();
+  const { error } = useAdmiralSettled();
   const delivery = useMessageDelivery("admiral");
   const { draft, value } = useAdmiralDraft();
   const notice = composerAttachmentNoticeText(useComposerAttachmentSnapshot(draft.attachments).notice, compT);
@@ -180,12 +180,12 @@ export function AdmiralComposerNotices({ language }: { readonly language: Admira
       {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
     </>
   );
-}
+});
 
 /** 모드 캡슐까지 갖춘 입력창. */
-export function AdmiralComposer({ hidden, compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
+export const AdmiralComposer = memo(function AdmiralComposer({ hidden, compact, composer, language, actions, slashCommands, onSent, onPlanPick, onPlanSend, ringHost = null }: AdmiralComposerProps) {
   const t = getAdmiralT(language);
-  const snap = useAdmiralSnapshot();
+  const snap = useAdmiralSettled();
   const { draft, value } = useAdmiralDraft();
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef } = composer;
@@ -361,14 +361,14 @@ export function AdmiralComposer({ hidden, compact, composer, language, actions, 
       </div>
     </div>
   );
-}
+});
 
 /** 캡슐 없는 입력 한 줄. 자기 틀을 가진 자리가 직접 쓴다. */
 export function AdmiralComposerRow({ composer, language, actions, slashCommands, onSent, placeholder, plan, planTo, onType, onSend }: AdmiralComposerRowProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
-  const { state, sending: snapSending, planError } = useAdmiralSnapshot();
+  const { state, sending: snapSending, planError } = useAdmiralSettled();
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
   const { draft, value: draftValue } = useAdmiralDraft();

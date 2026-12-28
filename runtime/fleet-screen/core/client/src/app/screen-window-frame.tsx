@@ -5,7 +5,7 @@ import {
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 import type { CompanionChatLocale, CompanionChatTheme, CompanionDeckPlace, CompanionDeckShape, CompanionQuickSize } from "../../../../slots/index.js";
-import { useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
 import type { AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { closeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
@@ -378,8 +378,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const [quickRoot, setQuickRoot] = useState<HTMLElement | null>(null);
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
   const open = ui.form !== "away";
+  const { form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce } = ui;
+  const liveTalk = useMemo<AdmiralTalk>(
+    () => ({ form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce }),
+    [form, words, ways, openAsk, openPlan, openFlow, openComposer, notice, selectionNonce],
+  );
   const hopPlace = ui.hop;
-  const admiralSnap = useAdmiralSnapshot();
+  const admiralSnap = useAdmiralSettled();
   const lastAdmiralFaceRef = useRef<AdmiralAvatarProps>({ state: "idle", activity: null, attentionTone: "warn" });
   if (admiralSnap.state) {
     lastAdmiralFaceRef.current = {
@@ -409,18 +414,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const [heldChat, setHeldChat] = useState<{ readonly server: ServerStore; readonly talk: AdmiralTalk; readonly card: CompanionBounds } | null>(null);
   const closingChat = !open && hopPlace?.phase === "close" && heldChat !== null;
   if (open && ui.form === "chat" && isTargetActive && activeServer) {
-    const liveTalk: AdmiralTalk = {
-      form: ui.form,
-      words: ui.words,
-      ways: ui.ways,
-      openAsk: ui.openAsk,
-      openPlan: ui.openPlan,
-      openFlow: ui.openFlow,
-      openComposer: ui.openComposer,
-      notice: ui.notice,
-      selectionNonce: ui.selectionNonce,
-    };
-    if (!heldChat || heldChat.server !== activeServer || heldChat.talk.selectionNonce !== liveTalk.selectionNonce || heldChat.talk.form !== liveTalk.form || heldChat.card !== ui.card) {
+    if (!heldChat || heldChat.server !== activeServer || heldChat.talk !== liveTalk || heldChat.card !== ui.card) {
       setHeldChat({ server: activeServer, talk: liveTalk, card: ui.card });
     }
   } else if (heldChat && !open && (!hopPlace || hopPlace.phase !== "close")) {
@@ -436,21 +430,10 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const closingQuick = !open && ui.quickClosing && heldQuick !== null;
   const foldingQuick = !open && ui.folding && heldQuick !== null;
   if (open && ui.form === "quick" && isTargetActive && activeServer) {
-    const liveTalk: AdmiralTalk = {
-      form: ui.form,
-      words: ui.words,
-      ways: ui.ways,
-      openAsk: ui.openAsk,
-      openPlan: ui.openPlan,
-      openFlow: ui.openFlow,
-      openComposer: ui.openComposer,
-      notice: ui.notice,
-      selectionNonce: ui.selectionNonce,
-    };
     if (
       !heldQuick
       || heldQuick.server !== activeServer
-      || heldQuick.talk.selectionNonce !== liveTalk.selectionNonce
+      || heldQuick.talk !== liveTalk
       || heldQuick.card !== ui.card
       || heldQuick.side !== ui.quickSide
     ) {
@@ -699,6 +682,18 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   // 돌아가는 제독을 담으려고 창이 넓어지면 같은 화면 자리도 창 안의 좌표는 달라진다.
   const shownCard = holdingQuick && heldQuick ? heldQuick.card : ui.card;
   const shownForm = deckPlace ? "deck" : closingChat ? "chat" : holdingQuick ? "quick" : ui.form;
+  const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
+    : open && !decking && isTargetActive ? liveTalk : null;
+  const chatSide = heldQuick?.side ?? ui.quickSide;
+  const { flowRequest, enlarge } = ui;
+  // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
+  // 끄는 동안은 예외다. 창과 카드가 함께 움직이는 박자가 이 그리기에 맞춰져 있다.
+  const dragStep = dragging ? ui.card : null;
+  const windowChat = useMemo(() => ({
+    host, talk: chatTalk, flowRequest, enlarge, quickSide: chatSide,
+    quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dragStep은 값을 쓰지 않고 새로 그리게만 한다.
+  }), [host, chatTalk, flowRequest, enlarge, chatSide, holdingQuick, quickRoot, dragStep]);
   const hopRequest = useMemo(() => ({
     phase: hopPlace?.phase ?? "idle" as const,
     seq: hopPlace?.seq ?? 0,
@@ -746,12 +741,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           }}
           onClick={handleShellClick}
         >
-          <WindowChatContext.Provider value={{
-            host, talk: closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
-              : open && !decking && isTargetActive ? ui : null,
-            flowRequest: ui.flowRequest, enlarge: ui.enlarge, quickSide: heldQuick?.side ?? ui.quickSide,
-            quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-          }}>
+          <WindowChatContext.Provider value={windowChat}>
             {children}
           </WindowChatContext.Provider>
           {deckPlace ? (

@@ -100,6 +100,7 @@ import {
 import {
   commodoreListLoaded,
   readCommodoreList,
+  useCommodoreGiftHat,
   subscribeCommodoreList,
   useCommodoreList,
 } from "../../commodore/client/commodore-list.js";
@@ -3056,20 +3057,18 @@ export function useCommodoreEffectiveHat(
   const resolved = targetServer === undefined ? contextServer : targetServer;
   const weatherMode = useWorldWeatherMode(resolved);
   const subscribeGifts = useCallback((listener: () => void) => subscribeServerBucket(resolved, listener), [resolved]);
-  const getGiftsSnapshot = useCallback(
-    () => selectCommodoreGifts(resolveBucket(resolved ?? undefined).bucket.state),
-    [resolved],
+  const getGiftSnapshot = useCallback(
+    () => (commodoreId ? selectCommodoreGifts(resolveBucket(resolved ?? undefined).bucket.state)[commodoreId] ?? null : null),
+    [commodoreId, resolved],
   );
-  const gifts = useSyncExternalStore(subscribeGifts, getGiftsSnapshot, getGiftsSnapshot);
-  const commodores = useCommodoreList();
+  const storedHat = useSyncExternalStore(subscribeGifts, getGiftSnapshot, getGiftSnapshot);
+  const activeHat = useCommodoreGiftHat(commodoreId);
   if (!commodoreId) return null;
   const isActiveTarget = targetServer === undefined || targetServer === contextServer;
-  const listRow = isActiveTarget
-    ? commodores.find((row) => row.commodoreId === commodoreId)
-    : readCommodoreList(resolved).find((row) => row.commodoreId === commodoreId);
-  const giftHat = listRow?.world?.giftHat !== undefined
-    ? listRow.world.giftHat
-    : (gifts[commodoreId] ?? null);
+  const listedHat = isActiveTarget
+    ? activeHat
+    : readCommodoreList(resolved).find((row) => row.commodoreId === commodoreId)?.world?.giftHat;
+  const giftHat = listedHat !== undefined ? listedHat : storedHat;
   return resolveEffectiveCommodoreHat(giftHat, weatherMode);
 }
 

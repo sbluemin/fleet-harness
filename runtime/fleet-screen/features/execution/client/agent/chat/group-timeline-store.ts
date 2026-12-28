@@ -1,5 +1,5 @@
 import type { ExecutionClientDeps } from "../../deps.js";
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import { type ConversationParticipant, type ConversationPreview, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
@@ -582,18 +582,22 @@ export function useGroupTimelines(rootObjectiveIds: readonly string[]): Readonly
  */
 export function useParticipantContexts(rootObjectiveId: string | null): ReadonlyMap<string, AgentChatContext | null> {
   const activeServer = useOptionalActiveServerStore();
-  const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   useEffect(() => {
     if (!rootObjectiveId) return;
     acquireGroupTimelineRoot(rootObjectiveId);
     return () => releaseGroupTimelineRoot(rootObjectiveId);
   }, [rootObjectiveId, activeServer]);
-  return useMemo(() => {
+  // 흘러나오는 글로는 문맥이 바뀌지 않는다. 값이 그대로면 같은 Map을 줘 글자마다 레일을 다시 그리지 않는다.
+  const last = useRef<ReadonlyMap<string, AgentChatContext | null>>(new Map());
+  const read = useCallback(() => {
     const contexts = new Map<string, AgentChatContext | null>();
     if (rootObjectiveId) for (const [id, record] of held) if (record.root === rootObjectiveId) contexts.set(id, record.journal.context);
-    return contexts;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick 이 held 의 변화를 알린다.
-  }, [rootObjectiveId, tick]);
+    const same = contexts.size === last.current.size
+      && [...contexts].every(([id, context]) => last.current.has(id) && last.current.get(id) === context);
+    if (!same) last.current = contexts;
+    return last.current;
+  }, [rootObjectiveId]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function useConversationPreviews(): Readonly<Record<string, ConversationPreview>> {
