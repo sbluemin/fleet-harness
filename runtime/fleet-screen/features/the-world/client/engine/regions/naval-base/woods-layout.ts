@@ -126,6 +126,30 @@ function railing(): Circle[] {
   }));
 }
 
+/**
+ * 사령부의 큰 차폐 원은 네모난 뒷모서리와 평평한 뒷벽에 닿지 않아, 숲길에서 화면이 벽 속으로 들어간다.
+ * 숲길을 마주한 벽면 바로 안쪽에 작은 원을 이어 그 틈을 메운다.
+ */
+function headquartersBackWall() {
+  const { x, z, width, depth } = base.headquarters;
+  const main = { x0: x - width / 2, x1: x + width / 2, north: z - depth / 2 };
+  const wing = { west: main.x0 - 16, north: z - 12, south: z + 16 };
+  const radius = 2.5;
+  const row = (x0: number, z0: number, x1: number, z1: number) => {
+    const count = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / radius);
+    return Array.from({ length: count + 1 }, (_, i) => ({
+      x: x0 + (x1 - x0) * i / count, z: z0 + (z1 - z0) * i / count, radius,
+    }));
+  };
+  return [
+    ...row(wing.west + radius, wing.south - radius, wing.west + radius, wing.north + radius),
+    ...row(wing.west + radius, wing.north + radius, main.x0, wing.north + radius),
+    ...row(main.x0 + radius, main.north + radius, main.x1 - radius, main.north + radius),
+    { x: wing.west + 0.9, z: wing.north + 0.9, radius: 0.9 },
+    { x: main.x0 + 0.9, z: main.north + 0.9, radius: 0.9 },
+  ].map(site => ({ ...site, height: 30, kind: "building" as const }));
+}
+
 export const woodsBounds = {
   colliders: [
     { x: MONUMENT.x, z: MONUMENT.z, r: MONUMENT.baseRadius },
@@ -141,6 +165,7 @@ export const woodsBounds = {
     ...WOODS_LANTERNS.map(([x, z]) => ({ x, z, r: 0.3 })),
   ],
   occluders: [
+    ...headquartersBackWall(),
     { x: MONUMENT.x, z: MONUMENT.z, radius: 0.95, height: MONUMENT.height, kind: "prop" as const },
     { x: PAVILION.x, z: PAVILION.z, radius: 4, minY: 4.1, height: PAVILION.height, kind: "prop" as const },
     // 가지가 높아 따라오는 카메라는 수관 아래로 지난다.
