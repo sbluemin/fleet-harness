@@ -1,4 +1,5 @@
 import { CAMPFIRE_SEAT_SPEC } from "../activities/activity-contract.js";
+import { WORLD_ACTIVITY_REGISTRY } from "../activities/index.js";
 import { SNOWMAN_PLAZA_SPOT } from "../activities/snowman/snowman-logic.js";
 import { SOUND_BOTTLES } from "../activities/sound-bottles/catalog.js";
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
@@ -20,7 +21,16 @@ export function destinationAt({ x, z }: { x: number; z: number }): Destination {
   return WORLD_REGION_SITES.find(site => Math.hypot(x - site.x, z - site.z) <= site.radius)?.id ?? "plaza";
 }
 
+/** `challenge:<놀이id>` 소품은 놀이가 등록한 첫 자리를 가리킨다. */
+export function challengeSpot(id: string) {
+  const activity = /^challenge:([^:]+)/.exec(id)?.[1];
+  const spot = activity && WORLD_ACTIVITY_REGISTRY.staticSpots.find(row => row.activityId === activity);
+  return spot ? { x: spot.worldX, z: spot.worldZ } : undefined;
+}
+
 export function destinationFor(id: string): Destination | undefined {
+  const challenge = challengeSpot(id);
+  if (challenge) return destinationAt(challenge);
   const seasonal = getSeasonMaterial(id);
   if (seasonal) return seasonal.regionId;
   const [kind, sub] = id.replace(/^codex:/, "").split(":");

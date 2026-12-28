@@ -80,6 +80,8 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
   // 엔진 콜백은 렌더링 사이에 여러 번 불릴 수 있어 진행 상태를 즉시 읽는다.
   const live = useRef<ChallengeRun | null>(null);
   const rode = useRef(false);
+  // 결과 화면이 떠 있는 동안 놀이는 아직 치워지지 않았다.
+  const finished = useRef<string | null>(null);
   const latest = useRef({ activity, context, show });
   latest.current = { activity, context, show };
 
@@ -95,6 +97,7 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
     const challenge = latest.current.activity(activityId)?.challenge;
     if (!challenge) return;
     end(true);
+    finished.current = null;
     latest.current.show(activityId, null);
     rode.current = false;
     live.current = { activityId, tier };
@@ -106,6 +109,7 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
   /** 결과나 진행을 두고 나간다. */
   const leave = useCallback((activityId: string) => {
     end(false);
+    finished.current = null;
     const { context: at, activity: find } = latest.current;
     at(activityId).stopRide();
     find(activityId)?.challenge?.stop?.();
@@ -131,6 +135,7 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
       const rewards = result.success
         ? newRewards(activityId, tier, perfect, cleared, activityRecords[challengePerfectRecordId(activityId)] ?? 0) : [];
       end(false);
+      finished.current = activityId;
       if (result.success) {
         void mutateWorldActivityState({ recordOps: challengeRecordOps(activityId, tier, perfect) }).catch(() => {});
       }
@@ -156,7 +161,11 @@ export function useChallengeRun({ activity, context, show, rideId, open }: {
   }, [run, rideId, end]);
 
   useEffect(() => {
-    if (!open) end(true);
+    if (open) return;
+    end(true);
+    const id = finished.current;
+    finished.current = null;
+    if (id) latest.current.activity(id)?.challenge?.stop?.();
   }, [open, end]);
 
   const atmosphere: WorldChallengeAtmosphere | undefined = run

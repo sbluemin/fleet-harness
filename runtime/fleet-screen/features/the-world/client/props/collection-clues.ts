@@ -14,7 +14,7 @@ import { STELE_CHAPTERS } from "../activities/stele-story/data.js";
 import { STARLIGHT_POND_POS } from "../engine/scene/scene-types.js";
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import type { WorldStoreSnapshot } from "../world-store.js";
-import { destinationAt, destinationFor, type Destination } from "./collection-destinations.js";
+import { challengeSpot, destinationAt, destinationFor, type Destination } from "./collection-destinations.js";
 import type { PropText, WorldProp } from "./contract.js";
 import { getPropRecordProgress, getWorldCollectionCost, getWorldOpenSets, getWorldSetProgress, WORLD_PROP_SETS } from "./index.js";
 import { getSeasonMaterial } from "./season-materials.js";
@@ -64,6 +64,8 @@ function targetFor(id: string, state: ClueState, env: ClueConditions): Target | 
   }
   const place = destinationFor(id);
   if (!place) return null;
+  const challenge = challengeSpot(id);
+  if (challenge) return { place, ...challenge };
   if (id === "snowman:built") return state.weatherMode === "snow" ? { place, ...SNOWMAN_PLAZA_SPOT } : null;
   if (id.startsWith("recipe:") || id === "snack_share:given") {
     if (id === "snack_share:given" && !hasAnyHeldSnack(state.activityItems)) return null;

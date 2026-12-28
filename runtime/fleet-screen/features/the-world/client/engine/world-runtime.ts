@@ -3786,8 +3786,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const activeSeatNow = playerCtrl.getActiveSeat();
     const activeRidePoseNow = playerCtrl.getActiveRidePose();
     const rawGround = Math.max(-0.05, meadow.getGroundHeight(p.x, p.z));
+    const airborne = activeRidePoseNow?.airborne === true;
+    const rideLift = airborne ? Math.max(0, p.y - rawGround) : 0;
     const pGround = activeRidePoseNow
-      ? activeRidePoseNow.y + (activeRidePoseNow.seatHeight ?? 0)
+      ? airborne ? p.y - rideLift : activeRidePoseNow.y + (activeRidePoseNow.seatHeight ?? 0)
       : activeSeatNow
         ? meadow.getGroundHeight(p.x, p.z) + (activeSeatNow.yOffset ?? 0)
         : rawGround;
@@ -3795,7 +3797,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const pEmoteLift = playerEmoteHop > 0
       ? Math.sin(Math.min(1, playerEmoteHop) * Math.PI) * (playerEmoteKind === "spin" || playerEmoteKind === "twirl" ? 0.68 : 0.42)
       : 0;
-    const pTotalLift = activeRidePoseNow || activeSeatNow ? 0 : p.playerJumpY + pHop + pEmoteLift;
+    const pTotalLift = activeRidePoseNow || activeSeatNow ? rideLift : p.playerJumpY + pHop + pEmoteLift;
 
     activityFrameScratch.dt = dt;
     activityFrameScratch.elapsed = elapsed;
@@ -4222,7 +4224,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const auraTilt = Math.max(0, 1 - p.flightAlt);
     admiralAuraFx.update({
       enabled: admiralRuntimeState.enabled,
-      visible: currentLifecycle === "open" && playerRig.group.visible && !customizerOpen && !pondViewOpen,
+      visible: currentLifecycle === "open" && playerRig.group.visible && !customizerOpen && !pondViewOpen && !airborne,
       starState: admiralRuntimeState.starState,
       hasError: admiralRuntimeState.hasError,
       x: p.x,
