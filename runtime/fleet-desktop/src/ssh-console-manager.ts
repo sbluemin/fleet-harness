@@ -39,8 +39,9 @@ export class SshConsoleManager extends WslConsoleManager {
   }
 
   /** Connects every registered server in the background. */
-  connectAll(): void {
-    for (const record of this.records) {
+  connectAll(): void { this.connectRecords(this.records); }
+  protected override connectRecords(records: readonly WslConsoleRecord[]): void {
+    for (const record of records) {
       this.ssh.keep(record.distro);
       // A move the last Desktop left behind: its Console is stopped until this ends.
       if (record.moving) this.start(record.id).catch((error: unknown) => this.options.log.error(`ssh move ${record.distro}: ${String(error)}`));

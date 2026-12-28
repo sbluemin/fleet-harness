@@ -165,6 +165,7 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     await add("gpu");
     expect(addresses()).toEqual(["build-box", "gpu"]);
     expect(manager.registered()).toEqual(["build-box", "gpu"]);
+    await vi.waitFor(() => expect(host.isOpen("build-box")).toBe(true), 10_000);
 
     fs.writeFileSync(registryFile(), list.slice(0, 40));
     manager = makeManager();

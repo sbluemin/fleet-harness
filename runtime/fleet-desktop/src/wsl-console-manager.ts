@@ -263,9 +263,13 @@ export class WslConsoleManager {
     let stored: WslConsoleRecord[] = [];
     try { stored = this.readRegistry(); }
     catch { fs.renameSync(this.options.registryFile, `${this.options.registryFile}.unreadable-${Date.now()}`); }
-    this.records = [...stored.filter((old) => !this.records.some((record) => record.id === old.id || record.distro === old.distro)), ...this.records];
+    const recovered = stored.filter((old) => !this.records.some((record) => record.id === old.id || record.distro === old.distro));
+    this.records = [...recovered, ...this.records];
     this.registryUnread = false;
+    this.connectRecords(recovered);
   }
+  /** Connects registrations the list just gave. A distribution on this computer is found by looking and needs nothing. */
+  protected connectRecords(_records: readonly WslConsoleRecord[]): void {}
 
   /** The path a proved Console is reached by, and the key its managed connection is hosted under. */
   protected readonly accessPath: ManagedBrowserConnection["accessPath"] = "wsl";
