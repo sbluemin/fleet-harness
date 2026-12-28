@@ -84,7 +84,8 @@ export interface DesktopState {
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
-  readonly startupConsole: { load(): string | null; save(key: string): void };
+  /** 시작 Console을 고르던 때의 값. 업데이트 뒤 첫 실행이 한 번 가져가면 없어진다. */
+  readonly takeStartupConsole: () => string | null;
   readonly companion: CompanionStateStore;
 }
 
@@ -98,7 +99,7 @@ interface PersistedDesktopState {
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
-  startupConsole?: string;
+  startupConsole?: string | undefined;
   companion?: CompanionPrefs;
 }
 
@@ -154,9 +155,10 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       load: () => read().viewerQuality ?? "balanced",
       save: (quality) => write({ viewerQuality: quality }),
     },
-    startupConsole: {
-      load: () => read().startupConsole ?? null,
-      save: (key) => write({ startupConsole: key }),
+    takeStartupConsole: () => {
+      const key = read().startupConsole ?? null;
+      if (key !== null) write({ startupConsole: undefined });
+      return key;
     },
     locale: {
       load: () => read().locale ?? null,

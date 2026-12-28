@@ -96,7 +96,6 @@ export interface DesktopBootstrapData {
     readonly all: readonly BridgeConnectionRecord[];
     readonly homeId: string | null;
     readonly preferredId: string | null;
-    readonly startupId?: string;
   };
   readonly window: {
     readonly state: BridgeWindowState;
@@ -114,8 +113,7 @@ export interface DesktopBootstrapData {
       & { readonly phase?: import("@fleet-console/protocol/lifecycle/management").ConsoleManagedPhase | null }
     )[];
     readonly targets: readonly string[];
-    readonly canAddManaged: boolean;
-    /** This Desktop can install the Console on a server over SSH. Absent in shells older than the feature. */
+    /** This Desktop can install the Console on a server over SSH or in a WSL distribution. Absent in shells older than the feature. */
     readonly canAddServers?: boolean;
     readonly canRequestPermission: boolean;
     readonly canCaptureWindow: boolean;

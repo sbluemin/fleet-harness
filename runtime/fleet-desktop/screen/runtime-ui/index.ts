@@ -1,9 +1,3 @@
-export { AddManagedDialog, type AddManagedDialogProps } from "./AddManagedDialog.js";
-export {
-  BUILD_TOOLS_INSTALL_COMMAND,
-  CommandCopy,
-  type CommandCopyProps,
-} from "./CommandCopy.js";
 export { createRuntimeUiController } from "./controller.js";
 export { ManagedDetailsDialog, type ManagedDetailsDialogProps } from "./ManagedDetailsDialog.js";
 export { resolveRuntimeUiLocale, tRuntimeUi, type RuntimeUiMessageKey } from "./messages.js";
@@ -15,8 +9,6 @@ export type {
   BridgeManagedPath,
   BridgeManagedRelation,
   BridgeOsPermissionStatus,
-  BridgeWslDistro,
-  BridgeWslInspection,
   RuntimeUiController,
   RuntimeUiDialog,
   RuntimeUiLocale,

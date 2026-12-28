@@ -33,7 +33,7 @@ function bootDesktopScreen(): void {
   const slotsHandle = createDesktopScreenSlots(resolved.bridge);
   slotsHandle.retireLegacyStorageKeys();
 
-  // Mount Desktop's runtime-owned management dialogs (`openAddManaged`, `openDetails`)
+  // Mount Desktop's runtime-owned management dialog (`openDetails`)
   // in their own sibling React root rendering into `slots.popups` (`hold()`).
   const runtimeUiMount = document.createElement("div");
   runtimeUiMount.dataset.fleetRuntimeUiHost = "true";

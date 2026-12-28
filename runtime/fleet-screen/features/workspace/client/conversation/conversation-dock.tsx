@@ -350,7 +350,6 @@ export function SidebarEmblemMenu() {
   const showStatus = active.dotConnection !== "live" || active.kind === "remote" || active.kind === "ssh";
   const sideSubmenus = useSideSubmenuGroup();
 
-  const shellManaged = slots?.shell.managed ?? null;
   const homeStoreId = slots?.connections.home?.id ?? null;
   const homeStore = homeStoreId !== null
     ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
@@ -459,25 +458,6 @@ export function SidebarEmblemMenu() {
           >
             <ConsoleKindGlyph kind="local" />
             <span className="conversation-dock-label">{t("chrome.consoles.home")}</span>
-          </button>
-        ) : null}
-        {shellManaged?.chooseStartup && serverRegistry && serverStores.some(store => store.connection.accessPath === "wsl") ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="sidebar-emblem-menu-item"
-            data-action="choose-startup"
-            onClick={() => {
-              setMenu(null);
-              triggerRef.current?.focus({ preventScroll: true });
-              const current = serverRegistry.getActive();
-              void shellManaged.chooseStartup?.().then(target => {
-                if (target && serverRegistry.getActive() === current) serverRegistry.select(target);
-              }).catch(() => undefined);
-            }}
-          >
-            <ConsoleKindGlyph kind="wsl" />
-            <span className="conversation-dock-label">{t("chrome.consoles.chooseStartup")}</span>
           </button>
         ) : null}
         {canAddConsole ? (

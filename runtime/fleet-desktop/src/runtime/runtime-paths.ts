@@ -6,7 +6,6 @@ export interface RuntimePaths {
   readonly console: string;
   readonly latest: string;
   /** A verified Console waiting for the next start; `latest` stays the only tree that runs. */
-  readonly prepared: string;
 }
 
 export interface RuntimePathFileSystem {
@@ -23,7 +22,7 @@ const FLEET_DIRECTORY = ".fleet";
 export function resolveRuntimePaths(homeDirectory: string): RuntimePaths {
   const root = path.join(homeDirectory, FLEET_DIRECTORY, "desktop", "runtime");
   const console = path.join(root, "console");
-  return { root, node: path.join(root, "node"), console, latest: path.join(console, "latest"), prepared: path.join(console, "prepared") };
+  return { root, node: path.join(root, "node"), console, latest: path.join(console, "latest") };
 }
 
 export function createStagingPath(paths: RuntimePaths, suffix: string): string {

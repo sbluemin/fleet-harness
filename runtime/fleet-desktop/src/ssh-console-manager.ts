@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 
 import type { ConsoleLockFilePayload } from "@fleet-console/lifecycle";
@@ -6,59 +5,41 @@ import { DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED } from "@fleet-consol
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { classifyConsoleLockContent } from "@fleet-console/protocol/lifecycle";
 
-import type { BridgeSshConnectStep, BridgeSshFailure } from "../bridge/index.js";
+import type { BridgeServerSetupFailure } from "../bridge/index.js";
 import { parseSshDestination, SshError, type SshFailure, type SshHost } from "./ssh-host.js";
 import { sshConnectionKey } from "./browser-connection.js";
-import { fields, LINUX_PATH, unknown, WslConsoleManager, type ManagedLockLook, type Observed, type WslConsoleManagerOptions, type WslConsoleRecord, type WslConsoleView } from "./wsl-console-manager.js";
-
-/** One "install and connect" the person asked for. It outlives the window that started it. */
-export interface SshConnectJob {
-  readonly address: string;
-  readonly step: BridgeSshConnectStep;
-  readonly startedAt: number;
-  readonly stepStartedAt: number;
-  readonly result: null
-    | { readonly ok: true; readonly key: string; readonly autostart: boolean | null; readonly claudeMissing: boolean }
-    | { readonly ok: false; readonly failure: BridgeSshFailure };
-}
+import type { WslRunResult } from "./wsl-host.js";
+import { fields, unknown, WslConsoleManager, type ManagedLockLook, type Observed, type WslConsoleManagerOptions, type WslConsoleRecord, type WslConsoleView } from "./wsl-console-manager.js";
 
 /** `autostart`: true and false are the person's choice as it stands on the server; null means the server cannot do it. */
 export interface SshConsoleRecord extends WslConsoleRecord { readonly autostart?: boolean | null; }
 
 export interface SshConsoleManagerOptions extends Omit<WslConsoleManagerOptions, "host"> {
   readonly host: SshHost;
-  /** Resolves dependencies for the server's architecture and returns the archive to send. */
-  readonly bundle: (tarball: string, arch: "x64" | "arm64") => Promise<string>;
 }
 
 /** The first line of the unit Desktop writes. A unit without it belongs to someone else. */
 const UNIT_MARK = "# Written by Fleet Console Desktop";
-const MINIMUM_GLIBC = [2, 28] as const;
-/** The Node and package archives, what they unpack to, and a second copy while an update is staged. */
-const MINIMUM_FREE_KIB = 1_000_000;
 
 /**
  * Consoles on Linux servers this Desktop reaches over SSH (docs/console-lifecycle-contract.md, "SSH Consoles").
  *
  * The procedure is the WSL one: an installed runtime under the account's Fleet directory, proof by the lock's owner and
  * a token-authenticated health answer, stop by request, staged updates with rollback. What differs is the way there
- * (ssh and a tunnel), that other accounts share the server (every request carries the token), that dependencies are
- * resolved here, and that quitting Desktop leaves the Console running.
+ * (ssh and a tunnel), that other accounts share the server (every request carries the token), and that quitting Desktop
+ * leaves the Console running.
  */
 export class SshConsoleManager extends WslConsoleManager {
-  protected override readonly buildTools: readonly string[] = [];
   protected override readonly accessPath = "ssh" as const;
-  private readonly jobs = new Map<string, SshConnectJob>();
   private readonly ssh: SshHost;
 
-  constructor(private readonly server: SshConsoleManagerOptions) {
+  constructor(server: SshConsoleManagerOptions) {
     super(server);
     this.ssh = server.host;
   }
 
   /** Connects every registered server in the background. */
   connectAll(): void { for (const record of this.records) this.ssh.keep(record.distro); }
-  has(key: string): boolean { return this.records.some((record) => record.id === key); }
   registered(): readonly string[] { return this.records.map((record) => record.distro); }
   isLinked(key: string): boolean { return this.ssh.isOpen(this.record(key).distro); }
   addresses(): readonly string[] {
@@ -73,11 +54,6 @@ export class SshConsoleManager extends WslConsoleManager {
 
   // ── connecting ───────────────────────────────────────────────────────────────
 
-  job(address: string): SshConnectJob | null { return this.jobs.get(address) ?? null; }
-  /** Unfinished and unread jobs, newest first, so a reopened window shows what happened. */
-  listJobs(): readonly SshConnectJob[] { return [...this.jobs.values()].sort((a, b) => b.startedAt - a.startedAt); }
-  forgetJob(address: string): void { if (this.jobs.get(address)?.result) { this.jobs.delete(address); this.options.onChange?.(); } }
-
   hostKey(address: string): Promise<{ readonly fingerprint: string }> { return this.ssh.hostKey(address); }
   /** Trusts the key only while the server still shows the one the person compared. */
   async trust(address: string, fingerprint: string): Promise<void> {
@@ -86,101 +62,23 @@ export class SshConsoleManager extends WslConsoleManager {
     await this.ssh.trust(address, key);
   }
 
-  /** Starts, or joins, the job for one server. Failures are the job's result, never an exception. */
-  connect(address: string): SshConnectJob {
-    const running = this.jobs.get(address);
-    if (running && running.result === null) return running;
-    const now = Date.now();
-    const job: SshConnectJob = { address, step: "check", startedAt: now, stepStartedAt: now, result: null };
-    this.jobs.set(address, job);
-    this.options.onChange?.();
-    void this.runJob(address);
-    return job;
+  protected override reach(address: string): Promise<void> { return this.ssh.open(address); }
+  protected override release(address: string): void { this.ssh.drop(address); }
+  protected override async settled(key: string, added: boolean): Promise<boolean | null> {
+    if (added) await this.setAutostart(key, true).catch(() => undefined);
+    return this.autostart(key);
   }
 
-  private setJob(address: string, patch: Partial<Pick<SshConnectJob, "step" | "result">>): void {
-    const job = this.jobs.get(address);
-    if (!job || job.result !== null || (patch.step === job.step && patch.result === undefined)) return;
-    this.jobs.set(address, { ...job, ...patch, ...(patch.step ? { stepStartedAt: Date.now() } : {}) });
-    this.options.onChange?.();
-  }
-
-  private async runJob(address: string): Promise<void> {
-    const known = this.records.find((record) => record.distro === address);
-    let added: string | null = null;
-    try {
-      await this.ssh.open(address);
-      const seen = await this.prepare(address);
-      if ("unsupported" in seen) {
-        if (!known) this.ssh.drop(address);
-        this.setJob(address, { result: { ok: false, failure: seen.unsupported } });
-        return;
-      }
-      const record = known ?? this.add(address);
-      if (!known) added = record.id;
-      await this.start(record.id);
-      if (!known) await this.setAutostart(record.id, true).catch(() => undefined);
-      this.setJob(address, { result: { ok: true, key: record.id, autostart: this.autostart(record.id), claudeMissing: seen.claudeMissing } });
-    } catch (error) {
-      const failure = await this.describe(error, address, added ?? known?.id ?? null);
-      this.options.log.error(`ssh connect ${address}: ${error instanceof Error ? error.message : String(error)}`);
-      // A server that never ran a Console for the person is not left in their list.
-      if (added !== null) this.forget(added);
-      else if (!known) this.ssh.drop(address);
-      this.setJob(address, { result: { ok: false, failure } });
+  protected override async describe(error: unknown, address: string, key: string | null): Promise<BridgeServerSetupFailure> {
+    const lost = this.ssh.isOpen(address) ? null : this.ssh.failure(address) ?? "unreachable";
+    const link = error instanceof SshError ? error.failure : lost;
+    if (link === null) return key === null ? { reason: "failed" } : super.describe(error, address, key);
+    if (link === "host-unknown") {
+      // The person compares this with what the server's administrator gave them; nothing is trusted yet.
+      try { return { reason: link, fingerprint: (await this.ssh.hostKey(address)).fingerprint }; } catch (cause) { return { reason: cause instanceof SshError ? cause.failure : "failed" }; }
     }
-  }
-
-  private async describe(error: unknown, address: string, key: string | null): Promise<BridgeSshFailure> {
-    const link = error instanceof SshError ? error.failure : key === null ? null : this.linkFailureOf(key);
-    if (link !== null) {
-      if (link === "host-unknown") {
-        // The person compares this with what the server's administrator gave them; nothing is trusted yet.
-        try { return { reason: link, fingerprint: (await this.ssh.hostKey(address)).fingerprint }; } catch (cause) { return { reason: cause instanceof SshError ? cause.failure : "failed" }; }
-      }
-      const command = link === "auth" ? copyKeyCommand(address) : link === "host-changed" ? `ssh-keygen -R ${await this.ssh.knownHostName(address)}` : link === "unreachable" || link === "failed" ? signInCommand(address) : null;
-      return { reason: link, ...(command === null ? {} : { command }) };
-    }
-    const failure = key === null ? null : this.failures.get(key) ?? null;
-    if (failure === "other-owner" || failure === "unverified") {
-      return this.occupant.get(key!) === "other-desktop" ? { reason: "occupied-desktop" } : { reason: "occupied-cli", command: "fleet console stop" };
-    }
-    return { reason: failure === "download" || failure === "install" ? failure : "start" };
-  }
-  private linkFailureOf(key: string): SshFailure | null { const record = this.records.find((entry) => entry.id === key); return record && !this.ssh.isOpen(record.distro) ? this.ssh.failure(record.distro) ?? "unreachable" : null; }
-  private readonly occupant = new Map<string, "cli" | "other-desktop">();
-
-  /** Looks at the server before anything is written to it. */
-  private async prepare(address: string): Promise<{ readonly claudeMissing: boolean } | { readonly unsupported: BridgeSshFailure }> {
-    const result = await this.ssh.sh(address, null, `
-echo system=$(uname -s); echo machine=$(uname -m); echo user=$(id -un); echo uid=$(id -u); echo home=$HOME
-[ -r /etc/os-release ] && (. /etc/os-release; echo name=$PRETTY_NAME)
-echo libc=$(getconf GNU_LIBC_VERSION 2>/dev/null)
-echo free=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
-shell=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
-timeout 20 setsid -w "$shell" -lic "command -v claude" >/dev/null 2>&1 </dev/null && echo claude=1
-:
-`, 45_000);
-    if (result.code === null) throw new SshError(this.ssh.failure(address) ?? "unreachable");
-    const read = fields(result.stdout);
-    const system = read.get("system") ?? "";
-    const machine = read.get("machine") ?? "";
-    const name = read.get("name") || system;
-    if (system !== "Linux") return { unsupported: { reason: "os", detail: system === "Darwin" ? "macOS" : name || "unknown" } };
-    const arch = machine === "x86_64" ? "x64" : machine === "aarch64" ? "arm64" : null;
-    if (arch === null) return { unsupported: { reason: "arch", detail: machine } };
-    const libc = /^glibc (\d+)\.(\d+)/u.exec(read.get("libc") ?? "");
-    if (!libc || Number(libc[1]) < MINIMUM_GLIBC[0] || (Number(libc[1]) === MINIMUM_GLIBC[0] && Number(libc[2]) < MINIMUM_GLIBC[1])) return { unsupported: { reason: "libc", detail: name } };
-    const user = read.get("user") ?? "";
-    const uid = Number(read.get("uid"));
-    const home = read.get("home") ?? "";
-    if (!user || !Number.isSafeInteger(uid) || uid < 0 || !LINUX_PATH.test(home)) return { unsupported: { reason: "os", detail: name } };
-    const base: WslConsoleRecord = { id: randomUUID(), distro: address, user, uid, home, arch };
-    const free = Number(read.get("free"));
-    const known = this.records.some((record) => record.distro === address);
-    if (!known && Number.isFinite(free) && free > 0 && free < MINIMUM_FREE_KIB && !(await this.runtime(base)).console) return { unsupported: { reason: "disk", detail: name } };
-    this.inspections.set(address, base);
-    return { claudeMissing: !read.has("claude") };
+    const command = link === "auth" ? copyKeyCommand(address) : link === "host-changed" ? `ssh-keygen -R ${await this.ssh.knownHostName(address)}` : link === "unreachable" || link === "failed" ? signInCommand(address) : null;
+    return { reason: link, ...(command === null ? {} : { command }) };
   }
 
   // ── where a server differs from a distribution ───────────────────────────────
@@ -192,14 +90,12 @@ timeout 20 setsid -w "$shell" -lic "command -v claude" >/dev/null 2>&1 </dev/nul
     return { [UPDATE_MANAGER_ENV]: "ssh-v1", [DESKTOP_LOCAL_KEY_ENV]: DESKTOP_LOCAL_KEY_REQUIRED };
   }
   protected override contractHeaders(lock: ConsoleLockFilePayload): Record<string, string> { return { Authorization: `Bearer ${lock.token}` }; }
-  protected override async packageArchive(record: WslConsoleRecord, tarball: string): Promise<string> {
-    return this.server.bundle(tarball, record.arch);
+  /** Sent compressed and unpacked by the server's own tar: the link may be slow, and a Linux server's tar works. */
+  protected override async placePackage(record: WslConsoleRecord, archive: string, directory: string): Promise<WslRunResult> {
+    const sent = await this.ssh.pipe(record.distro, record.user, { file: archive }, `mkdir -p ${directory} && cat > ${directory}/.package.tgz`, 5 * 60_000);
+    if (sent.code !== 0) return sent;
+    return this.ssh.sh(record.distro, record.user, `set -eu\ncd "${directory}"\ntar -xzf .package.tgz\nrm -f .package.tgz\n`, 5 * 60_000);
   }
-  protected override installCommand(_record: WslConsoleRecord, input: { readonly archive: string; readonly prefix: string }): string {
-    return `mkdir -p "${input.prefix}" && tar -xzf "${input.archive}" -C "${input.prefix}"`;
-  }
-  /** The bundle holds no module built for one Node, so another Node runs it as it is. */
-  protected override rebuildCommand(): string { return ":"; }
 
   protected override async lookAtLock(record: WslConsoleRecord, lockFile: string): Promise<ManagedLockLook> {
     const directory = lockFile.slice(0, lockFile.lastIndexOf("/"));
@@ -226,8 +122,6 @@ cat "${lockFile}"
 
   protected override async observeLock(record: WslConsoleRecord, lockFile: string): Promise<Observed> {
     const seen = await super.observeLock(record, lockFile);
-    if (seen.management === "cli" || seen.management === "other-desktop") this.occupant.set(record.id, seen.management);
-    else this.occupant.delete(record.id);
     if (seen.management !== "this-desktop" || !seen.identityProven || !seen.lock || !seen.origin) return seen;
     const admission = this.keys.get(record.id) === seen.lock.token ? "closed" : await this.admission(seen.origin);
     if (admission === "closed") {
@@ -255,16 +149,7 @@ cat "${lockFile}"
   }
   private readonly open = new Set<string>();
 
-  protected override setPhase(key: string, phase: "installing" | "starting" | "stopping" | "restarting" | "updating"): void {
-    super.setPhase(key, phase);
-    const address = this.records.find((record) => record.id === key)?.distro;
-    if (address && (phase === "installing" || phase === "starting")) this.setJob(address, { step: phase === "installing" ? "install" : "start" });
-  }
-
   protected override async startLocked(record: WslConsoleRecord): Promise<string> {
-    // Without an installation this first step is the install; with one it is the start.
-    const present = await this.runtime(record);
-    if (present.console && present.node) this.setJob(record.distro, { step: "start" });
     try { return await super.startLocked(record); }
     catch (error) {
       if (!this.open.has(record.id)) throw error;
@@ -389,16 +274,13 @@ rmdir "${fleet}/desktop" 2>/dev/null
     this.forget(key);
   }
 
-  private forget(key: string): void {
+  protected override forget(key: string): void {
     const record = this.records.find((entry) => entry.id === key);
     if (!record) return;
-    this.records = this.records.filter((entry) => entry.id !== key);
-    this.failures.delete(key);
     this.keys.delete(key);
     this.open.delete(key);
-    this.occupant.delete(key);
+    super.forget(key);
     this.ssh.drop(record.distro);
-    this.save();
   }
 
   /** Quit closes the connections and nothing else: work on the server goes on. */

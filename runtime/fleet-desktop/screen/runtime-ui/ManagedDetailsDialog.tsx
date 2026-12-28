@@ -11,7 +11,6 @@ import {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { DesktopBridgeClient } from "../bridge-client.js";
-import { BUILD_TOOLS_INSTALL_COMMAND, CommandCopy } from "./CommandCopy.js";
 import { tRuntimeUi, type RuntimeUiMessageKey } from "./messages.js";
 import type {
   BridgeManagedConsoleDetails,
@@ -34,7 +33,6 @@ const DISPLAY_STATE_KEYS: Record<ConsoleManagedDisplayState, RuntimeUiMessageKey
 };
 
 const FAILURE_KEYS: Record<BridgeManagedFailure, RuntimeUiMessageKey> = {
-  "build-tools": "managed.failure.build-tools",
   download: "managed.failure.download",
   install: "managed.failure.install",
   start: "managed.failure.start",
@@ -248,20 +246,6 @@ export function ManagedDetailsDialog({
     };
   }, [isBusy, phaseStartedAt, unmanagedLabel]);
 
-  const handleRecheck = async (): Promise<void> => {
-    if (!details || busyAction || !bridge.shell.managedCheckTools) return;
-    setBusyAction("recheck");
-    setActionError(null);
-    try {
-      const res = await bridge.shell.managedCheckTools({ target: details.target });
-      if (!res.ok) setActionError(t("managed.actionFailed"));
-    } catch {
-      setActionError(t("managed.actionFailed"));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const runConfirmedAction = async (action: ConfirmableAction): Promise<void> => {
     if (!details || busyAction) return;
     setBusyAction(action);
@@ -342,11 +326,7 @@ export function ManagedDetailsDialog({
           : t("managed.path.loopback")
     : null;
 
-  const missingTools = details?.missingTools ?? null;
-  const hasMissingTools = missingTools !== null && missingTools.length > 0;
   const isFailed = displayState === "failed";
-  const isBuildToolsFailure = isFailed && details?.failure === "build-tools" && !details.unverified;
-  const needCheck = (displayState === "stopped" && hasMissingTools) || isBuildToolsFailure;
   const hasFailureCard = isFailed || (!isBusy && details?.failure !== null && details?.failure !== undefined);
 
   const confirmQuestionKey: Record<ConfirmableAction, RuntimeUiMessageKey> = {
@@ -439,7 +419,6 @@ export function ManagedDetailsDialog({
     }
 
     if (hasFailureCard) {
-      const buildTools = details.failure === "build-tools" && !details.unverified;
       const bodyKey: RuntimeUiMessageKey = details.unverified
         ? "managed.failure.unverified"
         : details.failure
@@ -447,18 +426,8 @@ export function ManagedDetailsDialog({
           : "managed.actionFailed";
       return (
         <div className="rtui-callout rtui-callout--fail" role="alert" data-testid="rtui-managed-failure">
-          <span className="rtui-callout-title">
-            {t(buildTools ? "managed.failureTitle.build-tools" : "managed.failureTitle")}
-          </span>
+          <span className="rtui-callout-title">{t("managed.failureTitle")}</span>
           <p>{t(bodyKey)}</p>
-          {buildTools ? (
-            <CommandCopy
-              command={BUILD_TOOLS_INSTALL_COMMAND}
-              copyLabel={t("common.copy")}
-              copiedLabel={t("common.copied")}
-              testId="rtui-build-tools-cmd"
-            />
-          ) : null}
           <div className="rtui-callout-links">
             <button
               type="button"
@@ -478,21 +447,6 @@ export function ManagedDetailsDialog({
       return (
         <div className="rtui-callout rtui-callout--fail" role="alert" data-testid="rtui-managed-action-error">
           <p>{actionError}</p>
-        </div>
-      );
-    }
-
-    if (displayState === "stopped" && hasMissingTools) {
-      return (
-        <div className="rtui-callout rtui-callout--warn" data-testid="rtui-managed-tools-needed">
-          <span className="rtui-callout-title">{t("managed.toolsNeeded.title")}</span>
-          <p>{t("managed.toolsNeeded.body", { tools: missingTools.join(", ") })}</p>
-          <CommandCopy
-            command={BUILD_TOOLS_INSTALL_COMMAND}
-            copyLabel={t("common.copy")}
-            copiedLabel={t("common.copied")}
-            testId="rtui-build-tools-cmd"
-          />
         </div>
       );
     }
@@ -574,21 +528,7 @@ export function ManagedDetailsDialog({
 
     const buttons: ReactNode[] = [];
 
-    if (needCheck) {
-      buttons.push(
-        <button
-          key="recheck"
-          type="button"
-          className="rtui-btn rtui-btn--primary"
-          disabled={busyAction !== null}
-          onClick={() => { void handleRecheck(); }}
-          data-testid="rtui-action-recheck"
-        >
-          {busyAction === "recheck" ? <span className="rtui-spin" aria-hidden="true" /> : null}
-          {t("managed.recheck")}
-        </button>,
-      );
-    } else if (details.maintenance) {
+    if (details.maintenance) {
       buttons.push(
         <button
           key="update"

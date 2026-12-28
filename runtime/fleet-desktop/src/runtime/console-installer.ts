@@ -11,7 +11,7 @@ import { FLEET_CORE_PACKAGE_NAME, isExperimentConsoleVersion, isStableConsoleVer
 import { withNodeSystemCa } from "../child-env.js";
 
 import { satisfiesNodeEngine } from "./node-bootstrap.js";
-import { canReplaceConsole, downloadVerifiedConsoleTarball } from "./release-check.js";
+import { downloadVerifiedConsoleTarball } from "./release-check.js";
 import type { RuntimePaths } from "./runtime-paths.js";
 
 export interface ConsoleInstallerFileSystem {
@@ -56,94 +56,27 @@ export interface InstalledConsole {
 }
 
 const STAGING_PREFIX = ".staging-";
-/** 설치와 준비는 겹칠 수 있다. 접두사가 달라야 한쪽의 정리가 다른 쪽이 쓰는 폴더를 지우지 않는다. */
-const PREPARATION_PREFIX = ".prepare-";
+/** 예전 버전이 다음 시작에 쓰려고 만들어 두던 설치본. 이제 쓰지 않으므로 지운다. */
+const isAbandonedPreparation = (entry: string): boolean => entry === "prepared" || entry.startsWith(".prepare-");
 
 export async function installConsole(options: InstallConsoleOptions): Promise<InstalledConsole> {
-  return stageConsole(options, STAGING_PREFIX, async (staging, fileSystem) => {
-    await options.beforePromote?.();
-    await replaceLatest(options.paths.latest, staging, fileSystem, options.canPromote, options.platform);
-    return options.paths.latest;
-  });
-}
-
-/** 실행 중인 `latest`는 건드리지 않고, 다음 시작이 이름만 바꿔 쓸 검증된 설치본을 만든다. */
-export async function prepareConsole(options: Omit<InstallConsoleOptions, "beforePromote" | "canPromote"> & { readonly signal?: AbortSignal }): Promise<InstalledConsole> {
-  return stageConsole(options, PREPARATION_PREFIX, async (staging, fileSystem) => {
-    await readThrough(staging, options.signal);
-    options.signal?.throwIfAborted();
-    await retryWindowsLock(options.platform, () => fileSystem.rm(options.paths.prepared));
-    await retryWindowsLock(options.platform, () => fileSystem.rename(staging, options.paths.prepared));
-    return options.paths.prepared;
-  });
-}
-
-/**
- * 갓 설치한 파일은 처음 열릴 때 Windows의 실시간 검사를 받아 Console 기동을 몇 초 늦춘다.
- * 준비하는 동안 한 번 읽어 그 비용을 다음 시작에서 덜어낸다. 읽지 못해도 준비본은 그대로 쓸 수 있다.
- */
-async function readThrough(root: string, signal?: AbortSignal): Promise<void> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (signal?.aborted) return;
-    if (entry.isFile()) await readFile(path.join(entry.parentPath, entry.name)).catch(() => undefined);
-  }
-}
-
-/**
- * Console을 켜기 직전, 준비한 Core로 전환할 수 있으면 `latest`로 바꾼다. 시작을 붙잡지 않도록 이름만 바꾸고,
- * 물러난 폴더는 `sweepConsolePreparations`가 화면이 열린 뒤 지운다. 쓰지 못한 준비본은 버리고 `latest`를 그대로 둔다.
- */
-export async function promotePreparedConsole(paths: RuntimePaths, nodeRuntimeVersion: string, dependencies: Pick<ConsoleInstallerDependencies, "fileSystem" | "randomSuffix"> = createConsoleInstallerDependencies(), platform: NodeJS.Platform = process.platform): Promise<string | null> {
-  const { fileSystem } = dependencies;
-  if (!await pathExists(paths.prepared, fileSystem)) return null;
-  const retire = async (target: string): Promise<void> => {
-    try { await fileSystem.rename(target, path.join(paths.console, `${PREPARATION_PREFIX}${dependencies.randomSuffix()}`)); } catch { /* 다음 정리에서 다시 시도한다. */ }
-  };
-  try {
-    const prepared = await readPackage(paths.prepared, fileSystem);
-    const { version } = prepared;
-    if (!canPromotePrepared(prepared, await readPackage(paths.latest, fileSystem))) {
-      await retire(paths.prepared);
-      return null;
-    }
-    await verifyInstallation(paths.prepared, FLEET_CORE_PACKAGE_NAME, version, nodeRuntimeVersion, fileSystem);
-    await replaceLatest(paths.latest, paths.prepared, fileSystem, undefined, platform, retire);
-    return version;
-  } catch (error) {
-    await retire(paths.prepared);
-    throw error;
-  }
-}
-
-/** 끊긴 준비와 물러난 폴더, 교체할 수 없는 준비본을 지운다. 이 앱의 준비가 돌지 않을 때만 부른다. */
-export async function sweepConsolePreparations(paths: RuntimePaths, fileSystem: ConsoleInstallerFileSystem = createConsoleInstallerDependencies().fileSystem): Promise<void> {
-  const entries = await fileSystem.readdir(paths.console).catch((): readonly string[] => []);
-  for (const entry of entries) if (entry.startsWith(PREPARATION_PREFIX)) await bestEffortCleanup(path.join(paths.console, entry), fileSystem);
-  if (!entries.includes(path.basename(paths.prepared))) return;
-  const [prepared, latest] = await Promise.all([paths.prepared, paths.latest].map((root) => readPackage(root, fileSystem).catch(() => null)));
-  if (!prepared || !latest || !canPromotePrepared(prepared, latest)) await bestEffortCleanup(paths.prepared, fileSystem);
-}
-
-async function stageConsole(options: InstallConsoleOptions & { readonly signal?: AbortSignal }, prefix: string, publish: (staging: string, fileSystem: ConsoleInstallerFileSystem) => Promise<string>): Promise<InstalledConsole> {
   const version = options.release.version;
   if (!isStableConsoleVersion(version) && !(options.allowExperimentVersion === true && isExperimentConsoleVersion(version))) throw new Error("console_install_version_invalid");
   const dependencies = options.dependencies ?? createConsoleInstallerDependencies();
   const downloadTarball = dependencies.downloadTarball ?? ((release, directory) => downloadVerifiedConsoleTarball(release, { directory }));
   const { fileSystem } = dependencies;
   const { platform } = options;
-  const staging = path.join(options.paths.console, `${prefix}${dependencies.randomSuffix()}`);
+  const staging = path.join(options.paths.console, `${STAGING_PREFIX}${dependencies.randomSuffix()}`);
   // The tarball sits beside staging, never inside it, so it cannot be promoted with the install.
   // Sharing the staging prefix lets the matching cleanup remove it after an interrupted run.
   const download = `${staging}.download`;
   try {
     await fileSystem.mkdir(options.paths.console);
-    if (prefix === STAGING_PREFIX) await reconcileConsoleInstallations(options.paths, fileSystem, platform);
+    await reconcileConsoleInstallations(options.paths, fileSystem, platform);
     await retryWindowsLock(platform, () => fileSystem.rm(staging));
     await retryWindowsLock(platform, () => fileSystem.rm(download));
     await fileSystem.mkdir(staging);
     const tarballPath = await downloadTarball(options.release, download);
-    options.signal?.throwIfAborted();
     const npmUserConfiguration = path.join(staging, ".npmrc");
     const npmGlobalConfiguration = path.join(staging, ".npmrc-global");
     await fileSystem.writeFile(npmUserConfiguration, "");
@@ -153,13 +86,15 @@ async function stageConsole(options: InstallConsoleOptions & { readonly signal?:
     // 못하므로(npm은 실행 node의 dir을 자식 PATH에 넣지 않음) createConsoleInstallerEnvironment가 PATH에 주입한다.
     const node = nodeBinaryPath(options.nodeRoot, options.platform);
     const env = createConsoleInstallerEnvironment(dependencies.environment, npmUserConfiguration, npmGlobalConfiguration, path.dirname(node), platform);
-    await dependencies.run(node, [npmCliPath(options.nodeRoot, options.platform), "install", "--prefix", staging, "--global=false", "--force=false", "--package-lock=false", "--no-audit", "--no-fund", tarballPath], options.signal ? { env, signal: options.signal } : { env });
+    await dependencies.run(node, [npmCliPath(options.nodeRoot, options.platform), "install", "--prefix", staging, "--global=false", "--force=false", "--package-lock=false", "--no-audit", "--no-fund", tarballPath], { env });
     // 실패한 prefix는 통째로 폐기한다. 성공 시에는 임시 설정 파일이 latest로 넘어가지 않게 한다.
     await retryWindowsLock(platform, () => fileSystem.rm(npmUserConfiguration));
     await retryWindowsLock(platform, () => fileSystem.rm(npmGlobalConfiguration));
     await normalizePrefixInstallation(staging, options.packageName, fileSystem, platform);
     await verifyInstallation(staging, options.packageName, version, options.nodeRuntimeVersion, fileSystem);
-    return { root: await publish(staging, fileSystem), version };
+    await options.beforePromote?.();
+    await replaceLatest(options.paths.latest, staging, fileSystem, options.canPromote, platform);
+    return { root: options.paths.latest, version };
   } catch (error) {
     await bestEffortCleanup(staging, fileSystem, platform);
     throw error;
@@ -226,14 +161,14 @@ export async function reconcileConsoleInstallations(paths: RuntimePaths, fileSys
   try {
     for (const entry of await fileSystem.readdir(paths.console)) {
       // 지난 설치의 잠금이 새 설치를 늦추거나 막지 않도록 잔여물마다 한 번만 정리한다.
-      if (entry.startsWith(STAGING_PREFIX)) await bestEffortCleanup(path.join(paths.console, entry), fileSystem);
+      if (entry.startsWith(STAGING_PREFIX) || isAbandonedPreparation(entry)) await bestEffortCleanup(path.join(paths.console, entry), fileSystem);
     }
   } catch (error) {
     if (!hasLatest && !isMissing(error)) throw error;
   }
 }
 
-export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem, canPromote: () => boolean = () => true, platform: NodeJS.Platform = process.platform, discard: (backup: string) => Promise<void> = (backup) => bestEffortCleanup(backup, fileSystem)): Promise<void> {
+export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem, canPromote: () => boolean = () => true, platform: NodeJS.Platform = process.platform): Promise<void> {
   const promote = (from: string, to: string) => retryWindowsLock(platform, () => {
     if (!canPromote()) throw new Error("handoff_aborted");
     return fileSystem.rename(from, to);
@@ -262,7 +197,7 @@ export async function replaceLatest(latest: string, staging: string, fileSystem:
   }
   // 새 latest는 이미 검증을 끝낸 설치본이다. 정리 실패가 이를 폐기하거나 부팅을 막아서는 안 되며,
   // 다음 시작의 reconciliation이 고아 rollback을 제거한다.
-  if (movedLatest) await discard(backup);
+  if (movedLatest) await bestEffortCleanup(backup, fileSystem);
 }
 
 async function normalizePrefixInstallation(root: string, packageName: string, fileSystem: ConsoleInstallerFileSystem, platform: NodeJS.Platform): Promise<void> {
@@ -278,19 +213,6 @@ async function normalizePrefixInstallation(root: string, packageName: string, fi
     await bestEffortCleanup(heldPackage, fileSystem, platform);
   }
   await fileSystem.writeFile(path.join(root, DESKTOP_RESOURCE_ROOT_MARKER), formatDesktopResourceRootMarker());
-}
-
-interface InstalledPackage { readonly name: string; readonly version: string }
-
-async function readPackage(root: string, fileSystem: ConsoleInstallerFileSystem): Promise<InstalledPackage> {
-  const { name, version } = JSON.parse(await fileSystem.readFile(path.join(root, "package.json"))) as Partial<InstalledPackage>;
-  if (typeof name !== "string" || typeof version !== "string") throw new Error("console_install_version_invalid");
-  return { name, version };
-}
-
-function canPromotePrepared(prepared: InstalledPackage, latest: InstalledPackage): boolean {
-  return prepared.name === FLEET_CORE_PACKAGE_NAME
-    && canReplaceConsole({ package: prepared.name, version: prepared.version }, latest.version, latest.name);
 }
 
 async function verifyInstallation(root: string, expectedName: string, expectedVersion: string, nodeRuntimeVersion: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {

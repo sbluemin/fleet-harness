@@ -38,7 +38,6 @@ import {
   type BridgeExternalAddResult,
   type BridgeInsets,
   type BridgeJoinOutcome,
-  type BridgeManagedCheckToolsResult,
   type BridgeManagedConsoleDetails,
   type BridgeManagedDetailsChangedEvent,
   type BridgeOpenExternalResult,
@@ -63,10 +62,9 @@ import {
   type BridgeStreamSenderTargetEvent,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
-  type BridgeWslDistro,
-  type BridgeWslInspection,
-  type BridgeManagedSshListResult,
-  type BridgeSshJob,
+  type BridgeManagedServerListResult,
+  type BridgeServerSetupJob,
+  type BridgeServerSetupPlace,
   type CompanionFocusTarget,
   type CompanionOpenChatInput,
   type CompanionOpenFlowInput,
@@ -105,7 +103,6 @@ export type {
   BridgeExternalAddResult,
   BridgeInsets,
   BridgeJoinOutcome,
-  BridgeManagedCheckToolsResult,
   BridgeManagedConsoleDetails,
   BridgeManagedDetailsChangedEvent,
   BridgeManagedFailure,
@@ -144,10 +141,8 @@ export type {
   BridgeStreamSenderTargetEvent,
   BridgeTitleBarCutouts,
   BridgeWindowState,
-  BridgeWslDistro,
-  BridgeWslInspection,
-  BridgeManagedSshListResult,
-  BridgeSshJob,
+  BridgeManagedServerListResult,
+  BridgeServerSetupJob,
   CompanionAnchor,
   CompanionChatTarget,
   CompanionFocusTarget,
@@ -216,28 +211,14 @@ export interface DesktopBridgeClient {
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
     managedClearCapture(): Promise<{ readonly ok: true }>;
-    chooseStartupConsole(): Promise<{ readonly target: string | null }>;
-    managedWslList(): Promise<
-      | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
-      | { readonly ok: false; readonly error: "failed" }
-    >;
-    managedWslInspect(input: { readonly distro: string }): Promise<
-      | { readonly ok: true; readonly inspection: BridgeWslInspection }
-      | { readonly ok: false; readonly error: "unusable" | "failed" }
-    >;
-    managedWslAdd(input: { readonly distro: string }): Promise<
-      | { readonly ok: true; readonly target: string }
-      | { readonly ok: false; readonly error: "unusable" | "failed" }
-    >;
     managedGetDetails(input: { readonly target: string }): Promise<{ readonly details: BridgeManagedConsoleDetails | null }>;
-    managedCheckTools(input: { readonly target: string }): Promise<BridgeManagedCheckToolsResult>;
     managedTakeOver(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedMaintenance(input: { readonly target: string; readonly kind: "node-only" | "migrate-legacy" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRemove(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
-    managedSshList(): Promise<BridgeManagedSshListResult>;
-    managedSshConnect(input: { readonly address: string }): Promise<{ readonly job: BridgeSshJob | null }>;
-    managedSshTrust(input: { readonly address: string; readonly fingerprint: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
-    managedSshDismiss(input: { readonly address: string }): Promise<{ readonly ok: true }>;
+    managedServerList(): Promise<BridgeManagedServerListResult>;
+    managedServerConnect(input: BridgeServerSetupPlace): Promise<{ readonly job: BridgeServerSetupJob | null }>;
+    managedServerTrust(input: { readonly address: string; readonly fingerprint: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+    managedServerDismiss(input: BridgeServerSetupPlace): Promise<{ readonly ok: true }>;
     managedSetAutostart(input: { readonly target: string; readonly on: boolean }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedUninstall(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedOpenLogsFolder(input?: { readonly target?: string }): Promise<{ readonly ok: true }>;
@@ -308,7 +289,7 @@ export interface DesktopBridgeClient {
     windowStateChanged(listener: (payload: BridgeWindowState) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
-    managedSshJobsChanged(listener: (payload: { readonly jobs: readonly BridgeSshJob[] }) => void): BridgeUnsubscribe;
+    managedServerJobsChanged(listener: (payload: { readonly jobs: readonly BridgeServerSetupJob[] }) => void): BridgeUnsubscribe;
     managedDetailsChanged(listener: (payload: BridgeManagedDetailsChangedEvent) => void): BridgeUnsubscribe;
     openBrowserHandoff(listener: (payload: BridgeBrowserOpenHandoffEvent) => void): BridgeUnsubscribe;
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
@@ -426,19 +407,14 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedRequestPermission",
     "managedPrepareCapture",
     "managedClearCapture",
-    "chooseStartupConsole",
-    "managedWslList",
-    "managedWslInspect",
-    "managedWslAdd",
     "managedGetDetails",
-    "managedCheckTools",
     "managedTakeOver",
     "managedMaintenance",
     "managedRemove",
-    "managedSshList",
-    "managedSshConnect",
-    "managedSshTrust",
-    "managedSshDismiss",
+    "managedServerList",
+    "managedServerConnect",
+    "managedServerTrust",
+    "managedServerDismiss",
     "managedSetAutostart",
     "managedUninstall",
     "managedOpenLogsFolder",
@@ -561,7 +537,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "titleBarCutoutsChanged", preloadMethod: "shellTitleBarCutoutsChanged" },
   { clientMethod: "storagePrefixRemoved", preloadMethod: "shellStoragePrefixRemoved" },
   { clientMethod: "managedTargetsChanged", preloadMethod: "shellManagedTargetsChanged" },
-  { clientMethod: "managedSshJobsChanged", preloadMethod: "shellManagedSshJobsChanged" },
+  { clientMethod: "managedServerJobsChanged", preloadMethod: "shellManagedServerJobsChanged" },
   { clientMethod: "managedDetailsChanged", preloadMethod: "shellManagedDetailsChanged" },
   { clientMethod: "openBrowserHandoff", preloadMethod: "shellOpenBrowserHandoff" },
   { clientMethod: "connectionsChanged", preloadMethod: "connectionsChanged" },
@@ -807,11 +783,6 @@ export interface MemoryDesktopBridgeController {
   emitManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   emitBrowserOpenHandoff(payload: BridgeBrowserOpenHandoffEvent): void;
   setManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
-  setWslDistros(distros: readonly BridgeWslDistro[]): void;
-  setWsl2Unavailable(unavailable: boolean): void;
-  setNextWslListError(error: "failed" | null): void;
-  setWslInspection(distro: string, result: { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }): void;
-  setNextWslAddError(error: "unusable" | "failed" | null): void;
   readonly openedLogsTargets: Array<string | null>;
   emitViewport(viewport: BridgePageViewport | null): void;
   emitPresentation(entry: BridgePagePresentationEntry): void;
@@ -952,7 +923,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     managed: {
       targets: ["home"],
-      canAddManaged: false,
       canRequestPermission: true,
       canCaptureWindow: true,
     },
@@ -1031,19 +1001,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const attachmentReplies: Array<{ readonly requestId: string; readonly accepted: boolean }> = [];
   const openedLogsTargets: Array<string | null> = [];
   let managedTargetsList: string[] = [...bootstrap.managed.targets];
-  let wslDistros: BridgeWslDistro[] = bootstrap.managed.canAddManaged
-    ? [
-        { name: "Ubuntu-24.04", version: 2, running: true, managed: false },
-        { name: "Debian", version: 2, running: false, managed: false },
-      ]
-    : [];
-  let wsl2Unavailable = false;
-  const wslInspections = new Map<
-    string,
-    { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }
-  >();
-  let nextWslListError: "failed" | null = null;
-  let nextWslAddError: "unusable" | "failed" | null = null;
   const managedDetailsMap = new Map<string, BridgeManagedConsoleDetails>();
   if (managedTargetsList.includes("home")) {
     const homeConn = connectionsList.find((c) => c.id === "home");
@@ -1058,7 +1015,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       phase: null,
       phaseStartedAt: null,
       revision: 1,
-      missingTools: null,
       unmanage: null,
       actions: ["restart"],
       installing: false,
@@ -1110,7 +1066,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const windowStateChanged = createTopicEmitter<BridgeWindowState>();
   const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
   const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
-  const managedSshJobsChanged = createTopicEmitter<{ readonly jobs: readonly BridgeSshJob[] }>();
+  const managedServerJobsChanged = createTopicEmitter<{ readonly jobs: readonly BridgeServerSetupJob[] }>();
   const managedDetailsChanged = createTopicEmitter<BridgeManagedDetailsChangedEvent>();
   const openBrowserHandoff = createTopicEmitter<BridgeBrowserOpenHandoffEvent>();
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
@@ -1482,104 +1438,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         capturePrepared = null;
         return { ok: true };
       },
-      async chooseStartupConsole() {
-        record("shell.chooseStartupConsole", {});
-        return { target: null };
-      },
-      async managedWslList() {
-        record("shell.managedWslList", {});
-        if (nextWslListError) {
-          const error = nextWslListError;
-          nextWslListError = null;
-          return { ok: false, error };
-        }
-        return wsl2Unavailable
-          ? { ok: true, distros: [...wslDistros], wsl2Unavailable: true }
-          : { ok: true, distros: [...wslDistros] };
-      },
-      async managedWslInspect(input) {
-        record("shell.managedWslInspect", input);
-        if (typeof input?.distro !== "string" || input.distro.length === 0 || input.distro.length > 128) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        const preset = wslInspections.get(input.distro);
-        if (preset) return preset;
-        const found = wslDistros.find((d) => d.name === input.distro);
-        if (!found) return { ok: false, error: "failed" };
-        return {
-          ok: true,
-          inspection: {
-            distro: found.name,
-            user: "fleet",
-            runtime: "ready",
-            missingTools: [],
-            existing: "none",
-            ownFleet: false,
-          },
-        };
-      },
-      async managedWslAdd(input) {
-        record("shell.managedWslAdd", input);
-        if (typeof input?.distro !== "string" || input.distro.length === 0 || input.distro.length > 128) {
-          throw createBridgeRejectionError("invalid_args");
-        }
-        if (nextWslAddError) {
-          const error = nextWslAddError;
-          nextWslAddError = null;
-          return { ok: false, error };
-        }
-        const slug = input.distro.toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "") || "wsl";
-        const target = `wsl-${slug}`.slice(0, MAX_CONNECTION_ID_LENGTH);
-        wslDistros = wslDistros.map((d) => (d.name === input.distro ? { ...d, managed: true } : d));
-        if (!managedTargetsList.includes(target)) {
-          managedTargetsList = [...managedTargetsList, target];
-          managedTargetsChanged.emit({ targets: [...managedTargetsList] });
-        }
-        const details: BridgeManagedConsoleDetails = {
-          target,
-          label: input.distro,
-          home: false,
-          version: null,
-          management: "this-desktop",
-          path: "wsl",
-          lifecycle: "stopped",
-          phase: null,
-          phaseStartedAt: null,
-          revision: 1,
-          missingTools: null,
-          unmanage: "allowed",
-          actions: ["start"],
-          installing: false,
-          updating: false,
-          takeover: false,
-          removable: true,
-          failure: null,
-          unverified: false,
-          maintenance: null,
-        };
-        managedDetailsMap.set(target, details);
-        managedDetailsChanged.emit({ target, details });
-        return { ok: true, target };
-      },
       async managedGetDetails(input) {
         const existing = recordManagedTarget("shell.managedGetDetails", input);
         return { details: existing ?? null };
-      },
-      async managedCheckTools(input) {
-        const existing = recordManagedTarget("shell.managedCheckTools", input);
-        if (!existing || existing.home) return { ok: false };
-        const missingTools: readonly string[] = [];
-        const clearBuildToolsFailure = existing.failure === "build-tools";
-        const next: BridgeManagedConsoleDetails = {
-          ...existing,
-          lifecycle: clearBuildToolsFailure && existing.lifecycle === "failed" ? "stopped" : existing.lifecycle,
-          failure: clearBuildToolsFailure ? null : existing.failure,
-          missingTools,
-          revision: existing.revision + 1,
-        };
-        managedDetailsMap.set(input.target, next);
-        managedDetailsChanged.emit({ target: input.target, details: next });
-        return { ok: true, missingTools };
       },
       async managedTakeOver(input) {
         const existing = recordManagedTarget("shell.managedTakeOver", input);
@@ -1626,20 +1487,20 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         managedDetailsChanged.emit({ target: input.target, details: null });
         return { ok: true };
       },
-      async managedSshList() {
-        record("shell.managedSshList", {});
+      async managedServerList() {
+        record("shell.managedServerList", {});
         return { candidates: [], jobs: [] };
       },
-      async managedSshConnect(input) {
-        record("shell.managedSshConnect", input);
-        return { job: { address: input.address, step: "check", stepStartedAt: Date.now(), result: null } };
+      async managedServerConnect(input) {
+        record("shell.managedServerConnect", input);
+        return { job: { ...input, step: "check", stepStartedAt: Date.now(), result: null } };
       },
-      async managedSshTrust(input) {
-        record("shell.managedSshTrust", input);
+      async managedServerTrust(input) {
+        record("shell.managedServerTrust", input);
         return { ok: true };
       },
-      async managedSshDismiss(input) {
-        record("shell.managedSshDismiss", input);
+      async managedServerDismiss(input) {
+        record("shell.managedServerDismiss", input);
         return { ok: true };
       },
       async managedSetAutostart(input) {
@@ -1949,7 +1810,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       windowStateChanged: windowStateChanged.subscribe,
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       managedTargetsChanged: managedTargetsChanged.subscribe,
-      managedSshJobsChanged: managedSshJobsChanged.subscribe,
+      managedServerJobsChanged: managedServerJobsChanged.subscribe,
       managedDetailsChanged: managedDetailsChanged.subscribe,
       openBrowserHandoff: openBrowserHandoff.subscribe,
       storagePrefixRemoved: storagePrefixRemoved.subscribe,
@@ -2042,21 +1903,6 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     setManagedDetails(target, details) {
       if (details) managedDetailsMap.set(target, details);
       else managedDetailsMap.delete(target);
-    },
-    setWslDistros(distros) {
-      wslDistros = [...distros];
-    },
-    setWsl2Unavailable(unavailable) {
-      wsl2Unavailable = unavailable;
-    },
-    setNextWslListError(error) {
-      nextWslListError = error;
-    },
-    setWslInspection(distro, result) {
-      wslInspections.set(distro, result);
-    },
-    setNextWslAddError(error) {
-      nextWslAddError = error;
     },
     emitViewport(viewport) {
       viewportChanged.emit(viewport);

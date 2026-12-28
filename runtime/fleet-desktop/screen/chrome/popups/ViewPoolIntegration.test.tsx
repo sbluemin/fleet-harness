@@ -1103,7 +1103,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     });
 
     act(() => controller.openDetails("home"));
-    expect(controller.getState().dialog).toEqual({ kind: "managed-details", target: "home" });
+    expect(controller.getState().dialog).toEqual({ target: "home" });
     act(() => controller.close());
     expect(controller.getState().dialog).toBeNull();
 

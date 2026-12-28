@@ -49,7 +49,6 @@ export interface ShellSlotOptions {
     readonly port: ManagedRemoteStreamSender;
     readonly dispose: () => void;
   };
-  readonly onOpenAddManaged?: (options?: { readonly onBack?: () => void }) => void;
   readonly onOpenManagedDetails?: (target: string) => void;
   readonly onSetLocale?: (locale: string) => void;
 }
@@ -217,23 +216,17 @@ export function createShellSlot(
     ? (options.createStreamSender ?? createDesktopStreamSender)(bridge)
     : null;
   const setupJobs = createSlotValue<readonly ServerSetupJob[]>([]);
-  const unsubSetupJobs = bridge.on.managedSshJobsChanged?.(({ jobs }) => { setupJobs.set(jobs); });
+  const unsubSetupJobs = bridge.on.managedServerJobsChanged?.(({ jobs }) => { setupJobs.set(jobs); });
   const servers: ServerSetupControls | null = bootstrap.managed.canAddServers !== true ? null : {
     jobs: setupJobs,
     async candidates() {
-      const [ssh, wsl] = await Promise.all([
-        bridge.shell.managedSshList(),
-        bootstrap.managed.canAddManaged ? bridge.shell.managedWslList().catch(() => null) : null,
-      ]);
-      setupJobs.set(ssh.jobs);
-      return [
-        ...ssh.candidates.map((entry) => ({ ...entry, via: "ssh" as const })),
-        ...(wsl?.ok ? wsl.distros.filter((distro) => !distro.managed).map((distro) => ({ address: distro.name, detail: null, via: "wsl" as const })) : []),
-      ];
+      const { candidates, jobs } = await bridge.shell.managedServerList();
+      setupJobs.set(jobs);
+      return candidates;
     },
-    connect: async (address) => (await bridge.shell.managedSshConnect({ address })).job,
-    trust: async (address, fingerprint) => (await bridge.shell.managedSshTrust({ address, fingerprint })).ok,
-    dismiss: (address) => { void bridge.shell.managedSshDismiss({ address }).catch(() => undefined); },
+    connect: async ({ via, address }) => (await bridge.shell.managedServerConnect({ via, address })).job,
+    trust: async (address, fingerprint) => (await bridge.shell.managedServerTrust({ address, fingerprint })).ok,
+    dismiss: ({ via, address }) => { void bridge.shell.managedServerDismiss({ via, address }).catch(() => undefined); },
     setAutostart: async (target, on) => (await bridge.shell.managedSetAutostart({ target, on })).ok,
   };
   const managed: ManagedConsoleControls = {
@@ -246,12 +239,6 @@ export function createShellSlot(
     requestPermission: bootstrap.managed.canRequestPermission
       ? async (target, kind) => {
         await bridge.shell.managedRequestPermission({ target, kind });
-      }
-      : null,
-    chooseStartup: bootstrap.managed.canAddManaged ? async () => (await bridge.shell.chooseStartupConsole()).target : null,
-    openAddManaged: bootstrap.managed.canAddManaged
-      ? (openOptions) => {
-        options.onOpenAddManaged?.(openOptions);
       }
       : null,
     openDetails: (target) => {

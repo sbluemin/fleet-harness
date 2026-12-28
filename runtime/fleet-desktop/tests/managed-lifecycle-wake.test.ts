@@ -16,11 +16,10 @@ import {
   type ManagedWslPort,
   type ManagedWslTargetSnapshot,
   type PowerMonitorLike,
-  type WslConsoleManagerLike,
 } from "../src/managed-lifecycle-bridge.js";
 import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
 import { createOwnScreenController, toBridgeAppUpdateState } from "../src/own-screen-controller.js";
-import type { WslConsoleView } from "../src/wsl-console-manager.js";
+import type { ConsoleSetupJob, WslConsoleManager, WslConsoleView } from "../src/wsl-console-manager.js";
 
 const tempDirs: string[] = [];
 function makeTempDir(): string {
@@ -39,10 +38,6 @@ function makeStubWslPort(overrides: Partial<ManagedWslPort> = {}): ManagedWslPor
   return {
     list: async () => [],
     run: async () => null,
-    distros: async () => [],
-    inspect: async () => { throw new Error("wsl_unavailable"); },
-    add: () => { throw new Error("wsl_unavailable"); },
-    checkTools: async () => [],
     takeOver: async () => { throw new Error("wsl_unavailable"); },
     maintenance: async () => { throw new Error("wsl_unavailable"); },
     remove: async () => false,
@@ -282,27 +277,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
           return wslViews;
         },
         run: async () => "http://127.0.0.1:5200",
-        distros: async () => [{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }],
-        inspect: async (distro) => ({
-          distro,
-          user: "dev",
-          runtime: "ready",
-          missingTools: [],
-          existing: "cli",
-          ownFleet: true,
-        }),
-        add: async (distro) => {
-          wslViews = [{
-            key: "wsl-ubuntu",
-            label: distro,
-            origin: "http://127.0.0.1:5200",
-            version: "1.324.0",
-            state: { management: "cli", lifecycle: "running", identityProven: true },
-            detail: { takeover: true },
-          }];
-          return "wsl-ubuntu";
-        },
-        checkTools: async () => [],
         takeOver: async (key) => {
           const next = await takeOverSpy(key);
           wslViews = [{
@@ -361,17 +335,17 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(lifecycle.requestPermission(HOME_CONNECTION_ID, "accessibility")).toEqual({ ok: true });
     expect(permissionCalls).toEqual(["accessibility"]);
 
-    // WSL list -> inspect -> add -> takeover -> update -> remove (refused while this-desktop running, allowed once stopped)
-    expect(await lifecycle.wslList()).toEqual({
-      ok: true,
-      distros: [{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }],
-    });
-    const inspected = await lifecycle.wslInspect("Ubuntu-24.04");
-    expect(inspected.ok).toBe(true);
-    const added = await lifecycle.wslAdd("Ubuntu-24.04");
-    expect(added.ok).toBe(true);
-    if (!added.ok) throw new Error("expected wslAdd to succeed");
-    const targetId = added.target;
+    // takeover -> update -> remove (refused while this-desktop running, allowed once stopped)
+    wslViews = [{
+      key: "wsl-ubuntu",
+      label: "Ubuntu-24.04",
+      origin: "http://127.0.0.1:5200",
+      version: "1.324.0",
+      state: { management: "cli", lifecycle: "running", identityProven: true },
+      detail: { takeover: true },
+    }];
+    await lifecycle.syncManagedWsl();
+    const targetId = registry.findByManagedKey("wsl-ubuntu")!.id;
 
     // CLI-managed running WSL offers takeover & removable, and never leaks 127.0.0.1 / 5200.
     const initialDetails = await lifecycle.getDetails(targetId);
@@ -444,17 +418,8 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     ];
 
     const distrosSpy = vi.fn(async () => distros);
-    const inspectSpy = vi.fn(async (distro: string) => ({
-      distro,
-      user: "fleetuser",
-      version: distro === "fleet-wsl1-test" ? (1 as const) : (2 as const),
-      runtime: "ready" as const,
-      runtimeDirectory: "/home/fleetuser/.fleet-dev/12345678/desktop/runtime",
-      missingTools: [] as readonly string[],
-      existing: "cli" as const,
-      ownFleet: true,
-    }));
-    const addSpy = vi.fn((distro: string) => {
+    let jobs: ConsoleSetupJob[] = [];
+    const connectSpy = vi.fn((distro: string) => {
       registeredViews = [{
         key: "wsl-key-test",
         distro,
@@ -464,7 +429,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         lifecycle: "running",
         phase: null,
         phaseStartedAt: null,
-        missingTools: null,
         identityProven: true,
         installing: false,
         failure: null,
@@ -472,9 +436,8 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         update: null,
         updating: false,
       }];
-      return { id: "wsl-key-test" };
+      jobs = [{ address: distro, step: "start", startedAt: 1, stepStartedAt: 1, result: { ok: true, key: "wsl-key-test", autostart: null, claudeMissing: false } }];
     });
-    const checkToolsSpy = vi.fn(async (_key: string) => [] as readonly string[]);
     const startSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5301");
     const restartSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5302");
     const stopSpy = vi.fn(async (_key: string) => {
@@ -511,40 +474,25 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       return true;
     });
 
-    const fakeWslManager: WslConsoleManagerLike = {
+    const wslPort = createManagedWslPort({
       list: async () => registeredViews,
       distros: distrosSpy,
-      inspect: inspectSpy,
-      add: addSpy,
-      checkTools: checkToolsSpy,
+      connect: connectSpy,
+      listJobs: () => jobs,
+      forgetJob: () => { jobs = []; },
       start: startSpy,
       restart: restartSpy,
       stop: stopSpy,
       takeOver: takeOverSpy,
       update: updateSpy,
       remove: removeSpy,
-    };
-
-    // Every ManagedWslPort method must be wired (fails immediately if any method is omitted).
-    const wslPort = createManagedWslPort(fakeWslManager);
-    const requiredPortKeys: ReadonlyArray<keyof ManagedWslPort> = [
-      "list",
-      "run",
-      "distros",
-      "inspect",
-      "add",
-      "checkTools",
-      "takeOver",
-      "maintenance",
-      "remove",
-    ];
-    for (const key of requiredPortKeys) {
-      expect(typeof wslPort[key], `createManagedWslPort missing ${key}`).toBe("function");
-    }
+      retryMaintenanceDiscovery: () => undefined,
+    } as unknown as WslConsoleManager);
 
     const lifecycle = createManagedLifecycleBridge({
       registry,
       managedWsl: wslPort,
+      wslSetup: wslPort,
       emitWake: () => {},
     });
 
@@ -589,60 +537,35 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
 
     const mainCaller = { sender: null, role: "main" as const, windowId: "win-main", surface: null };
     try {
-      // 1. shell.managedWslList surfaces listing failures separately from an empty list, and succeeds read-only.
+      // 1. A listing that fails leaves the add window open for SSH and links; one that works offers what is not added yet.
       distrosSpy.mockRejectedValueOnce(new Error("wsl_list_failed"));
-      expect(await controller.handlers["shell.managedWslList"]({}, mainCaller)).toEqual({
-        ok: false,
-        error: "failed",
+      expect(await controller.handlers["shell.managedServerList"]({}, mainCaller)).toEqual({ candidates: [], jobs: [] });
+      expect(await controller.handlers["shell.managedServerList"]({}, mainCaller)).toEqual({
+        candidates: distros.map(({ name }) => ({ via: "wsl", address: name, detail: null })),
+        jobs: [],
       });
-      const listed = await controller.handlers["shell.managedWslList"]({}, mainCaller);
-      expect(listed).toEqual({ ok: true, distros });
-      expect(distrosSpy).toHaveBeenCalledTimes(2);
-      expect(inspectSpy).not.toHaveBeenCalled();
-      expect(addSpy).not.toHaveBeenCalled();
+      expect(connectSpy).not.toHaveBeenCalled();
       expect(startSpy).not.toHaveBeenCalled();
-      expect(takeOverSpy).not.toHaveBeenCalled();
+      // An SSH address never reaches the WSL manager.
+      expect(await controller.handlers["shell.managedServerConnect"]({ via: "ssh", address: "fleet-wsl1-test" }, mainCaller)).toEqual({ job: null });
+      expect(connectSpy).not.toHaveBeenCalled();
 
-      // 2. shell.managedWslInspect reaches manager.inspect and strips non-contract version field.
-      const inspected = await controller.handlers["shell.managedWslInspect"](
-        { distro: "fleet-wsl1-test" },
-        mainCaller,
-      );
-      expect(inspectSpy).toHaveBeenCalledWith("fleet-wsl1-test");
-      expect(inspected).toEqual({
-        ok: true,
-        inspection: {
-          distro: "fleet-wsl1-test",
-          user: "fleetuser",
-          runtime: "ready",
-          runtimeDirectory: "/home/fleetuser/.fleet-dev/12345678/desktop/runtime",
-          missingTools: [],
-          existing: "cli",
-          ownFleet: true,
-        },
-      });
+      // 2. The job is finished for the screen only once the registry knows its target.
+      const place = { via: "wsl" as const, address: "fleet-wsl1-test" };
+      expect(await controller.handlers["shell.managedServerConnect"](place, mainCaller)).toMatchObject({ job: { ...place, result: null } });
+      expect(connectSpy).toHaveBeenCalledWith("fleet-wsl1-test");
+      await lifecycle.syncManagedWsl();
+      const result = lifecycle.setupJobs()[0]!.result;
+      if (!result?.ok) throw new Error("expected the job to finish");
+      const targetId = result.target;
+      await controller.handlers["shell.managedServerDismiss"](place, mainCaller);
+      expect(lifecycle.setupJobs()).toEqual([]);
 
-      // 3. shell.managedWslAdd reaches manager.add and registers the target in registry.
-      const added = await controller.handlers["shell.managedWslAdd"](
-        { distro: "fleet-wsl1-test" },
-        mainCaller,
-      );
-      expect(addSpy).toHaveBeenCalledWith("fleet-wsl1-test");
-      expect(added.ok).toBe(true);
-      if (!added.ok) throw new Error("expected wslAdd to succeed");
-      const targetId = added.target;
-
-      // 4. shell.managedGetDetails + takeOver + update + run(stop) + remove all reach manager via port.
+      // 3. shell.managedGetDetails + takeOver + update + run(stop) + remove all reach manager via port.
       const details = await controller.handlers["shell.managedGetDetails"]({ target: targetId }, mainCaller);
       expect(details.details?.takeover).toBe(true);
       expect(details.details?.version).toBe("1.324.0");
       expect(JSON.stringify(details)).not.toContain("127.0.0.1");
-
-      expect(await controller.handlers["shell.managedCheckTools"]({ target: targetId }, mainCaller)).toEqual({
-        ok: true,
-        missingTools: [],
-      });
-      expect(checkToolsSpy).toHaveBeenCalledWith("wsl-key-test");
 
       expect(await controller.handlers["shell.managedTakeOver"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
       expect(takeOverSpy).toHaveBeenCalledWith("wsl-key-test");
@@ -674,7 +597,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       origin: null,
       phase: null,
       phaseStartedAt: null,
-      missingTools: null,
       state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
     };
     const installingView: ManagedWslTargetSnapshot = {
@@ -683,7 +605,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       origin: null,
       phase: "installing",
       phaseStartedAt: 1000,
-      missingTools: null,
       state: { management: "this-desktop", lifecycle: "starting", identityProven: false },
       detail: { installing: true },
     };
@@ -693,7 +614,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       origin: null,
       phase: null,
       phaseStartedAt: null,
-      missingTools: null,
       state: { management: "this-desktop", lifecycle: "failed", identityProven: false },
       detail: { failure: "download" },
     };
@@ -781,7 +701,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       origin: null,
       phase: null,
       phaseStartedAt: null,
-      missingTools: null,
       state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
     };
 
@@ -834,13 +753,11 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       version: "1.338.0",
       phase: null,
       phaseStartedAt: null,
-      missingTools: ["make", "g++"],
       state: { management: "this-desktop", lifecycle: "stopped", identityProven: false },
     };
     const refreshedView: ManagedWslTargetSnapshot = {
       ...initialView,
       version: "1.339.0",
-      missingTools: [],
     };
 
     const lifecycle = createManagedLifecycleBridge({
@@ -868,7 +785,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       expect(cached).toMatchObject({
         target: targetId,
         version: "1.338.0",
-        missingTools: ["make", "g++"],
       });
       expect(listCalls).toBe(2);
       expect(events).toHaveLength(0);
@@ -879,7 +795,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       expect(events[0]!.details).toMatchObject({
         target: targetId,
         version: "1.339.0",
-        missingTools: [],
       });
       expect(events[0]!.details!.revision).toBeGreaterThan(cached!.revision);
     } finally {
@@ -897,7 +812,6 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       origin: "http://127.0.0.1:5200",
       phase: null,
       phaseStartedAt: null,
-      missingTools: null,
       state: { management: "this-desktop", lifecycle: "running", identityProven: true },
     };
 
@@ -949,7 +863,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       wslView = {
         ...wslView,
         state: { management: "this-desktop", lifecycle: "failed", identityProven: false },
-        detail: { failure: "build-tools" },
+        detail: { failure: "install" },
       };
       await lifecycle.syncManagedWsl();
       expect(lifecycle.cachedDetails(targetId)).toMatchObject({ unmanage: "allowed", removable: true });

@@ -66,7 +66,7 @@ export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: P
       </div>}
     </div>}
     {showDetail && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
-    {failure && <p role="alert">{t(failure === "build-tools" ? "chrome.consoles.failure.buildTools" : failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`)}</p>}
+    {failure && <p role="alert">{t(failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`)}</p>}
     {failed && <p role="alert">{t("chrome.consoles.editFailed")}</p>}
     {action.armed ? (!showApply && <div className="console-management-buttons">{cancelUpdate}</div>)
       : confirm === "rename" ? <form className="console-management-form" onSubmit={event => { event.preventDefault(); void run("rename"); }}>

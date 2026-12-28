@@ -395,9 +395,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     const id = "wsl-ubuntu";
     const fake = createMemoryDesktopBridge({ bootstrap: {
       locale: "en", platform: "win32",
+      // It was the server used last. Off, it is not the first one shown.
+      storage: { entries: { "fleet-console.locale": "en", "fleet-console.active-connection": id }, maxBytes: 5 * 1024 * 1024 },
       connections: { homeId: "home", preferredId: "home", all: [
         { id: "home", kind: "home", label: "Home", closed: false },
-        { id, kind: "remote", requiresJoin: false, label: "Ubuntu", closed: false },
+        { id, kind: "remote", accessPath: "wsl", requiresJoin: false, label: "Ubuntu", closed: false },
       ] },
     } });
     const harness = createMultiServerFetchHarness({ [id]: { contractStatus: 503 } });
@@ -407,7 +409,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     try {
       await act(async () => { screen = mountScreen(rootEl, desktop.slots); });
       await waitUntil(() => isServerActive(rootEl, "Home"));
-      await act(async () => { await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" }); });
+      await act(async () => { 
+        fake.emitManagedTargets(["home", id]);
+        fake.emitManagedDetails(id, {
+          target: id, label: "Ubuntu", home: false, version: null, management: "this-desktop", path: "wsl", lifecycle: "stopped", phase: null, phaseStartedAt: null, revision: 1,
+          unmanage: "allowed", actions: ["start"], installing: false, updating: false, takeover: false, removable: true, failure: null, unverified: false, maintenance: null,
+        });
+       });
       await act(async () => { await flush(50); });
       const menu = appMenu(rootEl);
       expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Home");

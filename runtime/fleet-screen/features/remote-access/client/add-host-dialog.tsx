@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
-import type { ServerAddResult, ServerSetupCandidate, ServerSetupFailure, ServerSetupJob, ServerSetupStep } from "../../../slots/index.js";
+import type { ServerAddResult, ServerSetupCandidate, ServerSetupFailure, ServerSetupJob, ServerSetupPlace, ServerSetupStep } from "../../../slots/index.js";
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
@@ -16,9 +16,33 @@ type AddHostError =
   | { readonly kind: "legacy"; readonly code: string; readonly submitted: string };
 
 const LINK_SCHEME = /^fleet:/iu;
-const STEPS: readonly ServerSetupStep[] = ["check", "install", "start", "tunnel"];
+const STEPS: Readonly<Record<ServerSetupPlace["via"], readonly ServerSetupStep[]>> = { ssh: ["check", "install", "start", "tunnel"], wsl: ["check", "install", "start"] };
 const CLAUDE_INSTALL_COMMAND = "curl -fsSL https://claude.ai/install.sh | bash";
 const NO_JOBS: readonly ServerSetupJob[] = [];
+/** 이 컴퓨터 안의 배포판에는 '서버'라는 말이 맞지 않는 문장들. 나머지 문장은 두 곳이 함께 쓴다. */
+const WSL_WORDING: Partial<Record<CoreMessageKey, CoreMessageKey>> = {
+  "screen.addDialog.step.check": "screen.addDialog.wsl.step.check",
+  "screen.addDialog.step.check.on": "screen.addDialog.wsl.step.check.on",
+  "screen.addDialog.done.body": "screen.addDialog.wsl.done.body",
+  "screen.addDialog.done.claudeMissing": "screen.addDialog.wsl.done.claudeMissing",
+  "screen.addDialog.failed.not-found.title": "screen.addDialog.wsl.failed.not-found.title",
+  "screen.addDialog.failed.not-found.body": "screen.addDialog.wsl.failed.not-found.body",
+  "screen.addDialog.failed.unreachable.title": "screen.addDialog.wsl.failed.unreachable.title",
+  "screen.addDialog.failed.unreachable.body": "screen.addDialog.wsl.failed.unreachable.body",
+  "screen.addDialog.failed.os.title": "screen.addDialog.wsl.failed.unsupported.title",
+  "screen.addDialog.failed.os.body": "screen.addDialog.wsl.failed.os.body",
+  "screen.addDialog.failed.arch.title": "screen.addDialog.wsl.failed.unsupported.title",
+  "screen.addDialog.failed.arch.body": "screen.addDialog.wsl.failed.arch.body",
+  "screen.addDialog.failed.libc.title": "screen.addDialog.wsl.failed.unsupported.title",
+  "screen.addDialog.failed.libc.body": "screen.addDialog.wsl.failed.libc.body",
+  "screen.addDialog.failed.disk.title": "screen.addDialog.wsl.failed.disk.title",
+  "screen.addDialog.failed.occupied-cli.body": "screen.addDialog.wsl.failed.occupied-cli.body",
+  "screen.addDialog.failed.occupied-desktop.title": "screen.addDialog.wsl.failed.occupied-desktop.title",
+  "screen.addDialog.failed.occupied-desktop.body": "screen.addDialog.wsl.failed.occupied-desktop.body",
+  "screen.addDialog.failed.install.body": "screen.addDialog.wsl.failed.install.body",
+};
+const worded = (via: ServerSetupPlace["via"], key: CoreMessageKey): CoreMessageKey => via === "wsl" ? WSL_WORDING[key] ?? key : key;
+const samePlace = (a: ServerSetupPlace, b: ServerSetupPlace): boolean => a.via === b.via && a.address === b.address;
 
 /**
  * 액세스 링크 초안은 비밀 코드를 포함하므로 모듈 범위 메모리에만 둔다.
@@ -43,29 +67,25 @@ export interface AddHostDialogProps {
   readonly openerRef?: RefObject<HTMLElement | null>;
   /** 서버 목록과 SSH 없이 액세스 링크만 받는다(재페어링 등). */
   readonly linkOnly?: boolean;
-  /** 처음 보여 줄 설치 일감의 서버. 없으면 가장 최근 일감이다. */
-  readonly jobAddress?: string | null;
-  /** WSL 흐름에서 뒤로 가기를 눌렀을 때 이 창을 다시 여는 콜백. */
-  readonly onReopenFromManaged?: () => void;
+  /** 처음 보여 줄 설치 일감의 자리. 없으면 가장 최근 일감이다. */
+  readonly jobPlace?: ServerSetupPlace | null;
 }
 
 /**
  * 다른 콘솔을 추가하는 창. 입력칸 하나가 SSH 주소와 액세스 링크를 함께 받고, 무엇을 넣었는지는 글자로 가린다.
  *
- * - SSH: 런타임이 `slots.shell.managed.servers`를 줄 때만 받는다. 설치와 연결은 런타임의 일감이라 창을 닫아도 이어지고,
- *   창은 그 일감을 그리기만 한다. 끝난 일감은 사람이 본 뒤에 지운다.
+ * - SSH와 WSL 배포판: 런타임이 `slots.shell.managed.servers`를 줄 때만 받는다. 설치와 연결은 런타임의 일감이라 창을 닫아도
+ *   이어지고, 창은 그 일감을 그리기만 한다. 끝난 일감은 사람이 본 뒤에 지운다. 꺼진 배포판은 "설치하고 연결"을 누를 때 켜진다.
  * - 링크: 여기서 풀지 않는다. `slots.connections.manage.add`가 있으면 그대로 넘기고, 없으면 서버가 인증서를 대조한 뒤에
  *   목록에 넣는다.
- * - WSL 배포판을 고르면 런타임의 WSL 흐름으로 넘긴다. 배포판을 깨우는 확인은 그 흐름이 받는다.
  */
-export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress = null, onReopenFromManaged }: AddHostDialogProps) {
+export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobPlace = null }: AddHostDialogProps) {
   const t = useT();
   const layerId = usePopupLayerId();
   const formId = useId();
   const runtime = useOptionalScreenRuntime();
   const manage = runtime?.slots.connections.manage ?? null;
-  const managed = runtime?.slots.shell.managed ?? null;
-  const setup = linkOnly ? null : managed?.servers ?? null;
+  const setup = linkOnly ? null : runtime?.slots.shell.managed?.servers ?? null;
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
 
   const [text, setText] = useState(() => draft);
@@ -73,7 +93,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
   const [chosen, setChosen] = useState<ServerSetupCandidate | null>(null);
   const [candidates, setCandidates] = useState<readonly ServerSetupCandidate[]>([]);
   // 창이 열릴 때 돌고 있거나 아직 보지 않은 일감이 있으면 그것부터 보여 준다.
-  const [address, setAddress] = useState<string | null>(() => jobAddress ?? setup?.jobs.get()[0]?.address ?? null);
+  const [place, setPlace] = useState<ServerSetupPlace | null>(() => jobPlace ?? setup?.jobs.get()[0] ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AddHostError | null>(null);
   // 같은 링크로 다시 눌러 같은 코드가 돌아와도 포커스는 되돌려야 하므로, 실패는 코드가
@@ -91,7 +111,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
   // 보내면 취소했다고 믿은 콘솔이 목록에 남는다. 서버는 끊긴 요청의 링크를 기억하지 않는다.
   const abortRef = useRef<AbortController | null>(null);
 
-  const job = address === null ? null : jobs.find((entry) => entry.address === address) ?? null;
+  const job = place === null ? null : jobs.find((entry) => samePlace(entry, place)) ?? null;
   const view = job === null ? "pick" : job.result === null ? "run" : job.result.ok ? "done" : job.result.failure.reason === "host-unknown" && job.result.failure.fingerprint ? "key" : "failed";
 
   useEffect(() => {
@@ -112,7 +132,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
       if (!aliveRef.current) return;
       setCandidates(found);
       // 창이 막 뜬 화면은 일감을 아직 받지 못했을 수 있다. 사람이 쓰기 시작하기 전에만 옮긴다.
-      setAddress((current) => current ?? (inputRef.current?.value ? null : setup.jobs.get()[0]?.address ?? null));
+      setPlace((current) => current ?? (inputRef.current?.value ? null : setup.jobs.get()[0] ?? null));
     }).catch(() => undefined);
   }, [setup]);
 
@@ -128,9 +148,9 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
   }, []);
 
   /** 끝난 일감은 결과를 본 뒤 창을 떠날 때 지운다. 도는 일감은 그대로 둔다. */
-  const leaveJob = () => { if (job && job.result !== null) setup?.dismiss(job.address); };
+  const leaveJob = () => { if (job && job.result !== null) setup?.dismiss(job); };
   const close = () => { leaveJob(); onClose(); };
-  const pickAgain = () => { leaveJob(); setAddress(null); setError(null); };
+  const pickAgain = () => { leaveJob(); setPlace(null); setError(null); };
 
   usePopupDismiss({ open: true, layerId, surfaceRef: cardRef, outsidePolicy: "topmost", onDismiss: close });
   usePopupFocus({ open: true, layerId, containerRef: cardRef, initialFocusRef: view === "pick" ? inputRef : closeRef, returnFocusRef: openerRef, trapTab: true, restoreFocus: true });
@@ -167,7 +187,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
     setFailures((count) => count + 1);
   };
 
-  const connect = (target: string) => {
+  const connect = (target: ServerSetupPlace) => {
     if (!setup || busy) return;
     setBusy(true);
     setError(null);
@@ -175,7 +195,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
       if (!aliveRef.current) return;
       if (started === null) { fail({ kind: "notAddress" }); return; }
       setBusy(false);
-      setAddress(started.address);
+      setPlace(started);
     }).catch(() => { if (aliveRef.current) fail({ kind: "slotGeneric" }); });
   };
 
@@ -218,13 +238,8 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
   const submit = () => {
     if (busy) return;
     if (value === "") { fail({ kind: "empty" }); return; }
-    if (picked?.via === "wsl") {
-      managed?.openAddManaged?.({ distro: picked.address, ...(onReopenFromManaged ? { onBack: onReopenFromManaged } : {}) });
-      onClose();
-      return;
-    }
     if (isLink) submitLink();
-    else connect(value);
+    else connect(picked ?? { via: "ssh", address: value });
   };
 
   const errorMessage = (() => {
@@ -245,7 +260,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
     : view === "key" ? t("screen.addDialog.key.title")
     : view === "run" ? t("screen.addDialog.run.title", { name: job!.address })
     : view === "done" ? t("screen.addDialog.done.title", { name: job!.address })
-    : t(failureKey(failure!, "title"), { name: job!.address });
+    : t(worded(job!.via, failureKey(failure!, "title")), { name: job!.address });
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
@@ -313,18 +328,18 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
 
           {view === "failed" ? (
             <div className="add-host-body">
-              <p className="add-host-lede">{t(failureKey(failure!, "body"), { detail: failure!.detail ?? "" })}</p>
+              <p className="add-host-lede">{t(worded(job!.via, failureKey(failure!, "body")), { detail: failure!.detail ?? "" })}</p>
               {failure!.command ? <code className="add-host-code">{failure!.command}</code> : null}
             </div>
           ) : null}
 
           {view === "done" && job?.result?.ok ? (
             <div className="add-host-body">
-              <p className="add-host-lede">{t("screen.addDialog.done.body")}</p>
-              <SetupAutostart target={job.result.target} initial={job.result.autostart} />
+              <p className="add-host-lede">{t(worded(job.via, "screen.addDialog.done.body"))}</p>
+              {job.via === "wsl" ? null : <SetupAutostart target={job.result.target} initial={job.result.autostart} />}
               {job.result.claudeMissing ? (
                 <>
-                  <p className="add-host-lede">{t("screen.addDialog.done.claudeMissing")}</p>
+                  <p className="add-host-lede">{t(worded(job.via, "screen.addDialog.done.claudeMissing"))}</p>
                   <code className="add-host-code">{CLAUDE_INSTALL_COMMAND}</code>
                 </>
               ) : null}
@@ -353,7 +368,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
                     if (!aliveRef.current) return;
                     setBusy(false);
                     // 그사이 다른 지문이 보였다면 다시 확인받는다. 두 경우 모두 처음부터 다시 연결해 본다.
-                    if (trusted) connect(job!.address); else retry();
+                    if (trusted) connect(job!); else retry();
                   }).catch(() => { if (aliveRef.current) setBusy(false); });
                 }}>{t("screen.addDialog.key.confirm")}</button>
               </>
@@ -367,7 +382,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
               </>
             ) : (
               <>
-                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t("screen.addDialog.changeAddress")}</button>
+                <button type="button" className="add-host-cancel" onClick={pickAgain}>{t(job?.via === "wsl" ? "screen.addDialog.another" : "screen.addDialog.changeAddress")}</button>
                 {isRetryable(failure!) ? <button ref={actionRef} type="button" className="add-host-submit" disabled={busy} onClick={retry}>{t("screen.addDialog.retry")}</button> : null}
               </>
             )}
@@ -377,7 +392,7 @@ export function AddHostDialog({ onClose, openerRef, linkOnly = false, jobAddress
     </PopupPortal>
   );
 
-  function retry() { connect(job!.address); }
+  function retry() { connect(job!); }
 }
 
 function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
@@ -388,18 +403,19 @@ function SetupSteps({ job }: { readonly job: ServerSetupJob }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [job.step]);
-  const at = STEPS.indexOf(job.step);
+  const steps = STEPS[job.via];
+  const at = steps.indexOf(job.step);
   const seconds = Math.max(0, Math.floor((now - job.stepStartedAt) / 1000));
   return (
     <ol className="add-host-steps">
-      {STEPS.map((step, index) => {
+      {steps.map((step, index) => {
         const state = index < at ? "done" : index === at ? "on" : "todo";
         return (
           <li key={step} data-state={state} aria-current={state === "on" ? "step" : undefined}>
             <span className="add-host-mark" aria-hidden="true">
               {state === "done" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5l3 3 6-7" /></svg> : <i />}
             </span>
-            <span>{t(`screen.addDialog.step.${step}${state === "on" ? ".on" : ""}` as CoreMessageKey)}</span>
+            <span>{t(worded(job.via, `screen.addDialog.step.${step}${state === "on" ? ".on" : ""}` as CoreMessageKey))}</span>
             {state === "on" ? <time>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</time> : null}
           </li>
         );
@@ -429,7 +445,7 @@ function SetupAutostart({ target, initial }: { readonly target: string; readonly
 }
 
 /** 창을 닫은 뒤 끝난 실패를 알린다. 성공은 사이드바에 콘솔이 나타나는 것으로 충분하다. */
-export function ServerSetupNotice({ onOpen }: { readonly onOpen: (address: string) => void }) {
+export function ServerSetupNotice({ onOpen }: { readonly onOpen: (place: ServerSetupPlace) => void }) {
   const t = useT();
   const setup = useOptionalScreenRuntime()?.slots.shell.managed?.servers ?? null;
   const jobs = useSyncExternalStore(setup?.jobs.subscribe ?? noSubscription, () => setup?.jobs.get() ?? NO_JOBS);
@@ -438,8 +454,8 @@ export function ServerSetupNotice({ onOpen }: { readonly onOpen: (address: strin
   return (
     <div className="screen-add-notice" role="alert">
       <span>{t("screen.addDialog.notice", { name: failed.address })}</span>
-      <button type="button" className="add-host-notice-open" onClick={() => onOpen(failed.address)}>{t("screen.addDialog.noticeOpen")}</button>
-      <button type="button" onClick={() => setup.dismiss(failed.address)} aria-label={t("common.dismiss")}>×</button>
+      <button type="button" className="add-host-notice-open" onClick={() => onOpen(failed)}>{t("screen.addDialog.noticeOpen")}</button>
+      <button type="button" onClick={() => setup.dismiss(failed)} aria-label={t("common.dismiss")}>×</button>
     </div>
   );
 }

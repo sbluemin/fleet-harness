@@ -56,7 +56,6 @@ function WslUpdateFailure({ profile, failure }: {
     finally { setStarting(false); }
   };
   const reason = managed.state?.unverified ? "chrome.consoles.failure.unverified"
-    : failure === "build-tools" ? "chrome.consoles.failure.buildTools"
     : failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}` as const;
   return <div className="update-curtain wsl-update-failure">
     <div className="update-curtain-plate">

@@ -71,7 +71,8 @@ export interface LaunchControllerDependencies {
   }) => Promise<string | null>;
   /** 진입 화면의 "다시 시도" 단추 클릭을 기다린다. `false`면 창 닫힘·종료로 보고 화면을 싣지 않는다. */
   readonly waitForUpdateRetry?: () => Promise<boolean>;
-  readonly beforeStart?: () => Promise<void>;
+  /** 이 컴퓨터 Console이 준비된 뒤, 화면과 컴패니언이 볼 서버를 정하기 전에 할 일. */
+  readonly beforeHandoff?: () => Promise<void>;
   readonly onWindowReady?: (push: (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>) => void;
 }
 
@@ -114,8 +115,6 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       await push(context.dev ? "dev" : "checking");
       dependencies.onWindowReady?.(push);
       window.show(dependencies.startInactive);
-      await dependencies.beforeStart?.();
-      if (window.isDestroyed?.()) return window;
       let consoleUrl = "";
       let retryingIncompatibleHome = false;
       while (true) {
@@ -191,6 +190,8 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       if (window.isDestroyed?.()) return window;
       const origin = new URL(consoleUrl).origin;
       const targetUrl = dependencies.screenUrl ?? consoleUrl;
+      await dependencies.beforeHandoff?.();
+      if (window.isDestroyed?.()) return window;
       dependencies.handoffOrigin(origin);
       await dependencies.synchronizeTheme?.(origin);
       try {

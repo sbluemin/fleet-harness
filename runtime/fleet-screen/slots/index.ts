@@ -144,8 +144,8 @@ export interface ConnectionSlot {
    * (after a reinstall, the server last shown). Read once at mount. Null when the runtime has no suggestion.
    */
   readonly preferred: string | null;
-  /** Explicit selection during this launch. Takes precedence over the last open connection. */
-  readonly startup?: string | null;
+  /** Connection ids this runtime knows are not running as the screen starts. None of them is the first server shown. */
+  readonly offline?: readonly string[];
 }
 
 /** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
@@ -314,7 +314,7 @@ export interface DesktopCompanionControls {
    * Absent or false on older Desktop shells (which still rely on the in-Console Admiral while the main window is shown).
    */
   readonly alwaysOn?: boolean;
-  /** The connection Desktop Companion follows: the Console chosen at startup. Null or absent means the home Console. */
+  /** The connection Desktop Companion follows: the WSL Console last used on this computer. Null or absent means the home Console. */
   readonly serverId?: SlotValue<string | null> | null;
   /** Enter Desktop Companion (legacy shells only). */
   enter(): void;
@@ -410,7 +410,7 @@ export interface ManagedServerState {
   readonly management?: ConsoleManagementRelation;
   readonly version?: string | null;
   readonly unverified?: boolean;
-  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop" | null;
+  readonly failure?: "download" | "install" | "start" | "other-owner" | "stop" | null;
   readonly lifecycle: ConsoleManagedLifecycle | null;
   readonly phase?: ConsoleManagedPhase | null;
   readonly actions: readonly ConsoleLifecycleAction[];
@@ -427,12 +427,14 @@ export interface ManagedRemoteStreamSender {
   syncComputerTargets(connectionId: string, targets: readonly ManagedComputerStreamTarget[]): void;
 }
 
+/** One place to install on: a server by SSH address, or a WSL distribution on this computer. Both kinds may share an address. */
+export interface ServerSetupPlace { readonly via: "ssh" | "wsl"; readonly address: string; }
 /** A place the add window can offer by name: a server in the person's SSH configuration, or a WSL distribution here. */
-export interface ServerSetupCandidate { readonly address: string; readonly detail: string | null; readonly via: "ssh" | "wsl"; }
+export interface ServerSetupCandidate extends ServerSetupPlace { readonly detail: string | null; }
 export type ServerSetupStep = "check" | "install" | "start" | "tunnel";
 export interface ServerSetupFailure {
   readonly reason: "host-unknown" | "host-changed" | "auth" | "not-found" | "unreachable" | "os" | "arch" | "libc" | "disk"
-    | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
+    | "wsl2" | "occupied-cli" | "occupied-desktop" | "download" | "install" | "start" | "failed";
   /** What the server is, where the reason is about that. */
   readonly detail?: string;
   /** The key the person compares before trusting the server. */
@@ -440,8 +442,7 @@ export interface ServerSetupFailure {
   /** One line for the person to run in a terminal. Shown, never executed. */
   readonly command?: string;
 }
-export interface ServerSetupJob {
-  readonly address: string;
+export interface ServerSetupJob extends ServerSetupPlace {
   readonly step: ServerSetupStep;
   readonly stepStartedAt: number;
   readonly result: null
@@ -449,16 +450,16 @@ export interface ServerSetupJob {
     | { readonly ok: false; readonly failure: ServerSetupFailure };
 }
 
-/** Installing and connecting a Console on another computer over SSH. A job goes on after the window that started it closes. */
+/** Installing and connecting a Console on a server over SSH or in a WSL distribution. A job goes on after the window that started it closes. */
 export interface ServerSetupControls {
   /** Reads names only. Contacts no server and wakes no distribution. */
   candidates(): Promise<readonly ServerSetupCandidate[]>;
   readonly jobs: SlotValue<readonly ServerSetupJob[]>;
-  /** Null when the text is not an SSH address. */
-  connect(address: string): Promise<ServerSetupJob | null>;
+  /** Null when the address is not one. A stopped distribution starts, because the person asked for it. */
+  connect(place: ServerSetupPlace): Promise<ServerSetupJob | null>;
   trust(address: string, fingerprint: string): Promise<boolean>;
   /** Drops a finished job once the person has read it. */
-  dismiss(address: string): void;
+  dismiss(place: ServerSetupPlace): void;
   setAutostart(target: string, on: boolean): Promise<boolean>;
 }
 
@@ -469,11 +470,7 @@ export interface ManagedConsoleControls {
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
-  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
-  /** Open the runtime's startup chooser and return the selected local connection. */
-  readonly chooseStartup?: (() => Promise<string | null>) | null;
-  readonly openAddManaged: ((options?: { readonly onBack?: () => void; readonly distro?: string }) => void) | null;
-  /** Null where this runtime cannot install Consoles on other computers. */
+  /** Null where this runtime cannot install Consoles on servers or in distributions. */
   readonly servers?: ServerSetupControls | null;
   /** Open the runtime's own details view of a managed server. Null where there is none. */
   readonly openDetails: ((target: string) => void) | null;

@@ -356,13 +356,13 @@ describe("AddHostDialog", () => {
   it("tells an SSH address from a link in one field, asks about an unknown server, and follows the job", async () => {
     const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
     const calls: string[] = [];
-    const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ address: "build-box", step, stepStartedAt: Date.now(), result });
+    const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ via: "ssh", address: "build-box", step, stepStartedAt: Date.now(), result });
     const servers: ServerSetupControls = {
       jobs,
       candidates: async () => [{ address: "build-box", detail: "dev@10.0.4.12", via: "ssh" }, { address: "Ubuntu-26.04", detail: null, via: "wsl" }],
-      async connect(address) { calls.push(`connect ${address}`); const next = job("check"); jobs.set([next]); return next; },
+      async connect({ via, address }) { calls.push(`connect ${via} ${address}`); const next = job("check"); jobs.set([next]); return next; },
       async trust(address, fingerprint) { calls.push(`trust ${address} ${fingerprint}`); return true; },
-      dismiss(address) { calls.push(`dismiss ${address}`); jobs.set([]); },
+      dismiss({ address }) { calls.push(`dismiss ${address}`); jobs.set([]); },
       async setAutostart(target, on) { calls.push(`autostart ${target} ${on}`); return true; },
     };
     const manage = createFakeServerManagement({ onAdd: () => ({ ok: false, reason: "unreachable" }) });
@@ -387,7 +387,7 @@ describe("AddHostDialog", () => {
     expect(getCard().dataset.view).toBe("key");
     expect(getCard().querySelector(".add-host-code")?.textContent).toBe("SHA256:abc");
     await click(".add-host-submit");
-    expect(calls).toEqual(["connect build-box", "trust build-box SHA256:abc", "connect build-box"]);
+    expect(calls).toEqual(["connect ssh build-box", "trust build-box SHA256:abc", "connect ssh build-box"]);
 
     // 창을 닫아도 일감은 이어지고, 다시 열면 그 일감이 보인다.
     await act(async () => { jobs.set([job("install")]); });
@@ -423,29 +423,29 @@ describe("AddHostDialog", () => {
     await click(".add-host-known li:nth-child(2) button");
     expect(getCard().querySelector(".add-host-lede")?.textContent).toBe(screenKo["screen.addDialog.planWsl"]);
     await click(".add-host-submit");
-    expect(connect).not.toHaveBeenCalled();
-    expect(getCard()).toBeNull();
-    act(() => { openAddServerModal(); });
-    await flushUi();
+    expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ via: "wsl", address: "ubuntu" }));
+    act(() => { setValue(""); });
     await click(".add-host-known li:nth-child(1) button");
     await click(".add-host-submit");
-    expect(connect).toHaveBeenCalledWith("ubuntu");
+    expect(connect).toHaveBeenLastCalledWith(expect.objectContaining({ via: "ssh", address: "ubuntu" }));
 
     act(() => { closeAddServerModal(); });
     await act(async () => { jobs.set([
-      { address: "newer", step: "install", stepStartedAt: Date.now(), result: null },
-      { address: "older", step: "check", stepStartedAt: Date.now(), result: { ok: false, failure: { reason: "unreachable" } } },
+      { via: "ssh", address: "older", step: "install", stepStartedAt: Date.now(), result: null },
+      { via: "wsl", address: "older", step: "check", stepStartedAt: Date.now(), result: { ok: false, failure: { reason: "unreachable" } } },
     ]); });
     await act(async () => { root.querySelector<HTMLButtonElement>(".add-host-notice-open")!.click(); });
     await flushUi();
     expect(getCard().dataset.view).toBe("failed");
-    expect(getCard().getAttribute("aria-label")).toContain(screenKo["screen.addDialog.failed.unreachable.title"].replace("{name}", "older"));
+    expect(getCard().getAttribute("aria-label")).toContain(screenKo["screen.addDialog.wsl.failed.unreachable.title"].replace("{name}", "older"));
   });
 
-  it("hands a picked WSL distribution to the runtime's own flow and comes back from it, in Settings too", async () => {
+  it("installs in a picked WSL distribution inside the same window, in Settings too", async () => {
     const bundle = slotsWith({ withManaged: true });
     const jobs = createFakeSlotValue<readonly ServerSetupJob[]>([]);
-    Object.assign(bundle.managed!, { servers: { jobs, candidates: async () => [{ address: "Ubuntu-26.04", detail: null, via: "wsl" }], connect: vi.fn(), trust: vi.fn(), dismiss: vi.fn(), setAutostart: vi.fn() } });
+    const job = (step: ServerSetupJob["step"], result: ServerSetupJob["result"] = null): ServerSetupJob => ({ via: "wsl", address: "Ubuntu-26.04", step, stepStartedAt: Date.now(), result });
+    const connect = vi.fn(async () => { const next = job("check"); jobs.set([next]); return next; });
+    Object.assign(bundle.managed!, { servers: { jobs, candidates: async () => [{ address: "Ubuntu-26.04", detail: null, via: "wsl" }], connect, trust: vi.fn(), dismiss: () => jobs.set([]), setAutostart: vi.fn() } });
     stubAppExtra = () => <RemoteAccessSection saving={false} remote={{ enabled: false, publicEndpointEnabled: false, listenAddress: "", listenPort: { mode: "auto", value: 0 }, advertisedHost: "", advertisedPort: { mode: "auto", value: 0 }, acknowledgment: null }} />;
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi();
@@ -455,12 +455,17 @@ describe("AddHostDialog", () => {
     await flushUi();
     await click(".add-host-known button");
     await click(".add-host-submit");
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ via: "wsl", address: "Ubuntu-26.04" }));
+    // 이 컴퓨터 안이라 SSH 연결 단계도, 서버를 다시 켤 때의 선택도 없다.
+    expect([...getCard().querySelectorAll(".add-host-steps li > span:nth-child(2)")].map((step) => step.textContent)).toEqual([
+      screenKo["screen.addDialog.wsl.step.check.on"], screenKo["screen.addDialog.step.install"], screenKo["screen.addDialog.step.start"],
+    ]);
+    await act(async () => { jobs.set([job("start", { ok: true, target: "wsl-1", autostart: null, claudeMissing: false })]); });
+    expect(getCard().dataset.view).toBe("done");
+    expect(getCard().querySelector(".add-host-lede")?.textContent).toBe(screenKo["screen.addDialog.wsl.done.body"]);
+    expect(getCard().querySelector(".add-host-check, .add-host-note")).toBeNull();
+    await click(".add-host-submit");
     expect(getCard()).toBeNull();
-    const handed = bundle.managed!.openAddManagedOptions[0];
-    expect(handed).toMatchObject({ distro: "Ubuntu-26.04" });
-    act(() => { handed!.onBack!(); });
-    await flushUi();
-    expect(getInput()).not.toBeNull();
 
     // 다시 페어링하는 자리는 링크만 받는다.
     act(() => { closeAddServerModal(); openAddServerModal({ initialStep: "link" }); });

@@ -780,11 +780,10 @@ function MountedScreenRoot({
       {addServerModal.open ? (
         <AddHostDialog
           linkOnly={addServerModal.initialStep === "link"}
-          jobAddress={addServerModal.jobAddress}
-          onReopenFromManaged={openAddServerModal}
+          jobPlace={addServerModal.jobPlace}
           onClose={closeAddServerModal}
         />
-      ) : <ServerSetupNotice onOpen={(jobAddress) => openAddServerModal({ jobAddress })} />}
+      ) : <ServerSetupNotice onOpen={(jobPlace) => openAddServerModal({ jobPlace })} />}
     </div>
   );
 
