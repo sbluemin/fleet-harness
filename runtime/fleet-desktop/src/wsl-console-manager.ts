@@ -686,6 +686,7 @@ echo claude=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_CLAUDE__%s\
             throw this.fail(record, "install");
           }
           promoted = true;
+          this.discardInstallerCaches(record);
           await this.recover(record).catch((error) => { this.failures.delete(record.id); this.options.log.error(`wsl update cleanup ${record.distro}: ${String(error)}`); });
           const nextOrigin = await this.launch(record, nextPackage);
           const next = await prove();
@@ -760,8 +761,7 @@ if [ -d "$backup" ] && ${options.running ? '[ -f "$backup/committed" ]' : 'true'
 fi
 ${options.cleanup ? `for staging in "$runtime"/.runtime-staging-* "$runtime"/.update-????????-????-????-????-????????????; do
   [ ! -d "$staging" ] || rm -rf "$staging"
-done
-rm -rf "$runtime/.installer"` : ''}
+done` : ''}
 `;
   }
 
@@ -769,6 +769,11 @@ rm -rf "$runtime/.installer"` : ''}
     this.invalidateVersions(record.id);
     const recovered = await this.options.host.sh(record.distro, record.user, this.recoveryScript(record, options), 20_000);
     if (recovered.code !== 0) throw this.fail(record, "install");
+  }
+
+  /** npm's caches from the time packages were installed inside the distribution. Large, so nothing waits for their removal. */
+  private discardInstallerCaches(record: WslConsoleRecord): void {
+    void this.options.host.sh(record.distro, record.user, `rm -rf "${this.layout(record).runtime}/.installer"`, INSTALL_TIMEOUT_MS).catch(() => undefined);
   }
 
   private promoteScript(record: WslConsoleRecord, stage: string, changeNode: boolean): string {
@@ -1185,7 +1190,10 @@ echo installed
       || current.nodeVersion !== installed.nodeVersion || (await this.observe(record)).lifecycle !== "stopped" || this.quitting) throw this.fail(record, "other-owner");
     const promoted = await this.options.host.sh(record.distro, record.user, this.promoteScript(record, stage, false), 20_000);
     await this.recover(record, { cleanup: true });
-    if (promoted.code === 0 && promoted.stdout.includes("installed")) return this.options.packageName;
+    if (promoted.code === 0 && promoted.stdout.includes("installed")) {
+      this.discardInstallerCaches(record);
+      return this.options.packageName;
+    }
     const restored = await this.runtime(record);
     if (!restored.ok || !restored.console) throw this.fail(record, "install");
     return restored.packageName;
