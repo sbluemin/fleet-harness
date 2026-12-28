@@ -337,9 +337,36 @@ export interface WorldMonggleBorrowOptions {
   readonly onRevoked?: ((actorId: string, reason: "duty" | "removed" | "disposed") => void) | undefined;
 }
 
+/** 빌린 몽글이 앉은 자리의 자세. yaw·roll·pitch는 `WorldRidePose`와 같은 값을 그대로 쓸 수 있다. */
+export interface WorldMonggleSeatPose {
+  readonly x: number;
+  /** 몽글이 앉는 면의 월드 높이(m). 지면 기준이 아니다. */
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly roll?: number | undefined;
+  readonly pitch?: number | undefined;
+  /** 이모트를 재생하지 않을 때의 자세. 기본 `sit`. */
+  readonly pose?: "sit" | "idle" | "cheer" | undefined;
+}
+
 export interface WorldMonggleLease {
   readonly actorId: string;
   readonly active: boolean;
+  /** `attach`한 자리에 타고 있는 동안 true. */
+  readonly attached: boolean;
+  /**
+   * 탈것·공중 자리에 태운다. `getPose`는 매 프레임 `WorldRideHandle.step`이 끝난 뒤, 몽글을 그리기 전에 부른다.
+   * 충돌·간격 벌리기·길 안내에서 빠지고, `emote`·`speak`는 탄 채로 재생된다.
+   * `getPose`가 null을 돌려주거나 대여가 끝나면(일 시작 포함) 틀이 땅으로 내려 준다.
+   * 내릴 곳은 `exit`, 지금 자리 둘레, 타기 전 자리 순서로 걸을 수 있는 곳을 고른다.
+   */
+  attach(
+    getPose: () => WorldMonggleSeatPose | null,
+    options?: { readonly exit?: (() => { readonly x: number; readonly z: number } | null) | undefined },
+  ): boolean;
+  /** 대여는 유지한 채 땅으로 내린다. 타고 있는 동안 `moveTo`·`placeAt`은 false다. */
+  detach(): void;
   getPosition(): { readonly x: number; readonly z: number } | null;
   moveTo(
     x: number,
@@ -463,8 +490,34 @@ export interface WorldActivityEngineStage {
   dispose?(): void;
 }
 
+/**
+ * 제독이 `함께 산책하기`로 데려온 사령관이 있어야 하는 놀이의 조건.
+ * 공용 틀은 이 수만큼 곁에 있을 때만 단계를 고르게 하고, 모자라면 같은 모양의 안내를 보여 준다.
+ */
+export interface WorldActivityCompanionNeed {
+  readonly min: number;
+  /** 제독에게서 이 거리(m) 안에 온 동행만 센다. 기본 12. */
+  readonly radius?: number | undefined;
+}
+
+/**
+ * 지금 태울 수 있는 동행 사령관을 가까운 순서로 고른다. 일하거나 다른 놀이에 있는 사령관은 빠진다.
+ * 빌릴 때는 `borrowMonggle(id, { includeCompanions: true })`를 쓴다. 놓으면 산책으로 돌아간다.
+ */
+export function selectNearbyCompanions(
+  resting: readonly WorldRestingMonggleSnapshot[],
+  need: WorldActivityCompanionNeed,
+): readonly WorldRestingMonggleSnapshot[] {
+  const radius = need.radius ?? 12;
+  return resting
+    .filter((m) => m.isCompanion && m.role === "commodore" && m.leasedByActivityId === null && m.distance <= radius)
+    .sort((a, b) => a.distance - b.distance);
+}
+
 export interface WorldActivityDefinition {
   readonly id: string;
+  /** 동행 사령관이 필요한 놀이만 적는다. */
+  readonly companions?: WorldActivityCompanionNeed | undefined;
   readonly spots?: readonly WorldActivitySpot[] | undefined;
   readonly getDynamicSpots?: ((ctx: WorldActivityQueryContext) => readonly WorldActivitySpot[]) | undefined;
   readonly seatActions?: readonly WorldActivitySeatAction[] | undefined;

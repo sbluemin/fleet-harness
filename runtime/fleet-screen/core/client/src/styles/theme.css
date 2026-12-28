@@ -619,6 +619,7 @@
   --world-day-provider-antigravity: oklch(50% 0.13 288);
   --world-day-provider-anthropic: oklch(47% 0.125 310);
   --world-day-ink-amber: oklch(45% 0.135 70);
+  --world-day-ink-gold: oklch(50% 0.1 98);
   --world-day-ink-teal: oklch(41% 0.12 192);
   --world-day-ink-cerulean: oklch(44% 0.135 238);
   --world-day-ink-indigo: oklch(43% 0.14 276);
@@ -658,6 +659,7 @@
   --world-sunset-provider-antigravity: oklch(78% 0.125 288);
   --world-sunset-provider-anthropic: oklch(76% 0.125 310);
   --world-sunset-ink-amber: oklch(82% 0.135 74);
+  --world-sunset-ink-gold: oklch(92% 0.08 98);
   --world-sunset-ink-teal: oklch(80% 0.125 192);
   --world-sunset-ink-cerulean: oklch(78% 0.125 236);
   --world-sunset-ink-indigo: oklch(77% 0.125 276);
@@ -696,6 +698,7 @@
   --world-night-provider-antigravity: oklch(77% 0.125 288);
   --world-night-provider-anthropic: oklch(75% 0.125 310);
   --world-night-ink-amber: oklch(81% 0.13 74);
+  --world-night-ink-gold: oklch(91% 0.08 98);
   --world-night-ink-teal: oklch(79% 0.12 192);
   --world-night-ink-cerulean: oklch(77% 0.125 236);
   --world-night-ink-indigo: oklch(76% 0.125 276);

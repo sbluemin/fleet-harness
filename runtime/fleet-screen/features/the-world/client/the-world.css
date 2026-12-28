@@ -265,6 +265,7 @@
   --world-read-bubble-ask-border: color-mix(in oklab, var(--world-ink-amber) 56%, transparent);
   --world-read-text-shadow: 0 1px 2px oklch(0% 0 none / 34%);
   --world-ink-amber: var(--world-night-ink-amber);
+  --world-ink-gold: var(--world-night-ink-gold);
   --world-ink-teal: var(--world-night-ink-teal);
   --world-ink-cerulean: var(--world-night-ink-cerulean);
   --world-ink-indigo: var(--world-night-ink-indigo);
@@ -489,6 +490,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --id-plum: var(--world-night-ink-plum);
   --id-rose: var(--world-night-ink-rose);
   --world-ink-amber: var(--world-night-ink-amber);
+  --world-ink-gold: var(--world-night-ink-gold);
   --world-ink-teal: var(--world-night-ink-teal);
   --world-ink-cerulean: var(--world-night-ink-cerulean);
   --world-ink-indigo: var(--world-night-ink-indigo);
@@ -16421,6 +16423,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-read-bubble-ask-border: color-mix(in oklab, var(--warn) 52%, oklch(76% 0.012 245 / 26%));
   --world-read-text-shadow: none;
   --world-ink-amber: var(--warn-ink);
+  --world-ink-gold: var(--world-day-ink-gold);
   --world-ink-teal: var(--world-day-ink-teal);
   --world-ink-cerulean: var(--world-day-ink-cerulean);
   --world-ink-indigo: var(--world-day-ink-indigo);
@@ -16630,6 +16633,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --world-read-text-shadow: 0 1px 2px oklch(10% 0.022 25 / 38%);
   /* 노을 전용 선명 원색 8종 및 시맨틱·공급자 채널 (파스텔·황색 쏠림 제거) */
   --world-ink-amber: var(--world-sunset-ink-amber);
+  --world-ink-gold: var(--world-sunset-ink-gold);
   --world-ink-teal: var(--world-sunset-ink-teal);
   --world-ink-cerulean: var(--world-sunset-ink-cerulean);
   --world-ink-indigo: var(--world-sunset-ink-indigo);
@@ -16954,6 +16958,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --id-plum: var(--world-day-ink-plum);
   --id-rose: var(--world-day-ink-rose);
   --world-ink-amber: var(--warn-ink);
+  --world-ink-gold: var(--world-day-ink-gold);
   --world-ink-teal: var(--world-day-ink-teal);
   --world-ink-cerulean: var(--world-day-ink-cerulean);
   --world-ink-indigo: var(--world-day-ink-indigo);
@@ -17159,6 +17164,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --id-plum: var(--world-sunset-ink-plum);
   --id-rose: var(--world-sunset-ink-rose);
   --world-ink-amber: var(--world-sunset-ink-amber);
+  --world-ink-gold: var(--world-sunset-ink-gold);
   --world-ink-teal: var(--world-sunset-ink-teal);
   --world-ink-cerulean: var(--world-sunset-ink-cerulean);
   --world-ink-indigo: var(--world-sunset-ink-indigo);

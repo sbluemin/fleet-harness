@@ -1097,7 +1097,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const offDutyOnGround = (actor: LiveActorMotion) =>
-    actor.flightAlt === 0 && actor.dutyPhase == null;
+    actor.flightAlt === 0 && !actor.mounted && actor.dutyPhase == null;
   const director = createChoreographyDirector(scene, config.dutyFlightLayout ?? (NAVAL_BASE_ENABLED ? {
     landing: NAVAL_BASE_LAYOUT.landing,
     pier: NAVAL_BASE_LAYOUT.pier,
@@ -3529,7 +3529,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         for (let ci = 0; ci < compIds.length && companionAnglersOut.length < CO_FISH_BANK_OFFSETS.length; ci += 1) {
           const cid = compIds[ci]!;
           const m = director.motions.get(cid);
-          if (!m || m.flightAlt >= 0.5) continue;
+          if (!m || m.mounted || m.flightAlt >= 0.5) continue;
           const slotIdx = companionAnglersOut.length;
           const bx = Math.max(-78, Math.min(78, playerCtrl.player.x + CO_FISH_BANK_OFFSETS[slotIdx]!));
           const bProf = brookProfile(bx);
@@ -4414,7 +4414,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         m.hopBoost,
         elapsed,
         idx,
-        director.celebratingTimer > 0,
+        director.celebratingTimer > 0 && !m.mounted,
         actorLiftScratch,
       );
       const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
@@ -4563,7 +4563,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.z = m.z;
           poseScratch.yaw = m === customizerFocusMotion
             ? playerCtrl.getCustomizerPoseYaw()
-            : m.yaw + (director.celebratingTimer > 0 ? elapsed * 4.5 : 0);
+            : m.yaw + (director.celebratingTimer > 0 && !m.mounted ? elapsed * 4.5 : 0);
           poseScratch.state = m.spec.state;
           poseScratch.activity = m.spec.activity;
           poseScratch.carrying = m.carrying;
@@ -4596,8 +4596,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.snowWeather = actorSnowWeather;
           // 중거리는 세 프레임에 한 번만 자세를 잡으므로 그만큼 한꺼번에 따라간다.
           updateContactTilt(entry.contactTilt, meadow.getGroundHeight, m.x, m.z, gy, isMidLod ? dt * 3 : dt);
-          poseScratch.groundSlopeX = entry.contactTilt.slopeX;
-          poseScratch.groundSlopeZ = entry.contactTilt.slopeZ;
+          poseScratch.groundSlopeX = m.mounted ? 0 : entry.contactTilt.slopeX;
+          poseScratch.groundSlopeZ = m.mounted ? 0 : entry.contactTilt.slopeZ;
           const trail = entry.rig.basicTrail;
           if (trail !== "none" && !reduceMotionNow && !isMidLod && m.moveSpeed > .1 && elapsed >= (entry.nextTrailAt ?? 0)) {
             entry.nextTrailAt = elapsed + .12;

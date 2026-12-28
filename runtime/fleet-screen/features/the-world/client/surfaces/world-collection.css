@@ -105,6 +105,7 @@
 .the-world-collection [data-rarity=rare], .the-world-outfit [data-rarity=rare] { --prop-ink: var(--world-ink-cerulean, var(--aurora)); }
 .the-world-collection [data-rarity=epic], .the-world-outfit [data-rarity=epic] { --prop-ink: var(--world-ink-plum, var(--text-primary)); }
 .the-world-collection [data-rarity=legendary], .the-world-outfit [data-rarity=legendary] { --prop-ink: var(--world-ink-amber, var(--warn)); }
+.the-world-collection [data-rarity=mythic], .the-world-outfit [data-rarity=mythic] { --prop-ink: var(--world-ink-gold, var(--warn)); }
 .the-world-collection-grid button, .the-world-outfit-grid button {
   position: relative;
   padding: 6px 3px 8px;
