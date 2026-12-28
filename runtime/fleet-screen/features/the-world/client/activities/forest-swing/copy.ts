@@ -51,7 +51,7 @@ const tierSpec = (stage: SwingStage): WorldChallengeTierSpec => {
 };
 export const swingTiers = [tierSpec(1), tierSpec(2), tierSpec(3)] as const;
 
-const isPerfect = (sim: SwingSim): boolean => sim.falls === 0 && sim.time <= SWING_STAGES[sim.stage].parSec;
+const isPerfect = (sim: SwingSim): boolean => sim.stage < 3 && sim.falls === 0 && sim.time <= SWING_STAGES[sim.stage].parSec;
 
 export function swingProgress(sim: SwingSim): WorldChallengeProgress {
   const spec = SWING_STAGES[sim.stage];
