@@ -11,7 +11,9 @@ import { ORIGIN } from "./seesaw-place.js";
 import { type Grade, PAD_X, type SeesawSim, type SkyLantern, TILT_MAX } from "./seesaw-sim.js";
 
 const LANTERN_POOL = 12;
-const CLOUDS = 34;
+const CLOUD_BANKS = 11;
+const PUFFS = 7;
+const CLOUDS = CLOUD_BANKS * PUFFS;
 const LEAVES = 26;
 const RING_LEAD_SEC = 0.85;
 const GRADE_COLORS: Record<Grade, string> = { perfect: "#ffd75e", good: "#8ff0d0", miss: "#ff9aa8" };
@@ -76,8 +78,8 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
   play.visible = false;
   root.add(play);
 
-  const lit = new MeshStandardMaterial({ vertexColors: true, color: 0xffd08a, emissive: 0xff8c2e, emissiveIntensity: 0.8, roughness: 0.9 });
-  const dim = new MeshStandardMaterial({ vertexColors: true, color: 0xf6d9a8, emissive: 0xb45a26, emissiveIntensity: 0.18, roughness: 0.9 });
+  const lit = new MeshStandardMaterial({ vertexColors: true, color: 0xff9d3f, emissive: 0xff6a14, emissiveIntensity: 0.6, roughness: 0.9 });
+  const dim = new MeshStandardMaterial({ vertexColors: true, color: 0xe9a465, emissive: 0x9c3f14, emissiveIntensity: 0.2, roughness: 0.9 });
   const frame = new MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
   const views: LanternView[] = [];
   let disposed = false;
@@ -110,7 +112,7 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
   let popup: { sprite: Sprite; x: number; y: number; age: number } | null = null;
 
   const dummy = new Object3D();
-  const cloudMaterial = new MeshStandardMaterial({ color: 0xfff3ea, transparent: true, opacity: 0.88, roughness: 1, emissive: 0x9aa6d8, emissiveIntensity: 0.16, depthWrite: false });
+  const cloudMaterial = new MeshStandardMaterial({ color: 0xfff1e6, roughness: 1, emissive: 0x7f8fd0, emissiveIntensity: 0.12 });
   const clouds = new InstancedMesh(new IcosahedronGeometry(1, 2), cloudMaterial, CLOUDS);
   clouds.frustumCulled = false;
   clouds.visible = false;
@@ -141,7 +143,8 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
     }
     for (const lantern of current.lanterns) {
       if (lantern.state !== "waiting" || views.some((v) => v.source === lantern)) continue;
-      if (current.spec.chain && lantern.flight !== current.flight) continue;
+      // 등불길은 솟는 순간 이어지고, 낮은 등불은 다음 두 개까지만 미리 보인다.
+      if (lantern.flight > current.flight + (current.spec.chain ? 0 : 2)) continue;
       const free = views.find((v) => v.source === null);
       if (!free) break;
       free.source = lantern;
@@ -161,7 +164,7 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
       view.root.position.set(source.x + sway * 0.06, source.y + (caught ? view.leaving * view.leaving * 5 : sway * 0.05), 0);
       view.root.rotation.set(0, elapsed * (caught ? 6 : 0.3) + i, sway * 0.08);
       const leave = view.leaving > 0 ? (caught ? 1 + view.leaving * 0.5 - Math.max(0, view.leaving - 0.6) * 4 : 1 - view.leaving / 0.35) : 1;
-      view.root.scale.setScalar(Math.max(0.01, pop * leave * (now || caught ? 1.05 : 0.72)));
+      view.root.scale.setScalar(Math.max(0.01, pop * leave * (now || caught ? 0.92 : 0.6)));
     }
   }
 
@@ -195,7 +198,7 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
         return;
       }
       seesawRig.tilt = sim.tilt;
-      lit.emissiveIntensity = 0.75 + f.night * 0.75;
+      lit.emissiveIntensity = 0.55 + f.night * 1.35;
       dim.emissiveIntensity = 0.16 + f.night * 0.3;
       syncLanterns(sim, f.dt, f.elapsed, reduced);
 
@@ -232,18 +235,25 @@ export function createSeesawStage(ctx: WorldActivityEngineContext) {
         cloudRise = Math.min(1, cloudRise + f.dt * 0.5);
         const drift = reduced ? 0 : f.elapsed * 0.12;
         for (let i = 0; i < CLOUDS; i += 1) {
-          // 앞을 가리지 않도록 뛰는 두 사람 뒤와 양옆에만 구름을 깐다.
-          const lane = i % 2;
-          const x = (hash(i) - 0.5) * 34 + Math.sin(drift + i) * 0.8;
-          const size = (1.3 + hash(i + 40) * 2.1) * cloudRise;
-          dummy.position.set(x, 15.5 + lane * 7 + hash(i + 80) * 2.4, -4.6 - size - hash(i + 120) * 7);
-          dummy.scale.set(size * 1.7, size * 0.62, size);
-          dummy.rotation.set(0, 0, 0);
+          // 앞을 가리지 않도록 뛰는 두 사람 뒤와 양옆에만 구름 무리를 깐다.
+          const bank = Math.floor(i / PUFFS);
+          const puff = i % PUFFS;
+          const width = 2.2 + hash(bank + 40) * 1.6;
+          const along = (puff / (PUFFS - 1)) * 2 - 1;
+          const bulk = (1 - along * along * 0.72) * (0.75 + hash(i + 7) * 0.5) * cloudRise;
+          const size = 1.45 * bulk;
+          dummy.position.set(
+            (bank / (CLOUD_BANKS - 1) - 0.5) * 38 + along * width * 1.5 + Math.sin(drift + bank * 2.1) * 0.9,
+            14.5 + (bank % 2) * 6.5 + hash(bank + 80) * 2 + (hash(i + 3) - 0.35) * 0.7 * bulk,
+            -7 - hash(bank + 120) * 7 + (hash(i + 21) - 0.5) * 1.6,
+          );
+          dummy.scale.set(size * 1.2, size * 0.86, size);
+          dummy.rotation.set(0, i, 0);
           dummy.updateMatrix();
           clouds.setMatrixAt(i, dummy.matrix);
         }
         clouds.instanceMatrix.needsUpdate = true;
-        cloudMaterial.emissiveIntensity = 0.14 + f.night * 0.2;
+        cloudMaterial.emissiveIntensity = 0.1 + f.night * 0.16;
       }
 
       const { wind } = sim;

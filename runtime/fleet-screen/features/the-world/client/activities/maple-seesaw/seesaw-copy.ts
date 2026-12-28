@@ -1,6 +1,6 @@
 import type { WorldChallengeTier } from "../../../shared/world-challenge.js";
 import type { ActivityLocalizedText, WorldChallengeDefinition } from "../activity-contract.js";
-import type { Grade } from "./seesaw-sim.js";
+import type { Grade, SeesawTierSpec } from "./seesaw-sim.js";
 import { SEESAW_TIERS } from "./seesaw-sim.js";
 
 export const SEESAW_COPY = {
@@ -42,6 +42,15 @@ export const SEESAW_TIER_SPECS: WorldChallengeDefinition["tiers"] = [
   },
   { goal: goal(3), atmosphere: { time: "night" } },
 ];
+
+/** 등불 수는 틀이 따로 세므로 묘기만 함께 적는다. */
+export function runGoal(spec: SeesawTierSpec, tricks: number): ActivityLocalizedText {
+  const done = Math.min(tricks, spec.trickGoal);
+  return {
+    ko: `등불 ${spec.lanternGoal}개 · 묘기 ${done}/${spec.trickGoal}`,
+    en: `${spec.lanternGoal} lanterns · Tricks ${done}/${spec.trickGoal}`,
+  };
+}
 
 export const GRADE_TEXT: Record<Grade, ActivityLocalizedText> = {
   perfect: { ko: "얼쑤!", en: "Perfect!" },

@@ -4,7 +4,7 @@
  */
 
 import type { WorldActivityDefinition } from "../activity-contract.js";
-import { SEESAW_COPY, SEESAW_TIER_SPECS } from "./seesaw-copy.js";
+import { runGoal, SEESAW_COPY, SEESAW_TIER_SPECS } from "./seesaw-copy.js";
 import { ORIGIN, toWorld } from "./seesaw-place.js";
 import { createSeesawRuns, SEESAW_COMPANIONS, type SeesawHost } from "./seesaw-run.js";
 import { createSeesawStage } from "./seesaw-stage.js";
@@ -33,6 +33,7 @@ export const mapleSeesawActivity: WorldActivityDefinition = {
         progress(sim) {
           const { spec } = sim;
           ctx.challenge.progress({
+            ...(spec.trickGoal ? { goal: runGoal(spec, sim.tricks) } : {}),
             count: { value: sim.caught, max: spec.lanternGoal, label: SEESAW_COPY.lanterns },
             lives: { left: sim.hearts, max: spec.hearts },
             ...(tier < 3 ? { perfect: sim.flawless } : {}),
@@ -41,7 +42,7 @@ export const mapleSeesawActivity: WorldActivityDefinition = {
         finish(result) {
           ctx.challenge.finish({
             success: result.success,
-            perfect: result.perfect,
+            perfect: tier < 3 && result.perfect,
             stats: [
               { label: SEESAW_COPY.lanterns, value: `${result.lanterns}` },
               result.tier > 1

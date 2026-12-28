@@ -14,6 +14,8 @@ const STEP_ON_SEC = 0.95;
 const FALL_SEC = 1.1;
 /** 틀이 카메라 위치만 이 속도로 따라붙게 하므로, 빠르게 솟을 때는 그만큼 앞서 준다. */
 const CAMERA_CHASE = 8;
+/** 왼쪽 목록에 가리지 않도록 널을 화면 가운데보다 조금 오른쪽에 둔다. */
+const FRAME_SHIFT = -1.15;
 const CHEER_SEATS = [[2.75, -3.9], [3.6, -3.75], [4.45, -3.7]] as const;
 
 /** 진행과 결과를 바깥에 알리는 곳은 여기 하나다. */
@@ -119,16 +121,16 @@ export function createSeesawRuns(ctx: WorldActivityEngineContext, stage: ReturnT
       const high = sim.ended ? 0 : sim.flyer === "admiral" ? sim.admiral.y : sim.commander.y;
       const body = sim.flyer === "admiral" ? sim.admiral : sim.commander;
       const vy = phase === "play" && !sim.ended ? body.vy : 0;
-      const over = Math.max(0, high - 4);
+      const over = Math.max(0, high - 2.6);
       const rise = (over * over) / (over + 0.9);
       const look = 2.1 + rise + Math.max(-1.2, Math.min(1.6, vy * 0.05)) * Math.min(1, over / 3);
       const lead = ctx.isReducedMotion() ? 0 : ((over / (over + 0.9)) * vy) / CAMERA_CHASE;
       const side = body.x * 0.3 * Math.min(1, over / 6);
-      const eye = toWorld(1.4 + side, 12.6 + Math.min(3.4, over * 0.11));
-      const gaze = toWorld(side, 0);
+      const eye = toWorld(FRAME_SHIFT + 1.4 + side, 12.6 + Math.min(3.4, over * 0.11));
+      const gaze = toWorld(FRAME_SHIFT + side, 0);
       const spec: WorldCameraOverrideSpec = {
         id: SEESAW_RIDE_ID,
-        posX: eye.x, posY: ORIGIN.y + look + 1.5 + lead, posZ: eye.z,
+        posX: eye.x, posY: ORIGIN.y + look + 1.5 - Math.min(1.7, over * 0.09) + lead, posZ: eye.z,
         lookAtX: gaze.x, lookAtY: ORIGIN.y + look, lookAtZ: gaze.z,
         fov: 42 + Math.min(8, over * 0.25),
       };
@@ -155,7 +157,8 @@ export function createSeesawRuns(ctx: WorldActivityEngineContext, stage: ReturnT
           const at = toWorld(event.by === "admiral" ? -PAD_X : PAD_X);
           const local = event.by === "admiral" ? -PAD_X : PAD_X;
           stage.showGrade(event.grade, local, 0.8);
-          ctx.playSfx(event.grade === "perfect" ? "chime" : event.grade === "good" ? "select" : "pop");
+          ctx.playSfx("drum");
+          if (event.grade !== "good") ctx.playSfx(event.grade === "perfect" ? "chime" : "pop");
           const color = event.grade === "perfect" ? 0xffd24d : event.grade === "good" ? 0xf08a3c : 0x9a8b96;
           ctx.spawnBurst(at.x, ORIGIN.y + 0.5, at.z, color, event.grade === "perfect" ? 8 + Math.floor(sim.flow) * 2 : 6);
           lines += 1;

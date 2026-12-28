@@ -148,7 +148,7 @@ export function createSeesawSim(tier: WorldChallengeTier, seed: number) {
   if (!spec.chain) {
     for (let i = 0; i < spec.flights; i += 1) {
       const side = i % 2 ? 1 : -1;
-      const offset = spec.wind ? side * (1.1 + noise(i, seed) * 1.1) : 0;
+      const offset = side * (spec.wind ? 1.1 + noise(i, seed) * 1.1 : 0.45);
       const reach = PAD_LOW + BODY_Y + heightAt(i + 0.5, "admiral");
       lanterns.push({ x: -PAD_X + offset, y: reach - 0.35 - noise(i, seed + 5) * 0.5, flight: i, state: "waiting" });
     }
