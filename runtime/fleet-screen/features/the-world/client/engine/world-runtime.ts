@@ -3751,6 +3751,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       getLiveActorPosition,
       camera.position,
       playerCtrl.player.flightAlt,
+      playerCtrl.player,
     );
     villageAura.update(
       dt,
@@ -5303,6 +5304,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       getLiveActorPosition,
       camera.position,
       playerCtrl.player.flightAlt,
+      playerCtrl.player,
     );
     villageAura.update(
       0,

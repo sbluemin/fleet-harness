@@ -38,6 +38,7 @@ export interface RegionStagesFrame {
   readonly cameraZ: number;
   readonly cameraY?: number;
   readonly flightAlt?: number;
+  readonly player?: RegionFrame["player"];
 }
 
 export interface RegionStages {

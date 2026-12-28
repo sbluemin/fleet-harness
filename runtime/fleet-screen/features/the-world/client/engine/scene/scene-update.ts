@@ -32,6 +32,7 @@ import { applySceneLod } from "./scene-lod.js";
 import { updateMailbox, updateParadeBell, updateQuestAlert } from "./scene-plaza.js";
 import { updatePondFish, updatePondWater } from "./scene-pond.js";
 import { updatePropBatches } from "./scene-prop-batches.js";
+import type { RegionFrame } from "../regions/region-contract.js";
 import { updateRegionStages } from "./scene-regions.js";
 import { updateRoadRibbon } from "./scene-roads.js";
 import { updateTerrainTiles, updateTerrainTint } from "./scene-terrain.js";
@@ -49,6 +50,7 @@ export interface SceneFrame {
   getActorPosition: ((actorId: string) => { readonly x: number; readonly z: number } | null) | undefined;
   cameraPos: Vector3 | undefined;
   flightAlt: number;
+  player: RegionFrame["player"];
   sunsetWeight: number;
   isEcoQuality: boolean;
 }
@@ -63,6 +65,7 @@ export function updateScene(
   getActorPosition?: (actorId: string) => { readonly x: number; readonly z: number } | null,
   cameraPos?: Vector3,
   flightAlt: number = 0,
+  player?: RegionFrame["player"],
 ): void {
   const { assetRegistry, meadowNightUniform, sceneFrame, windTimeUniform } = ctx.core;
   const { contactShadowMat, matLanternGlass, matWaterTile, matWindow } = ctx.materials;
@@ -78,6 +81,7 @@ export function updateScene(
   frame.getActorPosition = getActorPosition;
   frame.cameraPos = cameraPos;
   frame.flightAlt = flightAlt;
+  frame.player = player;
   windTimeUniform.value = elapsed;
   meadowNightUniform.value = nightFactor;
   updateReplanting(ctx);

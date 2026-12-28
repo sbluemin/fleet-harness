@@ -136,6 +136,10 @@ export interface RegionStageContext {
   isReducedMotion(): boolean;
 }
 
+export interface RegionViewer extends RegionPoint {
+  readonly y: number;
+}
+
 export interface RegionFrame {
   readonly dt: number;
   readonly elapsed: number;
@@ -148,6 +152,8 @@ export interface RegionFrame {
   readonly cameraX: number;
   readonly cameraY?: number;
   readonly cameraZ: number;
+  /** 제독의 월드 좌표. 카메라와 제독 사이를 비울 때 쓴다. */
+  readonly player?: RegionViewer | undefined;
   /** 카메라에서 지역 가장자리까지의 거리. 안에 있으면 0. */
   readonly edgeDistance: number;
 }

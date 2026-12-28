@@ -13,7 +13,7 @@ import type {
   WorldWeatherMode,
   WorldZoneSpec,
 } from "../../../shared/world-types.js";
-import type { WorldRegionId } from "../regions/region-contract.js";
+import type { RegionFrame, WorldRegionId } from "../regions/region-contract.js";
 import type { WorldAssetRegistry } from "../world-asset-registry.js";
 import type { WindowGroundGlowAnchor } from "../sky-and-lighting.js";
 import type { WorldNavGrid } from "../world-nav-grid.js";
@@ -156,6 +156,7 @@ export interface MeadowSceneHandle {
     getActorPosition?: (actorId: string) => { readonly x: number; readonly z: number } | null,
     cameraPos?: Vector3,
     flightAlt?: number,
+    player?: RegionFrame["player"],
   ): void;
   /** 외형 커스터마이저 클로즈업 시 카메라–대상 전경 풀잎·들꽃 가림을 부드럽게 걷어낸다(0-GC). */
   setCustomizerFoliageClearance(active: boolean, subjectX: number, subjectZ: number, camX: number, camZ: number): void;
