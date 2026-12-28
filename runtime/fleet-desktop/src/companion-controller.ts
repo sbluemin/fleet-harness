@@ -92,6 +92,8 @@ const MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS = 1_500;
 const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS = 600;
 const FRONTMOST_CAPTURE_GUARD_MS = 250;
+/** 퀵 입력이 그려지기를 기다렸다가 활성화하는 상한. */
+const QUICK_DRAWN_LIMIT_MS = 250;
 /** 첫 채팅이 준비됐다고 알리지 않아도 이만큼 지나면 창을 보인다. 지난 그림이 남은 창은 새 그림이 오른 뒤에 보인다. */
 const CHAT_READY_TIMEOUT_MS = 1_500;
 /** 커서가 카드 위에 있는지 다시 보는 간격. 이보다 빨리 뛰어들어 누르면 뒤 앱이 받는다. */
@@ -655,6 +657,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let quickStage: "waiting" | "unveiled" | "shown" = "waiting";
   /** macOS에서 입력 준비가 직전 앱 조회보다 먼저 끝났다. 초점을 준 뒤 드러낸다. */
   let quickDrawnPendingShow = false;
+  let presentDrawnQuick: (() => void) | null = null;
   /** 이번에 연 퀵 입력의 높이를 들었다. */
   let quickMeasured = false;
   /** 접은 카드가 아직 남아, 제독 곁의 말이 그 자리에 그려지기를 기다린다. */
@@ -1872,7 +1875,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (talk.form !== "quick") return;
     if (quickStage === "waiting") {
       quickDrawnPendingShow = chatPresentPending;
-      if (quickDrawnPendingShow) return;
+      if (quickDrawnPendingShow) {
+        presentDrawnQuick?.();
+        return;
+      }
       quickStage = "unveiled";
       unveilChat();
       // 답 말풍선을 눌러 열었을 때는 답이 퀵 카드 위 말풍선으로 옮겨가므로, 드러난 즉시 오버레이의 답 말풍선을 내려 겹침을 막는다.
@@ -1888,6 +1894,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     quickStage = "shown";
     emitStateChanged();
   };
+
+  /** 퀵 입력이 다 그려졌거나 `QUICK_DRAWN_LIMIT_MS`가 지나면 끝난다. */
+  const whenQuickDrawn = (): Promise<void> => new Promise((resolve) => {
+    const timer = setTimeout(resolve, QUICK_DRAWN_LIMIT_MS);
+    presentDrawnQuick = () => {
+      presentDrawnQuick = null;
+      clearTimeout(timer);
+      resolve();
+    };
+  });
 
   const cancelQuickShow = (): void => {
     quickDrawnPendingShow = false;
@@ -2209,7 +2225,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     void completeChatHopDrawn(chatHopSeq);
   };
 
-  const presentChat = (waitForFrontmostCapture: Promise<void> | null): void => {
+  const presentChat = (capture: Promise<void> | null): void => {
+    // 앱을 활성화하는 동안에는 그리기가 밀린다. macOS의 숨은 퀵 입력은 투명한 채 먼저 그린 뒤에 활성화해야 일찍 보인다.
+    const waitForFrontmostCapture = capture
+      ?? (platform === "darwin" && !deps.showChatInactive && talk.form === "quick" && chatWindow && !chatWindow.isVisible() ? whenQuickDrawn() : null);
     chatShowGeneration += 1;
     const showGen = chatShowGeneration;
     chatPresentPending = waitForFrontmostCapture !== null;
