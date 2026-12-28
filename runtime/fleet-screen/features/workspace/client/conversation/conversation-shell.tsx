@@ -802,14 +802,15 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       surfaceSidePanelOpen = false;
     }
   }
-  const chatPanelOpen = unified ? !worldActive && !stageViewOpen && admiral.railOpen : fallbackPanel !== null && (commanderPanelState.dockedOpen ?? true);
+  // 제독 채팅은 실측 폭이 모자라면 자체 서랍을 쓴다. 바깥 셸에서 사이드바까지 접으면 지휘관과 연결 복구 단추가 사라진다.
+  const fallbackPanelOpen = fallbackPanel !== null && (commanderPanelState.dockedOpen ?? true);
   const chatVisible = !worldActive && !stageViewOpen && (unified || (!surfaceDescriptor && !subject)) && !pendingJump;
   const backLabel = language === "ko" ? "채팅으로 돌아가기" : "Back to chat";
   const splitRight = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !unified && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
   const hasSidePanel = hasSurfaceSidePanel || fallbackPanel !== null;
-  useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || chatPanelOpen);
+  useConversationSidebarCompact(stageConnectionStopped ? null : stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen || fallbackPanelOpen);
   const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
   const objectiveBody = stageSubject ? (
