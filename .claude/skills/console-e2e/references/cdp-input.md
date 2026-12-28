@@ -24,4 +24,4 @@ A one-shot WebSocket detached and headless Chrome reverted to fine pointer. Keep
 node "$S/cdp-input.mjs" hold --cdp "$CDP" --url-prefix "$PREFIX" --log "$LOG"
 ```
 
-In another command use `probe` instead of `hold` without `--log`. `held` checks coarse pointer, no hover and positive `maxTouchPoints`. A `reapplied` entry means the state changed; repeat that interval. `set device` alone wasn't enough. Send `Input.dispatchTouchEvent` for an actual touch path. Stop the holder before the browser. [Desktop metrics](desktop/setup.md#viewport-emulation) have different lifetime pitfalls.
+In another command use `probe` instead of `hold` without `--log`. `held` checks coarse pointer, no hover and positive `maxTouchPoints`. A `reapplied` entry makes that interval unreliable because the touch state changed. `set device` alone wasn't enough. Send `Input.dispatchTouchEvent` for an actual touch path. Stop the holder before the browser. [Desktop metrics](desktop/setup.md#viewport-emulation) have different lifetime pitfalls.

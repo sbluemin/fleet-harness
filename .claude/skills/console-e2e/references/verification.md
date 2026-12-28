@@ -17,13 +17,13 @@ A rapidly growing composer appeared stuck at 80 px because the sampling `request
 
 ## Measure from the source
 
-Record the revision, fixture, action and the actual value from the relevant field, event or image. A page mock is not a server event; an answered question is no longer the same seed. For storage, create via the reader/writer path rather than localStorage overwritten by hydration. Follow one record through edit, reload, restart and removal. For pagination cross the page boundary, checking gaps and duplicates. A silent hang, early close and overlapping replies stress different reconnect paths. For ConPTY, compare the toggle under repeated resizes on Windows itself.
+Record the revision, fixture, action and the actual value from the relevant field, event or image. A page mock is not a server event; an answered question is no longer the same seed. For storage, create via the reader/writer path rather than localStorage overwritten by hydration. Follow the same record through the affected operation. For data-loss risks, check its state across edits, reload, restart and removal. For pagination cross the page boundary, checking gaps and duplicates. A silent hang, early close and overlapping replies stress different reconnect paths. For ConPTY, compare the toggle under repeated resizes on Windows itself.
 
 ## Compare before and after
 
 Before editing, pick the counts and request sources to compare. Check each in the [seed](seed.md) and save its first reading on the original build. We had baselines for 1, 3 and 6 ships but missed 4 (English titles) and 10. A taskforce reply mentioning an Objective didn’t put it in the activity list. Check for a row you can open: `taskforce-activity-panel.tsx` filters by `requestSource.kind === "taskforce"` and matching `requestSource.taskforceId`.
 
-Save the first frame before retrying. Distinguish first navigation in a new browser from first boot of a data slot. Match the original build, state, input, viewport, DPR, zoom, theme, language and relevant neighbors; rebuild and repeat on the target. Compare the inverse too. If the baseline never showed the problem, report that rather than calling it fixed.
+Save the first frame. Distinguish first navigation in a new browser from first boot of a data slot. Use the same build setup, state, input, display settings and surrounding content on both versions. If the baseline never showed the problem, report that rather than calling it fixed.
 
 Before comparing apps, check that both builds can replay the same event. A real turn on one side and a synthetic event on the other aren't a matched pair. Before stopping either server, pair baseline and candidate evidence by scenario and flag gaps. Report rig-only results separately from app passes. In The World, we checked gifts and saves in the app. With camera, gaze and time fixed on the 3D rig, all 24 pairs matched in pixels and shader inputs. The Tori error was verified only on the rig: the baseline server was already down.
 
@@ -78,4 +78,4 @@ node "$S/with-owned-measurement.mjs" --run-dir "$R" --scratch-dir "$T" --module 
 
 ## Compare against an approved mock
 
-A full-page glance missed borders and adjacent column colors. Match viewport and theme, then compare header, footer, dividers, backgrounds and content region by region across the affected themes.
+A full-page glance missed borders and adjacent column colors. Match viewport and theme, then compare header, footer, dividers, backgrounds and content region by region.
