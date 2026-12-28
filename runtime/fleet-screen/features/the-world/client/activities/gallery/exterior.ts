@@ -3,6 +3,7 @@ import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "../../engine/regions/naval-base/materials.js";
 import type { NavalBaseStructure } from "../../engine/regions/naval-base/structures.js";
+import { createWindowRooms } from "../../engine/regions/naval-base/window-rooms.js";
 import type { WorldAssetRegistry } from "../../engine/world-asset-registry.js";
 import { GALLERY_BOUNDS, GALLERY_SITE } from "./site.js";
 
@@ -14,20 +15,38 @@ interface GalleryBuilding {
 // A rebuild replaces the world epoch while the activity (camera, selection and visitor) stays alive.
 export const buildings = new WeakMap<WorldAssetRegistry, GalleryBuilding>();
 
-export function dressGallery(scene: Group, materials: NavalMaterials) {
+// The display windows and the sign carry their light in vertex colours.
+function lightShowcase(part: Mesh, night: { value: number }) {
+  const material = new MeshBasicMaterial({ vertexColors: true });
+  material.name = "showcase";
+  part.material = material;
+  part.onBeforeRender = () => { material.color.setScalar(1.12 - night.value * .3); };
+}
+
+export function dressGallery(scene: Group, materials: NavalMaterials, night = { value: 0 }) {
   const lights: MeshStandardMaterial[] = [];
   scene.traverse(node => {
     if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
     const previous = node.material;
     const name = previous.name;
-    if (Object.hasOwn(materials, name)) {
+    if ((name === "pane" || name === "glass") && node.geometry.hasAttribute("uv1")) {
+      node.material = createWindowRooms(name === "pane", night);
+      previous.dispose();
+    } else if (name === "showcase") {
+      lightShowcase(node, night);
+      previous.dispose();
+    } else if (Object.hasOwn(materials, name)) {
       // The epoch owns the cloned material. Its texture maps live until the last naval building releases them.
       node.material = materials[name as NavalSurface].clone();
       previous.dispose();
     } else if (name === "amber" || name === "guide") {
       const light = materials.glass.clone();
       light.name = name;
-      light.emissive.setHex(0xb7eaff);
+      light.emissive.setHex(name === "guide" ? 0xb7eaff : 0xffa04c);
+      if (name === "amber") {
+        light.map = null;
+        light.color.setHex(0xe8c48c);
+      }
       node.material = light;
       previous.dispose();
       lights.push(light);
@@ -103,13 +122,14 @@ export const exhibition: NavalBaseStructure = {
     let lights: MeshStandardMaterial[] = [];
     let distantLights: ((night: number) => void) | undefined;
     let model: Group | undefined;
+    const nightLevel = { value: 0 };
     function request(level: number) {
       wanted = level;
       if (active === level || failed.has(level)) return;
       void loadNavalModel(urls[level]!).then(({ scene }) => {
         if (disposed || wanted !== level || active === level) return disposeObjectTree(scene);
         distantLights = level === 2 ? dressDistantGallery(scene) : undefined;
-        lights = level === 2 ? [] : dressGallery(scene, materials);
+        lights = level === 2 ? [] : dressGallery(scene, materials, nightLevel);
         if (model) {
           root.remove(model);
           disposeObjectTree(model);
@@ -132,13 +152,11 @@ export const exhibition: NavalBaseStructure = {
         const medium = distance < (wanted === 1 ? 150 : 128);
         const level = close ? 0 : medium ? 1 : 2;
         if (wanted !== level) request(level);
+        nightLevel.value = night;
         distantLights?.(night);
         for (const lamp of lights) {
           if (lamp.name === "guide") lamp.emissiveIntensity = .36 + night * 2.1;
-          else {
-            lamp.emissive.setRGB(.075 + night * .95, .19 + night * .28, .32 - night * .23);
-            lamp.emissiveIntensity = .84 + night * .68;
-          }
+          else lamp.emissiveIntensity = .22 + night * 1.5;
         }
       },
     });
