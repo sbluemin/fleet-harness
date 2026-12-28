@@ -6,7 +6,7 @@ import type { RegionStageContext } from "./region-contract.js";
 type TreeId =
   | `forest-${"broad" | "conifer"}-${"giant" | "young" | "far"}`
   | "forest-tower" | "forest-fallen-giant"
-  | `maple-${"near" | "far"}`
+  | "maple-far"
   | `wetland-willow-${"near" | "far"}`
   | `alpine-spruce-${"a" | "b" | "far"}`
   | "canyon-dead";
@@ -64,6 +64,13 @@ export function pendingTreeMounts(root: Group): Promise<void>[] {
   return mounts;
 }
 
+/** 지역이 따로 읽는 모델도 근경을 켜기 전의 셰이더 컴파일이 기다리게 한다. */
+export function trackMount(root: Group, task: Promise<void>): void {
+  const pending = pendingMounts.get(root) ?? [];
+  pendingMounts.set(root, pending);
+  pending.push(task);
+}
+
 // 월드가 해제된 뒤에 비동기 결과가 붙지 않게 한다.
 export function withTree(root: Group, id: TreeId, mount: (parts: TreeParts) => void): void {
   const tree = loadTree(id);
@@ -71,9 +78,7 @@ export function withTree(root: Group, id: TreeId, mount: (parts: TreeParts) => v
     mount(tree);
     return;
   }
-  const pending = pendingMounts.get(root) ?? [];
-  pendingMounts.set(root, pending);
-  pending.push(tree.then((parts) => {
+  trackMount(root, tree.then((parts) => {
     if (!parts) return;
     let parent: Object3D | null = root;
     while (parent && !(parent instanceof Scene)) parent = parent.parent;

@@ -3,7 +3,8 @@ import { createInstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { addSeesawCourt } from "../../../activities/maple-seesaw/court.js";
 import { courtPoint } from "../../../activities/maple-seesaw/court-layout.js";
-import { addGrove, addShrubs, fallenLeaves } from "./grove.js";
+import { addGrove, addSkyline } from "./grove.js";
+import { createLitter } from "./litter.js";
 import { addLookout } from "./lookout.js";
 import { COLLIDERS, GROUND, hill, LAMPS, OCCLUDERS, PATHS } from "./maple-layout.js";
 import { observatory } from "./observatory.js";
@@ -15,7 +16,7 @@ function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const skyline = new Group();
   skyline.name = "maple-skyline";
-  addGrove(skyline, ctx, true);
+  addSkyline(skyline, ctx);
   skyline.add(observatory(ctx, true).root);
   root.add(skyline);
   return {
@@ -28,22 +29,20 @@ function createFar(ctx: RegionStageContext): RegionStage {
 
 function createNear(ctx: RegionStageContext): RegionStage {
   const b = createInstancedBucketBuilder();
-  addShrubs(b, ctx);
   const deck = addLookout(b, ctx);
   const root = b.build();
-  addGrove(root, ctx, false);
-  const leaves = fallenLeaves(ctx);
+  const grove = addGrove(root, ctx);
   const { root: building, dome } = observatory(ctx, false);
   const home = dome.rotation.y;
   const court = addSeesawCourt(ctx);
-  root.add(building, deck, leaves, court.root);
+  root.add(building, deck, createLitter(ctx), court.root);
   let phase = 0;
   return {
     root,
     update(frame) {
       nearDrawnAt.set(ctx, frame.elapsed);
       court.update();
-      leaves.visible = frame.edgeDistance < 12 && frame.snow < 0.55;
+      grove.update(frame.cameraX, frame.cameraZ, frame.snow);
       if (!ctx.isReducedMotion() && frame.edgeDistance < 60) {
         phase += frame.dt * 0.1;
         dome.rotation.y = home + 0.58 * Math.sin(phase);
