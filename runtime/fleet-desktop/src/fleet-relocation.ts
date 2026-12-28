@@ -52,7 +52,12 @@ const parts = ["desktop/runtime"];
 const stays = new Set(["admiral", "admiral-send-receipts.json", "the-world", "remote", "fleet-chrome"]);
 for (const root of [source, target]) for (let at = root; at !== home; at = path.dirname(at)) if (stat(at) && !stat(at).isDirectory()) fail("not a directory " + at);
 if (!begun) {
-  if (back) fail("nothing to undo");
+  if (back) {
+    // Ended before it moved anything. A Console here without a journal is settled and stays.
+    if (["desktop/runtime", "console"].some((part) => stat(path.join(source, part)))) fail("nothing to undo");
+    process.stdout.write("relocated=1\n");
+    process.exit(0);
+  }
   for (const part of withData ? [...parts, "console"] : parts) if (stat(path.join(target, part))) fail("the fleet directory already holds " + part);
 }
 for (const part of [...parts, "console"]) for (const root of [source, target]) if (stat(path.join(root, part)) && !stat(path.join(root, part)).isDirectory()) fail("not a directory " + part);

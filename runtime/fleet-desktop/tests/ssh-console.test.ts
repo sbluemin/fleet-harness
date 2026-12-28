@@ -236,11 +236,11 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     await expect(add("gpu")).resolves.toMatchObject({ ok: true });
   });
 
-  it("moves a Console already in use when the person chooses to, and runs it where it was when that fails", async () => {
-    const units = path.join(server.home, ".config", "systemd", "user");
-    const fleet = ".fleet/fleets/11111111-1111-4111-8111-111111111111";
-    const at = (place: string, ...rest: string[]): string => path.join(server.home, place, ...rest);
-    const stored = (): Record<string, unknown> => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: Record<string, unknown>[] }).consoles[0]!;
+  /** A Console of this Desktop in the shared directory, in use, whose move the test can hold, refuse and undo. */
+  const MOVED = ".fleet/fleets/11111111-1111-4111-8111-111111111111";
+  const at = (place: string, ...rest: string[]): string => path.join(server.home, place, ...rest);
+  const stored = (): Record<string, unknown> => (JSON.parse(fs.readFileSync(registryFile(), "utf8")) as { consoles: Record<string, unknown>[] }).consoles[0]!;
+  function inUse(options: Partial<SshConsoleManagerOptions> = {}): string {
     // The runtime's Node stands in for the Console too: it takes the lock where it is told its data is.
     const node = at(".fleet", "desktop", "runtime", "node", "bin", "node");
     const cli = at(".fleet", "desktop", "runtime", "console", "latest", "node_modules", "@dotobokuri", "fleet-core", "dist", "cli.mjs");
@@ -248,7 +248,7 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     for (const file of [node, cli]) fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(cli, "");
     fs.writeFileSync(node, `#!/bin/sh
-case "$1" in -v) echo v24.0.0; exit;; -p) echo 1.2.3; exit;; --no-warnings) exec "${process.execPath}" "$@";; esac
+case "$1" in -v) echo v24.0.0; exit;; -p) echo 1.2.3; exit;; --no-warnings) while [ -e "${root}/hold" ]; do /bin/sleep 0.05; done; exec "${process.execPath}" "$@";; esac
 case "$FLEET_CONSOLE_DATA_DIR" in *fleets*) [ ! -e "${root}/refuse" ] || exit 1;; esac
 umask 077; printf %s '${lock}' > "$FLEET_CONSOLE_DATA_DIR/console.lock"
 `, { mode: 0o755 });
@@ -261,8 +261,14 @@ umask 077; printf %s '${lock}' > "$FLEET_CONSOLE_DATA_DIR/console.lock"
     fs.chmodSync(slot(), 0o700);
     const original = JSON.stringify({ at: at(".fleet", "console", "x") });
     fs.writeFileSync(at(".fleet", "console", "state.json"), original);
+    manager = makeManager({ fleetDirectory: ".fleet", isolatedData: true, newDirectory: () => MOVED, startTimeoutMs: 1_500, ...options });
+    return original;
+  }
+
+  it("moves a Console already in use when the person chooses to, and runs it where it was when that fails", async () => {
+    const units = path.join(server.home, ".config", "systemd", "user");
+    const original = inUse();
     fs.writeFileSync(path.join(root, "refuse"), "");
-    manager = makeManager({ fleetDirectory: ".fleet", isolatedData: true, newDirectory: () => fleet, startTimeoutMs: 1_500 });
 
     await expect(add("build-box", true)).resolves.toMatchObject({ ok: false, failure: { reason: "move" } });
     expect((await manager.list())[0]).toMatchObject({ lifecycle: "running", failure: null });
@@ -272,15 +278,76 @@ umask 077; printf %s '${lock}' > "$FLEET_CONSOLE_DATA_DIR/console.lock"
 
     fs.rmSync(path.join(root, "refuse"));
     await expect(add("build-box", true)).resolves.toMatchObject({ ok: true });
-    expect(stored()).toMatchObject({ directory: fleet });
+    expect(stored()).toMatchObject({ directory: MOVED });
     expect(stored()).not.toHaveProperty("movedFrom");
     expect(fs.existsSync(at(".fleet", "console"))).toBe(false);
-    expect(JSON.parse(fs.readFileSync(at(fleet, "console", "state.json"), "utf8"))).toEqual({ at: at(fleet, "console", "x") });
-    expect(fs.readdirSync(at(fleet)).sort()).toEqual(["console", "desktop"]);
+    expect(JSON.parse(fs.readFileSync(at(MOVED, "console", "state.json"), "utf8"))).toEqual({ at: at(MOVED, "console", "x") });
+    expect(fs.readdirSync(at(MOVED)).sort()).toEqual(["console", "desktop"]);
     expect(fs.existsSync(units)).toBe(false);
     // Once is all: the next time nothing is asked.
     await expect(add("build-box")).resolves.toMatchObject({ ok: true });
   }, 20_000);
+
+  it("joins a move that outlived the connection, and undoes one only after it has ended", async () => {
+    const original = inUse({ moveUnansweredMs: 100 });
+    const hold = path.join(root, "hold");
+    fs.writeFileSync(hold, "");
+    manager.connect("build-box");
+    await vi.waitFor(() => expect(manager.job("build-box")?.step).toBe("choose"), 10_000);
+    manager.answer("build-box", true);
+    await vi.waitFor(() => expect(fs.existsSync(at(MOVED, ".relocation.pid"))).toBe(true), 10_000);
+    server.say("refusal", "ssh: connect to host build-box port 22: Connection refused\n");
+    host.dropAll();
+    await vi.waitFor(() => expect(manager.job("build-box")?.result).toMatchObject({ ok: false }), 10_000);
+    // Nothing is taken back while it is unknown how far it is.
+    expect(stored()).toMatchObject({ directory: ".fleet", moving: "data" });
+    expect(fs.existsSync(at(MOVED, ".relocation.pid"))).toBe(true);
+    server.say("refusal", null);
+
+    // Undoing meets the forward run still at work: its answer is not taken for the undo's own.
+    const undo = (manager as unknown as { undoRelocation(record: unknown): Promise<boolean> }).undoRelocation.bind(manager);
+    const undone = undo(stored());
+    setTimeout(() => fs.rmSync(hold), 700);
+    await expect(undone).resolves.toBe(true);
+    expect(stored()).toMatchObject({ directory: ".fleet" });
+    expect(fs.readFileSync(at(".fleet", "console", "state.json"), "utf8")).toBe(original);
+    expect(fs.existsSync(at(MOVED, "console"))).toBe(false);
+
+    // Cut off again, and this time the next start finishes it.
+    fs.writeFileSync(hold, "");
+    await expect(manager.start("one")).resolves.toMatch(/^http:/u);
+    manager.forgetJob("build-box");
+    manager.connect("build-box");
+    await vi.waitFor(() => expect(manager.job("build-box")?.step).toBe("choose"), 10_000);
+    manager.answer("build-box", true);
+    await vi.waitFor(() => expect(fs.existsSync(at(MOVED, ".relocation.pid"))).toBe(true), 10_000);
+    server.say("refusal", "ssh: connect to host build-box port 22: Connection refused\n");
+    host.dropAll();
+    await vi.waitFor(() => expect(manager.job("build-box")?.result).toMatchObject({ ok: false }), 10_000);
+    fs.rmSync(hold);
+    server.say("refusal", null);
+    await expect(manager.start("one")).resolves.toMatch(/^http:/u);
+    expect(stored()).toMatchObject({ directory: MOVED });
+    expect(stored()).not.toHaveProperty("moving");
+    expect(JSON.parse(fs.readFileSync(at(MOVED, "console", "state.json"), "utf8"))).toEqual({ at: at(MOVED, "console", "x") });
+  }, 40_000);
+
+  it("settles a move whose Console already runs, so the server starts it from its new place", async () => {
+    const units = path.join(server.home, ".config", "systemd", "user");
+    inUse();
+    await manager.setAutostart("one", true);
+    fs.mkdirSync(at(MOVED), { recursive: true });
+    fs.renameSync(at(".fleet", "console"), at(MOVED, "console"));
+    fs.renameSync(at(".fleet", "desktop"), at(MOVED, "desktop"));
+    fs.writeFileSync(at(MOVED, ".relocation.json"), "{}");
+    fs.writeFileSync(registryFile(), JSON.stringify({ v: 1, consoles: [{ ...stored(), directory: MOVED, movedFrom: ".fleet", moving: "data" }] }));
+    manager = makeManager({ fleetDirectory: ".fleet", isolatedData: false, newDirectory: () => MOVED });
+    await expect(manager.start("one")).resolves.toMatch(/^http:/u);
+    expect(fs.readdirSync(units)).toContain("fleet-console-11111111-1111-4111-8111-111111111111.service");
+    expect(stored()).not.toHaveProperty("movedFrom");
+    expect(stored()).not.toHaveProperty("moving");
+    expect(fs.existsSync(at(MOVED, ".relocation.json"))).toBe(false);
+  });
 
   it("deletes nothing through a link that leads out of the Fleet directory", async () => {
     const elsewhere = path.join(server.home, "work");

@@ -152,6 +152,8 @@ export interface WslConsoleManagerOptions {
   readonly stopTimeoutMs?: number;
   /** How long Quit waits for a transition already under way before it looks at the Console as it stands. */
   readonly quitWaitMs?: number;
+  /** How long a move under way may go without an answer from its machine before this Desktop stops waiting for it. */
+  readonly moveUnansweredMs?: number;
   /** Delay between `wsl.exe` listing retries during Quit. */
   readonly quitListRetryDelayMs?: number;
 }
@@ -195,7 +197,7 @@ const MINIMUM_GLIBC = [2, 28] as const;
 const MINIMUM_FREE_KIB = 1_000_000;
 const TRANSFER_TIMEOUT_MS = 5 * 60_000;
 const RELOCATION_POLL_MS = 500;
-const RELOCATION_UNANSWERED = 30;
+const RELOCATION_UNANSWERED_MS = 10 * 60_000;
 const QUIT_LIST_ATTEMPTS = 3;
 const QUIT_LIST_RETRY_DELAY_MS = 250;
 const QUIT_LIST_BUDGET_MS = 10_000;
@@ -213,6 +215,8 @@ export type ManagedLockLook =
 interface SharedDirectory { readonly data: boolean; readonly runtime: "none" | "mine" | "theirs"; readonly fleet: boolean; }
 /** The move failed and everything is where it was, running if it ran. */
 class MoveUndone extends Error {}
+/** The machine did not say how the move goes. */
+class MoveUnanswered extends Error {}
 
 /**
  * The lifecycle below is written for a Linux account this Desktop reaches through commands. The protected members are
@@ -417,6 +421,7 @@ export class WslConsoleManager {
     if (!running && seen.lifecycle !== "stopped") return none;
     return { ask: shared.data, inUse: running, leave: shared.runtime === "mine" };
   }
+  private unsettled(record: WslConsoleRecord): boolean { return this.records.some((entry) => entry.id === record.id && (entry.moving !== undefined || entry.movedFrom !== undefined)); }
   private canSwitch(record: WslConsoleRecord): boolean { return this.destination(record) !== null; }
 
   /** Makes sure commands can run there. The person asked for it, so a stopped distribution may start afterwards. */
@@ -570,12 +575,18 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
 
   protected async startLocked(record: WslConsoleRecord): Promise<string> {
     const before = await this.observe(record);
-    if (before.management === "this-desktop" && before.lifecycle === "running" && before.origin) return before.origin;
+    if (before.management === "this-desktop" && before.lifecycle === "running" && before.origin) {
+      if (!this.unsettled(record)) return before.origin;
+      // The last Desktop ended between the person's choice and the end of the move.
+      if (this.canSwitch(record)) return this.moveLocked(record);
+      await this.settleRelocation(record);
+      return before.origin;
+    }
     // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
     // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
     if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
     // A move that was cut off left the runtime in either directory, so it is finished before anything is installed.
-    if (this.records.some((entry) => entry.id === record.id && entry.moving)) return this.moveLocked(record);
+    if (this.unsettled(record)) return this.moveLocked(record);
     const packageName = await this.ensureRuntime(record);
     return this.launch(record, packageName);
   }
@@ -630,7 +641,9 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
           await this.ensureRuntime(record);
         }
         this.setPhase(record.id, phase);
-        if (moving === "data") this.setJob(record.distro, { step: "move" });
+        // One that goes on after a lost connection shows its progress in whichever job asked for it.
+        const data = this.jobs.get(record.distro)?.data ?? { inUse: true, choice: moving === "data" ? "move" as const : "fresh" as const, progress: null };
+        if (moving === "data") this.setJob(record.distro, { step: "move", data });
         await this.stopLocked(record);
         await this.runRelocation(record, to, "forward", moving === "data");
         this.place(record, { directory: to, movedFrom: this.options.fleetDirectory });
@@ -644,7 +657,8 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
       return origin;
     } catch (error) {
       this.options.log.error(`${this.accessPath} move ${record.distro}: ${String(error)}`);
-      if (this.quitting || !await this.undoRelocation(record)) {
+      // Out of reach is not failed: the move may be going on there, and the next start joins it.
+      if (this.quitting || error instanceof MoveUnanswered || !await this.undoRelocation(record)) {
         if (!this.quitting && !this.failures.has(record.id)) this.failures.set(record.id, "start");
         throw error;
       }
@@ -657,15 +671,17 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
     const data = this.jobs.get(address)?.data;
     if (data) this.setJob(address, { data: { ...data, progress } });
   }
+  /** Whether a move was started there and not settled. One that has only just started has no journal yet. */
   private async relocationBegun(record: WslConsoleRecord, to: string): Promise<boolean> {
-    const seen = await this.options.host.sh(record.distro, record.user, `[ ! -e "${record.home}/${to}/${FLEET_RELOCATION_JOURNAL}" ] || echo begun=1`, 20_000);
-    if (seen.code !== 0) throw new Error("relocation_unanswered");
+    const seen = await this.options.host.sh(record.distro, record.user, `if [ -e "${record.home}/${to}/${FLEET_RELOCATION_JOURNAL}" ] || [ -e "${record.home}/${to}/.relocation.pid" ]; then echo begun=1; fi`, 20_000);
+    if (seen.code !== 0) throw new MoveUnanswered("relocation_unanswered");
     return fields(seen.stdout).has("begun");
   }
 
   /**
    * Runs the move on that machine, apart from the command that starts it: a lost connection or a Desktop that quits does
-   * not cut it off, and asking again joins the one under way.
+   * not cut it off, and asking again joins the one under way. The other direction waits for that one to end and then
+   * does its own work: what one of them reports says nothing about the other.
    */
   private async runRelocation(record: WslConsoleRecord, to: string, direction: "forward" | "back", data = true): Promise<void> {
     const from = this.options.fleetDirectory;
@@ -673,9 +689,12 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
     const ask = (script: string) => this.options.host.sh(record.distro, record.user, script, 60_000);
     const alive = `pid=$(cat "${work}.pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && { [ ! -r "/proc/$pid/cmdline" ] || grep -q relocation.cjs "/proc/$pid/cmdline"; }`;
     // In braces, so the shell has read all of it before a background child shares its input.
-    const begun = await ask(`{
+    const begin = () => ask(`{
 set -eu
-if ${alive}; then echo begun=1; exit 0; fi
+if ${alive}; then
+  if [ "$(cat "${work}.way" 2>/dev/null)" = ${direction} ]; then echo begun=1; else echo other=1; fi
+  exit 0
+fi
 umask 077
 mkdir -p "${record.home}/${to}"
 node="${record.home}/${from}/desktop/runtime/node/bin/node"
@@ -687,6 +706,7 @@ ${FLEET_RELOCATION_SOURCE}FLEET_RELOCATION
 cd "${record.home}"
 nohup setsid env -i HOME="${record.home}" "${work}.node" --no-warnings "${work}.cjs" "${record.home}" "${from}" "${to}" ${direction}${data ? "" : " runtime"} >"${work}.out" 2>"${work}.err" </dev/null &
 child=$!
+echo ${direction} > "${work}.way"
 echo "$child" > "${work}.pid"
 tries=0
 while [ $tries -lt 50 ]; do
@@ -697,23 +717,34 @@ done
 echo begun=1
 exit 0
 }`);
-    if (!fields(begun.stdout).has("begun")) throw new Error(`relocation_not_started: ${begun.stderr.slice(-400)}`);
-    let unanswered = 0;
+    const patience = this.options.moveUnansweredMs ?? RELOCATION_UNANSWERED_MS;
+    let answered = Date.now();
+    /** Waits out a connection that is gone for a while; Desktop reconnects by itself. */
+    const outOfReach = async (): Promise<void> => {
+      if (this.quitting || Date.now() - answered >= patience) throw new MoveUnanswered("relocation_unanswered");
+      await sleep(RELOCATION_POLL_MS * 4);
+    };
+    for (;;) {
+      const begun = await begin();
+      if (begun.code === null) { await outOfReach(); continue; }
+      answered = Date.now();
+      const read = fields(begun.stdout);
+      if (read.has("begun")) break;
+      if (!read.has("other")) throw new Error(`relocation_not_started: ${begun.stderr.slice(-400)}`);
+      if (this.quitting) throw new Error("wsl_console_quitting");
+      await sleep(RELOCATION_POLL_MS);
+    }
     for (;;) {
       const seen = await ask(`tail -n 1 "${work}.out" 2>/dev/null\nif ${alive}; then echo alive=1; fi\n:`);
       const read = fields(seen.stdout);
-      if (seen.code !== 0) {
-        // The machine is out of reach, not the move. It is asked about again at the next start.
-        if (this.quitting || ++unanswered >= RELOCATION_UNANSWERED) throw new Error("relocation_unanswered");
-        await sleep(RELOCATION_POLL_MS * 4);
-        continue;
-      }
-      unanswered = 0;
+      if (seen.code !== 0) { await outOfReach(); continue; }
+      answered = Date.now();
       const [done, total] = (read.get("progress") ?? "").split("/").map(Number);
       if (direction === "forward" && Number.isFinite(done) && Number.isFinite(total)) this.setProgress(record.distro, { done: done!, total: total! });
       if (read.has("relocated")) break;
       if (!read.has("alive")) {
         const why = await ask(`tail -n 1 "${work}.out" 2>/dev/null\ntail -c 400 "${work}.err"`);
+        if (why.code !== 0) { await outOfReach(); continue; }
         // It may have ended between the two questions.
         if (fields(why.stdout).has("relocated")) break;
         throw new Error(`relocation_failed: ${why.stdout.slice(-400)}`);
@@ -721,7 +752,7 @@ exit 0
       if (this.quitting) throw new Error("wsl_console_quitting");
       await sleep(RELOCATION_POLL_MS);
     }
-    await ask(`rm -f "${work}.pid" "${work}.out" "${work}.err" "${work}.cjs" "${work}.node"`);
+    await ask(`rm -f "${work}.pid" "${work}.out" "${work}.err" "${work}.cjs" "${work}.node" "${work}.way"`);
   }
 
   /** Puts a Console back where it ran. False when that cannot be done safely now; the move then goes on at the next start. */
@@ -747,7 +778,7 @@ exit 0
     const from = this.records.find((entry) => entry.id === record.id)?.movedFrom;
     try {
       if (from) await this.relocated(record, from);
-      const settled = await this.options.host.sh(record.distro, record.user, `rm -f "${this.layout(record).fleet}/${FLEET_RELOCATION_JOURNAL}"`, 20_000);
+      const settled = await this.options.host.sh(record.distro, record.user, `rm -f "${this.layout(record).fleet}"/.relocation.*`, 20_000);
       if (settled.code !== 0) throw new Error(settled.stderr.slice(-400));
       this.place(record, { movedFrom: undefined, moving: undefined });
     } catch (error) { this.options.log.error(`${this.accessPath} move settle ${record.distro}: ${String(error)}`); }

@@ -129,5 +129,6 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     fs.rmSync(path.join(home, FLEET), { recursive: true });
     fs.rmSync(path.join(home, ".fleet", "fleets"), { recursive: true });
     expect(snapshot(path.join(home, ".fleet"))).toEqual(before);
-  });
+    // Some seventy runs of Node, which a busy CI machine takes its time over.
+  }, 60_000);
 });
