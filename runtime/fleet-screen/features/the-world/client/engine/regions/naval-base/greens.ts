@@ -1,5 +1,6 @@
 import {
-  Color, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Object3D, ShaderMaterial, Vector3,
+  Color, DoubleSide, DynamicDrawUsage, Frustum, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Object3D, ShaderMaterial, Sphere,
+  Vector3,
   type BufferGeometry, type Camera,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -35,10 +36,22 @@ interface Layer {
   readonly to: number;
 }
 
-/** 자리마다 카메라 거리를 재서 그릴 것만 앞에 모은다. 가까운·먼 모델은 겹치지 않는 두 구간이다. */
+const view = new Matrix4();
+const frustum = new Frustum();
+const sphere = new Sphere();
+/** 화면 밖이어도 그림자가 화면에 들 수 있는 나무와 덤불에 주는 여유(m). */
+const SHADOW_MARGIN = 9;
+
+/**
+ * 자리마다 카메라 거리와 화면 안인지를 재서 그릴 것만 앞에 모은다. 가까운·먼 모델은 겹치지 않는 두 구간이다.
+ * 카메라가 조금 움직이는 동안은 다시 모으지 않으므로, 그만큼 화면 테두리에 여유를 둔다.
+ */
 class RangedPlanting extends LOD {
   private readonly eye = new Vector3();
+  private readonly ahead = new Vector3();
   private readonly drawn = new Vector3(Infinity, 0, 0);
+  private readonly faced = new Vector3();
+  private zoom = 0;
 
   constructor(private readonly plants: readonly Layer[]) {
     super();
@@ -59,15 +72,28 @@ class RangedPlanting extends LOD {
   override update(camera: Camera): void {
     this.eye.setFromMatrixPosition(camera.matrixWorld);
     this.worldToLocal(this.eye);
-    if (this.eye.distanceToSquared(this.drawn) < 1.4) return;
+    this.ahead.setFromMatrixColumn(camera.matrixWorld, 2);
+    const zoom = camera.projectionMatrix.elements[0]! + camera.projectionMatrix.elements[5]!;
+    if (this.eye.distanceToSquared(this.drawn) < 1.4 && this.ahead.dot(this.faced) > 0.9988 && zoom === this.zoom) return;
+    this.zoom = zoom;
     this.drawn.copy(this.eye);
+    this.faced.copy(this.ahead);
+    frustum.setFromProjectionMatrix(
+      view.copy(camera.projectionMatrix).multiply(camera.matrixWorldInverse).multiply(this.matrixWorld),
+    );
     const { x, y, z } = this.eye;
     for (const { mesh, matrices, colors, from, to } of this.plants) {
       let count = 0;
+      const margin = 1.6 + (mesh.castShadow ? SHADOW_MARGIN : 0);
       matrices.forEach((matrix, i) => {
         const at = matrix.elements;
         const reach = Math.hypot(at[12]! - x, at[13]! - y, at[14]! - z);
         if (reach < from || reach >= to) return;
+        // 크기 배율이 곧 식물의 높이다.
+        const size = Math.hypot(at[4]!, at[5]!, at[6]!);
+        sphere.center.set(at[12]!, at[13]! + size / 2, at[14]!);
+        sphere.radius = size * 0.7 + margin + reach * 0.05;
+        if (!frustum.intersectsSphere(sphere)) return;
         mesh.setMatrixAt(count, matrix);
         mesh.setColorAt(count++, colors[i]!);
       });
