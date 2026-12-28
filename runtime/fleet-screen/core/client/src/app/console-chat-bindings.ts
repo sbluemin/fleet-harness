@@ -7,7 +7,7 @@ import { getConversationSurface, openConversationSurface } from "../../../../fea
 import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getActiveStageViewId, openStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { focusObjective } from "../integration/store.js";
-import { showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { selectAdmiral, showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalScreenSlots } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -79,6 +79,7 @@ export function useConsoleChatBindings(
       return;
     }
     showConsoleChat();
+    selectAdmiral();
     closeCommandBoard(server);
     if (openMode === "deck") send({ type: "planning", on: true });
     else send({ type: "chat", ...(openMode ? { mode: openMode } : {}), ...(notice ? { notice } : {}) });
@@ -94,6 +95,7 @@ export function useConsoleChatBindings(
       const fromWorld = world?.getContext() === "world";
       returnFromFlow.current = !visible && !fromWorld ? captureDestination(server) : null;
       if (!visible || fromWorld) showConsoleChat();
+      if (returnFromFlow.current) selectAdmiral();
       if (fromWorld) leaveWorldForFlow();
       if (form !== "chat") send({ type: "flow" });
     },

@@ -1,3 +1,8 @@
+import type { ChatDestination } from "./console-chat.js";
+import { selectAdmiral } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { CommodoreChatLinks } from "../../../../features/execution/client/agent/link-open.js";
+import { CommodoreConversationBody } from "../../../../features/commodore/client/commodore-conversation.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
 import { publishBrowserPluginAttach } from "../../../../features/browser/client/browser-engine.js";
 import { readAdmiralDraft } from "../../../../features/admiral/client/admiral-draft.js";
@@ -6,7 +11,6 @@ import { browserServices } from "../../../../features/execution/client/agent/ind
 import { useSlotValue } from "../runtime/screen-context.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { WindowChatContext } from "./window-chat-context.js";
-import { publishChatPartner } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -38,13 +42,13 @@ import {
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { useAdmiralDrawerMode } from "../../../../features/admiral/client/admiral-panel-layout.js";
 import { commodoreContextSession } from "../../../../features/commodore/client/commodore-context.js";
-import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
+import { COMMODORE_SURFACE_ID, openCommodoreConversation, readCommodoreConversationParams } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CommanderObjectivePanel, CommodoreObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel.js";
 import { CommodorePanelHostContext, type CommodorePanelHost } from "../../../../features/commodore/client/commodore-panel-host.js";
 import { useCommodoreView, useCommodoreName } from "../../../../features/commodore/client/commodore-state.js";
 import { useTaskforceContextSessions } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { TaskforceActivityPanel } from "../../../../features/commodore/client/taskforce/taskforce-activity-panel.js";
-import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/nav.js";
+import { TASKFORCE_SURFACE_ID, openTaskforce } from "../../../../features/commodore/client/taskforce/nav.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import { useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
@@ -52,14 +56,12 @@ import { ConversationDockHost } from "../../../../features/workspace/client/conv
 import type { ContextRailScope, ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { closeCommandBoard, isCommandBoardDirect, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, openWholeCommandBoard, resumeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { GoalComposer } from "../../../../features/workspace/client/command-board/command-board.js";
-import { focusCommanderObjectivePanel } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import { BehindConversationContext, InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workspace/client/conversation/in-place-navigation.js";
 import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
 import { ADMIRAL_ACTIVITY_PANEL_WIDTH_KEY } from "../runtime/screen-storage.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { CompanionCommanderBody, useCommanderSession, useCompanionCommanders } from "./companion-commander.js";
-import { CompanionCommodoreBody, CompanionTaskforceBody } from "./companion-commodore.js";
-import { bindCompanionNavigation } from "./companion-navigation.js";
+import { FreshCommanderBody, useCommanderSession, useCompanionCommanders } from "./companion-commander.js";
+import { TaskforceSurfaceBody } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import {
   CompanionNoticeCards,
   useApprovalOwners,
@@ -71,7 +73,7 @@ import {
 import { WelcomeWaysSeat, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { CompanionFlow, CompanionFlowAdmiral, useFlowScene, type FlowSceneState } from "./companion-flow.js";
 import { useReviewFold } from "./companion-review-fold.js";
-import { commanderIdOf, commanderKey, CompanionPartnerHeader, type CompanionReturn } from "./companion-partner-header.js";
+import { commanderIdOf, commanderKey, CompanionPartnerHeader } from "./companion-partner-header.js";
 import { useAfterComposition, useCompanionPartners } from "./companion-partners.js";
 import { companionChatSignals } from "./companion-chat-target.js";
 import { CompanionQuickBubbles, CompanionQuickWords } from "./companion-quick-words.js";
@@ -99,6 +101,7 @@ export interface CompanionFlowRequestInput {
 }
 
 export interface CompanionAdmiralChatProps {
+  readonly destination: ChatDestination;
   /** 퀵 입력으로 뜰지 채팅으로 뜰지, 무엇을 골라 열었는지. */
   readonly talk: AdmiralTalk;
   /** 호스트가 넘긴 플로우 열기·닫기 요청. 자동 진입보다 먼저 적용한다. */
@@ -148,41 +151,11 @@ function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSettled>): Admir
   };
 }
 
-/** 제독이 아닌 상대. 지휘관은 떠나온 자리를 함께 기억해, 한 번 누르면 그리로 돌아간다. */
-type Picked =
-  | { readonly kind: "partner"; readonly id: string; readonly fromQuestion: boolean; readonly request?: { readonly seq: number } }
-  | { readonly kind: "commander"; readonly objectiveId: string; readonly commodoreId: string | null; readonly from: Origin };
-
-interface Origin {
-  readonly picked: Picked | null;
-  /** 플로우에서 왔다. `direct`는 플로우로 새로 연 창이었다는 뜻이다. */
-  readonly flow: { readonly direct: boolean } | null;
-  /** 좁은 창에서 덮어 열었던 패널에서 왔다. */
-  readonly drawer: boolean;
-}
-
-/** 지휘관을 건너뛴, 뒤에 그대로 서 있는 상대. */
-function partnerBehind(picked: Picked | null): Extract<Picked, { kind: "partner" }> | null {
-  let at = picked;
-  while (at?.kind === "commander") at = at.from.picked;
-  return at;
-}
-
-function hasFlowBehind(picked: Picked | null): boolean {
-  for (let at = picked; at?.kind === "commander"; at = at.from.picked) if (at.from.flow) return true;
-  return false;
-}
-
-/** 이미 거쳐 온 지휘관으로 다시 가면 그때의 자리로 돌아간다. 오가는 동안 길이 끝없이 길어지지 않는다. */
-function visited(picked: Picked | null, objectiveId: string): Picked | null {
-  for (let at = picked; at?.kind === "commander"; at = at.from.picked) if (at.objectiveId === objectiveId) return at;
-  return null;
-}
-
 /** 플로우에서 돌아갈 대화. */
 interface WayBack { readonly name: string; readonly go: () => void }
 
 function CompanionAdmiralStageContent({
+  destination,
   language,
   enabled,
   visible,
@@ -212,29 +185,39 @@ function CompanionAdmiralStageContent({
   const t = getAdmiralT(language);
   const reconnecting = useSlotValue(server.connection.status) === "reconnecting" && settings.loadStatus !== "ready";
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
-  /** 지금 말하는 사령관이나 태스크포스. 없으면 제독이다. 채팅을 닫거나 접으면 늘 제독으로 돌아온다. */
-  const [picked, setPicked] = useState<Picked | null>(null);
+  const chatForm = talk.form === "chat";
+  const usable = enabled && snap.installed;
+  const chatting = usable && chatForm;
   const drawerOpen = enabled && isDrawerViewport && snap.railDrawerOpen;
-  const chatting = enabled && snap.installed && talk.form === "chat";
-  if (picked !== null && !chatting) setPicked(null);
+  const commanderId = chatting ? destination.objectiveId : null;
+  const commander = commanderId !== null;
+  // 지휘관 뒤의 본문만 그대로 둔다. 돌아갈 상대를 쌓지 않고, 언제나 제독 또는 플로우로 돌아간다.
+  const [retained, setRetained] = useState<ChatDestination["surface"]>(null);
+  const surface = !chatting ? null : commander ? retained : destination.surface;
+  if (!commander && retained !== surface) setRetained(surface);
+  const params = surface?.params;
+  const selected = surface?.surfaceId === COMMODORE_SURFACE_ID ? readCommodoreConversationParams(surface.params) : null;
+  const readOnly = selected?.readOnly === true;
+  const taskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof params?.taskforceId === "string" ? params.taskforceId : null;
+  const commodoreId = selected?.commodoreId ?? null;
+  const partnerId = taskforceId ?? commodoreId;
+  const partners = useCompanionPartners();
+  const partner = partners.find(({ id }) => id === partnerId);
+  const [flowReturn, setFlowReturn] = useState<{ readonly objectiveId: string; readonly direct: boolean } | null>(null);
+  if (flowReturn && flowReturn.objectiveId !== commanderId) setFlowReturn(null);
   const [noticeFocus, setNoticeFocus] = useState<CompanionNoticeFocus | null>(null);
   const cancelFocus = useRef<() => void>(() => undefined);
   useEffect(() => () => cancelFocus.current(), []);
-  const turnTo = useCallback((id: string | null, fromQuestion = false, seq?: number): void => {
+  const turnTo = useCallback((id: string | null, fromQuestion = false): void => {
     cancelFocus.current();
-    setPicked(id === null ? null : { kind: "partner", id, fromQuestion, ...(seq === undefined ? {} : { request: { seq } }) });
+    closeCommandBoard();
+    if (!id) selectAdmiral();
+    else if (partners.some((candidate) => candidate.id === id && candidate.members)) openTaskforce(id);
+    else openCommodoreConversation(id, { openSingleReview: fromQuestion });
     setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
-  }, [stage]);
-  // 플로우는 대화를 밀어내지 않고 그 위에 선다. 상대, 쓰던 글, 읽던 자리는 뒤에 그대로 있다.
-  // 제독이 없는 서버에서도 플로우는 선다.
-  const chatForm = talk.form === "chat";
+  }, [partners, stage]);
   const flowOpen = flowScene.scene === "flow" && chatForm;
-  // 지휘관 대화에 다녀오는 동안 플로우는 뒤에 그대로 있다. 돌아와 다시 앞에 설 때까지 내리지 않아 보던 검토와 스크롤이 남는다.
-  const flowWanted = useCommandBoardOpen() && chatForm;
-  const flowKept = useRef(false);
-  if (hasFlowBehind(picked)) flowKept.current = true;
-  else if (flowOpen || !flowWanted) flowKept.current = false;
   const heardFlow = useRef(0);
   const handledFlowReq = useRef(0);
   useLayoutEffect(() => {
@@ -267,107 +250,80 @@ function CompanionAdmiralStageContent({
     if (!talk.openFlow) closeCommandBoard();
     else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
   }, [chatForm, flowRequest, server, talk.openFlow, talk.selectionNonce]);
-  const backToChat = useCallback((id: string | null, fromQuestion = false, seq?: number): void => {
-    closeCommandBoard();
-    turnTo(id, fromQuestion, seq);
-  }, [turnTo]);
-  const partners = useCompanionPartners();
-  /** 지휘관과 말하는 동안에도 떠나온 상대는 뒤에 그대로 서 있다. 읽던 자리, 펼친 질문, 고르던 답이 남는다. */
-  const behind = partnerBehind(picked);
-  const commander = picked?.kind === "commander" ? picked : null;
-  const partner = partners.find(({ id }) => id === behind?.id);
-  const partnerId = partner?.id ?? null;
-  const taskforceId = partner?.members ? partner.id : null;
-  const commodoreId = partner?.members ? null : partnerId;
-  /** 대화의 입력창 자리에서 새 목표를 쓰는 중이다. 대화하던 상대와 쓰던 글은 그대로다. */
   const [goal, setGoal] = useState<string | null>(null);
   if (goal !== null && !chatting) setGoal(null);
   const flightRef = useRef<((source: Element | null) => void) | null>(null);
   const afterComposition = useAfterComposition(stage);
-  const usable = enabled && snap.installed;
-  /** 퀵 입력에서 고른 목표. 채팅이 서면 그 지휘관부터 보인다. */
-  const [awaited, setAwaited] = useState<{ readonly objectiveId: string; readonly commodoreId: string | null } | null>(null);
-  const openCommander = useCallback((objectiveId: string, commodoreId: string | null = null): void => {
-    // 제독을 쓸 수 없는 서버에는 대화가 설 자리가 없다.
-    if (!usable) { openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) }); return; }
-    if (!chatting) {
-      setAwaited({ objectiveId, commodoreId });
-      onTalk({ type: "chat" });
+  const openCommander = useCallback((objectiveId: string, owner?: string | null): void => {
+    afterComposition(() => {
+      if (getActiveServer() !== server) return;
+      if (isCommandBoardOpen()) {
+        setFlowReturn({ objectiveId, direct: isCommandBoardDirect() });
+        closeCommandBoard();
+      } else if (commanderId !== objectiveId) flightRef.current?.(null);
+      closeAdmiralRailDrawer();
+      openCommanderConversation(owner ?? "", objectiveId);
+    });
+  }, [afterComposition, commanderId, server]);
+  // 선택은 창이 접혔거나 월드가 앞에 있어도 서버에 남는다. 채팅을 펼친 뒤 그 본문에만 초점을 준다.
+  const target = destination.surface ?? destination.objectiveId;
+  const lastTarget = useRef<typeof target>(null);
+  useLayoutEffect(() => {
+    if (!visible) {
+      lastTarget.current = target;
       return;
     }
-    afterComposition(() => {
-      const inFlow = isCommandBoardOpen();
-      const from: Origin = { picked, flow: inFlow ? { direct: isCommandBoardDirect() } : null, drawer: !inFlow && drawerOpen };
-      cancelFocus.current();
-      if (inFlow) closeCommandBoard();
-      else if (commander?.objectiveId !== objectiveId) flightRef.current?.(null);
-      closeAdmiralRailDrawer();
-      setPicked(commander?.objectiveId === objectiveId ? commander : visited(picked, objectiveId) ?? { kind: "commander", objectiveId, commodoreId, from });
-      setNoticeFocus(null);
-      cancelFocus.current = focusPartnerComposer(stage, true);
-    });
-  }, [afterComposition, chatting, commander, drawerOpen, onTalk, picked, stage, usable]);
-  useEffect(() => {
-    if (!awaited || !chatting) return;
-    setAwaited(null);
-    openCommander(awaited.objectiveId, awaited.commodoreId);
-  }, [awaited, chatting, openCommander]);
-  const returning = useRef<typeof commander>(null);
-  useLayoutEffect(() => {
-    if (!flowOpen || !returning.current) return;
-    if (returning.current === commander) setPicked(commander.from.picked);
-    returning.current = null;
-  }, [commander, flowOpen]);
-  /** 떠나온 채팅이나 플로우로 돌아간다. */
-  const returnToOrigin = useCallback((): void => {
-    if (!commander) return;
+    if (!usable || lastTarget.current === target) return;
+    if (!chatForm && target) {
+      if (quick) onTalk({ type: "chat", mode: "chat" });
+      return;
+    }
+    lastTarget.current = target;
+    if (!target) return;
+    setGoal(null);
+    setNoticeFocus(null);
+    if (isCommandBoardOpen()) {
+      if (commander) setFlowReturn({ objectiveId: commanderId, direct: isCommandBoardDirect() });
+      closeCommandBoard();
+    }
     cancelFocus.current();
-    const { picked: back, flow, drawer } = commander.from;
-    // 플로우로 거두는 것은 지금 보이는 지휘관 대화다. 거두기 시작한 뒤에 떠나온 상대로 되돌린다.
-    if (flow) { returning.current = commander; resumeCommandBoard(flow.direct); return; }
-    setPicked(back);
-    if (drawer) setAdmiralRailOpen(true, true);
-    cancelFocus.current = focusPartnerComposer(stage, back?.kind === "commander");
-  }, [commander, stage]);
+    if (commander || !readOnly && params?.focusComposer !== false) cancelFocus.current = focusPartnerComposer(stage, commander);
+  }, [chatForm, commander, onTalk, params, quick, readOnly, stage, target, usable, visible]);
+  const returnToAdmiral = useCallback(() => turnTo(null), [turnTo]);
+  const returnToFlow = useCallback(() => {
+    if (!flowReturn) return;
+    cancelFocus.current();
+    resumeCommandBoard(flowReturn.direct);
+    selectAdmiral();
+  }, [flowReturn]);
   const here = useMemo<InPlaceNavigation>(() => ({
-    openObjective: (objectiveId, commodoreId) => openCommander(objectiveId, commodoreId ?? null),
-    openObjectiveDetail: ({ objectiveId, commodoreId, ...focus }) => {
-      // 상세는 그 지휘관 대화의 오른쪽에 선다.
-      focusCommanderObjectivePanel(objectiveId, focus, isDrawerViewport);
-      openCommander(objectiveId, commodoreId ?? null);
-      setAdmiralRailOpen(true, isDrawerViewport);
+    openObjective: openCommander,
+    openObjectiveDetail,
+    openCommodore: turnTo,
+    openTaskforce: (id, seq) => {
+      closeCommandBoard();
+      openTaskforce(id, seq === undefined ? {} : { requestSeq: seq, focusComposer: false });
     },
-    openCommodore: (id) => backToChat(id),
-    openTaskforce: (id, seq) => backToChat(id, false, seq),
-  }), [backToChat, isDrawerViewport, openCommander]);
-  /** 제독의 답과 카드가 여는 길. 새로 만들어 아직 목록에 없는 상대는 넘기지 않는다. */
+  }), [openCommander, turnTo]);
   const links = useMemo<AdmiralNavigationOverrides>(() => ({
-    openObjective: (objectiveId, commodoreId) => openCommander(objectiveId, commodoreId ?? null),
+    openObjective: openCommander,
     openCommodore: (id, options) => {
       if (options?.objectiveId) openCommander(options.objectiveId, id);
-      else backToChat(id, options?.askId !== undefined);
+      else openCommodoreConversation(id, options?.askId ? { askId: options.askId } : {});
     },
-    openTaskforce: (id) => backToChat(id),
-  }), [backToChat, openCommander]);
-  useEffect(() => visible && usable ? bindCompanionNavigation({
-    openObjective: here.openObjective,
-    openObjectiveDetail: here.openObjectiveDetail,
-    openCommodore: (id) => {
-      if (!chatting || !partners.some((candidate) => candidate.id === id)) return false;
-      backToChat(id);
-      return true;
-    },
-  }) : undefined, [backToChat, chatting, here, partners, usable, visible]);
+    openTaskforce: here.openTaskforce,
+  }), [here, openCommander]);
   const flow = useMemo<FlowNavigation>(() => ({
     ...flowNavigation,
     openObjective: (commodoreId, objectiveId) => openCommander(objectiveId, commodoreId),
-    openCommodore: (id) => backToChat(id),
-    currentCommodoreId: commodoreId,
+    openCommodore: (id) => turnTo(id),
+    currentCommodoreId: commander ? null : commodoreId,
     newObjective: enabled ? (id) => {
+      if (commander) selectAdmiral();
       closeCommandBoard();
       setGoal(id);
     } : undefined,
-  }), [backToChat, commodoreId, enabled, flowNavigation, openCommander]);
+  }), [commander, commodoreId, enabled, flowNavigation, openCommander, turnTo]);
   // ⌘B처럼 단추를 거치지 않고 돌아와도 이어서 쓸 수 있다. 새 목표를 쓰러 왔으면 그 입력창이 초점을 갖는다.
   const wasFlow = useRef(flowOpen);
   useEffect(() => {
@@ -377,16 +333,15 @@ function CompanionAdmiralStageContent({
     const active = document.activeElement;
     if (!returned || goal !== null || active !== null && active !== document.body && !active.closest("[inert]")) return;
     cancelFocus.current();
-    cancelFocus.current = focusPartnerComposer(stage, commander !== null);
+    cancelFocus.current = focusPartnerComposer(stage, commander);
   }, [chatting, commander, flowOpen, goal, stage]);
   const leaveGoal = useCallback((): void => {
     setGoal(null);
     cancelFocus.current();
     cancelFocus.current = focusPartnerComposer(stage);
   }, [stage]);
-  if (behind !== null && partnerId === null && partners.length > 0) setPicked(null);
   // 제독과 아직 나눈 말이 없는 첫 화면은 가운데 제독이 대신한다. 사령관과의 대화는 비어 있어도 돌아갈 길을 남긴다.
-  const headed = chatting && (picked !== null || hasVisibleAdmiralTranscript(snap));
+  const headed = chatting && (commander || partnerId !== null || hasVisibleAdmiralTranscript(snap));
   const focused = useRef(0);
   const branches = snap.state?.delegations;
 
@@ -539,17 +494,19 @@ function CompanionAdmiralStageContent({
 
   useEffect(() => {
     // 퀵 입력이나 사령관과 말하는 동안에는 보고가 보이지 않으므로 본 것으로 치지 않는다.
-    if (visible && enabled && !quick && !flowOpen && picked === null && snap.state?.star.state === "complete") void acknowledgeAdmiral();
-  }, [enabled, flowOpen, picked, quick, snap.state?.star.state, visible]);
+    if (visible && enabled && !quick && !flowOpen && !commander && !partnerId && snap.state?.star.state === "complete") void acknowledgeAdmiral();
+  }, [enabled, flowOpen, commander, partnerId, quick, snap.state?.star.state, visible]);
 
   // 제독의 대화에서 보여 줄 것이 생기면(소식, 질문, 보고, 채워 줄 글) 제독에게 돌아가 그 자리를 보인다.
-  const admiralCall = [askNonce, planNonce, composerNonce, notice ? talk.selectionNonce : 0, snap.requestedAsk?.nonce, snap.requestedReport?.nonce, snap.focusComposerNonce, snap.pendingDraft?.nonce, snap.railOpenRequestNonce].join(":");
-  const heardCall = useRef(admiralCall);
+  const calls = [askNonce, planNonce, composerNonce, notice ? talk.selectionNonce : 0, snap.requestedAsk?.nonce,
+    snap.requestedReport?.nonce, snap.focusComposerNonce, snap.pendingDraft?.nonce, snap.railOpenRequestNonce];
+  const heardCalls = useRef(calls);
   useLayoutEffect(() => {
-    if (heardCall.current === admiralCall) return;
-    heardCall.current = admiralCall;
-    setPicked(null);
-  }, [admiralCall]);
+    // 퀵 입력을 펼치며 사라진 요청은 제독을 새로 부른 것이 아니다.
+    const requested = calls.some((nonce, index) => nonce && nonce !== heardCalls.current[index]);
+    heardCalls.current = calls;
+    if (requested && visible && chatting) selectAdmiral();
+  });
 
   /** 목록에서 고른 Enter가 떼어지기 전에 새 상대에게 보내지지 않게 한다. */
   const heldEnter = useRef(false);
@@ -576,7 +533,7 @@ function CompanionAdmiralStageContent({
     heldEnter.current = byKey;
     afterComposition(() => {
       apply();
-      returnToOrigin();
+      returnToFlow();
     });
   };
 
@@ -589,17 +546,9 @@ function CompanionAdmiralStageContent({
     : commodoreId === null
       ? { id: UNIFIED_CONTEXT_KEY, name: partner?.name ?? "", role: "commodore", measure: peakSessionOf(memberSessions).measure, focus: false }
       : commodoreContextSession(commodoreId, partnerName, partnerView?.run?.context, ct);
-  const commanders = useCompanionCommanders(commander?.objectiveId ?? null, language === "ko" ? "ko" : "en");
-  const speaking = commander ? commanders.find(({ objectiveId }) => objectiveId === commander.objectiveId) ?? null : null;
+  const commanders = useCompanionCommanders(commanderId, language === "ko" ? "ko" : "en");
+  const speaking = commander ? commanders.find(({ objectiveId }) => objectiveId === commanderId) ?? null : null;
   const commanderSession = useCommanderSession(speaking);
-  const origin = commander?.from ?? null;
-  const originId = origin?.picked?.kind === "commander" ? origin.picked.objectiveId : null;
-  const originCommander = commanders.find(({ objectiveId }) => objectiveId === originId) ?? null;
-  const headReturn: CompanionReturn | null = origin && {
-    partnerId: origin.picked?.kind === "commander" ? commanderKey(origin.picked.objectiveId) : partnerId,
-    commander: originCommander,
-    flow: origin.flow !== null,
-  };
   const star = snap.state?.star;
   const admiralFace = readAdmiralFace(snap);
   const backName = speaking?.title ?? partner?.name ?? admiralName;
@@ -607,17 +556,16 @@ function CompanionAdmiralStageContent({
     onWayBack({ name: backName, go: () => {
       closeCommandBoard();
       cancelFocus.current();
-      cancelFocus.current = focusPartnerComposer(stage, commander !== null);
+      cancelFocus.current = focusPartnerComposer(stage, commander);
     } });
   }, [backName, commander, onWayBack, stage]);
-  const commanderId = commander?.objectiveId ?? null;
   const partnerRail = useMemo<ContextRailScope>(() => commanderId !== null
-    ? { kind: "objective", objectiveId: commanderId, bodyObjectiveId: commanderId }
+    ? { kind: "objective", objectiveId: commanderId, bodyObjectiveId: destination.memberId ?? commanderId }
     : partnerId === null
     ? ADMIRAL_RAIL_SCOPE
     : taskforceId === null
       ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId: partnerId } }
-      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [commanderId, partnerId, taskforceId]);
+      : { kind: "surface", surfaceId: TASKFORCE_SURFACE_ID, params: { taskforceId } }, [commanderId, destination.memberId, partnerId, taskforceId]);
   // 다른 상대와 말하는 동안에는 그 사령관이 요청한 승인만 보인다. 검토는 그 대화의 입력창 위에 이미 있다.
   // 나머지는 제독의 줄에서 기다리고, 돌아가는 별이 알린다.
   const approvalOwners = useApprovalOwners(approvals.items);
@@ -628,22 +576,19 @@ function CompanionAdmiralStageContent({
     || star?.state === "complete"
     || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
   const panelOpen = isAdmiralRailVisible(snap, isDrawerViewport);
-  const ownerId = commander ? speaking?.commodoreId ?? commander.commodoreId ?? undefined : partnerId ?? undefined;
-  useLayoutEffect(() => {
-    if (!visible || !chatting) return;
-    publishChatPartner({ commodoreId: commanderId ? ownerId ?? null : commodoreId, objectiveId: commanderId, taskforceId: commanderId ? null : taskforceId });
-    return () => publishChatPartner(null);
-  }, [chatting, commanderId, commodoreId, ownerId, taskforceId, visible]);
+  const ownerId = commander
+    ? speaking?.commodoreId ?? (typeof destination.surface?.params.commodoreId === "string" ? destination.surface.params.commodoreId : undefined)
+    : partnerId ?? undefined;
   // 분리된 브라우저가 보내는 사진과 주석은 현재 보이는 대화의 입력칸으로만 보낸다.
   useLayoutEffect(() => {
-    if (!visible || !chatting || flowOpen || goal !== null || (commanderId && findAnyObjective(commanderId)?.archived)) return;
+    if (!visible || !chatting || flowOpen || goal !== null || (!commanderId && readOnly) || (commanderId && findAnyObjective(commanderId)?.archived)) return;
     return publishBrowserPluginAttach((files) => {
       if (getActiveServer() !== server) return;
-      if (commanderId) browserServices.pushComposerInbox(commanderId, { files }, server);
+      if (commanderId) browserServices.pushComposerInbox(destination.memberId ?? commanderId, { files }, server);
       else if (partnerId) attachToCommodoreComposer(partnerId, files);
       else readAdmiralDraft().attachments.add(files, (file) => file.name);
     });
-  }, [chatting, commanderId, flowOpen, goal, partnerId, server, visible]);
+  }, [chatting, commanderId, destination.memberId, flowOpen, goal, partnerId, readOnly, server, visible]);
 
   const openObjective = links.openObjective;
   const panelHost = useMemo<CommodorePanelHost | null>(() => partnerId === null && commanderId === null ? null : {
@@ -679,7 +624,7 @@ function CompanionAdmiralStageContent({
                 partners={partners}
                 commander={speaking}
                 commanders={commanders}
-                back={headReturn}
+                backToFlow={flowReturn !== null}
                 flightRef={flightRef}
                 session={commanderSession ?? session}
                 memberSessions={taskforceId === null || commander ? undefined : memberSessions}
@@ -691,13 +636,14 @@ function CompanionAdmiralStageContent({
               />
             </div>
           ) : null}
+          {chatting && !flowOpen ? destination.tools : null}
           <ContextRailHost
             scope={partnerRail}
             headerSessionId={headed && !commander ? session.id : undefined}
             hidden={!enabled || !snap.installed}
           >
             <ConversationDockHost.Provider value={commander ? null : stage}>
-            <div className="conversation-body is-surface" data-behind-commander={commander ? true : undefined} inert={commander !== null || undefined}>
+            <div className="conversation-body is-surface" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
               {enabled && snap.installed ? (
                 <>
                   {quick ? (
@@ -726,8 +672,20 @@ function CompanionAdmiralStageContent({
                   {partnerId === null
                     ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
                     : taskforceId !== null
-                      ? <CompanionTaskforceBody key={taskforceId} taskforceId={taskforceId} request={behind?.request} language={language} navigation={links} />
-                      : <CompanionCommodoreBody key={partnerId} commodoreId={partnerId} openSingleReview={behind?.fromQuestion === true} language={language} navigation={links} />}
+                      ? <TaskforceSurfaceBody key={taskforceId} id={taskforceId} language={language} onOpenObjective={flow.openObjective} />
+                      : <CommodoreChatLinks key={partnerId} commodoreId={partnerId} language={language}>
+                          <CommodoreConversationBody
+                            commodoreId={partnerId}
+                            language={language}
+                            composerNamed
+                            openSingleReview={params?.openSingleReview === true}
+                            readOnly={readOnly}
+                            startMap={selected?.map ?? null}
+                            onBack={() => typeof params?.objectiveId === "string" ? openCommander(params.objectiveId, partnerId) : returnToAdmiral()}
+                            onOpenObjective={(id) => openCommander(id, partnerId)}
+                            onOpenReportObjective={(id, owner) => openCommander(id, owner ?? partnerId)}
+                          />
+                        </CommodoreChatLinks>}
                   {goal !== null ? <GoalComposer key={goal} commodoreId={goal} server={server} onClose={leaveGoal} /> : null}
                 </>
               ) : reconnecting ? (
@@ -757,32 +715,31 @@ function CompanionAdmiralStageContent({
               )}
             </div>
             </ConversationDockHost.Provider>
-            {commander ? (
+            {commander ? destination.objectiveBody ?? (
               <div className="conversation-body is-surface companion-commander-layer">
-                <CompanionCommanderBody
-                  key={commander.objectiveId}
-                  objectiveId={commander.objectiveId}
+                <FreshCommanderBody
+                  key={commanderId}
+                  objectiveId={commanderId}
                   language={language === "ko" ? "ko" : "en"}
-                  narrow={isDrawerViewport}
-                  onGone={returnToOrigin}
+                  onGone={returnToAdmiral}
                 />
               </div>
             ) : null}
           </ContextRailHost>
         </div>
-        <BehindConversationContext.Provider value={commander !== null}>
-        <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander !== null || undefined}>
-          {!enabled || !snap.installed || quick ? null : partnerId === null
+        <BehindConversationContext.Provider value={commander}>
+        <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
+          {!enabled || !snap.installed || quick || readOnly ? null : partnerId === null
             ? <AdmiralActivityPanel language={language} />
             : taskforceId !== null
               ? <TaskforceActivityPanel id={taskforceId} language={language} />
               : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}
         </div>
-        {(flowScene.drawn || flowKept.current) && flowHost
+        {(flowScene.drawn || flowReturn !== null) && flowHost
           ? createPortal(<CompanionFlow navigation={flow} shown={visible && flowOpen} onLeave={leaveCommandBoard} />, flowHost)
           : null}
         </BehindConversationContext.Provider>
-        {commander ? <CommanderObjectivePanel key={commander.objectiveId} objectiveId={commander.objectiveId} commodoreId={commander.commodoreId} language={language === "ko" ? "ko" : "en"} /> : null}
+        {commander ? <CommanderObjectivePanel key={commanderId} objectiveId={commanderId} commodoreId={ownerId ?? null} language={language === "ko" ? "ko" : "en"} /> : null}
       </CommodorePanelHostContext.Provider>
     </AdmiralNavigationContext.Provider>
     </InPlaceNavigationContext.Provider>

@@ -7,7 +7,7 @@ import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/models/clien
 import { collectPluginSettingsSections } from "../../../../../features/settings/client/sections.js";
 import { CommandBoardGlyph, MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardCounts } from "../../../../../features/workspace/client/command-board/command-board-data.js";
-import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
@@ -471,7 +471,7 @@ function EmbeddedCommandBoard() {
           focusObjective(record.id);
         } else {
           setMobileDestination({ kind: "home" });
-          openCommanderConversation(item.commodoreId, item.id);
+          openCommanderOnPhone(item.commodoreId, item.id);
         }
       }}
     />

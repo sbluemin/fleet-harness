@@ -13,7 +13,7 @@ import { selectNestedBody, focusObjective } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
-import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from "./mobile-motion.js";
@@ -641,7 +641,7 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
           focusObjective(record.id);
         } else {
           setMobileDestination({ kind: "home" });
-          openCommanderConversation(item.commodoreId, item.id);
+          openCommanderOnPhone(item.commodoreId, item.id);
         }
       }}
     />

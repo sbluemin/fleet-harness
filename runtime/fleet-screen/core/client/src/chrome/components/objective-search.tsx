@@ -1,4 +1,3 @@
-import { companionNavigation } from "../../app/companion-navigation.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
@@ -198,9 +197,7 @@ export function ObjectiveSearch({
         id: `objectives:${id}`, executionMode: objective.executionMode, title, subtitle: owners.get(commodoreId) ?? t("chrome.objectiveRecordSearch.sectionFormer"),
         icon: <ObjectiveNameMark objectiveRecord={{ id }} status="idle" size={20} decorative />,
         activate: () => {
-          const chat = companionNavigation();
-          if (chat) chat.openObjective(id, commodoreId);
-          else openCommanderConversation(commodoreId, id);
+          openCommanderConversation(commodoreId, id);
         },
       });
     }
@@ -554,7 +551,7 @@ export function ObjectiveSearch({
       setZoneCommodore(commodoreId);
       selectBrowserSpaceForCommodore(commodoreId);
       // 입력 가능한 대화로 바로 간다. Inbox 상세 패널이 아니라 컴포저가 포커스를 받는다.
-      if (!companionNavigation()?.openCommodore(commodoreId)) openCommodoreConversation(commodoreId, { focusComposer: true });
+      openCommodoreConversation(commodoreId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
     reselectCommodoreInConsole: () => {},
@@ -565,14 +562,12 @@ export function ObjectiveSearch({
     },
     openObjectiveInConsole: (commodoreId, objectiveId) => {
       // 구성원의 본문 지정은 부모 목표를 여는 기존 경로에서 처리한다.
-      const chat = companionNavigation();
-      if (chat && !state.nestedObjectiveRecords.some((record) => record.id === objectiveId)) chat.openObjective(objectiveId, commodoreId);
-      else focusObjective(objectiveId);
+      focusObjective(objectiveId);
       selectBrowserSpaceForCommodore(commodoreId);
       navigate("/objectives");
     },
     openTaskforceInConsole: (taskforceId) => {
-      if (!companionNavigation()?.openCommodore(taskforceId)) openTaskforce(taskforceId, { focusComposer: true });
+      openTaskforce(taskforceId, { focusComposer: true });
       if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
     },
     syncTaskforceInWorld: (taskforceId) => {

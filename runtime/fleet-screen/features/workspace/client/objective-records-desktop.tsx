@@ -22,12 +22,11 @@ import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-recor
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
-import type { ConsoleState, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
+import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
+import type { ConsoleState } from "../../../core/client/src/integration/types.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationStage, SideBarRosterFailureBar, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
-import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
-import { closeStageView } from "./conversation/stage-view-store.js";
+import { focusConversationObjective } from "./commander-tab/commander-navigation.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 
 const STABLE_RAIL_API: ClientApiCapability = createHostCapabilities().api;
@@ -130,7 +129,7 @@ export function ObjectiveRecordsDesktop({
       if (!nextId) return;
       const objectiveRecord = theaterObjectiveRecords.find((candidate) => candidate.id === nextId);
       if (!objectiveRecord) return;
-      focusDesktopConversationObjective(objectiveRecord);
+      focusConversationObjective(objectiveRecord.id);
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
@@ -233,12 +232,4 @@ export function ObjectiveRecordsDesktop({
       />
     </div>
   );
-}
-
-function focusDesktopConversationObjective(objectiveRecord: ObjectiveRecord): void {
-  revealObjectiveStage();
-  closeStageView();
-  closeConversationSurface();
-  setActiveObjective(objectiveRecord.id);
-  requestObjectiveKeyboardFocus(objectiveRecord.id);
 }

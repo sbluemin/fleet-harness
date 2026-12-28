@@ -8,15 +8,14 @@ import { fetchObjectiveRecords, renameObjective } from "../../../core/client/src
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../../core/client/src/integration/objective-actions.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { consumeObjectiveFocus, hydrateObjectiveRecords, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
+import { consumeObjectiveFocus, hydrateObjectiveRecords, setActiveObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { MobileShell } from "../../../core/client/src/chrome/mobile/mobile-shell.js";
 import { setMobileDestination, takeMobileConversationDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { ObjectiveBodyPool, type ObjectiveBodyConfig } from "../../../core/client/src/chrome/pane/objective-body-pool.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { resolveConsoleLanguage } from "../../updates/client/whatsnew-i18n.js";
-import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
-import { closeStageView } from "./conversation/stage-view-store.js";
+import { focusConversationObjective } from "./commander-tab/commander-navigation.js";
 import { setConversationObjectiveRename } from "./conversation/conversation-slots.js";
 import type { ObjectiveRecordsDesktopProps } from "./objective-records-desktop.js";
 
@@ -89,7 +88,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
       return;
     }
     const objectiveRecord = state.objectiveRecords.find((candidate) => candidate.id === objectiveId);
-    if (objectiveRecord) focusConversationObjective(objectiveRecord);
+    if (objectiveRecord) focusConversationObjective(objectiveRecord.id);
     consumeObjectiveFocus();
   }, [viewedTheaterId, state.objectiveRecords, state.pendingObjectiveFocus, viewMode.effective]);
 
@@ -182,14 +181,6 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
       {shell}
     </ObjectiveBodyPool>
   );
-}
-
-function focusConversationObjective(objectiveRecord: ObjectiveRecord): void {
-  revealObjectiveStage();
-  closeStageView();
-  closeConversationSurface();
-  setActiveObjective(objectiveRecord.id);
-  requestObjectiveKeyboardFocus(objectiveRecord.id);
 }
 
 function ensurePluginGeometry(_objectiveRecord: ObjectiveRecord): ObjectiveGeometry {

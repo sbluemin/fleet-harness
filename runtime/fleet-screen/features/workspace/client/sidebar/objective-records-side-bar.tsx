@@ -56,8 +56,7 @@ import { consumePendingServerJump, usePendingServerJump } from "../../../../core
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useAvatarClaims } from "../avatars.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
-import { companionNavigation } from "../../../../core/client/src/app/companion-navigation.js";
-import { useConversationSubject, getChatPartner, subscribeConversationSubject } from "../conversation/conversation-slots.js";
+import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
@@ -179,15 +178,14 @@ export function ObjectiveRecordsSideBar({
   const [orderError, setOrderError] = useState<string | null>(null);
   const [pendingOrder, setPendingOrder] = useState<readonly string[] | null>(null);
   const { resizing, snapping, onPointerDown: onResizePointerDown } = useSideBarResize();
-  const chatPartner = useSyncExternalStore(subscribeConversationSubject, getChatPartner, () => null);
   const surfaceOwner = typeof surface?.params.commodoreId === "string" ? surface.params.commodoreId : null;
-  const selectedTaskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string" ? surface.params.taskforceId : chatPartner?.taskforceId ?? null;
+  const selectedTaskforceId = surface?.surfaceId === TASKFORCE_SURFACE_ID && typeof surface.params.taskforceId === "string" ? surface.params.taskforceId : null;
   const subjectOwner = useConversationSubject()?.commodoreId ?? null;
   const objectiveOwner = objectiveRecords.find((record) => record.id === activeObjectiveId)?.commodoreId ?? null;
   // 활성 Objective 만으로 목록을 매달면, 목록을 누르는 pointerdown 이 그 활성을 푸는 순간 목록이 사라졌다가 되살아난다.
   const owningCommodoreId = selectedTaskforceId
     ? null
-    : (surface ? surfaceOwner ?? subjectOwner : subjectOwner ?? objectiveOwner ?? chatPartner?.commodoreId ?? null);
+    : (surface ? surfaceOwner ?? subjectOwner : subjectOwner ?? objectiveOwner);
   // 사령관을 옮길 때마다(활성 소유자가 바뀔 때마다) 펼침 묶음이 정해진다 — 헤더를 누른 이동뿐 아니라 팔레트·링크 이동도 같다.
   // 그리기 전에 반영해 옮긴 사령관의 목록이 접힌 채 한 프레임 비치지 않게 한다.
   useLayoutEffect(() => {
@@ -211,7 +209,7 @@ export function ObjectiveRecordsSideBar({
         ? panel.expandedObjectiveId : null;
     }
     if (typeof surface?.params.objectiveId === "string" && surfaceOwner === owner) return surface.params.objectiveId;
-    return objectiveOwner === owner ? activeObjectiveId : chatPartner?.commodoreId === owner ? chatPartner.objectiveId : null;
+    return objectiveOwner === owner ? activeObjectiveId : null;
   };
 
   // 사이드바 행은 사령관과 TF 한 목록이다 — 서버가 내린 전체 순서(order)로 섞어 세운다.
@@ -446,7 +444,7 @@ export function ObjectiveRecordsSideBar({
       if (!wasOverlayOpen) reselectCommodoreInConsole(commodoreId);
       setZoneCommodore(commodoreId);
       selectBrowserSpaceForCommodore(commodoreId);
-      if (companionNavigation()?.openCommodore(commodoreId) || openCommodoreConversation(commodoreId)) return;
+      if (openCommodoreConversation(commodoreId)) return;
       const address = resolveTheaterInboxAddress(registry.theaterContributions, commodoreId);
       openTheaterInbox({ theaterId: commodoreId, ...address, returnFocus });
     },
@@ -457,13 +455,11 @@ export function ObjectiveRecordsSideBar({
       openCommodoreConversation(commodoreId);
     },
     openObjectiveInConsole: (commodoreId, objectiveId) => {
-      const chat = companionNavigation();
-      if (chat) chat.openObjective(objectiveId, commodoreId);
-      else openCommanderConversation(commodoreId, objectiveId);
+      openCommanderConversation(commodoreId, objectiveId);
       selectBrowserSpaceForCommodore(commodoreId);
     },
     openTaskforceInConsole: (id) => {
-      if (!companionNavigation()?.openCommodore(id)) openTaskforce(id);
+      openTaskforce(id);
     },
     syncTaskforceInWorld: (taskforceId) => openTaskforce(taskforceId, { focusComposer: false }),
     closeStageView,

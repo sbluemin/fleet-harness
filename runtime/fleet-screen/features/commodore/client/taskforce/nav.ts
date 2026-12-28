@@ -18,7 +18,7 @@ export function closeTaskforceSurface(): void {
   conversation?.close(TASKFORCE_SURFACE_ID);
 }
 
-export function openTaskforce(id: string, options: { readonly focusComposer?: boolean } = {}): void {
+export function openTaskforce(id: string, options: { readonly focusComposer?: boolean; readonly requestSeq?: number } = {}): void {
   if (getViewModeSnapshot().effective === "mobile" || !conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, ...options })) {
     setMobileDestination({ kind: "taskforce", id });
   }

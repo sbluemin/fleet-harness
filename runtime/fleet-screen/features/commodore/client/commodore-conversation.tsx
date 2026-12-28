@@ -445,6 +445,8 @@ export function CommodoreBrowserTabPreviews({
 export interface CommodoreConversationBodyProps {
   readonly commodoreId: string;
   readonly readOnly: boolean;
+  readonly openSingleReview?: boolean;
+  readonly composerNamed?: boolean;
   readonly startMap: { readonly node: string | null } | null;
   readonly language: "en" | "ko";
   readonly onBack: () => void;
@@ -472,6 +474,8 @@ export interface CommodoreConversationBodyProps {
 export function CommodoreConversationBody({
   commodoreId,
   readOnly,
+  openSingleReview = false,
+  composerNamed = false,
   startMap,
   language,
   onBack,
@@ -580,6 +584,8 @@ export function CommodoreConversationBody({
       displayLabel={displayLabel}
       autoLoad={autoLoad}
       readOnly={readOnly}
+      openSingleReview={openSingleReview}
+      composerNamed={composerNamed}
       onBack={onBack}
       reveal={reveal}
       onConsumeReveal={consumeCommodoreReveal}

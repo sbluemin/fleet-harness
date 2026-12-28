@@ -234,8 +234,7 @@ function FreshProposalItem({ objective, proposal, t }: {
   );
 }
 
-/** `onLive`는 가운데 칸이 아닌 창이 넘긴다. 지휘관이 서면 부르고, 돌아가는 길은 그 창의 머리가 맡는다. 없으면 가운데 칸을 그 대화로 넘긴다. */
-export function FreshObjectiveBody({ objectiveId, language, onClose, composer, onLive }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined; readonly onLive?: () => void }) {
+export function FreshObjectiveBody({ objectiveId, language, onClose, composer, inChat }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined; readonly inChat?: boolean }) {
   const t = getT(language);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
@@ -273,7 +272,7 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, o
   // 개시·범위 넓히기·완료 뒤 메시지로 지휘관 Objective 이 서면 그 대화로 넘긴다. 목표가 사라지면(정리) 칸을 걷어 직전 대화로 돌아간다.
   // 읽는 중인지는 렌더 값이 아니라 지금 값으로 본다 — 바로 위 효과가 같은 커밋에서 다시 읽기를 시작했을 수 있다.
   useEffect(() => {
-    if (live) (onLive ?? (() => focusObjective(objectiveId)))();
+    if (live) focusObjective(objectiveId);
     else if ((objective === null && !waiting() && !failedNow()) || objective?.removed) onClose();
   }, [live, objective, objectiveId, onClose, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!objective) {
@@ -314,7 +313,7 @@ export function FreshObjectiveBody({ objectiveId, language, onClose, composer, o
                   </span>
                 ) : null}
               </div>
-              {onLive ? null : <button
+              {inChat ? null : <button
                 type="button"
                 className="objectives-fresh-board-link"
                 onClick={() => openCommandBoard()}

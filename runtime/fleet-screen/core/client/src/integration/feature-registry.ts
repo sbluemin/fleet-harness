@@ -34,6 +34,7 @@ import {
   restoreCommandBoardFromWorld,
   suspendCommandBoardForWorld,
 } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, ownObjectiveRuntime, subscribe } from "./store.js";
@@ -90,7 +91,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       if (surface !== null) {
         return typeof surface.params.objectiveId === "string" ? surface.params.objectiveId : null;
       }
-      return getState().activeObjectiveId;
+      return getState().activeObjectiveId ?? getConversationSubject()?.id ?? null;
     },
     getActiveTaskforceId: () => {
       const surface = getConversationSurface();

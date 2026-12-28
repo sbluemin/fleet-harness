@@ -9,7 +9,6 @@ import { findAnyObjective } from "../../../objectives/client/objectives-state.js
 /** 목록의 선택은 실행 재개가 아니라 그룹 대화 탐색이다. 시작 전·보관 목표는 기존 시작 화면으로 간다. */
 export function openCommanderConversation(commodoreId: string, objectiveId: string): void {
   const origin = getTaskforceOrigin();
-  closeStageView();
   const state = getState();
   const record = state.objectiveRecords.find(
     (item) => item.id === objectiveId && (!commodoreId || item.commodoreId === commodoreId),
@@ -17,15 +16,22 @@ export function openCommanderConversation(commodoreId: string, objectiveId: stri
   const objective = findAnyObjective(objectiveId);
   const activity = record ? resolveObjectiveActivity(record, state.objectiveRecordRuntime) : undefined;
   if (!record || (objective && !objective.done && !isObjectiveStarted(objective, activity))) {
+    closeStageView();
     if (openFreshConversation(objectiveId, undefined, commodoreId || undefined) && origin?.objectiveId === objectiveId) {
       setTaskforceOrigin(origin);
     }
     return;
   }
-  revealObjectiveStage();
-  closeConversationSurface();
   selectNestedBody(objectiveId, null);
-  setActiveObjective(objectiveId);
+  focusConversationObjective(objectiveId);
   setTaskforceOrigin(origin?.objectiveId === objectiveId ? origin : null);
+}
+
+/** 검색·알림에서 이미 고른 구성원 본문은 그대로 열고, 목표를 직접 고른 경우만 위에서 루트로 맞춘다. */
+export function focusConversationObjective(objectiveId: string): void {
+  revealObjectiveStage();
+  closeStageView();
+  closeConversationSurface();
+  setActiveObjective(objectiveId);
   requestObjectiveKeyboardFocus(objectiveId);
 }

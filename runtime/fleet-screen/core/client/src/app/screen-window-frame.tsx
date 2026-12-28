@@ -10,7 +10,7 @@ import type { AdmiralAvatarProps } from "../../../../features/admiral/client/adm
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { closeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
-import { closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { selectAdmiral } from "../../../../features/workspace/client/conversation/show-console-chat.js";
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
@@ -580,7 +580,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   useEffect(() => {
     if (open) return;
     resetUnifiedViewer();
-    closeConversationSurface();
+    selectAdmiral();
     blurFocusedElement(shellRef.current);
   }, [open]);
 

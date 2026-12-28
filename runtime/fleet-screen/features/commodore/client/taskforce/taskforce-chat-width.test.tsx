@@ -5,8 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskforceLedgerEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { AgentConversation } from "../../../execution/client/agent/chat/agent-conversation.js";
+import { connectFreshConversation } from "../../../objectives/client/fresh-conversation.js";
 import { connectCommodoreConversation } from "../commodore-conversation-nav.js";
-import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, readObjectivePanelState, resetObjectivePanelStore } from "../commodore-objective-panel-store.js";
+import { isCurrentObjectivePanelDrawerLayout, isCommanderObjectivePanelVisible, resetObjectivePanelStore } from "../commodore-objective-panel-store.js";
 import { installCommodoreState } from "../commodore-state.js";
 import type { GlobalSettingsState } from "../../../../core/client/src/integration/types.js";
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
@@ -103,7 +104,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
-it("opens a reply tag in the reporting Commodore's objective panel without rerouting board actions", async () => {
+it("opens a reply tag on its Commander with the reporting owner without rerouting board actions", async () => {
   const first = "11111111-1111-4111-8111-111111111111";
   const owner = "22222222-2222-4222-8222-222222222222";
   const { deps } = setupHarness("full", [
@@ -136,7 +137,8 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
   ]);
   cleanups.push(installCommodoreState(deps), resetObjectivePanelStore);
   const open = vi.fn(() => true);
-  cleanups.push(connectCommodoreConversation({ isActive: () => true, open, close: () => {}, current: () => null, subscribe: () => () => {} }));
+  const conversation = { isActive: () => true, open, close: () => {}, current: () => null, subscribe: () => () => {} };
+  cleanups.push(connectCommodoreConversation(conversation), connectFreshConversation(conversation));
   const onOpenBoardAction = vi.fn();
   await act(async () => {
     root!.render(createElement(TaskforceBody, { id: "tf-1", language: "ko", onOpenBoardAction }));
@@ -160,9 +162,8 @@ it("opens a reply tag in the reporting Commodore's objective panel without rerou
 
   act(() => goalButtons[0]!.click());
   expect(onOpenBoardAction).toHaveBeenCalledTimes(1);
-  expect(open).toHaveBeenCalledWith("commodore", expect.objectContaining({ commodoreId: owner }));
-  expect(isObjectivePanelVisible(owner, false, isCurrentObjectivePanelDrawerLayout())).toBe(true);
-  expect(readObjectivePanelState(owner).expandedObjectiveId).toBe("goal");
+  expect(open).toHaveBeenCalledWith("objective-fresh", expect.objectContaining({ commodoreId: owner, objectiveId: "goal" }));
+  expect(isCommanderObjectivePanelVisible(isCurrentObjectivePanelDrawerLayout())).toBe(true);
 });
 
 describe("taskforce chat width", () => {

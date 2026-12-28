@@ -2,17 +2,16 @@ import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { CommanderConversation, StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
+import { StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
 import { measureOf } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
 import { hasGroupComposerDraft } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useGroupClusters, useParticipantContexts } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { commanderLive, FreshObjectiveBody } from "../../../../features/objectives/client/fresh-conversation.js";
 import { getT } from "../../../../features/objectives/client/i18n/index.js";
-import { findAnyObjective, subscribeObjective, subscribeObjectiveOrFinished, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
+import { findAnyObjective, subscribeObjectiveOrFinished, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/workspace/client/avatars.js";
 import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
 import { useConsoleState } from "../hooks/use-store.js";
-import { useHostCapabilities } from "../integration/use-host-capabilities.js";
 
 /** 제독 대화창에서 말하는 지휘관 하나. 시작 전이거나 보관된 목표도 같은 자리에 선다. */
 export interface CompanionCommander {
@@ -89,33 +88,25 @@ export function useCommanderSession(commander: CompanionCommander | null): Conte
   };
 }
 
-/** 지휘관이 서 있으면 그 대화를, 아직 시작하지 않았거나 보관됐으면 시작 화면을 세운다. 개시하면 그 자리에서 대화로 이어진다. */
-export function CompanionCommanderBody({ objectiveId, language, narrow, onGone }: {
+/** 아직 시작하지 않았거나 보관된 목표. 개시 후에는 다른 진입점과 같은 목표 본문으로 넘어간다. */
+export function FreshCommanderBody({ objectiveId, language, onGone }: {
   readonly objectiveId: string;
   readonly language: "en" | "ko";
-  readonly narrow: boolean;
   /** 목표가 지워졌다. */
   readonly onGone: () => void;
 }): ReactNode {
-  const { navigate } = useHostCapabilities();
-  const root = useConsoleState().objectiveRecords.find(({ id }) => id === objectiveId);
-  const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => false);
   const archived = useSyncExternalStore(
     subscribeObjectiveOrFinished,
     () => Boolean(findAnyObjective(objectiveId)?.archived),
     () => false,
   );
-  if (live && root) return <CommanderConversation root={root} language={language} narrow={narrow} navigate={navigate} />;
   return (
     <FreshObjectiveBody
       objectiveId={objectiveId}
       language={language}
       onClose={onGone}
-      onLive={stay}
+      inChat
       composer={archived ? undefined : () => <StandInComposer rootId={objectiveId} language={language} />}
     />
   );
 }
-
-/** 지휘관이 서면 이 창이 스스로 대화로 바꾼다. */
-function stay(): void {}
