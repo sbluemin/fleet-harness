@@ -1363,7 +1363,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const noJobs: readonly ServerSetupJob[] = [];
     const servers = {
-      candidates: async () => [], connect: async () => null, trust: async () => false, setAutostart: async () => false, dismiss: () => undefined,
+      candidates: async () => [], connect: async () => null, trust: async () => false, choose: async () => false, setAutostart: async () => false, dismiss: () => undefined,
       jobs: { get: () => noJobs, subscribe: () => () => undefined },
     } satisfies ServerSetupControls;
     const bundle = createFakeScreenSlots({

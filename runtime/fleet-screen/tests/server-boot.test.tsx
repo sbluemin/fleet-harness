@@ -444,10 +444,11 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
   it("dismisses open modals/menus/toasts, applies inert/aria-hidden, suppresses global shortcuts, and keeps server switcher clickable when StoppedConnectionOverlay rises", async () => {
     vi.useFakeTimers();
 
-    const makeServer = (id: string, label: string) => createFakeServerConnection({
+    const makeServer = (id: string, label: string, accessPath?: "ssh") => createFakeServerConnection({
       id,
       kind: id === "srv-ov-a" ? "home" : "remote",
       label,
+      ...(accessPath ? { accessPath } : {}),
       status: "open",
       onRequest: (reqPath) => {
         if (reqPath === "/api/v1/settings/global") {
@@ -484,8 +485,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     const connA = makeServer("srv-ov-a", "Overlay Alpha");
     const connB = makeServer("srv-ov-b", "Overlay Beta");
+    const connMachine = makeServer("srv-ov-m", "build-server", "ssh");
     const bundle = createFakeScreenSlots({
-      connections: [connA, connB],
+      connections: [connA, connB, connMachine],
       home: connA,
       withManaged: true,
       routeBase: "",
@@ -601,6 +603,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       // In-card server switcher sits inside the StoppedConnectionOverlay above inert App and stays clickable to jump straight to Beta
       const betaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-ov-b"]');
       expect(betaBtn).not.toBeNull();
+      // The home Console stopping must not strand the running machines of its own fleet.
+      expect(root.querySelector('.screen-status-switch-btn[data-server-id="srv-ov-m"]')?.textContent).toBe("build-server");
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
