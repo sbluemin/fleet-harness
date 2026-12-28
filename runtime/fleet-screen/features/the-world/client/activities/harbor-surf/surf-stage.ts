@@ -312,7 +312,7 @@ export function createSurfStage(ctx: WorldActivityEngineContext): SurfStage3D {
       aim(s, frame.dt);
       water.update(s, frame.dt, frame.night, { x: frame.cameraX, y: camera.posY, z: frame.cameraZ }, ctx.isReducedMotion());
       lamp.color.setScalar(0.95 + Math.max(frame.night, water.storm) * 1.25);
-      beamMat.opacity = 0.17 + 0.05 * Math.sin(s.clock * 5);
+      beamMat.opacity = (0.17 + 0.05 * Math.sin(s.clock * 5)) * (1 - 0.6 * Math.max(frame.night, water.storm));
       syncCourse(s);
       if (board) {
         const tumble = s.tumble > 0 ? s.tumble * Math.PI * 4 : 0;
