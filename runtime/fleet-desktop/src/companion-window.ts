@@ -52,6 +52,7 @@ export function companionChatWindow(screen: DesktopShellWindow): CompanionChatWi
       base.show();
     },
     showInactive: () => base.showInactive(),
+    moveTop: () => base.moveTop(),
     focus,
     blur: () => base.blur(),
     hide: () => base.hide(),

@@ -42,14 +42,14 @@ function blurFocusedElement(container: HTMLElement | null): void {
 
 /** 쓰던 입력, 질문의 답, 펼친 메뉴. 돌아와도 초점을 그대로 둔다. */
 const KEEPS_FOCUS = 'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"], .commodore-decision-shell';
-const COMPOSER = ':is(.objectives-commodore-foot, .taskforce-foot, .group-chat-dock, .group-standin-dock) :is([contenteditable="true"], textarea)';
+const COMPOSER = '.conversation-stage:not(.is-the-world-open) :is(.objectives-commodore-foot, .taskforce-foot, .group-chat-dock, .group-standin-dock) :is([contenteditable="true"], textarea)';
+/** 가려진 대화, 질문 카드의 답칸, 플로우 안의 입력창은 보고 있는 대화의 입력창이 아니다. */
+const NOT_COMPOSER = "[inert], [hidden], .commodore-decision-shell, .companion-flow-host, .conversation-stage-view";
 
 /** 다른 앱에서 돌아왔다. 보고 있는 대화의 입력창에 초점을 준다. 플로우나 설정처럼 대화가 가려진 화면은 그대로 둔다. */
 function focusVisibleComposer(container: HTMLElement | null): void {
   if (!container || document.querySelector('[aria-modal="true"]:not([hidden])') || document.activeElement?.closest(KEEPS_FOCUS)) return;
-  const stage = container.querySelector(".conversation-chat:not([hidden]) .companion-admiral-stage");
-  const composer = [...stage?.querySelectorAll<HTMLElement>(COMPOSER) ?? []]
-    .find((field) => !field.closest("[inert], [hidden], .commodore-decision-shell"));
+  const composer = [...container.querySelectorAll<HTMLElement>(COMPOSER)].find((field) => !field.closest(NOT_COMPOSER));
   composer?.focus({ preventScroll: true });
 }
 

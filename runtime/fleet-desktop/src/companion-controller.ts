@@ -162,6 +162,8 @@ export interface CompanionChatWindowLike {
   isVisible(): boolean;
   isEnabled?(): boolean;
   setOpacity?(opacity: number): void;
+  /** 초점을 옮기지 않고 같은 층의 맨 앞에 둔다. */
+  moveTop?(): void;
   isFocused(): boolean;
   getBounds(): CompanionBounds;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
@@ -2258,6 +2260,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         deps.activateApp?.();
         const asked = platform === "win32" ? chatWindow.getBounds() : null;
         chatWindow.show();
+        // Windows는 사람의 입력 없이 연 창에 초점을 주지 않고 뒤에 두기도 한다. 층을 한 번 올렸다 내려 보통 창들의 맨 앞에 둔다.
+        if (platform === "win32" && talk.form === "chat") {
+          chatWindow.setAlwaysOnTop(true, "floating");
+          applyChatLayer();
+        }
         // 숨어 있는 동안 새로 붙은 모니터로 옮긴 창을 Windows가 주 모니터에 띄울 때가 있다.
         const shown = asked && chatWindow.getBounds();
         if (asked && shown && (shown.x !== asked.x || shown.y !== asked.y || shown.width !== asked.width || shown.height !== asked.height)) chatWindow.setBounds(asked);
@@ -2297,6 +2304,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if ((type !== "mouseMove" && type !== "mouseEnter") || now() - toldAt < 100) return;
         toldAt = now();
         clearOverlayHover();
+      });
+    } else if (platform === "darwin" && !deps.showChatInactive) {
+      // 패널은 글을 끌어 고르면 키 입력만 받고 다른 앱 뒤에 남는다. 눌렀으면 보통 창처럼 앞으로 꺼낸다.
+      created.webContents.on("before-mouse-event", (_event, mouse) => {
+        if (talk.form !== "chat" || (mouse as { readonly type?: string }).type !== "mouseDown") return;
+        deps.activateApp?.();
+        created.moveTop?.();
       });
     }
     created.on("moved", () => {
@@ -2592,8 +2606,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
-    // 이미 떠 있으면 제독의 자리를 다시 물을 것이 없다.
-    if (hasOpenChat()) return runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
+    // 이미 떠 있으면 제독의 자리를 다시 물을 것이 없다. 최소화한 채팅도 여기서 꺼낸다.
+    if (hasOpenChat() || talk.form === "chat") return runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
     if (platform === "darwin") {
       captureFrontmostAppNonBlocking();
     }
@@ -2775,7 +2789,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     revealScreen(): void {
-      if (chatOpen && talk.form !== "quick") return;
+      if (chatOpen && talk.form !== "quick") {
+        // 트레이는 앱을 활성화하지 않는다. 다른 앱 뒤에 있는 채팅을 앞으로 꺼낸다.
+        if (talk.form === "chat" && !chatWindow?.isFocused()) presentChat(captureFrontmostBeforeActivate());
+        return;
+      }
       const connectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
       clearPendingSelection();
