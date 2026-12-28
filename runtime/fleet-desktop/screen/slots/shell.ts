@@ -230,6 +230,8 @@ export function createShellSlot(
     dismiss: ({ via, address }) => { void bridge.shell.managedServerDismiss({ via, address }).catch(() => undefined); },
     setAutostart: async (target, on) => (await bridge.shell.managedSetAutostart({ target, on })).ok,
   };
+  // A question can be waiting from before this document listened.
+  void servers?.candidates().catch(() => undefined);
   const managed: ManagedConsoleControls = {
     states,
     servers,

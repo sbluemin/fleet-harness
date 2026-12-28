@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FLEET_RELOCATION_JOURNAL, FLEET_RELOCATION_SOURCE } from "../src/fleet-relocation.js";
 
 const FLEET = ".fleet/fleets/11111111-1111-4111-8111-111111111111";
+/** A fleet has one of each, on the computer that manages the machine. */
+const STAYS = ["admiral/state.json", "admiral-send-receipts.json", "the-world/state.json", "remote/identity.json", "fleet-chrome/prod/ipc.json"];
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const key = (value: string): string => value.replace(/[^a-zA-Z0-9]/gu, "-");
 
@@ -44,6 +46,9 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     const work = `${old}/commodore/one/objectives`;
     const account = `${old}/agent-runtime/claude/accounts/a`;
     write(`${old}/server-id`, "server\n");
+    write(`${old}/settings.json`, JSON.stringify({ general: { remoteAccess: { enabled: true, listenPort: { mode: "auto" } } } }, null, 2));
+    for (const file of STAYS) write(`${old}/${file}`, `{"at":"${old}"}`);
+    write(`${old}/taskforce/room/ledger.jsonl`, `{"text":"${work}"}\n`);
     write(`${work}/goal/objective.json`, JSON.stringify({ cwd: work, theaterId: digest(work).slice(0, 12), note: `see ${work}/goal/shared/a.md, not ${old}-other/x` }, null, 2));
     write(`${work}/goal/chat-goal.jsonl`, `${JSON.stringify({ at: 1, event: { kind: "text", text: `[a](${work}/goal/shared/a.md)` } })}\n{"at":2,"cut`);
     write(`${work}/goal/shared/a.md`, `evidence names ${work}`);
@@ -64,11 +69,15 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     const { old, work } = seed();
     const before = snapshot(path.join(home, ".fleet"));
     expect(run("forward")).toMatchObject({ status: 0, stderr: "" });
-    expect(fs.existsSync(old)).toBe(false);
+    expect(Object.keys(snapshot(old)).sort()).toEqual([...STAYS].sort());
+    for (const file of STAYS) expect(fs.readFileSync(`${old}/${file}`, "utf8")).toBe(`{"at":"${old}"}`);
     const now = path.join(home, FLEET, "console");
     const workNow = `${now}/commodore/one/objectives`;
     const account = `${now}/agent-runtime/claude/accounts/a`;
     const goal = JSON.parse(fs.readFileSync(`${workNow}/goal/objective.json`, "utf8")) as Record<string, string>;
+    expect(fs.readdirSync(now).sort()).toEqual(["agent-runtime", "commodore", "server-id", "settings.json", "taskforce"]);
+    // Its remote access was known under an identity that stayed behind.
+    expect(JSON.parse(fs.readFileSync(`${now}/settings.json`, "utf8"))).toMatchObject({ general: { remoteAccess: { enabled: false } } });
     expect(goal).toEqual({ cwd: workNow, theaterId: digest(workNow).slice(0, 12), note: `see ${workNow}/goal/shared/a.md, not ${old}-other/x` });
     expect(fs.readFileSync(`${workNow}/goal/chat-goal.jsonl`, "utf8")).toContain(`(${workNow}/goal/shared/a.md)`);
     expect(fs.readFileSync(`${workNow}/goal/shared/a.md`, "utf8")).toBe(`evidence names ${work}`);
@@ -105,6 +114,15 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
       expect(run("back").status).toBe(0);
     }
 
+    // A Console that started there and failed leaves its own Admiral; the next try is not stopped by it.
+    expect(run("forward").status).toBe(0);
+    write(path.join(home, FLEET, "console", "admiral", "state.json"), "new");
+    expect(run("back").status).toBe(0);
+    expect(snapshot(path.join(home, ".fleet", "console"))).toEqual(Object.fromEntries(Object.entries(before).filter(([file]) => file.startsWith("console/")).map(([file, bytes]) => [file.slice("console/".length), bytes])));
+    expect(run("forward").status).toBe(0);
+    expect(run("back").status).toBe(0);
+
+    fs.rmSync(path.join(home, FLEET), { recursive: true });
     write(path.join(home, FLEET, "console", "server-id"), "another\n");
     expect(run("forward").status).toBe(1);
     expect(fs.existsSync(path.join(home, FLEET, FLEET_RELOCATION_JOURNAL))).toBe(false);

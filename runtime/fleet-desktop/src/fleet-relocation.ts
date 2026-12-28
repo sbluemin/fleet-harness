@@ -1,9 +1,12 @@
 /**
  * Moves one stopped Console's runtime and data to its fleet's directory, on the machine that holds them.
  *
+ * What a fleet has once stays behind: the Admiral, the World, remote access and the Chrome relay. Everything else a
+ * Commodore works with goes along, so something this list does not know is carried rather than lost.
+ *
  * Console records name files by absolute path, so a renamed directory alone would lose objectives (their fixed `cwd`),
  * resumable conversations (each agent CLI files them under the working directory) and links to evidence. The script
- * renames both directories and then rewrites that prefix where Fleet and the agent CLIs keep it. Files a person or an
+ * renames each entry and then rewrites that prefix where Fleet and the agent CLIs keep it. Files a person or an
  * agent produced (`shared`, `evidence`, a Commodore's own folders) keep their bytes.
  *
  * Only records are read, so the time it takes follows them and not the size of the data. It prints `progress=<done>/<total>`
@@ -27,6 +30,7 @@ const [home, shared, fleet, direction, only] = process.argv.slice(2);
 const back = direction === "back";
 const [source, target] = (back ? [fleet, shared] : [shared, fleet]).map((directory) => path.join(home, directory));
 const journal = path.join(home, fleet, "${".relocation.json"}");
+const temporary = ".fleet-relocation.tmp";
 const stat = (file) => { try { return fs.lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
 const fail = (message) => { process.stderr.write("relocation: " + message + "\n"); process.exit(1); };
 
@@ -34,19 +38,26 @@ const fail = (message) => { process.stderr.write("relocation: " + message + "\n"
 const begun = stat(journal) !== null;
 /** An interrupted move goes on with what it began. */
 const withData = begun ? JSON.parse(fs.readFileSync(journal, "utf8")).data : only !== "runtime";
-const parts = withData ? ["desktop/runtime", "console"] : ["desktop/runtime"];
+const parts = ["desktop/runtime"];
+/** One of these in a fleet is enough, and the fleet's is on the computer that manages this machine. */
+const stays = new Set(["admiral", "admiral-send-receipts.json", "the-world", "remote", "fleet-chrome"]);
 for (const root of [source, target]) for (let at = root; at !== home; at = path.dirname(at)) if (stat(at) && !stat(at).isDirectory()) fail("not a directory " + at);
 if (!begun) {
   if (back) fail("nothing to undo");
-  for (const part of parts) if (stat(path.join(target, part))) fail("the fleet directory already holds " + part);
+  for (const part of withData ? [...parts, "console"] : parts) if (stat(path.join(target, part))) fail("the fleet directory already holds " + part);
 }
-for (const part of parts) for (const root of [source, target]) if (stat(path.join(root, part)) && !stat(path.join(root, part)).isDirectory()) fail("not a directory " + part);
+for (const part of [...parts, "console"]) for (const root of [source, target]) if (stat(path.join(root, part)) && !stat(path.join(root, part)).isDirectory()) fail("not a directory " + part);
 if (!begun) {
   fs.mkdirSync(path.join(home, fleet), { recursive: true, mode: 0o700 });
   const file = fs.openSync(journal, "wx", 0o600);
   fs.writeSync(file, JSON.stringify({ v: 1, from: shared, data: withData, at: Date.now() }) + "\n");
   fs.fsyncSync(file);
   fs.closeSync(file);
+}
+if (withData && stat(path.join(source, "console"))) {
+  fs.mkdirSync(path.join(target, "console"), { recursive: true, mode: 0o700 });
+  // The lock is of a Console that ended.
+  for (const name of fs.readdirSync(path.join(source, "console"))) if (!stays.has(name) && name !== "console.lock") parts.push("console/" + name);
 }
 for (const part of parts) {
   const from = path.join(source, part);
@@ -60,9 +71,16 @@ for (const part of parts) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.renameSync(from, to);
 }
+if (!back && withData && stat(path.join(source, "console")) && fs.readdirSync(path.join(source, "console")).every((name) => name === "console.lock")) fs.rmSync(path.join(source, "console"), { recursive: true });
 
+if (back && stat(path.join(source, "console"))) {
+  // What the Console that did not stay up made for itself. Kept, out of the way of the next try.
+  const rest = fs.readdirSync(path.join(source, "console")).length > 0;
+  if (!rest) fs.rmdirSync(path.join(source, "console"));
+  else fs.renameSync(path.join(source, "console"), path.join(source, "console.undone-" + Date.now()));
+}
 if (!withData) {
-  if (back) fs.rmSync(journal, { force: true });
+  if (back) for (const file of [journal + temporary, journal]) fs.rmSync(file, { force: true });
   process.stdout.write("relocated=1\n");
   process.exit(0);
 }
@@ -148,7 +166,6 @@ const advance = (bytes, now = Date.now()) => {
   process.stdout.write("progress=" + Math.min(done, total) + "/" + total + "\n");
 };
 
-const temporary = ".fleet-relocation.tmp";
 const chunk = 32 * 1024 * 1024;
 const writeAll = (file, bytes) => { for (let at = 0; at < bytes.length;) at += fs.writeSync(file, bytes, at); };
 /** Changes a file through a copy that replaces it whole, a block of lines at a time. One with nothing to change is only read. */
@@ -208,6 +225,21 @@ const commodores = entries(path.join(data, "commodore")).filter((entry) => entry
 const agents = path.join(data, "agent-runtime");
 const objectiveSkip = (name) => name === "shared" || name === "evidence" || name.endsWith(".images");
 const records = [];
+/** Remote access answered under an identity that stays behind, so it does not open again by itself under a new one. */
+const settings = path.join(data, "settings.json");
+if (stat(settings)) {
+  const text = fs.readFileSync(settings, "utf8");
+  const switched = (from, to) => text.replace(new RegExp('("remoteAccess"\\s*:\\s*\\{[^{}]*?"enabled"\\s*:\\s*)' + from), "$1" + to);
+  const next = back ? (JSON.parse(fs.readFileSync(journal, "utf8")).remote ? switched("false", "true") : text) : switched("true", "false");
+  if (next !== text) {
+    if (!back) {
+      fs.writeFileSync(journal + temporary, JSON.stringify({ ...JSON.parse(fs.readFileSync(journal, "utf8")), remote: true }) + "\n", { mode: 0o600 });
+      fs.renameSync(journal + temporary, journal);
+    }
+    fs.writeFileSync(settings + temporary, next, { mode: 0o600 });
+    fs.renameSync(settings + temporary, settings);
+  }
+}
 for (const directory of commodores) {
   const old = path.join(moved[1][0], path.relative(data, directory));
   learn(old);
@@ -291,7 +323,7 @@ for (const account of [...entries(path.join(agents, "claude", "accounts")).map((
   }
 }
 // What the walk above did not reach was not cut off in the middle; the journal goes last.
-if (back) fs.rmSync(journal, { force: true });
+if (back) for (const file of [journal + temporary, journal]) fs.rmSync(file, { force: true });
 process.stdout.write("relocated=1\n");
 process.exit(0);
 `;
