@@ -25,9 +25,6 @@ import type { WorldWeatherMode } from "../../../shared/world-types.js";
 import { getUnitGeometries, markSharedGeometry } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
 import {
-  WORLD_CLOUD_DRIFT_HALF,
-  WORLD_CLOUD_INNER_LIFT_END_RADIUS,
-  WORLD_CLOUD_INNER_LIFT_START_RADIUS,
   WORLD_MAX_FIREFLIES,
   WORLD_PLAY_RADIUS,
 } from "../world-scale.js";
@@ -52,24 +49,6 @@ interface AnimatedFlame {
   readonly z: number;
   readonly scale: number;
   readonly phase: number;
-}
-
-interface DriftingCloudPuff {
-  readonly ox: number;
-  readonly oy: number;
-  readonly oz: number;
-  readonly sx: number;
-  readonly sy: number;
-  readonly sz: number;
-}
-
-interface DriftingCloudSpec {
-  readonly startAlong: number;
-  readonly cross: number;
-  readonly altY: number;
-  readonly speed: number;
-  readonly scale: number;
-  readonly puffs: readonly DriftingCloudPuff[];
 }
 
 interface UpgradeSpark {
@@ -110,7 +89,6 @@ export interface AmbientState {
   atmoHighRainColor: Color;
   atmoHighSnowDayColor: Color;
   atmoHighSnowNightColor: Color;
-  cloudInst: InstancedMesh<BufferGeometry, MeshStandardMaterial>;
   smokeGeo: PlaneGeometry;
   smokeInstanced: InstancedMesh<PlaneGeometry, MeshBasicMaterial>;
   smokePuffs: { phase: number; baseX: number; baseY: number; baseZ: number; scale: number; isGuildHall?: boolean }[];
@@ -142,73 +120,6 @@ export interface AmbientState {
   fireflyInstanced: InstancedMesh<SphereGeometry, ShaderMaterial>;
   fireflySeeds: { x: number; z: number; phase: number; }[];
 }
-
-const CLOUD_PUFF_SHAPES: readonly (readonly DriftingCloudPuff[])[] = [
-  // 길쭉한 적운형 (5퍼프)
-  [
-    { ox: 0, oy: 0, oz: 0, sx: 5.8, sy: 2.1, sz: 3.4 },
-    { ox: 2.3, oy: -0.22, oz: 0.35, sx: 4.1, sy: 1.65, sz: 2.9 },
-    { ox: -2.4, oy: -0.18, oz: -0.28, sx: 3.8, sy: 1.55, sz: 2.7 },
-    { ox: 0.65, oy: 0.62, oz: -0.15, sx: 3.3, sy: 1.75, sz: 2.6 },
-    { ox: -1.1, oy: 0.48, oz: 0.25, sx: 2.7, sy: 1.48, sz: 2.3 },
-  ],
-  // 동글동글 지브리 솜사탕형 (4퍼프)
-  [
-    { ox: 0, oy: 0.15, oz: 0, sx: 4.8, sy: 2.35, sz: 3.9 },
-    { ox: 1.85, oy: -0.25, oz: -0.4, sx: 3.2, sy: 1.52, sz: 2.8 },
-    { ox: -1.75, oy: -0.15, oz: 0.45, sx: 3.5, sy: 1.68, sz: 3.0 },
-    { ox: -0.35, oy: 0.78, oz: -0.2, sx: 2.8, sy: 1.62, sz: 2.5 },
-  ],
-  // 작은 조각 구름 (3퍼프)
-  [
-    { ox: 0, oy: 0, oz: 0, sx: 3.9, sy: 1.55, sz: 2.6 },
-    { ox: 1.5, oy: -0.12, oz: 0.22, sx: 2.6, sy: 1.24, sz: 2.1 },
-    { ox: -1.35, oy: 0.18, oz: -0.18, sx: 2.4, sy: 1.28, sz: 2.0 },
-  ],
-  // 웅장한 여름 뭉게구름 (6퍼프)
-  [
-    { ox: 0, oy: 0.1, oz: 0, sx: 6.2, sy: 2.5, sz: 4.1 },
-    { ox: 2.6, oy: -0.32, oz: 0.4, sx: 4.2, sy: 1.72, sz: 3.1 },
-    { ox: -2.8, oy: -0.26, oz: -0.35, sx: 4.4, sy: 1.80, sz: 3.2 },
-    { ox: 0.9, oy: 0.92, oz: 0.12, sx: 3.7, sy: 2.05, sz: 3.0 },
-    { ox: -1.25, oy: 0.72, oz: -0.25, sx: 3.2, sy: 1.76, sz: 2.7 },
-    { ox: 0.15, oy: 1.38, oz: -0.1, sx: 2.4, sy: 1.48, sz: 2.2 },
-  ],
-];
-
-// 바람 방향 (+X, +0.32Z) 정규화 — 외곽 언덕 능선(최대 ~72.6m, r=176..348m) 위로 고도·반경 상향 분리
-const CLOUD_WIND_LEN = Math.hypot(1.0, 0.32);
-const CLOUD_WIND_X = 1.0 / CLOUD_WIND_LEN;
-const CLOUD_WIND_Z = 0.32 / CLOUD_WIND_LEN;
-const CLOUD_PERP_X = -CLOUD_WIND_Z;
-const CLOUD_PERP_Z = CLOUD_WIND_X;
-const CLOUD_DRIFT_HALF = WORLD_CLOUD_DRIFT_HALF;
-const CLOUD_DRIFT_SPAN = CLOUD_DRIFT_HALF * 2;
-
-const driftingClouds: readonly DriftingCloudSpec[] = [
-  // +Z 원경 하늘대 (별빛 비행 기본 시야 능선 위 상공)
-  { startAlong: 245, cross: 355, altY: 104.0, speed: 1.72, scale: 3.18, puffs: CLOUD_PUFF_SHAPES[3]! },
-  { startAlong: 58, cross: 410, altY: 98.5, speed: 2.02, scale: 2.86, puffs: CLOUD_PUFF_SHAPES[0]! },
-  { startAlong: -120, cross: 432, altY: 95.5, speed: 1.58, scale: 3.04, puffs: CLOUD_PUFF_SHAPES[1]! },
-  { startAlong: -315, cross: 382, altY: 102.0, speed: 1.88, scale: 2.74, puffs: CLOUD_PUFF_SHAPES[2]! },
-  { startAlong: 415, cross: 392, altY: 106.5, speed: 1.48, scale: 2.95, puffs: CLOUD_PUFF_SHAPES[0]! },
-  // -Z 원경 하늘대
-  { startAlong: -260, cross: -365, altY: 101.0, speed: 1.66, scale: 3.08, puffs: CLOUD_PUFF_SHAPES[0]! },
-  { startAlong: -75, cross: -415, altY: 97.0, speed: 1.92, scale: 2.90, puffs: CLOUD_PUFF_SHAPES[3]! },
-  { startAlong: 115, cross: -428, altY: 105.0, speed: 1.50, scale: 2.82, puffs: CLOUD_PUFF_SHAPES[1]! },
-  { startAlong: 310, cross: -378, altY: 99.5, speed: 1.80, scale: 2.70, puffs: CLOUD_PUFF_SHAPES[2]! },
-  // +X / -X 측면 원경 하늘대
-  { startAlong: 365, cross: -195, altY: 103.0, speed: 1.54, scale: 3.12, puffs: CLOUD_PUFF_SHAPES[3]! },
-  { startAlong: 425, cross: -20, altY: 98.0, speed: 1.76, scale: 2.88, puffs: CLOUD_PUFF_SHAPES[1]! },
-  { startAlong: 380, cross: 185, altY: 104.5, speed: 1.62, scale: 2.98, puffs: CLOUD_PUFF_SHAPES[0]! },
-  { startAlong: -375, cross: -185, altY: 100.5, speed: 1.68, scale: 2.92, puffs: CLOUD_PUFF_SHAPES[1]! },
-  { startAlong: -430, cross: 24, altY: 96.5, speed: 1.96, scale: 2.78, puffs: CLOUD_PUFF_SHAPES[2]! },
-  { startAlong: -360, cross: 205, altY: 107.0, speed: 1.44, scale: 3.22, puffs: CLOUD_PUFF_SHAPES[3]! },
-  // 천정 고고도 구름층 (내부 상공 통과 시에도 지형 시야선 위로 완전 분리)
-  { startAlong: -145, cross: -165, altY: 112.0, speed: 1.42, scale: 2.68, puffs: CLOUD_PUFF_SHAPES[0]! },
-  { startAlong: 135, cross: -135, altY: 116.0, speed: 1.35, scale: 2.84, puffs: CLOUD_PUFF_SHAPES[1]! },
-  { startAlong: -40, cross: 155, altY: 114.5, speed: 1.52, scale: 2.60, puffs: CLOUD_PUFF_SHAPES[2]! },
-];
 
 // 굴뚝 연기 인스탠싱 풀 (중앙 길드 회관 + Tier 2~4 마을 굴뚝 전체 1 draw call, 0-GC)
 export const MAX_SMOKE_PUFFS = 96;
@@ -249,20 +160,6 @@ export function initAmbientState(ctx: SceneContext): void {
   ctx.ambient.animatedFlames = [];
   ctx.ambient.activeBiomeParticleCount = 0;
   ctx.ambient.biomeParticleColorScratch = new Color();
-}
-
-/** 공용 단위 지오메트리를 받고 뭉게구름을 만든다. */
-export function setupClouds(ctx: SceneContext): void {
-  const { root } = ctx.core;
-  const { matCloud } = ctx.materials;
-
-  // 3. 바람 따라 유유히 흘러가는 15개 비대칭 지브리 뭉게구름 (단일 InstancedMesh 1 draw call, 원형 회전 완전 제거)
-  const unitGeos = (ctx.core.unitGeos = getUnitGeometries());
-  const totalCloudPuffs = driftingClouds.reduce((sum, c) => sum + c.puffs.length, 0);
-  const cloudInst = (ctx.ambient.cloudInst = new InstancedMesh(unitGeos.sphere, matCloud, totalCloudPuffs));
-  cloudInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  cloudInst.frustumCulled = false;
-  root.add(cloudInst);
 }
 
 /** 굴뚝 연기 인스턴스를 만든다. */
@@ -665,27 +562,14 @@ export function updateAtmosphereColors(ctx: SceneContext, frame: SceneFrame): vo
   }
 }
 
-/** 연기와 뭉게구름 색을 낮·노을·밤에 맞춘다. */
-export function updateSmokeAndCloudTint(ctx: SceneContext, frame: SceneFrame): void {
+/** 연기 색을 밤에 맞춘다. */
+export function updateSmokeTint(ctx: SceneContext, frame: SceneFrame): void {
   const {
-    cloudDayEmissive, cloudDayTint, cloudNightEmissive, cloudNightTint, cloudSunsetEmissive, cloudSunsetTint,
-    matCloud, matSmoke, smokeDayTint, smokeNightTint,
+    matSmoke, smokeDayTint, smokeNightTint,
   } = ctx.materials;
-  const { nightFactor, sunsetWeight } = frame;
+  const { nightFactor } = frame;
   matSmoke.color.copy(smokeDayTint).lerp(smokeNightTint, nightFactor * 0.78);
   matSmoke.opacity = 0.62 - nightFactor * 0.14;
-  // 낮·노을·밤 하늘 톤에 맞춘 고고도 뭉게구름 색감 (노을 회색화 방지 · 밤 달빛 실버-남색 림 유지)
-  const cloudNightBlend = smoothstep(0.35, 0.95, nightFactor);
-  const cloudDayWeight = Math.max(0, 1 - sunsetWeight * 0.85 - cloudNightBlend);
-  matCloud.color
-    .copy(cloudDayTint)
-    .lerp(cloudSunsetTint, sunsetWeight * 0.72)
-    .lerp(cloudNightTint, cloudNightBlend * 0.74);
-  matCloud.emissive
-    .copy(cloudDayEmissive)
-    .lerp(cloudSunsetEmissive, sunsetWeight)
-    .lerp(cloudNightEmissive, smoothstep(0.32, 0.85, nightFactor));
-  matCloud.emissiveIntensity = cloudDayWeight * 0.12 + sunsetWeight * 0.24 + smoothstep(0.30, 0.92, nightFactor) * 0.42;
 }
 
 /** 모닥불 화염·숯불·불티를 갱신한다. */
@@ -883,40 +767,6 @@ export function updateCelebrationFx(ctx: SceneContext, frame: SceneFrame): void 
       upgradeRingMat.opacity = (1 - u) * 0.85;
     }
   }
-}
-
-/** 뭉게구름을 바람 방향으로 흘린다. */
-export function updateClouds(ctx: SceneContext, frame: SceneFrame): void {
-  const { animMat, animPos, animQuat, animScale } = ctx.core;
-  const { cloudInst } = ctx.ambient;
-  const { elapsed } = frame;
-
-  // 바람 방향(+X, +0.32Z)으로 각자 다른 속도로 외곽 능선 상공을 유유히 흘러가는 18개 비대칭 지브리 뭉게구름 (0-GC, 1 draw call)
-  animQuat.identity();
-  let cloudPuffIdx = 0;
-  for (let ci = 0; ci < driftingClouds.length; ci += 1) {
-    const cl = driftingClouds[ci]!;
-    const rawAlong = cl.startAlong + elapsed * cl.speed;
-    const wrapped = ((((rawAlong + CLOUD_DRIFT_HALF) % CLOUD_DRIFT_SPAN) + CLOUD_DRIFT_SPAN) % CLOUD_DRIFT_SPAN) - CLOUD_DRIFT_HALF;
-    const edgeMargin = CLOUD_DRIFT_HALF - Math.abs(wrapped);
-    const edgeFade = smoothstep(0, 46, edgeMargin);
-    const cx = wrapped * CLOUD_WIND_X + cl.cross * CLOUD_PERP_X;
-    const cz = wrapped * CLOUD_WIND_Z + cl.cross * CLOUD_PERP_Z;
-    const horizDist = Math.hypot(cx, cz);
-    const innerLift = (1 - smoothstep(WORLD_CLOUD_INNER_LIFT_START_RADIUS, WORLD_CLOUD_INNER_LIFT_END_RADIUS, horizDist)) * 12.0;
-    const bobY = Math.sin(elapsed * 0.25 + ci * 1.3) * 0.32;
-    const cloudY = cl.altY + innerLift + bobY;
-    const effScale = cl.scale * Math.max(0.01, edgeFade);
-    for (let pi = 0; pi < cl.puffs.length; pi += 1) {
-      const pf = cl.puffs[pi]!;
-      animPos.set(cx + pf.ox * effScale, cloudY + pf.oy * effScale, cz + pf.oz * effScale);
-      animScale.set(pf.sx * effScale, pf.sy * effScale, pf.sz * effScale);
-      animMat.compose(animPos, animQuat, animScale);
-      cloudInst.setMatrixAt(cloudPuffIdx, animMat);
-      cloudPuffIdx += 1;
-    }
-  }
-  cloudInst.instanceMatrix.needsUpdate = true;
 }
 
 /** 야간 반딧불이를 갱신한다. */
