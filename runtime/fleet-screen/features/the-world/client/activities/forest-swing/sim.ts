@@ -100,8 +100,8 @@ export function createSwingSim(
   let clock = 0;
   let acc = 0;
   let checkpoint = 0;
-  let regrabNode = -1;
-  let regrabWait = 0;
+  /** 방금 놓은 덩굴. 나란히 흔들리며 따라오므로 이번 비행에서는 다시 잡지 않는다. */
+  let releasedNode = -1;
   let from = { s: start.s, y: start.y };
   let phase = 0;
   let queuedRelease = 0;
@@ -180,8 +180,7 @@ export function createSwingSim(
   }
 
   function release(): void {
-    regrabNode = sim.node;
-    regrabWait = 0.55;
+    releasedNode = sim.node;
     sim.mode = "air";
     sim.held = 0;
   }
@@ -234,7 +233,6 @@ export function createSwingSim(
     clock += dt;
     if (sim.mode !== "launch" && sim.mode !== "finale") sim.time += dt;
     sim.held += dt;
-    regrabWait -= dt;
     updateVines(dt);
     switch (sim.mode) {
       case "launch": {
@@ -271,7 +269,7 @@ export function createSwingSim(
           sim.vs = JUMP_VS;
           sim.vy = JUMP_VY;
           sim.held = 0;
-          regrabNode = -1;
+          releasedNode = -1;
           events.released = true;
         }
         break;
@@ -316,7 +314,7 @@ export function createSwingSim(
           break;
         }
         for (let i = 0; i <= last; i += 1) {
-          if ((i === regrabNode && regrabWait > 0) || !canGrab(i)) continue;
+          if (i === releasedNode || !canGrab(i)) continue;
           if (touchesVine(i, sim.s, sim.y)) {
             grab(i);
             return;
