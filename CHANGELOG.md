@@ -5,6 +5,64 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.384.0] - 2026-12-28
+
+### fleet-console
+
+#### Added
+- Glide off the canyon cliffs in The World through three challenges, from a gentle first flight to a thunderstorm. Winning earns five new accessories.
+- When you connect to another fleet with an access link, its SSH servers and WSL Consoles now appear too, and you can talk to the Commodores there. Devices you already paired reach them without pairing again, with the same access they have to that computer, as long as its Desktop app is running. Update Fleet on both sides.
+- In The World's ancient forest, swing from vine to vine between giant trees and ring three bells, each harder to reach than the last. Every tier rewards you with its own collectible outfit pieces.
+- Surf back to the naval base in The World. Three tiers lead from gentle swell to a collapsing storm tunnel, with five accessories to earn.
+- In The World, bring Commodores along with "Walk together" to race a lotus dragon boat across the Firefly Wetland. Beat the drum in time so they row as one through three tiers, from two rival crews to a ghost boat in the night fog, and win epic, legendary and mythic accessories.
+- Bring a Commodore on a walk to the maple forest and jump a giant seesaw together, catching sky lanterns through three tiers that unlock five wearable rewards.
+- Stroll through a new garden south of The World's naval base, with a pond and bridge, a walk-in glasshouse, a bandstand and flower beds lit up at night.
+- The World's naval base plaza now has a star fountain, Admiral and Mongle statues, blossom trees, harbor flags and a waterfront cafe that lights up at night.
+- In The World, a pine trail now leads from the naval base windmill around the back of headquarters to a memorial garden and a lookout pavilion facing the carriers.
+- Take on three sled challenges from The World's snowy summit, from a flag run to a night avalanche chase, and win five new accessories including a frost wolf companion.
+- Bring a Commodore to The World's sunflower farm and fly a hot-air balloon together. Its three challenge stages unlock five new props.
+- Take on three challenge tiers in The World's activities and earn epic, legendary and mythic accessories. Higher tiers shine brighter.
+
+#### Changed
+- Firs on The World's snowy mountain now have drooping, needled branches under clumped snow, and the foothills break into snowbanks, melted patches and snow-capped boulders. Ice pillars around the glacial lake stay rooted to the cliff.
+- The World's red canyon has layered, weathered cliffs and buttes, ribbed cactuses, agaves and dry grass.
+- Switch between fleets from the name above the sidebar. A Console connected with an access link is now a fleet of its own, with its own commodores, Admiral and The World, and each fleet comes back the way you left it.
+- Add SSH and WSL machines from the + menu, and connect other fleets separately. Machine names appear only when a machine is off or two commodores share a name.
+- A disconnected or stopped machine shows its name, what happened and one clear action, and can be turned on right there.
+- The World's ancient forest looks properly ancient: gnarled mossy roots, weathered carved ruins and bear guardian, graceful deer, and richer mushrooms and undergrowth, with carvings that glow at night.
+- The maple observatory hill in The World has leafier trees, drifts of fallen leaves and silver grass, with a more finely built observatory, steps and lanterns.
+- The World's brook is now clear enough to see the pebbles on its bed, and meadow trees, rocks, cattails, bridge stones and wall ivy have a more natural shape.
+- The World now has detailed grass, soil and leaf litter underfoot, and paths with raised stones and natural grassy edges in every region.
+- The World's horizon now rises into mountains that match each region, from snowy peaks to red mesas and autumn hills, under full clouds that change color with the time of day.
+- The World's Hot Spring Woods now has finely gilled giant mushrooms, mossy boulders and ferns, and clear bath water that shows its stone floor and mirrors the lanterns at night.
+- Visit a rebuilt sunflower farm in The World, with detailed flowers, a new barn and windmill, and flowers that dip so your Admiral stays in view.
+- Give The World villages fitted stone walls, detailed backs and sides on every building, and cozier yards with garden beds, picket fences and firewood.
+- The World's firefly wetland now has trailing willows, layered lotus flowers and a clear lake that reflects the pavilion and lanterns.
+
+#### Fixed
+- A machine with an older version stays on the phone's home list and says that it needs an update.
+- After another fleet ends your connection, Reconnect works from its SSH and WSL machines too, and a new access link opens the fleet right away.
+- The World no longer loses smoothness when several place signs are in view, such as at the naval base.
+- Commodores on an SSH server no longer tell you to connect Chrome, which only works on your own computer.
+- Leaving The World after talking to a Commander now keeps that Commander in the chat, and the Objectives button in a Commodore's World chat opens again.
+
+### fleet-desktop
+
+#### Added
+- Add a WSL Console from the same window as SSH servers on Windows. Fleet installs, starts and connects it in one step, and the distribution no longer needs build tools.
+
+#### Changed
+- Desktop now installs Fleet Core on this computer and in WSL, keeping existing conversations, objectives and settings. Open these Consoles in the Fleet app because they no longer serve a browser interface.
+- SSH servers and WSL distributions now keep a separate folder for each computer that connects to them, so Consoles from different computers no longer get in each other's way. If commodores are already there, Fleet asks once whether to move them over with their conversations and settings or to start fresh. Servers you connected before this update get the same question, and nothing moves until you choose.
+- The Console now opens in an ordinary window with system buttons, so you can move, resize, maximize and snap it like any other app. The Admiral hops into the window when it opens and back out when it closes.
+- On Windows, Fleet opens on the Console you used last instead of asking where to start. WSL Consoles that were on when you quit start again, and ones you stopped stay off.
+
+#### Fixed
+- The close button now lines up with the sidebar icons, whether the sidebar is open or collapsed.
+- Clicking a Commodore on another machine now opens that conversation the first time, instead of showing the Admiral until you click again.
+- SSH and WSL machines you added no longer disappear from Desktop after their saved list fails to load once.
+- Dragging the Fleet window on Mac no longer stutters, tears or falls far behind the pointer.
+
 ## [1.383.0] - 2026-12-28
 
 ### fleet-console
