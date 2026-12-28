@@ -2,8 +2,10 @@ import { Color, DoubleSide, Group, InstancedMesh, LOD, Mesh, MeshStandardMateria
 import { disposeObjectTree } from "../../../instanced-buckets.js";
 import { createTreeMaterial } from "../../../meadow-tree-models.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
+import { addContactShadow } from "../../../scene/scene-props.js";
 import { addGrassClearBox, addGrassClearZone } from "../../../scene/scene-spatial.js";
 import { addTree } from "../../../scene/scene-vegetation.js";
+import { createNavalTrees, type NavalTreeSite } from "../greens.js";
 import { NAVAL_BASE_LAYOUT } from "../layout.js";
 import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "../materials.js";
@@ -21,6 +23,12 @@ const { plazaY } = NAVAL_BASE_LAYOUT;
 // 정원 안 어디서나 가까운 모델을 쓰고, 성벽 밖에서는 윤곽만 남긴다.
 const MID = 98;
 const FAR = 215;
+
+// 전나무와 꽃나무는 가로수와 같은 기지 모델로 심는다. 키와 가림 높이는 초원 나무와 같다.
+const BASE_TREES = { pine: { kind: "Fir", height: 4.16, crown: 1.38, from: 0.72, to: 4.85 },
+  blossom: { kind: "Pear", height: 3.35, crown: 1.72, from: 0.95, to: 4.65 } } as const;
+const baseTrees = GARDEN_TREES.flatMap(([x, z, scale, kind]) => kind === "pine" || kind === "blossom"
+  ? [{ x, z, scale, ...BASE_TREES[kind] }] : []);
 
 function finish(name: string, surfaces: NavalMaterials, night: { value: number }): MeshStandardMaterial {
   const mat = name === "glass" ? new MeshStandardMaterial() : surfaces[name as NavalSurface]?.clone() ?? new MeshStandardMaterial();
@@ -147,18 +155,30 @@ export const garden: NavalBaseStructure = {
     // 피아노와 연주석
     { x: BANDSTAND.x + 2, z: BANDSTAND.z - 0.1, r: 1.35 }, { x: BANDSTAND.x - 2.4, z: BANDSTAND.z + 1.1, r: 0.6 },
     ...pergolaFeet, ...bridgePosts,
+    ...baseTrees.map(({ x, z, scale }) => ({ x, z, r: 0.42 * scale })),
     ...GARDEN_LAMPS.map(({ x, z }) => ({ x, z, r: 0.26 })),
     ...GARDEN_BENCHES.flatMap(([x, z, yaw]) => [-0.6, 0, 0.6].map(t => ({ x: x + t * Math.cos(yaw), z: z + t * Math.sin(yaw), r: 0.36 }))),
   ],
   occluders: [
     { ...GREAT_OAK, radius: 1.1, height: 5, kind: "tree" },
     { ...GREAT_OAK, radius: 5.4, minY: 5.6, height: 14, kind: "tree" },
+    ...baseTrees.flatMap(({ x, z, scale, crown, from, to }) => [
+      { x, z, radius: 0.44 * scale, minY: 0, height: 1.65 * scale, kind: "tree" as const },
+      { x, z, radius: crown * scale, minY: from * scale, height: to * scale, kind: "tree" as const },
+    ]),
   ],
   build(ctx, buckets, parent) {
     const { materials, release } = acquireNavalMaterials();
     const night = ctx.core.meadowNightUniform;
     clearLawn(ctx);
-    for (const [x, z, scale, kind] of GARDEN_TREES) addTree(ctx, buckets, parent, x, z, scale, kind);
+    for (const [x, z, scale, kind] of GARDEN_TREES) {
+      if (kind !== "pine" && kind !== "blossom") addTree(ctx, buckets, parent, x, z, scale, kind);
+    }
+    const treeSites = baseTrees.map(({ x, z, scale, kind, height }): NavalTreeSite => {
+      addContactShadow(ctx, buckets, x, z, 1.44 * scale, 1.44 * scale, 0, 0.004);
+      addGrassClearZone(ctx, x, z, 1.22 * scale);
+      return { kind, x, z, y: ctx.terrain.sampleBaseHeight(x, z) - 0.11 * scale, height: height * scale, yaw: x * 1.7 + z };
+    });
     const glow = ctx.architecture.lampGroundAnchors;
     // 포장이 바닥보다 조금 높아 빛무리도 그 위에 얹는다.
     const paved = plazaY + 0.07;
@@ -220,9 +240,15 @@ export const garden: NavalBaseStructure = {
       parent.add(near);
       ctx.core.options?.onAssetMounted?.(near);
     }
+    async function mountTrees(): Promise<void> {
+      const trees = await createNavalTrees(ctx, treeSites);
+      if (disposed) return disposeObjectTree(trees);
+      parent.add(trees);
+      ctx.core.options?.onAssetMounted?.(trees);
+    }
     // 먼 윤곽을 먼저 걸어 두고 자세한 모델로 바꾼다.
     void mount("garden-far", FAR, false)
-      .then(() => Promise.all([mount("garden-mid", MID, false), mount("garden", 0, true), mountFlora()]))
+      .then(() => Promise.all([mount("garden-mid", MID, false), mount("garden", 0, true), mountFlora(), mountTrees()]))
       .catch((error: unknown) => {
         if (!disposed) console.warn("[the-world] South garden", error);
       });
