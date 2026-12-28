@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import inspector from "node:inspector/promises";
+import { Worker } from "node:worker_threads";
 import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -565,9 +567,47 @@ it("migrates legacy 0.1.3 owner-keyed session records to the caller's trusted gr
     .rejects.toThrow("chrome_tab_outside_group");
 });
 
-it("evaluates javascript_tool with fleet-browser parity for top-level await, return, sync code, async IIFEs, and error propagation", async () => {
+// Evaluates in an idle worker. When GC collects an awaitPromise handler, V8 sends a failure reply; for a session on
+// the evaluated thread that reply runs JS inside GC and aborts Node 22. An idle worker also has no frames of its own
+// on the stack, so parse errors look like they do in a page.
+async function idleWorkerInspector() {
   const session = new inspector.Session();
   session.connect();
+  const attached = new Promise<string>((resolve) => {
+    session.once("NodeWorker.attachedToWorker", ({ params }) => resolve(params.sessionId));
+  });
+  await session.post("NodeWorker.enable", { waitForDebuggerOnStart: false });
+  const thread = new Worker(`
+    const { parentPort } = require("node:worker_threads");
+    parentPort.on("message", () => {});
+    parentPort.postMessage("ready");
+  `, { eval: true });
+  const [sessionId] = await Promise.all([attached, once(thread, "message")]);
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  session.on("NodeWorker.receivedMessageFromWorker", ({ params }) => {
+    const { id, result, error } = JSON.parse(params.message);
+    const call = pending.get(id);
+    pending.delete(id);
+    if (error) call?.reject(new Error(error.message));
+    else call?.resolve(result);
+  });
+  let lastId = 0;
+  return {
+    post: (method: string, params?: Record<string, unknown>) => new Promise<unknown>((resolve, reject) => {
+      const id = ++lastId;
+      pending.set(id, { resolve, reject });
+      session.post("NodeWorker.sendMessageToWorker", { sessionId, message: JSON.stringify({ id, method, params }) })
+        .catch(reject);
+    }),
+    close: async () => {
+      session.disconnect();
+      await thread.terminate();
+    },
+  };
+}
+
+it("evaluates javascript_tool with fleet-browser parity for top-level await, return, sync code, async IIFEs, and error propagation", async () => {
+  const session = await idleWorkerInspector();
   const w = await worker();
   w.sendCommand.mockImplementation(async (_target: unknown, method: string, params?: Record<string, unknown>) => {
     if (
@@ -603,6 +643,6 @@ it("evaluates javascript_tool with fleet-browser parity for top-level await, ret
     expect(await w.call("javascript_tool", { code: "globalThis.__fcEvalCount" })).toEqual({ value: 1 });
     await w.call("javascript_tool", { code: "delete globalThis.__fcEvalCount" });
   } finally {
-    session.disconnect();
+    await session.close();
   }
 });
