@@ -418,6 +418,10 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "loopback",
     transport: "http",
   },
+  { method: "GET", path: MACHINES_PATH, summary: "List the SSH and WSL machines of this fleet for a paired device: id, name, kind and state. Loopback is 404.", category: "Access", gate: "origin-write", transport: "http" },
+  { method: "POST", path: `${MACHINES_PATH}/:machineId/attach`, summary: "Attach this paired device to one machine. Every contract path is then served under /api/v1/machines/:machineId, sockets included. Loopback is 404.", category: "Access", gate: "origin-write", transport: "http" },
+  { method: "PUT", path: DESKTOP_MACHINES_PATH, summary: "Report the machines the managing Desktop manages. The same path upgrades to the tunnel that carries paired devices' requests to them.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "POST", path: RELAY_SESSIONS_PATH, summary: "Open a remote-grade session for a paired device the managing Desktop relays for; DELETE ends it.", category: "Access", gate: "lock-token", transport: "http" },
   accessGet(
     "/api/v1/remote-hosts",
     "List the other consoles this one can jump to.",
