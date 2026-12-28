@@ -94,8 +94,10 @@ export const WOODS_LANTERNS: readonly (readonly [number, number])[] = [
 export function woodsDeckHeight(x: number, z: number): number | null {
   const dx = x - PAVILION.x;
   const dz = z - PAVILION.z;
-  if (dz * dz + dx * dx < PAVILION.radius ** 2) return PAVILION.floorY;
+  // 원으로 재면 변보다 바깥인 계단 위까지 바닥 높이가 된다. 마주 보는 세 쌍의 변으로 잰다.
   const apothem = PAVILION.radius * Math.cos(Math.PI / 6);
+  const diagonal = Math.abs(dx) * Math.sin(Math.PI / 3) + Math.abs(dz) * 0.5;
+  if (Math.max(Math.abs(dz), diagonal) <= apothem) return PAVILION.floorY;
   if (Math.abs(dx) > PAVILION.stepHalf || dz < 0 || dz > apothem + PAVILION.stepLength) return null;
   const t = Math.min(1, (apothem + PAVILION.stepLength - dz) / PAVILION.stepLength);
   const foot = plazaY + (quays.north.y - plazaY) * Math.max(0, Math.min(1, (-110 - z) / 11));
