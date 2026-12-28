@@ -45,6 +45,9 @@ import {
   Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
+  Line,
+  Points,
+  Sprite,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -984,6 +987,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
   let firstFrameNotified = false;
   let bloomPrewarmed = false;
+  // 블룸은 재질마다 셰이더를 하나씩 더 쓴다. 다 준비될 때까지는 지금 쓰는 직접 렌더를 이어 간다.
+  let bloomReady = false;
+  const warmBloomInBackground = (): void => {
+    if (bloomPrewarmed) return;
+    bloomPrewarmed = true;
+    const pipeline = ensureBloomPipeline();
+    void compileSceneForBloom(pipeline)
+      .then(() => bloomPipeline === pipeline ? prewarmBloomShaders(pipeline) : undefined)
+      .then(() => {
+        if (bloomPipeline === pipeline) bloomReady = true;
+      });
+  };
   let loopStarted = false;
   let renderedFrames = 0;
   let lastRenderNow = -1_000;
@@ -3758,12 +3773,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         || shockwaveTimer > 0
       );
     let activeComposer: EffectComposer | null = null;
-    if (useBloom) {
+    if (useBloom) warmBloomInBackground();
+    if (useBloom && bloomReady) {
       const pipeline = ensureBloomPipeline();
-      if (!bloomPrewarmed) {
-        bloomPrewarmed = true;
-        void prewarmBloomShaders(pipeline);
-      }
       pipeline.bloomPass.enabled = true;
       // 야간에도 창문·등불·반딧불이·모닥불 코어 등 진정한 발광체만 블룸되도록 임계값 상향 유지
       pipeline.bloomPass.threshold = 1.14 - skyLighting.nightFactor * 0.06;
@@ -3773,8 +3785,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       bloomPipeline.bloomPass.enabled = false;
     } else if (!bloomPrewarmed && currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.01) {
       // 해질녘 진입 직전에 비동기로 블룸 셰이더를 선컴파일해 첫 블룸 프레임 스톨을 예방한다.
-      bloomPrewarmed = true;
-      void prewarmBloomShaders(ensureBloomPipeline());
+      warmBloomInBackground();
     }
 
     syncViewProjAndDecorFrustum();
@@ -5074,7 +5085,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     lastRenderStats.geometries = renderer.info.memory.geometries;
     lastRenderStats.textures = renderer.info.memory.textures;
     lastRenderStats.programs = renderer.info.programs?.length ?? 0;
-    lastRenderStats.bloomEnabled = useBloom;
+    lastRenderStats.bloomEnabled = activeComposer !== null;
 
     const auraPerf = villageAura.getPerfStats();
     worldPerfStatsScratch.graphicsQuality = currentGraphicsQuality;
@@ -5082,7 +5093,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     worldPerfStatsScratch.triangles = lastRenderStats.triangles;
     worldPerfStatsScratch.geometries = lastRenderStats.geometries;
     worldPerfStatsScratch.textures = lastRenderStats.textures;
-    worldPerfStatsScratch.bloomEnabled = useBloom;
+    worldPerfStatsScratch.bloomEnabled = activeComposer !== null;
     worldPerfStatsScratch.activeSmokeCount = meadow.getActiveSmokeCount() + auraPerf.activeSmokeCount;
     worldPerfStatsScratch.activeAuraVillages = auraPerf.activeAuraVillages;
     worldPerfStatsScratch.activeLanternCount = auraPerf.activeLanternCount;
@@ -5094,6 +5105,37 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (shouldRunLoop() && rafId === 0) {
       rafId = requestAnimationFrame(tick);
     }
+  };
+
+  // 장면 전체를 한 번에 맡기면 셰이더 소스를 만드는 동안 화면이 멈춘다. 프레임마다 조금씩 나눠 맡긴다.
+  const compileSceneForBloom = async (pipeline: BloomComposerPipeline): Promise<void> => {
+    const seen = new Set<string>();
+    const queue: Object3D[] = [];
+    scene.traverse((object) => {
+      if (!(object instanceof Mesh || object instanceof Points || object instanceof Line || object instanceof Sprite)) return;
+      const variant = object instanceof InstancedMesh ? (object.instanceColor ? "tinted" : "instanced") : object.type;
+      let fresh = false;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        const key = `${material.uuid}:${variant}:${object.receiveShadow}:${Object.keys(object.geometry.attributes).join()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        fresh = true;
+      }
+      if (fresh) queue.push(object);
+    });
+    const pending: Promise<unknown>[] = [];
+    while (queue.length > 0) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+      if (disposed || contextLost || bloomPipeline !== pipeline) return;
+      const until = performance.now() + 6;
+      const previous = renderer.getRenderTarget();
+      renderer.setRenderTarget(pipeline.msaaTarget);
+      do {
+        pending.push(renderer.compileAsync(queue.pop()!, camera, scene).catch(() => {}));
+      } while (queue.length > 0 && performance.now() < until);
+      renderer.setRenderTarget(previous);
+    }
+    await Promise.all(pending);
   };
 
   const prewarmBloomShaders = (pipeline: BloomComposerPipeline): Promise<void> => {
@@ -5352,6 +5394,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       let warmBloom: BloomComposerPipeline | null = null;
       if (currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.02) {
         bloomPrewarmed = true;
+        bloomReady = true;
         warmBloom = ensureBloomPipeline();
         tasks.push(prewarmBloomShaders(warmBloom));
       }
@@ -5638,6 +5681,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     initialBuildingsReady = false;
     firstFrameNotified = false;
     bloomPrewarmed = false;
+    bloomReady = false;
     disposeEnvironmentAndBloom();
     if (!rendererDisposedForContextLoss) {
       // Three.js WebGLObjects.dispose()는 InstancedMesh의 onInstancedMeshDispose 리스너를 제거하지 않으므로,
@@ -6022,10 +6066,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       if (shadowsOn) {
         markShadowDirty(4);
-        if (!bloomPrewarmed && !disposed && !contextLost) {
-          bloomPrewarmed = true;
-          void prewarmBloomShaders(ensureBloomPipeline());
-        }
+        if (!disposed && !contextLost) warmBloomInBackground();
       }
       syncSize();
     },
