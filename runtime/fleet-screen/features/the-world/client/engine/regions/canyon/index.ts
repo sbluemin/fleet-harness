@@ -1,20 +1,22 @@
-import { Color, Group, Mesh } from "three";
+import { Color, Group, Mesh, type BufferGeometry } from "three";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
 import { REGION_BLEND } from "../region-field.js";
 import { REGION_RADIUS } from "../region-layout.js";
 import { buildBridgeGeometry, createBridgeMaterial } from "./canyon-bridge.js";
-import { buildDressing } from "./canyon-dressing.js";
+import { buildDressing, buildPlants } from "./canyon-dressing.js";
+import { instances, mountKit } from "./canyon-kit.js";
 import {
   BOULDERS,
   BRIDGE_POSTS,
   COLLIDERS,
+  GRAVEL,
   LAMP_POSTS,
   LANDMARKS,
   OCCLUDERS,
   PATHS,
   WATER_ROCKS,
 } from "./canyon-layout.js";
-import { buildFarRockGeometry, buildNearRockGeometries, createRockMaterial } from "./canyon-rock.js";
+import { buildFarCliffGeometry, buildLandmarkRockGeometry, buildNearRock, createRockMaterial } from "./canyon-rock.js";
 import {
   GORGE_WATER_Y,
   PLATEAU_Y,
@@ -56,7 +58,7 @@ function canyonTint(x: number, z: number, y: number, out: Color): number {
   return edge > 0 ? Math.min(1, shown / edge) : 0;
 }
 
-function rockMesh(geometry: ReturnType<typeof buildFarRockGeometry>, material: Mesh["material"], castShadow: boolean): Mesh {
+function rockMesh(geometry: BufferGeometry, material: Mesh["material"], castShadow: boolean): Mesh {
   const mesh = new Mesh(geometry, material);
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
@@ -65,21 +67,32 @@ function rockMesh(geometry: ReturnType<typeof buildFarRockGeometry>, material: M
 
 function createFar(ctx: RegionStageContext): RegionStage {
   const root = new Group();
-  root.add(rockMesh(buildFarRockGeometry(ctx.groundHeight), createRockMaterial(ctx.uniforms), true));
+  const rock = createRockMaterial(ctx.uniforms);
+  root.add(rockMesh(buildFarCliffGeometry(ctx.groundHeight), rock.material, true));
+  mountKit(ctx, root, true, (kit) => root.add(rockMesh(buildLandmarkRockGeometry(kit, ctx.groundHeight), rock.material, true)));
   const water = createWaterMaterial(ctx.uniforms, ctx.placement.x, ctx.placement.z);
   root.add(new Mesh(buildFallsGeometry(), water.material));
   return {
     root,
     update: ({ dt }) => water.advance(dt, ctx.isReducedMotion()),
+    dispose: () => rock.dispose(),
   };
 }
 
 function createNear(ctx: RegionStageContext): RegionStage {
   const root = new Group();
   const rock = createRockMaterial(ctx.uniforms);
-  for (const geometry of buildNearRockGeometries(ctx.groundHeight, BOULDERS, WATER_ROCKS)) {
-    root.add(rockMesh(geometry, rock, true));
-  }
+  mountKit(ctx, root, false, (kit) => {
+    const { geometries, feet } = buildNearRock(kit, ctx.groundHeight, BOULDERS, WATER_ROCKS);
+    for (const geometry of geometries) root.add(rockMesh(geometry, rock.material, true));
+    const gravel = GRAVEL.map((p) => ({ x: p.x, y: ctx.groundHeight(p.x, p.z), z: p.z, turn: p.turn, scale: p.size * 0.62 }));
+    const piles = [...feet, ...gravel];
+    root.add(
+      instances(kit.geometry("Scree0"), rock.material, piles.filter((_, i) => i % 2 === 0), false),
+      instances(kit.geometry("Scree1"), rock.material, piles.filter((_, i) => i % 2 === 1), false),
+      buildPlants(ctx, kit),
+    );
+  });
   const bridge = createBridgeMaterial(ctx.materials.woodLight);
   root.add(rockMesh(buildBridgeGeometry(), bridge.material, true));
   root.add(buildDressing(ctx));
@@ -95,6 +108,7 @@ function createNear(ctx: RegionStageContext): RegionStage {
       water.advance(dt, reduced);
       bridge.update(elapsed, reduced);
     },
+    dispose: () => rock.dispose(),
   };
 }
 
