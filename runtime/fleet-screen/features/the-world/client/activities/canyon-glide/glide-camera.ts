@@ -43,7 +43,7 @@ export function createGlideCamera(offsetX: number, offsetZ: number) {
         const x = s.x - fx * d;
         const z = s.z - fz * d;
         const y = s.y + 1.4 + rise * k;
-        if (glideBlocked(x, y - 0.3, z, 0.7, 0.6)) {
+        if (glideBlocked(x, y - 0.3, z, 0.7, 0.6) || glideFloor(x, z) > y + 2) {
           open = Math.max(2.4, d - 1);
           break;
         }

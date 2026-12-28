@@ -3,7 +3,7 @@
  * 코를 숙이면 빨라지고, 들면 그 속도로 솟았다가 느려진다. 느린 채 버티면 돛이 풀려 내려앉는다.
  */
 import { BULLSEYE, TOWER, type GlideCourse, type GlideRing } from "./glide-courses.js";
-import { glideBlocked, glideFloor, glideOverWater } from "./glide-space.js";
+import { glideBlocked, glideFloor, glideOverWater, glideWall } from "./glide-space.js";
 
 const GRAVITY = 9.8;
 const TRIM_SPEED = 11.5;
@@ -131,7 +131,7 @@ function bounce(s: GlideState, ox: number, oy: number, oz: number): boolean {
       for (const d of [2.5, 5, 8]) {
         const x = ox + Math.sin(yaw) * d;
         const z = oz + Math.cos(yaw) * d;
-        if (glideBlocked(x, oy, z) || glideFloor(x, z) > oy) open = false;
+        if (glideBlocked(x, oy, z) || glideFloor(x, z) > oy || (d < 3 && glideWall(x, oy, z))) open = false;
       }
       if (!open) continue;
       if (s.dazed <= 0) {
@@ -263,30 +263,21 @@ function walk(s: GlideState, course: GlideCourse, input: GlideInput, dt: number)
     finish(s, course, "strayed", null);
     return;
   }
-  const floor = glideFloor(s.x, s.z);
-  if (s.y <= floor + 0.1) {
-    const cliff = floor - glideFloor(ox, oz) > 0.8 || floor - s.y > 0.8;
-    const wet = glideOverWater(s.x, s.z);
-    if (cliff) {
-      if (bounce(s, ox, oy, oz)) return;
-      s.x = ox;
-      s.z = oz;
-      s.crashed = true;
-      finish(s, course, "rock", null);
-    } else {
-      s.y = floor;
-      s.landed = !wet;
-      s.crashed = wet;
-      finish(s, course, wet ? "water" : "offTarget", null);
-    }
-    return;
-  }
-  if (glideBlocked(s.x, s.y, s.z)) {
+  if (glideBlocked(s.x, s.y, s.z) || glideWall(s.x, s.y, s.z)) {
     if (bounce(s, ox, oy, oz)) return;
     s.x = ox;
     s.y = oy;
     s.z = oz;
     s.crashed = true;
     finish(s, course, "rock", null);
+    return;
+  }
+  const floor = glideFloor(s.x, s.z);
+  if (s.y <= floor + 0.1) {
+    const wet = glideOverWater(s.x, s.z);
+    s.y = floor;
+    s.landed = !wet;
+    s.crashed = wet;
+    finish(s, course, wet ? "water" : "offTarget", null);
   }
 }
