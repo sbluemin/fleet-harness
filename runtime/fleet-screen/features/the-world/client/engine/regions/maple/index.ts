@@ -1,6 +1,8 @@
 import { Group } from "three";
 import { createInstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { RegionStage, RegionStageContext, WorldRegionDefinition } from "../region-contract.js";
+import { addSeesawCourt } from "../../../activities/maple-seesaw/court.js";
+import { courtPoint } from "../../../activities/maple-seesaw/court-layout.js";
 import { addGrove, addShrubs, fallenLeaves } from "./grove.js";
 import { addLookout } from "./lookout.js";
 import { COLLIDERS, GROUND, hill, LAMPS, OCCLUDERS, PATHS } from "./maple-layout.js";
@@ -33,12 +35,14 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const leaves = fallenLeaves(ctx);
   const { root: building, dome } = observatory(ctx, false);
   const home = dome.rotation.y;
-  root.add(building, deck, leaves);
+  const court = addSeesawCourt(ctx);
+  root.add(building, deck, leaves, court.root);
   let phase = 0;
   return {
     root,
     update(frame) {
       nearDrawnAt.set(ctx, frame.elapsed);
+      court.update();
       leaves.visible = frame.edgeDistance < 12 && frame.snow < 0.55;
       if (!ctx.isReducedMotion() && frame.edgeDistance < 60) {
         phase += frame.dt * 0.1;
@@ -59,6 +63,7 @@ export const mapleRegion: WorldRegionDefinition = {
     { id: "maple-observatory", ...hill(0, -2) },
     { id: "maple-lookout", ...hill(-10, 8) },
     { id: "maple-star-chart", ...hill(5, 7.5) },
+    { id: "maple-seesaw", ...courtPoint(0, 2.6) },
   ],
   createFar,
   createNear,

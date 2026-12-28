@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, Color, type Group, InstancedMesh, Obje
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import { plantTrees, preloadTrees, treeMaterials } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
+import { COURT_PATH } from "../../../activities/maple-seesaw/court-layout.js";
 import { LAMPS, noise, PATHS, TREES } from "./maple-layout.js";
 
 const shadow = { castShadow: true, receiveShadow: true };
@@ -29,6 +30,7 @@ export function addShrubs(b: InstancedBucketBuilder, ctx: RegionStageContext): v
       const offset = (id % 2 ? 1 : -1) * (4.7 + noise(id, 61) * 1.3);
       const x = a.x + dx * t + dz * offset / length;
       const z = a.z + dz * t - dx * offset / length;
+      if (COURT_PATH.some((p) => Math.hypot(x - p.x, z - p.z) < 3.2)) continue;
       if (LAMPS.every((p) => Math.hypot(x - p.x, z - p.z) > 1.8)) addShrub(b, ctx, x, z, id);
     }
   }
