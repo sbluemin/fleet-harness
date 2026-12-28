@@ -141,7 +141,9 @@
   inset: 0;
   height: 100%;
 }
-.the-world-prop-art.is-stage canvas { inset: -30%; width: 160%; height: 160%; max-width: none; filter: none; }
+.the-world-prop-art.is-stage canvas { inset: -26%; width: 152%; height: 152%; max-width: none; filter: none; pointer-events: none; }
+/* 빛이 퍼져도 이름과 버튼은 그 위에 남는다. */
+.the-world-prop-art.is-stage ~ * { position: relative; z-index: 1; }
 .the-world-prop-art canvas[data-painted] + :is(img, svg) { visibility: hidden; }
 .the-world-prop-art :is(img, canvas) {
   display: block;
