@@ -1462,7 +1462,8 @@ function applySharedThemePalette(
       SCRATCH_C.setHex(palette.blossomSnowNightHex);
       SCRATCH_B.lerp(SCRATCH_C, effectiveSnow);
     }
-    SCRATCH_A.lerp(SCRATCH_B, night * 0.86);
+    // 밤하늘 조명이 이미 어둡게 하므로 색은 조금만 식혀, 꽃 뭉치가 검게 뭉치지 않게 한다.
+    SCRATCH_A.lerp(SCRATCH_B, night * 0.30);
   }
   blossomMat.color.copy(SCRATCH_A);
   blossomMat.roughness = 0.88 - rain * 0.14 + effectiveSnow * 0.04;
@@ -1479,7 +1480,7 @@ function applySharedThemePalette(
   }
   if (night > 0.003) {
     SCRATCH_B.setHex(palette.leafNightHex);
-    SCRATCH_A.lerp(SCRATCH_B, night * 0.84);
+    SCRATCH_A.lerp(SCRATCH_B, night * 0.45);
   }
   leafMat.color.copy(SCRATCH_A);
 
@@ -1512,6 +1513,8 @@ function applySharedThemePalette(
   lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.72);
   lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.38;
   // 등불 아래 목재 아치·석재 주춧돌에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
+  // 가지에 걸린 등불이 꽃 안쪽을 물들인다.
+  blossomMat.emissiveIntensity = nightGlow * 0.30;
   woodMat.emissiveIntensity = nightGlow * 0.22;
   stoneMat.emissiveIntensity = nightGlow * 0.12;
 }
@@ -1551,6 +1554,8 @@ function acquireSharedThemeMaterials(theme: LanternArchTheme): SharedLanternArch
     blossomMat: markSharedMaterial(
       new MeshStandardMaterial({
         color: palette.blossomClearHex,
+        emissive: 0x8a5a62,
+        emissiveIntensity: 0,
         vertexColors: true,
         roughness: 0.88,
         metalness: 0.0,
