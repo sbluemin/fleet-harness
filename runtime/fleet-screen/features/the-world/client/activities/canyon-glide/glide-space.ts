@@ -9,7 +9,7 @@ const ROCKS = [...BUTTES, ...ISLANDS, ...MOUTH_PILLARS, FALLS_PILLAR];
 const BODY = 0.7;
 /** 발에서 돛 꼭대기까지. */
 const SAIL = 2;
-const WALL_REACH = 1.4;
+const WALL_REACH = 1.9;
 
 /** 돌문의 가운데 줄. 바위 모양(`addArch`)과 같은 식이다. */
 const ARCH_LINE = Array.from({ length: 25 }, (_, i) => {
@@ -33,10 +33,10 @@ export function glideFloor(x: number, z: number): number {
 }
 
 /** 바로 곁에 솟은 벼랑이 있는지. 바위 면이 튀어나온 만큼 벽보다 먼저 닿는다. */
-export function glideWall(x: number, y: number, z: number): boolean {
+export function glideWall(x: number, y: number, z: number, reach = WALL_REACH, rise = 1.6): boolean {
   for (let i = 0; i < 8; i += 1) {
     const a = (i / 8) * Math.PI * 2;
-    if (glideFloor(x + Math.cos(a) * WALL_REACH, z + Math.sin(a) * WALL_REACH) > y + 1.6) return true;
+    if (glideFloor(x + Math.cos(a) * reach, z + Math.sin(a) * reach) > y + rise) return true;
   }
   return false;
 }

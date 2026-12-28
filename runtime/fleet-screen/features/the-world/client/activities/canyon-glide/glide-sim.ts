@@ -131,7 +131,7 @@ function bounce(s: GlideState, ox: number, oy: number, oz: number): boolean {
       for (const d of [2.5, 5, 8]) {
         const x = ox + Math.sin(yaw) * d;
         const z = oz + Math.cos(yaw) * d;
-        if (glideBlocked(x, oy, z) || glideFloor(x, z) > oy || (d < 3 && glideWall(x, oy, z))) open = false;
+        if (glideBlocked(x, oy, z) || glideWall(x, oy, z)) open = false;
       }
       if (!open) continue;
       if (s.dazed <= 0) {
@@ -140,9 +140,9 @@ function bounce(s: GlideState, ox: number, oy: number, oz: number): boolean {
         s.speed = Math.max(STALL_SPEED + 1.5, s.speed * 0.7);
       }
       s.dazed = 0.7;
-      s.x = ox;
-      s.y = oy;
-      s.z = oz;
+      s.x = ox + Math.sin(yaw) * 0.5;
+      s.y = oy + 0.2;
+      s.z = oz + Math.cos(yaw) * 0.5;
       s.yaw = yaw;
       s.bank = 0;
       s.slope = Math.max(s.slope, 0.12);
