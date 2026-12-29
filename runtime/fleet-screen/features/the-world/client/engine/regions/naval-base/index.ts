@@ -19,7 +19,10 @@ export const navalRegion: WorldRegionDefinition = {
   id: "harbor",
   ground: navalGround,
   lamps: NAVAL_PIER_LIGHTS.map(({ x, side }) => toHarborLocal({ x, z: layout.pier.z + side * 2.73 })),
-  colliders: grove.map(([x, z]) => ({ ...toHarborLocal({ x, z }), r: 0.46 })),
+  colliders: [
+    ...grove.map(([x, z]) => ({ ...toHarborLocal({ x, z }), r: 0.46 })),
+    { ...toHarborLocal(layout.pier.cannon), r: layout.pier.cannon.radius },
+  ],
   landmarks: [
     { id: "harbor-pier", ...toHarborLocal(layout.pier) },
     { id: "harbor-lighthouse", ...toHarborLocal(layout.signalTower.approach) },
