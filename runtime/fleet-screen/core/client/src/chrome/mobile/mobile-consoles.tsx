@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/protocol/desktop/console-section";
 
+import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
@@ -28,7 +29,6 @@ import {
   usePendingServerJump,
 } from "../../runtime/server-navigation.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { focusObjective } from "../../integration/store.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
 
@@ -64,16 +64,14 @@ export function useMobileConsoleArrival(): void {
     if (!jump) return;
     const commodore = commodores.find((row) => row.commodoreId === jump.commodoreId);
     if (!commodore) return;
-    const objective = jump.commanderId
-      ? state.objectiveRecords.find((record) => record.id === jump.commanderId && record.commodoreId === commodore.commodoreId)
-      : undefined;
-    if (objective) {
+    const record = state.objectiveRecords.find((item) => item.id === jump.commanderId);
+    // 시작하지 않은 목표에는 기록이 없다. 그때 어디로 갈지는 여는 쪽이 정한다.
+    if (jump.commanderId && (!record || record.commodoreId === commodore.commodoreId)) {
       setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
       selectMobileCommodore(commodore.commodoreId);
       const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
       setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null);
-      setMobileDestination({ kind: "home" });
-      focusObjective(objective.id);
+      openCommanderOnPhone(commodore.commodoreId, jump.commanderId);
       return;
     }
     openMobileHomeCommodore(commodore);

@@ -89,11 +89,12 @@ export function applySearchParams(
   notifyConsoleLocationChanged();
 }
 
-export function navigateConsoleRoute(pathname: string, search = window.location.search): void {
-  if (navigate) navigate({ pathname, search }, { replace: false });
+export function navigateConsoleRoute(pathname: string, search = window.location.search, replace = false): void {
+  if (navigate) navigate({ pathname, search }, { replace });
   else {
     const nextUrl = `${routeBase}${pathname}${search}`;
-    window.history.pushState(null, "", nextUrl);
+    if (replace) window.history.replaceState(null, "", nextUrl);
+    else window.history.pushState(null, "", nextUrl);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }
 }
