@@ -12,6 +12,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import { CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { isPhoneTouchEnterNewline } from "../../../execution/client/composer-primitives/input.js";
 import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
@@ -105,7 +106,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   // 돌아오면 상세보다 나중에 Esc 층을 등록해, 처음처럼 이 서랍부터 접힌다.
   const [front, setFront] = useState(!behind);
   useLayoutEffect(() => setFront(!behind), [behind]);
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective ?? here?.openObjective, navigation?.openCommodore ?? board?.openCommodore ?? here?.openCommodore ?? openCommodoreConversation);
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, navigation?.openObjective ?? (here ? (id) => here.openObjective(id, commodoreId) : undefined), navigation?.openCommodore ?? board?.openCommodore ?? here?.openCommodore ?? openCommodoreConversation);
   const [error, setError] = useState<string | null>(null);
   const stopLabel = t("commandBoard.chat.stopReply");
   const [stopping, setStopping] = useState(false);
@@ -115,12 +116,12 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       ? run.turn.turnId : undefined;
   const turnId = navigation && open ? ownTurn(view?.run) : undefined;
   const stopTurn = async () => {
-    if (!turnId || stopping || server !== getActiveServer() ||
+    if (!turnId || stopping || !isServerLive(server) ||
       ownTurn(readCommodore(commodoreId, server).view?.run) !== turnId) return;
     setStopping(true);
     setError(null);
     try {
-      await stopCommodore(commodoreId);
+      await stopCommodore(commodoreId, server);
     } catch (caught) {
       setError(ct("commodore.failed", { code: caught instanceof Error ? caught.message : "failed" }));
     } finally {
@@ -159,8 +160,8 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const position = decisionsOnly ? "decisions" : "conversation";
 
   useEffect(() => {
-    void loadCommodore(commodoreId);
-    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
+    void loadCommodore(commodoreId, false, server);
+    if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
   }, [commodoreId, server]);
 
   // 같은 목표를 다시 눌러도 요청마다 한 번만 적용한다. 이후 필터 변경과 접힘은 그대로 둔다.
@@ -264,7 +265,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       if (restoring.current.pages < 10) {
         restoring.current.pages++;
         setLoadingOlder(true);
-        void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
+        void loadTranscript(commodoreId, { older: true, server }).finally(() => setLoadingOlder(false));
         return;
       }
     }
@@ -321,7 +322,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     input.current?.focus({ preventScroll: true });
     try {
       await draft.send(onDispatch ?? (async (body) => {
-        const receipt = await dispatchObjectivePrompt(commodoreId, id, body);
+        const receipt = await dispatchObjectivePrompt(commodoreId, id, body, server);
         recordCardInstruction(cardDraftKey(commodoreId, id), receipt, server);
       }), preset);
       if (!list.current || !drawer.read().open || drawer.read().decisionsOnly) return;
@@ -390,7 +391,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
                 prependHeight.current = hasMore && list.current ? list.current.scrollHeight : null;
                 setLoadingOlder(true);
                 followTop.current = null;
-                try { await loadTranscript(commodoreId, { older: hasMore }); } finally { setLoadingOlder(false); }
+                try { await loadTranscript(commodoreId, { older: hasMore, server }); } finally { setLoadingOlder(false); }
               }}>{transcriptError ? t("commandBoard.chat.retry") : ct("commodore.log.older")}</button>}
           {!rows.length && <p className="command-board-chat-empty">{decisionsOnly ? t("commandBoard.chat.noDecisions")
             : !transcriptLoaded ? ct("commodore.transcript.loading") : t("commandBoard.chat.empty")}</p>}

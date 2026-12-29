@@ -189,6 +189,9 @@ const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => 
 export function useCommodoreSidebarLayout(): CommodoreSidebarLayout {
   return useCommodoreListSelector(selectSidebarLayout);
 }
+export function readSidebarOrder(targetServer?: ServerStore | null): readonly string[] {
+  return resolveBucket(targetServer).bucket.sidebarOrder;
+}
 export function readCommodoreSidebarLayout(targetServer?: ServerStore | null): CommodoreSidebarLayout {
   return resolveBucket(targetServer).bucket.sidebarLayout;
 }

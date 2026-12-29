@@ -1,12 +1,21 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-import { getState, subscribe } from "../integration/store.js";
+import { getServerConsoleState, getState, subscribe, subscribeServerConsoleState } from "../integration/store.js";
+import { useOtherServer } from "../runtime/other-server.js";
 import { subscribeViewedTheater } from "../integration/viewed-theater.js";
 import { theaterLabelOrNull } from "../../../../features/commodore/client/theater-owner.js";
 import type { ConsoleState } from "../integration/types.js";
 
 export function useConsoleState(): ConsoleState {
   return useSyncExternalStore(subscribe, getState, getState);
+}
+
+/** `ServerScope` 안에서는 그 머신의 상태를 읽는다. */
+export function useScopedConsoleState(): ConsoleState {
+  const other = useOtherServer();
+  const on = useCallback((listener: () => void) => other ? subscribeServerConsoleState(other, listener) : subscribe(listener), [other]);
+  const read = useCallback(() => other ? getServerConsoleState(other) : getState(), [other]);
+  return useSyncExternalStore(on, read, read);
 }
 
 /**

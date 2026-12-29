@@ -1,20 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { commodoreAvatarKey, objectiveRecordAvatarKey, type AvatarBook } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { readConsoleRosterBoard, type ConsoleRosterLook } from "@fleet-console/protocol/desktop/console-section";
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
-import { EMPTY_RUN_TOTALS, type CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { commodoreListLoaded, noteRosterCommodores, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListLoaded, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
-import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import { messageCommodoreMention } from "../../../../features/commodore/client/commodore-mention.js";
 import { messageAgentSession } from "../../../../features/execution/client/agent/api.js";
 import type { WorldFleetPort, WorldMessageResult } from "../../../../features/the-world/client/deps.js";
 import { getWorldStoreSnapshot, isWorldForegroundLifecycle, subscribeWorldStore, useWorldForeground } from "../../../../features/the-world/client/world-store.js";
 import type { WorldCommodoreRow, WorldMachineRef } from "../../../../features/the-world/shared/world-types.js";
-import { AvatarBookScope, avatarBookOf, loadAvatarBookOf, subscribeAvatarBooks } from "../../../../features/workspace/client/avatar-events.js";
+import { AvatarBookScope } from "../../../../features/workspace/client/avatar-events.js";
 import { StoppedConnectionCard } from "../app/connection-status-card.js";
 import { FleetLeadScope } from "../runtime/fleet-lead-scope.js";
 import { getFleetLead, getFleetMachines, goToFleetLead, subscribeFleetLead } from "../runtime/fleet-lead.js";
@@ -28,9 +23,9 @@ import { serverUrgentCount } from "../runtime/server-navigation.js";
 import { ServerScope } from "../runtime/server-scope.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { isServerLive } from "../runtime/server-watch.js";
+import { followMachine, isMachineOff, memoize, NO_RUN, onEveryMachine, readFleetBook, rosterRows, serverOfObjective, standOn, subscribeFleetBook } from "./fleet-machines.js";
 import { createListenerSet } from "./listener-set.js";
-import { watchServer } from "./objective-records-sse.js";
-import { getServerConsoleState, getState, ownObjectiveRuntime, setObjectiveUseRequestIds, subscribe, subscribeServerConsoleState } from "./store.js";
+import { getServerConsoleState, getState, ownObjectiveRuntime, subscribe, subscribeServerConsoleState } from "./store.js";
 import type { ObjectiveRecord } from "./types.js";
 
 /**
@@ -50,31 +45,6 @@ const metricsRead = new WeakSet<ServerStore>();
 /** 처음 들어갈 때 다른 머신을 기다리는 한도. 늦은 머신은 닿은 뒤에 한꺼번에 선다. */
 const FIRST_GATHER_MS = 900;
 
-/** 이어져 있지 않은 머신. 사이드바의 흐린 줄과 같은 판정이다. */
-function isMachineOff(server: ServerStore): boolean {
-  const lifecycle = getScreenSlots()?.shell.managed?.states.get().get(server.id)?.lifecycle;
-  return server.connection.status.get() !== "open" || (lifecycle !== undefined && lifecycle !== null && lifecycle !== "running");
-}
-
-/** 함대의 머신마다 `bind`를 부른다. 머신이 늘거나 줄거나 함대가 바뀌면 다시 맞춘다. */
-function onEveryMachine(bind: (server: ServerStore) => () => void): () => void {
-  const offs = new Map<ServerStore, () => void>();
-  const sync = (): void => {
-    const machines = new Set(getFleetMachines());
-    for (const [server, off] of offs) if (!machines.has(server)) { off(); offs.delete(server); }
-    for (const server of machines) if (!offs.has(server)) offs.set(server, bind(server));
-  };
-  sync();
-  const offServers = subscribeServers(sync);
-  const offLead = subscribeFleetLead(sync);
-  return () => {
-    offServers();
-    offLead();
-    for (const off of offs.values()) off();
-    offs.clear();
-  };
-}
-
 /** 월드에 선 머신. 대표가 맨 앞이라 자리도 대표의 사령관이 먼저 갖는다. */
 export function worldMachines(): readonly ServerStore[] {
   return getFleetMachines().filter((server, index) => index === 0 || joined.has(server));
@@ -83,25 +53,6 @@ export function worldMachines(): readonly ServerStore[] {
 /** 지금 상태를 믿을 수 있는 머신. 끊겼거나 받지 않는 머신의 목표와 실행은 거둔다. */
 export function reachableMachines(): readonly ServerStore[] {
   return worldMachines().filter((server, index) => index === 0 || (!isMachineOff(server) && isServerLive(server)));
-}
-
-/** 입력이 그대로면 같은 결과를 돌려준다. 월드는 렌더마다 읽는다. */
-function memoize<T>(compute: () => T): (inputs: readonly unknown[]) => T {
-  let last: { readonly inputs: readonly unknown[]; readonly value: T } | null = null;
-  return (inputs) => {
-    if (last && last.inputs.length === inputs.length && inputs.every((input, index) => input === last!.inputs[index])) return last.value;
-    last = { inputs, value: compute() };
-    return last.value;
-  };
-}
-
-const NO_RUN: CommodoreRunStatus = { phase: "idle", totals: EMPTY_RUN_TOTALS };
-
-/** 목록을 아직 읽지 못한 끊긴 머신은 사이드바처럼 마지막 명부의 이름으로 세운다. */
-function rosterRows(server: ServerStore): readonly WorldCommodoreRow[] {
-  return (getServerAttentionSnapshot(server).roster?.commodores ?? []).map(({ id, name }) => ({
-    commodoreId: id, alias: name, label: name, theaters: [], active: false, run: NO_RUN,
-  }));
 }
 
 const mergeCommodores = memoize((): readonly WorldCommodoreRow[] => {
@@ -173,20 +124,6 @@ export function subscribeFleetObjectiveRecords(listener: () => void): () => void
   return () => { off(); offActive(); };
 }
 
-/** 그 목표(지휘관·구성원)가 사는 머신. */
-export function serverOfObjective(objectiveId: string): ServerStore | null {
-  return getFleetMachines().find((server) => {
-    const { objectiveRecords, nestedObjectiveRecords } = getServerConsoleState(server);
-    return findAnyObjective(objectiveId, server) !== null
-      || objectiveRecords.some((record) => record.id === objectiveId) || nestedObjectiveRecords.some((record) => record.id === objectiveId);
-  }) ?? null;
-}
-
-/** 화면의 서버를 그 머신으로 옮긴다. 콘솔 화면을 여는 일은 이 뒤에 한다. 월드는 그대로 있다. */
-export function standOn(server: ServerStore | null): void {
-  if (server && server !== getActiveServer()) selectActiveServer(server);
-}
-
 /** 월드가 사령관을 읽고 여는 창구. 어느 머신의 사령관이든 그 머신의 상태를 읽고 그 머신에서 연다. */
 export function createFleetCommodoreHost(host: CommodoreClientHost): CommodoreClientHost {
   return {
@@ -232,38 +169,6 @@ export async function sendToWorldObjective(objectiveId: string, text: string): P
   }
 }
 
-function lookEntry(key: string, look: ConsoleRosterLook | null | undefined): readonly [string, AvatarBook[string]][] {
-  return look ? [[key, { base: look.base, origin: look.base, tone: look.tone && isIdentityTone(look.tone) ? look.tone : null }]] : [];
-}
-
-/** 명부가 실은 얼굴이 책보다 새것이다. 얼굴이 바뀐 것은 사건으로 오지 않는다. */
-function machineBook(server: ServerStore): AvatarBook {
-  const { roster } = getServerAttentionSnapshot(server);
-  return {
-    ...avatarBookOf(server),
-    ...Object.fromEntries((roster?.commodores ?? []).flatMap(({ id, look }) => [
-      ...lookEntry(commodoreAvatarKey(id), look),
-      ...(readConsoleRosterBoard(roster, id)?.rows ?? []).flatMap((row) => [
-        ...lookEntry(objectiveRecordAvatarKey(row.id), row.look), ...(row.members ?? []).flatMap((member) => lookEntry(objectiveRecordAvatarKey(member.id), member.look)),
-      ]),
-    ])),
-  };
-}
-
-const mergeBooks = memoize((): AvatarBook => Object.assign({}, ...getFleetMachines().map((server) =>
-  server === getActiveServer() ? avatarBookOf(server) ?? machineBook(server) : machineBook(server))));
-function readFleetBook(): AvatarBook | null {
-  const machines = getFleetMachines();
-  // 머신이 하나면 화면이 읽는 책 그대로다.
-  if (machines.length <= 1) return null;
-  return mergeBooks([getActiveServer(), ...machines.flatMap((server) => [avatarBookOf(server), getServerAttentionSnapshot(server).roster])]);
-}
-function subscribeFleetBook(listener: () => void): () => void {
-  const off = subscribeEveryMachine((server) => subscribeServerAttention(server, listener), listener);
-  const offBooks = subscribeAvatarBooks(listener);
-  return () => { off(); offBooks(); };
-}
-
 /** 이 머신에서 여는 월드 안쪽 화면. 조작이 엉뚱한 머신으로 가지 않게, 화면의 서버가 이 머신일 때만 누를 수 있다. */
 export function MachineStage({ server, children }: { readonly server: ServerStore | null; readonly children: ReactNode }) {
   const screen = useSyncExternalStore((listener) => subscribeActiveServer(listener, { immediate: false }), getActiveServer, getActiveServer);
@@ -298,7 +203,6 @@ export function installWorldFleet(readMetrics: (server: ServerStore) => Promise<
   const watch = (server: ServerStore): (() => void) => {
     const lead = server === getFleetLead();
     const join = (): void => {
-      noteRosterCommodores(server, (getServerAttentionSnapshot(server).roster?.commodores ?? []).map(({ id }) => id));
       if (lead || joined.has(server)) return;
       const known = commodoreListLoaded(server) ? metricsRead.has(server) || isMachineOff(server) : isMachineOff(server) && getServerAttentionSnapshot(server).roster !== null;
       if (!known) return;
@@ -312,26 +216,9 @@ export function installWorldFleet(readMetrics: (server: ServerStore) => Promise<
       void readMetrics(server).catch(() => undefined).finally(() => { metricsRead.add(server); join(); });
     };
     const status = (): void => { readFolders(); fleetChanges.emit(); };
-    const askingOf = (): void => {
-      if (server === getActiveServer()) return;
-      const requests = (getServerAttentionSnapshot(server).use as { readonly requests?: unknown } | null)?.requests;
-      if (Array.isArray(requests)) setObjectiveUseRequestIds(requests.flatMap((request: unknown) => {
-        const id = (request as { readonly objectiveId?: unknown } | null)?.objectiveId;
-        return typeof id === "string" ? [id] : [];
-      }), server);
-    };
-    const offs = [
-      startServerAttention(server),
-      subscribeServerAttention(server, () => { askingOf(); join(); }),
-      server.subscribeStatus(status),
-      server.connection.label.subscribe(() => { fleetChanges.emit(); }),
-      subscribeCommodoreList(readFolders, server),
-      watchServer(server),
-    ];
-    askingOf();
+    const off = followMachine(server, { attention: join, status, label: fleetChanges.emit, list: readFolders });
     readFolders();
-    if (!lead) void loadAvatarBookOf(server);
-    return () => { for (const off of offs) off(); };
+    return off;
   };
   const sync = (): void => {
     const foreground = isWorldForegroundLifecycle(getWorldStoreSnapshot().lifecycle);

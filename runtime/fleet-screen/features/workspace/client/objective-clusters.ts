@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import type { ObjectiveCluster, ObjectiveClusterMember } from "../../objectives/shared/objective-clusters.js";
 
+import { useOtherServer } from "../../../core/client/src/runtime/other-server.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 
 /**
@@ -146,6 +147,15 @@ export function indexClusters(clusters: readonly ObjectiveCluster[]): ClusterInd
 export function useObjectiveClusters(): readonly ObjectiveCluster[] {
   const { objectiveRecordClusters } = useFeatureRegistry();
   return useSyncExternalStore(objectiveRecordClusters.subscribe, objectiveRecordClusters.get, objectiveRecordClusters.get);
+}
+
+/** `ServerScope` 안에서는 그 머신의 묶음을 읽는다. */
+export function useScopedClusterIndex(): ClusterIndex {
+  const { objectiveRecordClusters: source } = useFeatureRegistry();
+  const server = useOtherServer() ?? undefined;
+  const on = useCallback((listener: () => void) => source.subscribe(listener, server), [server, source]);
+  const read = useCallback(() => source.get(server), [server, source]);
+  return indexClusters(useSyncExternalStore(on, read, read));
 }
 
 export function useClusterIndex(): ClusterIndex {

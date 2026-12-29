@@ -10,8 +10,9 @@ import { getFleetLead, useFleetLead } from "../runtime/fleet-lead.js";
 import { ServerScope } from "../runtime/server-scope.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { isServerLive } from "../runtime/server-watch.js";
+import { serverOfObjective, standOn } from "./fleet-machines.js";
 import {
-  MachineStage, readFleetCommodores, readFleetObjectiveRecords, reachableMachines, serverOfObjective, standOn,
+  MachineStage, readFleetCommodores, readFleetObjectiveRecords, reachableMachines,
   subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, worldMachines,
 } from "./world-fleet.js";
 import type { ObjectiveRecord } from "./types.js";

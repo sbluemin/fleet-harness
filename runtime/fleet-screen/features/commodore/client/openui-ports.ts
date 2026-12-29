@@ -1,6 +1,7 @@
 import { cleanLabel, commodoreHeading, objectiveHeading } from "../../objectives/client/openui-labels.js";
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { finishedObjectives, readTheater } from "./board.js";
@@ -14,16 +15,17 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
   // 목록 도착·삭제·아바타 변경 때 렌더 판정도 갱신하고, 클릭 시에는 캐시된 목록이 아닌 현재 목록을 다시 확인한다.
   const index = useCommodoreObjectiveIndex(theaterId);
   const commodores = useCommodoreList();
+  const server = useOptionalActiveServerStore() ?? undefined;
   const toneOf = useAvatarToneOf();
   return useMemo(() => {
     const accepts = (target: OpenUIOpenTarget) => target.kind === "commodore"
-      ? !!openCommodore && readCommodoreList().some((candidate) => candidate.commodoreId === target.id)
-      : target.kind === "objective" && (readTheater(theaterId).objectives.some((candidate) => candidate.id === target.id)
-        || finishedObjectives(theaterId).some((candidate) => candidate.id === target.id));
+      ? !!openCommodore && readCommodoreList(server).some((candidate) => candidate.commodoreId === target.id)
+      : target.kind === "objective" && (readTheater(theaterId, server).objectives.some((candidate) => candidate.id === target.id)
+        || finishedObjectives(theaterId, server).some((candidate) => candidate.id === target.id));
     const resolve = (target: OpenUIOpenTarget): OpenUIResolvedEntity | null => {
       const ko = commodoreLanguage() === "ko";
       if (target.kind === "commodore") {
-        const found = readCommodoreList().find((candidate) => candidate.commodoreId === target.id);
+        const found = readCommodoreList(server).find((candidate) => candidate.commodoreId === target.id);
         if (!found) return null;
         const theaters = Array.isArray(found.theaters) ? found.theaters : [];
         const { title, subtitle } = commodoreHeading(ko, theaters, cleanLabel(found.alias), cleanLabel(found.label));
@@ -42,7 +44,7 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
             : theaters.length === 0
               ? "warn" as const
               : undefined;
-        const asks = openAsks(target.id).length;
+        const asks = openAsks(target.id, server).length;
         const avatarState = phase === "error" || phase === "retrying"
           ? "error" as const
           : asks > 0
@@ -60,8 +62,8 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         };
       }
       if (target.kind === "objective") {
-        const live = readTheater(theaterId).objectives.find((candidate) => candidate.id === target.id);
-        const obj = live ?? finishedObjectives(theaterId).find((candidate) => candidate.id === target.id);
+        const live = readTheater(theaterId, server).objectives.find((candidate) => candidate.id === target.id);
+        const obj = live ?? finishedObjectives(theaterId, server).find((candidate) => candidate.id === target.id);
         if (!obj) return null;
         const { title, subtitle } = objectiveHeading(obj, ko);
         const state: ObjectiveEntityState | undefined = obj.done ? "done"
@@ -93,5 +95,5 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         }
       },
     };
-  }, [theaterId, openObjective, openCommodore, index, commodores, toneOf]);
+  }, [theaterId, openObjective, openCommodore, index, commodores, server, toneOf]);
 }

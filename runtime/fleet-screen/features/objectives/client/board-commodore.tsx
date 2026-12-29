@@ -4,6 +4,7 @@ import type { ConversationConsultReply } from "../../execution/shared/conversati
 export { askObjectiveTitle } from "../../commodore/shared/contracts/client-helpers.js";
 import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type ConsultationDeliveryState, type Objective, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { HandedFollowupCard } from "./handed-followups.js";
@@ -98,25 +99,26 @@ function projectList(source: readonly Objective[]) { let hit = lists.get(source)
 const snapshots = new WeakMap<ReturnType<typeof readBoard>, CommodoreBoardSnapshot>();
 const NO_FINISHED: readonly CommodoreBoardObjective[] = [];
 function ObjectiveMark({ commodoreId, objectiveId, size }: { readonly commodoreId: string; readonly objectiveId: string; readonly size: number }) {
-  const source = useSyncExternalStore(subscribeObjective, () => readBoard(commodoreId), () => readBoard(commodoreId));
-  const readFinished = () => finishedObjectivesLoaded(commodoreId) ? finishedObjectives(commodoreId) : NO_FINISHED;
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const source = useSyncExternalStore(subscribeObjective, () => readBoard(commodoreId, server), () => readBoard(commodoreId, server));
+  const readFinished = () => finishedObjectivesLoaded(commodoreId, server) ? finishedObjectives(commodoreId, server) : NO_FINISHED;
   useSyncExternalStore(subscribeFinishedObjectivesStore, readFinished, readFinished);
   const objectiveRecords = useObjectiveSummaries();
-  const objective = source.objectives.find((candidate) => candidate.id === objectiveId) ?? finishedObjectives(commodoreId).find((candidate) => candidate.id === objectiveId);
+  const objective = source.objectives.find((candidate) => candidate.id === objectiveId) ?? finishedObjectives(commodoreId, server).find((candidate) => candidate.id === objectiveId);
   if (!objective) return null;
   const activity = objectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)?.activity ?? "closed";
   return <ObjectiveAvatar objectiveId={objectiveId} role="commander" state={commanderMongleState(objective, activity === "background" ? "running" : activity)} size={size} />;
 }
 export const commodoreBoard: CommodoreBoardClient = {
   serverReached: noteAlive,
-  read(commodoreId) { const source = readBoard(commodoreId); let hit = snapshots.get(source); if (!hit) { hit = { loaded: source.loaded, objectives: projectList(source.objectives) }; snapshots.set(source, hit); } return hit; },
+  read(commodoreId, server) { const source = readBoard(commodoreId, server); let hit = snapshots.get(source); if (!hit) { hit = { loaded: source.loaded, objectives: projectList(source.objectives) }; snapshots.set(source, hit); } return hit; },
   subscribe: subscribeObjective,
-  finished: (commodoreId) => finishedObjectivesLoaded(commodoreId) ? projectList(finishedObjectives(commodoreId)) : NO_FINISHED,
+  finished: (commodoreId, server) => finishedObjectivesLoaded(commodoreId, server) ? projectList(finishedObjectives(commodoreId, server)) : NO_FINISHED,
   finishedLoaded: finishedObjectivesLoaded,
   loadFinished: loadFinishedObjectives,
   subscribeFinished: subscribeFinishedObjectivesStore,
-  findFinished: (id) => {
-    const known = findFinishedObjective(id) ?? findAnyObjective(id);
+  findFinished: (id, server) => {
+    const known = findFinishedObjective(id, server) ?? findAnyObjective(id, server);
     return known?.archived ? project(known) : null;
   },
   openObjective: goToObjective,

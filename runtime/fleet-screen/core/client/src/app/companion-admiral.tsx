@@ -13,7 +13,9 @@ import { requestServerJump } from "../runtime/server-navigation.js";
 import { FleetLeadScope } from "../runtime/fleet-lead-scope.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { useFleetLead } from "../runtime/fleet-lead.js";
+import { standWithCommodore } from "../integration/fleet-machines.js";
 import { showLeadAdmiral } from "../integration/fleet-lead-view.js";
+import type { ScreenWindowHost } from "../../../../slots/index.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -58,7 +60,7 @@ import { useGlobalSettingsStore } from "../../../../features/settings/client/glo
 import { ContextRailHost, UNIFIED_CONTEXT_KEY, peakSessionOf } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope, ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
-import { closeCommandBoard, isCommandBoardDirect, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, openWholeCommandBoard, resumeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeCommandBoard, isCommandBoardDirect, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, openWholeCommandBoard, resumeCommandBoard, takeCarriedCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { GoalComposer } from "../../../../features/workspace/client/command-board/command-board.js";
 import { BehindConversationContext, InPlaceNavigationContext, type InPlaceNavigation } from "../../../../features/workspace/client/conversation/in-place-navigation.js";
 import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
@@ -154,6 +156,9 @@ function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSettled>): Admir
   };
 }
 
+/** 창마다 마지막으로 따른 플로우 요청의 번호. */
+const followedRequests = new WeakMap<ScreenWindowHost, number>();
+
 /** 플로우에서 돌아갈 대화. */
 interface WayBack { readonly name: string; readonly go: () => void }
 
@@ -215,23 +220,31 @@ function CompanionAdmiralStageContent({
     closeCommandBoard();
     if (!id) selectAdmiral();
     else if (partners.some((candidate) => candidate.id === id && candidate.members)) openTaskforce(id);
-    else openCommodoreConversation(id, { openSingleReview: fromQuestion });
+    else {
+      standWithCommodore(id);
+      openCommodoreConversation(id, { openSingleReview: fromQuestion });
+    }
     setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
   }, [partners, stage]);
   const flowOpen = flowScene.scene === "flow" && chatForm;
-  const heardFlow = useRef(0);
-  const handledFlowReq = useRef(0);
+  const [carried] = useState(takeCarriedCommandBoard);
+  const heardFlow = useRef(carried ? talk.selectionNonce : 0);
+  // 머신을 옮기면 대화창이 새로 선다. 창에 남아 있는 지난 요청을 다시 따르지 않는다.
+  const windowHost = useContext(WindowChatContext)?.host;
+  const handledFlowReq = useRef(windowHost ? followedRequests.get(windowHost) ?? 0 : 0);
   useLayoutEffect(() => {
     if (flowRequest && flowRequest.nonce !== handledFlowReq.current) {
       if (flowRequest.action === "leave") {
         handledFlowReq.current = flowRequest.nonce;
+        if (windowHost) followedRequests.set(windowHost, flowRequest.nonce);
         heardFlow.current = talk.selectionNonce;
         leaveCommandBoard();
         return;
       }
       if (chatForm) {
         handledFlowReq.current = flowRequest.nonce;
+        if (windowHost) followedRequests.set(windowHost, flowRequest.nonce);
         heardFlow.current = talk.selectionNonce;
         if (flowRequest.whole) {
           openWholeCommandBoard({ direct: flowRequest.direct !== false });
@@ -251,7 +264,7 @@ function CompanionAdmiralStageContent({
     // 갈래가 플로우를 골랐으면 플로우를, 다른 것을 골랐으면 그것이 보이는 대화를 앞에 둔다.
     if (!talk.openFlow) closeCommandBoard();
     else if (!isCommandBoardOpen()) openWholeCommandBoard({ direct: true });
-  }, [chatForm, flowRequest, server, talk.openFlow, talk.selectionNonce]);
+  }, [chatForm, flowRequest, server, talk.openFlow, talk.selectionNonce, windowHost]);
   const [goal, setGoal] = useState<string | null>(null);
   if (goal !== null && !chatting) setGoal(null);
   const flightRef = useRef<((source: Element | null) => void) | null>(null);
@@ -259,6 +272,12 @@ function CompanionAdmiralStageContent({
   const openCommander = useCallback((objectiveId: string, owner?: string | null): void => {
     afterComposition(() => {
       if (getActiveServer() !== server) return;
+      if (owner) standWithCommodore(owner);
+      if (getActiveServer() !== server) {
+        // 다른 머신의 지휘관이다. 그 머신의 대화창이 서면서 플로우를 비켜 두고 돌아올 자리를 적는다.
+        openCommanderConversation(owner ?? "", objectiveId);
+        return;
+      }
       if (isCommandBoardOpen()) {
         setFlowReturn({ objectiveId, direct: isCommandBoardDirect() });
         closeCommandBoard();

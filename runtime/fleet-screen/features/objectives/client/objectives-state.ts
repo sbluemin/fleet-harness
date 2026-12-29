@@ -932,12 +932,18 @@ export function objectivesApi(targetStore?: ServerStore | null): ClientApiCapabi
  * 사령관에게 돌려주기 — 사령관이 사람에게 넘긴 항목을 사람이 되돌린다. 사령관이 깨어나 그 항목을 다시 맡는다. 결과 목표로 화면을
  * 바로 고치고, 실패(넘김이 이미 끝났으면 `not_held`)는 코드를 던진다.
  */
-export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string): Promise<void> {
-  const store = resolveStore();
-  const api = objectivesApi();
+export async function returnPersonHold(objectiveId: string, target: PersonHoldTarget, annotation: string, targetStore?: ServerStore | null): Promise<void> {
+  await writeObjective("/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) }, targetStore);
+}
+
+/** 목표를 고치는 요청을 그 목표가 사는 서버로 보내고, 응답의 목표로 그 서버의 화면만 바로 고친다. 실패는 서버 코드를 던진다. */
+export async function writeObjective<R extends { readonly objective?: Objective }>(path: string, body: Record<string, unknown>, targetStore?: ServerStore | null): Promise<R> {
+  const store = resolveStore(targetStore);
+  const api = objectivesApi(store);
   if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) });
+  const result = await post<R>(api, path, body, undefined, store);
   if (result?.objective && isServerLive(store)) applyObjectiveResponse(result.objective, store);
+  return result;
 }
 
 /** 다른 곳에서 먼저 끝난 넘김 — 처리는 이미 됐으므로 실패가 아니라 끝났음을 알린다. */
@@ -946,13 +952,9 @@ export const ENDED_HOLD_CODE = "decision_ended";
 /**
  * 넘긴 항목에 대한 사람의 처리가 거절됐을 때, 그 넘김이 이미 끝났는지 서버에 한 번 다시 묻는다. 끝났으면 화면도 그 상태로 맞춘다.
  */
-export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget): Promise<boolean> {
-  const store = resolveStore();
-  const api = objectivesApi();
-  if (!api) return false;
+export async function personHoldEnded(objectiveId: string, target: PersonHoldTarget, targetStore?: ServerStore | null): Promise<boolean> {
   try {
-    const { objective } = await post<{ objective: Objective }>(api, "/objective/get", { objectiveId });
-    if (isServerLive(store)) applyObjectiveResponse(objective, store);
+    const { objective } = await writeObjective<{ objective: Objective }>("/objective/get", { objectiveId }, targetStore);
     return Boolean(objective.removed) || !livePersonHold(objective, target);
   } catch {
     return false;
@@ -964,11 +966,7 @@ export async function personHoldEnded(objectiveId: string, target: PersonHoldTar
  * 새 계획 회차를 연다. 응답의 목표(정산 뒤)로 화면을 바로 고치고, 실패는 서버 코드를 던진다.
  */
 export async function extendObjective(objectiveId: string, language: string, context: string): Promise<void> {
-  const store = resolveStore();
-  const api = objectivesApi();
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, "/objective/extend", { objectiveId, language, context });
-  if (result?.objective && isServerLive(store)) applyObjectiveResponse(result.objective, store);
+  await writeObjective("/objective/extend", { objectiveId, language, context });
 }
 
 export async function post<T>(api: ClientApiCapability, path: string, body: unknown, clientSendId?: string, targetStore?: ServerStore | null): Promise<T> {
@@ -1438,8 +1436,9 @@ export function listedObjectiveSummaries(targetStore?: ServerStore | null): read
   return getBucket(targetStore).objectiveRecordsSnapshot;
 }
 
-export function useObjectiveSummaries(): readonly ConsoleObjectiveSummary[] {
-  const activeServer = useOptionalActiveServerStore();
+export function useObjectiveSummaries(server?: ServerStore | null): readonly ConsoleObjectiveSummary[] {
+  const contextServer = useOptionalActiveServerStore();
+  const activeServer = server ?? contextServer;
   return useSyncExternalStore(
     subscribeObjective,
     () => objectiveRecordSummaries(activeServer ?? undefined),

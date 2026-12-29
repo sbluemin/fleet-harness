@@ -10,12 +10,14 @@ import type { SendReceipt } from "@fleet-console/protocol/features/execution/sha
 import type { MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { useOtherServer, useOtherServerValue } from "../../../core/client/src/runtime/other-server.js";
 import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 
 import type { CommodoreFileTarget, AgentConversationProps, AgentDecisionCardProps } from "../../execution/shared/chat-renderer.js";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { fetchModelRoster } from "../../models/client/model-roster-store.js";
 import { useModelRoster } from "../../models/client/use-model-roster.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
@@ -1272,15 +1274,15 @@ export async function renameCommodore(commodoreId: string, alias: string): Promi
 }
 
 /** 마켓플레이스 등록부·카탈로그 라우트 — 사령관 하나에 묶이지 않는 Console 전역 요청이다. */
-export async function postCommodorePlugins<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const client = api();
+export async function postCommodorePlugins<T>(path: string, body: Record<string, unknown>, server?: ServerStore | null): Promise<T> {
+  const client = api(server);
   if (!client) throw new Error("not_installed");
   return post<T>(client, path, body);
 }
 
 export const saveCommodoreDescription = (commodoreId: string, text: string) => write(commodoreId, "/commodore/description", { text });
-export const setCommodoreCoordinates = (theaterId: string, coordinates: { readonly model: string; readonly effort: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
-  write(theaterId, "/commodore/coordinates", coordinates ? { model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : { model: null, effort: null });
+export const setCommodoreCoordinates = (theaterId: string, coordinates: { readonly model: string; readonly effort: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null, server?: ServerStore | null) =>
+  write(theaterId, "/commodore/coordinates", coordinates ? { model: coordinates.model, effort: coordinates.effort, ...(coordinates.speed !== undefined ? { speed: coordinates.speed } : {}) } : { model: null, effort: null }, server);
 /** 사령관이 만드는 목표의 지휘관 — 모델·강도(·속도), 또는 null(「라우팅」). */
 export const setCommodoreCommander = (theaterId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
   write(theaterId, "/commodore/commander", commander ? { model: commander.model, effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
@@ -1318,7 +1320,7 @@ export const retryCommodore = (theaterId: string) => recoverCommodore(theaterId,
 export const retryCommodoreNewSession = (theaterId: string) => recoverCommodore(theaterId, "retry-new-session");
 /** 재시도를 기다리는 실패 메시지 한 건을 건너뛴다 — 기록에 사유를 남기고 뒤의 대기 메시지로 이어 간다. */
 export const skipCommodoreFailed = (theaterId: string) => recoverCommodore(theaterId, "skip-failed");
-export const stopCommodore = (commodoreId: string) => write(commodoreId, "/commodore/stop", {});
+export const stopCommodore = (commodoreId: string, server?: ServerStore | null) => write(commodoreId, "/commodore/stop", {}, server);
 export const clearCommodore = (theaterId: string) => write(theaterId, "/commodore/clear", { confirm: true });
 
 function dropAskDrafts(bucket: CommodoreStateBucket, commodoreId: string, askId?: string) {
@@ -1485,7 +1487,14 @@ export function useCommodoreOnline(): boolean {
  * 목표의 지휘관은 `launch`(Agent CLI) 대상이다. Settings › Model catalog에서 모델을 켜고 끄면(다른 탭·기기 포함) 다시 그린다.
  * 마운트가 로스터 읽기를 시작하고(렌더 밖), 아직이면 null이다.
  */
+const fetchRoster = {
+  agent: (server: ServerStore) => fetchModelRoster("agent", server),
+  launch: (server: ServerStore) => fetchModelRoster("launch", server),
+};
 export function useCommodoreRoster(target: ModelRosterTarget): ModelRoster | null {
-  return useModelRoster(installed?.models, target);
+  const other = useOtherServer();
+  const own = useModelRoster(installed?.models, target);
+  const theirs = useOtherServerValue(other, fetchRoster[target]);
+  return other ? theirs : own;
 }
 

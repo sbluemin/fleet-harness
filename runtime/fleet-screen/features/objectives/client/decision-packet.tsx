@@ -26,6 +26,9 @@ import { criterionSealed,
   type PersonHoldTarget,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { bandReason } from "./board-action-reasons.js";
 import { livePersonHolds } from "./board-commodore.js";
 import {
@@ -47,13 +50,12 @@ import { ReviewFiles, ReviewSummary, reviewInfo } from "./swarm-review.js";
 import { LinkText } from "./link-text.js";
 import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import {
-  applyObjectiveResponse,
   findAnyObjective,
   loadObjective,
   objectivesApi,
-  post,
   subscribeObjectiveOrFinished,
   useObjectiveSummaries,
+  writeObjective,
 } from "./objectives-state.js";
 import { bytesLabel, PrRow, safeExternalResultUrl, useNow } from "./result-content.js";
 import { openResultViewer } from "./evidence-viewer.js";
@@ -119,6 +121,8 @@ export interface DecisionPacketProps {
   readonly resume?: DecisionPacketResume;
   /** 선택적 사령관 아바타 렌더러(workspace/commodore 직접 import 회피). */
   readonly renderCommodoreMark?: (commodoreId: string) => ReactNode;
+  /** 그 사령관이 사는 머신. 항목마다 그 머신에서 읽고 답한다. 생략하면 화면의 서버다. */
+  readonly serverOf?: (commodoreId: string) => ServerStore | null;
   /** 전체 카드 뒷면 시트 열기. */
   readonly onOpenCardSheet: (objectiveId: string) => void;
   /** 지휘관 대화 열기. */
@@ -238,11 +242,8 @@ function resultDisplayName(result: ObjectiveResult, untitled: string): string {
   return untitled;
 }
 
-async function objectivePost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>): Promise<void> {
-  const api = objectivesApi();
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language, ...body });
-  if (result?.objective) applyObjectiveResponse(result.objective);
+async function objectivePost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>, server: ServerStore | undefined): Promise<void> {
+  await writeObjective(path, { objectiveId, language, ...body }, server);
 }
 
 /** hold 없이 criteriaProposals만 대기 중일 때 기존 /criterion/* 서버 액션으로 제자리 처리. */
@@ -251,6 +252,7 @@ function DirectCriteriaAction({ objective, language }: {
   readonly language: ConsoleLocale;
 }) {
   const t = getT(language);
+  const server = useOptionalActiveServerStore() ?? undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<string | null>(null);
@@ -263,7 +265,7 @@ function DirectCriteriaAction({ objective, language }: {
     if (busy) return;
     setBusy(true);
     setError(null);
-    void objectivePost(objective.id, language, path, body)
+    void objectivePost(objective.id, language, path, body, server)
       .catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) })))
       .finally(() => setBusy(false));
   };
@@ -350,6 +352,7 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
   readonly language: ConsoleLocale;
 }) {
   const t = getT(language);
+  const server = useOptionalActiveServerStore() ?? undefined;
   const review = reviewInfo(objective);
   const candidates = openFollowups(objective);
   const selectable = isFollowupSelectable(objective);
@@ -376,8 +379,8 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
   const complete = () => {
     if (blocked) return;
     guarded(async () => {
-      if (!selectable || chosen.length === 0) await objectivePost(objective.id, language, "/objective/complete", {});
-      else await objectivePost(objective.id, language, "/objective/complete", { batchId: newBatchId(), followups: chosen.map(({ id, rev }) => ({ id, rev })) });
+      if (!selectable || chosen.length === 0) await objectivePost(objective.id, language, "/objective/complete", {}, server);
+      else await objectivePost(objective.id, language, "/objective/complete", { batchId: newBatchId(), followups: chosen.map(({ id, rev }) => ({ id, rev })) }, server);
       setPicks(new Map());
     });
   };
@@ -408,7 +411,7 @@ export function DirectReviewAction({ objective, language, summaryShown = false }
               });
               setError(null);
             }}
-            onDiscard={(candidateId) => guarded(() => objectivePost(objective.id, language, "/followup/discard", { candidateId }))}
+            onDiscard={(candidateId) => guarded(() => objectivePost(objective.id, language, "/followup/discard", { candidateId }, server))}
           />
           <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
         </>
@@ -444,6 +447,7 @@ export function DecisionPacket({
   focusNonce = 0,
   resume,
   renderCommodoreMark,
+  serverOf,
   onOpenCardSheet,
   onOpenObjectiveChat,
   onOpenCommodoreChat,
@@ -454,7 +458,7 @@ export function DecisionPacket({
 }: DecisionPacketProps) {
   const t = useMemo(() => getT(language), [language]);
   const now = useNow();
-  const objectiveSummaries = useObjectiveSummaries();
+  const contextServer = useOptionalActiveServerStore();
 
   // 사령관 호스트의 openAsks 구독 + 미적재 사령관 수화(외부 asks 미전달 시 폴백)
   const commRev = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
@@ -522,6 +526,12 @@ export function DecisionPacket({
   const currentStep = currentIndex >= 0 ? steps[currentIndex] ?? null : null;
   const currentStepKey = currentStep?.key ?? null;
   const currentObjectiveId = currentStep?.kind === "objective" ? currentStep.entry.id : null;
+  const serverOfStep = (step: PacketStep | null | undefined): ServerStore | undefined => {
+    const owner = step?.kind === "objective" ? step.entry.commodoreId : step?.item.commodoreId;
+    return (owner && serverOf?.(owner)) || contextServer || undefined;
+  };
+  const currentServer = serverOfStep(currentStep);
+  const objectiveSummaries = useObjectiveSummaries(currentServer);
 
   // 패킷 항목이 바뀔 때만(자동 전환·이전/다음·완료 화면 전환) 스크롤 컨테이너를 최상단으로 복원한다.
   // 초기 마운트는 건드리지 않아 보드↔대화 왕복 스크롤 복원(#3115)과 충돌하지 않는다.
@@ -540,25 +550,26 @@ export function DecisionPacket({
 
   // 현재 표시 목표 실시간 구독 + 전체 데이터 수화(results·consultations·decisions·followups·criteriaProposals)
   const readLiveObjective = useCallback(
-    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId) : null),
-    [currentObjectiveId],
+    () => (currentObjectiveId ? findAnyObjective(currentObjectiveId, currentServer) : null),
+    [currentObjectiveId, currentServer],
   );
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLiveObjective, readLiveObjective);
 
-  const nextObjectiveId = useMemo(() => {
-    if (currentIndex < 0) return null;
-    const nextObjectiveStep = steps.slice(currentIndex + 1).find((step) => step.kind === "objective");
-    return nextObjectiveStep?.kind === "objective" ? nextObjectiveStep.entry.id : null;
-  }, [currentIndex, steps]);
+  const nextObjectiveStep = useMemo(
+    () => currentIndex < 0 ? undefined : steps.slice(currentIndex + 1).find((step) => step.kind === "objective"),
+    [currentIndex, steps],
+  );
+  const nextObjectiveId = nextObjectiveStep?.kind === "objective" ? nextObjectiveStep.entry.id : null;
+  const nextServer = serverOfStep(nextObjectiveStep);
 
   useEffect(() => {
     if (!currentObjectiveId || !objectivesApi()) return;
-    void loadObjective(currentObjectiveId).catch(() => undefined);
+    void loadObjective(currentObjectiveId, currentServer).catch(() => undefined);
     // 다음 목표 항목도 미리 수화해 연속 전환 지연을 줄인다.
     if (nextObjectiveId && nextObjectiveId !== currentObjectiveId) {
-      void loadObjective(nextObjectiveId).catch(() => undefined);
+      void loadObjective(nextObjectiveId, nextServer).catch(() => undefined);
     }
-  }, [currentObjectiveId, nextObjectiveId]);
+  }, [currentObjectiveId, currentServer, nextObjectiveId, nextServer]);
 
   // 항목 전환 시 펼침 토글 초기화
   useEffect(() => {
@@ -806,9 +817,9 @@ export function DecisionPacket({
     const summary = askOneLineSummary(ask);
     const reasonText = ask.reason.trim();
     const showReason = Boolean(reasonText && reasonText !== summary);
-    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId) : null;
+    const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId, currentServer) : null;
     return (
-      <section
+      <ServerScope server={currentServer ?? null}><section
         className={`objectives-packet${closing ? " is-closing" : ""}`}
         data-motion-state={closing ? "closing" : "open"}
         data-decision-packet-step={currentStep.key}
@@ -876,7 +887,7 @@ export function DecisionPacket({
             </button>
           </div>
         </div>
-      </section>
+      </section></ServerScope>
     );
   }
 
@@ -961,7 +972,7 @@ export function DecisionPacket({
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
 
   return (
-    <section
+    <ServerScope server={currentServer ?? null}><section
       className={`objectives-packet${closing ? " is-closing" : ""}`}
       data-motion-state={closing ? "closing" : "open"}
       data-decision-packet-step={currentStep.key}
@@ -1114,7 +1125,7 @@ export function DecisionPacket({
                 <button
                   type="button"
                   className="objectives-packet-link-btn"
-                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget)}
+                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget, { server: currentServer })}
                 >
                   <span>{t("objectives.packet.openEvidence")}</span>
                   <ExternalGlyph />
@@ -1268,7 +1279,7 @@ export function DecisionPacket({
                       key={result.id}
                       type="button"
                       className="objectives-packet-evidence-btn"
-                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget)}
+                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, { server: currentServer })}
                     >
                       <span className="objectives-packet-evidence-info">
                         <span className="objectives-packet-evidence-name">{title}</span>
@@ -1367,7 +1378,7 @@ export function DecisionPacket({
                 memberMark={memberMarkOf}
                 onOpenResults={(missionId, opener) => {
                   const first = results.find((result) => result.sourceMissionId === missionId) ?? results[0];
-                  if (first && objective) openResultViewer(objective.id, first.id, opener);
+                  if (first && objective) openResultViewer(objective.id, first.id, opener, { server: currentServer });
                 }}
               />
               {decisions.length > MAX_COMPACT_DECISIONS ? (
@@ -1470,6 +1481,6 @@ export function DecisionPacket({
           ) : null}
         </section>
       </article>
-    </section>
+    </section></ServerScope>
   );
 }

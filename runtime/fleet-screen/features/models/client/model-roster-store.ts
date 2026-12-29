@@ -60,6 +60,16 @@ function resetModelRosterForSwitch(): void {
 
 registerConnectionSwitchReset("models:model-roster", resetModelRosterForSwitch);
 
+/** 캐시를 거치지 않고 그 서버의 로스터를 읽는다. */
+export async function fetchModelRoster(target: ModelRosterTarget, server: ServerStore | null): Promise<ModelRoster> {
+  const response = await requestServer(`${MODEL_ROSTER_PATH}?target=${target}`, undefined, server);
+  if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
+  const body = await response.json() as { readonly roster?: unknown };
+  // An older server can still offer retired gateway groups. Leave native and fallback groups alone.
+  return parseModelRoster(body.roster).filter((group) =>
+    !group.id.startsWith("provider:") || launchProviderFromGroupId(group.id) !== null);
+}
+
 function load(target: ModelRosterTarget, markStale = false): Promise<ModelRoster> {
   requested.add(target);
   const running = inflight.get(target);
@@ -72,14 +82,9 @@ function load(target: ModelRosterTarget, markStale = false): Promise<ModelRoster
   const originStore = getActiveServer();
   if (originStore !== null && !isServerBootAuthorized(originStore)) return Promise.resolve([]);
   const startedOpen = originStore === null || originStore.connection.status.get() === "open";
-  const request = requestServer(`${MODEL_ROSTER_PATH}?target=${target}`, undefined, originStore)
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
-      const body = await response.json() as { readonly roster?: unknown };
+  const request = fetchModelRoster(target, originStore)
+    .then((roster) => {
       if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return [];
-      // An older server can still offer retired gateway groups. Leave native and fallback groups alone.
-      const roster = parseModelRoster(body.roster).filter((group) =>
-        !group.id.startsWith("provider:") || launchProviderFromGroupId(group.id) !== null);
       cache.set(target, roster);
       if (startedOpen && pendingSwitchReconnect) loadedOpenInSwitch.add(target);
       emit();

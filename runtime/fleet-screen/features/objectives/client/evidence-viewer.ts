@@ -1,4 +1,4 @@
-import { createElement, useLayoutEffect, useSyncExternalStore } from "react";
+import { createElement, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -7,6 +7,8 @@ import {
 } from "../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
@@ -22,6 +24,8 @@ export interface EvidenceViewerCallbacks {
   readonly onSelectShared?: (path: string) => void;
   readonly onSelectAttachment?: (attachmentId: string) => void;
   readonly onClose?: () => void;
+  /** 목표가 사는 머신. 생략하면 화면의 서버다. */
+  readonly server?: ServerStore | null | undefined;
 }
 
 type Source =
@@ -44,7 +48,7 @@ function ExternalResult({ result, language }: { result: Exclude<ObjectiveResult,
   );
 }
 
-function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: MediaUrl): UnifiedViewerItem[] {
+function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: MediaUrl, server: ServerStore | null): UnifiedViewerItem[] {
   const t = getT(language);
   const groups = objective.missions.map((mission, index) => ({
     label: `${index + 1} · ${missionTitle(mission)}`,
@@ -67,13 +71,13 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     };
     // Fetchers take raw API paths. Only DOM src/href values pass through mediaUrl.
     if (result.mediaType === "text/plain") return {
-      ...common, kind: "text", renderContent: () => createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t }),
+      ...common, kind: "text", renderContent: () => createElement(ServerScope, { server, children: createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t }) }),
     };
     return { ...common, kind: "image", src: downloadUrl };
   }));
 }
 
-function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[], truncated: boolean, language: ConsoleLocale, mediaUrl: MediaUrl): UnifiedViewerItem[] {
+function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[], truncated: boolean, language: ConsoleLocale, mediaUrl: MediaUrl, server: ServerStore | null): UnifiedViewerItem[] {
   const t = getT(language);
   return groupSharedFolderEntries(entries).flatMap((group) => group.entries.map((entry): UnifiedViewerItem => {
     const { path, bytes, modifiedAt } = entry;
@@ -87,7 +91,7 @@ function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[],
     if (entry.kind === "image") return { ...common, kind: "image", src: mediaUrl(sharedFileUrl(objectiveId, path)) };
     return {
       ...common, kind: "text", renderMode: group.id === "code" ? "code" : "plain",
-      renderContent: () => createElement(SharedFileTextContent, { t, objectiveId, entry, plain: !/\.(md|markdown|json)$/i.test(title) }),
+      renderContent: () => createElement(ServerScope, { server, children: createElement(SharedFileTextContent, { t, objectiveId, entry, plain: !/\.(md|markdown|json)$/i.test(title) }) }),
     };
   }));
 }
@@ -97,7 +101,7 @@ function EvidenceSource({ objectiveId, source, language, onSelect }: {
   objectiveId: string; source: Source; language: ConsoleLocale; onSelect: (item: UnifiedViewerItem) => void;
 }) {
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findAnyObjective(objectiveId), () => null);
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findAnyObjective(objectiveId, activeServer), () => null);
   const shared = source.context === "shared-folder" || (source.context === "evidence" && !source.id && !objective?.results.length);
   const { list, failed } = useSharedFolder(objective, shared);
   useLayoutEffect(() => {
@@ -109,7 +113,7 @@ function EvidenceSource({ objectiveId, source, language, onSelect }: {
     let message = t("objectives.results.window.empty");
     if (objective && shared) {
       const entries = list?.entries ?? (source.context === "shared-folder" ? source.entries : []);
-      if (!failed) items = sharedItems(objectiveId, entries, list?.truncated ?? false, language, mediaUrl);
+      if (!failed) items = sharedItems(objectiveId, entries, list?.truncated ?? false, language, mediaUrl, activeServer);
       message = t(failed ? "objectives.shared.failed" : !list ? "objectives.results.loading" : "objectives.shared.empty");
     } else if (objective && source.context === "attachment") {
       items = objective.attachments.map(({ id, n, name, bytes, width, height }) => {
@@ -120,7 +124,7 @@ function EvidenceSource({ objectiveId, source, language, onSelect }: {
         };
       });
     } else if (objective) {
-      items = resultItems(objective, language, mediaUrl);
+      items = resultItems(objective, language, mediaUrl, activeServer);
     }
     if (!items.length) items = [{ kind: "error", id: "", title: objective?.title ?? t("objectives.results.title"), message }];
     const previous = state.items[state.activeIndex]?.id;
@@ -139,10 +143,12 @@ function openSource(objectiveId: string, source: Source, opener: HTMLElement | n
     else if (source.context === "shared-folder" || "path" in item && item.path) callbacks?.onSelectShared?.(item.id);
     else callbacks?.onSelectResult?.(item.id);
   };
+  // 뷰어는 화면 맨 바깥에 선다. 본문도 그 목표가 사는 머신에서 읽게 감싼다.
+  const scoped = (children: ReactNode) => createElement(ServerScope, { server: callbacks?.server ?? null, children });
   openUnifiedViewer({
     context: source.context, sourceId: objectiveId, opener, items: [], onSelect,
     ...(callbacks?.onClose ? { onClose: callbacks.onClose } : {}),
-    renderSource: (language) => createElement(EvidenceSource, { key: objectiveId, objectiveId, source, language, onSelect }),
+    renderSource: (language) => scoped(createElement(EvidenceSource, { key: objectiveId, objectiveId, source, language, onSelect })),
   });
 }
 

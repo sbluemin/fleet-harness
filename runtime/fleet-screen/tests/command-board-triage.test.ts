@@ -56,6 +56,7 @@ function makeCard(
     mongleState: column === "review" ? "review" : column === "done" ? "done" : column === "fresh" ? "fresh" : "idle",
     objective: { id } as Objective,
     cluster: null,
+    server: null,
   };
 }
 

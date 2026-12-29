@@ -38,9 +38,10 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Translate } from "@fleet-console/i18n";
 
-import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { useScopedConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
-import { useClusterIndex } from "../../workspace/client/objective-clusters.js";
+import { useScopedClusterIndex } from "../../workspace/client/objective-clusters.js";
 import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../objectives/client/objective-status-chip.js";
 import { setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -281,7 +282,8 @@ function boundedReferenceValue(
  */
 export function useCommodoreObjectiveIndex(theaterId: string): CommodoreObjectiveIndex {
   const board = useObjectiveTheater(theaterId);
-  const read = () => (finishedObjectivesLoaded(theaterId) ? finishedObjectives(theaterId) : null);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const read = () => (finishedObjectivesLoaded(theaterId, server) ? finishedObjectives(theaterId, server) : null);
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, read, read);
   const archive = useArchivedObjectiveTitles();
   return useMemo(() => ({
@@ -591,9 +593,10 @@ function CommodoreReferenceDeck({
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const commodoreView = useCommodoreView(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
-  const consoleState = useConsoleState();
-  const clusterIndex = useClusterIndex();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const consoleState = useScopedConsoleState();
+  const clusterIndex = useScopedClusterIndex();
+  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, () => getIdleArrivalIds(server), () => getIdleArrivalIds(server));
   const installedPlugins = useInstalledComposerPlugins(isAdmiral ? "admiral" : "global", atOpen);
   const tools = useComposerTools(isTaskforce ? null : (isAdmiral ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : theaterId), atOpen && !isTaskforce);
   const chatWidth = useCommodoreChatWidth();
@@ -965,7 +968,7 @@ function CommodoreReferenceDeck({
                 }
                 if (!commodoreView) return;
                 const coords = commodoreCoordinates(commodoreView.state, commodoreView.defaults, { model: targetModel });
-                void setCommodoreCoordinates(theaterId, coords).catch((err) => onSettingError?.(err));
+                void setCommodoreCoordinates(theaterId, coords, server).catch((err) => onSettingError?.(err));
               },
             };
           }),
@@ -997,7 +1000,7 @@ function CommodoreReferenceDeck({
               }
               if (!commodoreView) return;
               const coords = commodoreCoordinates(commodoreView.state, commodoreView.defaults, { effort: level });
-              void setCommodoreCoordinates(theaterId, coords).catch((err) => onSettingError?.(err));
+              void setCommodoreCoordinates(theaterId, coords, server).catch((err) => onSettingError?.(err));
             },
           })),
         });
@@ -1190,7 +1193,8 @@ export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatRef
   const links = useContext(CommodoreLinkNavigation);
   const here = useContext(InPlaceNavigationContext);
   const navigation = links ?? here;
-  useEffect(() => { if (!finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  useEffect(() => { if (!finishedObjectivesLoaded(theaterId, server)) loadFinishedObjectives(theaterId, server); }, [server, theaterId]);
   return useMemo(() => ({
     open: (id: string) => {
       if (id.startsWith("plugin:") || id.startsWith("file:")) return;

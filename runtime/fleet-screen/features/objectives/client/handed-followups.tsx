@@ -10,14 +10,14 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, newBatchId, openFollowups } from "./followups.js";
 import { HandedActions } from "./handed-actions.js";
 import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, findAnyObjective, objectivesApi, personHoldEnded, post, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { findAnyObjective, personHoldEnded, subscribeObjectiveOrFinished, writeObjective } from "./objectives-state.js";
 
 export function HandedFollowupCard({ objectiveId, language, open, inline = false, hideReason = false, onEnded }: {
   readonly objectiveId: string;
@@ -30,7 +30,8 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
   /** 다른 곳에서 먼저 끝난 후속을 처리했다 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
   readonly onEnded?: (() => void) | undefined;
 }) {
-  const read = () => findAnyObjective(objectiveId);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const read = () => findAnyObjective(objectiveId, server);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const t = getT(language);
   /** 고른 후보와 고른 순간의 rev — 그새 고쳐진 후보는 선택에서 빠져 다시 읽고 고른다. */
@@ -44,10 +45,7 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
   const candidates = openFollowups(objective);
   const chosen = candidates.filter((candidate) => picks.get(candidate.id) === candidate.rev);
   const run = async (path: string, body: Record<string, unknown>) => {
-    const api = objectivesApi();
-    if (!api) throw new Error("objectives_unavailable");
-    const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language, ...body });
-    if (result?.objective) applyObjectiveResponse(result.objective);
+    await writeObjective(path, { objectiveId, language, ...body }, server);
   };
   const guarded = (work: () => Promise<void>) => {
     if (busy) return;
@@ -55,7 +53,7 @@ export function HandedFollowupCard({ objectiveId, language, open, inline = false
     setError(null);
     void work()
       .catch(async (failure: unknown) => {
-        if (onEnded && await personHoldEnded(objectiveId, "followup")) onEnded();
+        if (onEnded && await personHoldEnded(objectiveId, "followup", server)) onEnded();
         else setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) }));
       })
       .finally(() => setBusy(false));

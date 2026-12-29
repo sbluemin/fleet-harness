@@ -9,7 +9,8 @@ import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRunti
 import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 
 import { useT } from "../../i18n/index.js";
-import { selectNestedBody, focusObjective } from "../../integration/store.js";
+import { standOn } from "../../integration/fleet-machines.js";
+import { selectNestedBody, focusObjective, getState } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
@@ -623,7 +624,6 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
  */
 function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: string | null }) {
   const t = useT();
-  const state = useConsoleState();
   useClaimMobileBar({
     variant: "centered",
     title: t("commandBoard.title"),
@@ -634,8 +634,10 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
     <MobileCommandBoard
       initialCommodoreId={commodoreId}
       onOpenObjective={(item) => {
+        // 돌아올 자리도 옮겨 간 머신의 화면에 적는다.
+        standOn(item.server);
         setMobileReturnDestination(commodoreId ? { kind: "command-board", commodoreId } : { kind: "command-board" });
-        const record = state.objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
+        const record = getState().objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
         if (record) {
           setMobileDestination({ kind: "home" });
           focusObjective(record.id);

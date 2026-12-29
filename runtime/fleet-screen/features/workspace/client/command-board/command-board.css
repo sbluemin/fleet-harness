@@ -110,6 +110,48 @@
   min-width: 0;
 }
 
+/* 이름 옆의 머신 표시. 사이드바의 머신 칩과 같은 그림과 색이다. */
+.command-board-machine {
+  --mc: var(--text-tertiary);
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  color: var(--mc);
+}
+
+.command-board-machine > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.command-board-mobile-pill-label > .command-board-machine {
+  margin-inline-start: 3px;
+  vertical-align: -2px;
+}
+
+/* 이어지지 않아 목표를 거둔 머신. */
+.command-board-off-machines {
+  display: inline-flex;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-off-machines > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-popover-item.is-off {
+  color: var(--text-tertiary);
+}
+
 .command-board-shell-mark {
   display: inline-grid;
   place-items: center;

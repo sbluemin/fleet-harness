@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { bestPaletteMatch, type PaletteCommandMatch } from "../../../core/client/src/integration/palette-match.js";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import {
@@ -80,11 +81,12 @@ export function useReferenceGroups(
   // 목표 옆 대화도 같은 사령관에게 쓴다. 검색 중에도 다른 사령관의 보드는 읽지 않는다.
   const boardId = query !== null && !taskforce ? currentId : null;
   const { objectives } = useObjectiveTheater(boardId);
-  const readFinished = () => boardId ? finishedObjectives(boardId) : null;
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const readFinished = () => boardId ? finishedObjectives(boardId, server) : null;
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, readFinished, readFinished);
   useEffect(() => {
-    if (boardId && !finishedObjectivesLoaded(boardId)) loadFinishedObjectives(boardId);
-  }, [boardId]);
+    if (boardId && !finishedObjectivesLoaded(boardId, server)) loadFinishedObjectives(boardId, server);
+  }, [boardId, server]);
 
   return useMemo(() => {
     const allowed = new Set(allowedIds);

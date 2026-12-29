@@ -1,6 +1,8 @@
 import { jumpToMachine } from "../../../../core/client/src/runtime/machine-jump.js";
 import type { ClientConversationCapability } from "../../../workspace/shared/conversation-surfaces.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 import { setMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { loadTaskforce, readTaskforce, wasTaskforceRemoved } from "./state.js";
@@ -32,13 +34,13 @@ export async function openTaskforceRequest(
   id: string, seq: number, isCurrent: () => boolean,
   /** 가운데 화면이 아닌 창에서 여는 길. */
   show?: (taskforceId: string, seq: number) => void,
+  server: ServerStore | null = getActiveServer(),
 ): Promise<boolean> {
-  const server = getActiveServer();
   let before = Infinity;
-  while (isCurrent() && server === getActiveServer()) {
+  while (isCurrent() && isServerLive(server)) {
     await loadTaskforce(id, before !== Infinity, server);
-    if (!isCurrent() || server !== getActiveServer() || wasTaskforceRemoved(id)) return false;
-    const { entries, error, hasMore } = readTaskforce(id);
+    if (!isCurrent() || !isServerLive(server) || wasTaskforceRemoved(id)) return false;
+    const { entries, error, hasMore } = readTaskforce(id, server);
     if (error) return false;
     const entry = entries.find((row) => row.seq === seq);
     if (entry) {
