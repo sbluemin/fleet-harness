@@ -155,7 +155,7 @@ import {
   useTaskforce,
   useTaskforces,
 } from "../features/commodore/client/taskforce/state.js";
-import { useMobileTaskforces } from "../features/commodore/client/taskforce/mobile-taskforces.js";
+import { useFleetTaskforces } from "../features/commodore/client/taskforce/fleet-taskforces.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import {
   ComputerScreenShareProvider,
@@ -1124,7 +1124,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       api: { fetch: requestServer },
       consoleEvents: { subscribe: subscribeLiveConsoleChannel, onReconnect: subscribeLiveConsoleReconnect },
     } as unknown as CommodoreClientDeps));
-    const probe = mountProbe(useMobileTaskforces);
+    const probe = mountProbe(useFleetTaskforces);
     const names = () => probe.current().map((row) => row.name);
     await act(async () => {
       await vi.waitFor(() => {

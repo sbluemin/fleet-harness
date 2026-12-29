@@ -6,12 +6,12 @@ import { useOptionalActiveServerStore } from "../../../../core/client/src/runtim
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { readTaskforces, subscribeTaskforces, useTaskforces } from "./state.js";
 
-/** 폰 목록에는 함대 콘솔의 방과 지금 보는 머신에 아직 남은 방을 함께 놓는다. */
-export function useMobileTaskforces(): readonly TaskforceSummary[] {
+/** 함대 콘솔의 방과 지금 보는 머신에 아직 남은 방. 화면의 머신과 상관없이 방을 고르는 목록이 쓴다. 목록이 닫혀 있으면(`shown`) 함대 콘솔에 잇지 않는다. */
+export function useFleetTaskforces(shown = true): readonly TaskforceSummary[] {
   const local = useTaskforces();
   const here = useOptionalActiveServerStore() ?? getActiveServer();
   const lead = useFleetLead();
-  const home = lead === here ? null : lead;
+  const home = !shown || lead === here ? null : lead;
   const subscribe = useCallback((notify: () => void) => {
     if (!home) return () => {};
     const off = subscribeTaskforces(notify, home);

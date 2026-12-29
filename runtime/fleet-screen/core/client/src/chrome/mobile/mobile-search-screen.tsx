@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useMobileTaskforces } from "../../../../../features/commodore/client/taskforce/mobile-taskforces.js";
+import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
@@ -77,7 +77,7 @@ function ConversationSearch({
   const [kind, setKind] = useState<SearchKind>("all");
   const inputRef = useRef<HTMLInputElement>(null);
   const commodores = useCommodoreList();
-  const taskforces = useMobileTaskforces();
+  const taskforces = useFleetTaskforces();
   const conversations = useMobileConversations(state);
   const clusters = useObjectiveClusters();
   const archive = useObjectiveArchive();
