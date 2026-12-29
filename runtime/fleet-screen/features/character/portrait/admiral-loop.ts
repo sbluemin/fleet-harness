@@ -1,5 +1,5 @@
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { computeAdmiralRig, createEmptyAdmiralRig, type AdmiralAnimRig, type ComputeAdmiralRigInput } from "./admiral-3d-glsl.js";
+import { computeAdmiralRig, createEmptyAdmiralRig, type AdmiralAnimRig, type ComputeAdmiralRigInput } from "../look/admiral-glsl.js";
 
 /**
  * 제독의 몸짓을 정해진 시간에 한 바퀴 돌게 만든다. 박자는 그대로 두고 바퀴 끝에서만 다음 바퀴의 자세로 이어 붙인다.

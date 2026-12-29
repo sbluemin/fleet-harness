@@ -19,7 +19,7 @@ import {
   Vector3,
 } from "three";
 
-import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
+import { PLUSH_VIVID_TONES } from "../../../character/look/mongle-glsl.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   type WorldActorEmote,
@@ -51,10 +51,10 @@ import {
   type MutableActorPresentation,
   type RoundtablePresentationPolicyInput,
   type StandupPresentationPolicyInput,
-} from "./actor-presentation-policy.js";
+} from "../../../character/motion/actor-presentation-policy.js";
 import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
-import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+import type { WorldAnimMode, WorldExpression } from "../../../character/actor/mongle-actor-rig.js";
 import type { WorldMonggleSeatPose } from "../activities/activity-contract.js";
 import { createDutyFlights, type DutyFlightLayout } from "./duty-flights.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";

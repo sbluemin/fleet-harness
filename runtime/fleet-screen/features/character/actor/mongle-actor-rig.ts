@@ -1,6 +1,6 @@
-import { propFit } from "../../shared/prop-outfit.js";
+import { propFit } from "../props/prop-outfit.js";
 import { worldBasicProp, WORLD_PROP_SLOTS, type WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { PropAttachments } from "../props/attachments.js";
+import type { PropAttachments } from "../../the-world/client/props/attachments.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   BackSide,
@@ -23,7 +23,7 @@ import {
   Vector4,
 } from "three";
 
-import { ADMIRAL_HATS_SDF_GLSL } from "@fleet-console/ui/mongle-3d-hat-glsl";
+import { ADMIRAL_HATS_SDF_GLSL } from "../look/hat-glsl.js";
 import {
   MONGLE_ACTIVITY_CODE,
   MONGLE_BODY_GLSL,
@@ -34,12 +34,12 @@ import {
   PLUSH_VIVID_TONES,
   QUAKER_MORPH_CODE,
   QUAKER_PASTEL_TONES,
-} from "../../../workspace/shared/mongle-3d-glsl.js";
+} from "../look/mongle-glsl.js";
 import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
-import { ADMIRAL_STATE_AURA_GLSL } from "../../../admiral/client/admiral-3d-glsl.js";
+import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../the-world/client/engine/meadow-shaders.js";
+import { ADMIRAL_STATE_AURA_GLSL } from "../look/admiral-glsl.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import type { WorldAdmiralCape, WorldAdmiralHat, WorldAdmiralTrail } from "../../shared/world-types.js";
+import type { WorldAdmiralCape, WorldAdmiralHat, WorldAdmiralTrail } from "../../the-world/shared/world-types.js";
 import {
   admiralWorkSlot,
   admiralWorkTime,
@@ -48,7 +48,7 @@ import {
   sampleAdmiralWorkPose,
   type AdmiralWorkKind,
   type AdmiralWorkPose,
-} from "../../shared/admiral-work-motion.js";
+} from "../motion/admiral-work-motion.js";
 
 /**
  * `mongle-3d-glsl.ts` (현행 2D 사이드바 아바타와 동일 SSOT) 기반 360° 3D 월드 볼류메트릭 캐릭터 메쉬.
@@ -3297,7 +3297,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       // 떡의 넓은 윗면은 둥근 챙이 묻히지 않도록 중앙 높이(.64) 위에 둔다.
       const crown = isStarlight || isQuaker ? .49 : params.shape === "tteok" ? .68
         : ([.62, .64, .63, .50, .68, .69, .55, .69, .69][MONGLE_SHAPE_CODE[params.shape]] ?? .61) - .03;
-      void import("../props/attachments.js").then(async ({ PropAttachments }) => {
+      void import("../../the-world/client/props/attachments.js").then(async ({ PropAttachments }) => {
         if (version !== outfitVersion) return;
         props ??= new PropAttachments(group, params.scale, crown, body);
         await props.set(outfit);

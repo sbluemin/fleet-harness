@@ -1,7 +1,7 @@
 import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "../../shared/prop-outfit.js";
+import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "../../../character/props/prop-outfit.js";
 import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
 import type { PropSlot } from "./contract.js";

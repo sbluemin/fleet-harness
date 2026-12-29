@@ -26,8 +26,8 @@ import {
   POSE_TRANSITION_MS,
   YAW,
   VERT_SRC,
-} from "./mongle-3d-glsl.js";
-import { buildHatFragSrc, resolveMongleHatCode } from "./mongle-3d-hat-glsl.js";
+} from "../look/mongle-glsl.js";
+import { buildHatFragSrc, resolveMongleHatCode } from "../look/hat-glsl.js";
 import {
   buildSheet,
   canPlaySheet,
@@ -45,9 +45,9 @@ import {
   type SheetCrop,
   type SheetPlacement,
   type SheetShadow,
-} from "./frame-sheet.js";
-import { onHiddenRest } from "./hidden-rest.js";
-import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop-glsl.js";
+} from "@fleet-console/ui/frame-sheet";
+import { onHiddenRest } from "@fleet-console/ui/hidden-rest";
+import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop.js";
 
 /**
  * 3D 플러시 아바타 공용 WebGL2 렌더러.

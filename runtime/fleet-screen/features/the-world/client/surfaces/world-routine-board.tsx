@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import {
   buildCreateRoutineMessage,
   buildEditRoutineMessage,

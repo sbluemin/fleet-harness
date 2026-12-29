@@ -16,7 +16,7 @@ import { isDueDateOverdue } from "../../../objectives/client/local-date.js";
 import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
 import { AvatarBookScope } from "../avatar-events.js";
 import { clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
-import { MongleAvatar } from "../components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { commanderObjectiveId, layoutCluster } from "../objective-clusters.js";
 import { rosterActivityVisual } from "./objective-records-side-bar-store.js";
 import { ClusterAvatarComposite, type ClusterRowPresentation, type SideBarRowItem } from "./side-bar-cluster-row.js";

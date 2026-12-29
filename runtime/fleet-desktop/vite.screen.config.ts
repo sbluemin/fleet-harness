@@ -102,11 +102,11 @@ function verifySingleReactCopy(): Plugin {
       const detachedChromeUiFiles = new Set([
         "foundation/ui/popup-layer.tsx",
         "foundation/ui/console-area.ts",
-        "foundation/ui/mongle-avatar.tsx",
-        "foundation/ui/mongle-3d-renderer.ts",
-        "foundation/ui/mongle-3d-glsl.ts",
-        "foundation/ui/mongle-3d-hat-glsl.ts",
-        "foundation/ui/mongle-loop-glsl.ts",
+        "features/character/portrait/mongle-avatar.tsx",
+        "features/character/portrait/mongle-renderer.ts",
+        "features/character/look/mongle-glsl.ts",
+        "features/character/look/hat-glsl.ts",
+        "features/character/portrait/mongle-loop.ts",
         "foundation/ui/frame-sheet.ts",
         "foundation/ui/hidden-rest.ts",
       ]);

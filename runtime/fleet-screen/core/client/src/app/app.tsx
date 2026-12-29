@@ -75,7 +75,7 @@ import { getViewModeSnapshot, useViewMode } from "../integration/view-mode-store
 import { useConsoleLocale, useT } from "../i18n/index.js";
 import { resolveReleaseNotesLocale } from "../../../../features/updates/client/whatsnew-i18n.js";
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
+import { setAvatarFuzzSetting } from "../../../../features/character/portrait/mongle-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
 import { isNonHomeScopedRecoveryMode } from "../runtime/server-navigation.js";

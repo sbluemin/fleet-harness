@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Color, DoubleSide, LinearSRGBColorSpace, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
-import type { PropFinish } from "../../shared/prop-outfit.js";
+import type { PropFinish } from "../../../character/props/prop-outfit.js";
 import type { WorldProp, WorldPropLevel } from "./contract.js";
 import { propPalette } from "./prop-palette.js";
 import { getWorldProp } from "./index.js";

@@ -21,7 +21,7 @@ import {
 import { quotaClient, installQuotaClient } from "../../../../features/quota/client/index.js";
 import { TasksCommanderList } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
 import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
-import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
+import { currentAvatarFuzz } from "../../../../features/character/portrait/mongle-renderer.js";
 import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";

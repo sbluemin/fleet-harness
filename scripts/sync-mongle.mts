@@ -48,7 +48,7 @@ const constants = (Object.keys(appearance) as (keyof typeof appearance)[]).sort(
 });
 const shader = (name: string) => readFileSync(resolve(root, `assets/mongle/${name}.mts`), "utf8").trimEnd();
 
-sync("runtime/fleet-screen/foundation/ui/mongle-3d-glsl.ts", `// Generated from assets/mongle by scripts/sync-mongle.mts. Do not edit.
+sync("runtime/fleet-screen/features/character/look/mongle-glsl.ts", `// Generated from assets/mongle by scripts/sync-mongle.mts. Do not edit.
 import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 

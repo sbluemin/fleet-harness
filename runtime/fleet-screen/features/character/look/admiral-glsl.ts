@@ -5,13 +5,13 @@ import {
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { MONGLE_SDF_MATH_GLSL, PLUSH_VIVID_TONES, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
-import { ADMIRAL_HATS_SDF_GLSL } from "@fleet-console/ui/mongle-3d-hat-glsl";
+import { MONGLE_SDF_MATH_GLSL, PLUSH_VIVID_TONES, type MongleRgb } from "./mongle-glsl.js";
+import { ADMIRAL_HATS_SDF_GLSL } from "./hat-glsl.js";
 import {
   createAdmiralWorkPose,
   resolveAdmiralWorkKind,
   sampleAdmiralWorkPose,
-} from "../../the-world/shared/admiral-work-motion.js";
+} from "../motion/admiral-work-motion.js";
 
 /**
  * 더 월드 별빛 요정(`mongle-actor-rig.ts`, `ACTOR_KIND == 2`) + 5종 모자(`uHat`)·5종 망토(`uCape`) 기반

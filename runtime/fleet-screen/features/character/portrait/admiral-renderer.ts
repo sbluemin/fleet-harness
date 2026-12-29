@@ -2,14 +2,14 @@ import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/sha
 import type { createPropPainter } from "./admiral-prop-painter.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
+import { MAX_GL_SIZE, type MongleRgb } from "../look/mongle-glsl.js";
 import {
   currentAvatarFuzz,
   fitAtlasSurface,
   isCanvasHiddenByLayer,
   planAtlasBatches,
   type AtlasBatch,
-} from "@fleet-console/ui/mongle-3d-renderer";
+} from "./mongle-renderer.js";
 import {
   buildSheet,
   canPlaySheet,
@@ -31,7 +31,7 @@ import {
 } from "@fleet-console/ui/frame-sheet";
 import { onHiddenRest } from "@fleet-console/ui/hidden-rest";
 import { admiralLoopSec, computeLoopedAdmiralRig, withLoopedAdmiralRhythm } from "./admiral-loop.js";
-import { admiralWorkSlot, admiralWorkTime } from "../../the-world/shared/admiral-work-motion.js";
+import { admiralWorkSlot, admiralWorkTime } from "../motion/admiral-work-motion.js";
 import {
   ADMIRAL_CAPE_CODE,
   ADMIRAL_FRAG_SRC,
@@ -54,7 +54,7 @@ import {
   type AdmiralAvatarHat,
   type AdmiralStarTrick,
   type ComputeAdmiralRigInput,
-} from "./admiral-3d-glsl.js";
+} from "../look/admiral-glsl.js";
 
 /**
  * Admiral 3D 별빛 요정(황금 왕관 기본 착용) 공용 오프스크린 WebGL2 렌더러.

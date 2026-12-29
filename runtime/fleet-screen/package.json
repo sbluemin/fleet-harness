@@ -11,6 +11,8 @@
       "default": "./index.ts"
     },
     "./companion": "./features/companion/client/index.ts",
+    "./mongle-avatar": "./features/character/portrait/mongle-avatar.tsx",
+    "./mongle-avatar.css": "./features/character/portrait/mongle-avatar.css",
     "./connection": {
       "types": "./connection/index.ts",
       "import": "./connection/index.ts",

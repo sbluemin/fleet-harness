@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Mongle3DSpec } from "../client/components/mongle-3d-renderer.js";
+import type { Mongle3DSpec } from "../portrait/mongle-renderer.js";
 
-type Renderer = typeof import("../client/components/mongle-3d-renderer.js");
+type Renderer = typeof import("../portrait/mongle-renderer.js");
 interface SetupOptions {
   readonly parallelCompile?: boolean;
   readonly onLinkStatus?: () => boolean;
@@ -77,7 +77,7 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
   vi.stubGlobal("cancelAnimationFrame", () => { rafQueue.length = 0; });
 
   vi.resetModules();
-  const renderer = await import("../client/components/mongle-3d-renderer.js");
+  const renderer = await import("../portrait/mongle-renderer.js");
   return {
     renderer,
     dataset,

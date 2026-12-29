@@ -90,14 +90,14 @@ import {
   type WorldWorkTicker,
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
+import { PLUSH_VIVID_TONES } from "../../../character/look/mongle-glsl.js";
 import {
   applyActorConversingOverrideInto,
   computeActorLiftInto,
   type ActorCommandReactionKind,
   type MutableActorLiftResult,
   type MutableActorPoseSurface,
-} from "./actor-presentation-policy.js";
+} from "../../../character/motion/actor-presentation-policy.js";
 import { createShaderPace, takeSubmittable } from "./boot-shader-pace.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import {
@@ -157,7 +157,7 @@ import {
   type MongleActorRig,
   type WorldAnimMode,
   type WorldExpression,
-} from "./mongle-actor-rig.js";
+} from "../../../character/actor/mongle-actor-rig.js";
 import {
   createPlayerAndCameraController,
   type CameraFocusFraming,

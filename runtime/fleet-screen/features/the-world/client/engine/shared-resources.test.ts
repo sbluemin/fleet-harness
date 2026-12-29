@@ -6,7 +6,7 @@ import {
   acquireSharedMongleRigResources,
   disposeSharedMongleRigResources,
   releaseSharedMongleRigResources,
-} from "./mongle-actor-rig.js";
+} from "../../../character/actor/mongle-actor-rig.js";
 
 class FakeCanvas {
   width = 0;

@@ -3,8 +3,8 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "./mongle-3d-glsl.js";
-import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-3d-renderer.js";
+import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "../look/mongle-glsl.js";
+import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-renderer.js";
 
 /**
  * 몽글 아바타 — 사령관·지휘관·구성원·Objective 을 3D 플러시 볼류메트릭 셰이더로 그린다.

@@ -6,7 +6,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-highlight.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";

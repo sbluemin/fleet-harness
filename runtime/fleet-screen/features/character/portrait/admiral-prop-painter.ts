@@ -1,9 +1,9 @@
-import type { RenderOutfit } from "../../the-world/shared/prop-outfit.js";
+import type { RenderOutfit } from "../props/prop-outfit.js";
 import { Color, Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from "three";
 import { propFragment, propVertex } from "../../the-world/client/props/prop-finish.js";
 import { isPropEffect } from "../../the-world/client/props/prop-effects.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
-import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "./admiral-3d-glsl.js";
+import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "../look/admiral-glsl.js";
 
 // Both sources use Three's shader names. Declare them here so every renderer compiles the same code.
 const vertex = `#version 300 es

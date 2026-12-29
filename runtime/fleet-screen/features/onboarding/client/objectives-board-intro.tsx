@@ -7,7 +7,7 @@ import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-c
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";

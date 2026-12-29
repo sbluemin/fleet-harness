@@ -1,5 +1,5 @@
 import { type Scene, Vector3 } from "three";
-import { mapActorWorkToAnim } from "./actor-presentation-policy.js";
+import { mapActorWorkToAnim } from "../../../character/motion/actor-presentation-policy.js";
 import type { LiveActorMotion } from "./choreography-director.js";
 import { createDutyMeteors, dutyArc, FLIGHT_SECONDS, sampleDutyArc, type DutyArc } from "./duty-meteor.js";
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "./regions/naval-base/layout.js";

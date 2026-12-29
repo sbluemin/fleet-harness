@@ -4,7 +4,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation.js";
 import {
   readCommodoreList,

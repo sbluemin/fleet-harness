@@ -10,7 +10,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { resolveAdmiralWorkKind } from "./admiral-work-motion.js";
+import { resolveAdmiralWorkKind } from "../../character/motion/admiral-work-motion.js";
 
 export { DEFAULT_ADMIRAL_STYLE };
 

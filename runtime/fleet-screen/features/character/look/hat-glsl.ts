@@ -1,5 +1,5 @@
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { buildFragSrc } from "./mongle-3d-glsl.js";
+import { buildFragSrc } from "./mongle-glsl.js";
 
 /**
  * 콘솔 3D 몽글 아바타(`mongle-3d-renderer.ts`)용 모자 셰이더 확장.

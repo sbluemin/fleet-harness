@@ -32,7 +32,7 @@ import {
   resolveWorldActorEffectiveHat,
   useWorldStore,
 } from "../world-store.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 /** 기사 목록이 매우 길 때도 WebGL2 캔버스 수를 상한 내로 유지한다. */

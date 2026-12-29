@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import "../the-world.css";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
 import {
   aggregateWorldTheaters,
@@ -286,7 +286,7 @@ import {
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
-import { renderOutfits } from "../../shared/prop-outfit.js";
+import { renderOutfits } from "../../../character/props/prop-outfit.js";
 import type { WorldProp } from "../props/contract.js";
 import type { WorldBasicProp } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { WorldSupplyBox } from "./world-supply-box.js";

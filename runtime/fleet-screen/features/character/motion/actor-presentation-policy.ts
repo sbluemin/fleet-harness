@@ -1,12 +1,12 @@
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { CommodoreStatusKind } from "../../shared/commodore-status-projection.js";
+import type { CommodoreStatusKind } from "../../the-world/shared/commodore-status-projection.js";
 import type {
   RoundtableParticipantActivity,
   RoundtableSeatKind,
-} from "../roundtable/roundtable-choreography-hook.js";
-import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+} from "../../the-world/client/roundtable/roundtable-choreography-hook.js";
+import type { WorldAnimMode, WorldExpression } from "../actor/mongle-actor-rig.js";
 
 /**
  * 더 월드와 데스크톱 컴패니언이 함께 쓰는 캐릭터 연출 단일 정책 모듈.

@@ -1,11 +1,11 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { projectWorldAdmiralActor } from "../../the-world/shared/world-admiral-actor.js";
+import type { projectWorldAdmiralActor } from "../../admiral/shared/admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";
 
-import type { ActorPresentation } from "../../the-world/client/engine/actor-presentation-policy.js";
-import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
+import type { ActorPresentation } from "../../character/motion/actor-presentation-policy.js";
+import type { WorldAnimMode, WorldExpression } from "../../character/actor/mongle-actor-rig.js";
 
 /**
  * 데스크톱 컴패니언 3D 오버레이 공용 계약.

@@ -1,4 +1,4 @@
-import { renderOutfit } from "../../the-world/shared/prop-outfit.js";
+import { renderOutfit } from "../../character/props/prop-outfit.js";
 import {
   THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
@@ -30,7 +30,7 @@ import {
   readWorldAdmiralSnapshot,
   type WorldAdmiralChanges,
   type WorldAdmiralSnapshot,
-} from "../../the-world/shared/world-admiral-actor.js";
+} from "../../admiral/shared/admiral-actor.js";
 import { compareCompanionNotices, createCompanionNoticeCollector, type CompanionNoticeCollector } from "./companion-notices.js";
 import { createAdmiralSpeechReader, type AdmiralSpeech } from "./admiral-speech.js";
 import { admiralSummaryLine } from "../../admiral/client/admiral-summary-line.js";

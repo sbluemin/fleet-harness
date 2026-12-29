@@ -6,7 +6,7 @@ import {
   resolveActorPresentation,
   resolveActorPresentationInto,
   type MutableActorPresentation,
-} from "./actor-presentation-policy.js";
+} from "../../../character/motion/actor-presentation-policy.js";
 import { brookProfile, brookProfileInto } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { createChristmasDecorations } from "./christmas-decorations.js";

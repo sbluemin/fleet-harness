@@ -28,7 +28,7 @@ import {
   type WorldMinimapMode,
   type WorldOperationFlag,
 } from "../world-store.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   computeExpandedLabelPlacements,

@@ -9,8 +9,8 @@ import { MenuCheckGlyph, FeatureErrorBoundary, SegmentedThumb } from "@fleet-con
 import type { SettingsSectionDescriptor, SettingsSectionGroup, SettingsSectionMobile } from "../shared/types.js";
 import { SettingsGroup, SettingsInputRow, SettingsItem, SettingsSegments, SettingsSlider, SettingsToggle } from "./preferences-context.js";
 import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
-import { setAvatarFuzzPreview } from "../../workspace/client/components/mongle-3d-renderer.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
+import { setAvatarFuzzPreview } from "../../character/portrait/mongle-renderer.js";
 import { useMobileSettingsHost } from "./mobile-host.js";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RemoteAccessSection } from "../../remote-access/client/settings-section.js";

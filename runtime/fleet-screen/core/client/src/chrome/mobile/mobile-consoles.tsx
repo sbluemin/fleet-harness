@@ -4,7 +4,7 @@ import type { ConsoleRosterCommodore, ConsoleRosterRun } from "@fleet-console/pr
 import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
 import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { useConsoleState } from "../../hooks/use-store.js";

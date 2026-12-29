@@ -5,10 +5,10 @@ import {
   ADMIRAL_TRICK_DURATION_MS,
   computeAdmiralRig,
   createEmptyAdmiralRig,
-} from "../client/admiral-3d-glsl.js";
-import type { Admiral3DSpec } from "../client/admiral-3d-renderer.js";
+} from "../look/admiral-glsl.js";
+import type { Admiral3DSpec } from "../portrait/admiral-renderer.js";
 
-type Renderer = typeof import("../client/admiral-3d-renderer.js");
+type Renderer = typeof import("../portrait/admiral-renderer.js");
 
 interface SetupOptions {
   readonly webgl2?: boolean;
@@ -114,7 +114,7 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
   });
 
   vi.resetModules();
-  const renderer = await import("../client/admiral-3d-renderer.js");
+  const renderer = await import("../portrait/admiral-renderer.js");
   return {
     renderer,
     dataset,

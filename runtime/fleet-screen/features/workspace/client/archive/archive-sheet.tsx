@@ -21,7 +21,7 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import { useArchiveSections } from "./archive-entry.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useMongleLook } from "../avatar-events.js";
-import { MongleAvatar } from "../components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 
 const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
 const RETENTION_HOUR_MS = 60 * 60 * 1000;

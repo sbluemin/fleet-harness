@@ -5,14 +5,14 @@ import {
   mountAdmiral3DCanvas,
   updateAdmiral3DCanvas,
   type Admiral3DSpec,
-} from "./admiral-3d-renderer.js";
+} from "../../character/portrait/admiral-renderer.js";
 import type {
   AdmiralAttentionTone,
   AdmiralAvatarCape,
   AdmiralAvatarHat,
   AdmiralStarTrick,
-} from "./admiral-3d-glsl.js";
-import { renderOutfit } from "../../the-world/shared/prop-outfit.js";
+} from "../../character/look/admiral-glsl.js";
+import { renderOutfit } from "../../character/props/prop-outfit.js";
 import { useAdmiralOutfit, useServerAdmiralOutfit, useWorldCollection } from "../../the-world/client/world-store.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useAdmiralStyle, useServerAdmiralStyle } from "./admiral-state.js";

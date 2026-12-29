@@ -2,7 +2,7 @@ import { Box3, Group, Mesh, type Object3D, OrthographicCamera, Scene, Vector3, W
 import { releaseModel, retainModel } from "./attachments.js";
 import type { WorldProp } from "./contract.js";
 import { getWorldPropModelUrl } from "./index.js";
-import type { PropFinish } from "../../shared/prop-outfit.js";
+import type { PropFinish } from "../../../character/props/prop-outfit.js";
 import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propMaterial } from "./prop-finish.js";
 

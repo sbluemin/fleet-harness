@@ -2,7 +2,7 @@ import { memo } from "react";
 import { commodoreAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useCommodoreEffectiveHat } from "../../the-world/client/world-store.js";
 import { useMongleLook } from "../../workspace/client/avatar-events.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { useCommodoreStep } from "./commodore-state.js";
 
 /**

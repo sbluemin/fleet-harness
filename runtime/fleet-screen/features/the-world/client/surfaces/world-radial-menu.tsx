@@ -2,7 +2,7 @@ import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import {
   formatCommodoreStatusLabel,
   resolveCommodoreStatusFromActor,

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import {
   WORLD_ADMIRAL_ACTOR_ID,
   type WorldActorPanelMode,

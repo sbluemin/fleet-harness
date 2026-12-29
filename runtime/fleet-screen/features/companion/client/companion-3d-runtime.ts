@@ -17,13 +17,13 @@ import {
   sanitizeAvatarFuzz,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { ADMIRAL_TONE_CURVE_GLSL } from "../../admiral/client/admiral-3d-glsl.js";
+import { ADMIRAL_TONE_CURVE_GLSL } from "../../character/look/admiral-glsl.js";
 import {
   acquireSharedMongleRigResources,
   createMongleActorRig,
   releaseSharedMongleRigResources,
   type MongleActorRig,
-} from "../../the-world/client/engine/mongle-actor-rig.js";
+} from "../../character/actor/mongle-actor-rig.js";
 import type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
