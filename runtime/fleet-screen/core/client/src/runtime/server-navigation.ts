@@ -10,6 +10,7 @@ import {
   subscribeServerAttention,
   type ServerAttentionSnapshot,
 } from "./server-attention.js";
+import { fleetLeadOf } from "./fleet-lead.js";
 import type { ServerBootSnapshot } from "./server-boot.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
 
@@ -194,9 +195,9 @@ export function serverStatusMessageKey(status: ConnectionStatus): CoreMessageKey
   }
 }
 
-/** 그 서버에 사람을 기다리는 일이 있는가. 제독의 질문과 승인도 센다. */
+/** 그 서버에 사람을 기다리는 일이 있는가. 함대를 대표하는 서버면 제독의 질문과 승인도 센다. */
 export function isServerWaiting(store: ServerStore, attention = getServerAttentionSnapshot(store)): boolean {
-  return store.connection.status.get() === "open" && (attention.admiralWaiting || serverUrgentCount(attention) > 0);
+  return store.connection.status.get() === "open" && (attention.admiralWaiting && fleetLeadOf(store) === store || serverUrgentCount(attention) > 0);
 }
 
 /** 보고 있지 않은 서버들 가운데 사람을 기다리는 곳이 있는가. 목록이 비면 구독도 요청도 하지 않는다. */

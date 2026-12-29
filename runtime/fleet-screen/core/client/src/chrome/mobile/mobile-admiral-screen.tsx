@@ -15,6 +15,8 @@ import { requestCommodoreCreate } from "../../../../../features/commodore/client
 
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
+import { goToFleetLead, useFleetLead } from "../../runtime/fleet-lead.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
@@ -108,6 +110,15 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
   const { activeTheme } = useConsoleState();
   const snap = useAdmiralSettled();
   const star = admiralStarState(snap);
+
+  // 제독은 함대에 하나다. 다른 머신의 사령관을 보다 열면 화면도 대표로 옮긴다.
+  const lead = useFleetLead();
+  const server = useOptionalActiveServerStore();
+  useLayoutEffect(() => {
+    if (!active || !lead || !server || lead === server) return;
+    setMobileDestination({ kind: "home" });
+    if (goToFleetLead()) openMobileAdmiral();
+  }, [active, lead, server]);
 
   const [planning, setPlanning] = useState(false);
   const [decked, setDecked] = useState(false);

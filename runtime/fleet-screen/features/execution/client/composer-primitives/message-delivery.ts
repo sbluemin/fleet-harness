@@ -322,8 +322,9 @@ export function messageDelivery(server: ServerStore | null, room: string): Messa
 
 const noop = () => () => {};
 const empty = () => null;
-export function useMessageDelivery(room: string | null) {
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+export function useMessageDelivery(room: string | null, owner?: ServerStore | null) {
+  const active = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = owner ?? active;
   const delivery = room ? messageDelivery(server, room) : undefined;
   const view = useSyncExternalStore(delivery?.subscribe ?? noop, delivery?.read ?? empty, empty);
   useEffect(() => {

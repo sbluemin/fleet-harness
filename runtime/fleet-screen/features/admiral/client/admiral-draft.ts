@@ -1,6 +1,7 @@
 import type { AdmiralReportRef } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { readConversationDraft, saveConversationDraft } from "../../commodore/client/conversation-draft.js";
 import { useSyncExternalStore } from "react";
+import { getFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
@@ -92,21 +93,25 @@ const drafts = createServerBucket({
   dispose: (draft) => draft.attachments.dispose({ remoteDiscard: false }),
 });
 
-/** 지금 서버의 초안. */
+/** 지금 함대의 초안. */
 export function readAdmiralDraft() {
-  return drafts.current();
+  return drafts.current(getFleetLead());
+}
+
+function useLeadDraft() {
+  return drafts.current(useFleetLead());
 }
 
 /** 글을 뺀 초안. 글자를 칠 때마다 다시 그리지 않는다. */
 export function useAdmiralDraftLinks() {
-  const draft = drafts.useActive();
+  const draft = useLeadDraft();
   const sending = useSyncExternalStore(draft.subscribe, () => draft.read().sending, () => draft.read().sending);
   const report = useSyncExternalStore(draft.subscribe, () => draft.read().report, () => draft.read().report);
   return { draft, sending, report };
 }
 
 export function useAdmiralDraft() {
-  const draft = drafts.useActive();
+  const draft = useLeadDraft();
   const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   return { draft, value };
 }

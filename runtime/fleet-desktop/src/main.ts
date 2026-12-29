@@ -2019,13 +2019,6 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenStreamPublisher = ownScreenRemoteStreamPublisher;
-    // 컴패니언은 이 컴퓨터에서 마지막에 쓰던 Console(집 또는 WSL)을 따른다. 다른 컴퓨터의 서버를 보는 동안은 그대로 있는다.
-    let companionWslId: string | null = null;
-    const isWslConnection = (id: string): boolean => {
-      const key = ownScreenRegistry.get(id)?.managedKey;
-      return key != null && wslConsoles?.has(key) === true;
-    };
-    const companionServerId = (): string | null => companionWslId !== null && isWslConnection(companionWslId) ? companionWslId : null;
     const companionController = createCompanionController({
       showChatInactive: startInactive,
       platform: process.platform,
@@ -2158,11 +2151,6 @@ async function boot(): Promise<void> {
     } catch {
       // 초기 배터리 전원 조회 실패는 무시한다.
     }
-    const followConnection = (id: string | null): void => {
-      if (id === null || id === HOME_CONNECTION_ID) companionWslId = null;
-      else if (isWslConnection(id)) companionWslId = id;
-      companionController.setServerConnectionId(companionServerId());
-    };
     /**
      * 지난번에 켜져 있던 WSL Console을 다시 켠다. 마지막에 쓰던 서버가 그중 하나면 화면을 싣기 전에 잠시 기다려 그 서버로 연다.
      * 켜지지 않거나 늦으면 이 컴퓨터 Console로 열고, 기억한 서버는 그대로 둔다.
@@ -2179,7 +2167,7 @@ async function boot(): Promise<void> {
       const last = ownScreenRegistry.get(ownScreenDeviceStorage.get(ACTIVE_CONNECTION_STORAGE_KEY) ?? "");
       const starts = await wslConsoles.resume();
       const starting = last?.managedKey ? starts.get(last.managedKey) : undefined;
-      if (!last || !starting) return followConnection(last && isWslConnection(last.id) && last.origin === null ? null : last?.id ?? null);
+      if (!last || !starting) return;
       await pushRuntimeProgress?.("wsl", last.label);
       let settled = false;
       const started = starting.then(() => true, () => false).finally(() => { settled = true; });
@@ -2192,10 +2180,8 @@ async function boot(): Promise<void> {
       const ready = settled && await started;
       if (ready) await ownScreenManagedLifecycle.syncManagedWsl();
       else logger.info("the last used WSL Console is not running; opening this computer's Console");
-      followConnection(ready ? last.id : null);
     };
     const ownScreenController = createOwnScreenController({
-      onActiveConnectionChanged: followConnection,
       platform: process.platform,
       appVersion: app.getVersion(),
       initialLocale: entryLanguage,
@@ -2285,7 +2271,6 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       companionController.setHomeConnectionId(ownScreenRegistry.homeId());
-      companionController.setServerConnectionId(companionServerId());
       companionController.setConnections(
         toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       );
@@ -2593,7 +2578,6 @@ async function boot(): Promise<void> {
       pushEntry: pushEntrySnapshot,
       startOrAdopt: (report) => startHomeConsole(report),
       beforeHandoff: () => resumeWslConsoles().catch((error: unknown) => {
-        followConnection(null);
         logger.error(`WSL Consoles were not turned back on: ${describeError(error)}`);
       }),
       checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),

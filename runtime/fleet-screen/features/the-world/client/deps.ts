@@ -97,7 +97,19 @@ export interface WorldMessageResult {
   readonly error?: string | undefined;
 }
 
+/** 월드는 함대에 하나다. 다른 머신의 사령관을 보는 동안에는 여는 길만 남고, 열면 화면이 월드의 주인에게 옮겨 간다. */
+export interface WorldLeadPort {
+  /** 지금 화면의 서버가 월드의 주인인가. */
+  readonly isHere: () => boolean;
+  /** 주인의 사령관이 사람을 기다리는가. */
+  readonly isWaiting: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** 화면을 주인에게 옮긴다. 주인이 끊겨 월드를 열 수 없으면 `false`. */
+  readonly go: () => boolean;
+}
+
 export interface TheWorldCoreDeps {
+  readonly lead?: WorldLeadPort;
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
   readonly commodore: CommodoreClientHost;

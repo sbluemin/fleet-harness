@@ -9,7 +9,8 @@ import { closeFeatureCardsReplay, COMMISSIONING_SEEN_KEY, readStoredCommissionin
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
-import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { readCommodoreList } from "../../commodore/client/commodore-list.js";
 import {
   ADMIRAL_INTRO_SEEN_KEY,
@@ -85,7 +86,7 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
   {
     seenKey: THE_WORLD_INTRO_SEEN_KEY,
     // 이미 더 월드 실험 기능을 켠 사람에게는 소개할 것이 없다.
-    autoShow: (settings) => settings.experiments.theWorld !== true,
+    autoShow: (settings) => (getGlobalSettingsStoreState(getFleetLead() ?? undefined).state ?? settings).experiments.theWorld !== true,
     Content: TheWorldIntroCard,
     Link: TheWorldIntroLink,
   },

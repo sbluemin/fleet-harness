@@ -89,6 +89,7 @@ import { subscribe as subscribeConsoleStore } from "../../../core/client/src/int
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
@@ -2913,7 +2914,10 @@ function subscribeServerBucket(contextServer: ServerStore | null, listener: () =
 }
 
 function useWorldSelector<T>(select: (snap: WorldStoreSnapshot) => T): T {
-  const contextServer = useOptionalActiveServerStore();
+  return useServerWorldSelector(useOptionalActiveServerStore(), select);
+}
+
+function useServerWorldSelector<T>(contextServer: ServerStore | null, select: (snap: WorldStoreSnapshot) => T): T {
   const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
   const getSnapshot = useCallback(() => select(resolveBucket(contextServer ?? undefined).bucket.state), [contextServer, select]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -2940,7 +2944,7 @@ const selectAdmiralOutfit = (snap: WorldStoreSnapshot) =>
   snap.wardrobeRead === false ? null : snap.wardrobe.outfits.admiral;
 
 export function useAdmiralOutfit() {
-  return useWorldSelector(selectAdmiralOutfit);
+  return useServerWorldSelector(useFleetLead(), selectAdmiralOutfit);
 }
 
 /** 지금 보고 있지 않은 서버의 제독 차림. 아직 읽지 않은 서버면 기본 차림이다. */
@@ -2954,7 +2958,7 @@ export function useServerAdmiralOutfit(server: ServerStore) {
 const selectCollection = (snap: WorldStoreSnapshot) => snap.collection;
 
 export function useWorldCollection() {
-  return useWorldSelector(selectCollection);
+  return useServerWorldSelector(useFleetLead(), selectCollection);
 }
 
 export function useWorldStore(): WorldStoreSnapshot {

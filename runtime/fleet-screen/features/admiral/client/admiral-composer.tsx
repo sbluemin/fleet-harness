@@ -23,6 +23,7 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
 import { LazyAdmiralComposerRing } from "./ring/lazy.js";
 import {
@@ -153,7 +154,7 @@ export const AdmiralComposerNotices = memo(function AdmiralComposerNotices({ lan
   const t = getAdmiralT(language);
   const compT = composerT(language);
   const { error } = useAdmiralSettled();
-  const delivery = useMessageDelivery("admiral");
+  const delivery = useMessageDelivery("admiral", useFleetLead());
   const { draft, value } = useAdmiralDraft();
   const notice = composerAttachmentNoticeText(useComposerAttachmentSnapshot(draft.attachments).notice, compT);
   return (
@@ -372,7 +373,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
   const { draft, value: draftValue } = useAdmiralDraft();
-  const delivery = useMessageDelivery("admiral");
+  const delivery = useMessageDelivery("admiral", useFleetLead());
   const sending = snapSending || draftValue.sending || !!delivery?.busy;
   const attachments = useComposerAttachmentSnapshot(draft.attachments);
   const { inputRef, attachInput } = composer;

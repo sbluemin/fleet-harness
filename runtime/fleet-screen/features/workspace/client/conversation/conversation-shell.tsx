@@ -1759,11 +1759,11 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const { theWorld } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
-    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
+    (listener: () => void) => (theWorld?.subscribeEnabledHere ? theWorld.subscribeEnabledHere(listener) : () => {}),
     [theWorld],
   );
   const readWorldEnabled = useCallback(
-    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
+    () => (theWorld?.isEnabledHere ? theWorld.isEnabledHere() : false),
     [theWorld],
   );
   const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);

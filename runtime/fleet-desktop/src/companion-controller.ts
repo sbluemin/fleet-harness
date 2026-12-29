@@ -348,8 +348,6 @@ export interface CompanionController {
   notifyMainWindowFocused(previousAppPid?: number | null): void;
   notifyMainWindowFullScreenChanged(): void;
   setHomeConnectionId(connectionId: string | null): void;
-  /** 시작 서버를 바꾼다. 제독, 소식, 채팅이 모두 이 서버를 따른다. `null`이면 집 서버다. */
-  setServerConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[]): void;
   setTheme(theme: "dark" | "light"): void;
   setLocale(locale: string): void;
@@ -387,7 +385,6 @@ function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
 function normalizeCompanionConnections(
   raw: readonly CompanionConnectionDescriptor[] | undefined,
   homeConnectionId: string | null,
-  startup: CompanionConnectionDescriptor | null = null,
 ): readonly CompanionConnectionDescriptor[] {
   const seen = new Set<string>();
   const list: CompanionConnectionDescriptor[] = [];
@@ -411,8 +408,6 @@ function normalizeCompanionConnections(
     list.unshift({ id: homeConnectionId, kind: "home", label: "Home" });
     seen.add(homeConnectionId);
   }
-  // 따르는 WSL이 멈춰 목록에서 빠져도 제독을 거두지 않는다. 집 서버가 끊겼을 때와 같다.
-  if (startup && isValidConnectionId(startup.id) && !seen.has(startup.id)) list.push(startup);
   return list;
 }
 
@@ -472,19 +467,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
-  let chosenConnectionId: string | null = null;
-  const serverConnectionId = (): string | null => chosenConnectionId ?? homeConnectionId;
+  // 제독은 함대에 하나다. WSL이나 SSH 콘솔을 보고 있어도 바탕화면 제독은 이 컴퓨터 콘솔의 것이다.
+  const serverConnectionId = (): string | null => homeConnectionId;
   let connections: readonly CompanionConnectionDescriptor[] = [];
   const mergeConnections = (
     next: readonly CompanionConnectionDescriptor[] | undefined,
-  ): readonly CompanionConnectionDescriptor[] => normalizeCompanionConnections(
-    next,
-    homeConnectionId,
-    chosenConnectionId === null
-      ? null
-      : connections.find((entry) => entry.id === chosenConnectionId)
-        ?? { id: chosenConnectionId, kind: "wsl", label: "WSL" },
-  );
+  ): readonly CompanionConnectionDescriptor[] => normalizeCompanionConnections(next, homeConnectionId);
   connections = mergeConnections(deps.initialConnections);
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
   let mainWindowMinimized = false;
@@ -3322,17 +3310,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     setHomeConnectionId(connectionId: string | null): void {
       if (homeConnectionId === connectionId) return;
       homeConnectionId = connectionId;
-      connections = mergeConnections(connections);
-      emitStateChanged();
-      if (chatOpen) {
-        emitChatTargetChanged();
-      }
-    },
-
-    setServerConnectionId(connectionId: string | null): void {
-      const next = connectionId === homeConnectionId ? null : connectionId;
-      if (chosenConnectionId === next) return;
-      chosenConnectionId = next;
       connections = mergeConnections(connections);
       emitStateChanged();
       if (chatOpen) {

@@ -37,7 +37,7 @@ import { HOME_CONNECTION_ID, type ConnectionProjection, type ConnectionRegistry 
 import type { ConnectionRelay } from "./connection-relay.js";
 import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
 import type { DesktopState } from "./desktop-state.js";
-import { ACTIVE_CONNECTION_STORAGE_KEY, type DeviceStorage } from "./device-storage.js";
+import type { DeviceStorage } from "./device-storage.js";
 import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page-slot-controller.js";
 import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
@@ -278,8 +278,6 @@ export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
   readonly initialLocale: string;
-  /** 화면이 보이는 서버가 바뀌었다. */
-  readonly onActiveConnectionChanged?: (id: string) => void;
   readonly initialBandHeight?: number;
   readonly deviceStorage: DeviceStorage;
   readonly desktopState: Pick<DesktopState, "locale">;
@@ -447,12 +445,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "shell.storageSet": ({ entries }) => {
-      const result = deps.deviceStorage.applyEntries(entries);
-      const active = entries.findLast((entry) => entry.key === ACTIVE_CONNECTION_STORAGE_KEY)?.value;
-      if (active) deps.onActiveConnectionChanged?.(active);
-      return result;
-    },
+    "shell.storageSet": ({ entries }) => deps.deviceStorage.applyEntries(entries),
 
     "shell.openLocalPath": async ({ path: file }) => {
       const rejected = { ok: false, reason: "unsupported" } as const;
