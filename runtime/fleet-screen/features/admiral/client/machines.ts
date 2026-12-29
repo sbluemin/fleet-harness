@@ -32,7 +32,7 @@ function machineOf({ commodoreId, taskforceId, objectiveId }: MachineJumpTarget,
 function serverOf(machine: AdmiralMachineRef): ServerStore | null {
   const lead = getFleetLead();
   return getBoundActiveServerAccess().all().find(({ id, connection }) =>
-    connection.machineId === `${machine.kind}:${machine.id}` || (lead !== null && id === machineConnectionId(lead.id, machine.id))) ?? null;
+    connection.machineId === machine.id || (lead !== null && id === machineConnectionId(lead.id, machine.id))) ?? null;
 }
 
 /** 이 기기에서 그 대상을 열 수 있는가. 웹 화면은 본체 하나만 보므로 다른 머신의 것은 열지 못한다. */
@@ -48,8 +48,9 @@ export function jumpToAdmiralTarget(target: MachineJumpTarget, here = false): bo
   const found = state && machineOf(target, state);
   if (!found) return false;
   const server = serverOf(found.machine);
+  // 닿을 길을 모르면 막지 않는다. 대표를 보고 있을 때만, 거기 없는 대화를 빈 채로 열지 않게 여기서 멈춘다.
+  if (!server) return getActiveServer() === getFleetLead();
   if (server === getActiveServer() && !here) return false;
-  // 닿을 길이 없으면 이 콘솔에 없는 대화를 빈 채로 열지 않는다.
-  if (server) requestServerJump({ activeId: { get: () => getActiveServer()?.id ?? null }, select: (id) => { if (id === server.id) selectActiveServer(server); } }, server, { commodoreId: found.row, commanderId: target.objectiveId ?? null });
+  requestServerJump({ activeId: { get: () => getActiveServer()?.id ?? null }, select: (id) => { if (id === server.id) selectActiveServer(server); } }, server, { commodoreId: found.row, commanderId: target.objectiveId ?? null });
   return true;
 }
