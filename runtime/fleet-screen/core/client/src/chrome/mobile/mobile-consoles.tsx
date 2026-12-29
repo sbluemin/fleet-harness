@@ -106,11 +106,25 @@ export function useMobileRosterPoll(): void {
 /** 홈 사령관 목록 자리. `local` 뒤에 같은 함대의 다른 머신에 있는 사령관을 잇는다. */
 export function MobileConsoleHomeList({ local, names }: { readonly local: ReactNode; readonly names: readonly string[]; readonly scrollRef?: RefObject<HTMLElement | null> }) {
   const active = useOptionalActiveServerStore();
-  const others = useFleets().current?.machines.filter((store) => store !== active) ?? [];
+  const { current } = useFleets();
+  const others = useMemo(() => current?.machines.filter((store) => store !== active) ?? [], [current, active]);
+  const rosterNames = useRosterNames(others);
   return <>
     {local}
-    {others.map((store) => <MobileMachineRows key={store.id} store={store} names={names} />)}
+    {others.map((store, index) => <MobileMachineRows key={store.id} store={store}
+      names={[...names, ...rosterNames.filter((_, other) => other !== index).flat()]} />)}
   </>;
+}
+
+/** 머신마다 그 명부에 있는 사령관 이름. `stores`와 같은 순서다. */
+function useRosterNames(stores: readonly ServerStore[]): readonly (readonly string[])[] {
+  const subscribe = useCallback((listener: () => void) => {
+    const offs = stores.map((store) => subscribeServerAttention(store, listener));
+    return () => { for (const off of offs) off(); };
+  }, [stores]);
+  // 스냅숏이 호출마다 새 배열이면 끝없이 다시 그리므로 문자열로 견준다.
+  const key = useSyncExternalStore(subscribe, () => JSON.stringify(stores.map((store) => getServerAttentionSnapshot(store).roster?.commodores.map((commodore) => commodore.name) ?? [])));
+  return useMemo(() => JSON.parse(key) as string[][], [key]);
 }
 
 /** 지금 함대의 다른 머신에 있는 사령관 수. */
@@ -150,6 +164,7 @@ function rosterMongleState(run: ConsoleRosterRun): MongleState {
   return run === "working" ? "running" : run === "waiting" ? "awaiting" : "idle";
 }
 
+/** `names`는 이 머신을 뺀 함대 안 사령관 이름이다. 겹치면 머신 이름을 붙인다. */
 function MobileMachineRows({ store, names }: { readonly store: ServerStore; readonly names: readonly string[] }) {
   const t = useT();
   const runtime = useOptionalScreenRuntime();
