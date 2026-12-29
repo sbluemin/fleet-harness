@@ -6,7 +6,7 @@ import { createCommodoreOwnership } from "../../../../../runtime/fleet-core/feat
 import { createObjectiveStorage } from "../../../../../runtime/fleet-core/features/objectives/host/storage.ts";
 import { createObjectiveStore } from "../../../../../runtime/fleet-core/features/objectives/host/store.ts";
 import { artifactTarget, storedResultsSchema } from "../../../../../runtime/fleet-core/features/objectives/host/schemas/results.ts";
-import { workspaceHash } from "../../../../../runtime/fleet-core/features/workspace/host/theaters/theater-domain.ts";
+import { workspaceHash } from "../../../../../runtime/fleet-core/features/commodore/host/theaters/theater-domain.ts";
 
 const source = process.env.FLEET_CONSOLE_DATA_DIR;
 if (!source || !existsSync(join(source, "commodore"))) throw new Error("Expected a seeded isolated Console");

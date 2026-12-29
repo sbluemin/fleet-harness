@@ -40,7 +40,7 @@ import { createCommodorePluginAuth } from "../features/commodore/host/plugin-aut
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
 import { admiralSessionPlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
 import { ADMIRAL_DELEGATION_MARK, commodoreSystemPrompt, errandNote, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";

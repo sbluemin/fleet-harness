@@ -3,14 +3,14 @@ import { objectiveProgress, runsWithoutMissions } from "@fleet-console/protocol/
 import { SwarmGlyph } from "./swarm-glyph.js";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 import { getState } from "../../../core/client/src/integration/store.js";
-import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
-import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { CaptionTipHost, CaptionWorldGlyph } from "../../workspace/client/components/caption-actions.js";
-import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
+import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
+import { openCommandBoard } from "../../flow/client/command-board-store.js";
+import { useConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
+import { CaptionTipHost, CaptionWorldGlyph } from "@fleet-console/ui/caption-actions";
+import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workbench/shared/conversation-surfaces.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";

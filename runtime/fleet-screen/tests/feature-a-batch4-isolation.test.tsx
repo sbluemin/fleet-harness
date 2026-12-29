@@ -32,7 +32,7 @@ import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/run
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
-import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
+import { CommandBoardStage } from "../features/flow/client/command-board.js";
 import {
   cardDraftKey,
   closeCommandBoard,
@@ -51,30 +51,30 @@ import {
   toggleCommandBoardCommodoreFilter,
   toggleCommandBoardLaneCollapsed,
   useCommandBoardState,
-} from "../features/workspace/client/command-board/command-board-store.js";
+} from "../features/flow/client/command-board-store.js";
 import {
   notifyConversationSurfaceActiveServerChanged,
   openConversationSurface,
-} from "../features/workspace/client/conversation/conversation-surface-store.js";
+} from "../features/workbench/client/conversation/conversation-surface-store.js";
 import {
   openTheaterInbox,
   readTheaterInbox,
   readTheaterInboxState,
   useTheaterInboxState,
-} from "../features/workspace/client/theater-inbox/store.js";
+} from "../features/commodore/client/theaters/theater-inbox/store.js";
 import {
   ensureCommanderExpanded,
   noteCommanderNavigated,
   readCommanderExpanded,
   reselectCommander,
   useCommanderExpanded,
-} from "../features/workspace/client/sidebar/commander-expansion.js";
+} from "../features/workbench/client/sidebar/commander-expansion.js";
 import {
   getSideBarState,
   setSideBarManualCompact,
   setSideBarWidth,
   trackObjectiveActivityTransitions,
-} from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
+} from "../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 import { getDepartureIds, getIdleArrivalIds } from "../features/execution/client/objective-marks.js";
 import {
   getContextRailState,
@@ -82,7 +82,7 @@ import {
   toggleContextCard,
   toggleContextDetail,
   useContextRailState,
-} from "../features/workspace/client/conversation/context-rail/store.js";
+} from "../features/workbench/client/conversation/context-rail/store.js";
 import {
   getWorkbenchKey,
   getWorkbenchLayout,
@@ -92,7 +92,7 @@ import {
   setWorkbenchConversation,
   setWorkbenchToolEntries,
   useWorkbenchLayout,
-} from "../features/workspace/client/conversation/workbench/workbench-store.js";
+} from "../features/workbench/client/conversation/workbench/workbench-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -2,7 +2,7 @@ import { openObjectiveSearch } from "../../../core/client/src/integration/store.
 import { shortcutCommandLabel } from "../../../core/client/src/integration/shortcut-bindings.js";
 import { useCommodoreList } from "../../commodore/client/commodore-list.js";
 import { searchDestinations } from "./search-destinations.js";
-import { ArchiveGlyph } from "../../workspace/client/components/archive-glyph.js";
+import { ArchiveGlyph } from "../../objectives/client/archive/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   getOwnerDocument,
@@ -22,7 +22,7 @@ import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../c
 import {
   getEngagedStageComposerConversationId,
   restoreStageComposerFocus,
-} from "../../workspace/client/conversation/conversation-composer-focus.js";
+} from "../../workbench/client/conversation/conversation-composer-focus.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { ensureDisplaySettingsLoaded, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
 import { suppressSettingsHelpHover } from "./preferences-context.js";

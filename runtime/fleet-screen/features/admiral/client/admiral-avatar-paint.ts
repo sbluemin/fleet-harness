@@ -3,7 +3,7 @@
  *
  * 컴패니언 채팅 전환(`CompanionChatHop`)과 플로우 전환이 같은 기준으로 첫 그리기를 확인해 빈 프레임·이중 제독을 막는다.
  */
-import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 
 

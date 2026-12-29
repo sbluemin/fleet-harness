@@ -3,7 +3,7 @@ import {
   ADMIRAL_QUICK_WIDTH,
   computeAdmiralQuickBounds,
   type CompanionPlacementAnchor,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import {
   QUICK_ADMIRAL_BUBBLE_MAX,
   QuickAdmiralBubbleStack,

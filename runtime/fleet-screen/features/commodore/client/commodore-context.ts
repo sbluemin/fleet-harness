@@ -1,6 +1,6 @@
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import { contextSources } from "@fleet-console/protocol/features/execution/shared/context-origin";
 import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { ContextRailMeasure, ContextRailSession } from "../../workspace/shared/context-rail.js";
+import type { ContextRailMeasure, ContextRailSession } from "../../workbench/shared/context-rail.js";
 import type { getT } from "./i18n/index.js";
 
 /** 메인 대화의 이름표와 별도 헤더가 없는 임베드의 레일은 같은 측정·압축 안내를 쓴다. */

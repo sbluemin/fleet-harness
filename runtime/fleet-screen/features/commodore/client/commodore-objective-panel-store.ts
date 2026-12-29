@@ -23,7 +23,7 @@ import {
   getConversationStageLeft,
   getConversationStageWidth,
   useConversationStageGeometry,
-} from "../../workspace/client/conversation/conversation-dock-height.js";
+} from "../../workbench/client/conversation/conversation-dock-height.js";
 import {
   CONVERSATION_MIN_WIDTH,
   CONVERSATION_SIDE_PANEL_DRAWER_PX,
@@ -33,12 +33,12 @@ import {
   CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX,
   conversationSidePanelDockMinStagePx,
   responsiveConversationSidePanelDefaultWidth,
-} from "../../workspace/client/conversation/conversation-layout.js";
+} from "../../workbench/client/conversation/conversation-layout.js";
 import {
   getSideBarMotionWidth,
   getSideBarState,
   useSideBarState,
-} from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
+} from "../../workbench/client/sidebar/objective-records-side-bar-store.js";
 import { isRunningObjective } from "./board.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import { subscribeCommodorePruned } from "./commodore-state.js";

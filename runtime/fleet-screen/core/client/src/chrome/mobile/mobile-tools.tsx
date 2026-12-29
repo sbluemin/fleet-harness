@@ -5,8 +5,8 @@ import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/sha
 
 import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/models/client/models-page-nav.js";
 import { collectPluginSettingsSections } from "../../../../../features/settings/client/sections.js";
-import { CommandBoardGlyph, MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
-import { useCommandBoardCounts } from "../../../../../features/workspace/client/command-board/command-board-data.js";
+import { CommandBoardGlyph, MobileCommandBoard } from "../../../../../features/flow/client/command-board.js";
+import { useCommandBoardCounts } from "../../../../../features/flow/client/command-board-data.js";
 import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 
 import { useConsoleState } from "../../hooks/use-store.js";

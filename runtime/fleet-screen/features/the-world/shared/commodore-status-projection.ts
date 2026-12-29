@@ -10,7 +10,7 @@ import type {
 import type {
   MongleActivity,
   MongleState,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 /**
  * 더 월드(The World)와 데스크톱 컴패니언(Companion)이 공유하는 사령관 상태·모델 단일 투영 모듈.

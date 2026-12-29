@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import { ADMIRAL_TALK_CONTRACT, admiralTalkContractView } from "@fleet-console/protocol/features/workspace/shared/admiral-talk-contract";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { ADMIRAL_TALK_CONTRACT, admiralTalkContractView } from "@fleet-console/protocol/features/admiral/shared/admiral-talk-contract";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { COMPANION_BRIDGE_ACTIONS } from "../bridge/companion.js";
 import {

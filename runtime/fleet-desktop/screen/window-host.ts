@@ -1,5 +1,5 @@
-import { readAdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { readAdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralWaysPlacement, CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionChatHandle, CompanionChatTheme, ConnectionSlot, ScreenWindowHost } from "@fleet-console/screen/slots";
 import type {
   CompanionChatReadyInput,

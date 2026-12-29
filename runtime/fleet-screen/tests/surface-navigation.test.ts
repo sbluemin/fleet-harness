@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openChatFile } from "../core/client/src/integration/chat-file.js";
 import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
-import type { PaneDescriptor } from "../features/workspace/shared/pane.js";
+import type { PaneDescriptor } from "../features/workbench/shared/pane.js";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import { createHostCapabilities, createHostPaneTargetPorts } from "../core/client/src/integration/feature-capabilities.js";
 import { landPaneTarget, type PaneTargetBinding } from "../core/client/src/chrome/pane/pane-target.js";
@@ -14,8 +14,8 @@ import { bindConsoleNavigate } from "../core/client/src/integration/console-loca
 import { searchRailPanels } from "../core/client/src/integration/objective-search.js";
 
 import { getSettingsModalSnapshot, closeSettingsModal } from "../features/settings/client/settings-door.js";
-import { clearConversationStage, closeConversationSurface, getConversationSurface, isConversationStageEmpty, openConversationSurface, resumeConversationStage } from "../features/workspace/client/conversation/conversation-surface-store.js";
-import { closeTheaterInbox, readTheaterInboxState } from "../features/workspace/client/theater-inbox/store.js";
+import { clearConversationStage, closeConversationSurface, getConversationSurface, isConversationStageEmpty, openConversationSurface, resumeConversationStage } from "../features/workbench/client/conversation/conversation-surface-store.js";
+import { closeTheaterInbox, readTheaterInboxState } from "../features/commodore/client/theaters/theater-inbox/store.js";
 import { getViewedTheaterId } from "../core/client/src/integration/viewed-theater.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
 import { isCommodoreConversationSelected } from "../features/commodore/client/commodore-conversation-nav.js";

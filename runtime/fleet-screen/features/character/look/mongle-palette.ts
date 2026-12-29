@@ -1,6 +1,6 @@
 /** 몽글이·퀘이커의 색, 셰이더에 넘기는 번호, 작은 아바타의 카메라와 박자. */
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 export type MongleRgb = readonly [number, number, number];
 

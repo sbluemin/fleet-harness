@@ -2,15 +2,15 @@ import { PLAZA } from "./engine/plaza-layout.js";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { isNavalExtension, NAVAL_BASE_ENABLED } from "./engine/regions/naval-base/layout.js";
-import { useAvatarBook } from "../../workspace/client/avatar-events.js";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { useAvatarBook } from "../../commodore/client/avatars/avatar-events.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
   mongleStateOf,
   objectiveRecordAvatarKey,
   type AvatarBook,
   type MongleActivity,
   type MongleState,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   computeDevelopmentProgress,
   type WorldDevelopmentTier,

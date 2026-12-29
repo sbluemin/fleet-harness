@@ -7,7 +7,7 @@ import { useDeviceDisplaySettingsStore } from "../../settings/client/global-sett
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { requestTheWorldRowHighlight } from "../../settings/client/taskforce-highlight.js";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
-import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { MONGLE_BASES, PROMOTED_BASES, mongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
 import { useOsReducedMotion } from "./use-os-reduced-motion.js";

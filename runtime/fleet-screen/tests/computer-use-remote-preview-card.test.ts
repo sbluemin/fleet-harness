@@ -811,7 +811,7 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
 it("sidebar stops only the clicked operator without focusing the row", async () => {
   const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   try {
-  const { SideBarClusterRow } = await import("../features/workspace/client/sidebar/side-bar-cluster-row.js");
+  const { SideBarClusterRow } = await import("../features/workbench/client/sidebar/side-bar-cluster-row.js");
   fetchMock.mockImplementation(async (input: string) => {
     const path = String(input);
     if (path === "/api/v1/objective-use") {

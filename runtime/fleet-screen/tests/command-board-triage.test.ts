@@ -4,7 +4,7 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
 
 import { getT } from "../core/client/src/i18n/index.js";
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
-import { projectObjectiveConversation } from "../features/workspace/client/command-board/command-board-conversation.js";
+import { projectObjectiveConversation } from "../features/flow/client/command-board-conversation.js";
 import {
   __resetCommandBoardStoreForTests,
   clearCommandBoardFilters,
@@ -13,7 +13,7 @@ import {
   setCommandBoardSearchOpen,
   setCommandBoardSearchQuery,
   toggleCommandBoardCommodoreFilter,
-} from "../features/workspace/client/command-board/command-board-store.js";
+} from "../features/flow/client/command-board-store.js";
 import {
   classifyObjectiveColumn,
   computeCommandBoardCounts,
@@ -25,7 +25,7 @@ import {
   type CommandBoardCardItem,
   type CommandBoardColumnId,
   type CommandBoardOpenAsk,
-} from "../features/workspace/client/command-board/command-board-data.js";
+} from "../features/flow/client/command-board-data.js";
 
 function makeCard(
   id: string,

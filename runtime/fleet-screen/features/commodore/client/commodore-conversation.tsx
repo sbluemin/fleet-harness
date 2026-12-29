@@ -6,7 +6,7 @@ import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { commodoreName, renameCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import type { ObjectiveRecord } from "../../../core/client/src/integration/types.js";
@@ -15,7 +15,7 @@ import type { ConversationSpeaker } from "../../execution/shared/conversation/ty
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import type { CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
-import type { ConversationAvatarHeaderConfig, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
+import type { ConversationAvatarHeaderConfig, ConversationSurfaceDescriptor } from "../../workbench/shared/conversation-surfaces.js";
 
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatLinks } from "../../execution/client/agent/link-open.js";
@@ -34,10 +34,10 @@ import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { COMMODORE_INBOX_SECTION_ID, commodoreConversationRenderer, readCommodore, subscribeCommodore, useCommodoreView, useCommodoreMemory } from "./commodore-state.js";
-import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
-import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
-import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
+import { openCommanderConversation } from "../../objectives/client/commanders/commander-navigation.js";
+import { useCommandBoardAsk } from "../../flow/client/command-board-store.js";
+import { useConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
+import { useTheaterInboxState } from "./theaters/theater-inbox/store.js";
 import { setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
 import {
   COMMODORE_SURFACE_ID,

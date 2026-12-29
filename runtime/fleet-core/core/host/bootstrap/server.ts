@@ -18,14 +18,14 @@ import { liftNestedActivity, sessionRuntime } from "@fleet-console/protocol/feat
 import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, objectiveProgress, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
-import { createObjectiveRecordActions } from "../../../features/workspace/host/actions.js";
-import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../../features/workspace/host/objective-archive-storage.js";
-import { createObjectiveArchiveCoordinator } from "../../../features/workspace/host/objective-archive.js";
-import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
-import { createAvatarRouter, createAvatarStore, forgetAvatars, pruneAvatars } from "../../../features/workspace/host/avatars.js";
-import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { createObjectiveRecordActions } from "../../../features/objectives/host/records/record-actions.js";
+import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../../features/objectives/host/archive/objective-archive-storage.js";
+import { createObjectiveArchiveCoordinator } from "../../../features/objectives/host/archive/objective-archive.js";
+import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/objectives/host/archive/objective-archive-routes.js";
+import { createAvatarRouter, createAvatarStore, forgetAvatars, pruneAvatars } from "../../../features/commodore/host/avatars.js";
+import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { createFleetSidebarHandler, createWorkbench, createWorkbenchRoutes } from "../../../features/workbench/host/index.js";
-import type { ConsolePathPort } from "../../../features/workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../../features/commodore/host/theaters/path-port.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -57,9 +57,9 @@ import { classifyUpdateInstallation } from "../../../features/updates/host/insta
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
-import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
-import { createChatFileRoute } from "../../../features/workspace/host/chat-file.js";
-import { createTheaterFolderRoutes } from "../../../features/workspace/host/theaters/folder-routes.js";
+import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/execution/shared/chat-file";
+import { createChatFileRoute } from "../../../features/execution/host/chat-file.js";
+import { createTheaterFolderRoutes } from "../../../features/commodore/host/theaters/folder-routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { createChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
 import { residentBrowserBindings } from "../../../features/execution/host/agent/console-resident.js";
@@ -119,9 +119,9 @@ import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, 
 import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
 import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
 import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
-import { createDeferredDeletionCoordinator, createDeletionRestoreRoute, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
-import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
-import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
+import { createDeferredDeletionCoordinator, createDeletionRestoreRoute, type DeferredDeletionReceipt } from "../../../features/objectives/host/records/deferred-deletion.js";
+import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/objectives/host/records/durable-state.js";
+import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/commodore/host/theaters/theater-domain.js";
 
 import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
 import { isDesktopDevelopmentEnvironment, readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";

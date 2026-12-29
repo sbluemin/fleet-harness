@@ -1,12 +1,12 @@
-import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
+import type { ClientNavigateCapability } from "../../workbench/shared/navigation.js";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientComposerCapability } from "./composer-ports.js";
 import type { ClientPreferencesCapability } from "../../settings/shared/client-ports.js";
-import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
-import type { ClientMobileObjectiveCapability } from "../../workspace/shared/mobile.js";
+import type { ClientRailCapability } from "../../workbench/shared/navigation-ports.js";
+import type { ClientMobileObjectiveCapability } from "../../workbench/shared/mobile.js";
 import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";

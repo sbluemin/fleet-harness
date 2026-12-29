@@ -4,7 +4,7 @@ import type { McpTransport } from "@fleet-console/infra/http/mcp-transport";
 import type { ExperimentsHost } from "../../../features/settings/shared/experiment-ports.js";
 import type { ConsoleControlHost } from "../../../features/execution/shared/control-port.js";
 import type { EventPort, CleanupPort, HttpSecurityPort, HttpPort, ServerOriginPort } from "@fleet-console/infra/http/host-ports";
-import type { ConsolePathPort } from "../../../features/workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../../features/commodore/host/theaters/path-port.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ObjectiveRecordsHost } from "../../../features/objectives/host/records/ports.js";
 import type { ModelRosterHost } from "../../../features/models/host/model-ports.js";

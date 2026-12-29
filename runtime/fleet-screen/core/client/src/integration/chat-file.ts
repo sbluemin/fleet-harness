@@ -1,5 +1,5 @@
-import { CHAT_FILE_PREVIEW_PATH, isChatDocument, type ChatFilePreview } from "@fleet-console/protocol/features/workspace/shared/chat-file";
-import type { OpenFileRequest, OpenResult } from "../../../../features/workspace/shared/navigation.js";
+import { CHAT_FILE_PREVIEW_PATH, isChatDocument, type ChatFilePreview } from "@fleet-console/protocol/features/execution/shared/chat-file";
+import type { OpenFileRequest, OpenResult } from "../../../../features/workbench/shared/navigation.js";
 import type { ShellSlot } from "../../../../slots/index.js";
 import type { ActiveServerAccess } from "../runtime/server-bucket.js";
 

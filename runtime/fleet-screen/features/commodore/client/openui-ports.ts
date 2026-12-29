@@ -2,8 +2,8 @@ import { cleanLabel, commodoreHeading, objectiveHeading } from "../../objectives
 import { useMemo } from "react";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { useAvatarToneOf } from "./avatars/avatar-accent.js";
 import { finishedObjectives, readTheater } from "./board.js";
 import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
 import { readCommodoreList, useCommodoreList } from "./commodore-list.js";

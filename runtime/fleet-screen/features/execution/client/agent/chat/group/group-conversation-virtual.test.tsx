@@ -11,7 +11,7 @@ import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../../../../../.
 import { createServerStoreRegistry } from "../../../../../../core/client/src/runtime/server-store.js";
 import { bindActiveServerForTest, createFakeDeviceStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
 import { getServerScrollMemory } from "../../../../../../core/client/src/runtime/scroll-memory.js";
-import { openConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
+import { openConversationSurface } from "../../../../../workbench/client/conversation/conversation-surface-store.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import { noteSentBubbleEcho, SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";

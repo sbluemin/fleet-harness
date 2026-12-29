@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from "react";
 
-import { CaptionTipHost } from "../../../../../features/workspace/client/components/caption-actions.js";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 
 import { useT } from "../../i18n/index.js";
 

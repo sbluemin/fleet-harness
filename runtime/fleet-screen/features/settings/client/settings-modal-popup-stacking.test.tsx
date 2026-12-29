@@ -236,7 +236,7 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
       __resetConversationComposerFocusForTests,
       focusComposerDomElement,
       useRegisterStageComposer,
-    } = await import("../../workspace/client/conversation/conversation-composer-focus.js");
+    } = await import("../../workbench/client/conversation/conversation-composer-focus.js");
     const { FleetChromeRecoveryNote } = await import("../../browser/client/fleet-chrome-recovery-note.js");
     const { loadFleetChromeStatus } = await import("../../browser/client/fleet-chrome-card.js");
 

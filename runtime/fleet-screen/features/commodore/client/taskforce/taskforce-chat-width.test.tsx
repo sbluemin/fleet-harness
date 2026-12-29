@@ -13,7 +13,7 @@ import type { GlobalSettingsState } from "../../../../core/client/src/integratio
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { hydrateGlobalSettings } from "../../../settings/client/global-settings-store.js";
-import type { ConversationSurfaceContext } from "../../../workspace/shared/conversation-surfaces.js";
+import type { ConversationSurfaceContext } from "../../../workbench/shared/conversation-surfaces.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { installTaskforces } from "./state.js";
 import { connectTaskforceRoundtable, TaskforceBody, taskforceConversationSurface } from "./taskforce.js";

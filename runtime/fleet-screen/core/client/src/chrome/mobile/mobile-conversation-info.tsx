@@ -3,8 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
-import type { PaneDescriptor } from "../../../../../features/workspace/shared/pane.js";
-import type { RailPanelContext } from "../../../../../features/workspace/shared/rail.js";
+import type { PaneDescriptor } from "../../../../../features/workbench/shared/pane.js";
+import type { RailPanelContext } from "../../../../../features/workbench/shared/rail.js";
 
 import { readAgentChatSessionCoordinates } from "../../../../../features/execution/client/agent/chat/session-coordinates.js";
 import { formatAbsoluteDateTime, useConsoleLocale, useT } from "../../i18n/index.js";

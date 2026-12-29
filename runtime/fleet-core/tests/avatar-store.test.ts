@@ -5,8 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { commodoreIdOfAvatarKey, COMPANION_APPEARANCE_INVALIDATED_HEADER, mongleVoiceOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { createAvatarRouter, createAvatarStore, type AvatarChange } from "../features/workspace/host/avatars.js";
+import { commodoreIdOfAvatarKey, COMPANION_APPEARANCE_INVALIDATED_HEADER, mongleVoiceOf } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { createAvatarRouter, createAvatarStore, type AvatarChange } from "../features/commodore/host/avatars.js";
 
 /**
  * 몽글 아바타 책의 저장 무결성 — 공개 라우트 하나에서 본다.

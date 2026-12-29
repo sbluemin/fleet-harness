@@ -1,7 +1,7 @@
 import { PopupPortal, usePopupDismiss, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
+import type { MobileBarMenuItem } from "../../../../../features/workbench/shared/pane.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
 import "./mobile-overlay-motion.css";

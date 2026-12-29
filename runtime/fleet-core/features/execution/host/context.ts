@@ -1,4 +1,4 @@
-import type { ConsolePathPort } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { ObjectiveRecordsHost } from "../../objectives/host/records/ports.js";
 import type { AdmiralMcpHost } from "../shared/admiral-mcp.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";

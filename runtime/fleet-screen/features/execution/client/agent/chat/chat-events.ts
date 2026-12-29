@@ -16,7 +16,7 @@ import {
   type ContextSources,
   type ContextRowOrigin,
   type ContextRowOriginKind,
-} from "@fleet-console/protocol/features/workspace/shared/context-origin";
+} from "@fleet-console/protocol/features/execution/shared/context-origin";
 
 /** 쓰기 계열 도구가 남긴 파일 변경 — 서버가 도구 입력에서 접어 보낸다. */
 export interface AgentChatChange {

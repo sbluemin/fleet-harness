@@ -9,7 +9,7 @@ import type {
   AdmiralMachineRef,
   AdmiralTaskforceSummary,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type {
   OpenUIOpenPort,
   OpenUIOpenTarget,
@@ -18,7 +18,7 @@ import type {
 import type { OpenUIEntityAvatarRenderer } from "@fleet-console/markdown/openui";
 import { getState } from "../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
-import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { useAvatarToneOf } from "../../commodore/client/avatars/avatar-accent.js";
 import { renderOpenUIEntityAvatar } from "../../execution/client/agent/openui-boundary.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { readCommodoreList, useCommodoreList } from "../../commodore/client/commodore-list.js";

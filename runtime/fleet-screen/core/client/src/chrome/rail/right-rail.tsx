@@ -9,7 +9,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { RailEntryDescriptor, RailPanelContext } from "../../../../../features/workspace/shared/rail.js";
+import type { RailEntryDescriptor, RailPanelContext } from "../../../../../features/workbench/shared/rail.js";
 
 import { useExpandedSurfaces } from "../expanded-surface/store.js";
 import "../../styles/rail.css";
@@ -19,7 +19,7 @@ import { useT } from "../../i18n/index.js";
 import { ReconnectButton } from "../components/reconnect-button.js";
 import { getState, subscribe } from "../../integration/store.js";
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
-import { sideBarOccupiedWidth, useSideBarState } from "../../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
+import { sideBarOccupiedWidth, useSideBarState } from "../../../../../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 import type { ConnectionState } from "../../integration/types.js";
 import { resolveConsoleLanguage } from "../../../../../features/updates/client/whatsnew-i18n.js";
 import { dismissRailPanel, openRailPanel, getRailStoreSnapshot, useExpandedMinWidth, reportDetailOverlayLeft, reportRailOccupiedPx, requestRailPanelExtraWidth, resetRailPanelWidth, toggleRailPanel, useRailActivePanelId, useRailPanelExtraWidth, useRailPanelSoloWidth, useRailPanelSoloMaxWidth } from "./rail-store.js";

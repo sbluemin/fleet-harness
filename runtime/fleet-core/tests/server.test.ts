@@ -24,13 +24,13 @@ import { createDurableJsonStore } from "@fleet-console/infra";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import type { ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
-import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/workspace/host/durable-state.js";
+import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/objectives/host/records/durable-state.js";
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
 import { ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
-import { canonicalizeTheaterPathSync, workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
-import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
+import { canonicalizeTheaterPathSync, workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
+import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
 import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
 import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 

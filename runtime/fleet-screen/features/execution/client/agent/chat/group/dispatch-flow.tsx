@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { ObjectiveOpensMark } from "../../../../../workspace/client/conversation/in-place-navigation.js";
+import { ObjectiveOpensMark } from "../../../../../workbench/client/conversation/in-place-navigation.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatReferenceContext } from "../chat-reference.js";
 import type { BoardActionRecordRequest } from "./group-conversation.js";

@@ -8,11 +8,11 @@ import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, u
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { ComposerSendLabel } from "../../execution/client/composer-primitives/attachment-surface.js";
 
-import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
-import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
-import { useConversationSurface, useTaskforceOrigin } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../workbench/client/conversation/conversation-composer-focus.js";
+import { useConversationSurface, useTaskforceOrigin } from "../../workbench/client/conversation/conversation-surface-store.js";
+import { useAvatarAccent } from "./avatars/avatar-accent.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { taskforceAccent } from "./taskforce/taskforce-accent.js";
 import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../execution/client/composer-primitives/quote-tray.js";
@@ -31,7 +31,7 @@ import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
-import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../workspace/shared/theater-inbox.js";
+import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../shared/theater-inbox.js";
 
 import { errorWord } from "./commodore-chat.js";
 import { CommodoreCliGate, cliGateBlocks, useCommodoreCliStatus } from "./commodore-cli-status.js";

@@ -7,7 +7,7 @@ import {
   computeCompanionChatBounds,
   type AdmiralWaysPlacement,
   type CompanionPlacementAnchor,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./admiral-ways.css";
 import type { CompanionWorkArea } from "../shared/companion-types.js";

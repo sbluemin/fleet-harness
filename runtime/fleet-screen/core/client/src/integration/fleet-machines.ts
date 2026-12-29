@@ -1,11 +1,11 @@
-import { commodoreAvatarKey, objectiveRecordAvatarKey, type AvatarBook } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type AvatarBook } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { isIdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { readConsoleRosterBoard, type ConsoleRosterLook } from "@fleet-console/protocol/desktop/console-section";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS, type CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { noteRosterCommodores, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
-import { avatarBookOf, loadAvatarBookOf, subscribeAvatarBooks } from "../../../../features/workspace/client/avatar-events.js";
+import { avatarBookOf, loadAvatarBookOf, subscribeAvatarBooks } from "../../../../features/commodore/client/avatars/avatar-events.js";
 import { getFleetMachines, subscribeFleetLead } from "../runtime/fleet-lead.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../runtime/server-attention.js";

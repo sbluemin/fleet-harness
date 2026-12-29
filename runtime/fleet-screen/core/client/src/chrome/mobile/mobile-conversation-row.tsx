@@ -3,11 +3,11 @@ import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 
-import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ObjectiveClusterRowMark } from "../../../../../features/objectives/shared/objective-clusters.js";
 
-import { ObjectiveAvatar, clusterFaceFacts, clusterWorkingMembers, mongleStateOfMark, type ClusterWorkingMember } from "../../../../../features/workspace/client/avatars.js";
-import { useClusterIndex, useObjectiveClusters, type ClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
+import { ObjectiveAvatar, clusterFaceFacts, clusterWorkingMembers, mongleStateOfMark, type ClusterWorkingMember } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { useClusterIndex, useObjectiveClusters, type ClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";

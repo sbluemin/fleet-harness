@@ -1,8 +1,8 @@
 import {
   isMongleBaseId,
   isPromotedBaseId,
-} from "../features/workspace/shared/avatars.js";
-import { isIdentityTone, type IdentityTone } from "../features/workspace/shared/identity-tones.js";
+} from "../features/commodore/shared/avatars.js";
+import { isIdentityTone, type IdentityTone } from "../features/commodore/shared/identity-tones.js";
 
 /**
  * 플릿 브라우저 크롬 투영·스페이스·페이지 대화상자·포인터·프로필의 공유 계약.

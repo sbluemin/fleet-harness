@@ -1,7 +1,7 @@
 import { DEFAULT_FONTS, readFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
-import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { sanitizeCommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { ApiError } from "../../../core/client/src/integration/api.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";

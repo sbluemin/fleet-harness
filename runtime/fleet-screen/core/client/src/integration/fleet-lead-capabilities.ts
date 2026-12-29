@@ -1,4 +1,4 @@
-import type { ClientConsoleEventsCapability } from "../../../../features/workspace/shared/navigation-ports.js";
+import type { ClientConsoleEventsCapability } from "../../../../features/workbench/shared/navigation-ports.js";
 import { getGlobalSettingsStoreState, loadGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { followFleetLead, getFleetLead, subscribeFleetLead } from "../runtime/fleet-lead.js";
 import { getActiveServer, getBoundActiveServerAccess } from "../runtime/server-bucket.js";

@@ -48,8 +48,8 @@ import { useViewMode } from "../../../../../../core/client/src/integration/view-
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
-import { revealContextCard } from "../../../../../workspace/client/conversation/context-rail/store.js";
-import { focusComposerDomElement, useRegisterStageComposer } from "../../../../../workspace/client/conversation/conversation-composer-focus.js";
+import { revealContextCard } from "../../../../../workbench/client/conversation/context-rail/store.js";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../../../../workbench/client/conversation/conversation-composer-focus.js";
 import { useDeviceDisplaySettingsStore } from "../../../../../settings/client/global-settings-store.js";
 import { effortDescriptionKey, effortLabel, themeDeckItem } from "../../../composer-primitives/deck-settings.js";
 import { useModelRoster } from "../../../../../models/client/model-roster-store.js";
@@ -69,8 +69,8 @@ import { getComposerDraft } from "../../../objective-view-state.js";
 import { claimComposerInbox } from "../composer-inbox.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, speakerKey, speakerTone } from "./speaker-mark.js";
-import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "../../../../../commodore/client/avatars/avatar-accent.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 /**
  * 그룹 대화(지휘관) 입력창 — 공용 리치 인라인 에디터와 통합 `@`·`/` 덱.

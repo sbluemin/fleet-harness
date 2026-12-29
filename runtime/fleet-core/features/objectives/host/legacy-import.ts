@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra/fs-store";
 import { isDeepStrictEqual } from "node:util";
-import { sanitizeObjectiveRecord } from "../../workspace/host/durable-state.js";
+import { sanitizeObjectiveRecord } from "./records/durable-state.js";
 import { documentFromBoard, documentFromObjective, object, type ObjectiveDocument, type ObjectiveDocumentContext } from "./storage-codec.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 

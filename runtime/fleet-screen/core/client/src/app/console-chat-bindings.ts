@@ -1,15 +1,15 @@
 import { useContext, useEffect, useLayoutEffect, useRef } from "react";
-import type { AdmiralTalkEvent, AdmiralTalkForm } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkEvent, AdmiralTalkForm } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 
 import { bindAdmiralChat, setAdmiralComposing, type AdmiralChatRequest } from "../../../../features/admiral/client/admiral-state.js";
-import { bindFlowWindow, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { getConversationSurface, openConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { getActiveStageViewId, openStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { bindFlowWindow, closeCommandBoard } from "../../../../features/flow/client/command-board-store.js";
+import { getConversationSurface, openConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { getConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
+import { getActiveStageViewId, openStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { showLeadAdmiral } from "../integration/fleet-lead-view.js";
 import { focusObjective } from "../integration/store.js";
 import { getFleetLead } from "../runtime/fleet-lead.js";
-import { selectAdmiral, showConsoleChat } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useOptionalScreenSlots } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";

@@ -5,7 +5,7 @@ import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodoreView, useCommodoreOnline } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
-import { TrashIcon } from "../../workspace/client/sidebar/sidebar-menu-icons.js";
+import { TrashIcon } from "../../workbench/client/sidebar/sidebar-menu-icons.js";
 import "./commodore-routines.css";
 
 type T = ReturnType<typeof getT>;

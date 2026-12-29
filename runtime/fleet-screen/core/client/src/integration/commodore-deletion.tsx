@@ -2,15 +2,15 @@ import { useEffect, useState } from "react";
 import { isCommodoreDeletionOpen, subscribeCommodoreDeletionComplete, subscribeCommodoreLifecycle, type CommodoreDeletionNotice } from "../../../../features/commodore/client/commodore-delete-events.js";
 import { refreshCommodoreList, readZoneCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { forgetObjectiveOwner, objectiveIdsForRemovedOwner } from "../../../../features/objectives/client/objectives-state.js";
-import { clearConversationStage, closeConversationSurface, getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { forgetWorkbenchConversation } from "../../../../features/workspace/client/conversation/workbench/workbench-store.js";
-import { closeTheaterInbox, readTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { refreshAvatarBook } from "../../../../features/workspace/client/avatar-events.js";
+import { clearConversationStage, closeConversationSurface, getConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { forgetWorkbenchConversation } from "../../../../features/workbench/client/conversation/workbench/workbench-store.js";
+import { closeTheaterInbox, readTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import { refreshAvatarBook } from "../../../../features/commodore/client/avatars/avatar-events.js";
 import { getExpandedSurfaceState, closeExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { closePane, getPaneStoreSnapshot } from "../chrome/pane/pane-store.js";
 import { Toast } from "../chrome/components/toast.js";
 import { getState, setActiveObjective, selectObjective } from "./store.js";
-import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
+import { getConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
 
 /** 기능은 삭제 사실만 알리고, 호스트가 자기 화면·초점을 정리한다. */
 export function CommodoreDeletionHost() {

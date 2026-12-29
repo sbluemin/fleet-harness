@@ -1,6 +1,6 @@
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
-import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../workspace/client/avatars.js";
-import { useObjectiveClusters } from "../../../workspace/client/objective-clusters.js";
+import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";
+import { useObjectiveClusters } from "../../../objectives/client/objective-clusters.js";
 import { objectiveRecordMarkLabel, type ObjectiveMarkVisual } from "../objective-activity.js";
 
 /**

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
-import { ADMIRAL_WAYS_SIZE, admiralWaysWidth } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { ADMIRAL_WAYS_SIZE, admiralWaysWidth } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../../features/companion/client/admiral-ways.js";
 import { getCompanionT } from "../../../../features/companion/client/i18n.js";

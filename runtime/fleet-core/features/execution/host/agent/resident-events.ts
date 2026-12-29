@@ -1,6 +1,6 @@
 import { findCatalogModel } from "@fleet-console/models";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import { contextSources } from "@fleet-console/protocol/features/execution/shared/context-origin";
 import type { AgentContextBreakdown, AgentEvent, AgentUsage } from "../../shared/agent.js";
 import type { ChatStepReporter } from "./chat-step.js";
 import type { ConsoleResidentSession } from "./console-resident.js";

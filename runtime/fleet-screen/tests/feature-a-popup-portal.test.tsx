@@ -18,8 +18,8 @@ import {
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getState } from "../core/client/src/integration/store.js";
-import { ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
-import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { ConversationStage } from "../features/workbench/client/conversation/conversation-shell.js";
+import { closeConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

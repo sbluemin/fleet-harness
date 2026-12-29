@@ -7,7 +7,7 @@ import {
   stepAdmiralTalkElsewhere,
   type AdmiralTalk,
   type AdmiralTalkEvent,
-} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+} from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   ADMIRAL_QUICK_WIDTH,
   COMPANION_CHAT_DEFAULT_HEIGHT,
@@ -19,7 +19,7 @@ import {
   fitCompanionBounds,
   type AdmiralWaysPlacement,
   type CompanionBounds,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,

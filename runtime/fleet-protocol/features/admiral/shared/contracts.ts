@@ -11,12 +11,12 @@ import {
   IDENTITY_TONES,
   isIdentityTone,
   type IdentityTone,
-} from "../../workspace/shared/identity-tones.js";
+} from "../../commodore/shared/identity-tones.js";
 import {
   WORLD_ADMIRAL_HATS,
   isWorldAdmiralHat,
   type WorldAdmiralHat,
-} from "../../workspace/shared/avatars.js";
+} from "../../commodore/shared/avatars.js";
 import {
   MAX_ROUTINES,
   type CommodoreContextDetail,

@@ -1,4 +1,4 @@
-import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";

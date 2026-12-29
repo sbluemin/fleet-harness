@@ -5,9 +5,9 @@ import type { ObjectiveActivityVisual } from "../../../../features/execution/cli
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { PaneSearchProvider, PaneSearchResult } from "../../../../features/workspace/shared/pane.js";
+import type { PaneSearchProvider, PaneSearchResult } from "../../../../features/workbench/shared/pane.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { TheaterInboxSectionDescriptor } from "../../../../features/workspace/shared/theater-inbox.js";
+import type { TheaterInboxSectionDescriptor } from "../../../../features/commodore/shared/theater-inbox.js";
 
 import { launchProviderFromModelId, type LaunchProviderGlyphId } from "../../../../features/models/client/components/launch-provider-glyphs.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";

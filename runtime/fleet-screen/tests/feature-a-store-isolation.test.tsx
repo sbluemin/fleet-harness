@@ -7,7 +7,7 @@ import { MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/models/share
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ClientSettingsCapability } from "../features/settings/shared/client-ports.js";
 import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
-import type { ClientConsoleStateCapability } from "../features/workspace/shared/console-state.js";
+import type { ClientConsoleStateCapability } from "../features/workbench/shared/console-state.js";
 
 import {
   bindActiveServerForTest,
@@ -90,13 +90,13 @@ import "../features/quota/client/cli-auth.js";
 import { getLoginStates, startLogin } from "../features/quota/client/provider-login.js";
 import { getQuotaSummarySnapshot, publishQuotaSummary } from "../features/quota/client/summary-store.js";
 import { connectQuotaToolbarSetting, getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
-import { refreshAvatarBook, resolveMongleLook } from "../features/workspace/client/avatar-events.js";
+import { refreshAvatarBook, resolveMongleLook } from "../features/commodore/client/avatars/avatar-events.js";
 import {
   getCommandBoardState,
   getQuickDraft,
   toggleCommandBoardCommodoreFilter,
-} from "../features/workspace/client/command-board/command-board-store.js";
-import { setContextFlyout, toggleContextDetail } from "../features/workspace/client/conversation/context-rail/store.js";
+} from "../features/flow/client/command-board-store.js";
+import { setContextFlyout, toggleContextDetail } from "../features/workbench/client/conversation/context-rail/store.js";
 import {
   getConversationStandIn,
   getConversationSubject,
@@ -106,7 +106,7 @@ import {
   setConversationBodyRenderer,
   subscribeConversationStandIn,
   subscribeConversationSubject,
-} from "../features/workspace/client/conversation/conversation-slots.js";
+} from "../features/workbench/client/conversation/conversation-slots.js";
 import {
   clearConversationStage,
   getConversationSurface,
@@ -114,19 +114,19 @@ import {
   notifyConversationSurfaceActiveServerChanged,
   openConversationSurface,
   useConversationSurface,
-} from "../features/workspace/client/conversation/conversation-surface-store.js";
+} from "../features/workbench/client/conversation/conversation-surface-store.js";
 import {
   getWorkbenchKey,
   setWorkbenchConversation,
-} from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import { ensureCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
+} from "../features/workbench/client/conversation/workbench/workbench-store.js";
+import { ensureCommanderExpanded } from "../features/workbench/client/sidebar/commander-expansion.js";
 import {
   getSideBarState,
   setSideBarWidth,
   trackObjectiveActivityTransitions,
-} from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
-import "../features/workspace/client/sidebar/unified-sidebar.js";
-import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client/theater-inbox/store.js";
+} from "../features/workbench/client/sidebar/objective-records-side-bar-store.js";
+import "../features/workbench/client/sidebar/unified-sidebar.js";
+import { openTheaterInbox, readTheaterInbox } from "../features/commodore/client/theaters/theater-inbox/store.js";
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "models:model-roster",

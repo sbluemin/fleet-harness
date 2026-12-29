@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import type { RuntimeEvent, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
-import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/execution/shared/context-origin";
 
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
 import { splitQuotedPrompt, type ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";

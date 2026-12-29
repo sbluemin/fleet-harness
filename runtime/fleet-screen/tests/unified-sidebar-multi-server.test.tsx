@@ -21,7 +21,7 @@ import { MachineStage, readFleetCommodores, sendToWorldCommodore } from "../core
 import { isServerWatched } from "../core/client/src/runtime/server-watch.js";
 import { stopCommodore } from "../features/commodore/client/commodore-state.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -30,8 +30,8 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
-import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/workspace/client/command-board/command-board-data.js";
-import { isCommandBoardOpen, openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/flow/client/command-board-data.js";
+import { isCommandBoardOpen, openWholeCommandBoard } from "../features/flow/client/command-board-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

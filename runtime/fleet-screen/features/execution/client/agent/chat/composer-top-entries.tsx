@@ -1,8 +1,8 @@
 import { useRef, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
-import { useComposerTopEntries } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
+import { useComposerTopEntries } from "../../../../workbench/client/conversation/composer-top-entries-context.js";
 
-export { ComposerTopEntriesProvider } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
+export { ComposerTopEntriesProvider } from "../../../../workbench/client/conversation/composer-top-entries-context.js";
 
 /**
  * 입력창 위 한 줄 — 왼쪽은 진행 줄(`leading`), 오른쪽 끝은 플러그인 요약(`composerTopEntries`, 쿼터 링 등)이다.

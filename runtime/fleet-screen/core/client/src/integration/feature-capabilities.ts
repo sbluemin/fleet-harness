@@ -1,12 +1,12 @@
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
-import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { openTheaterInbox, setTheaterInboxContext } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 import { setMobileListTheater } from "../chrome/mobile/mobile-store.js";
 import { commodoreSectionLabel, readCommodoreList, selectMobileCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { isKnownTheater, resolveTheaterOwner } from "../../../../features/commodore/client/theater-owner.js";
 import { getViewedCommodoreId, getViewedTheaterId, subscribeViewedTheater } from "./viewed-theater.js";
-import type { PaneTarget } from "../../../../features/workspace/shared/pane.js";
-import type { ExpandedSurfaceOpenRequest } from "../../../../features/workspace/shared/expanded-surface.js";
+import type { PaneTarget } from "../../../../features/workbench/shared/pane.js";
+import type { ExpandedSurfaceOpenRequest } from "../../../../features/workbench/shared/expanded-surface.js";
 import { conversationTabId, getMobileDestination, requestMobileConversationTab, setMobileDestination, setMobileTool } from "../chrome/mobile/mobile-store.js";
 import { closeMobileObjective, readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
 import { openMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
@@ -31,10 +31,10 @@ import { AgentConversation, AgentDecisionCard } from "../../../../features/execu
 import { clearObjectiveStatusDetail, setObjectiveStatusDetail } from "../../../../features/execution/client/objective-marks.js";
 import { subscribeConsoleChannel, subscribeConsoleReconnect, subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "./objective-records-sse.js";
 import { closeRailPanel, getRailStoreSnapshot, isRailPanelOpen, openRailPanel, subscribeRailStore } from "../chrome/rail/rail-store.js";
-import { getArenaInsets, subscribeArenaInsets } from "../../../../features/workspace/client/conversation/arena-insets.js";
-import { theaterInboxCapability } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { closeConversationSurface, getConversationSurface, openConversationSurface, subscribeConversationSurface, type ConversationSurfaceSelection } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
+import { getArenaInsets, subscribeArenaInsets } from "../../../../features/workbench/client/conversation/arena-insets.js";
+import { theaterInboxCapability } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import { closeConversationSurface, getConversationSurface, openConversationSurface, subscribeConversationSurface, type ConversationSurfaceSelection } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
 import { clearObjectiveRuntime, dismissNotificationsForObjective, focusObjective, getState,
   raiseObjectiveNotification, setObjectiveRuntime, setObjectiveRuntimeHydration } from "./store.js";
 

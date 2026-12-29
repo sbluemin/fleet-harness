@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";

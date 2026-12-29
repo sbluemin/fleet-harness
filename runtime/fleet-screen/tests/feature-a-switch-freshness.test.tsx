@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/models/shared/models";
 import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
-import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workbench/shared/conversation";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import {
@@ -37,7 +37,7 @@ import {
 } from "../features/objectives/client/objectives-state.js";
 import { getQuotaSummarySnapshot } from "../features/quota/client/summary-store.js";
 import { getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
-import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workspace/client/conversation/workbench/workbench-store.js";
+import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workbench/client/conversation/workbench/workbench-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

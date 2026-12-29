@@ -6,7 +6,7 @@ const closeSettingsModal = vi.hoisted(() => vi.fn());
 
 vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal }));
 
-const { getActiveStageViewId, closeStageView } = await import("../../workspace/client/conversation/stage-view-store.js");
+const { getActiveStageViewId, closeStageView } = await import("../../workbench/client/conversation/stage-view-store.js");
 const { getRequestedModelsSection, installModelsPageNav, MODELS_STAGE_ID, OPEN_MODELS_PAGE_EVENT, openModelsPage } = await import("./models-page-nav.js");
 
 describe("openModelsPage", () => {

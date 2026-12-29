@@ -12,8 +12,8 @@ import { BrowserActivityLines } from "../../../../browser/client/browser-activit
 import { getT } from "../i18n/index.js";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
 import { MobileGlyph, useMobileSurface } from "../mobile-surface.js";
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useAvatarAccent } from "../../../../workspace/client/avatar-accent.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { useAvatarAccent } from "../../../../commodore/client/avatars/avatar-accent.js";
 import { messageAgentSession, readAgentChatJobDetail, stopAgentChatJob } from "../api.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { StreamedMarkdown } from "../streamed-markdown.js";

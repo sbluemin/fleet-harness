@@ -2,14 +2,14 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type ComponentProps, type CSSProperties, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent,
 } from "react";
-import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionChatLocale, CompanionChatTheme, CompanionDeckPlace, CompanionDeckShape, CompanionQuickSize } from "../../../../slots/index.js";
 import { useAdmiralSettled } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
-import { closeCommandBoard, useCommandBoardOpen } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
 import { useDeviceDisplaySettingsStore } from "../../../../features/settings/client/global-settings-store.js";
-import { selectAdmiral } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { selectAdmiral } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";

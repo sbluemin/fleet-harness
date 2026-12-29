@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import type { GlobalPluginReach, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { useOtherServer, useOtherServerValue } from "../../../core/client/src/runtime/other-server.js";

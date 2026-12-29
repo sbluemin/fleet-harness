@@ -4,8 +4,8 @@ import { useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef
 import type { Translate } from "@fleet-console/i18n";
 import { PlusGlyph } from "@fleet-console/ui/react";
 
-import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarToneOf } from "../avatars/avatar-accent.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { isDefaultMemoryBranch, memoryBranches, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";

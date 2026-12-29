@@ -8,7 +8,7 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { MenuCheckGlyph, FeatureErrorBoundary, SegmentedThumb } from "@fleet-console/ui/react";
 import type { SettingsSectionDescriptor, SettingsSectionGroup, SettingsSectionMobile } from "../shared/types.js";
 import { SettingsGroup, SettingsInputRow, SettingsItem, SettingsSegments, SettingsSlider, SettingsToggle } from "./preferences-context.js";
-import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { setAvatarFuzzPreview } from "../../character/portrait/mongle-renderer.js";
 import { useMobileSettingsHost } from "./mobile-host.js";

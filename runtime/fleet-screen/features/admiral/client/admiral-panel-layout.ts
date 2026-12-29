@@ -1,7 +1,7 @@
 import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 
 import { isObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
-import { useConversationStageGeometry } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { useConversationStageGeometry } from "../../workbench/client/conversation/conversation-dock-height.js";
 
 /**
  * 작전 패널을 대화 옆에 세울지, 덮어 여는 서랍으로 둘지.

@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "../../workspace/shared/pane.js";
-import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
+import type { PaneContext, PaneDescriptor, PaneSearchProvider } from "../../workbench/shared/pane.js";
+import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/types.js";
 
 import { ensureDisplaySettingsLoaded, getGlobalSettingsStoreState, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";

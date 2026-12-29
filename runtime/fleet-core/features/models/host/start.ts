@@ -7,7 +7,7 @@ import type { ProviderDto } from "@fleet-console/protocol/features/models/shared
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
-import type { ConsolePathPort } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import path from "node:path";

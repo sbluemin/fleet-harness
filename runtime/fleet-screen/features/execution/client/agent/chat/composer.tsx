@@ -1,7 +1,7 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { useConversationDockHeight } from "../../../../workspace/client/conversation/conversation-dock-height.js";
-import { focusComposerDomElement, useRegisterStageComposer } from "../../../../workspace/client/conversation/conversation-composer-focus.js";
-import { revealContextCard } from "../../../../workspace/client/conversation/context-rail/store.js";
+import { useConversationDockHeight } from "../../../../workbench/client/conversation/conversation-dock-height.js";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../../../workbench/client/conversation/conversation-composer-focus.js";
+import { revealContextCard } from "../../../../workbench/client/conversation/context-rail/store.js";
 import * as React from "react";
 import type { ObjectiveRenderContext } from "../../../shared/client-contract.js";
 import { AttachImageIcon } from "../../composer-primitives/icons.js";

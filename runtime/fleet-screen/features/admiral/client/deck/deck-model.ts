@@ -1,5 +1,5 @@
 import type { AdmiralPlan, AdmiralPlanLine, AdmiralPlanShip, AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { ADMIRAL_DECK_BRIDGE, ADMIRAL_DECK_WIDTH } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { ADMIRAL_DECK_BRIDGE, ADMIRAL_DECK_WIDTH } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 export const crewIdOf = (ship: Pick<AdmiralPlanShip, "commodoreId" | "taskforceId">): string => ship.commodoreId ?? ship.taskforceId ?? "";
 

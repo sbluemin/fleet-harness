@@ -6,7 +6,7 @@ import { createGlobalSettingsRouter, createSettingsDocumentRouter, readExperimen
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
 import { THE_WORLD_METRICS_PATH } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 

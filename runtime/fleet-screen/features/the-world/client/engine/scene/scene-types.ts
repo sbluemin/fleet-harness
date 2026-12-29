@@ -3,7 +3,7 @@
 import { PLAZA } from "../plaza-layout.js";
 import type { Group, Object3D, Quaternion, Raycaster, Vector3, Vector4 } from "three";
 
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type {
   WorldDistrictSpec,

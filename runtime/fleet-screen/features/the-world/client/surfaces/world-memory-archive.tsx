@@ -5,7 +5,7 @@ import {
   type DefaultMemoryBranch,
   MEMORY_STALE_MS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {

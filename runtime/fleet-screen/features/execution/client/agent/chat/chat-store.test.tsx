@@ -34,7 +34,7 @@ import {
   useGroupTimeline,
 } from "./group-timeline-store.js";
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState } from "../../objective-view-state.js";
-import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
+import type { ClientConsoleStateCapability } from "../../../../workbench/shared/console-state.js";
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;

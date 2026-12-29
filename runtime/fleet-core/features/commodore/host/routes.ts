@@ -39,7 +39,7 @@ import { decisionAnswersSchema } from "./schemas/questions.js";
 import { commodoreChatState, type CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   requiredWorldStamps,
   MAX_COMMODORE_WORLD_DISTRICTS,

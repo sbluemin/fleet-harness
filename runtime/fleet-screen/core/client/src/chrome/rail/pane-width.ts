@@ -1,4 +1,4 @@
-import type { PaneDescriptor, PaneWidthClass } from "../../../../../features/workspace/shared/pane.js";
+import type { PaneDescriptor, PaneWidthClass } from "../../../../../features/workbench/shared/pane.js";
 import { getScreenStorage } from "../../runtime/screen-runtime.js";
 
 /**

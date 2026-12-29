@@ -3,7 +3,7 @@ import type { SelectOption } from "@fleet-console/ui/react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
-import { ClusterRowProgressRing } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { ClusterRowProgressRing } from "../../../workbench/client/sidebar/side-bar-cluster-row.js";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,

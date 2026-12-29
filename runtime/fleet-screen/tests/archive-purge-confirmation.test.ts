@@ -17,7 +17,7 @@ vi.mock("../features/settings/client/global-settings-store.js", async (original)
   const actual = await original<typeof import("../features/settings/client/global-settings-store.js")>();
   return { ...actual, setGlobalSettingsField: mocks.saveSetting };
 });
-import { ArchiveContent, ArchivePurgeButton, ArchiveRetention } from "../features/workspace/client/archive/archive-sheet.js";
+import { ArchiveContent, ArchivePurgeButton, ArchiveRetention } from "../features/objectives/client/archive/archive-sheet.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { SettingsSectionEscape } from "../features/settings/client/settings-door.js";
 import { refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";

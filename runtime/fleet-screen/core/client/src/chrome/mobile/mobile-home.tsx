@@ -19,11 +19,11 @@ import { useTaskforces } from "../../../../../features/commodore/client/taskforc
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
-import { isNotStartedRow } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
+import { useAvatarClaims, KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
+import { isNotStartedRow } from "../../../../../features/objectives/client/commanders/commander-rows.js";
 import type { ObjectiveCluster } from "../../../../../features/objectives/shared/objective-clusters.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
@@ -51,7 +51,7 @@ import { MobileFoldWidth } from "./mobile-fold-list.js";
 import { openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileMoreSelection, setMobileReturnDestination } from "./mobile-store.js";
 import { CommodoreRowActions } from "./mobile-sheet-host.js";
 import { showMobileToast } from "./mobile-toast.js";
-import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
+import { useLongPress } from "@fleet-console/ui/long-press";
 import "./mobile-home.css";
 
 const HOME_ATTENTION_LIMIT = 3;

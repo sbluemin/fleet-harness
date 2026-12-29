@@ -4,7 +4,7 @@ import path from "node:path";
 import { compactThresholdTokens } from "@fleet-console/models";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
-import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/execution/shared/context-origin";
 
 import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentContextBreakdown } from "../../shared/agent.js";

@@ -3,7 +3,7 @@ import { useSidebarCommands } from "../../../../../features/workbench/client/sid
 import { commodoreAliasEditor } from "../../integration/commodore-identity.js";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
+import type { MobileConfirmSpec } from "../../../../../features/workbench/shared/mobile.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
@@ -14,10 +14,10 @@ import { announceCommodoreDeletion, subscribeCommodoreLifecycle, wasCommodoreRem
 import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList, setZoneCommodore, useCommodoreList, useMobileCommodoreSelection, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { setMongleLook, useMongleLook } from "../../../../../features/workspace/client/avatar-events.js";
-import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../../features/workspace/client/components/mongle-avatar-picker.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
+import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { setMongleLook, useMongleLook } from "../../../../../features/commodore/client/avatars/avatar-events.js";
+import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../../features/commodore/client/avatars/mongle-avatar-picker.js";
 import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
@@ -31,8 +31,8 @@ import {
 } from "../../runtime/screen-context.js";
 import { describeServerAddResult } from "../../runtime/server-add-result.js";
 import { ServerAdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
-import { FleetAttention, useFleetRow } from "../../../../../features/workspace/client/sidebar/fleet-row.js";
-import { LinkIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
+import { FleetAttention, useFleetRow } from "../../../../../features/workbench/client/sidebar/fleet-row.js";
+import { LinkIcon } from "../../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
 import { selectFleet, useFleets, type Fleet } from "../../runtime/fleets.js";
 import { ConsoleManagementSurface } from "../components/console-management-surface.js";
 import { resolveServerMark, type ServerStore } from "../../runtime/server-store.js";

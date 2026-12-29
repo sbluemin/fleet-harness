@@ -36,7 +36,7 @@ import { createCommodoreOwnership } from "../features/commodore/host/ownership.j
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 
 interface RecordedFrame {
   readonly event: string;

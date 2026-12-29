@@ -14,8 +14,8 @@ import type { ServerStore } from "../../../core/client/src/runtime/server-store.
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { MobileSheet } from "../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
-import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
+import { openStageView, useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
+import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import { CUSTOM_MCP_MARKETPLACE, isCustomMcp, marketplaceIconPath, pluginIconPath, splitPluginId, type CustomMcpCheck, type CustomMcpInput, type CustomMcpSaved, type CommodorePluginAuthView, type GlobalPluginReach, type GlobalPluginsView, type PluginServerAuthView, type PluginOAuthClientInput, type PluginAuthAction, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";

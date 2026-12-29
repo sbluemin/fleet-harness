@@ -4,7 +4,7 @@ import type { AdmiralPlan } from "@fleet-console/protocol/features/admiral/share
 import {
   computeAdmiralQuickBounds,
   type CompanionPlacementAnchor,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { deckQuestion, deckReady } from "../../admiral/client/deck/deck-model.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";

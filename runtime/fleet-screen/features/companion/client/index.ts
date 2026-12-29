@@ -1,6 +1,6 @@
 export type {
   CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 export {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,

@@ -4,7 +4,7 @@ import {
   type AdmiralTalk,
   type AdmiralTalkEvent,
   type AdmiralTalkNotice,
-} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+} from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { reuseEqual } from "../runtime/reuse-equal.js";
 
 /** 지금 어느 서버의 제독과, 어떤 모습으로 말하고 있는가. */

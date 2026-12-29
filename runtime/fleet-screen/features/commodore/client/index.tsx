@@ -1,11 +1,11 @@
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import type { CommodoreClientDeps } from "./deps.js";
-import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
+import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 import type { CommodoreBoardClient } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/contracts/client.js";
-import type { PaneDescriptor } from "../../workspace/shared/pane.js";
-import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
+import type { PaneDescriptor } from "../../workbench/shared/pane.js";
+import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { createCommodoreInboxSection } from "./commodore-inbox-section.js";
 import { GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog } from "./commodore-plugins.js";

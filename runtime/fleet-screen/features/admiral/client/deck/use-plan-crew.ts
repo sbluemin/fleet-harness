@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import type { AdmiralMachineRef, AdmiralStateView } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import { machineText } from "../machines.js";
 import { useCommodoreEffectiveHats } from "../../../the-world/client/world-store.js";
-import { resolveMongleLook, useAvatarBook } from "../../../workspace/client/avatar-events.js";
+import { resolveMongleLook, useAvatarBook } from "../../../commodore/client/avatars/avatar-events.js";
 
 export interface PlanCrew {
   readonly id: string;

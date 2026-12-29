@@ -6,14 +6,14 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/workspace/host/deferred-deletion.js";
-import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/workspace/host/durable-state.js";
+import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/objectives/host/records/deferred-deletion.js";
+import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/objectives/host/records/durable-state.js";
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
-import { type ArchivedObjective, type ArchiveLifecycleEvent } from "../features/workspace/host/objective-archive-storage.js";
-import { createObjectiveArchiveCoordinator } from "../features/workspace/host/objective-archive.js";
-import { createObjectiveArchiveRouter } from "../features/workspace/host/objective-archive-routes.js";
+import { type ArchivedObjective, type ArchiveLifecycleEvent } from "../features/objectives/host/archive/objective-archive-storage.js";
+import { createObjectiveArchiveCoordinator } from "../features/objectives/host/archive/objective-archive.js";
+import { createObjectiveArchiveRouter } from "../features/objectives/host/archive/objective-archive-routes.js";
 import { createSanitizedOpDto, createObjectiveRecordsStore, type ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
-import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
+import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
 
 const THEATER: TheaterRegistration = {
   id: "theater",

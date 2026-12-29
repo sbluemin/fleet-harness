@@ -48,6 +48,22 @@
     "./hidden-rest": {
       "types": "./hidden-rest.ts",
       "default": "./hidden-rest.ts"
+    },
+    "./anchored-scroll-dismissal": {
+      "types": "./anchored-scroll-dismissal.ts",
+      "default": "./anchored-scroll-dismissal.ts"
+    },
+    "./caption-actions": {
+      "types": "./caption-actions.tsx",
+      "default": "./caption-actions.tsx"
+    },
+    "./context-menu-keyboard": {
+      "types": "./context-menu-keyboard.ts",
+      "default": "./context-menu-keyboard.ts"
+    },
+    "./long-press": {
+      "types": "./long-press.ts",
+      "default": "./long-press.ts"
     }
   },
   "dependencies": {

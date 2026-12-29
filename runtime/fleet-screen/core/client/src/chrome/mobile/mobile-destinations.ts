@@ -2,7 +2,7 @@ import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { RailEntryAttentionItem, RailEntryDestinationTrailingValue } from "../../../../../features/workspace/shared/rail.js";
+import type { RailEntryAttentionItem, RailEntryDestinationTrailingValue } from "../../../../../features/workbench/shared/rail.js";
 
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../../features/computer-use/client/computer-screen-share.js";
 import { useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";

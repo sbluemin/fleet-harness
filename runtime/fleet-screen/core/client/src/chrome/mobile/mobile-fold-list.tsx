@@ -5,7 +5,7 @@ import { createContext, useMemo, useRef, useState, type ReactNode } from "react"
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import {
   commodoreListLoaded,
@@ -14,8 +14,8 @@ import {
 } from "../../../../../features/commodore/client/commodore-list.js";
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
-import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
+import { KeyedAvatar, useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { useLongPress } from "@fleet-console/ui/long-press";
 import { useT } from "../../i18n/index.js";
 import { useMobileAttentionRows } from "./mobile-attention.js";
 import { MobileConsoleHomeList, MobileFleetPill } from "./mobile-consoles.js";

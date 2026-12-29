@@ -1,6 +1,6 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { InPlaceNavigationContext } from "../../../../../workspace/client/conversation/in-place-navigation.js";
-import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
+import { InPlaceNavigationContext } from "../../../../../workbench/client/conversation/in-place-navigation.js";
+import { useConversationDockHeight } from "../../../../../workbench/client/conversation/conversation-dock-height.js";
 import { OpenUINavigationContext } from "../../openui-boundary.js";
 import type { ConversationSpeaker, GroupConversationActions } from "../../../../shared/conversation/types.js";
 import * as React from "react";
@@ -12,7 +12,7 @@ import {
   setConversationBodyRenderer,
   setConversationStandInComposer,
   type ConversationBodyContext,
-} from "../../../../../workspace/client/conversation/conversation-slots.js";
+} from "../../../../../workbench/client/conversation/conversation-slots.js";
 import { stopAgentChatTurn } from "../../api.js";
 import { CliFailureCard } from "../../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";

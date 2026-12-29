@@ -11,7 +11,7 @@ import {
   DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
   LOCAL_KEY_HEADER,
 } from "@fleet-console/protocol/desktop";
-import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   EVENTS_TICKET_PATH,
   EVENTS_WS_PATH,

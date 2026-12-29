@@ -8,7 +8,7 @@ import {
   type AdmiralStateView,
   type AdmiralStyle,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { resolveAdmiralWorkKind } from "../../character/motion/admiral-work-motion.js";
 

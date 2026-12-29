@@ -1,5 +1,5 @@
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
-import type { ClientMobileObjectiveCapability } from "../../../workspace/shared/mobile.js";
+import type { ClientMobileObjectiveCapability } from "../../../workbench/shared/mobile.js";
 import type { ObjectiveRenderContext } from "../../shared/client-contract.js";
 import * as React from "react";
 

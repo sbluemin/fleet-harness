@@ -2,7 +2,7 @@ import type { WorldBoxDrop, WorldBoxReceipt, WorldCollection, WorldCollectionAct
 import {
   isWorldAdmiralHat,
   type WorldAdmiralHat,
-} from "../../workspace/shared/avatars.js";
+} from "../../commodore/shared/avatars.js";
 
 /**
  * 「더 월드 (The World)」 전역 영속 상태·사령관 마을 꾸미기 계약 및 방향 1 모자 우선순위 공유 계약.

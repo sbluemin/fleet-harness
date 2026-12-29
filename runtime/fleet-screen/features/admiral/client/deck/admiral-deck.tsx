@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { AdmiralPlan, AdmiralPlanEdit, AdmiralPlanLine, AdmiralPlanShip } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   ADMIRAL_DECK_BRIDGE, ADMIRAL_DECK_SHORT,
   ADMIRAL_WAYS_SIZE,
@@ -15,7 +15,7 @@ import {
   computeAdmiralDeckSpot,
   type CompanionBounds,
   type CompanionPlacementAnchor,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";

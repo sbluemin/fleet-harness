@@ -5,8 +5,8 @@ import type { ServerAddResult } from "../../../../slots/index.js";
 import { useT } from "../i18n/index.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
 import { ServerAdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
-import { FleetAttention, useFleetRow } from "../../../../features/workspace/client/sidebar/fleet-row.js";
-import { MachineIcon } from "../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
+import { FleetAttention, useFleetRow } from "../../../../features/workbench/client/sidebar/fleet-row.js";
+import { MachineIcon } from "../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
 import { selectFleet, useFleetName, useFleets, type Fleet } from "../runtime/fleets.js";
 import { emitServerAddNotice } from "../runtime/server-navigation.js";
 import {

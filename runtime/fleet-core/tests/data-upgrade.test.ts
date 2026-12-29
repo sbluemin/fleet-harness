@@ -11,7 +11,7 @@ import { createConsoleDataPaths } from "../core/host/bootstrap/paths.js";
 import { createWorkbenchStore } from "../features/workbench/host/store.js";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
-import { createAvatarStore, pruneAvatars } from "../features/workspace/host/avatars.js";
+import { createAvatarStore, pruneAvatars } from "../features/commodore/host/avatars.js";
 
 const roots: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });

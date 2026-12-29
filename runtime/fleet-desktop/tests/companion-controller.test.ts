@@ -14,7 +14,7 @@ import {
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
 } from "../bridge/index.js";
-import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import {
   DESKTOP_APP_ORIGIN,
@@ -25,7 +25,7 @@ import {
   COMPANION_CHAT_ANCHOR_CLEARANCE_X,
   computeCompanionChatBounds,
   type CompanionBounds,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import {
   createCompanionController,
   createElectronCompanionDisplaySource,

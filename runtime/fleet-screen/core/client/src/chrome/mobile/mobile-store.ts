@@ -1,10 +1,10 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useSyncExternalStore, type ReactNode } from "react";
 
-import type { MobileConfirmSpec } from "../../../../../features/workspace/shared/mobile.js";
-import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
+import type { MobileConfirmSpec } from "../../../../../features/workbench/shared/mobile.js";
+import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features/workbench/shared/pane.js";
 
-import type { ConversationPillTakeover } from "../../../../../features/workspace/shared/conversation-pill.js";
+import type { ConversationPillTakeover } from "../../../../../features/workbench/shared/conversation-pill.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";

@@ -1,4 +1,4 @@
-import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

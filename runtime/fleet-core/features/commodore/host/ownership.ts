@@ -2,7 +2,7 @@ import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/cons
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceDirectoryNames } from "../../objectives/host/legacy-import.js";
-import type { ConsolePathPort } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "./theaters/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
 import { migrateCommodoreIntel } from "./intel-migration.js";
 import { migrateCommodoreData } from "./migrate.js";

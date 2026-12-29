@@ -1,7 +1,7 @@
 import type { ConversationReportObjectiveState } from "../../../../shared/conversation/types.js";
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { ObjectiveIcon } from "../../../../../objectives/client/swarm-glyph.js";
-import { useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
+import { useAvatarToneOf } from "../../../../../commodore/client/avatars/avatar-accent.js";
 import { ChatInlineHeaderItem, type ChatInlineHeaderStateTone, type ChatInlineMark } from "./chat-inline-header.js";
 
 /** 대화 속 목표 한 줄 — 사령관·태스크포스의 답과 제독의 보고가 함께 쓴다. `state`는 답을 쓴 턴에서 그 목표에 한 일이다. */

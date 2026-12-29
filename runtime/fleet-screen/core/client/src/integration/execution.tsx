@@ -1,5 +1,5 @@
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
-import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
+import type { ClientFeatureDescriptor } from "../../../../features/workbench/shared/feature-surfaces.js";
 
 import { agentExecution, browserServices, installAgentExecution } from "../../../../features/execution/client/agent/index.js";
 import { BrowserSessionHost } from "../../../../features/browser/client/browser-session-host.js";

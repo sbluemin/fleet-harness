@@ -1,6 +1,6 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type { TheWorldClientDeps } from "../deps.js";
 import {

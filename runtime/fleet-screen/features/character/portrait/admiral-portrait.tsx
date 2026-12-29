@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { AdmiralStarState, AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { WorldCollection } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type { AdmiralAttentionTone, AdmiralAvatarCape, AdmiralAvatarHat } from "../look/admiral-glsl.js";
 import { renderOutfit } from "../props/prop-outfit.js";
 import { mountAdmiral3DCanvas, updateAdmiral3DCanvas, type Admiral3DSpec } from "./admiral-renderer.js";

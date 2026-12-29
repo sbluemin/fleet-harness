@@ -1,7 +1,7 @@
 import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { commodoreAvatarKey, mongleBase, mongleStateOf, objectiveRecordAvatarKey, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, mongleBase, mongleStateOf, objectiveRecordAvatarKey, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ObjectiveCluster } from "../../../../../objectives/shared/objective-clusters.js";
 import * as React from "react";
 
@@ -9,9 +9,9 @@ import { reuseEqual, reuseRows } from "../../../../../../core/client/src/runtime
 
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import type { ConsoleState } from "../../../../../../core/client/src/integration/types.js";
-import { KeyedAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
-import { resolveMongleLook, useAvatarBook } from "../../../../../workspace/client/avatar-events.js";
-import { useConversationClusters, useConversationSubject } from "../../../../../workspace/client/conversation/conversation-slots.js";
+import { KeyedAvatar, objectiveRecordMongleState } from "../../../../../commodore/client/avatars/avatars.js";
+import { resolveMongleLook, useAvatarBook } from "../../../../../commodore/client/avatars/avatar-events.js";
+import { useConversationClusters, useConversationSubject } from "../../../../../workbench/client/conversation/conversation-slots.js";
 import { AdmiralAvatar } from "../../../../../admiral/client/admiral-avatar.js";
 import { getGroupT } from "./group-chat-i18n.js";
 

@@ -32,8 +32,8 @@ import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.j
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
-import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workspace/client/sidebar/commodore-sidebar-sections.js";
-import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workspace/client/sidebar/group-context-menu.js";
+import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workbench/client/sidebar/commodore-sidebar-sections.js";
+import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workbench/client/sidebar/group-context-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

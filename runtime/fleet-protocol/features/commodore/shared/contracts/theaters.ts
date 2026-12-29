@@ -1,6 +1,6 @@
 import type { CommodoreRunStatus, CommodoreStateView, CommodoreWorldState } from "./types.js";
 import type { SidebarLayout } from "../../../workbench/shared/sidebar.js";
-import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
+import type { WorldAdmiralHat } from "../avatars.js";
 import type {
   WorldDistrictStyleVariant,
   WorldVillageBiome,

@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { StandInComposer } from "../../../../features/execution/client/agent/chat/group/index.js";
 import { measureOf } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
@@ -9,8 +9,8 @@ import { useGroupClusters, useParticipantContexts } from "../../../../features/e
 import { commanderLive, FreshObjectiveBody } from "../../../../features/objectives/client/fresh-conversation.js";
 import { getT } from "../../../../features/objectives/client/i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
-import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/workspace/client/avatars.js";
-import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { KeyedAvatar, objectiveRecordMongleState } from "../../../../features/commodore/client/avatars/avatars.js";
+import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
 import { useConsoleState } from "../hooks/use-store.js";
 
 /** 제독 대화창에서 말하는 지휘관 하나. 시작 전이거나 보관된 목표도 같은 자리에 선다. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";

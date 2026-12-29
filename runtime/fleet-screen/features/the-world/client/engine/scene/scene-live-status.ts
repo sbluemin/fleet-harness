@@ -18,7 +18,7 @@ import {
 } from "three";
 
 import { hasActiveGitPulse } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type { WorldVillageSpec } from "../../../shared/world-types.js";
 import { foldedPaper, turnedProfile } from "../facility-geometry.js";

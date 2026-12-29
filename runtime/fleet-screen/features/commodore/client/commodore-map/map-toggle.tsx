@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { setContextFlyout } from "../../../workspace/client/conversation/context-rail/store.js";
+import { setContextFlyout } from "../../../workbench/client/conversation/context-rail/store.js";
 import { getT } from "../i18n/index.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./map-mode.js";
 import { recordMapToggleOrigin } from "./map-morph.js";

@@ -1,4 +1,4 @@
-import { ADMIRAL_TALK_AWAY, stepAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY, stepAdmiralTalk, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type CompanionBehaviorPreferences,

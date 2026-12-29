@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { openModelsPage } from "../../models/client/models-page-nav.js";
 import { openCommodoreTheaterSettings } from "../../commodore/client/commodore-conversation-nav.js";
 import { GLOBAL_PLUGINS_STAGE_ID } from "../../commodore/client/commodore-plugins.js";
-import { closeStageView, openStageView } from "../../workspace/client/conversation/stage-view-store.js";
+import { closeStageView, openStageView } from "../../workbench/client/conversation/stage-view-store.js";
 import { makeItem } from "./settings-search-index.js";
 
 export function searchDestinations(locale: ConsoleLocale, owners: readonly { commodoreId: string; alias?: string; label: string }[]) {

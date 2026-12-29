@@ -11,7 +11,7 @@ import { pluginOriginIdentity } from "../origin-mark.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { AdmiralAvatar } from "../../../../../admiral/client/admiral-avatar.js";
 import { SpeakerMark, speakerKey } from "./speaker-mark.js";
-import { ConversationPillContext } from "../../../../../workspace/client/conversation/pill-takeover.js";
+import { ConversationPillContext } from "../../../../../workbench/client/conversation/pill-takeover.js";
 
 /**
  * 전언 — 참여자끼리 주고받은 말(위임)과 플러그인이 혼자 보낸 지시(목표 → 지휘관). 그룹 대화에서는 사람에게 한 말과 섞이지 않게

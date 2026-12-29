@@ -5,7 +5,7 @@ import type { ConsoleControlHost } from "../../execution/shared/control-port.js"
 import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ObjectiveRecordsHost } from "./records/ports.js";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
-import type { ConsolePathPort } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreFeature } from "../../commodore/host/index.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
