@@ -3108,7 +3108,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 .side-bar-theater-header--split > .side-bar-theater-activate { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; }
 .side-bar-theater-header--split > :is(.side-bar-theater-anchor, .side-bar-theater-text) { position: relative; z-index: 1; pointer-events: none; }
 .side-bar-theater-header--split .side-bar-theater-name,
-.side-bar-theater-header--split .unified-machine-label,
+.side-bar-theater-header--split .unified-machine-chip,
 .side-bar-theater-header--split .side-bar-theater-alias-input,
 .side-bar-theater-header--split > .side-bar-theater-mark { pointer-events: auto; }
 .side-bar-theater-header--split > .side-bar-theater-text { box-sizing: border-box; }

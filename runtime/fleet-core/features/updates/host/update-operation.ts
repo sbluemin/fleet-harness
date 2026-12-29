@@ -105,6 +105,13 @@ export function createOperationLedger(dir: string, serverId: string, generation:
     }
     return progress;
   }
+  /** The new version running here is the result itself. Its manager may have quit before it could report one. */
+  function booted(op: ConsoleUpdateOperation): Partial<ConsoleUpdateOperation> {
+    const observed = { observedGeneration: generation, observedVersion: version };
+    return op.executor === "manager" && op.stop === "unknown" && op.targetVersion === version
+      ? { step: "completed", reason: undefined, stop: "confirmed", ...observed }
+      : { step: "unconfirmed", reason: op.reason ?? "result_unconfirmed", ...observed };
+  }
   try {
     snapshot = read();
     if (snapshot !== undefined) records = load(snapshot, serverId);
@@ -112,12 +119,12 @@ export function createOperationLedger(dir: string, serverId: string, generation:
     const last = recent()[0];
     if (row && row.operation.generation !== generation) {
       if (row.operation.executor === "manager") {
-        if (row.operation.step === "stopping") change(row, { step: "unconfirmed", reason: "result_unconfirmed", observedGeneration: generation, observedVersion: version });
+        if (row.operation.step === "stopping") change(row, booted(row.operation));
         else change(row, { step: "failed", reason: "handoff_aborted" });
       } else if (!worker(row)) change(row, { step: "unconfirmed", reason: "result_unconfirmed", observedGeneration: generation, observedVersion: version });
     } else if (!row && last?.operation.step === "unconfirmed" && last.operation.generation !== generation) {
       // A manager that kept the original claim may reconnect after manual recovery of this same slot.
-      change(last, { observedGeneration: generation, observedVersion: version });
+      change(last, booted(last.operation));
     }
   } catch { damaged = true; }
   return { active, recent, change, save, worker, damaged: () => damaged };

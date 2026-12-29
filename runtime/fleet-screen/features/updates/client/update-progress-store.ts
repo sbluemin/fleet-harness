@@ -65,6 +65,12 @@ function matches(watch: Watch, op: ConsoleUpdateOperation): boolean {
     && (!previous || previous.operationId === op.operationId && previous.generation === op.generation && previous.executor === op.executor);
 }
 
+/** 요청한 버전으로 새로 떠서 응답하는 Console이다. 관리하는 Desktop이 먼저 꺼져 보고하지 못했어도 업데이트는 끝났다. */
+function arrived(op: ConsoleUpdateOperation | undefined, version: string): boolean {
+  return op?.executor === "manager" && op.step === "unconfirmed" && op.stop === "unknown" && version === op.targetVersion
+    && !!op.observedGeneration && op.observedGeneration !== op.generation && op.observedVersion === op.targetVersion;
+}
+
 function errorCode(error: unknown): string {
   if (error instanceof MonitoringReadOnlyError) return "monitoring_read_only";
   if (error instanceof ApiError && error.status === 401) return "unauthorized";
@@ -227,6 +233,11 @@ function createServerUpdateStore(server: ServerStore) {
     if (op && (op.serverId !== serverId || expected && !matches(expected, op))) return mismatch();
     if (op && expected?.operation && (op.revision < expected.operation.revision
       || op.revision === expected.operation.revision && op.step !== expected.operation.step)) return schedule();
+    const settled = arrived(op, contract.server.version);
+    if (settled && !watch) {
+      if (state.outcome === "unconfirmed") finish({ targetVersion: null });
+      return;
+    }
     if (!expected && progress.state !== "running") {
       if (op?.step === "unconfirmed" && !seen(progress)) {
         // 옛 원장을 처음 본 탭은 실행 중인 작업이나 reload 보류를 만들지 않는다.
@@ -238,15 +249,15 @@ function createServerUpdateStore(server: ServerStore) {
     }
     if (expected && progress.state === "idle" && (!legacy || contract.server.version !== expected.targetVersion)) {
       if (watch && op) bind(fromOperation(server, op, watch));
-      if (recheck) return recheckIdle(seq, signal, expected, progress);
+      if (recheck && !settled) return recheckIdle(seq, signal, expected, progress);
       // 새 Console이 먼저 열리고 Desktop의 최종 보고가 뒤따를 수 있다.
-      // 이미 감시하던 작업만 잠시 더 조회한다. 버전이 같아도 완료 보고 없이는 성공으로 보지 않는다.
+      // 이미 감시하던 작업은 실패 보고가 올 수 있는 동안 잠시 더 조회한다.
       if (watch && op?.executor === "manager" && op.step === "unconfirmed" && op.stop === "unknown"
         && op.observedGeneration && op.observedGeneration !== op.generation && op.observedVersion === op.targetVersion) {
         managerResultDeadline ??= Date.now() + 3 * POLL_MS;
         if (Date.now() < managerResultDeadline) return schedule();
       }
-      return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
+      if (!settled) return uncertain(op?.reason ?? state.error ?? "result_unconfirmed", progress);
     }
     if (op) bind(fromOperation(server, op, expected));
     else if (!expected && progress.state === "running") {
@@ -272,8 +283,8 @@ function createServerUpdateStore(server: ServerStore) {
     if (fresh.server.id !== watch.serverId || connection.contract.get()?.server.id !== watch.serverId) return mismatch();
     applyServerObserverStatus(server, status);
     if (fresh.server.version !== watch.targetVersion || status.version !== watch.targetVersion) return uncertain("version_mismatch", progress);
-    if (!legacy && (updateContract(fresh) !== "current" || !status.updatePolicy || op?.step !== "completed"
-      || !op.observedGeneration || op.observedGeneration === op.generation || op.observedVersion !== watch.targetVersion)) return uncertain();
+    if (!legacy && (updateContract(fresh) !== "current" || !status.updatePolicy || op?.step !== "completed" && !settled
+      || !op?.observedGeneration || op.observedGeneration === op.generation || op.observedVersion !== watch.targetVersion)) return uncertain();
     seen(progress, true);
     finish({ outcome: legacy ? "connected" : "completed", progress });
     observeConsoleVersion(status.version, undefined, server, fresh);
