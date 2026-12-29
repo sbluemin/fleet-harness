@@ -13,6 +13,7 @@ import {
   type BufferGeometry,
   type Material,
 } from "three";
+import { applyStorybookAtlas } from "../../storybook.js";
 import type { WorldModelSlot } from "../../world-asset-registry.js";
 import { mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStage, RegionStageContext } from "../region-contract.js";
@@ -150,6 +151,19 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   root.add(detail);
   const ground = ctx.groundHeight;
   const { crown } = treeMaterials(ctx);
+  // 탑의 덩굴과 원경은 기존 잎결 좌표를 쓴다. 가까이 보는 네 수관만 잎 무늬를 공유한다.
+  let painted: typeof crown | undefined;
+  function nearLeaves(geometry: BufferGeometry): typeof crown {
+    if (!geometry.userData["storybook"]) return crown;
+    if (!painted) {
+      painted = crown.clone();
+      painted.bumpMap = null;
+      painted.onBeforeCompile = crown.onBeforeCompile;
+      painted.customProgramCacheKey = crown.customProgramCacheKey;
+      applyStorybookAtlas(painted);
+    }
+    return painted;
+  }
   const bark = createForestMaterial(ctx, "bark");
   const stone = createForestMaterial(ctx, "stone");
   const leaf = createForestMaterial(ctx, "leaf");
@@ -160,7 +174,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
     withTree(root, `forest-${kind}-giant`, (giant) => {
       for (const trees of quadrants(GIANT_TREES.filter((t) => t.kind === kind).map(giantPlacement))) {
         root.add(instanced(giant.trunk, bark, trees, ground, true, false));
-        if (giant.crown) root.add(instanced(giant.crown, crown, trees, ground, true, true));
+        if (giant.crown) root.add(instanced(giant.crown, nearLeaves(giant.crown), trees, ground, true, true));
       }
     });
     withTree(root, `forest-${kind}-young`, (young) => {
@@ -168,7 +182,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
         .filter((t) => (t.kind === "pine" || t.kind === "cypress") === (kind === "conifer"))
         .map(youngPlacement);
       root.add(instanced(young.trunk, bark, trees, ground, false, false));
-      if (young.crown) root.add(instanced(young.crown, crown, trees, ground, false, true));
+      if (young.crown) root.add(instanced(young.crown, nearLeaves(young.crown), trees, ground, false, true));
     });
   }
 
