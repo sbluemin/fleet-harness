@@ -1,0 +1,124 @@
+import type { WorldChallengeTier } from "../../../shared/world-challenge.js";
+import type { WorldRideInput } from "../activity-contract.js";
+
+export const ANGEL_RINGS_ID = "angel-rings";
+export const SKY = { x: 112, y: 32, z: 84 };
+export const PERFECT_SECONDS = 13;
+
+// 같은 음은 같은 번호·높이의 소리를 낸다. 2단계에서는 두 고리 중 하나를 고른다.
+export const MELODY = [1, 3, 4, 2, 3] as const;
+const COURSES = {
+  1: { seconds: 45, spacing: 24, centers: [[0, 0], [5, 1], [-4, 2], [1, -2]] },
+  2: { seconds: 32, spacing: 26, centers: [[-5.6, 0], [5.6, 1], [5.6, -2], [-5.6, 1], [5.6, 2]] },
+  3: { seconds: 25, spacing: 28, centers: [[5, 0], [-4, 3], [-6, -2], [5, -1], [-3, 2], [2, 7]] },
+} as const;
+
+export type Outcome = "clear" | "storm" | "timeout" | "wrongNote";
+export type FlightEvent = "pass" | "miss" | "preview" | Outcome;
+
+export class RingFlight {
+  readonly course;
+  readonly tier: WorldChallengeTier;
+  readonly reduced: boolean;
+  x = 0;
+  y = 0;
+  distance = 0;
+  seconds = 0;
+  intro: number;
+  preview = -1;
+  speed = 0;
+  passed = 0;
+  misses = 0;
+  rewind = 0;
+  outcome: Outcome | null = null;
+  after = 0;
+
+  constructor(tier: WorldChallengeTier, reduced: boolean) {
+    this.tier = tier;
+    this.course = COURSES[tier];
+    this.reduced = reduced;
+    this.intro = tier === 2 ? 1 + MELODY.length * 0.55 : 1.4;
+  }
+
+  get perfect(): boolean {
+    return this.misses === 0 && (this.tier === 1 || (this.tier === 2 && this.seconds <= PERFECT_SECONDS));
+  }
+
+  // 그리기와 판정 양쪽에서 같은 시각의 중심과 안쪽 반지름을 쓴다.
+  gate(index: number, alternate = false) {
+    const [cx, cy] = this.course.centers[index]!;
+    const phase = this.seconds * 1.55 + index * 2.2;
+    const swing = this.tier === 2 ? (this.reduced ? 0.5 : 1.15) : 0;
+    const last = index === this.course.centers.length - 1;
+    const portal = this.tier === 3 && last;
+    const radius = this.tier === 1 ? 3.9 : this.tier === 2 ? 2.7 : portal ? 3.6 : 2.4 + 0.7 * Math.sin(phase);
+    const note = this.tier === 2 ? MELODY[index]! : index + 1;
+    return {
+      x: (alternate ? -cx : cx) + swing * Math.sin(phase),
+      y: cy + swing * Math.cos(phase),
+      distance: (index + 1) * this.course.spacing,
+      radius, portal, note: alternate ? note % 4 + 1 : note,
+    };
+  }
+
+  storm(index: number) {
+    if (this.tier !== 3 || index === this.course.centers.length - 1) return null;
+    const gate = this.gate(index);
+    return { x: gate.x - Math.sign(gate.x) * 5.6, y: gate.y, distance: gate.distance - 5 };
+  }
+
+  private finish(outcome: Outcome) {
+    this.outcome = outcome;
+    return outcome;
+  }
+
+  step(input: WorldRideInput): FlightEvent | null {
+    const { dt } = input;
+    if (this.outcome) {
+      this.after += dt;
+      this.speed = 0;
+      return null;
+    }
+    if (this.intro > 0) {
+      this.intro = Math.max(0, this.intro - dt);
+      if (this.tier === 2 && this.intro <= (MELODY.length - this.preview - 1) * 0.55 && this.preview < MELODY.length - 1) {
+        this.preview++;
+        return "preview";
+      }
+      return null;
+    }
+    this.seconds += dt;
+    if (this.seconds >= this.course.seconds) return this.finish("timeout");
+
+    this.x = Math.max(-10, Math.min(10, this.x + input.turn * 9 * dt));
+    this.y = Math.max(-6, Math.min(10, this.y + input.forward * 6.5 * dt));
+    if (this.rewind > 0) {
+      const back = Math.min(this.rewind, dt * 18);
+      this.distance -= back;
+      this.rewind -= back;
+      this.speed = 0;
+      return null;
+    }
+    this.speed = input.action ? 3 : input.boost ? 18 : 12;
+    this.distance += this.speed * dt;
+    const storm = this.storm(this.passed);
+    if (storm && Math.hypot((this.x - storm.x) / 3.1, (this.y - storm.y) / 1.9, (this.distance - storm.distance) / 2) < 1) {
+      return this.finish("storm");
+    }
+    const gate = this.gate(this.passed);
+    if (this.distance < gate.distance) return null;
+    if (Math.hypot(this.x - gate.x, this.y - gate.y) > gate.radius) {
+      if (this.tier === 2) {
+        const other = this.gate(this.passed, true);
+        if (Math.hypot(this.x - other.x, this.y - other.y) <= other.radius) return this.finish("wrongNote");
+      }
+      // 빗나가면 바람이 한 번 밀어낸다. 이미 통과한 고리는 유지한다.
+      this.misses++;
+      this.rewind = 14;
+      return "miss";
+    }
+    this.passed++;
+    if (this.passed === this.course.centers.length) return this.finish("clear");
+    return "pass";
+  }
+}

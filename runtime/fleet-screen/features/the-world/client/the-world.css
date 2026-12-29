@@ -6197,6 +6197,12 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
 }
 
+.the-world-ring-challenge {
+  bottom: calc(var(--space-4) + 40px);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+}
+
 .the-world-overview-banner > svg {
   flex-shrink: 0;
 }

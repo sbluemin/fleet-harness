@@ -77,6 +77,8 @@ import {
   type WorldRideHandle,
   type WorldSeatSpec,
 } from "../activities/activity-contract.js";
+import { ANGEL_RINGS_ID } from "../activities/angel-rings/course.js";
+import { RING_NAME } from "../activities/angel-rings/index.js";
 import { WorldActivityHost } from "../activities/activity-host.js";
 import { challengeScreen, useChallengeRun } from "../activities/use-challenge-run.js";
 import type { ResolvedActivitySeatAction } from "../activities/activity-registry.js";
@@ -3993,6 +3995,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (getWorldStoreSnapshot().sittingAtCampfire) {
       setSittingAtCampfire(false);
     }
+    if (getWorldStoreSnapshot().overviewMode) {
+      runtimeRef.current?.setOverviewMode(false);
+      setOverviewMode(false);
+    }
     return runtimeRef.current?.startRide(ride) ?? false;
   }, []);
 
@@ -7029,18 +7035,30 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 ? t("theWorld.flight.statusDestination", { target: hoveredTargetLabel })
                 : formatFlightRouteStatus(t, "over", takeoffOriginLabel, currentPlaceLabel);
               return (
-                <button
-                  type="button"
-                  className="the-world-overview-banner is-flying"
-                  data-flight-phase="flying"
-                  aria-label={t("theWorld.hud.overviewAria")}
-                  onClick={handleToggleFlight}
-                >
-                  <WorldIcon name="sparkle" size={14} tone="amber" />
-                  <span className="the-world-overview-banner-status">{statusText}</span>
-                  <span className="the-world-overview-banner-sep" aria-hidden="true" />
-                  <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsFlight")}</span>
-                </button>
+                <>
+                  {!activeActivitySession && (
+                    <button
+                      type="button"
+                      className="the-world-overview-banner the-world-ring-challenge"
+                      onClick={() => challenge.controls(ANGEL_RINGS_ID).open()}
+                    >
+                      <WorldIcon name="flag" size={15} tone="amber" />
+                      {pickActivityText(RING_NAME, locale)}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="the-world-overview-banner is-flying"
+                    data-flight-phase="flying"
+                    aria-label={t("theWorld.hud.overviewAria")}
+                    onClick={handleToggleFlight}
+                  >
+                    <WorldIcon name="sparkle" size={14} tone="amber" />
+                    <span className="the-world-overview-banner-status">{statusText}</span>
+                    <span className="the-world-overview-banner-sep" aria-hidden="true" />
+                    <span className="the-world-overview-banner-controls">{t("theWorld.flight.controlsFlight")}</span>
+                  </button>
+                </>
               );
             }
             if (flightNavBanner && !store.sittingAtCampfire && store.fishingPhase === "idle") {
