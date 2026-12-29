@@ -913,13 +913,14 @@ describe("WSL console manager", () => {
 
       await manager.stopAll();
       manager = makeManager();
-      await Promise.all((await manager.resume()).values());
+      await manager.resume();
       expect(launches).toBe(2);
 
       await manager.stop((await manager.list())[0]!.key);
       await manager.stopAll();
       manager = makeManager();
-      expect((await manager.resume()).size).toBe(0);
+      await manager.resume();
+      expect(launches).toBe(2);
 
       // Ended outside Desktop while it was running: it was not on at quit either.
       await manager.start((await manager.list())[0]!.key);

@@ -163,9 +163,6 @@ import { createDesktopState, zoomFactorForLevel } from "./desktop-state.js";
 
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
-/** 마지막에 쓰던 WSL Console이 켜지기를 진입 화면에서 기다리는 한도. 설치나 패키지 전환이 끼면 더 기다린다. */
-const WSL_RESUME_WAIT_MS = 45_000;
-const WSL_RESUME_INSTALL_WAIT_MS = 4 * 60_000;
 /** 컴패니언 채팅에 붙일 수 있는 이미지. 화면이 다시 확인하고 줄이므로 여기서는 읽을 만한 것만 거른다. */
 const COMPANION_IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
@@ -2151,36 +2148,6 @@ async function boot(): Promise<void> {
     } catch {
       // 초기 배터리 전원 조회 실패는 무시한다.
     }
-    /**
-     * 지난번에 켜져 있던 WSL Console을 다시 켠다. 마지막에 쓰던 서버가 그중 하나면 화면을 싣기 전에 잠시 기다려 그 서버로 연다.
-     * 켜지지 않거나 늦으면 이 컴퓨터 Console로 열고, 기억한 서버는 그대로 둔다.
-     */
-    const resumeWslConsoles = async (): Promise<void> => {
-      if (!wslConsoles) return;
-      await ownScreenManagedLifecycle.syncManagedWsl();
-      const legacy = desktopState.takeStartupConsole();
-      if (legacy !== null) {
-        const id = legacy === HOME_CONNECTION_ID ? HOME_CONNECTION_ID : ownScreenRegistry.findByManagedKey(legacy)?.id;
-        if (id) ownScreenDeviceStorage.applyEntries([{ key: ACTIVE_CONNECTION_STORAGE_KEY, value: id }]);
-        wslConsoles.setResume(legacy, true);
-      }
-      const last = ownScreenRegistry.get(ownScreenDeviceStorage.get(ACTIVE_CONNECTION_STORAGE_KEY) ?? "");
-      const starts = await wslConsoles.resume();
-      const starting = last?.managedKey ? starts.get(last.managedKey) : undefined;
-      if (!last || !starting) return;
-      await pushRuntimeProgress?.("wsl", last.label);
-      let settled = false;
-      const started = starting.then(() => true, () => false).finally(() => { settled = true; });
-      const began = Date.now();
-      let limit = WSL_RESUME_WAIT_MS;
-      while (!settled && !quitting && Date.now() - began < limit) {
-        if (wslConsoles.isInstalling(last.managedKey!)) limit = WSL_RESUME_INSTALL_WAIT_MS;
-        await Promise.race([started, new Promise((resolve) => setTimeout(resolve, 500))]);
-      }
-      const ready = settled && await started;
-      if (ready) await ownScreenManagedLifecycle.syncManagedWsl();
-      else logger.info("the last used WSL Console is not running; opening this computer's Console");
-    };
     const ownScreenController = createOwnScreenController({
       platform: process.platform,
       appVersion: app.getVersion(),
@@ -2558,6 +2525,8 @@ async function boot(): Promise<void> {
         // 집 Console 기동·채택 결과를 연결 명부·수명 다리·관리 브라우저에 넘긴다.
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
         ownScreenController.registerHomeServerConnection({ origin });
+        // Windows는 마지막에 보던 서버와 상관없이 이 컴퓨터 Console로 연다. WSL은 창이 열린 뒤에 붙는다.
+        if (process.platform === "win32") ownScreenDeviceStorage.applyEntries([{ key: ACTIVE_CONNECTION_STORAGE_KEY, value: HOME_CONNECTION_ID }]);
         controls.handoffStarted();
         companionController.start();
         companionController.prepareScreen();
@@ -2572,14 +2541,12 @@ async function boot(): Promise<void> {
         ownScreenBrowserOpenHandoff.markDocumentReady();
         companionFocusReady = true;
         deliverCompanionFocus();
+        void wslConsoles?.resume().catch((error: unknown) => logger.error(`WSL Consoles were not turned back on: ${describeError(error)}`));
       },
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
       startOrAdopt: (report) => startHomeConsole(report),
-      beforeHandoff: () => resumeWslConsoles().catch((error: unknown) => {
-        logger.error(`WSL Consoles were not turned back on: ${describeError(error)}`);
-      }),
       checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),
       ...(isPackaged
         ? {

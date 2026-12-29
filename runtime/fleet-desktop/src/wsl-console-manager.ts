@@ -309,20 +309,16 @@ export class WslConsoleManager {
   protected find(address: string): WslConsoleRecord | undefined { return this.records.find((record) => record.distro === address); }
 
   /**
-   * Turns on what was on when Desktop last ended, and answers with each start under way. A registration the person
+   * Turns on what was on when Desktop last ended, and settles when every start has. A registration the person
    * stopped, or one whose distribution is gone, is left alone. A failure stays in that Console's own state.
    */
-  async resume(): Promise<ReadonlyMap<string, Promise<unknown>>> {
+  async resume(): Promise<void> {
     const wanted = this.records.filter((record) => record.resume);
-    if (wanted.length === 0) return new Map();
+    if (wanted.length === 0) return;
     const listed = new Set((await this.readDistros()).map((distro) => distro.name));
-    return new Map(wanted.filter((record) => listed.has(record.distro)).map((record) => {
-      const start = this.start(record.id);
-      start.catch((error: unknown) => this.options.log.error(`wsl resume ${record.distro}: ${String(error)}`));
-      return [record.id, start] as const;
-    }));
+    await Promise.all(wanted.filter((record) => listed.has(record.distro)).map((record) => this.start(record.id)
+      .catch((error: unknown) => this.options.log.error(`wsl resume ${record.distro}: ${String(error)}`))));
   }
-  isInstalling(key: string): boolean { return this.busy.get(key)?.phase === "installing"; }
   resumes(key: string): boolean { return this.records.some((record) => record.id === key && record.resume === true); }
   setResume(key: string, resume: boolean): void {
     if (this.accessPath !== "wsl" || !this.has(key) || this.resumes(key) === resume) return;
