@@ -800,9 +800,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     void Promise.resolve(probeResult)
       .then((isFullScreen) => {
         if (gen !== fullScreenMonitorGeneration || !shouldMonitorWindowsFullScreen()) return;
-        // 사람이 앞에 띄운 채팅과 함께 있으면 전체 화면에서도 제독을 숨기지 않는다.
+        // 사람이 앞에 띄운 채팅과 함께 있으면 전체 화면에서도 제독을 숨기지 않는다. 앱이 켜지는 동안 닫거나 최소화한 콘솔 창은 앞에 있는 것이 아니다.
+        const consoleAway = talk.form === "chat" && (!mainWindowVisible || mainWindowMinimized);
         if (isFullScreen !== true) showOverlayAfterFullScreen();
-        else if (!chatOpen || chatLeft) hideOverlayForFullScreen();
+        else if (!chatOpen || chatLeft || consoleAway) hideOverlayForFullScreen();
       })
       .catch(() => undefined)
       .finally(() => {
