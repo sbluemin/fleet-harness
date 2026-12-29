@@ -2,6 +2,7 @@ import { Group, Mesh } from "three";
 import { paintedLandmark, pendingLandmarkMounts } from "../../engine/regions/landmark-model.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { RegionStageContext } from "../../engine/regions/region-contract.js";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { COURT, COURT_YAW } from "./court-layout.js";
 import { worldAsset } from "../../world-assets.js";
 
@@ -31,6 +32,7 @@ export function addSeesawCourt(ctx: RegionStageContext) {
   root.add(board);
   const task = loadSeesawModel().then((model) => {
     const paint = paintedLandmark(ctx);
+    applyStorybookAtlas(paint);
     for (const [name, parent] of [["Court", root], ["Board", board], ["Glow", root]] as const) {
       const part = model.getObjectByName(name);
       if (!(part instanceof Mesh)) continue;
