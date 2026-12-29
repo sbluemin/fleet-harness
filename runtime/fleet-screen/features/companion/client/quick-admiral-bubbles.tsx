@@ -1,13 +1,20 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 
 import { splitConclusion } from "../../admiral/client/admiral-answers.js";
+import { AdmiralAnswerFixes } from "../../admiral/client/admiral-ask-lines.js";
 import { admiralLineLabel, AdmiralOperationLine } from "../../admiral/client/admiral-lines.js";
 import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
 import { ChatGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
 import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
+import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
+  QUICK_BUBBLE_LINES,
+  QUICK_BUBBLE_WIDTH_PX,
+  flipsToExpand,
+  resolveQuickBubbleExpansion,
   resolveQuickBubbleLayout,
+  resolveQuickBubbleWideWidth,
   type QuickAdmiralBubbleMessage,
   type QuickBubbleLayout,
 } from "./quick-admiral-bubbles-model.js";
@@ -19,6 +26,11 @@ const STAGGER_STEP_MS = 45;
 /** 이미 열려 있을 때 새 말이 들어오면 위 말풍선이 자리를 비운 직후 떠오르기 시작한다. */
 const ARRIVE_DELAY_MS = 65;
 const EXIT_MS = 220;
+/** 펼치고 접는 시간과 곡선. 상자가 자라는 것이 눈에 들어오도록 새 말이 뜰 때보다 천천히 출발한다. */
+const EXPAND_MS = 340;
+const EXPAND_EASE = "cubic-bezier(0.32, 0.72, 0.12, 1)";
+/** 말풍선 좌우 안쪽 여백의 합. 펼친 글의 폭을 미리 정해, 상자가 넓어지는 동안 줄이 다시 나뉘지 않게 한다. */
+const BUBBLE_INLINE_PADDING_PX = 26;
 
 interface BubbleSnapshot {
   readonly item: QuickAdmiralBubbleMessage;
@@ -27,11 +39,36 @@ interface BubbleSnapshot {
   readonly width: number;
   readonly maxLines: number;
   readonly showSpeaker: boolean;
+  /** 묶음 아래쪽에서 잰 자리. 펼치며 묶음의 높이가 바뀔 때 비켜 주는 말풍선은 여기에 남는다. */
+  readonly bottom: number;
 }
 
 interface ExitingBubble extends BubbleSnapshot {
   readonly exitKey: string;
+  readonly fromBottom: boolean;
 }
+
+/** 펼친 말을 화면에 올리기 전에 잰 크기. */
+interface ExpandedSize {
+  readonly id: string;
+  readonly wide: boolean;
+  readonly need: number;
+}
+
+const bubblesIn = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-quick-bubble-id]")];
+
+/** 떠오르는 중(CSS)인 말풍선은 크기가 줄어 보이므로 뺀다. 그 움직임이 끝까지 맡는다. */
+function readBubbleRects(root: HTMLElement): Map<string, DOMRect> {
+  const standing = bubblesIn(root).filter((el) => typeof el.getAnimations !== "function" || !el.getAnimations().some((animation) => "animationName" in animation));
+  return new Map(standing.map((el) => [el.dataset.quickBubbleId!, el.getBoundingClientRect()]));
+}
+
+const edges = (rects: readonly DOMRect[]): string => [
+  Math.min(...rects.map((rect) => rect.left)),
+  Math.min(...rects.map((rect) => rect.top)),
+  Math.max(...rects.map((rect) => rect.right)),
+  Math.max(...rects.map((rect) => rect.bottom)),
+].map((value) => value.toFixed(1)).join(",");
 
 function readCurrentTranslateY(el: HTMLElement): number {
   if (typeof window === "undefined") return 0;
@@ -68,6 +105,9 @@ function useReducedMotion(): boolean {
 }
 
 interface StackGeometry {
+  readonly cardLeft: number;
+  readonly cardRight: number;
+  readonly areaWidth: number;
   readonly cardTop: number;
   readonly cardBottom: number;
   readonly areaHeight: number;
@@ -76,23 +116,20 @@ interface StackGeometry {
 function estimateBubbleHeight(message: QuickAdmiralBubbleMessage, maxLines: number): number {
   const text = message.text.trim();
   const explicitLines = text ? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 28)), 0) : 0;
-  const lines = Math.max(1, Math.min(maxLines, explicitLines + (message.lines?.length ?? 0)));
+  const lines = Math.max(1, Math.min(maxLines, explicitLines + Math.min(QUICK_BUBBLE_LINES, message.lines?.length ?? 0)));
   const extra = message.hasCard || explicitLines > maxLines ? 24 : 0;
   return lines * 20 + 18 + extra;
 }
 
-/** 말풍선 안의 글. 줄은 채팅과 같은 부품이고, 누르는 일은 말풍선이 맡는다. */
-function QuickBubbleBody({ item, speakerName, language }: {
-  readonly item: QuickAdmiralBubbleMessage;
+/** 글 위에 서는 목표·작전 줄. 채팅과 같은 부품이고, 누르는 일은 말풍선이 맡는다. */
+function QuickBubbleLines({ lines, speakerName, language }: {
+  readonly lines: QuickAdmiralBubbleMessage["lines"];
   readonly speakerName: string | null;
   readonly language: AdmiralLanguage;
 }) {
-  const fixed = formatAdmiralFixNote(item.fixes, language);
-  const [conclusion, rest] = fixed ? splitConclusion(item.text) : [item.text, ""];
   return (
     <>
-      {speakerName && !item.lines ? <b>{speakerName}</b> : null}
-      {item.lines?.map((line, index) => {
+      {lines?.map((line, index) => {
         const stateLabel = line.state && admiralLineLabel(line.state, language);
         const pastLabel = line.past && admiralLineLabel(line.past, language);
         return (
@@ -104,7 +141,61 @@ function QuickBubbleBody({ item, speakerName, language }: {
           </span>
         );
       })}
+    </>
+  );
+}
+
+/** 접힌 말풍선의 글. */
+function QuickBubbleBody({ item, speakerName, language }: {
+  readonly item: QuickAdmiralBubbleMessage;
+  readonly speakerName: string | null;
+  readonly language: AdmiralLanguage;
+}) {
+  const fixed = formatAdmiralFixNote(item.fixes?.length, language);
+  const [conclusion, rest] = fixed ? splitConclusion(item.text) : [item.text, ""];
+  return (
+    <>
+      {speakerName && !item.lines ? <b>{speakerName}</b> : null}
+      <QuickBubbleLines lines={item.lines?.slice(0, QUICK_BUBBLE_LINES)} speakerName={speakerName} language={language} />
       {conclusion}{fixed ? <em>{fixed}</em> : null}{rest}
+    </>
+  );
+}
+
+/** 카드의 답 단추가 말을 보내고 초안을 채우는 길. 채팅의 답 단추와 같다. */
+export interface QuickBubbleReply {
+  readonly send: (text: string) => void;
+  readonly draft: (text: string) => void;
+}
+
+/** 펼친 말풍선의 전문. 꾸밈과 카드까지 채팅과 같은 부품으로 그린다. */
+function QuickBubbleFull({ item, speakerName, language, reply }: {
+  readonly item: QuickAdmiralBubbleMessage;
+  readonly speakerName: string | null;
+  readonly language: AdmiralLanguage;
+  readonly reply: QuickBubbleReply | undefined;
+}) {
+  const source = (item.source ?? item.text).trim();
+  const [conclusion, rest] = item.fixes ? splitConclusion(source) : [source, ""];
+  const prose = (text: string) => text ? (
+    <StreamedMarkdown
+      text={text}
+      streaming={item.streaming === true}
+      preserveStreamingDom
+      className="markdown-body"
+      language={language}
+      siteLinks
+      openui
+      {...(reply ? { onOpenUISend: reply.send, onOpenUIDraft: reply.draft } : {})}
+    />
+  ) : null;
+  return (
+    <>
+      {speakerName && !item.lines ? <b className="companion-quick-bubble-speaker">{speakerName}</b> : null}
+      <QuickBubbleLines lines={item.lines} speakerName={speakerName} language={language} />
+      {prose(conclusion)}
+      {item.fixes ? <AdmiralAnswerFixes fixes={item.fixes} language={language} /> : null}
+      {prose(rest)}
     </>
   );
 }
@@ -117,10 +208,12 @@ function QuickBubbleItem({
   speakerName,
   maxLines,
   delayMs,
-  seeInChatLabel,
+  expansion,
   language,
-  onChat,
+  reply,
+  onToggle,
   onHeight,
+  onMeasure,
 }: {
   readonly item: QuickAdmiralBubbleMessage;
   readonly index: number;
@@ -129,17 +222,66 @@ function QuickBubbleItem({
   readonly speakerName: string;
   readonly maxLines: number;
   readonly delayMs: number;
-  readonly seeInChatLabel: string;
+  /** 펼친 말풍선이면 그 자리. */
+  readonly expansion: {
+    readonly size: ExpandedSize | null;
+    readonly narrowWidth: number;
+    readonly wideWidth: number;
+    readonly shift: number;
+    readonly narrowMax: number;
+    readonly maxHeight: number;
+  } | null;
   readonly language: AdmiralLanguage;
-  readonly onChat: () => void;
+  readonly reply: QuickBubbleReply | undefined;
+  readonly onToggle: (id: string) => void;
   readonly onHeight: (id: string, height: number, maxLines: number) => void;
+  readonly onMeasure: (size: ExpandedSize) => void;
 }) {
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLParagraphElement | null>(null);
   const initialDelayRef = useRef(delayMs);
   const [truncated, setTruncated] = useState(false);
+  const fullRef = useRef<HTMLDivElement | null>(null);
+  /** 글을 뺀 나머지(여백과 단추)의 높이. */
+  const chromeRef = useRef(0);
+  const expanded = expansion !== null;
+  const size = expansion?.size ?? null;
+  const width = !expansion || !size ? undefined : size.wide ? expansion.wideWidth : expansion.narrowWidth;
+
+  // 그리기 전에 기본 폭으로 재 보고, 길거나 카드가 있으면 넓은 폭으로 다시 잰다. 한번 정한 폭은 접을 때까지 둔다.
+  useLayoutEffect(() => {
+    const bubble = bubbleRef.current;
+    const full = fullRef.current;
+    if (!expansion || expansion.size || !bubble || !full) return;
+    const heightAt = (px: number): number => {
+      bubble.style.width = `${px}px`;
+      full.style.width = `${px - BUBBLE_INLINE_PADDING_PX}px`;
+      return bubble.offsetHeight;
+    };
+    let wide = expansion.wideWidth > expansion.narrowWidth && (item.hasCard || item.streaming === true);
+    let need = heightAt(wide ? expansion.wideWidth : expansion.narrowWidth);
+    if (!wide && need > expansion.narrowMax && expansion.wideWidth > expansion.narrowWidth) {
+      wide = true;
+      need = heightAt(expansion.wideWidth);
+    }
+    chromeRef.current = need - full.offsetHeight;
+    onMeasure({ id: item.id, wide, need });
+  });
+
+  // 카드가 늦게 그려지거나 답이 이어져 글이 길어지면 높이만 다시 잰다.
+  const measured = size !== null;
+  const wide = size?.wide === true;
+  useEffect(() => {
+    const full = fullRef.current;
+    if (!measured || !full || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => onMeasure({ id: item.id, wide, need: full.offsetHeight + chromeRef.current }));
+    observer.observe(full);
+    return () => observer.disconnect();
+  }, [item.id, measured, onMeasure, wide]);
 
   useLayoutEffect(() => {
+    // 펼친 높이는 기억하지 않는다. 접힌 높이로 정한 방향과 개수가 펼치는 동안 바뀌지 않는다.
+    if (expanded) return;
     const body = bodyRef.current;
     if (body) {
       const next = body.scrollHeight > body.clientHeight + 1;
@@ -149,15 +291,15 @@ function QuickBubbleItem({
     if (bubble && bubble.offsetHeight > 0) {
       onHeight(item.id, bubble.offsetHeight, maxLines);
     }
-  }, [item.id, item.text, item.lines, maxLines, onHeight]);
+  }, [expanded, item.id, item.text, item.lines, maxLines, onHeight]);
 
   const isFirst = index === 0;
   const isLast = index === total - 1;
-  const showMore = item.hasCard || item.moreLines || truncated;
+  const showMore = expanded || item.hasCard || truncated || (item.lines?.length ?? 0) > QUICK_BUBBLE_LINES || Boolean(item.fixes);
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const target = event.target;
-    if (target instanceof Element && target.closest("button, a")) return;
+    if (target instanceof Element && target.closest("button, a, input, textarea, select, label, summary")) return;
     const selection = typeof window !== "undefined" ? window.getSelection() : null;
     if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
     const card = bubbleRef.current?.closest<HTMLElement>(".companion-chat-card");
@@ -185,23 +327,36 @@ function QuickBubbleItem({
       data-first={isFirst || undefined}
       data-last={isLast || undefined}
       data-streaming={item.streaming || undefined}
+      data-expanded={expanded || undefined}
       onClick={handleClick}
       style={{
         "--bubble-delay": `${initialDelayRef.current}ms`,
         "--quick-bubble-lines": maxLines,
+        ...(expansion && width ? { width, maxHeight: expansion.maxHeight, ...(expansion.shift && wide ? { left: expansion.shift } : {}) } : {}),
       } as CSSProperties}
     >
-      <p ref={bodyRef} className="companion-quick-bubble-body">
-        <QuickBubbleBody item={item} speakerName={showSpeaker ? speakerName : null} language={language} />
-      </p>
+      {expanded ? (
+        <div className="companion-quick-bubble-scroll" id={`quick-bubble-${item.id}`} data-testid="companion-quick-bubble-full">
+          <div ref={fullRef} className="companion-quick-bubble-full" style={width ? { width: width - BUBBLE_INLINE_PADDING_PX } : undefined}>
+            <QuickBubbleFull item={item} speakerName={showSpeaker ? speakerName : null} language={language} reply={reply} />
+          </div>
+        </div>
+      ) : (
+        <p ref={bodyRef} className="companion-quick-bubble-body">
+          <QuickBubbleBody item={item} speakerName={showSpeaker ? speakerName : null} language={language} />
+        </p>
+      )}
       {showMore ? (
         <button
           type="button"
           className="companion-quick-bubble-more"
           data-testid="companion-quick-bubble-more"
-          onClick={onChat}
+          aria-expanded={expanded}
+          // 쓰던 입력창이 초점과 커서를 그대로 쥐고 있게 한다. 키보드로는 여전히 닿는다.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onToggle(item.id)}
         >
-          {seeInChatLabel}
+          {getAdmiralT(language)(expanded ? "admiral.quick.collapse" : "admiral.quick.expand")}
         </button>
       ) : null}
     </div>
@@ -215,7 +370,102 @@ export interface QuickAdmiralBubbleStackProps {
   readonly side?: "left" | "right" | "center";
   readonly closing?: boolean;
   readonly reducedMotion?: boolean;
-  readonly onChat: () => void;
+  /** 펼쳐 읽는 말. 하나를 펼치면 먼저 펼친 말은 접힌다. */
+  readonly expandedId: string | null;
+  readonly onExpandedChange: (id: string | null) => void;
+  readonly reply?: QuickBubbleReply;
+}
+
+/**
+ * 펼치고 접을 때 직전에 보이던 자리에서 새 자리로 잇는다. 말풍선 상자의 크기를 움직이므로 위 말풍선은 배치를 따라 함께 밀리고,
+ * 그래도 남는 어긋남만 옮겨 준다. 움직이는 동안 창에 도착할 자리와 지나갈 범위를 알려, 매 프레임 창 모양을 바꾸지 않고도 잘리지 않는다.
+ */
+function useExpandMotion(rootRef: RefObject<HTMLDivElement | null>, active: boolean, ready: boolean, calm: boolean, placement: "above" | "below"): { readonly current: boolean } {
+  const from = useRef<Map<string, DOMRect> | null>(null);
+  /** 펼친 크기를 재는 중간 그리기를 거치는 동안 처음 읽은 자리를 지킨다. */
+  const held = useRef(false);
+  const wasActive = useRef(false);
+  const running = useRef<Animation[]>([]);
+  const rest = useRef("");
+  const endsAt = useRef(0);
+  const stood = useRef(placement);
+  /** 이번 그리기는 여기서 잇는다. 새 말이 들어올 때의 움직임은 쉰다. */
+  const owns = useRef(false);
+
+  // 바뀌기 전 자리는 화면이 아직 그대로인 지금만 읽을 수 있다. 화면에 오르지 않고 버려지는 그리기도 있어 매번 새로 읽는다.
+  owns.current = active || wasActive.current || running.current.length > 0;
+  if (owns.current && !calm && !held.current && rootRef.current) from.current = readBubbleRects(rootRef.current);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    held.current = !ready;
+    if (!root || !ready) return;
+    // 카드 반대편으로 옮길 때는 입력창 위를 지나가지 않는다. 새 자리에서 말풍선이 뜨는 움직임(CSS)으로 선다.
+    const before = stood.current === placement ? from.current : new Map<string, DOMRect>();
+    stood.current = placement;
+    from.current = null;
+    wasActive.current = active;
+    if (!before) return;
+    const now = performance.now();
+    const moving = running.current.length > 0;
+    for (const animation of running.current) animation.cancel();
+    running.current = [];
+    const bubbles = bubblesIn(root);
+    const after = readBubbleRects(root);
+    const settled = JSON.stringify([...after].map(([id, rect]) => [id, Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)]));
+    // 움직이는 중에 다시 그렸을 뿐 도착할 자리가 같으면 남은 시간만 잇는다.
+    const duration = moving && settled === rest.current ? Math.max(60, endsAt.current - now) : EXPAND_MS;
+    rest.current = settled;
+    const play = (el: HTMLElement, keyframes: Keyframe[]): void => {
+      if (typeof el.animate === "function") running.current.push(el.animate(keyframes, { duration, easing: EXPAND_EASE }));
+    };
+    for (const el of bubbles) {
+      const was = before.get(el.dataset.quickBubbleId!);
+      const is = after.get(el.dataset.quickBubbleId!);
+      if (!was || !is || Math.abs(was.width - is.width) < 0.5 && Math.abs(was.height - is.height) < 0.5) continue;
+      const free = { maxWidth: "none", maxHeight: "none" };
+      el.dataset.resizing = "";
+      el.style.setProperty("--quick-rest-width", `${is.width - BUBBLE_INLINE_PADDING_PX}px`);
+      play(el, [{ width: `${was.width}px`, height: `${was.height}px`, ...free }, { width: `${is.width}px`, height: `${is.height}px`, ...free }]);
+    }
+    const drift = bubbles.flatMap((el) => {
+      const was = before.get(el.dataset.quickBubbleId!);
+      if (!was || !after.has(el.dataset.quickBubbleId!)) return [];
+      const at = el.getBoundingClientRect();
+      const x = was.left - at.left;
+      const y = was.top - at.top;
+      return Math.abs(x) < 0.5 && Math.abs(y) < 0.5 ? [] : [{ el, x, y }];
+    });
+    for (const { el, x, y } of drift) play(el, [{ transform: `translate(${x}px, ${y}px)` }, { transform: "translate(0px, 0px)" }]);
+    const animations = running.current;
+    const clear = (): void => {
+      delete root.dataset.quickSweep;
+      for (const el of bubblesIn(root)) {
+        delete el.dataset.quickRest;
+        delete el.dataset.resizing;
+        el.style.removeProperty("--quick-rest-width");
+      }
+    };
+    if (animations.length === 0) {
+      clear();
+      return;
+    }
+    endsAt.current = now + duration;
+    root.dataset.quickSweep = edges([...before.values(), ...after.values()]);
+    for (const el of bubbles) {
+      const is = after.get(el.dataset.quickBubbleId!);
+      if (is) el.dataset.quickRest = edges([is]);
+    }
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (running.current !== animations) return;
+      running.current = [];
+      clear();
+      root.dispatchEvent(new CustomEvent("fleet-quick-bubbles-settled", { bubbles: true }));
+    });
+  });
+
+  useEffect(() => () => { for (const animation of running.current) animation.cancel(); }, []);
+  return owns;
 }
 
 /**
@@ -230,7 +480,9 @@ export function QuickAdmiralBubbleStack({
   side = "left",
   closing = false,
   reducedMotion,
-  onChat,
+  expandedId,
+  onExpandedChange,
+  reply,
 }: QuickAdmiralBubbleStackProps) {
   const systemReduced = useReducedMotion();
   const calm = reducedMotion ?? systemReduced;
@@ -249,6 +501,7 @@ export function QuickAdmiralBubbleStack({
   const [exiting, setExiting] = useState<readonly ExitingBubble[]>([]);
   const [measureVersion, setMeasureVersion] = useState(0);
   const [geometry, setGeometry] = useState<StackGeometry | null>(null);
+  const [expandedSize, setExpandedSize] = useState<ExpandedSize | null>(null);
 
   useEffect(() => () => {
     for (const timer of exitTimersRef.current.values()) window.clearTimeout(timer);
@@ -286,15 +539,16 @@ export function QuickAdmiralBubbleStack({
         return;
       }
       const next: StackGeometry = {
+        cardLeft: card.offsetLeft,
+        cardRight: card.offsetLeft + card.offsetWidth,
+        areaWidth: area?.clientWidth || window.innerWidth,
         cardTop: card.offsetTop,
         cardBottom: card.offsetTop + card.offsetHeight,
         areaHeight,
       };
       setGeometry((prev) =>
         prev !== null
-        && prev.cardTop === next.cardTop
-        && prev.cardBottom === next.cardBottom
-        && prev.areaHeight === next.areaHeight
+        && (Object.keys(next) as (keyof StackGeometry)[]).every((key) => prev[key] === next[key])
           ? prev
           : next,
       );
@@ -315,33 +569,61 @@ export function QuickAdmiralBubbleStack({
     };
   }, [hasMessages]);
 
+  const heights = useMemo(() => messages.map((msg, idx) => {
+    const isNewest = idx === messages.length - 1;
+    if (isNewest) {
+      return expandedHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 4);
+    }
+    return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 2);
+  }), [measureVersion, messages]);
+
   const layout = useMemo<QuickBubbleLayout>(() => {
     if (messages.length === 0) {
-      return { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false };
+      return { placement: "above", visibleCount: 0, maxStackHeight: 0, oppositeHeight: 0, compact: false };
     }
     if (!geometry || geometry.areaHeight <= 0) {
-      return { placement: "above", visibleCount: messages.length, maxStackHeight: 360, compact: false };
+      return { placement: "above", visibleCount: messages.length, maxStackHeight: 360, oppositeHeight: 0, compact: false };
     }
-    const heights = messages.map((msg, idx) => {
-      const isNewest = idx === messages.length - 1;
-      if (isNewest) {
-        return expandedHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 4);
-      }
-      return measuredHeightsRef.current.get(msg.id) ?? estimateBubbleHeight(msg, 2);
-    });
     return resolveQuickBubbleLayout({
       cardTop: geometry.cardTop,
       cardBottom: geometry.cardBottom,
       areaHeight: geometry.areaHeight,
       heights,
     });
-  }, [geometry, measureVersion, messages]);
+  }, [geometry, heights, messages.length]);
+
+  const expandedIndex = expandedId === null || layout.visibleCount <= 0 ? -1 : messages.findIndex((message) => message.id === expandedId);
+  const size = expandedSize?.id === expandedId ? expandedSize : null;
+  const flips = expandedIndex >= 0 && flipsToExpand(layout, size?.need ?? null);
+  const placement = flips ? (layout.placement === "above" ? "below" : "above") : layout.placement;
+  const expansion = useMemo(() => expandedIndex < 0 ? null : resolveQuickBubbleExpansion({
+    budget: flips ? layout.oppositeHeight : layout.maxStackHeight,
+    heights,
+    visibleCount: layout.visibleCount,
+    index: expandedIndex,
+    need: size?.need ?? null,
+  }), [expandedIndex, flips, heights, layout, size?.need]);
+  const wideRoom = geometry ? resolveQuickBubbleWideWidth({ ...geometry, side }) : { width: QUICK_BUBBLE_WIDTH_PX, shift: 0 };
+  const narrowWidth = geometry ? Math.min(QUICK_BUBBLE_WIDTH_PX, geometry.cardRight - geometry.cardLeft) : QUICK_BUBBLE_WIDTH_PX;
 
   const visible = useMemo(() => {
     if (messages.length === 0 || layout.visibleCount <= 0) return [];
+    if (expansion) return expansion.shown.map((at) => messages[at]!);
     const start = Math.max(0, messages.length - layout.visibleCount);
     return messages.slice(start);
-  }, [layout.visibleCount, messages]);
+  }, [expansion, layout.visibleCount, messages]);
+
+  /** 펼친 크기를 재는 중간 그리기. 화면에 오르지 않으므로 움직임도 기록도 남기지 않는다. */
+  const measuring = expansion !== null && size === null;
+  const expandMotion = useExpandMotion(rootRef, expansion !== null, !measuring, calm, placement);
+
+  const onMeasure = useCallback((next: ExpandedSize) => {
+    setExpandedSize((prev) => prev && prev.id === next.id && prev.wide === next.wide && Math.abs(prev.need - next.need) < 1 ? prev : next);
+  }, []);
+  const onToggle = useCallback((id: string) => {
+    setExpandedSize(null);
+    onExpandedChange(id === expandedId ? null : id);
+  }, [expandedId, onExpandedChange]);
 
   // 새 말이 들어오거나 스트리밍 중 줄이 늘 때:
   // 1) 밀려난 오래된 말풍선은 직전 자리에 absolute로 남겨 위로 부드럽게 흩어지게 한다.
@@ -350,7 +632,8 @@ export function QuickAdmiralBubbleStack({
   useLayoutEffect(() => {
     // 첫 자리 측정 전 렌더에서는 스냅샷과 퇴장 유령을 만들지 않아,
     // 좁은 자리에서 처음 열 때 화면에 나온 적 없는 오래된 말풍선이 사라지는 움직임으로 끼어들지 않게 한다.
-    if (!geometry) return;
+    if (!geometry || measuring) return;
+    const expandMoves = expandMotion.current;
     const root = rootRef.current;
     const prevSnapshots = prevSnapshotsRef.current;
     const nextSnapshots = new Map<string, BubbleSnapshot>();
@@ -363,7 +646,7 @@ export function QuickAdmiralBubbleStack({
       const evicted: ExitingBubble[] = [];
       for (const [id, snap] of prevSnapshots) {
         if (!visibleMap.has(id) && snap.width > 0) {
-          evicted.push({ ...snap, exitKey: `${id}:${++exitSeqRef.current}` });
+          evicted.push({ ...snap, exitKey: `${id}:${++exitSeqRef.current}`, fromBottom: expandMoves && placement === "above" });
         }
       }
       if (evicted.length > 0) {
@@ -387,8 +670,8 @@ export function QuickAdmiralBubbleStack({
         if (!id) continue;
         const meta = visibleMap.get(id);
         if (!meta) continue;
-        const isLast = meta.index === visible.length - 1;
-        const maxLines = isLast ? (layout.compact ? 2 : 4) : 2;
+        const isNewest = meta.item === messages.at(-1);
+        const maxLines = isNewest ? (layout.compact ? 2 : 4) : 2;
         const nextTop = el.offsetTop;
         const prev = prevSnapshots.get(id);
         nextSnapshots.set(id, {
@@ -398,10 +681,11 @@ export function QuickAdmiralBubbleStack({
           width: el.offsetWidth,
           maxLines,
           showSpeaker: meta.index === 0,
+          bottom: nextStackHeight - nextTop - el.offsetHeight,
         });
 
         // 새 말풍선이 추가된 프레임에만 기존 말풍선을 개별 FLIP으로 위로 미끄러지게 한다.
-        if (calm || !membershipChanged || !prev || typeof el.animate !== "function") continue;
+        if (calm || expandMoves || !membershipChanged || !prev || typeof el.animate !== "function") continue;
         const layoutDelta = prev.top - nextTop;
         if (Math.abs(layoutDelta) < 0.5) continue;
 
@@ -430,9 +714,10 @@ export function QuickAdmiralBubbleStack({
       // 같은 말풍선 목록에서 스트리밍으로 높이만 변했으면 묶음 전체를 함께 미끄러뜨려 겹침을 원천 차단한다.
       if (
         !calm
+        && !expandMoves
         && !membershipChanged
         && !closing
-        && layout.placement === "above"
+        && placement === "above"
         && prevStackHeight !== null
         && typeof root.animate === "function"
       ) {
@@ -454,7 +739,8 @@ export function QuickAdmiralBubbleStack({
           anim.oncancel = cleanup;
         }
       }
-      prevStackHeightRef.current = nextStackHeight;
+      // 펼치고 접는 동안의 높이는 중간값이라 다음 비교에 쓰지 않는다.
+      prevStackHeightRef.current = expandMoves ? null : nextStackHeight;
     }
 
     for (const [id, anim] of activeAnimsRef.current) {
@@ -465,14 +751,14 @@ export function QuickAdmiralBubbleStack({
     }
     prevSnapshotsRef.current = nextSnapshots;
     mountedRef.current = true;
-  }, [calm, closing, geometry, layout.compact, layout.placement, visible]);
+  }, [calm, closing, expandMotion, geometry, layout.compact, measuring, placement, messages, visible]);
 
   if (messages.length === 0) return null;
 
   const t = getAdmiralT(language);
   const speakerName = t("admiral.name");
-  const seeInChatLabel = t("admiral.quick.seeInChat");
-  const fade = visible.length > 0 && visible.length < messages.length;
+  // 흐림은 묶음의 폭 안에서만 그려져, 옆으로 넓힌 말풍선을 자른다.
+  const fade = !expansion && visible.length > 0 && visible.length < messages.length;
   const alreadyMounted = mountedRef.current;
 
   return (
@@ -481,7 +767,7 @@ export function QuickAdmiralBubbleStack({
       className="companion-quick-bubbles"
       data-testid="companion-quick-bubbles"
       data-admiral-tone={tone}
-      data-placement={layout.placement}
+      data-placement={placement}
       data-side={side}
       data-fade={fade || undefined}
       data-closing={closing || undefined}
@@ -496,7 +782,8 @@ export function QuickAdmiralBubbleStack({
           data-exiting="true"
           aria-hidden="true"
           style={{
-            top: ghost.top,
+            top: ghost.fromBottom ? "auto" : ghost.top,
+            bottom: ghost.fromBottom ? ghost.bottom : "auto",
             left: ghost.left,
             width: ghost.width,
             "--quick-bubble-lines": ghost.maxLines,
@@ -509,7 +796,7 @@ export function QuickAdmiralBubbleStack({
       ))}
       {visible.map((item, index) => {
         const isLast = index === visible.length - 1;
-        const maxLines = isLast ? (layout.compact ? 2 : 4) : 2;
+        const maxLines = item === messages.at(-1) ? (layout.compact ? 2 : 4) : 2;
         const delayMs = calm
           ? 0
           : alreadyMounted
@@ -525,10 +812,12 @@ export function QuickAdmiralBubbleStack({
             speakerName={speakerName}
             maxLines={maxLines}
             delayMs={delayMs}
-            seeInChatLabel={seeInChatLabel}
+            expansion={expansion && item.id === expandedId ? { ...expansion, size, narrowWidth, wideWidth: wideRoom.width, shift: wideRoom.shift } : null}
             language={language}
-            onChat={onChat}
+            reply={reply}
+            onToggle={onToggle}
             onHeight={onBubbleHeight}
+            onMeasure={onMeasure}
           />
         );
       })}

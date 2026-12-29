@@ -186,7 +186,6 @@ function CompanionAdmiralStageContent({
   const [reportId, setReportId] = useState<string | null>(null);
   const onNoticeShown = useCallback(() => onTalk({ type: "shown" }), [onTalk]);
   const onSent = useCallback(() => onTalk({ type: "sent" }), [onTalk]);
-  const onChat = useCallback(() => onTalk({ type: "toggle-chat" }), [onTalk]);
   const snap = useAdmiralSettled();
   const settings = useGlobalSettingsStore();
   const t = getAdmiralT(language);
@@ -689,10 +688,10 @@ function CompanionAdmiralStageContent({
                       theme={theme}
                       side={admiralSide}
                       closing={quickClosing}
-                      onChat={onChat}
+                      onSent={onSent}
                     />
                   ) : null}
-                  {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onChat={onChat} /> : null}
+                  {quick ? <CompanionQuickWords words={talk.words} reportId={reportId} language={language} onSent={onSent} /> : null}
                   <CompanionNoticeCards
                     key={`notices:${partnerId ?? "admiral"}`}
                     approvals={partnerId === null ? approvals.items : ownApprovals}

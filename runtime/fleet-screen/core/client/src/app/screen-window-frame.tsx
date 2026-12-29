@@ -135,7 +135,18 @@ function useQuickOverflow(
       const stackRestingLeft = stackRect ? stackRect.left : 0;
       const stackRestingTop = stackRect ? stackRect.top - stackShiftY : 0;
 
+      const toEdgesRect = (edges: string): CompanionBounds | null => {
+        const [left, top, right, bottom] = edges.split(",").map(Number);
+        return toDipRect(left!, top!, right!, bottom!);
+      };
       for (const bubble of shell.querySelectorAll<HTMLElement>("[data-companion-quick-hit]:not([data-exiting])")) {
+        // 펼치고 접는 동안에는 상자의 크기가 프레임마다 바뀐다. 말풍선이 알린 도착 자리를 한 번만 전한다.
+        const rest = bubble.dataset.quickRest ? toEdgesRect(bubble.dataset.quickRest) : null;
+        if (rest) {
+          bubbles.push(rest);
+          bubbleVisuals.push(rest);
+          continue;
+        }
         const currentBox = bubble.getBoundingClientRect();
         if (currentBox.width === 0 || currentBox.height === 0) continue;
         // 변환 전 도착 자리(resting)를 클릭 영역으로 삼고, 움직이는 중에는 출발·도착 자리를 모두 표시 영역에 넣어 잘림을 막는다.
@@ -169,6 +180,11 @@ function useQuickOverflow(
           hasTransientVisual = true;
           bubbleVisuals.push(rect);
         }
+      }
+      const expandSweep = stack?.dataset.quickSweep ? toEdgesRect(stack.dataset.quickSweep) : null;
+      if (expandSweep) {
+        hasTransientVisual = true;
+        bubbleVisuals.push(expandSweep);
       }
       // Windows는 창 모양 밖의 그림도 자른다. 질문을 펴고 접는 중에는 말풍선이 지나갈
       // 범위를 미리 확보하되, 클릭은 지금 보이는 말풍선에서만 받는다.
@@ -210,7 +226,7 @@ function useQuickOverflow(
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side", "data-quick-question-travel"],
+      attributeFilter: ["class", "style", "data-open", "data-exiting", "data-placement", "data-side", "data-quick-question-travel", "data-quick-sweep"],
     });
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
     sizes?.observe(shell);

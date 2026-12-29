@@ -666,6 +666,13 @@
   font-size: var(--t-xs);
 }
 
+.companion-quick-words-full {
+  max-inline-size: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
 .companion-quick-words > button {
   margin: 6px 0 0 -8px;
   padding: 3px 8px;

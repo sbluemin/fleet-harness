@@ -1,4 +1,4 @@
-import type { AdmiralLineState, AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralAnswerFix, AdmiralLineState, AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 
 import { staleAnswerSeqs } from "../../admiral/client/admiral-answers.js";
 import { byUrgency, pastLineState, type AdmiralLineLookup } from "../../admiral/client/admiral-lines.js";
@@ -16,8 +16,21 @@ const QUICK_BUBBLE_GAP_PX = 6;
 /** 마지막 말풍선과 카드 사이 시각 간격(꼬리 7px 포함). */
 const QUICK_BUBBLE_CARD_GAP_PX = 12;
 
-/** 말풍선 하나에 보일 줄의 수. 나머지는 채팅에서 본다. */
-const QUICK_BUBBLE_LINES = 2;
+/** 접힌 말풍선에 보일 목표·작전 줄의 수. 나머지는 펼치면 보인다. */
+export const QUICK_BUBBLE_LINES = 2;
+
+/** 말풍선의 기본 폭. */
+export const QUICK_BUBBLE_WIDTH_PX = 332;
+/** 펼친 말풍선의 가장 넓은 폭. 한글로 한 줄에 마흔 자쯤이라 눈이 다음 줄을 놓치지 않는다. */
+export const QUICK_BUBBLE_WIDE_PX = 560;
+/** 기본 폭으로 이보다 길어지면 위로만 자라지 않고 옆으로도 넓힌다. */
+const QUICK_BUBBLE_NARROW_MAX_PX = 320;
+/** 펼친 말이 적어도 이만큼은 보이도록 다른 말풍선이 자리를 내준다. */
+const QUICK_BUBBLE_READABLE_PX = 240;
+/** 펼칠 자리가 이보다 낮으면 카드 반대편을 본다. */
+const QUICK_BUBBLE_CRAMPED_PX = 160;
+/** 이보다 긴 말은 말풍선 안에서 스크롤한다. */
+const QUICK_BUBBLE_TALLEST_PX = 560;
 
 /** 보고나 개시 알림에서 글 위에 서는 한 줄. 작전이면 `emoji`가, 목표면 `objectiveId`가 있다. */
 export interface QuickAdmiralLine {
@@ -34,11 +47,11 @@ export interface QuickAdmiralBubbleMessage {
   readonly text: string;
   readonly hasCard: boolean;
   readonly streaming?: boolean;
+  /** 꾸밈과 카드가 남은 원문. 펼친 말풍선이 채팅과 같은 부품으로 그린다. */
+  readonly source?: string;
   readonly lines?: readonly QuickAdmiralLine[];
-  /** 자리가 모자라 채팅에서만 보이는 줄이 있다. */
-  readonly moreLines?: boolean;
-  /** 합친 답이 첫 답에서 바로잡은 말의 수. */
-  readonly fixes?: number;
+  /** 합친 답이 첫 답에서 바로잡은 말. */
+  readonly fixes?: readonly AdmiralAnswerFix[];
 }
 
 export interface QuickAdmiralBubbleSelection {
@@ -59,6 +72,8 @@ export interface QuickBubbleLayout {
   readonly visibleCount: number;
   /** 말풍선 묶음이 차지할 수 있는 최대 높이(px). */
   readonly maxStackHeight: number;
+  /** 카드 반대편에 남은 높이(px). */
+  readonly oppositeHeight: number;
   /** 남은 공간이 좁아 마지막 말풍선도 줄 수를 줄여야 하는지. */
   readonly compact: boolean;
 }
@@ -84,6 +99,7 @@ function readLines(entry: Extract<AdmiralTranscriptEntry, { readonly kind: "text
  * - 작전 입안 대화(`planId`)와 빈 글은 제외한다.
  * - 합친 답이 온 첫 답은 최근 말을 세기 전에 뺀다. 대화를 연 적이 없어도 틀린 말과 맞는 말이 나란히 뜨지 않는다.
  * - 카드 안에 이미 펼쳐 둔 보고(`reportId`)와 같은 자동 보고는 중복을 막기 위해 제외한다.
+ * - 펼쳐 읽는 말(`keepId`)은 새 말이 와서 최근 개수 밖으로 밀려도 접을 때까지 남긴다.
  * - 스트리밍 중인 말(`live.text`)이 같은 `turnId`로 확정될 때 키를 유지해 재등장 깜빡임을 막는다.
  */
 export function selectQuickAdmiralMessages(
@@ -92,6 +108,7 @@ export function selectQuickAdmiralMessages(
   options: {
     readonly maxCount?: number;
     readonly excludeReportId?: string | null;
+    readonly keepId?: string | null;
     readonly lines?: AdmiralLineLookup;
   } = {},
 ): QuickAdmiralBubbleSelection {
@@ -114,9 +131,9 @@ export function selectQuickAdmiralMessages(
       id: entry.turnId ? `turn:${entry.turnId}:${turnCount}` : `seq:${entry.seq}`,
       text: parsed.text,
       hasCard: parsed.hasCard,
-      ...(lines.length ? { lines: lines.slice(0, QUICK_BUBBLE_LINES) } : {}),
-      ...(lines.length > QUICK_BUBBLE_LINES ? { moreLines: true } : {}),
-      ...(entry.answer?.fixes?.length ? { fixes: entry.answer.fixes.length } : {}),
+      source: text,
+      ...(lines.length ? { lines } : {}),
+      ...(entry.answer?.fixes?.length ? { fixes: entry.answer.fixes } : {}),
     });
   }
 
@@ -134,6 +151,7 @@ export function selectQuickAdmiralMessages(
         id: live.turnId ? `turn:${live.turnId}:${liveIndex}` : "admiral:live",
         text: parsed.text,
         hasCard: parsed.hasCard,
+        source: live.text,
         streaming: true,
       });
     }
@@ -142,8 +160,10 @@ export function selectQuickAdmiralMessages(
   if (all.length <= maxCount) {
     return { items: all, hasOlder: false };
   }
+  const recent = all.slice(all.length - maxCount);
+  const kept = options.keepId ? all.slice(0, all.length - maxCount).find((item) => item.id === options.keepId) : undefined;
   return {
-    items: all.slice(all.length - maxCount),
+    items: kept ? [kept, ...recent] : recent,
     hasOlder: true,
   };
 }
@@ -161,7 +181,7 @@ export function resolveQuickBubbleLayout({
 }: QuickBubbleLayoutInput): QuickBubbleLayout {
   const count = heights.length;
   if (count === 0) {
-    return { placement: "above", visibleCount: 0, maxStackHeight: 0, compact: false };
+    return { placement: "above", visibleCount: 0, maxStackHeight: 0, oppositeHeight: 0, compact: false };
   }
   const availableAbove = Math.max(0, Math.floor(cardTop - QUICK_BUBBLE_EDGE_MARGIN_PX - QUICK_BUBBLE_CARD_GAP_PX));
   const availableBelow = Math.max(0, Math.floor(areaHeight - cardBottom - QUICK_BUBBLE_EDGE_MARGIN_PX - QUICK_BUBBLE_CARD_GAP_PX));
@@ -169,9 +189,10 @@ export function resolveQuickBubbleLayout({
     && availableBelow > availableAbove + QUICK_BUBBLE_FLIP_ADVANTAGE_PX;
   const placement: "above" | "below" = flipBelow ? "below" : "above";
   const budget = placement === "above" ? availableAbove : availableBelow;
+  const oppositeHeight = placement === "above" ? availableBelow : availableAbove;
 
   if (budget < 40) {
-    return { placement, visibleCount: 0, maxStackHeight: budget, compact: true };
+    return { placement, visibleCount: 0, maxStackHeight: budget, oppositeHeight, compact: true };
   }
 
   // 최신 말(배열 끝)부터 채우며 들어가는 개수를 센다.
@@ -195,6 +216,64 @@ export function resolveQuickBubbleLayout({
     placement,
     visibleCount,
     maxStackHeight: budget,
+    oppositeHeight,
     compact,
+  };
+}
+
+/** 카드와 작업 영역의 좌표에서 펼친 말풍선이 쓸 수 있는 폭. 제독이 선 쪽이 아니라 그 반대쪽으로 넓힌다. */
+export function resolveQuickBubbleWideWidth({ cardLeft, cardRight, areaWidth, side }: {
+  readonly cardLeft: number;
+  readonly cardRight: number;
+  readonly areaWidth: number;
+  readonly side: "left" | "right" | "center";
+}): { readonly width: number; readonly shift: number } {
+  const margin = QUICK_BUBBLE_EDGE_MARGIN_PX;
+  const room = side === "left" ? areaWidth - margin - cardLeft : side === "right" ? cardRight - margin : areaWidth - margin * 2;
+  const width = Math.floor(Math.min(QUICK_BUBBLE_WIDE_PX, Math.max(room, Math.min(QUICK_BUBBLE_WIDTH_PX, cardRight - cardLeft))));
+  if (side !== "center") return { width, shift: 0 };
+  const left = (cardLeft + cardRight - width) / 2;
+  return { width, shift: Math.round(Math.min(Math.max(left, margin), Math.max(margin, areaWidth - margin - width)) - left) };
+}
+
+/** 다른 말풍선이 모두 비켜도 몇 줄밖에 안 보일 만큼 좁으면, 펼친 동안만 카드 반대편으로 옮긴다. */
+export function flipsToExpand(layout: QuickBubbleLayout, need: number | null): boolean {
+  return layout.maxStackHeight < QUICK_BUBBLE_CRAMPED_PX
+    && layout.oppositeHeight > layout.maxStackHeight + QUICK_BUBBLE_FLIP_ADVANTAGE_PX
+    && (need === null || need > layout.maxStackHeight);
+}
+
+export interface QuickBubbleExpansion {
+  /** 함께 보일 말풍선의 자리(펼친 말 포함, 오래된 말부터). */
+  readonly shown: readonly number[];
+  /** 펼친 말풍선의 가장 큰 높이. 넘치면 안에서 스크롤한다. */
+  readonly maxHeight: number;
+  /** 기본 폭으로 둘 수 있는 가장 큰 높이. 넘치면 옆으로 넓힌다. */
+  readonly narrowMax: number;
+}
+
+/**
+ * 말풍선 하나를 펼쳤을 때의 자리. 방향과 다른 말풍선은 접혔을 때 그대로 두고 남는 높이를 펼친 말이 쓴다.
+ * 읽을 만한 높이가 안 나올 때만 오래된 말부터 잠시 비키고, 가장 최근 말은 마지막까지 남긴다.
+ * `need`는 다 펼친 높이이며 아직 재지 않았으면 null이다.
+ */
+export function resolveQuickBubbleExpansion({ budget, heights, visibleCount, index, need }: {
+  readonly budget: number;
+  readonly heights: readonly number[];
+  readonly visibleCount: number;
+  readonly index: number;
+  readonly need: number | null;
+}): QuickBubbleExpansion {
+  const others = heights.flatMap((_, at) => at !== index && at >= heights.length - visibleCount ? [at] : []);
+  const roomBeside = (kept: readonly number[]): number =>
+    budget - kept.reduce((sum, at) => sum + Math.ceil(heights[at] ?? 44) + QUICK_BUBBLE_GAP_PX, 0);
+  const readable = Math.min(need ?? QUICK_BUBBLE_READABLE_PX, QUICK_BUBBLE_READABLE_PX);
+  const kept = [...others];
+  while (kept.length > 0 && roomBeside(kept) < readable) kept.shift();
+  const maxHeight = Math.max(QUICK_BUBBLE_MIN_ABOVE_PX, Math.min(QUICK_BUBBLE_TALLEST_PX, roomBeside(kept)));
+  return {
+    shown: [...kept, index].sort((a, b) => a - b),
+    maxHeight,
+    narrowMax: Math.min(QUICK_BUBBLE_NARROW_MAX_PX, maxHeight),
   };
 }
