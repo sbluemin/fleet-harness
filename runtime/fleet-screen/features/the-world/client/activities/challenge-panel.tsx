@@ -21,6 +21,8 @@ import "./challenge.css";
 interface ChallengeActions {
   readonly locale: ConsoleLocale | undefined;
   readonly activity: WorldActivityDefinition;
+  readonly alternate: WorldActivityDefinition["challenge"];
+  readonly onAlternate: () => void;
   readonly onStart: (tier: WorldChallengeTier) => void;
   readonly onClose: () => void;
   readonly onWear: (prop: WorldProp) => void;
@@ -67,12 +69,13 @@ function rewardsOf(activityId: string, tier: WorldChallengeTier) {
   return { clear: find(challengeRecordId(activityId)), perfect: find(challengePerfectRecordId(activityId)) };
 }
 
-export function ChallengePicker({ activity, locale, onStart, onClose, resting }: ChallengeActions & {
+export function ChallengePicker({ activity, alternate, onAlternate, locale, onStart, onClose, resting }: ChallengeActions & {
   readonly resting: () => readonly WorldRestingMonggleSnapshot[];
 }) {
   const { activityRecords, wardrobe, companionActorIds } = useWorldStore();
   const say = (text: ActivityLocalizedText) => pickActivityText(text, locale);
   const challenge = activity.challenge!;
+  const canSwitch = challenge.alternate && (activityRecords[challenge.alternate.record] ?? 0) > 0;
   const cleared = activityRecords[challengeRecordId(activity.id)] ?? 0;
   const perfect = activityRecords[challengePerfectRecordId(activity.id)] ?? 0;
   const open = openChallengeTier(cleared);
@@ -93,6 +96,12 @@ export function ChallengePicker({ activity, locale, onStart, onClose, resting }:
       <header>
         <WorldIcon name={challenge.icon ?? "flag"} size={22} tone="amber" />
         <h2>{say(challenge.name)}</h2>
+        {canSwitch && alternate && (
+          <button type="button" className="the-world-challenge-switch" onClick={onAlternate}>
+            <WorldIcon name={alternate.icon ?? "flag"} size={15} tone="amber" />
+            {say(alternate.name)}
+          </button>
+        )}
         <button type="button" className="the-world-btn is-icon-only" aria-label={say(copy.close)} onClick={onClose}>
           <WorldIcon name="close" size={16} />
         </button>
@@ -189,11 +198,11 @@ export function ChallengeProgress({ run, feed, activity, locale, onQuit }: {
   );
 }
 
-export function ChallengeResult({ screen, activity, locale, onStart, onClose, onWear, reducedMotion }: ChallengeActions & {
+export function ChallengeResult({ screen, activity, alternate, onAlternate, locale, onStart, onClose, onWear, reducedMotion }: ChallengeActions & {
   readonly screen: Extract<ChallengeScreen, { challenge: "result" }>;
   readonly reducedMotion: boolean;
 }) {
-  const { owned } = useWorldStore().wardrobe;
+  const { wardrobe: { owned }, activityRecords } = useWorldStore();
   const { tier, result, rewards, opened } = screen;
   const say = (text: ActivityLocalizedText) => pickActivityText(text, locale);
   const t = getWorldT(locale);
@@ -202,6 +211,8 @@ export function ChallengeResult({ screen, activity, locale, onStart, onClose, on
     : locale === "en" ? `${name} ${say(result.perfect ? copy.flawless : copy.success)}`
     : `${tier}${say(result.perfect ? copy.flawless : copy.success)}`;
   const next = result.success && tier < 3 ? (tier + 1) as WorldChallengeTier : null;
+  const record = activity.challenge?.alternate?.record;
+  const revealed = result.revealed && alternate && record && (activityRecords[record] ?? 0) > 0 ? alternate : null;
   const [late, setLate] = useState(false);
   const waiting = rewards.some(prop => !owned.includes(prop.id));
   useEffect(() => {
@@ -240,11 +251,18 @@ export function ChallengeResult({ screen, activity, locale, onStart, onClose, on
         <WorldIcon name="flag" size={15} tone="amber" />
         {locale === "en" ? `${tierName(next, locale)} ${say(copy.opened)}` : `${next}${say(copy.opened)}`}
       </p>}
+      {revealed && <p className="the-world-challenge-opened">
+        <WorldIcon name={revealed.icon ?? "flag"} size={15} tone="amber" />
+        {locale === "en" ? `${say(revealed.name)} ${say(copy.opened)}` : `${say(revealed.name)}가 열렸어요`}
+      </p>}
       <footer>
         <button type="button" onClick={onClose}>{say(copy.leave)}</button>
-        <button type="button" className={next ? undefined : "the-world-prop-primary"} onClick={() => onStart(tier)}>
+        <button type="button" className={next || revealed ? undefined : "the-world-prop-primary"} onClick={() => onStart(tier)}>
           <WorldIcon name="retry" size={14} />{say(copy.again)}
         </button>
+        {revealed && <button type="button" className="the-world-prop-primary" onClick={onAlternate}>
+          {locale === "en" ? "Play now" : "바로 도전"}
+        </button>}
         {next && <button type="button" className="the-world-prop-primary" onClick={() => onStart(next)}>
           {locale === "en" ? `${say(copy.next)} ${next}` : `${next}${say(copy.next)}`}
         </button>}

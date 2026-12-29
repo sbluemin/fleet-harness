@@ -78,7 +78,7 @@ import {
   type WorldSeatSpec,
 } from "../activities/activity-contract.js";
 import { ANGEL_RINGS_ID } from "../activities/angel-rings/course.js";
-import { RING_NAME } from "../activities/angel-rings/index.js";
+import { ringEntryName } from "../activities/angel-rings/index.js";
 import { WorldActivityHost } from "../activities/activity-host.js";
 import { challengeScreen, useChallengeRun } from "../activities/use-challenge-run.js";
 import type { ResolvedActivitySeatAction } from "../activities/activity-registry.js";
@@ -7043,7 +7043,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                       onClick={() => challenge.controls(ANGEL_RINGS_ID).open()}
                     >
                       <WorldIcon name="flag" size={15} tone="amber" />
-                      {pickActivityText(RING_NAME, locale)}
+                      {pickActivityText(ringEntryName(store.activityRecords), locale)}
                     </button>
                   )}
                   <button

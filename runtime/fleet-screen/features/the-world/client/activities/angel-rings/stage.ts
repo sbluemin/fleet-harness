@@ -5,6 +5,7 @@ import {
 import type { WorldActivityEngineContext } from "../activity-contract.js";
 import { PLAZA } from "../../engine/plaza-layout.js";
 import { createAngelRings, createStormClouds } from "../../engine/angel-ring.js";
+import { createDevilGates } from "./devil-stage.js";
 import { ANGEL_RINGS_ID, SKY, type RingFlight } from "./course.js";
 
 /** 한가운데를 가리지 않도록 통과 직전 사라지는 음표와 순서 표시. */
@@ -85,6 +86,11 @@ function lightning() {
   return bolt;
 }
 
+function ease(t: number) {
+  const p = Math.min(1, Math.max(0, t));
+  return p * p * (3 - 2 * p);
+}
+
 export function createRingStage(ctx: WorldActivityEngineContext) {
   const root = new Group();
   root.name = "activity:angel-rings";
@@ -101,6 +107,7 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
     const rings = wings.mesh;
     rings.visible = true;
     const glow = aureole();
+    let devil: ReturnType<typeof createDevilGates> | undefined;
     let storms: ReturnType<typeof createStormClouds> | undefined;
     let bolt: Sprite | undefined;
     const marks = [marker(), marker()];
@@ -121,7 +128,9 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
 
     function draw(s: RingFlight) {
       const { passed, tier, seconds, distance } = s;
-      if (tier === 3 && !storms) {
+      if (s.devil || s.canReveal) devil ??= createDevilGates(root);
+      devil?.reset(s);
+      if (!s.devil && tier === 3 && !storms) {
         storms = createStormClouds(3);
         storms.mesh.visible = true;
         bolt = lightning();
@@ -133,8 +142,14 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
       glow.visible = false;
       for (const mark of marks) mark.sprite.visible = false;
       const end = Math.min(s.course.centers.length, passed + 3);
-      for (let i = passed; i < end; i++) {
-        const current = i === passed;
+      // 마지막 고리를 지나서도 문을 남겨 두고 금빛 날개와 박쥐 날개를 교대한다.
+      const reveal = s.revealing;
+      const t = s.reduced ? 3 : s.after;
+      const dark = s.devil || (reveal && t >= 1.15);
+      const fold = !reveal ? 1 : dark ? ease((t - 1.15) / 0.62) : 1 - ease((t - 0.55) / 0.6);
+      glow.material.color.setHex(dark ? 0xff7359 : 0xffffff);
+      for (let i = reveal ? passed - 1 : passed; i < end; i++) {
+        const current = i === passed || reveal;
         const gate = s.gate(i);
         const { x, y, radius, portal } = gate;
         const z = -gate.distance;
@@ -156,21 +171,25 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
         if (portal) {
           for (const side of [-1, 1]) {
             for (let j = 0; j < 9; j++) {
-              if (j > 0 || side > 0) puff(x + side * j * 2.6, y - 6.9 + Math.sin(j * 1.2), z - (j % 3) * 2, 2.5 + (j % 3) * 0.6, 0xffefdc);
-              puff(x + side * (j + 1) * 2.2, y - 8, z + 3, 2.9, 0xcceaff);
+              if (j > 0 || side > 0) puff(x + side * j * 2.6, y - 6.9 + Math.sin(j * 1.2), z - (j % 3) * 2, 2.5 + (j % 3) * 0.6, dark ? 0x914058 : 0xffefdc);
+              puff(x + side * (j + 1) * 2.2, y - 8, z + 3, 2.9, dark ? 0x502551 : 0xcceaff);
             }
           }
         }
-        const pair = tier === 2 && current;
+        const pair = !reveal && current && (s.devil ? tier === 1 : tier === 2);
         for (let j = 0; j < (pair ? 2 : 1); j++) {
           const target = j === 0 ? gate : s.gate(i, true);
           const lit = current && j === 0;
-          dummy.position.set(target.x, target.y, z);
-          dummy.scale.setScalar(radius);
-          dummy.updateMatrix();
-          rings.setMatrixAt(rings.count, dummy.matrix);
-          rings.setColorAt(rings.count++, color.setHex(lit ? 0xffffff : 0x89badf));
-          if (!current) continue;
+          if (dark) {
+            devil!.draw(target, current, j === 1 || reveal, fold, reveal ? ease((t - 1.85) / 0.68) : 0);
+          } else {
+            dummy.position.set(target.x, target.y, z);
+            dummy.scale.set(radius * fold, radius, radius);
+            dummy.updateMatrix();
+            rings.setMatrixAt(rings.count, dummy.matrix);
+            rings.setColorAt(rings.count++, color.setHex(lit ? 0xffffff : 0x89badf));
+          }
+          if (!current || reveal || dark) continue;
           const mark = marks[j]!;
           mark.paint(portal ? "✦" : String(target.note), lit);
           mark.sprite.visible = true;
@@ -181,10 +200,11 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
         if (current) {
           glow.position.set(x, y, z);
           glow.visible = true;
-          glow.scale.setScalar(radius * 3);
+          glow.scale.set(radius * 3 * fold, radius * 3, 1);
           glow.material.opacity = s.reduced ? 0.85 : 0.81 + Math.sin(seconds * 4) * 0.18;
         }
       }
+      devil?.update();
       for (const mesh of [rings, cloud, storms?.mesh]) {
         if (!mesh) continue;
         mesh.instanceMatrix.needsUpdate = true;
@@ -193,6 +213,7 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
     }
     function dispose() {
       wings.dispose();
+      devil?.dispose();
       storms?.dispose();
       bolt?.material.map?.dispose();
       bolt?.material.dispose();
@@ -232,6 +253,14 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
       camera.posZ = z + 9;
       camera.lookAtY = y - 0.5;
       camera.lookAtZ = z - 15;
+      if (s.revealing) {
+        const gate = s.gate(s.passed - 1);
+        const back = s.reduced ? 1 : ease(s.after / 0.75);
+        camera.posZ += back * 6;
+        camera.lookAtX += (gate.x - s.x) * back;
+        camera.lookAtY += (gate.y - s.y + 1.25) * back;
+        camera.lookAtZ += 15 * back;
+      }
       ctx.setCameraOverride(camera);
       if (burst && !s.reduced) ctx.spawnBurst(x, y, z, burst, 22);
       return { x, y: y - 0.7, z };

@@ -35,6 +35,13 @@
 .the-world-challenge h2 { font-size: var(--t-lg); font-weight: var(--weight-bold); }
 .the-world-challenge header { display: flex; align-items: center; gap: 9px; }
 .the-world-challenge header h2 { margin-right: auto; }
+.the-world-root .the-world-challenge header .the-world-challenge-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  background: var(--world-read-chip, var(--surface-glass));
+}
 .the-world-challenge > p { font-size: var(--t-sm); color: var(--world-hud-ink-muted, var(--text-secondary)); }
 
 .the-world-challenge-company {

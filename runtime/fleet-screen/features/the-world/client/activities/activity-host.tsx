@@ -85,6 +85,8 @@ export const WorldActivityHost = memo(function WorldActivityHost({
   onTriggerSeatAction,
 }: WorldActivityHostProps) {
   const screen = challenge && activeActivity?.challenge ? challengeScreen(activeSession?.payload) : null;
+  const alternate = activeActivity?.challenge?.alternate;
+  const other = alternate ? challenge?.activity(alternate.id)?.challenge : undefined;
   const running = challenge?.state.run ? challenge.activity(challenge.state.run.activityId) : undefined;
   const Overlay = activeSession && !screen && activeActivity?.Overlay ? activeActivity.Overlay : null;
   const isSeatedDock = activeSeat !== null;
@@ -101,8 +103,10 @@ export const WorldActivityHost = memo(function WorldActivityHost({
     <>
       {challenge && screen && activeActivity && !suppressed ? (screen.challenge === "pick"
         ? <ChallengePicker key={activeActivity.id} activity={activeActivity} locale={locale} resting={challenge.resting}
+            alternate={other} onAlternate={() => alternate && challenge.state.controls(alternate.id).open()}
             onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
         : <ChallengeResult activity={activeActivity} screen={screen} locale={locale} reducedMotion={challenge.reducedMotion}
+            alternate={other} onAlternate={() => alternate && challenge.state.start(alternate.id, 1)}
             onStart={tier => challenge.state.start(activeActivity.id, tier)} onClose={onCloseOverlay} onWear={challenge.onWear} />
       ) : null}
       {challenge?.state.run && running?.challenge && !suppressed ? (
