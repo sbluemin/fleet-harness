@@ -175,7 +175,7 @@ describe("model catalog", () => {
     // would make object order decide when a session compacts.
     const opus = { ...CATALOG_MODELS.find((model) => model.claudeAlias === "opus")!, upstreamId: "claude-opus-5-5" };
     const models = [opus];
-    const windows = claudeModelAutoCompactWindows(models, null);
+    const windows = claudeModelAutoCompactWindows(models);
     expect(Object.keys(windows).sort()).toEqual(["claude-opus-5-5[1m]", "opus[1m]"]);
     expect(windows["opus[1m]"]).toBe(windows["claude-opus-5-5[1m]"]);
     // 네이티브 Claude 가족은 1M 창 그대로다.
