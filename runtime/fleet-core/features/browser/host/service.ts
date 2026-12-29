@@ -6530,11 +6530,26 @@ export class BrowserService {
     }
   }
 
-  private rememberObservation(tab: Tab, snapshot: BrowserObservationSnapshot, interactiveLength: number): void {
+  private rememberObservation(tab: Tab, snapshot: BrowserObservationSnapshot): void {
     // 메모리 상한: interactive 투영 자체가 250KB를 넘지 않으면 캐시하고, 탭당 최근 4개 관측만 유지한다.
+    const interactiveLength = snapshot.interactiveLines.reduce((sum, entry) => sum + entry.line.length + 1, 0);
     if (interactiveLength > 250_000) return;
+    // 캐시에 넣을 때만 ref 검증용 메타데이터를 떼고, interactive 관측은 같은 행 목록을 공유한다.
+    const stripMeta = ({ line, normalized, isLiveMessage, ref, backendNodeId, rowSummary }: BrowserObservationLine): BrowserObservationLine => ({
+      line,
+      normalized,
+      isLiveMessage,
+      ref,
+      backendNodeId,
+      ...(rowSummary ? { rowSummary } : {}),
+    });
+    const interactiveLines = snapshot.interactiveLines.map(stripMeta);
     if (tab.observations.has(snapshot.observationId)) tab.observations.delete(snapshot.observationId);
-    tab.observations.set(snapshot.observationId, snapshot);
+    tab.observations.set(snapshot.observationId, {
+      ...snapshot,
+      lines: snapshot.filter === "interactive" ? interactiveLines : snapshot.lines.map(stripMeta),
+      interactiveLines,
+    });
     while (tab.observations.size > 4) {
       const oldest = tab.observations.keys().next().value;
       if (oldest === undefined) break;
@@ -6864,16 +6879,7 @@ export class BrowserService {
     const initialRowCtx = scopeBackend ? findAxRowSummaryForBackendNode(tree.nodes, scopeBackend).rowSummary : "";
     if (root) walk(root, 0, 0, 0, "", initialRowCtx, false, Boolean(initialRowCtx));
     const full = entries.map((entry) => entry.line).join("\n");
-    const interactiveFullLength = interactiveEntries.reduce((sum, entry) => sum + entry.line.length + 1, 0);
     const limit = Math.max(200, Math.min(400_000, options.maxChars ?? 12_000));
-    const stripMeta = ({ line, normalized, isLiveMessage, ref, backendNodeId, rowSummary }: BrowserObservationLine & { readonly meta?: BrowserRefMeta }): BrowserObservationLine => ({
-      line,
-      normalized,
-      isLiveMessage,
-      ref,
-      backendNodeId,
-      ...(rowSummary ? { rowSummary } : {}),
-    });
     const snapshot: BrowserObservationSnapshot = {
       observationId,
       url: tab.url,
@@ -6881,9 +6887,9 @@ export class BrowserService {
       filter: filterMode,
       scopeKey,
       maxDepth,
-      lines: full.length <= 250_000 ? entries.map(stripMeta) : [],
+      lines: full.length <= 250_000 ? entries : [],
       hasAllLines: filterMode === "all" && full.length <= 250_000,
-      interactiveLines: interactiveEntries.map(stripMeta),
+      interactiveLines: interactiveEntries,
       alerts,
       plainTexts,
     };
@@ -6979,7 +6985,7 @@ export class BrowserService {
                   this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
                 }
               }
-              if (!options.preserveRefs) this.rememberObservation(tab, snapshot, interactiveFullLength);
+              if (!options.preserveRefs) this.rememberObservation(tab, snapshot);
               return {
                 text: deltaText,
                 refs: deltaRefs,
@@ -7015,7 +7021,7 @@ export class BrowserService {
         }
       }
     }
-    if (!options.preserveRefs) this.rememberObservation(tab, snapshot, interactiveFullLength);
+    if (!options.preserveRefs) this.rememberObservation(tab, snapshot);
 
     const charTruncated = full.length > limit;
     const truncated = charTruncated || depthTruncated;
