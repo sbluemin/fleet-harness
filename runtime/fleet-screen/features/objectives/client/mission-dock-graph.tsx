@@ -3,7 +3,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { missionTitle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePointerDrag } from "@fleet-console/ui/react";
 import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState } from "./mission-states.js";
-import { computeMissionDockLayout, missionDockBezierPath, type MissionDockCurve, type MissionDockDirection, type MissionDockEdge, type MissionDockEdgeState, type MissionDockNodeBox } from "./graph-dock-layout.js";
+import { computeMissionDockLayout, missionDockBezierPath, prepareMissionDock, type MissionDockCurve, type MissionDockDirection, type MissionDockEdge, type MissionDockEdgeState, type MissionDockNodeBox } from "./graph-dock-layout.js";
 import { getT } from "./i18n/index.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
@@ -103,18 +103,28 @@ function missionSummary(mission: ObjectiveMission, title: string): string {
 export function MissionDockGraph({ objective, direction, controls, language, activityOf }: MissionDockGraphProps) {
   const t = getT(language);
   const summaries = useObjectiveSummaries();
+  const summaryById = useMemo(() => {
+    const byId = new Map<string, (typeof summaries)[number]>();
+    if (activityOf) return byId;
+    // 일반 목록과 보관 요약에 같은 목표가 있으면 앞선 일반 목록을 우선한다.
+    for (const summary of summaries) {
+      const { id } = summary;
+      if (!byId.has(id)) byId.set(id, summary);
+    }
+    return byId;
+  }, [summaries, activityOf]);
 
   const ownActivityOf = useCallback((id: string): string => {
     if (activityOf) return shownObjectiveActivity(activityOf(id));
-    const summary = summaries.find((candidate) => candidate.id === id) ?? null;
+    const summary = summaryById.get(id);
     return summary ? shownObjectiveActivity(summary.ownActivity ?? summary.activity) : "closed";
-  }, [activityOf, summaries]);
+  }, [activityOf, summaryById]);
 
   const recordActivityOf = useCallback((id: string): string => {
     if (activityOf) return shownObjectiveActivity(activityOf(id));
-    const summary = summaries.find((candidate) => candidate.id === id) ?? null;
+    const summary = summaryById.get(id);
     return shownObjectiveActivity(summary?.activity ?? "closed");
-  }, [activityOf, summaries]);
+  }, [activityOf, summaryById]);
 
   const states = useMemo(
     () => resolveMissionDockStates(objective, ownActivityOf),
@@ -171,9 +181,13 @@ export function MissionDockGraph({ objective, direction, controls, language, act
     ? { x: 0, y: 0 }
     : pan;
 
+  const graph = useMemo(
+    () => prepareMissionDock(objective.missions, states, direction),
+    [objective.missions, states, direction],
+  );
   const layout = useMemo(
-    () => computeMissionDockLayout(objective.missions, states, direction, viewport.width, viewport.height, effectivePan.x, effectivePan.y),
-    [objective.missions, states, direction, viewport.width, viewport.height, effectivePan.x, effectivePan.y],
+    () => computeMissionDockLayout(graph, viewport.width, viewport.height, effectivePan.x, effectivePan.y),
+    [graph, viewport.width, viewport.height, effectivePan.x, effectivePan.y],
   );
 
   currentEdgesRef.current = layout.edges;
@@ -257,7 +271,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
     el.style.opacity = settled ? "" : box.opacity.toFixed(3);
   }, []);
 
-  const syncEdgesDom = useCallback(() => {
+  const syncEdgesDom = useCallback((settled?: ReadonlyMap<string, MissionDockCurve>) => {
     const dir = currentDirectionRef.current;
     for (const edge of currentEdgesRef.current) {
       const fromBox = renderedNodesRef.current.get(edge.from);
@@ -266,7 +280,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
       const flowEl = edgeFlowElsRef.current.get(edge.id);
       if (!fromBox || !toBox) continue;
       const edgeOpacity = Math.min(fromBox.opacity, toBox.opacity);
-      const curve = missionDockBezierPath(fromBox, toBox, dir);
+      const curve = settled?.get(edge.id) ?? missionDockBezierPath(fromBox, toBox, dir);
       if (baseEl) {
         baseEl.setAttribute("d", curve.d);
         baseEl.style.opacity = edgeOpacity >= 0.999 ? "" : edgeOpacity.toFixed(3);
@@ -388,7 +402,8 @@ export function MissionDockGraph({ objective, direction, controls, language, act
       animTracksRef.current.set(mission.id, { from, to, start: now, dur: moveDur, removing: false });
     }
 
-    syncEdgesDom();
+    // 보간 중인 노드가 없으면 SVG와 패킷이 이미 계산한 곡선이 현재 위치와 일치한다.
+    syncEdgesDom(animTracksRef.current.size === 0 ? settledCurves : undefined);
 
     const packetsEl = packetsRef.current;
     if (animTracksRef.current.size === 0) {
@@ -466,7 +481,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
     prevStatesRef.current = states;
     prevInSetRef.current = inSet;
     prevOutSetRef.current = outSet;
-  }, [objective.id, objective.missions, direction, layout, states, missionShapeKey, inSet, outSet, applyNodeStyle, syncEdgesDom]);
+  }, [objective.id, objective.missions, direction, layout, states, missionShapeKey, inSet, outSet, applyNodeStyle, syncEdgesDom, settledCurves]);
 
   useEffect(() => () => {
     if (rafIdRef.current) {

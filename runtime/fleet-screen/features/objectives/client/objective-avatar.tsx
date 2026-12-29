@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useMongleLook } from "../../commodore/client/avatars/avatar-events.js";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
@@ -14,7 +15,7 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
  * 표식은 늘 장식이다(aria-hidden) — 이름은 곁의 글자가 말한다. 크기는 자리마다 CSS 가 정한다.
  * 같은 사람이 임무 줄·메뉴·그래프에 여러 번 서므로, 움직임은 명단 한 자리(`still={false}`)에만 두고 나머지는 얼굴과 배지로만 상태를 말한다.
  */
-export function ObjectiveAvatar({ objectiveId, role, state, still = true, size = 20 }: {
+export const ObjectiveAvatar = memo(function ObjectiveAvatar({ objectiveId, role, state, still = true, size = 20 }: {
   readonly objectiveId: string;
   readonly role: Extract<MongleRole, "commander" | "member">;
   readonly state: MongleState;
@@ -24,7 +25,7 @@ export function ObjectiveAvatar({ objectiveId, role, state, still = true, size =
 }) {
   const look = useMongleLook(objectiveRecordAvatarKey(objectiveId));
   return <MongleAvatar base={look.base} tone={look.tone} role={role} state={state} size={size} label="" decorative className={`objectives-avatar${still ? " is-still" : ""}`} />;
-}
+});
 
 /** 보드가 읽는 활동 낱말 → 얼굴의 활동 사실. 세션이 없거나 사라진 자리(closed·unknown)는 시작 전이다. */
 function activityFacts(activity: string): Pick<MongleFacts, "session" | "activity"> {
@@ -38,13 +39,25 @@ function activityFacts(activity: string): Pick<MongleFacts, "session" | "activit
   }
 }
 
+// 명단과 임무 줄이 같은 임무 목록을 읽을 때 담당별 완료 여부를 한 번만 센다. 맡은 임무가 없으면 완료가 아니다.
+const completionByMissions = new WeakMap<Objective["missions"], ReadonlyMap<string, boolean>>();
+function memberWorkDone(missions: Objective["missions"], memberId: string): boolean {
+  const cached = completionByMissions.get(missions);
+  if (cached) return cached.get(memberId) ?? false;
+  const completed = new Map<string, boolean>();
+  for (const { objectiveId, done } of missions) {
+    if (objectiveId !== null) completed.set(objectiveId, done && completed.get(objectiveId) !== false);
+  }
+  completionByMissions.set(missions, completed);
+  return completed.get(memberId) ?? false;
+}
+
 /**
  * 구성원의 얼굴 — 사이드바·지휘관 탭 레일과 같은 기준(`mongleStateOf`)이다. 활동은 그 구성원 자기 값이고, 그 Objective 이 맡은
  * 임무가 모두 끝났으면(지금 기다리거나 일하지 않을 때) 끝난 얼굴이다.
  */
 export function memberMongleState(objective: Pick<Objective, "missions">, memberId: string, activity: string): MongleState {
-  const own = objective.missions.filter((mission) => mission.objectiveId === memberId);
-  return mongleStateOf({ ...activityFacts(activity), workDone: own.length > 0 && own.every((mission) => mission.done) });
+  return mongleStateOf({ ...activityFacts(activity), workDone: memberWorkDone(objective.missions, memberId) });
 }
 
 /**

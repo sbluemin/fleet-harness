@@ -743,6 +743,10 @@ export function DecisionPacket({
     },
     [summaryMap],
   );
+  const missionStates = useMemo(
+    () => liveObjective?.missions?.length ? graphMissionStates(liveObjective, objectiveRecordOwnState) : new Map<string, string>(),
+    [liveObjective, objectiveRecordOwnState],
+  );
 
   // 모두 처리 완료 상태
   if (!currentStep) {
@@ -913,9 +917,6 @@ export function DecisionPacket({
   const sealedCount = criteria.filter(criterionSealed).length;
   const metCriteriaCount = criteria.filter((criterion) => Boolean(criterion.met)).length;
 
-  const missionStates = objective && missions.length > 0
-    ? graphMissionStates(objective, objectiveRecordOwnState)
-    : new Map<string, string>();
   const missionIndexById = new Map(missions.map((mission, idx) => [mission.id, idx + 1]));
   const missionById = new Map(missions.map((mission) => [mission.id, mission]));
   const memberById = new Map(members.map((member) => [member.id, member]));
