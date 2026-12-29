@@ -21,6 +21,7 @@ on:
       - 'runtime/fleet-openui/**'
       - 'tests/fixtures/openui/**'
       - 'scripts/assemble-fleet-console.mjs'
+      - 'scripts/world-assets.mjs'
       - 'scripts/check-bundle-boot.mjs'
       - 'scripts/check-canary-screen.mjs'
       - '.claude/skills/console-e2e/scripts/seed/**'

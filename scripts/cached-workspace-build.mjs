@@ -179,6 +179,8 @@ function main() {
   const sharedFiles = [];
   for (const relative of ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json"]) sharedFiles.push(path.join(root, relative));
   collectFiles(path.join(root, "patches"), sharedFiles);
+  // 릴리스 빌드는 월드 파일 대신 이 목록을 넣는다. 파일을 함께 넣은 개발 빌드를 그대로 쓰면 안 된다.
+  if (process.env.FLEET_WORLD_LIST) sharedFiles.push(path.resolve(process.env.FLEET_WORLD_LIST));
 
   const ownHash = new Map(ordered.map((pkg) => [pkg.name, contentHash(pkg, sharedFiles)]));
   const inputHash = new Map();

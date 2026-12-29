@@ -209,6 +209,33 @@ jobs:
     with:
       ref: ${{ needs.resolve.outputs.sha }}
 
+  # 월드 장면에서만 쓰는 모델과 그림은 앱에 넣지 않고 월드 릴리스(world-vN)에서 내려받는다. `assets/world/`가
+  # 마지막 월드 릴리스와 다를 때만 바뀐 파일과 전체 목록을 올리고, 같으면 건너뛴다. 앱이 그 파일을 읽으므로 앱을
+  # 빌드하기 전에 공개까지 마친다. 뒤가 실패해도 월드 릴리스는 남아 재실행이 그대로 쓴다. 업데이트가 latest Release를
+  # 읽으므로 월드 릴리스는 latest가 될 수 없는 prerelease로 올린다.
+  world:
+    needs: [resolve, verify]
+    if: >-
+      !cancelled() &&
+      needs.resolve.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      needs.resolve.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publish the World release when assets/world changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ needs.resolve.outputs.sha }}
+        run: node scripts/world-release.mjs publish --repo "$GITHUB_REPOSITORY" --target "$TARGET_SHA"
+
   release:
     needs: [resolve, verify]
     # verify가 건너뛰어진 경우(같은 SHA의 canary 검증 성공)에도 진행해야 하므로 !cancelled()와
@@ -474,12 +501,14 @@ jobs:
           NEXT_TAG: ${{ needs.resolve.outputs.next_tag }}
           NOTES_PATH: ${{ steps.notes.outputs.notes_path }}
           RELEASE_SHA: ${{ steps.release.outputs.release_sha }}
+          LATEST_TAG: ${{ needs.resolve.outputs.latest_tag }}
         run: |
           if gh release view "$NEXT_TAG" >/dev/null 2>&1; then
             echo "Release $NEXT_TAG already exists. Treating as success."
             exit 0
           fi
 
+          # 생성 노트의 시작점을 직전 stable 태그로 못 박는다. 비워 두면 방금 공개한 월드 릴리스를 직전으로 볼 수 있다.
           # atomic 릴리스: 초안(draft)으로 만든다. Console·desktop 산출물이 모두 붙은 뒤
           # 아래 publish-release 잡이 공개로 전환한다. desktop 잡이 이 초안에 아티팩트를 업로드한다.
           gh release create "$NEXT_TAG" \
@@ -487,7 +516,7 @@ jobs:
             --title "$NEXT_TAG" \
             --target "$RELEASE_SHA" \
             --notes-file "$NOTES_PATH" \
-            --generate-notes
+            --generate-notes ${LATEST_TAG:+--notes-start-tag "$LATEST_TAG"}
 
   # 릴리스 커밋이 만들어진 뒤, 각 산출물을 재사용 워크플로로 배포한다(모두 릴리스 ref를 checkout).
   # 아래 잡들의 !cancelled()와 needs.release.result 확인은 verify가 건너뛰어진 런을 위한 것이다 — 기본
@@ -507,8 +536,8 @@ jobs:
   # 실제로 전역 설치해 본 뒤에만 올린다. 자산 이름과 manifest 형식은 업데이터와 같은
   # @fleet-console/protocol/release를 pack 스크립트가 읽어서 정한다.
   console-assets:
-    needs: release
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.should_release == 'true' }}
+    needs: [release, world]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.world.result == 'success' && needs.release.outputs.should_release == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -521,6 +550,12 @@ jobs:
         with:
           node-version: '22'
           cache: pnpm
+      - name: Read the World list this build ships
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/world-release.mjs list --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/world-list.json"
+          echo "FLEET_WORLD_LIST=$RUNNER_TEMP/world-list.json" >> "$GITHUB_ENV"
       # postinstall이 릴리스 커밋 트리로 Console까지 빌드하므로 pack은 다시 빌드하지 않는다.
       - run: pnpm install --frozen-lockfile
       - name: Pack Console release assets
@@ -545,14 +580,15 @@ jobs:
           fi
           gh release upload "$NEXT_TAG" "$RUNNER_TEMP"/console-assets/* "$RUNNER_TEMP"/core-assets/* --clobber
 
-  # release 잡과 동시에 시작한다. 빌드하는 것은 릴리스 커밋의 부모(검증한 revision)에 같은 셸 버전을 적은
+  # 월드 릴리스만 기다리고 release 잡과 함께 돈다. 빌드하는 것은 릴리스 커밋의 부모(검증한 revision)에 같은 셸 버전을 적은
   # 트리다 — 릴리스 커밋이 그 위에 더하는 다른 버전 필드와 changelog는 설치본에 들어가지 않는다.
   # release가 실패하면 초안이 없어 업로드가 실패하고, 공개와 desktop-v* 태그는 release 성공도 요구한다.
   desktop-build:
-    needs: [resolve, verify]
+    needs: [resolve, verify, world]
     if: >-
       !cancelled() &&
       needs.resolve.result == 'success' &&
+      needs.world.result == 'success' &&
       (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
       needs.resolve.outputs.should_release == 'true' &&
       needs.resolve.outputs.desktop_changed == 'true'
