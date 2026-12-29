@@ -11,6 +11,9 @@ import {
   createFakeServerConnection,
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
+import { requestServerJump } from "../core/client/src/runtime/server-navigation.js";
+import { getConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { FRESH_SURFACE_ID } from "../features/objectives/client/surface-ids.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
 import {
@@ -64,6 +67,8 @@ interface FakeServerSeed {
     readonly onStarted: (info: { readonly signal: AbortSignal | undefined; readonly release: () => void }) => void;
   };
   readonly liveAgentSession?: boolean;
+  /** 아직 시작하지 않은 목표에는 지휘관 기록이 없다. */
+  readonly unstarted?: boolean;
 }
 
 interface CapturedRequest {
@@ -113,10 +118,10 @@ function makeFakeServer(seed: FakeServerSeed): {
     planning: false,
     criteriaOpen: false,
     archived: false,
-    hasSession: true,
+    hasSession: !seed.unstarted,
     removed: null,
     done: null,
-    commenced: true,
+    commenced: !seed.unstarted,
     stoppedAt: null,
     dueDate: null,
     today: false,
@@ -127,7 +132,7 @@ function makeFakeServer(seed: FakeServerSeed): {
     handoff: null,
     extensions: [],
     extensionActive: false,
-    commander: { started: true, sessionName: `cmd-${seed.id}` },
+    commander: { started: !seed.unstarted, sessionName: `cmd-${seed.id}` },
     members: [],
     criteria: [],
     criteriaProposals: [],
@@ -236,7 +241,7 @@ function makeFakeServer(seed: FakeServerSeed): {
         return new Response(JSON.stringify({ entries: [] }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records") {
-        return new Response(JSON.stringify({ objectiveRecords: [objectiveRecord] }), { status: 200 });
+        return new Response(JSON.stringify({ objectiveRecords: seed.unstarted ? [] : [objectiveRecord] }), { status: 200 });
       }
       if (reqPath.startsWith("/api/v1/objectives/records/") && reqPath.endsWith("/describe")) {
         return new Response(JSON.stringify(null), { status: 200 });
@@ -678,6 +683,19 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     await flushUi(500);
     expect(openAsks(SHARED_COMMODORE_ID)).toHaveLength(1);
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
+  });
+
+  it("arrives at an Objective on another server even before that Objective has started", async () => {
+    const seed = { theaterId: BETA_THEATER_ID, commodoreId: BETA_COMMODORE_ID, objectiveId: BETA_OBJECTIVE_ID, commodoreName: "Beta Commodore", objectiveTitle: "Beta Objective" };
+    const home = makeFakeServer({ id: "srv-a", kind: "home", label: "Alpha", commodoreId: ALPHA_COMMODORE_ID, commodoreName: "Alpha Commodore", theaterId: ALPHA_THEATER_ID, objectiveId: ALPHA_OBJECTIVE_ID, objectiveTitle: "Alpha Objective" });
+    const beta = makeFakeServer({ id: "srv-b", kind: "remote", label: "Beta", ...seed, unstarted: true });
+    const { slots } = createFakeScreenSlots({ connections: [home.connection, beta.connection], home: home.connection, routeBase: "", storageInitial: { "fleet-console.locale": "en" } });
+    act(() => { activeHandle = mountScreenForTest(root, slots); });
+    await flushUi();
+    const { servers } = activeHandle!;
+    act(() => requestServerJump(servers, servers.get("srv-b")!, { commodoreId: BETA_COMMODORE_ID, commanderId: BETA_OBJECTIVE_ID }));
+    await flushUi(1200);
+    expect(getConversationSurface()).toMatchObject({ surfaceId: FRESH_SURFACE_ID, params: { objectiveId: BETA_OBJECTIVE_ID } });
   });
 
   it("sends zero Alpha IDs (commodore, objective, theater, attachment) to Server B over the wire during A -> B switch", async () => {

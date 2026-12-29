@@ -607,8 +607,9 @@ export function ObjectiveRecordsSideBar({
     if (stageOverlayOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
-      if (targetRecord?.commodoreId === consumed.commodoreId) {
-        openCommanderConversation(consumed.commodoreId, targetRecord.id);
+      // 시작하지 않은 목표에는 기록이 없다. 그때 어디로 갈지는 여는 쪽이 정한다.
+      if (!targetRecord || targetRecord.commodoreId === consumed.commodoreId) {
+        openCommanderConversation(consumed.commodoreId, consumed.commanderId);
         selectBrowserSpaceForCommodore(consumed.commodoreId);
         return;
       }
