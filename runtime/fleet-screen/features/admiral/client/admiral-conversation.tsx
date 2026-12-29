@@ -278,6 +278,15 @@ function AdmiralDelegationEntry({
   );
 }
 
+/** 승인하기 전에 다른 머신으로 가는 일인지, 그 머신이 끊겨 있는지 보인다. */
+function ApprovalMachine({ item, language }: { readonly item: AdmiralApproval["items"][number]; readonly language: AdmiralLanguage }) {
+  const { state } = useAdmiralSettled();
+  const { machine } = (item.taskforceId ? state?.taskforces?.find((row) => row.taskforceId === item.taskforceId)
+    : state?.commodores.find((row) => row.commodoreId === item.commodoreId)) ?? {};
+  const text = machineText(machine, state, language === "ko");
+  return text ? <span className="admiral-task-commodore-machine"> {text}</span> : null;
+}
+
 function formatApprovalError(code: string, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
   if (code === "approval_limit") return t("admiral.approval.error.approval_limit");
@@ -451,7 +460,7 @@ export function AdmiralApprovalDeck({
                     key={`${approval.id}-${idx}`}
                     className={`admiral-approval-item${sections.length ? " is-structured" : ""}`}
                   >
-                    <span className="admiral-approval-target">{item.alias}</span>
+                    <span className="admiral-approval-target">{item.alias}<ApprovalMachine item={item} language={language} /></span>
                     {sections.length ? (
                       <dl className="admiral-approval-fields">
                         {sections.map(([key, value]) => (
