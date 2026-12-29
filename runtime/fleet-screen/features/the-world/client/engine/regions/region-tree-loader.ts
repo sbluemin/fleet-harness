@@ -1,4 +1,4 @@
-import { Color, InstancedMesh, Mesh, Object3D, Scene, type BufferGeometry, type Group, type MeshStandardMaterial } from "three";
+import { BufferGeometry, Color, InstancedMesh, Mesh, Object3D, Scene, type Group, type MeshStandardMaterial } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import type { RegionStageContext } from "./region-contract.js";
@@ -14,12 +14,25 @@ type TreeId =
 interface TreeParts {
   readonly trunk: BufferGeometry;
   readonly crown?: BufferGeometry | undefined;
+  readonly nearCrown?: BufferGeometry | undefined;
   readonly alpineBroadCrown?: BufferGeometry | undefined;
 }
 
 const urls = worldAssets("regions/trees/region-tree-");
 const loader = new GLTFLoader();
 const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
+
+// 탑의 수관과 덩굴은 두 거리에서 같은 형상이다. 원경의 UV는 그대로 두고
+// 두 번째 UV만 근경으로 옮긴다. 정점과 인덱스 버퍼는 두 지오메트리가 공유한다.
+function towerLeaves(crown: BufferGeometry): BufferGeometry | undefined {
+  const atlas = crown.getAttribute("uv1");
+  if (!atlas) return undefined;
+  crown.deleteAttribute("uv1");
+  const near = new BufferGeometry().setIndex(crown.index);
+  near.attributes = { ...crown.attributes, uv: atlas };
+  near.userData["storybook"] = true;
+  return markSharedGeometry(near);
+}
 
 // Blender에서 원점과 변환을 적용한 Trunk와 선택적 Crown을 읽는다. 고산의 둥근 전나무만 별도 CrownB를 쓴다.
 function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
@@ -36,6 +49,7 @@ function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
       trunk: markSharedGeometry(trunk.geometry),
       alpineBroadCrown: broad instanceof Mesh ? markSharedGeometry(broad.geometry) : undefined,
       crown: crown instanceof Mesh ? markSharedGeometry(crown.geometry) : undefined,
+      nearCrown: id === "forest-tower" && crown instanceof Mesh ? towerLeaves(crown.geometry) : undefined,
     };
     cache.set(id, parts);
     return parts;
