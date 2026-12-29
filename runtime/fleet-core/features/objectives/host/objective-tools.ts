@@ -759,7 +759,7 @@ export function createSwarmCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: 
       n: z.number().int().min(1).describe("Criterion number from your latest objective_read."),
       summary: z.string().trim().min(1).max(MAX_RECORD_LINE).describe(`What you verified and how, in one line ≤${MAX_RECORD_LINE} characters.`),
       evidence: z.array(z.object({
-        path: z.string().min(1).max(RESULT_LIMITS.sourcePath).optional().describe("File under shared_dir, by relative path."),
+        path: z.string().min(1).max(RESULT_LIMITS.sourcePath).optional().describe("Relative to shared_dir. For text, only UTF-8 .md, .txt, .log or .json."),
         url: z.string().min(1).max(RESULT_LIMITS.url).optional().describe("PR or claude.ai Artifact link instead of a file."),
         label: z.string().trim().min(1).max(RESULT_LIMITS.label).optional().describe("Short name if unclear."),
       }).strict()).min(1).max(MAX_CRITERION_EVIDENCE).describe(`1–${MAX_CRITERION_EVIDENCE} items, preferably one decisive item of the requested type. Add more only to cover gaps.`),

@@ -21,6 +21,7 @@ export interface ImageInfo {
   readonly type: AttachmentType;
   readonly width?: number;
   readonly height?: number;
+  readonly animated?: true;
 }
 
 const ascii = (buffer: Buffer, start: number, length: number) => buffer.toString("latin1", start, start + length);
@@ -35,7 +36,7 @@ export function imageInfo(buffer: Buffer): ImageInfo | null {
   }
   if (buffer.length >= 16 && ascii(buffer, 0, 4) === "RIFF" && ascii(buffer, 8, 4) === "WEBP") {
     const chunk = ascii(buffer, 12, 4);
-    if (chunk === "VP8X" && buffer.length >= 30) return { type: "image/webp", width: 1 + buffer.readUIntLE(24, 3), height: 1 + buffer.readUIntLE(27, 3) };
+    if (chunk === "VP8X" && buffer.length >= 30) return { type: "image/webp", width: 1 + buffer.readUIntLE(24, 3), height: 1 + buffer.readUIntLE(27, 3), ...(buffer[20]! & 0x02 ? { animated: true } : {}) };
     if (chunk === "VP8 " && buffer.length >= 30) return { type: "image/webp", width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
     if (chunk === "VP8L" && buffer.length >= 25) { const bits = buffer.readUInt32LE(21); return { type: "image/webp", width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }; }
     return { type: "image/webp" };

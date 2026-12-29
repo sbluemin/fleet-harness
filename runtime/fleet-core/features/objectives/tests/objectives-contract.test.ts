@@ -5165,6 +5165,14 @@ describe("Objectives contract", () => {
     fs.writeFileSync(path.join(sharedRoot, "fix.mp4"), Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(100, 7)]));
     expect(await seal({ n: 2, summary: "Only text", evidence: [{ path: "findings.md" }] })).toMatchObject({ structuredContent: { error: "evidence_type_missing", needs: { type: "video" } } });
     expect(await execCommodore(reviewTool, { action: "complete", objectiveId: id })).toMatchObject({ structuredContent: { error: "criteria_unsealed", unsealed: [2] } });
+    // A recorded animated WebP fills a video criterion; a still one, with the same extended header, does not.
+    for (const [name, flags] of [["still.webp", 0x10], ["clip.webp", 0x12]] as const) {
+      const webp = Buffer.alloc(30);
+      webp.write("RIFF", 0, "latin1"); webp.writeUInt32LE(22, 4); webp.write("WEBPVP8X", 8, "latin1"); webp.writeUInt32LE(10, 16); webp[20] = flags;
+      fs.writeFileSync(path.join(sharedRoot, name), webp);
+    }
+    expect(await seal({ n: 2, summary: "Still only", evidence: [{ path: "still.webp" }] })).toMatchObject({ structuredContent: { error: "evidence_type_missing", needs: { type: "video" } } });
+    expect(await seal({ n: 2, summary: "Played the clip", evidence: [{ path: "clip.webp" }] })).toMatchObject({ structuredContent: { ok: true, awaitingReview: true } });
     expect(await seal({ n: 2, summary: "Played it", evidence: [{ path: "fix.mp4" }] })).toMatchObject({ structuredContent: { ok: true, awaitingReview: true } });
     expect(objectiveStatus(h.store.find(id)!)).toBe("review");
 
