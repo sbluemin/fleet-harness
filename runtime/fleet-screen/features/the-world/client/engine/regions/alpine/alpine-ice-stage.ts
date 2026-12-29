@@ -6,15 +6,14 @@ import {
   Mesh,
   Vector3,
   type Material,
-  type Matrix4,
 } from "three";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { type Paint, PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
-import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, ALPINE_TREES, alpineHash, alpineSlope, glacierAmount, type AlpinePlacement } from "./alpine-layout.js";
+import { ALPINE_FROZEN_FALL, ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH, ALPINE_ICE_ARCH_FEET, alpineHash, glacierAmount, type AlpinePlacement } from "./alpine-layout.js";
 import { buildTrailSurfaceGeometry, createTrailMaterial } from "./alpine-trail-surface.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { createAlpineIceMaterial, createAlpineWaterMaterial } from "./alpine-materials.js";
-import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, alpineBlocked, alpineNoise, bridgeToRegion } from "./alpine-terrain.js";
+import { ALPINE_CENTER_X, ALPINE_SPRING, ALPINE_STREAM, ALPINE_TARN, bridgeToRegion } from "./alpine-terrain.js";
 
 import forms from "./blue-ice.json";
 import { freeze, solidMesh } from "./alpine-mesh.js";
@@ -90,29 +89,29 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     rowStart = start;
   }
 
-  // 안쪽은 바위에 닿고 바깥은 둥글게 말리는 물줄기. 줄기 사이에는 바닥이 드러난다.
+  // 안쪽은 바위에 닿고 바깥은 둥글게 말리는 물줄기. 가운데는 이어 두고 양쪽 끝만 갈라진다.
   const cascade = (
     rows: number,
     sample: (row: number, across: number, swell: number) => Vector3,
     fade: (row: number) => number,
   ): void => {
-    const cols = 8;
-    for (const [center, radius, phase] of [[-0.74, 0.22, 2], [-0.12, 0.375, 0], [0.45, 0.14, 4], [0.83, 0.16, 1]] as const) {
+    for (const [center, radius, phase, cols] of [[0, 0.81, 0, 18], [-0.88, 0.12, 2, 6], [0.9, 0.105, 1, 6]] as const) {
       let last: Vector3 | undefined;
       let distance = phase;
       for (let i = 0; i <= rows; i += 1) {
         const angle = i * 0.41 + phase;
-        const mid = center + 0.064 * Math.sin(angle * 1.43);
-        const half = radius * (1 + 0.27 * Math.sin(angle * 1.4));
+        const mid = center + 0.047 * Math.sin(angle * 1.43);
+        const half = radius * (1 + (center ? 0.39 : 0.064) * Math.sin(angle * 1.4));
         const point = sample(i, mid, 0);
         if (last) distance += last.distanceTo(point);
         last = point;
         const start = positions.length / 3;
         for (let c = 0; c <= cols; c += 1) {
           const theta = (c / cols - 0.5) * Math.PI;
-          const swell = Math.cos(theta) * (0.25 + half * 1.1 + 0.14 * Math.cos(angle * 1.8));
+          const fold = Math.sin(theta * 7 + Math.sin(angle) * 0.73);
+          const swell = Math.cos(theta) * (0.24 + half * (0.86 + 0.18 * fold) + 0.1 * Math.cos(angle));
           const p = sample(i, mid + Math.sin(theta) * half, swell);
-          push(p.x, p.y, p.z, distance, theta / (Math.PI / 2), 2, fade(i));
+          push(p.x, p.y, p.z, distance, theta / (Math.PI / 2), 2 + i / rows, fade(i));
           if (!i || !c) continue;
           const a = start + c;
           const b = a - cols - 1;
@@ -180,9 +179,8 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     }
   }
   for (const v of [-0.67, 0, 0.71]) {
-    spray(gully(8, v, 0.12), 36);
-    const lip = v > 0.5 ? 4 : 5;
-    spray(gully(lip, v, 0.48), 22);
+    spray(gully(8, v, 0.02), 47);
+    spray(gully(7, v, 0.03), 17);
   }
 
   const geo = new BufferGeometry();
@@ -194,7 +192,7 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
 }
 
 /** 블렌더에서 삼각분할한 원형. 좌표는 mm, 얼음 결은 배치 후 월드 좌표로 투영한다. */
-function iceForm(name: Exclude<keyof typeof forms, "bank" | "cornice">): BufferGeometry {
+function iceForm(name: Exclude<keyof typeof forms, "bank" | "cornice" | "glacier">): BufferGeometry {
   const model = forms[name];
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(Float32Array.from(model.position, (v) => v * 0.001), 3));
@@ -353,122 +351,79 @@ function addRootedIce(
   }, true);
 }
 
-/** 발이 닿지 않는 비탈 안에서만 빙하를 계단으로 세우고 나무 앞에서는 지면에 붙인다. */
-function addGlacier(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
-  const vertices: number[] = [];
-  const indices: number[] = [];
-  const grid = new Map<number, number>();
-  const trees = ALPINE_TREES.filter((p) => glacierAmount(p.x, p.z) > 0);
-  const vertex = (x: number, z: number): number => {
-    const key = x * 256 + z;
-    const existing = grid.get(key);
-    if (existing !== undefined) return existing;
-    const index = vertices.length / 3;
-    const cover = glacierAmount(x, z);
-    let lift = cover > 0.12 ? 0.012 : -1.2;
-    if (cover > 0.12 && (alpineBlocked(x, z) || alpineSlope(x, z) > 1.15)
-        && !trees.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < 5)) {
-      // 둥근 앞턱에서 뚝 떨어지고, 흐름을 가르는 두세 줄의 깊은 틈을 남긴다.
-      const across = x * 0.55 + z * 0.83;
-      const down = Math.hypot(x, z) + 1.6 * Math.cos(across * 0.43) + alpineNoise(x * 0.14, z * 0.14);
-      const step = (down % 7.8) / 7.8;
-      const seam = Math.abs(Math.sin(across * 0.52 + down * 0.09));
-      lift += cover * Math.min(1, seam * 1.9) * Math.min(step * 3.7, (1 - step) * 15);
-    }
-    vertices.push(x, ctx.groundHeight(x, z) + lift, z);
-    grid.set(key, index);
-    return index;
-  };
-  for (let x = 0; x < 90; x += 1) {
-    for (let z = -80; z < 0; z += 1) {
-      if (!glacierAmount(x, z) && !glacierAmount(x + 1, z) && !glacierAmount(x, z + 1) && !glacierAmount(x + 1, z + 1)) continue;
-      const top = vertex(x, z);
-      const right = vertex(x + 1, z);
-      const down = vertex(x, z + 1);
-      indices.push(top, down, right, right, down, vertex(x + 1, z + 1));
-    }
-  }
-  const bed = new BufferGeometry();
-  bed.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
-  bed.setIndex(indices);
-  bed.computeVertexNormals();
-  b.add(bed, null, (x, _y, z, _nx, _ny, _nz, out) => {
-    const vein = alpineNoise(x * 0.25, z * 0.25);
-    out.copy(core).lerp(clear, 0.04 + vein * 0.23).lerp(frost, 1 - glacierAmount(x, z));
-  }, true);
-}
-
-/** 얼음 턱의 기울기만 따라가고 얹힌 눈의 두께는 기둥 크기와 무관하게 유지한다. */
-function buildCornices(shelves: readonly Matrix4[]): BufferGeometry {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const uv: number[] = [];
-  const indices: number[] = [];
-  const { position, index } = forms.cornice;
+/**
+ * 블렌더에서 1m 지면 격자 위에 빙하를 한 장으로 빚고, 위를 향한 면을 이어 눈을 부풀렸다.
+ * x,z는 지역 좌표, y는 가장 가까운 지면 격자점에서 띄운 높이(mm). 눈과 얼음이 함께 움직인다.
+ */
+function glacierSurface(ctx: RegionStageContext, snow: boolean): BufferGeometry {
+  const { position, index, tone } = snow ? forms.cornice : forms.glacier;
+  const points = new Float32Array(position.length);
+  const colors = new Float32Array(position.length);
+  const uv = snow ? new Float32Array(tone.length * 2) : null;
   const sunlight = new Color(0xf7fcff);
   const shade = new Color(0xc2d8ef);
   const contact = new Color(0x6284a9);
-  const point = new Vector3();
+  const depths = new Color(0x0b5287);
+  const light = new Color(0x70e2ef);
+  const rim = new Color();
+  const rock = new Color(0x9c948e);
+  const darkRock = new Color(0x6f7a8c);
+  const sunRock = new Color(0xcdbba8);
   const color = new Color();
-  for (const frame of shelves) {
-    const start = positions.length / 3;
-    for (let i = 0; i < position.length; i += 3) {
-      const x = position[i]! * 0.001;
-      const rise = position[i + 1]! * 0.001;
-      const z = position[i + 2]! * 0.001;
-      // 블렌더 원형의 윗면. 아래쪽 모서리에만 접촉 그림자를 남긴다.
-      const roof = 1.49 - 0.36 * (x - 0.06) + 0.10 * (z - 0.03);
-      point.set(x, roof, z).applyMatrix4(frame);
-      point.y += rise;
-      positions.push(point.x, point.y, point.z);
-      uv.push(point.x / ALPINE_TILE_METRES.snow, point.z / ALPINE_TILE_METRES.snow);
-      color.copy(shade).lerp(sunlight, Math.max(0, Math.min(1, (rise - 0.1) * 4.5)));
-      if (rise < 0.03) color.copy(contact);
-      colors.push(color.r, color.g, color.b);
+  for (let i = 0; i < tone.length; i += 1) {
+    const x = position[3 * i]! * 0.001;
+    const z = position[3 * i + 2]! * 0.001;
+    points[3 * i] = x;
+    points[3 * i + 1] = ctx.groundHeight(Math.round(x), Math.round(z)) + position[3 * i + 1]! * 0.001;
+    points[3 * i + 2] = z;
+    const t = tone[i]! / 255;
+    if (uv) {
+      color.copy(shade).lerp(sunlight, t);
+      if (t < 0.2) color.lerp(contact, 1 - t * 5);
+      uv[i * 2] = x / ALPINE_TILE_METRES.snow;
+      uv[i * 2 + 1] = z / ALPINE_TILE_METRES.snow;
+    } else {
+      const cover = glacierAmount(x, z);
+      color.copy(depths).lerp(light, t);
+      if (cover < 0.75) {
+        rim.copy(rock).lerp(t > 0.5 ? sunRock : darkRock, Math.abs(t * 2 - 1));
+        color.lerp(rim, 1 - cover / 0.75);
+      }
     }
-    for (const v of index) indices.push(start + v);
+    color.toArray(colors, 3 * i);
   }
   const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
-  geo.setAttribute("uv", new BufferAttribute(new Float32Array(uv), 2));
-  geo.setIndex(indices);
+  geo.setAttribute("position", new BufferAttribute(points, 3));
+  geo.setAttribute("color", new BufferAttribute(colors, 3));
+  if (uv) geo.setAttribute("uv", new BufferAttribute(uv, 2));
+  geo.setIndex(index);
   geo.computeVertexNormals();
   return geo;
 }
 
-/** 빙하에 놓인 기둥은 흐름 방향으로 갈라진 넓은 얼음 계단으로 깎는다. */
+/** 빙하 밑에 묻힌 얼음은 눕히고, 못과 산길 주변에는 큰 기둥과 작은 결정을 함께 세운다. */
 function addIceClusters(root: Group, ctx: RegionStageContext, ice: Material): void {
   const b = new PaintedMeshBuilder();
-  const shelves: Matrix4[] = [];
   const pillars = [iceForm("shelf"), iceForm("fin")];
-  const serac = iceForm("serac");
   const spur = iceForm("spur");
   for (const r of ALPINE_ICE) {
-    if (!glacierAmount(r.x, r.z)) {
-      addRootedIce(b, pillars[r.variant]!, r, ctx);
-      // 밑동 둘레를 따라 비스듬히 솟은 조각도 비탈까지 따로 내린다.
-      const offset = 0.52 * r.scale;
-      addRootedIce(b, spur, {
-        ...r, x: r.x + Math.cos(r.yaw) * offset, z: r.z - Math.sin(r.yaw) * offset, scale: r.scale * 0.61,
-      }, ctx);
+    if (glacierAmount(r.x, r.z)) {
+      const yaw = 0.62 + 0.08 * (r.yaw - Math.PI);
+      const frame = transformOf(r.x, ctx.groundHeight(r.x, r.z) - r.scale * 0.3, r.z, yaw,
+        r.scale * 1.13, r.scale * (0.39 + 0.12 * Math.sin(r.yaw)), r.scale, 0, -0.48);
+      addRootedIce(b, pillars[0]!, r, ctx, frame);
       continue;
     }
-    // 급경사에만 폭을 더 준다. 완만한 곳은 원래의 발치에 붙인다.
-    const steep = alpineSlope(r.x, r.z) > 1.15;
-    const yaw = 0.57 + 0.19 * Math.sin(Math.hypot(r.x, r.z) * 0.14) + 0.125 * (r.yaw - Math.PI);
-    const shelf = { ...r, yaw, scale: r.scale * (steep ? 1.42 : 0.91) };
-    // 빙하가 굽는 곳마다 얼음이 기우는 각도와 눌리는 높이를 달리한다. 눈과 얼음은 같은 변환을 쓴다.
-    const size = shelf.scale;
-    const base = ctx.groundHeight(r.x, r.z) - 0.3 * size;
-    const frame = transformOf(r.x, base, r.z, yaw, size, size * (0.91 + 0.19 * Math.sin(r.yaw)), size,
-      0.31 * Math.cos(r.yaw), 0.22 * Math.sin(r.yaw * 2) - 0.08);
-    addRootedIce(b, serac, shelf, ctx, frame);
-    if (r.variant && size > 1.5) shelves.push(frame);
+    addRootedIce(b, pillars[r.variant]!, r, ctx);
+    const offset = 0.52 * r.scale;
+    addRootedIce(b, spur, {
+      ...r, x: r.x + Math.cos(r.yaw) * offset, z: r.z - Math.sin(r.yaw) * offset, scale: r.scale * 0.61,
+    }, ctx);
   }
-  for (const form of [...pillars, serac, spur]) form.dispose();
+  for (const form of [...pillars, spur]) form.dispose();
+  b.add(glacierSurface(ctx, false), null, null, true);
   root.add(solidMesh(b.build(), ice, false));
-  root.add(solidMesh(buildCornices(shelves), createAlpineSurfaceMaterial("snow"), false));
+  root.add(solidMesh(glacierSurface(ctx, true), createAlpineSurfaceMaterial("snow"), false));
 }
 
 export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
@@ -481,7 +436,6 @@ export function addTrailAndIce(root: Group, ctx: RegionStageContext) {
     addArch() {
       const arch = new PaintedMeshBuilder();
       addIceArch(arch, ctx);
-      addGlacier(arch, ctx);
       addIceGallery(arch, ctx);
       addFrozenFall(arch, ctx);
       root.add(solidMesh(arch.build(), ice));

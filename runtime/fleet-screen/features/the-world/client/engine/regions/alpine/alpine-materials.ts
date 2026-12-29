@@ -51,11 +51,11 @@ export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshSta
       float layer = smoothstep(0.21, 0.81, face.r * 0.36 + deep.r * 0.64);
       float air = smoothstep(0.14, 0.86, deep.b) + smoothstep(0.28, 0.95, face.b) * 0.56;
       float glint = smoothstep(0.74, 0.93, reflect(-eye, N).y + (face.r - 0.5) * 0.14);
-      float cut = smoothstep(0.28, 0.82, face.g) * (0.42 + 0.58 * layer);
+      float cut = smoothstep(0.2, 0.86, face.g) * (0.46 + 0.44 * layer);
       vec3 body = diffuseColor.rgb * (0.46 + layer * 0.93) + vec3(0.005, 0.12, 0.14) * layer;
       vec3 light = vec3(0.67, 1.0, 1.0);
       float bright = min(1.0, air + cut + glint * 0.52 + rim * 0.82);
-      float cap = smoothstep(0.62, 0.96, N.y + (face.r - 0.5) * 0.33);
+      float cap = smoothstep(0.62, 0.96, N.y + (face.r - 0.5) * 0.33) * (1.0 - 0.82 * vSlope.z);
       diffuseColor.rgb = mix(mix(body, light, bright), vec3(0.84, 0.96, 1.0), cap);
       totalEmissiveRadiance += (1.0 - cap) * (light * bright * 0.54 + body * 0.19)
         * mix(1.0, 0.42, uNight);
@@ -75,7 +75,7 @@ export function createAlpineFlagMaterial(uniforms: RegionSharedUniforms): MeshSt
 /**
  * 못·계류·폭포가 함께 쓰는 물.
  *
- * `aFlow` = (흐름 방향 거리, 가로 -1..1, 낙차 0..1 또는 물줄기 2, 가장자리 0..1).
+ * `aFlow` = (흐름 방향 거리, 가로 -1..1, 낙차 0..1 또는 폭포 진행도 2..3, 가장자리 0..1).
  * 포말은 (화면 가로, 화면 세로, -1, 위상). 눈 날씨에는 초원 강처럼 언다.
  */
 export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): ShaderMaterial {
@@ -111,8 +111,8 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
           float age = fract(uTime * (1.14 + phase * 0.65) + phase * 19.0);
           float spray = 1.0 - smoothstep(0.15, 0.85, uSnow);
           float mist = step(0.57, phase);
-          float size = mix(0.029 + 0.073 * phase, 0.18 + 0.21 * phase, mist);
-          float lift = mix(0.45 + phase * 2.2, 0.13 + 0.48 * sin(phase * 42.0) * sin(phase * 42.0), mist);
+          float size = mix(0.022 + 0.048 * phase, 0.11 + 0.16 * phase, mist);
+          float lift = mix(0.54 + phase * 2.45, 0.08 + 0.23 * phase, mist);
           float angle = phase * 83.0;
           vec3 drift = vec3(cos(angle) * age * 1.56, 4.0 * age * (1.0 - age) * lift, sin(angle) * age * 1.56);
           mvPosition.xyz += mat3(viewMatrix) * drift * spray;
@@ -171,16 +171,18 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         white = mix(white, smoothstep(0.32, 0.78, streak * 0.46 + fine * 0.54) + shore * 0.17, fall);
         col = mix(col, foam, min(1.0, white));
         if (cascade) {
-          // 둥근 한 줄기의 깊은 쪽, 밝은 능선, 가늘게 찢어지는 물결.
+          // 큰 흐름이 꺾이는 주름마다 하얀 거품이 길게 따라가고 바닥에 가까울수록 부서진다.
+          float down = vFlow.z - 2.0;
           float side = vFlow.y;
-          float drift = vn(vec2(q.x * 0.42, side * 2.2));
-          float ridge = side + 0.35 * (drift - 0.5);
-          float roll = smoothstep(-0.88, 0.48, ridge) * (1.0 - smoothstep(0.56, 1.0, ridge));
-          float ribbon = 1.0 - smoothstep(0.03, 0.17, abs(ridge - 0.31));
-          float bead = smoothstep(0.57, 0.8, streak * 0.32 + drift * 0.68);
-          col = mix(deep * 0.65, pale, 0.07 + roll * (0.28 + 0.55 * drift));
-          col = mix(col, foam, min(1.0, roll * 0.11 + ribbon * (0.13 + 0.8 * streak)
-            + bead * 0.68 + smoothstep(0.81, 1.0, abs(side)) * (0.18 + 0.64 * fine)));
+          float curl = vn(vec2(q.x * 0.33, side * 5.1));
+          float fold = side * 11.0 + curl * 1.24 + sin(vFlow.x * 0.76) * 0.53;
+          float light = 0.5 + 0.5 * cos(fold);
+          float wash = smoothstep(0.44, 0.79, streak * 0.49 + fine * 0.19 + curl * 0.32);
+          float crestFoam = smoothstep(0.72, 1.0, light) * (0.16 + 0.63 * fine);
+          float breakup = smoothstep(0.34, 0.96, down + (fine - 0.5) * 0.38);
+          col = mix(deep * 0.7, pale, 0.13 + light * 0.41 + 0.27 * curl);
+          col = mix(col, foam, min(1.0, wash * 0.8 + crestFoam + 0.62 * breakup
+            + smoothstep(0.78, 1.0, abs(side)) * (0.14 + 0.48 * fine)));
         }
         vec3 V = normalize(cameraPosition - vWorld);
         vec3 N = normalize(vec3((fine - 0.5) * 0.22, 1.0, (streak - 0.5) * 0.22));
