@@ -1,5 +1,6 @@
 /** Blender에서 밑동을 원점에 맞추고 높이 1로 내보낸 불투명 정점 색 나무. */
 import {
+  BufferAttribute,
   type BufferGeometry,
   Color,
   DynamicDrawUsage,
@@ -14,6 +15,7 @@ import { sortIntoTiles } from "./instanced-buckets.js";
 import type { SceneContext } from "./scene/scene-context.js";
 import { rangeSpanFor } from "./scene/scene-instance-range.js";
 import { ownMat } from "./scene/scene-materials.js";
+import { applyStorybookAtlas } from "./storybook.js";
 import { createTreeSilhouetteGeometry } from "./tree-silhouettes.js";
 import type { InstancedSlotTransform } from "./world-asset-registry.js";
 import { worldAssets } from "../world-assets.js";
@@ -22,6 +24,14 @@ type TreeKind = "oak" | "pine" | "blossom" | "autumn" | "snow-pine" | "birch" | 
 const urls = worldAssets("common/tree-");
 const models = new Map<TreeKind, Promise<BufferGeometry>>();
 const loader = new GLTFLoader();
+
+// 같은 재질을 쓰는 원경 대체 모형과 아직 UV가 없는 수종은 (0, 0)으로 기존 붓결을 고른다.
+function withTreeUv(geometry: BufferGeometry): BufferGeometry {
+  if (!geometry.hasAttribute("uv")) {
+    geometry.setAttribute("uv", new BufferAttribute(new Uint8Array(geometry.getAttribute("position").count * 2), 2));
+  }
+  return geometry;
+}
 
 // 타일·지역이 사라져도 캐시에 GPU 자원이 남지 않게 원본은 복제용으로만 쓴다.
 function loadTree(kind: TreeKind): Promise<BufferGeometry> {
@@ -32,7 +42,7 @@ function loadTree(kind: TreeKind): Promise<BufferGeometry> {
     const tree = scene.children[0];
     if (!(tree instanceof Mesh) || !tree.geometry.hasAttribute("color")) throw new Error("Missing vertex colors");
     tree.material.dispose();
-    return tree.geometry as BufferGeometry;
+    return withTreeUv(tree.geometry);
   });
   models.set(kind, model);
   return model;
@@ -47,7 +57,7 @@ function treePreview(kind: TreeKind): BufferGeometry {
   for (let i = 0; i < color.count; i += 1) {
     if (leaf.getX(i)) color.setXYZ(i, 0.11, 0.36, 0.14);
   }
-  return geo;
+  return withTreeUv(geo);
 }
 
 interface TreeUniforms {
@@ -58,7 +68,7 @@ interface TreeUniforms {
 
 export function createTreeMaterial(uniforms: TreeUniforms): MeshStandardMaterial {
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.89 });
-  mat.customProgramCacheKey = () => "meadow-tree-v1";
+  mat.customProgramCacheKey = () => "meadow-tree-v2";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uTime"] = uniforms.uTime;
     shader.uniforms["uNight"] = uniforms.uNight;
@@ -93,11 +103,18 @@ export function createTreeMaterial(uniforms: TreeUniforms): MeshStandardMaterial
         vec2 row = mix(field.xz, field.yw, f.x);
         return mix(row.x, row.y, f.y) - 0.5;
       }
-    ` + shader.fragmentShader.replace("#include <color_fragment>", /* glsl */ `
+    ` + shader.fragmentShader.replace("#include <map_fragment>", "").replace("#include <color_fragment>", /* glsl */ `
         #include <color_fragment>
         // 수피는 세로결로, 잎은 짧은 붓자국으로 나누고 먼 곳에서 잔결을 지운다.
         vec3 brush = vTreePoint * mix(vec3(65, 6, 65), vec3(31, 42, 31), smoothstep(0.27, 0.46, vTreePoint.y));
         float detail = 1.0 - smoothstep(0.26, 1.14, length(fwidth(brush)));
+        #ifdef USE_MAP
+        if (vMapUv.x > 0.0) {
+          vec4 paint = texture2D(map, vMapUv);
+          // 아직 그림을 받지 않았거나 멀어지면 원경과 같은 정점 색을 남긴다.
+          diffuseColor.rgb *= mix(vec3(1.0), paint.rgb, paint.a * detail);
+        } else
+        #endif
         if (detail > 0.0) {
           diffuseColor.rgb *= 1.0 + detail * (0.29 * brushGrain(brush) + 0.16 * brushGrain(brush * 2.7));
         }
@@ -126,6 +143,10 @@ export function mountTreeBatch(
   meadow?: SceneContext,
 ): void {
   if (!placements.length) return;
+  if (kind === "oak" && !material.map && typeof window !== "undefined") {
+    applyStorybookAtlas(material);
+    material.needsUpdate = true;
+  }
   const mesh = new InstancedMesh(treePreview(kind), material, placements.length);
   mesh.name = `tree-${kind}`;
   mesh.castShadow = mesh.receiveShadow = true;
