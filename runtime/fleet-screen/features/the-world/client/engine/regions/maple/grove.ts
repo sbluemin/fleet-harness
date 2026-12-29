@@ -9,8 +9,10 @@ const EVERYWHERE = 1000;
 export function addSkyline(root: Group, ctx: RegionStageContext): void {
   // 근경 모델을 미리 읽어 첫 접근의 셰이더 컴파일에 포함한다.
   void loadFlora().catch(() => undefined);
-  plantTrees(root, "maple-far", treeMaterials(ctx),
-    TREES.map((tree) => ({ ...tree, y: ctx.groundHeight(tree.x, tree.z) })), false);
+  // 근경과 같은 나무 두 종과 잎 재질을 써서, 단계가 바뀌어도 윤곽과 색이 그대로 이어진다.
+  const materials = { bark: treeMaterials(ctx).bark, crown: createLeafMaterial(ctx) };
+  (["a", "b"] as const).forEach((kind, k) => plantTrees(root, `maple-far-${kind}`, materials,
+    TREES.filter((_, i) => i % 2 === k).map((tree) => ({ ...tree, y: ctx.groundHeight(tree.x, tree.z) })), false));
 }
 
 function shrubs(): Plant[] {

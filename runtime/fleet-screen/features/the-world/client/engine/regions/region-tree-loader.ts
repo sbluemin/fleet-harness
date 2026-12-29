@@ -6,10 +6,9 @@ import type { RegionStageContext } from "./region-contract.js";
 type TreeId =
   | `forest-${"broad" | "conifer"}-${"giant" | "young" | "far"}`
   | "forest-tower" | "forest-fallen-giant"
-  | "maple-far"
+  | `maple-far-${"a" | "b"}`
   | `wetland-willow-${"near" | "far"}`
-  | `alpine-spruce-${"a" | "b" | "far"}`
-  | "canyon-dead";
+  | `alpine-spruce-${"a" | "b" | "far"}`;
 
 interface TreeParts {
   readonly trunk: BufferGeometry;
