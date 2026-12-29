@@ -37,9 +37,12 @@ export function upgradeConsoleData(options: {
   attempt("settings.json", composeLayout(dir, fleetRoot));
   attempt("errors.jsonl", () => moveLog(dir));
   attempt("avatars.json", () => renameAvatarKeys(path.join(dir, "avatars.json")));
-  for (const retired of RETIRED_CONSOLE_FILES) for (const source of retiredPlaces(dir, options.fleetDataDir, retired)) attempt(retired.from, () => {
-    move(dir, source, CONSOLE_DATA_FILES[retired.to]);
-    if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[retired.to]));
+  // 최근 자리를 옮기지 못하면 더 옛 자리로 넘어가지 않는다. 옛 것이 새 자리를 차지하면 다음 기동이 최근 것을 지운다.
+  for (const retired of RETIRED_CONSOLE_FILES) attempt(retired.from, () => {
+    for (const source of retiredPlaces(dir, options.fleetDataDir, retired)) {
+      move(dir, source, CONSOLE_DATA_FILES[retired.to]);
+      if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[retired.to]));
+    }
   });
   // 자동 실행 정책의 옛 저장소. 만들거나 다시 켜는 길이 없어진 뒤 남은 기록이다.
   attempt("console-use", () => { if (isDirectory(path.join(dir, "console-use"))) removeFile(path.join(dir, "console-use", "state.json")); });

@@ -231,6 +231,24 @@ describe("console data upgrade", () => {
     expect(fs.existsSync(original)).toBe(false);
   });
 
+  it("never lets an older login in the Fleet root replace a recent one that could not be moved", () => {
+    const h = oldConsole();
+    const { renameSync } = fs;
+    const [recent, older] = [path.join(h.dir, "auth.json"), path.join(h.fleet, "auth.json")];
+    fs.writeFileSync(older, "older");
+    const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from) === recent) throw Object.assign(new Error("open"), { code: "EIO" });
+      renameSync(from, to);
+    });
+    h.upgrade();
+    blocked.mockRestore();
+    expect(createConsoleDataPaths({ fleetDataDir: h.fleet }).file("modelAuth")).toBe(recent);
+    expect(fs.readFileSync(older, "utf8")).toBe("older");
+    h.upgrade();
+    expectUpgraded(h);
+    expect(fs.existsSync(older)).toBe(false);
+  });
+
   it("keeps faces stored under the older objective key", () => {
     const h = oldConsole();
     h.write("avatars.json", JSON.stringify({ version: 1, avatars: { "operation:a": { base: 1 }, "operation:b": { base: 2 }, "objective:b": { base: 3 } } }));
