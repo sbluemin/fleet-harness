@@ -60,6 +60,8 @@ export interface TaskforceRouteHooks {
     readonly createsAtFleet: () => boolean;
     /** 함대 콘솔로 옮긴 방인가. */
     readonly isMoved: (taskforceId: string) => boolean;
+    /** 다른 머신에 사는 사령관의 이름. */
+    readonly names: () => Readonly<Record<string, string>>;
   };
 }
 
@@ -128,7 +130,10 @@ export function createTaskforceRoutes(
   };
 
   return [
-    { name: TASKFORCE_ROUTE_NAMES.list, method: "POST", summary: "List TaskForces with their last ledger preview.", handler: json(z.object({}).strict(), () => ({ taskforces: store.list() })) },
+    { name: TASKFORCE_ROUTE_NAMES.list, method: "POST", summary: "List TaskForces with their last ledger preview.", handler: json(z.object({}).strict(), () => {
+      const farNames = hooks.fleet?.names() ?? {};
+      return { taskforces: store.list(), ...(Object.keys(farNames).length ? { farNames } : {}) };
+    }) },
     { name: TASKFORCE_ROUTE_NAMES.create, method: "POST", summary: "Create a TaskForce with at least two Commodores and optionally ask a first question.", handler: json(taskforceCreateSchema, (input, req) => {
       if (hooks.fleet?.createsAtFleet()) throw new TaskforceStoreError(TASKFORCE_AT_FLEET);
       for (const member of input.members) joins(member);

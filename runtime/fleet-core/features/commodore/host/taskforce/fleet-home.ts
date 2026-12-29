@@ -336,6 +336,9 @@ export function createRoomHome(deps: RoomHomeDeps) {
 
   return {
     far,
+    /** 다른 머신에 사는 사령관의 이름. 그 머신이 꺼져 있어도 마지막 명부로 안다. */
+    names: (): Record<string, string> => Object.fromEntries([...machines.values()].flatMap((machine) =>
+      [...machine.commodores.values()].filter((row) => ownerOf(row.commodoreId) === machine).map((row) => [row.commodoreId, row.alias ?? row.label]))),
     /** 아직 옮기지 않을 방. 제독이 그 머신의 방에 맡긴 일을 지켜보는 동안이다. */
     connectHolds(next: (taskforceId: string) => boolean) { holds = next; },
     judgingChanged: (taskforceId: string) => touch(taskforceId),

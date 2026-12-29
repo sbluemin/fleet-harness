@@ -1,13 +1,14 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { TASKFORCE_FLEET_CAPABILITY } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { followMachine, isMachineOff, memoize, onEveryMachine, rosterRows } from "../../../../core/client/src/integration/fleet-machines.js";
+import { followMachine, isMachineOff, memoize, NO_RUN, onEveryMachine, rosterRows } from "../../../../core/client/src/integration/fleet-machines.js";
 import { fleetLeadOf, getFleetLead, getFleetMachines } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../../../../core/client/src/runtime/server-attention.js";
 import { getActiveServer, subscribeActiveServer, subscribeServers } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { avatarBookOf, loadAvatarBookOf } from "../../../workspace/client/avatar-events.js";
-import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../commodore-list.js";
+import { readCommodoreList, subscribeCommodoreList } from "../commodore-list.js";
+import { readFarNames, subscribeTaskforces } from "./state.js";
 
 /** 방의 성원이 될 수 있는 사령관. 함대의 방은 함대 콘솔에 있고, 성원은 어느 머신에나 산다. */
 export interface RoomCommodore extends ConsoleCommodoreSummary {
@@ -31,16 +32,32 @@ export function taskforceCreateServer(here: ServerStore | null = getActiveServer
 
 /** `server`에 놓이는 방에 들 수 있는 사령관. */
 export function canJoinRoomOn(server: ServerStore | null, row: RoomCommodore): boolean {
-  return !row.server || row.server === server || (server !== null && sharesRooms(server) === true && sharesRooms(row.server) !== false);
+  if (!row.server) return !row.away;
+  return row.server === server || (server !== null && sharesRooms(server) === true && sharesRooms(row.server) !== false);
 }
 
-const merged = memoize((): readonly RoomCommodore[] => getFleetMachines().flatMap((server) =>
-  (server === getActiveServer() || commodoreListLoaded(server) ? readCommodoreList(server) : rosterRows(server))
-    .map((row) => ({ ...row, server, away: server !== getActiveServer() && isMachineOff(server) }))));
-export function readRoomCommodores(): readonly RoomCommodore[] {
+/** 목록은 읽기에 실패해도 빈 채로 "읽음"이 된다. 그때는 마지막 명부의 이름을 쓴다. */
+function rowsOf(server: ServerStore): readonly ConsoleCommodoreSummary[] {
+  const listed = readCommodoreList(server);
+  return listed.length > 0 || server === getActiveServer() ? listed : rosterRows(server);
+}
+const NO_NAMES: Readonly<Record<string, string>> = {};
+const farNames = (): Readonly<Record<string, string>> => {
+  const lead = getFleetLead();
+  return lead ? readFarNames(lead) : NO_NAMES;
+};
+const merged = memoize((): readonly RoomCommodore[] => {
   const machines = getFleetMachines();
-  if (machines.length <= 1) return readCommodoreList();
-  return merged([getActiveServer(), ...machines.flatMap((server) => [server, readCommodoreList(server), commodoreListLoaded(server), getServerAttentionSnapshot(server).roster, isMachineOff(server)])]);
+  const rows: readonly RoomCommodore[] = machines.length <= 1 ? readCommodoreList()
+    : machines.flatMap((server) => rowsOf(server).map((row) => ({ ...row, server, away: server !== getActiveServer() && isMachineOff(server) })));
+  const known = new Set(rows.map((row) => row.commodoreId));
+  // 꺼져 있어 화면이 만난 적 없는 머신의 사령관은 함대 콘솔이 이름만 알려 준다.
+  const unmet = Object.entries(farNames()).filter(([id]) => !known.has(id))
+    .map(([commodoreId, name]): RoomCommodore => ({ commodoreId, alias: name, label: name, theaters: [], active: false, run: NO_RUN, away: true }));
+  return unmet.length ? [...rows, ...unmet] : rows;
+});
+export function readRoomCommodores(): readonly RoomCommodore[] {
+  return merged([getActiveServer(), readCommodoreList(), farNames(), ...getFleetMachines().flatMap((server) => [server, readCommodoreList(server), getServerAttentionSnapshot(server).roster, isMachineOff(server)])]);
 }
 
 const listeners = new Set<() => void>();
@@ -54,7 +71,7 @@ export function subscribeRoomCommodores(listener: () => void): () => void {
       subscribeCommodoreList(notify), subscribeActiveServer(notify, { immediate: false }), subscribeServers(notify),
       onEveryMachine((server) => {
         const lead = getFleetLead();
-        const own = [subscribeCommodoreList(notify, server)];
+        const own = [subscribeCommodoreList(notify, server), subscribeTaskforces(notify, server)];
         if (lead && server !== lead) {
           own.push(startServerAttention(server), startServerAttention(lead));
           for (const store of [server, lead]) { own.push(subscribeServerAttention(store, notify), store.subscribeStatus(notify)); }

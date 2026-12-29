@@ -89,7 +89,7 @@ function consoleAt(dir: string, commodores: Readonly<Record<string, string>>) {
     const ctx = { host: { security: { isTerminalAuthorized: () => true }, http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: Record<string, unknown>) => { result = { status, value }; } } } } as unknown as TaskforceRouteContext;
     const target = createTaskforceRoutes(ctx, local, {
       isKnownCommodore: (id) => isLocal(id) || home.far(id) !== undefined,
-      fleet: { canJoin: (id) => isLocal(id) || home.far(id)?.capable === true, createsAtFleet: machine.createsAtFleet, isMoved: machine.isMoved },
+      fleet: { canJoin: (id) => isLocal(id) || home.far(id)?.capable === true, createsAtFleet: machine.createsAtFleet, isMoved: machine.isMoved, names: home.names },
     }).find((row) => row.name === `taskforce/${name}`)!;
     await target.handler({ req: { method: "POST", headers: {} } as never, res: {} as never, pathname: "" });
     return result;
@@ -140,7 +140,8 @@ describe("a room with Commodores of two machines", () => {
 
   it("lets both read, answer and call each other, each word written once", async () => {
     const { home, machine } = pair();
-    link(home, machine);
+    expect(Object.keys((await home.route("list", {})).value)).toEqual(["taskforces"]);
+    const wire = link(home, machine);
     await settle();
     const { value } = await home.route("create", { name: "Dock", topic: "Harbor", members: [near, far] });
     const room = (value.taskforce as { id: string }).id;
@@ -168,6 +169,9 @@ describe("a room with Commodores of two machines", () => {
     osprey.finish();
     await settle();
     expect(texts(home, room)).toEqual(["How is the build?", "Green. Gull, ship it?", "Shipping."]);
+    // 머신이 꺼져 있어도 화면은 성원의 이름을 안다.
+    wire.cut();
+    expect((await home.route("list", {})).value.farNames).toEqual({ [far]: "Osprey" });
     // 방은 함대 콘솔에만 있다.
     expect(fs.readdirSync(path.join(machine.dir, "taskforce"))).toEqual(["fleet.json"]);
     expect([...home.failures, ...machine.failures]).toEqual([]);

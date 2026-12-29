@@ -45,6 +45,8 @@ interface TaskforcesBucket {
   readonly assumed: Set<string>;
   cursorsHydrated: boolean;
   summaries: readonly TaskforceSummary[];
+  /** 다른 머신에 사는 사령관의 이름. 그 머신이 꺼져 있어도 함대 콘솔은 안다. */
+  farNames: Readonly<Record<string, string>>;
   version: number;
   refreshFlight: Promise<void> | null;
   readonly flights: Map<string, Promise<void>>;
@@ -61,6 +63,7 @@ function createTaskforcesBucket(): TaskforcesBucket {
     assumed: new Set(),
     cursorsHydrated: false,
     summaries: [],
+    farNames: {},
     version: 0,
     refreshFlight: null,
     flights: new Map(),
@@ -235,6 +238,7 @@ export const subscribeTaskforces = (listener: () => void, targetServer?: ServerS
   return () => { target.delete(listener); };
 };
 export const readTaskforces = (targetServer?: ServerStore | null): readonly TaskforceSummary[] => resolveBucket(targetServer).bucket.summaries;
+export const readFarNames = (targetServer?: ServerStore | null): Readonly<Record<string, string>> => resolveBucket(targetServer).bucket.farNames;
 export const wasTaskforceRemoved = (id: string, targetServer?: ServerStore | null): boolean => resolveBucket(targetServer).bucket.removed.has(id);
 export const readTaskforce = (id: string, targetServer?: ServerStore | null): Snapshot => readBucketTaskforce(resolveBucket(targetServer).bucket, id);
 export function readTaskforceCursor(id: string, targetServer?: ServerStore | null): TaskforceReadCursor | undefined {
@@ -484,11 +488,12 @@ export function refreshTaskforces(targetServer?: ServerStore | null): Promise<vo
   const run = async () => {
     for (;;) {
       const started = bucket.version;
-      const result = await taskforceRequestWithDeps<{ taskforces: readonly TaskforceSummary[] }>(owner, "list", {}, undefined, server);
+      const result = await taskforceRequestWithDeps<{ taskforces: readonly TaskforceSummary[]; farNames?: Readonly<Record<string, string>> }>(owner, "list", {}, undefined, server);
       if (bucket.disposed || installedDeps !== owner || !isServerLive(server)) return;
       // 읽는 동안 도착한 실시간 갱신을 오래된 목록으로 지우지 않고 다시 읽는다.
       if (started !== bucket.version) continue;
       bucket.summaries = result.taskforces.filter((row) => !bucket.removed.has(row.id));
+      bucket.farNames = result.farNames ?? {};
       for (const row of bucket.summaries) {
         seedReadCursorIfAbsent(bucket, server, row.id, row.lastSeq ?? 0, row.counts?.commodore ?? 0);
         const previous = readBucketTaskforce(bucket, row.id);

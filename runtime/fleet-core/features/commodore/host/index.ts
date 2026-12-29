@@ -234,6 +234,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       canJoin: (id) => entities.ids().includes(id) || rooms?.home.far(id)?.capable === true,
       createsAtFleet: () => rooms?.machine.createsAtFleet() === true,
       isMoved: (id) => rooms?.machine.isMoved(id) === true,
+      names: () => rooms?.home.names() ?? {},
     },
   });
   const isLocal = (id: string) => entities.dirOf(id) !== null;
