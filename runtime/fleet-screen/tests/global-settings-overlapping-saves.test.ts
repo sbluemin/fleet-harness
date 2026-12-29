@@ -22,7 +22,6 @@ const BASE: GlobalSettingsState = {
   consoleStaticPort: null,
   seenFeatureTours: [],
   theme: "dark",
-  sideBarDoubleClickOpen: false,
   lightMotion: false,
   avatarFuzz: 1.05,
   sidebarCommanderAvatar: true,

@@ -1,3 +1,5 @@
+import { useSidebarOrder } from "../../../workbench/client/sidebar/sidebar-state.js";
+import { saveSidebarOrder, sectionedRows } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { FolderIcon, PencilIcon, PlusIcon, TaskforceIcon, TrashIcon } from "./sidebar-menu-icons.js";
 
@@ -34,9 +36,7 @@ import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js"
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, useSidebarOrder, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
-import { saveCommodoreOrder } from "../../../commodore/client/theaters-api.js";
-import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
+import { refreshCommodoreList, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -281,7 +281,7 @@ export function ObjectiveRecordsSideBar({
     ].sort((left, right) => rank(left.id) - rank(right.id));
   }, [commodoreSections, tfSummaries, pendingOrder, sidebarOrder]);
   const hasSections = sidebarSections.layout.sections.length > 0;
-  const sidebarBuckets = commodoreSidebarBuckets(sidebarSections.layout, faces, (face) => face.id);
+  const sidebarBuckets = sectionedRows(sidebarSections.layout, faces, (face) => face.id);
   // 접힌 머리에도 남는 결정 대기 — 사람에게 넘긴 기준·검토·후속이 있는 사령관 UUID. 펼친 목록의 줄과 같은
   // 묶음 판정(`clusterHasPersonDecision`)이라, 채팅을 열어 보고 답 없이 떠나도 머리의 아바타 상태가 유지된다.
   const clusterIndex = useClusterIndex();
@@ -343,11 +343,7 @@ export function ObjectiveRecordsSideBar({
       if (nextTheaterIds.join("\0") === orderedTheaterIdsRef.current.join("\0")) return;
       setOrderError(null);
       setPendingOrder(nextTheaterIds);
-      void saveCommodoreOrder({ commodoreIds: nextTheaterIds }).then((result) => {
-        replaceCommodoreList(result.commodores);
-        replaceSidebarOrder(result.order);
-        setPendingOrder(null);
-      }).catch(() => {
+      void saveSidebarOrder(nextTheaterIds).then(() => { setPendingOrder(null); }).catch(() => {
         setPendingOrder(null);
         setOrderError(t("sidebar.commodore.orderFailed"));
       });

@@ -1,3 +1,4 @@
+import { useSidebarCommands } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { MenuCheckGlyph, ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
@@ -9,7 +10,6 @@ import {
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { useCommodoreSidebarCommands } from "../../../commodore/client/sidebar-sections.js";
 import { MAX_SIDEBAR_SECTION_NAME, type SidebarCommand, type SidebarSection } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { useLongPress } from "../long-press.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
@@ -19,7 +19,7 @@ import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal
 import "./commodore-sidebar-sections.css";
 
 export function useCommodoreSidebarSections() {
-  const commands = useCommodoreSidebarCommands();
+  const commands = useSidebarCommands();
   const [editing, setEditing] = useState<string | null>(null);
   const t = useT();
   const create = async (input: { rowId?: string; afterId?: string }) => {

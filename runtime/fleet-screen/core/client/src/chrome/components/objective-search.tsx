@@ -1,3 +1,5 @@
+import { useSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
@@ -23,8 +25,7 @@ import { openCommodoreConversation } from "../../../../../features/commodore/cli
 import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
 import { highlightIndices } from "../../integration/highlight-indices.js";
 import { bestPaletteMatch, fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
-import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
-import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
+import { useCommodoreList, setZoneCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -219,7 +220,7 @@ export function ObjectiveSearch({
     }
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
   }, [admiralLabel, admiralOtherLabel, text]);
-  const sidebarLayout = useCommodoreSidebarLayout();
+  const sidebarLayout = useSidebarLayout();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
   const zoneCommodoreId = useZoneCommodore();

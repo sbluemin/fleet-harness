@@ -35,7 +35,6 @@ function makeSettings(commodoreChatWidth: GlobalSettingsState["commodoreChatWidt
     experiments: { theWorld: false },
     theme: "dark",
     language: "ko",
-    sideBarDoubleClickOpen: false,
     lightMotion: false,
     avatarFuzz: 0.5,
     sidebarCommanderAvatar: true,

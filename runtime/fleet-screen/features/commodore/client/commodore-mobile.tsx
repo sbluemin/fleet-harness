@@ -1,3 +1,5 @@
+import { useSidebarLayout } from "../../workbench/client/sidebar/sidebar-state.js";
+import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-conversation.js";
 import { ShareStackHost } from "../../../foundation/share-card/index.js";
 import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
@@ -31,8 +33,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-pane
 import { CommodoreMapGlyph } from "./commodore-map/map-toggle.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { clockTime, nextRoutineWord, useCommodoreMongleState } from "./commodore-header.js";
-import { useCommodoreList, useCommodoreSidebarLayout, useMobileCommodoreSelection } from "./commodore-list.js";
-import { commodoreSectionName } from "./sidebar-sections.js";
+import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
@@ -247,7 +248,7 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
   const [failure, setFailure] = useState<string | null>(null);
   const shownFailure = failure ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
   const mongle = useCommodoreMongleState(commodoreId ?? "");
-  const sidebarLayout = useCommodoreSidebarLayout();
+  const sidebarLayout = useSidebarLayout();
   const commodoreSection = commodoreId ? commodoreSectionName(sidebarLayout, commodoreId) : null;
   const mapMode = useCommodoreMapMode(commodoreId);
   // 사령관 대화 화면(세부가 아닌 동안)의 대화 머리에 컨텍스트 칩이 선다.

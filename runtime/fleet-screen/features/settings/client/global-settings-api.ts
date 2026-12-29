@@ -189,8 +189,6 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
     ...(payload.remoteAccess === undefined ? {} : { remoteAccess: payload.remoteAccess }),
     seenFeatureTours: payload.seenFeatureTours,
     theme: payload.theme,
-    // 구서버 응답에는 없다 — 기본은 꺼짐(한 번 클릭으로 열기)이다.
-    sideBarDoubleClickOpen: payload.sideBarDoubleClickOpen === true,
     // 구서버 응답에는 lightMotion 대신 이전 두 필드만 있다 — 하나라도 켜져 있었으면 켠다.
     lightMotion: payload.lightMotion ?? (payload.reduceMotion === true || payload.calmAvatars === true),
     avatarFuzz: sanitizeAvatarFuzz(payload.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,

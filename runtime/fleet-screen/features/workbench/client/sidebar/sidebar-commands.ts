@@ -1,13 +1,27 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
-import type { SidebarCommand, SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { refreshCommodoreList, replaceCommodoreList, replaceCommodoreSidebarLayout, replaceSidebarOrder, useCommodoreSidebarLayout } from "./commodore-list.js";
-import { updateCommodoreSidebar } from "./theaters-api.js";
+import type { ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
+import { SIDEBAR_API_PATH, SIDEBAR_ORDER_API_PATH, type SidebarCommand, type SidebarLayout, type SidebarResponse } from "@fleet-console/protocol/features/workbench/shared/sidebar";
+import { getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { refreshCommodoreList, replaceCommodoreList } from "../../../commodore/client/commodore-list.js";
+import { adoptSidebar, useSidebarLayout } from "./sidebar-state.js";
+
+/** 배치를 바꾼 응답은 목록의 지금 모습을 함께 싣는다. */
+async function change(path: string, body: unknown, server: ServerStore | null): Promise<SidebarResponse> {
+  const response = await requestServer(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, server);
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result?.error ?? "workbench_failed"), { status: response.status });
+  replaceCommodoreList(result.commodores, server);
+  adoptSidebar({ layout: result.sidebarLayout, order: result.order }, server);
+  return result as SidebarResponse;
+}
+
+/** 왼쪽 목록의 행 순서를 저장한다. 사령관과 단체방의 id를 함께 받는다. */
+export const saveSidebarOrder = (rowIds: readonly string[]): Promise<SidebarResponse> => change(SIDEBAR_ORDER_API_PATH, { commodoreIds: rowIds }, getActiveServer());
 
 /** 공통 응답·SSE 합류 규칙으로 섹션 명령을 실행한다. */
-export function useCommodoreSidebarCommands() {
-  const layout = useCommodoreSidebarLayout();
+export function useSidebarCommands() {
+  const layout = useSidebarLayout();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -16,11 +30,7 @@ export function useCommodoreSidebarCommands() {
     const originServer = getActiveServer();
     pending.current = true; setBusy(true); setError(false);
     try {
-      const result = await updateCommodoreSidebar(command, originServer);
-      replaceCommodoreList(result.commodores, originServer);
-      replaceSidebarOrder(result.order, originServer);
-      if (result.sidebarLayout) replaceCommodoreSidebarLayout(result.sidebarLayout, originServer);
-      return result;
+      return await change(SIDEBAR_API_PATH, command, originServer);
     } catch {
       if (originServer === null || getActiveServer() === originServer) setError(true);
       return null;
@@ -44,7 +54,7 @@ export function commodoreSectionName(layout: SidebarLayout, commodoreId: string)
  * 열린 대화에 바로 반영된다. 발화자에 사령관 UUID가 없으면(1:1 대화의 자기 말) 이 대화의 사령관으로 읽는다.
  */
 export function useCommodoreSpeakerSection(conversationCommodoreId: string | null = null): (speaker: ConversationSpeaker) => string | null {
-  const layout = useCommodoreSidebarLayout();
+  const layout = useSidebarLayout();
   return useMemo(() => (speaker: ConversationSpeaker) => {
     if (speaker.kind !== "commodore") return null;
     const id = speaker.commodoreId ?? conversationCommodoreId;
@@ -53,7 +63,7 @@ export function useCommodoreSpeakerSection(conversationCommodoreId: string | nul
 }
 
 /** 원래 행 순서를 보존한다. 섹션이 없으면 제목 없는 평평한 목록 하나를 돌려준다. */
-export function commodoreSidebarBuckets<T>(layout: SidebarLayout, rows: readonly T[], id: (row: T) => string): { id: string | null | undefined; rows: readonly T[] }[] {
+export function sectionedRows<T>(layout: SidebarLayout, rows: readonly T[], id: (row: T) => string): { id: string | null | undefined; rows: readonly T[] }[] {
   if (layout.sections.length === 0) return [{ id: undefined, rows }];
   return [
     ...layout.sections.map((section) => ({ id: section.id, rows: rows.filter((row) => layout.membership[id(row)] === section.id) })),

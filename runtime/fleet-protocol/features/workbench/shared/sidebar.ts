@@ -1,3 +1,5 @@
+import type { CommodoreListResponse } from "../../commodore/shared/contracts/theaters.js";
+
 /**
  * 왼쪽 목록의 섹션 배치 — 좌측 목록 한 줄(사령관 또는 TaskForce)의 소속을 기억한다.
  * `membership` 키와 `move`·`create` 명령의 행 id는 사령관 UUID와 TF UUID를 함께 받는다
@@ -34,3 +36,6 @@ export type SidebarCommand =
   // rowId/targetId 자리에는 사령관 또는 TF의 행 id가 든다. 라우터의 사령관 판정과 헷갈리지 않게
   // 이름이 다르다 — 행 판정은 호스트의 sidebar assert가 맡는다.
   | { op: "move"; rowId: string; sectionId: string | null; targetId?: string | undefined; after?: boolean | undefined };
+
+/** 배치를 바꾼 뒤의 왼쪽 목록. */
+export interface SidebarResponse extends CommodoreListResponse { readonly createdSectionId?: string }

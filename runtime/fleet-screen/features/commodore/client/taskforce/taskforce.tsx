@@ -1,3 +1,4 @@
+import { useCommodoreSpeakerSection } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
@@ -74,7 +75,6 @@ import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceStack } from "./taskforce-stack.js";
 import { TaskforceActivityPanel } from "./taskforce-activity-panel.js";
 import { isTaskforceActivityPanelDockedOpen, subscribeTaskforceActivityPanel } from "./taskforce-activity-panel-store.js";
-import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
 const SURFACE = TASKFORCE_SURFACE_ID;

@@ -1,3 +1,5 @@
+import { useSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { useSidebarCommands } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { commodoreAliasEditor } from "../../integration/commodore-identity.js";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -9,9 +11,8 @@ import { requestTaskforceCreate } from "../../../../../features/commodore/client
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { CommodoreDeleteFlow } from "../../../../../features/commodore/client/commodore-delete-body.js";
 import { announceCommodoreDeletion, subscribeCommodoreLifecycle, wasCommodoreRemoved } from "../../../../../features/commodore/client/commodore-delete-events.js";
-import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList, setZoneCommodore, useCommodoreList, useCommodoreSidebarLayout, useMobileCommodoreSelection, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList, setZoneCommodore, useCommodoreList, useMobileCommodoreSelection, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
-import { useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -223,7 +224,7 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
   };
   useDismissRemovedCommodore(commodoreId, onClose);
   const openAppearance = () => openCommodoreLookSheet(commodoreId, label, alias);
-  const layout = useCommodoreSidebarLayout();
+  const layout = useSidebarLayout();
   const currentSection = layout.sections.find((section) => section.id === layout.membership[commodoreId]);
   const openMove = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreSectionMoveSheet commodoreId={commodoreId} onClose={dismiss} /> });
   return (
@@ -252,7 +253,7 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
 
 function CommodoreSectionMoveSheet({ commodoreId, onClose }: { readonly commodoreId: string; readonly onClose: () => void }) {
   const t = useT();
-  const sections = useCommodoreSidebarCommands();
+  const sections = useSidebarCommands();
   useDismissRemovedCommodore(commodoreId, onClose);
   const current = sections.layout.membership[commodoreId] ?? null;
   const move = async (sectionId: string | null) => {

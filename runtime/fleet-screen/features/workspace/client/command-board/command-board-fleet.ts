@@ -1,3 +1,4 @@
+import { readSidebarLayout, readSidebarOrder, subscribeSidebar } from "../../../workbench/client/sidebar/sidebar-state.js";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -14,7 +15,7 @@ import { getServerAttentionSnapshot } from "../../../../core/client/src/runtime/
 import { getActiveServer, subscribeActiveServer, subscribeServers } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
-import { commodoreListLoaded, readCommodoreList, readCommodoreSidebarLayout, readSidebarOrder, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
+import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { subscribeCommodore, subscribeCommodoreLive } from "../../../commodore/client/commodore-state.js";
 import { readAllObjectives, subscribeObjective } from "../../../objectives/client/objectives-state.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../objectives/shared/objective-clusters.js";
@@ -76,7 +77,7 @@ function readMachine(server: ServerStore | null, lead: ServerStore | null, sourc
   const listed = readCommodoreList(target);
   const named = loaded ? null : getServerAttentionSnapshot(server).roster;
   const order = readSidebarOrder(target);
-  const layout = readCommodoreSidebarLayout(target);
+  const layout = readSidebarLayout(target);
   const roster = keep(rosters, server ?? DETACHED, [lead, off, loaded, listed, named, order, layout], () => {
     const known = loaded || !server ? listed : rosterRows(server);
     return { server, lead: server === null || server === lead, off, order, layout, commodores: off ? known.map((row) => ({ ...row, run: NO_RUN })) : known };
@@ -142,10 +143,10 @@ export function useFlowMachines(): readonly FlowMachine[] {
     };
     const offs = [
       onEveryMachine((server) => {
-        const own = [subscribeCommodoreList(listener, server), subscribeServerConsoleState(server, listener), clusters.subscribe(listener, server)];
+        const own = [subscribeCommodoreList(listener, server), subscribeSidebar(listener, server), subscribeServerConsoleState(server, listener), clusters.subscribe(listener, server)];
         return () => { for (const off of own) off(); };
       }),
-      subscribeCommodoreList(listener), subscribeConsoleState(listener), subscribeObjective(listener), clusters.subscribe(listener),
+      subscribeCommodoreList(listener), subscribeSidebar(listener), subscribeConsoleState(listener), subscribeObjective(listener), clusters.subscribe(listener),
       subscribeActiveServer(listener, { immediate: false }), subscribeFleetLead(listener), subscribeServers(listener), watching.subscribe(listener),
     ];
     return () => {

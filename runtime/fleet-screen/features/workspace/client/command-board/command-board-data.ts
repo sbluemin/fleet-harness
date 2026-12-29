@@ -1,3 +1,4 @@
+import { sectionedRows } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
@@ -8,7 +9,6 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { commodoreSectionLabel } from "../../../commodore/client/commodore-list.js";
-import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore } from "../../../commodore/client/commodore-state.js";
 import { outgoingReference, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -583,7 +583,7 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   }, [owned, sidebarLayout, sidebarOrder, t]);
 
   const sectionBuckets = useMemo<readonly CommandBoardSectionBucket[]>(() => {
-    const rawBuckets = commodoreSidebarBuckets(sidebarLayout, commodores, (item) => item.id);
+    const rawBuckets = sectionedRows(sidebarLayout, commodores, (item) => item.id);
     const sectionNameMap = new Map(sidebarLayout.sections.map((section) => [section.id, section.name]));
     return rawBuckets.map((bucket) => ({
       id: bucket.id,

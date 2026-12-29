@@ -35,7 +35,6 @@ export const DEVICE_DISPLAY_SETTINGS_FIELDS = [
   "sidebarCommanderAvatar",
   "sidebarHideCommanders",
   "taskforceBubbleColor",
-  "sideBarDoubleClickOpen",
   "commodoreChatWidth",
 ] as const;
 

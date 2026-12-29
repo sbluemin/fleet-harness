@@ -1,3 +1,5 @@
+import { useSidebarOrder } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { sectionedRows, useSidebarCommands } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { mobileObjectiveMode } from "./mobile-objective-label.js";
 import { memo, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
@@ -10,7 +12,6 @@ import {
   selectMobileCommodore,
   useCommodoreList,
   useMobileCommodoreSelection,
-  useSidebarOrder,
 } from "../../../../../features/commodore/client/commodore-list.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
@@ -18,7 +19,6 @@ import { useTaskforces } from "../../../../../features/commodore/client/taskforc
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { commodoreSidebarBuckets, useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -143,7 +143,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   const updateReady = useMobileUpdateReady();
   const commodores = useCommodoreList();
   const selectedCommodoreId = useMobileCommodoreSelection();
-  const sections = useCommodoreSidebarCommands();
+  const sections = useSidebarCommands();
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
   const clusterIndex = useClusterIndex();
@@ -192,7 +192,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     ].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length));
   }, [isSplit, commodores, allTaskforces, order]);
   const buckets = useMemo(
-    () => isSplit ? [] : commodoreSidebarBuckets(sections.layout, faces, (face) => face.id),
+    () => isSplit ? [] : sectionedRows(sections.layout, faces, (face) => face.id),
     [isSplit, sections.layout, faces],
   );
   const time = useConversationTime();
