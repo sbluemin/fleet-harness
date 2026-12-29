@@ -285,7 +285,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   return {
     install(deps) {
       const cleanups = [
-        onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); worldLead.onExit(); }),
+        onWorldExitToConsole((server) => { worldLead.onExit(restoreCommandBoardFromWorld(server)); }),
         keepFleetLeadReady(),
         installConsoleExecution(deps),
         admiral.install({ api: fleetLeadApi, consoleEvents: fleetLeadEvents, models: deps.models }),

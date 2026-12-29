@@ -25,6 +25,7 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { refreshCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
+import { openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1559,6 +1560,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     };
     expect(says()).toBe("Home Admiral here");
 
+    // A flow board left open at home is not a place the person picks on the way out of the World.
+    act(() => { openWholeCommandBoard(); });
     // 1) The SSH Commodore opens. The Admiral and the World row stay the home ones, and nothing asks the machine for its own.
     await openSsh();
     expect(says()).toBe("Home Admiral here");

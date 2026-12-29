@@ -25,19 +25,20 @@ const place = (): string => JSON.stringify([
   getConversationSurface() ?? (isConversationStageEmpty() ? null : getConversationSubject()?.id ?? getState().activeObjectiveId),
 ]);
 
-function goBackFromWorld(): void {
+/** `boardRestored`는 월드에 들어가기 전에 대표에 열려 있던 플로우가 되돌아온 것이다. 사람이 고른 곳이 아니다. */
+function goBackFromWorld(boardRestored: boolean): void {
   if (!cameFrom) return;
   // 월드를 내린 뒤에 갈 곳을 여는 자리도 있다. 그 일이 끝난 다음에 본다.
   queueMicrotask(() => {
     if (!cameFrom || getActiveServer() !== getFleetLead()) return;
-    if (isWorldForegroundLifecycle(getWorldStoreSnapshot().lifecycle) || isCommandBoardOpen() || getSettingsModalSnapshot().open) return;
+    if (isWorldForegroundLifecycle(getWorldStoreSnapshot().lifecycle) || isCommandBoardOpen() && !boardRestored || getSettingsModalSnapshot().open) return;
     const { machine, place: before } = cameFrom;
     cameFrom = null;
     if (place() === before) selectActiveServer(machine);
   });
 }
 
-export const worldLead: WorldLeadPort & { readonly onExit: () => void } = {
+export const worldLead: WorldLeadPort & { readonly onExit: (boardRestored: boolean) => void } = {
   isHere: () => getActiveServer() === getFleetLead(),
   subscribe(listener) {
     let release: (() => void) | null = null;
