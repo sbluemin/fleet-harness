@@ -42,6 +42,12 @@ export class PaintedMeshBuilder {
   private readonly normals: number[] = [];
   private readonly colors: number[] = [];
 
+  private readonly uv: number[] | undefined;
+
+  constructor(private readonly plainUv?: number) {
+    if (plainUv !== undefined) this.uv = [];
+  }
+
   add(source: BufferGeometry, matrix: Matrix4 | null, paint: Paint | null, smooth = false): this {
     const geo = source.index ? source.toNonIndexed() : source.clone();
     if (matrix) geo.applyMatrix4(matrix);
@@ -63,6 +69,13 @@ export class PaintedMeshBuilder {
       this.positions.push(x, y, z);
       this.normals.push(nx, ny, nz);
       this.colors.push(scratchColor.r, scratchColor.g, scratchColor.b);
+    }
+    if (this.uv && this.plainUv !== undefined) {
+      // 색 대신 원본 재질을 옮기는 부품만 UV를 복사한다. 단색 도형은 무늬 없는 칸을 쓴다.
+      const uv = paint === null ? geo.getAttribute("uv") : null;
+      for (let i = 0; i < pos.count; i += 1) {
+        this.uv.push(uv ? uv.getX(i) : this.plainUv, uv ? uv.getY(i) : this.plainUv);
+      }
     }
     geo.dispose();
     source.dispose();
@@ -91,6 +104,7 @@ export class PaintedMeshBuilder {
     geo.setAttribute("position", new BufferAttribute(new Float32Array(this.positions), 3));
     geo.setAttribute("normal", new BufferAttribute(new Float32Array(this.normals), 3));
     geo.setAttribute("color", new BufferAttribute(new Float32Array(this.colors), 3));
+    if (this.uv) geo.setAttribute("uv", new BufferAttribute(new Float32Array(this.uv), 2));
     geo.computeBoundingSphere();
     return geo;
   }

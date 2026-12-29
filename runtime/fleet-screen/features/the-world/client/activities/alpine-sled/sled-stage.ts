@@ -18,6 +18,7 @@ import {
   Vector3,
 } from "three";
 
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import {
   PaintedMeshBuilder,
@@ -119,6 +120,22 @@ function addWoodenSled(b: PaintedMeshBuilder, rootMatrix: Matrix4): void {
   b.add(new SphereGeometry(0.055, 7, 6), at(0, 0.42, 0.94), GOLD);
 }
 
+/** 출발문 파일 안의 원점 기준 부품. 주행과 정지 중인 썰매는 같은 형상을 쓴다. */
+type SledParts = Record<"Sled" | "Rack" | "Summit" | "Shelter" | "SummitArrow" | "ShelterArrow", BufferGeometry>;
+
+function sledParts(scene: Group): SledParts {
+  const geometry = (name: keyof SledParts): BufferGeometry => {
+    const mesh = scene.getObjectByName(name);
+    if (!(mesh instanceof Mesh)) throw new Error(`Missing sled part: ${name}`);
+    return mesh.geometry;
+  };
+  return {
+    Sled: geometry("Sled"), Rack: geometry("Rack"),
+    Summit: geometry("Summit"), Shelter: geometry("Shelter"),
+    SummitArrow: geometry("SummitArrow"), ShelterArrow: geometry("ShelterArrow"),
+  };
+}
+
 /** 썰매 거치대 + 대기 중인 목재 눈썰매 2대. */
 function addSledDock(
   b: PaintedMeshBuilder,
@@ -127,11 +144,20 @@ function addSledDock(
   yaw: number,
   groundAt: (x: number, z: number) => number,
   accentColor: number,
+  parts?: SledParts,
 ): void {
   const y = groundAt(lx, lz);
   const base = transformOf(lx, y, lz, yaw);
   const at = (x: number, ly: number, z: number, ry = 0, pitch = 0, roll = 0): Matrix4 =>
     base.clone().multiply(transformOf(x, ly, z, ry, 1, 1, 1, pitch, roll));
+
+  if (parts) {
+    b.add(parts.Rack.clone(), base, null, true);
+    b.add(accentColor === FLAG_BLUE ? parts.Summit : parts.Shelter, base, null, true);
+    b.add(parts.Sled.clone(), at(-0.36, 0.12, 0.18, 0.16), null, true);
+    b.add(parts.Sled.clone(), at(0.46, 0.42, -0.22, -0.25, -0.82), null, true);
+    return;
+  }
 
   // 목재 데크 발판
   b.add(new BoxGeometry(2.4, 0.14, 1.6), at(0, 0.05, 0), TIMBER_DARK);
@@ -190,7 +216,7 @@ function addBannerArch(
 }
 
 /** 대피소 갈림길(s=271)의 2방향 화살표 이정표 — 두 길 사이 V자 섬(s=264, side=-4.2)에 세워 어느 길도 가로막지 않는다. */
-function addForkSignpost(b: PaintedMeshBuilder, groundAt: (x: number, z: number) => number): void {
+function addForkSignpost(b: PaintedMeshBuilder, groundAt: (x: number, z: number) => number, parts?: SledParts): void {
   const p = besideTrail(SLED_FORK_S - 7, -4.2);
   const y = groundAt(p.x, p.z);
   b.post(p.x, y - 0.3, p.z, 2.7, 0.11, TIMBER_DARK);
@@ -198,13 +224,17 @@ function addForkSignpost(b: PaintedMeshBuilder, groundAt: (x: number, z: number)
 
   // 왼쪽(서쪽 활강로, -X 방향): 붉은 화살표
   const westYaw = Math.atan2(-1, -0.08);
-  b.box(p.x - 0.45, y + 2.02, p.z - 0.03, 0.10, 0.32, 1.05, FLAG_RED, westYaw);
+  const west = transformOf(p.x - 0.45, y + 2.02, p.z - 0.03, westYaw);
+  if (parts) b.add(parts.ShelterArrow, west, null, true);
+  else b.add(new BoxGeometry(0.10, 0.32, 1.05), west, FLAG_RED);
   b.add(new ConeGeometry(0.24, 0.34, 4).rotateX(Math.PI / 2), transformOf(p.x - 1.08, y + 2.02, p.z - 0.08, westYaw), FLAG_RED);
 
   // 직진/오른쪽(산길 본선, 북쪽 -Z 방향): 파란 화살표
   const north = sampleDownhillTrailPoint(SLED_FORK_S, 0);
   const trailYaw = north.yaw;
-  b.box(p.x + north.fwdX * 0.45, y + 1.56, p.z + north.fwdZ * 0.45, 0.10, 0.32, 1.05, FLAG_BLUE, trailYaw);
+  const straight = transformOf(p.x + north.fwdX * 0.45, y + 1.56, p.z + north.fwdZ * 0.45, trailYaw);
+  if (parts) b.add(parts.SummitArrow, straight, null, true);
+  else b.add(new BoxGeometry(0.10, 0.32, 1.05), straight, FLAG_BLUE);
   b.add(
     new ConeGeometry(0.24, 0.34, 4).rotateX(Math.PI / 2),
     transformOf(p.x + north.fwdX * 1.08, y + 1.56, p.z + north.fwdZ * 1.08, trailYaw),
@@ -350,20 +380,24 @@ function addTrailSlalomPoles(b: PaintedMeshBuilder, groundAt: (x: number, z: num
   }
 }
 
-export function buildAlpineSledCourseGeometry(groundAt: (lx: number, lz: number) => number): BufferGeometry {
-  const b = new PaintedMeshBuilder();
+export function buildAlpineSledCourseGeometry(
+  groundAt: (lx: number, lz: number) => number,
+  parts?: SledParts,
+): BufferGeometry {
+  // 공용 그림 오른쪽 아래의 흰 칸. 빙판과 눈에는 나뭇결이 묻지 않는다.
+  const b = new PaintedMeshBuilder(parts ? 1008 / 1024 : undefined);
 
   // 1) 정상 출발대 (s = 440, 전망대 돌바닥 남쪽 들머리)
   const summitStart = sampleDownhillTrailPoint(SLED_SUMMIT_START_S, 0);
-  addSledDock(b, SLED_SUMMIT_DOCK.x, SLED_SUMMIT_DOCK.z, summitStart.yaw - 0.55, groundAt, FLAG_BLUE);
+  addSledDock(b, SLED_SUMMIT_DOCK.x, SLED_SUMMIT_DOCK.z, summitStart.yaw - 0.55, groundAt, FLAG_BLUE, parts);
   const summitLeft = besideTrail(SLED_SUMMIT_START_S, -2.6);
   const summitRight = besideTrail(SLED_SUMMIT_START_S, 2.6);
   addBannerArch(b, summitLeft, summitRight, 3.2, groundAt, FLAG_BLUE, CREAM);
 
   // 2) 대피소 출발대 + 갈림길 표지
   const shelterStart = sampleDownhillTrailPoint(SLED_FORK_S + 5, 0);
-  addSledDock(b, SLED_SHELTER_DOCK.x, SLED_SHELTER_DOCK.z, shelterStart.yaw + 0.45, groundAt, FLAG_RED);
-  addForkSignpost(b, groundAt);
+  addSledDock(b, SLED_SHELTER_DOCK.x, SLED_SHELTER_DOCK.z, shelterStart.yaw + 0.45, groundAt, FLAG_RED, parts);
+  addForkSignpost(b, groundAt, parts);
 
   // 3) 서쪽 나무 활강로 + 서쪽 들판 도착 아치
   addWestTimberChute(b, groundAt);
@@ -409,22 +443,6 @@ export function createAlpineSledStage(
   gateRoot.position.set(alpine.x + gate.x, groundAt(gate.x, gate.z), alpine.z + gate.z);
   gateRoot.rotation.y = gate.yaw;
   root.add(gateRoot);
-  let disposed = false;
-  void loadNavalModel(worldAsset("activities/alpine-sled/start-gate.glb.gz")).then(({ scene }) => {
-    if (disposed) {
-      disposeObjectTree(scene);
-      return;
-    }
-    scene.traverse((part) => {
-      if (!(part instanceof Mesh)) return;
-      part.material.dispose();
-      part.material = createAlpineSolidMaterial();
-      applyAlpineTimber(part.material);
-      part.castShadow = part.receiveShadow = true;
-    });
-    gateRoot.add(scene);
-  }).catch((error: unknown) => console.warn("[the-world] Failed to load sled gate", error));
-
   // 주행용 썰매 메쉬 (탑승 시에만 표시, 0-GC)
   const sledGeo = buildActiveSledGeometry();
   const sledMesh = new Mesh(sledGeo, solidMat);
@@ -434,6 +452,35 @@ export function createAlpineSledStage(
   sledMesh.visible = false;
   root.add(sledMesh);
 
+  let detail: { course: BufferGeometry; sled: BufferGeometry; material: MeshStandardMaterial } | undefined;
+  let disposed = false;
+  void loadNavalModel(worldAsset("activities/alpine-sled/start-gate.glb.gz")).then(({ scene }) => {
+    if (disposed) {
+      disposeObjectTree(scene);
+      return;
+    }
+    const arch = scene.getObjectByName("StartGate");
+    if (!(arch instanceof Mesh)) throw new Error("Missing sled start gate");
+    const parts = sledParts(scene);
+    const course = buildAlpineSledCourseGeometry(groundAt, parts);
+    const material = createAlpineSolidMaterial();
+    applyStorybookAtlas(material);
+    detail = { course, sled: parts.Sled, material };
+    // 원본 파트에서 필요한 형상만 남기고 나머지는 정리한다.
+    disposeObjectTree(scene, { skipGeometries: new Set([parts.Sled, arch.geometry]) });
+    arch.material = createAlpineSolidMaterial();
+    applyAlpineTimber(arch.material);
+    arch.castShadow = arch.receiveShadow = true;
+    gateRoot.add(arch);
+    sledMesh.geometry = parts.Sled;
+    sledMesh.material = material;
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load sled gate", error));
+
+  const fork = besideTrail(SLED_FORK_S - 7, -4.2);
+  const nearDock = (x: number, z: number, limit: number): boolean =>
+    (x - SLED_SUMMIT_DOCK.x) ** 2 + (z - SLED_SUMMIT_DOCK.z) ** 2 < limit
+    || (x - SLED_SHELTER_DOCK.x) ** 2 + (z - SLED_SHELTER_DOCK.z) ** 2 < limit
+    || (x - fork.x) ** 2 + (z - fork.z) ** 2 < limit;
   let sprayCooldown = 0;
 
   return {
@@ -445,6 +492,15 @@ export function createAlpineSledStage(
       hideDistance: alpine.radius + 95,
     },
     update(frame: WorldActivityEngineFrame) {
+      // 근경과 원경이 메쉬 하나를 공유한다. 경계에 5m의 여유를 둬 전환이 반복되지 않게 한다.
+      if (detail) {
+        const detailed = courseMesh.geometry === detail.course;
+        const near = nearDock(frame.cameraX - alpine.x, frame.cameraZ - alpine.z, detailed ? 50 ** 2 : 45 ** 2);
+        if (near !== detailed) {
+          courseMesh.geometry = near ? detail.course : courseGeo;
+          courseMesh.material = near ? detail.material : solidMat;
+        }
+      }
       const riding = rideVisual.active && ctx.getActiveRideId() === ALPINE_SLED_RIDE_ID && rideVisual.pose !== null;
       const dared = challenge.sim !== null ? challenge.pose : null;
       sledMesh.visible = riding || dared !== null;
@@ -475,6 +531,9 @@ export function createAlpineSledStage(
     dispose() {
       disposed = true;
       disposeObjectTree(gateRoot);
+      detail?.course.dispose();
+      detail?.sled.dispose();
+      detail?.material.dispose();
       courseGeo.dispose();
       sledGeo.dispose();
       solidMat.dispose();
