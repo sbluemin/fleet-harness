@@ -1,4 +1,4 @@
-import { type BufferGeometry, Color, GLSL3, type Group, InstancedMesh, Mesh, Object3D, ShaderMaterial } from "three";
+import { Color, GLSL3, type Group, Mesh, Object3D, ShaderMaterial } from "three";
 
 import { disposeObjectTree } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
@@ -7,12 +7,15 @@ import { hash2, smoothstep } from "../scene/scene-math.js";
 import type { FarSkyUniforms } from "./far-sky-uniforms.js";
 import { WORLD_OUTER_GAZEBO_POS, WORLD_OUTER_LIGHTHOUSE_POS, WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { rimLandAt, rimWoodCover } from "./rim-hills.js";
+import { createTreeLevels, type PlantedTrees, type TreeLevels } from "./tree-levels.js";
 
 /** 앞 능선을 덮는 숲. 나무 여러 그루를 한 무리로 묶은 Blender 모델을 방위별로 나눠 보이는 쪽만 그린다. */
 const SECTORS = 10;
 const SPACING = 13;
 const INNER = WORLD_PLAY_RADIUS + 14;
 const OUTER = WORLD_PLAY_RADIUS + 210;
+/** 자세한 무리를 그리는 거리. 걸어서 다가갈 수 있는 안쪽 무리만 든다. */
+const NEAR_DISTANCE = 85;
 
 // 장면 조명을 읽지 않으므로 낮밤에 등불 수가 달라져도 셰이더를 다시 만들지 않는다.
 const VERTEX = /* glsl */ `
@@ -24,7 +27,8 @@ void main() {
   vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
   vNormalW = normalize(mat3(instanceMatrix) * normal);
-  vLeaf = color.rgb * instanceColor;
+  // 정점 색의 rgb는 명암의 절반 값, a는 잎 1 · 줄기 0이다.
+  vLeaf = color.rgb * 2.0 * mix(vec3(0.235, 0.140, 0.092), instanceColor, color.a);
   gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
@@ -71,6 +75,8 @@ interface Stand {
 }
 
 export interface RimWoods {
+  /** 카메라 둘레의 무리를 자세한 모양으로 바꾼다. */
+  update(camX: number, camZ: number): void;
   dispose(): void;
 }
 
@@ -117,7 +123,7 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
   });
-  const meshes: InstancedMesh[] = [];
+  const woods: TreeLevels[] = [];
   let disposed = false;
 
   async function mount(): Promise<void> {
@@ -129,30 +135,29 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
     const stands = chooseStands(groundY);
     const dummy = new Object3D();
     const color = new Color();
-    scene.updateMatrixWorld(true);
     for (const kind of ["Pines", "Broad"] as const) {
-      const source = scene.getObjectByName(kind);
-      if (!(source instanceof Mesh)) continue;
-      source.material.dispose();
-      const geometry = source.geometry as BufferGeometry;
-      const unit = source.scale.x;
-      for (const sector of stands[kind]) {
-        if (sector.length === 0) continue;
-        const mesh = new InstancedMesh(geometry, material, sector.length);
-        mesh.name = `rim-woods-${kind}`;
-        sector.forEach((stand, index) => {
+      const [near, far] = [scene.getObjectByName(`${kind}Near`), scene.getObjectByName(kind)];
+      if (!(near instanceof Mesh && far instanceof Mesh)) throw new Error(`Missing ${kind}`);
+      near.material.dispose();
+      far.material.dispose();
+      const groups = stands[kind].filter((sector) => sector.length > 0).map((sector) => {
+        const trees: PlantedTrees = { matrices: [], colors: [] };
+        for (const stand of sector) {
           dummy.position.set(stand.x, stand.y, stand.z);
           dummy.rotation.y = stand.turn;
-          dummy.scale.setScalar(stand.size * unit);
+          dummy.scale.setScalar(stand.size);
           dummy.updateMatrix();
-          mesh.setMatrixAt(index, dummy.matrix);
-          mesh.setColorAt(index, color.setHex(stand.leaf).multiplyScalar(stand.tone));
-        });
-        mesh.computeBoundingSphere();
-        mesh.matrixAutoUpdate = false;
-        meshes.push(mesh);
-        root.add(mesh);
-      }
+          trees.matrices.push(...dummy.matrix.elements);
+          color.setHex(stand.leaf).multiplyScalar(stand.tone);
+          trees.colors.push(color.r, color.g, color.b);
+        }
+        return trees;
+      });
+      const levels = createTreeLevels({ near: near.geometry, far: far.geometry }, material, groups, NEAR_DISTANCE);
+      for (const mesh of levels.far) mesh.name = `rim-woods-${kind}`;
+      levels.near.name = `rim-woods-${kind}-near`;
+      woods.push(levels);
+      root.add(...levels.far, levels.near);
     }
   }
   if (typeof Image !== "undefined") {
@@ -160,13 +165,12 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
   }
 
   return {
+    update(camX, camZ) {
+      for (const levels of woods) levels.update(camX, camZ);
+    },
     dispose() {
       disposed = true;
-      for (const mesh of meshes) {
-        mesh.removeFromParent();
-        mesh.geometry.dispose();
-        mesh.dispose();
-      }
+      for (const levels of woods) levels.dispose();
       material.dispose();
     },
   };
