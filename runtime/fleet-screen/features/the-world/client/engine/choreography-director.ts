@@ -449,6 +449,7 @@ export interface ChoreographyDirector {
 
 const flatGround = () => 0;
 const MAX_PARTICLES = 384;
+const MAX_ACTOR_SEPARATION = 1.62;
 
 export function createChoreographyDirector(scene: Scene, layout?: DutyFlightLayout): ChoreographyDirector {
   const fxGroup = new Group();
@@ -5999,11 +6000,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
           if (b.flightAlt > 1.2 || lockedFormationFlags[j] === 1) continue;
+          // 앞선 쌍의 밀림이 반영된 현재 위치에서 최대 이격 거리 밖의 쌍을 거른다.
           const dx = b.x - a.x;
+          if (Math.abs(dx) >= MAX_ACTOR_SEPARATION) continue;
           const dz = b.z - a.z;
+          if (Math.abs(dz) >= MAX_ACTOR_SEPARATION) continue;
           const d = Math.hypot(dx, dz);
           const crowd = Math.max(localCrowdCounts[i]!, localCrowdCounts[j]!);
-          const minSep = crowd <= 1 ? 1.62 : crowd === 2 ? 1.52 : 1.44;
+          const minSep = crowd <= 1 ? MAX_ACTOR_SEPARATION : crowd === 2 ? 1.52 : 1.44;
           if (d > 0.001 && d < minSep) {
             const nx = dx / d;
             const nz = dz / d;
