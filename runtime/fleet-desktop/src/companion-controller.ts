@@ -937,7 +937,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const winNeedsHitPoll = (): boolean => talk.form === "quick" && quickBubbles.length > 0;
 
   /** 패널에서는 카드와 펼친 목록만 누를 수 있고, 나머지 투명한 자리는 뒤 앱의 것이다. */
-  const applyChatHits = (): void => {
+  const applyChatHits = (reason: "layout" | "poll" = "layout"): void => {
     const panel = screen?.panel;
     if (!panel || panel.isDestroyed() || chatWindow !== panel) return;
     if (platform === "win32") {
@@ -954,6 +954,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         chatPassthrough = !chatOpen;
         panel.setIgnoreMouseEvents(chatPassthrough);
       }
+      // 커서 이동은 클릭 통과만 바꾼다. 퀵 입력과 말풍선의 창 모양은 배치가 바뀔 때 맞춘다.
+      if (reason === "poll" && pollHits) return;
       if (!chatOpen && deckFoldTimer === null && quickFoldTimer === null) return;
       const { width: roomWidth, height: roomHeight } = placedRoom ?? workArea;
       const clip = (rect: CompanionBounds): CompanionBounds => {
@@ -993,7 +995,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       stopChatHits();
       return;
     }
-    chatPassthroughTimer ??= setInterval(applyChatHits, CHAT_PASSTHROUGH_POLL_MS);
+    chatPassthroughTimer ??= setInterval(() => applyChatHits("poll"), CHAT_PASSTHROUGH_POLL_MS);
   };
 
   const currentState = (): CompanionStateSnapshot => {
