@@ -1,4 +1,4 @@
-import { Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector4 } from "three";
+import { type BufferGeometry, Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
@@ -73,6 +73,8 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
       root.add(pickup);
       pickup.scale.setScalar(2.2);
       let finish: ShaderMaterial | undefined;
+      const details = new Map<BufferGeometry, number>();
+      let close = true;
       let requested = false;
       let disposed = false;
       return {
@@ -91,10 +93,23 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
                 if (!(child instanceof Mesh)) return;
                 child.material.dispose();
                 child.material = material;
+                const count = child.geometry.userData["farIndexCount"];
+                if (typeof count === "number" && count > 0 && count % 3 === 0 && count < (child.geometry.index?.count ?? 0)) {
+                  details.set(child.geometry, count);
+                }
               });
               finish = material;
               pickup.add(scene);
             }, () => { /* The nearby gather prompt still works if the model cannot load. */ });
+          }
+          // Tiny beads and highlights follow the silhouette in the index buffer.
+          if (details.size) {
+            const distanceSq = (frame.cameraX - x) ** 2 + (frame.cameraZ - z) ** 2;
+            const near = distanceSq < (close ? 30 * 30 : 26 * 26);
+            if (close !== near) {
+              close = near;
+              for (const [geometry, count] of details) geometry.setDrawRange(0, close ? Infinity : count);
+            }
           }
           // Dim less than the ground so a pickup still reads as one at night.
           if (finish) finish.uniforms.night!.value = frame.night * 0.55;
