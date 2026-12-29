@@ -15,7 +15,7 @@ import {
 } from "../../../../../features/commodore/client/commodore-list.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useMobileTaskforces } from "../../../../../features/commodore/client/taskforce/mobile-taskforces.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
@@ -156,7 +156,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   const commodores = useCommodoreList();
   const selectedCommodoreId = useMobileCommodoreSelection();
   const sections = useSidebarCommands();
-  const allTaskforces = useTaskforces();
+  const allTaskforces = useMobileTaskforces();
   const order = useSidebarOrder();
   const clusterIndex = useClusterIndex();
   const { clusters } = clusterIndex;

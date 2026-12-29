@@ -12,7 +12,7 @@ import {
   commodoreSectionLabel,
   useCommodoreList,
 } from "../../../../../features/commodore/client/commodore-list.js";
-import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useMobileTaskforces } from "../../../../../features/commodore/client/taskforce/mobile-taskforces.js";
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { KeyedAvatar, useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { useLongPress } from "@fleet-console/ui/long-press";
@@ -67,7 +67,7 @@ export function MobileFoldList({
 }: MobileFoldListProps) {
   const t = useT(true);
   const commodores = useCommodoreList();
-  const allTaskforces = useTaskforces();
+  const allTaskforces = useMobileTaskforces();
   const order = useSidebarOrder();
   const sections = useSidebarCommands();
   const attentionRows = useMobileAttentionRows();

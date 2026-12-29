@@ -73,7 +73,7 @@ vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
 }));
 
 import { getShortcutOverrides } from "../core/client/src/integration/shortcut-bindings.js";
-import { ensureServerSseConnected } from "../core/client/src/integration/objective-records-sse.js";
+import { ensureServerSseConnected, subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import { getState as getConsoleState, notifyConsoleStoreActiveServerChanged } from "../core/client/src/integration/store.js";
 import {
   bindActiveServerForTest,
@@ -155,6 +155,7 @@ import {
   useTaskforce,
   useTaskforces,
 } from "../features/commodore/client/taskforce/state.js";
+import { useMobileTaskforces } from "../features/commodore/client/taskforce/mobile-taskforces.js";
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import {
   ComputerScreenShareProvider,
@@ -1100,6 +1101,43 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     uninstallA = installTaskforces(makeDeps());
     cleanups.push(() => uninstallA());
+  });
+
+  it("loads the home rooms on a phone starting on a machine and keeps only its distinct local rooms", async () => {
+    const room = (id: string, name: string) => ({ id, name, topic: name, members: [], createdAt: 100, lastSeq: 1, judging: [], counts: { person: 0, commodore: 0 } });
+    const home = createFakeServerConnection({
+      id: "home", onRequest: (path) => path.endsWith("/taskforce/list")
+        ? Response.json({ taskforces: [room("shared", "Harbor")] })
+        : new Response(null, { status: 404 }),
+    });
+    const machine = createFakeServerConnection({
+      id: "box", kind: "remote", accessPath: "ssh",
+      onRequest: () => Response.json({ taskforces: [room("shared", "Old copy"), room("local", "Dock")] }),
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home, machine], home });
+    const registry = createServerStoreRegistry({ connections: slots.connections, screenStorage: testStorage!.storage });
+    registry.select(machine.id);
+    const controller = createActiveServerController(registry);
+    cleanups.push(() => { controller.dispose(); registry.disposeAll(); });
+    cleanups.push(bindScreenSlotsForTest(slots), bindActiveServerController(controller));
+    cleanups.push(installTaskforces({
+      api: { fetch: requestServer },
+      consoleEvents: { subscribe: subscribeLiveConsoleChannel, onReconnect: subscribeLiveConsoleReconnect },
+    } as unknown as CommodoreClientDeps));
+    const probe = mountProbe(useMobileTaskforces);
+    const names = () => probe.current().map((row) => row.name);
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(home.openStreams.size).toBe(1);
+        expect(names()).toEqual(["Harbor", "Dock"]);
+      });
+    });
+    await act(async () => home.emitEvent("commodore", JSON.stringify({
+      op: "taskforce-state", taskforceId: "shared", state: room("shared", "Updated"),
+    })));
+    expect(names()).toEqual(["Updated", "Dock"]);
+    act(() => home.status.set("reconnecting"));
+    expect(names()).toEqual(["Updated", "Dock"]);
   });
 
   it("retains the-world:state per-server keys (including auroraEnabled) per server, shares 7 device prefs across servers, and isolates timers and reset", async () => {
