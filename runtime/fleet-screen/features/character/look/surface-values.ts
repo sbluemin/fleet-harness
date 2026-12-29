@@ -5,8 +5,7 @@
  * - `actor`: 더 월드와 바탕화면을 걸어 다니는 몸
  *
  * 모습을 맞추려면 여기서 두 값을 같게 한다. 값은 셰이더에 그대로 들어가는 GLSL 글이다.
- * 모양 자체가 다른 것은 퀘이커 기본 모자(`hat-glsl.ts`의 `QUAKER_DEFAULT_CAP_GLSL`)와 작업 소품(각 셰이더의
- * `mapActivityProps`·`mapWorldActivityProps`)이다.
+ * 모양 자체가 다른 것은 작업 소품(각 셰이더의 `mapActivityProps`·`mapWorldActivityProps`)이다.
  */
 
 /** 제독 망토. 바람 세기는 아바타에서는 상태가, 걸어 다니는 몸에서는 이동 속도가 정한다. */
@@ -26,9 +25,3 @@ export const QUAKER_BLUSH_SIZE = { portrait: "vec2(0.095, 0.058)", actor: "vec2(
 
 /** 탐험가 모자의 챙. 작은 제독 아바타는 걸어 다니는 몸과 같은 모자를 쓴다. */
 export const EXPLORER_BRIM = { portrait: "vec3(0.66, 0.055, 0.62)", actor: "vec3(0.68, 0.055, 0.64)" } as const;
-
-/** 몽글이 사령관 표식. 아바타는 큰 별 배지, 걸어 다니는 몸은 옆에 떠 있는 작은 별 장식이다. */
-export const COMMODORE_MARK = {
-  portrait: { at: "vec3(-0.56, 0.54, 0.22)", size: "vec3(0.185, 0.185, 0.068)" },
-  actor: { at: "vec3(-0.47, 0.44 + charmBob + rig.hatBounce * 0.45, 0.18)", size: "vec3(0.105, 0.105, 0.052)" },
-} as const;

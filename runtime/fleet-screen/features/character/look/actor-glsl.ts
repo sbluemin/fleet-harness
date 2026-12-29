@@ -13,9 +13,10 @@ import {
   TO_LINEAR_GLSL,
   type StarGestures,
 } from "./body-glsl.js";
-import { ACTOR_SANTA_HAT_GLSL, ADMIRAL_HATS_SDF_GLSL, QUAKER_DEFAULT_CAP_GLSL } from "./hat-glsl.js";
+import { ACTOR_SANTA_HAT_GLSL, ADMIRAL_HATS_SDF_GLSL } from "./hat-glsl.js";
+import { COMMODORE_BADGE_GLSL, QUAKER_CAP_GLSL, QUAKER_CLOTH_GLSL, QUAKER_INSIGNIA_GLSL } from "./insignia-glsl.js";
 import { MONGLE_BODY_GLSL, MONGLE_SDF_MATH_GLSL } from "./mongle-glsl.js";
-import { ADMIRAL_CAPE_VALUES, ADMIRAL_FACE_VALUES, COMMODORE_MARK, QUAKER_BLUSH_SIZE } from "./surface-values.js";
+import { ADMIRAL_CAPE_VALUES, ADMIRAL_FACE_VALUES, QUAKER_BLUSH_SIZE } from "./surface-values.js";
 
 /** 걸어 다니는 3D 몸(더 월드·바탕화면)의 셰이더. 몸은 `ACTOR_KIND`(0=몽글이, 1=퀘이커, 2=제독)마다 따로 컴파일한다. */
 
@@ -231,75 +232,14 @@ ${ADMIRAL_HATS_SDF_GLSL}
 ${ACTOR_SANTA_HAT_GLSL}
 #endif
 
+#if ACTOR_KIND == 0
+${COMMODORE_BADGE_GLSL}
+#endif
+
 #if ACTOR_KIND == 1
-${QUAKER_DEFAULT_CAP_GLSL.actor}
+${QUAKER_CAP_GLSL}
 
-// 진급 퀘이커 3종 상시 개별 휘장(목·가슴 영역에 배치해 들꽃 화관 등 모든 선물 모자·우산과 무충돌).
-vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
-  if (uQuaker == 1) {
-    // 토리: 좌측 상단 가슴 에메랄드 쌍잎 브로치(솜털 밖으로 또렷하게 안착)
-    vec3 ip = pq - vec3(-0.145, -0.445, 0.358);
-    ip.xz = rot2(-0.28) * ip.xz;
-    vec3 lfA = ip - vec3(-0.040, 0.028, 0.012); lfA.xy = rot2(0.54) * lfA.xy;
-    vec3 lfB = ip - vec3( 0.042, 0.014, 0.014); lfB.xy = rot2(-0.60) * lfB.xy;
-    float leaves = min(
-      sdEllipsoid(lfA, vec3(0.082, 0.038, 0.028)),
-      sdEllipsoid(lfB, vec3(0.070, 0.034, 0.026))
-    );
-    float pin = sdSphere(ip - vec3(0.0, -0.010, 0.030), 0.023);
-    res = opU(res, vec2(leaves * sMin, 16.0));
-    res = opU(res, vec2(pin * sMin, 4.0));
-  } else if (uQuaker == 2) {
-    // 보리: 크림 가슴 위 진홍 로제트 바탕 + 정교한 금빛 앵커 브로치(솜털 밖으로 선명하게 돌출)
-    vec3 bp = pq - vec3(0.0, -0.445, 0.382);
-    float medallion = sdEllipsoid(bp, vec3(0.106, 0.106, 0.036));
-    vec3 ribbon = vec3(abs(bp.x), bp.yz) - vec3(0.044, -0.105, -0.006);
-    ribbon.xy = rot2(0.24) * ribbon.xy;
-    float tails = sdRoundBox(ribbon, vec3(0.012, 0.043, 0.003), 0.017);
-    res = opU(res, vec2(min(medallion, tails) * sMin, 16.0));
-
-    vec3 ap = bp - vec3(0.0, 0.004, 0.038);
-    float shaft = sdCapsule(ap, vec3(0.0, -0.056, 0.0), vec3(0.0, 0.048, 0.0), 0.013);
-    float crossB = sdCapsule(ap, vec3(-0.042, 0.022, 0.0), vec3(0.042, 0.022, 0.0), 0.011);
-    float ringTop = sdSphere(ap - vec3(0.0, 0.058, 0.0), 0.017);
-    float fx = clamp(ap.x, -0.050, 0.050);
-    float fy = -0.056 + (fx * fx) * 14.0;
-    float fluke = length(ap - vec3(fx, fy, 0.0)) - 0.012;
-    float anchor = min(min(shaft, crossB), min(ringTop, fluke));
-    res = opU(res, vec2(anchor * sMin, 4.0));
-  } else {
-    // 도리: 목선 전체를 부드럽게 감싸는 하늘빛 스카프 + 우측 매듭 + 등 뒤로 흩날리는 스카프 자락(앞·옆·뒤 모두 식별)
-    vec3 sp = pq - vec3(0.0, -0.370, 0.0);
-    float rEll = length(sp.xz / vec2(0.462, 0.442));
-    float ringWave = 0.020 * sp.x * sp.z / max(dot(sp.xz, sp.xz), 1e-6);
-    vec2 qRing = vec2((rEll - 1.0) * 0.44, sp.y + ringWave);
-    float collar = (length(qRing) - 0.064) * 0.85;
-    float knot = sdEllipsoid(pq - vec3(0.31, -0.400, 0.29), vec3(0.078, 0.064, 0.068));
-
-    float sway = sin(t * 2.5) * 0.026;
-    // 등 뒤 오른쪽 어깨를 따라 부드럽게 흘러내리는 2갈래 스카프 꼬리
-    vec3 t1 = pq - vec3(0.24 + sway * 0.4, -0.53, -0.38 - sway * 0.3);
-    t1.xy = rot2(-0.18 + sway * 1.4) * t1.xy;
-    t1.yz = rot2(0.32) * t1.yz;
-    float tail1 = sdRoundBox(t1, vec3(0.063, 0.146, 0.009), 0.029) * 0.80;
-
-    vec3 t2 = pq - vec3(0.13 - sway * 0.3, -0.56, -0.42 + sway * 0.2);
-    t2.xy = rot2(0.12 - sway * 1.1) * t2.xy;
-    t2.yz = rot2(0.38) * t2.yz;
-    float tail2 = sdRoundBox(t2, vec3(0.052, 0.120, 0.008), 0.026) * 0.80;
-
-    // 앞면 짧은 매듭 꼬리
-    vec3 tf = pq - vec3(0.28, -0.49, 0.34);
-    tf.xy = rot2(-0.25) * tf.xy;
-    tf.yz = rot2(-0.18) * tf.yz;
-    float tailF = sdRoundBox(tf, vec3(0.048, 0.086, 0.016), 0.016) * 0.85;
-
-    float scarf = smin(collar, knot, 0.038);
-    scarf = min(scarf, min(tailF, min(tail1, tail2)));
-    res = opU(res, vec2(scarf * sMin, 16.0));
-  }
-  return res;
-}
+${QUAKER_INSIGNIA_GLSL}
 #endif
 
 #if ACTOR_KIND == 1
@@ -602,16 +542,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float giftY = (uGiftHat == 1) ? (topY + 0.01) : ((uGiftHat == 4) ? (topY - 0.01) : (topY - 0.03));
     res = mapAdmiralHats(res, q - vec3(0.0, giftY, 0.0), rig.hatBounce, sMin, uGiftHat);
   } else if (uRole == 0 && (uGiftHat < 0 || uGiftHat == 3)) {
-    float charmBob = sin(t * 2.35) * 0.028;
-    vec3 sp = q - ${COMMODORE_MARK.actor.at};
-    sp.yz = rot2(0.06 + sin(t * 1.8) * 0.04) * sp.yz;
-    sp.xz = rot2(-0.22 + cos(t * 1.6) * 0.05) * sp.xz;
-    // 솜털 캐릭터와 어우러지는 은은한 소형 별빛 참 + 미세 위성 반짝임(mId 10은 호버 외곽선 번짐 제외)
-    float charm = sdEllipsoid(sp, ${COMMODORE_MARK.actor.size});
-    vec3 mp = sp - vec3(-0.115, 0.095 + sin(t * 3.1 + 1.2) * 0.018, -0.02);
-    float mote = sdSphere(mp, 0.026);
-    res = opU(res, vec2(charm * sMin, 4.0));
-    res = opU(res, vec2(mote * sMin, 10.0));
+    res = opU(res, vec2(sdCommodoreBadge(q) * sMin, 4.0));
   } else if (uRole == 1) {
     float topY = shapeCrownY(uShape);
     vec3 tip = vec3(sin(t * 3.0) * 0.04, topY + 0.27 + rig.hatBounce * 0.5, 0.0);
@@ -646,6 +577,9 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 #endif
 
 ${TO_LINEAR_GLSL}
+#if ACTOR_KIND == 1
+${QUAKER_CLOTH_GLSL}
+#endif
 #ifdef ADMIRAL_CONSOLE_AURA
 uniform float uAuraGain;
 ${ADMIRAL_STATE_AURA_GLSL}
@@ -1167,28 +1101,7 @@ void main() {
         vec3 gold = mix(toLinear(vec3(0.42, 0.28, 0.10)), toLinear(vec3(0.94, 0.76, 0.34)), 0.28 + 0.72 * wrap)
           + vec3(0.95, 0.86, 0.56) * (spec * 0.22 + rim * 0.075);
 #if ACTOR_KIND == 0
-        if (uRole == 0 && (uGiftHat < 0 || uGiftHat == 3)) {
-          float charmBob = sin(tAnim * 2.35) * 0.028;
-          vec3 sp = q - ${COMMODORE_MARK.actor.at};
-          sp.yz = rot2(0.06 + sin(tAnim * 1.8) * 0.04) * sp.yz;
-          sp.xz = rot2(-0.22 + cos(tAnim * 1.6) * 0.05) * sp.xz;
-          // 사령관 정체성 색(uBaseCol)을 머금은 부드러운 파스텔 참 + 샴페인 골드 테두리·크림 별빛 문양
-          float charmRim = rim * 0.90;
-          vec3 idCol = toLinear(mix(uBaseCol, vec3(1.0, 0.96, 0.86), 0.34));
-          vec3 rimGold = toLinear(vec3(0.98, 0.88, 0.58));
-          float rCenter = length(sp.xy);
-          float bezel = smoothstep(0.074, 0.098, rCenter);
-          vec3 charmCol = mix(idCol * (0.48 + 0.62 * wrap), gold * 0.95, bezel * 0.82);
-          charmCol += mix(idCol, rimGold, 0.55) * charmRim * 0.42;
-          if (sp.z > 0.01 && rCenter < 0.095) {
-            float sm = 1.0 - smoothstep(-0.008, 0.008, sdStar5_2D(vec2(sp.x, -sp.y), 0.056, 0.44));
-            vec3 starCream = toLinear(vec3(1.0, 0.97, 0.88));
-            charmCol = mix(charmCol, starCream * (0.86 + 0.24 * wrap), sm * 0.88);
-          }
-          float charmPulse = 0.92 + 0.08 * sin(tAnim * 2.6);
-          emissiveCol += mix(idCol, rimGold, 0.48) * (0.14 + charmRim * 0.22) * charmPulse * (0.72 + clamp(uSceneNight, 0.0, 1.0) * 0.35);
-          gold = charmCol;
-        }
+        if (uRole == 0 && (uGiftHat < 0 || uGiftHat == 3)) gold = paintCommodoreBadge(gold, q);
 #endif
         coreCol = gold;
       }
@@ -1289,7 +1202,7 @@ void main() {
         coreCol = mix(coreCol, goldEmbossed, clamp(max(goldTrim, backStarMask), 0.0, 1.0));
       }
       else if (mId == 10) {
-        // 부유 별빛 반짝임 입자 (제독 모자 없음 궤도 입자 + 사령관 소형 참 위성 반짝임 공용, 호버 외곽선 제외)
+        // 부유 별빛 반짝임 입자 (제독 모자 없음 궤도 입자 + 물방울 몽글의 진주 공용, 호버 외곽선 제외)
         float pulse = 0.92 + 0.12 * sin(tAnim * 3.4);
 #if ACTOR_KIND == 2
         vec3 moteBase = vec3(1.0, 0.90, 0.42);
@@ -1332,37 +1245,9 @@ void main() {
         coreCol = toLinear(flCol) * (0.58 + 0.49 * wrap) + vec3(1.0, 0.98, 0.93) * rim * 0.19;
       }
 #if ACTOR_KIND == 1
-      else if (mId == 15) {
-        // 진급 사령관 전용 약모 울 펠트 재질 (토리 딥포레스트 · 보리 플럼버건디 · 도리 더스크세룰리안)
-        vec3 capCloth = (uQuaker == 1)
-          ? vec3(0.18, 0.34, 0.30)
-          : ((uQuaker == 2) ? vec3(0.38, 0.19, 0.27) : vec3(0.19, 0.31, 0.48));
-        vec3 capRimTint = (uQuaker == 1)
-          ? vec3(0.46, 0.72, 0.58)
-          : ((uQuaker == 2) ? vec3(0.76, 0.48, 0.54) : vec3(0.50, 0.72, 0.94));
-        vec3 felt = q - vec3(0.0, rig.hatBounce, 0.0);
-        float feltGrain = clothNap(felt * vec3(42.0, 56.0, 32.0), camDist);
-        coreCol = toLinear(capCloth) * (0.38 + 0.78 * wrap + 0.12 * feltGrain) + toLinear(capRimTint) * rim * 0.19;
-      }
-      else if (mId == 16) {
-        // 진급 3종 개별 시그니처 휘장 재질 (토리 에메랄드 잎 · 보리 진홍 로제트 · 도리 하늘빛 스카프)
-        float accRim = rim * 0.88;
-        if (uQuaker == 1) {
-          vec3 emDeep = toLinear(vec3(0.12, 0.48, 0.31));
-          vec3 emLit = toLinear(vec3(0.24, 0.74, 0.48));
-          coreCol = mix(emDeep, emLit, 0.35 + 0.65 * wrap) + toLinear(vec3(0.62, 0.94, 0.72)) * accRim * 0.26 + vec3(0.86, 0.96, 0.88) * spec * 0.11;
-        } else if (uQuaker == 2) {
-          vec3 rosDeep = toLinear(vec3(0.42, 0.10, 0.16));
-          vec3 rosLit = toLinear(vec3(0.74, 0.20, 0.28));
-          coreCol = mix(rosDeep, rosLit, 0.34 + 0.66 * wrap) + toLinear(vec3(0.95, 0.56, 0.60)) * accRim * 0.22;
-        } else {
-          vec3 skyCloth = vec3(0.28, 0.64, 0.95);
-          // 스카프 끝자락 은은한 크림 스트라이프 장식
-          float stripeBand = 1.0 - smoothstep(0.010, 0.025, abs(q.y + 0.595));
-          skyCloth = mix(skyCloth, vec3(0.95, 0.97, 1.0), stripeBand * 0.82);
-          float knit = clothNap(q * vec3(32.0, 62.0, 32.0), camDist);
-          coreCol = toLinear(skyCloth) * (0.42 + 0.72 * wrap + 0.12 * knit) + toLinear(vec3(0.76, 0.92, 1.0)) * accRim * 0.24;
-        }
+      else if (mId == 15 || mId == 16) {
+        vec3 cloth = (mId == 15) ? q - vec3(0.0, rig.hatBounce, 0.0) : q;
+        coreCol = quakerClothColor(mId, q, wrap, rim, spec, clothNap(cloth * quakerWeave(mId), camDist));
       }
 #endif
 #if ACTOR_KIND != 2

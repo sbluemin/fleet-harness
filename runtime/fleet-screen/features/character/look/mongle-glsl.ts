@@ -5,8 +5,9 @@ import {
   THOUGHT_BUBBLE_GLSL,
   TO_LINEAR_GLSL,
 } from "./body-glsl.js";
-import { PORTRAIT_HATS_GLSL, QUAKER_DEFAULT_CAP_GLSL } from "./hat-glsl.js";
-import { COMMODORE_MARK, QUAKER_BLUSH_SIZE } from "./surface-values.js";
+import { PORTRAIT_HATS_GLSL } from "./hat-glsl.js";
+import { COMMODORE_BADGE_GLSL, QUAKER_CAP_GLSL, QUAKER_CLOTH_GLSL, QUAKER_INSIGNIA_GLSL } from "./insignia-glsl.js";
+import { QUAKER_BLUSH_SIZE } from "./surface-values.js";
 
 /**
  * 몽글·진급 퀘이커 3D 아바타 공용 정점 셰이더(GLSL ES 3.00).
@@ -950,6 +951,14 @@ vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int acti
 #endif
 
 ${PORTRAIT_HATS_GLSL}
+#if IS_QUAKER == 1
+${QUAKER_CAP_GLSL}
+
+${QUAKER_INSIGNIA_GLSL}
+#else
+${COMMODORE_BADGE_GLSL}
+#endif
+
 vec2 mapStateBadge(vec2 res, vec3 p, float t, int state, float propScale) {
   if (propScale <= 0.02) return res;
   float ps = clamp(propScale, 0.02, 1.2);
@@ -1012,8 +1021,9 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   } else if (uHat >= 0 && uHat != 3) {
     res = mapAvatarHats(res, pq - vec3(0.0, 0.41, 0.0), sMin, uHat);
   } else if (uHat < 0) {
-${QUAKER_DEFAULT_CAP_GLSL.portrait}
+    res = mapCommanderGarrisonCap(res, pq - vec3(0.0, 0.41, 0.0), 0.0, sMin);
   }
+  res = mapQuakerInsignia(res, pq, sMin, t);
 
   if (uMini == 0) {
     for (int k = min(uLoopZero, 0); k < 2; k++) {
@@ -1036,11 +1046,7 @@ ${QUAKER_DEFAULT_CAP_GLSL.portrait}
   }
   if (uMini == 0) {
     if (uRole == 0 && (uHat < 0 || uHat == 3 || uHat == 6)) {
-      vec3 sp = q - ${COMMODORE_MARK.portrait.at};
-      sp.yz = rot2(0.08) * sp.yz;
-      sp.xz = rot2(-0.18) * sp.xz;
-      float plate = sdEllipsoid(sp, ${COMMODORE_MARK.portrait.size});
-      res = opU(res, vec2(plate * sMin, 4.0));
+      res = opU(res, vec2(sdCommodoreBadge(q) * sMin, 4.0));
     } else if (uRole == 1) {
       float topY = shapeCrownY(uShape);
       float sway = (uStatic == 1) ? 0.0 : sin(t * 3.0) * 0.04;
@@ -1188,6 +1194,9 @@ FaceSample sampleFace(vec3 q, vec3 norLocal, AnimRig rig) {
 }
 
 ${TO_LINEAR_GLSL}
+#if IS_QUAKER == 1
+${QUAKER_CLOTH_GLSL}
+#endif
 
 vec3 shadePlush(vec3 p, vec3 q, vec3 N, vec3 V, vec3 baseColSRGB, float ao, AnimRig rig, bool isWing) {
   vec3 baseCol = toLinear(baseColSRGB);
@@ -1260,16 +1269,7 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
     float rim = pow(max(dot(N, L3), 0.0), 3.0);
     vec3 col = mix(darkGold, gold, 0.22 + 0.88 * wrap) + vec3(1.0, 0.88, 0.56) * spec * 0.85 + gold * rim * 0.40;
 #if IS_QUAKER == 0
-    if (uRole == 0) {
-      vec3 sp = q - ${COMMODORE_MARK.portrait.at};
-      sp.yz = rot2(0.08) * sp.yz;
-      sp.xz = rot2(-0.18) * sp.xz;
-      if (sp.z > 0.02) {
-        float dStar = sdStar5_2D(vec2(sp.x, -sp.y), 0.132, 0.45);
-        float sm = 1.0 - smoothstep(-0.008, 0.008, dStar);
-        col = mix(col, vec3(0.012, 0.010, 0.018), sm * 0.96);
-      }
-    }
+    if (uRole == 0) col = paintCommodoreBadge(col, q);
 #endif
     return col * ao;
   } else if (matId == 5) {
@@ -1296,6 +1296,12 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
   } else if (matId == 14) {
     vec3 base = toLinear(vec3(0.98, 0.78, 0.86));
     return (base * (0.38 + 0.78 * wrap) + vec3(1.0, 0.92, 0.96) * fres * 0.22) * ao;
+#if IS_QUAKER == 1
+  } else if (matId == 15 || matId == 16) {
+    float edge = 1.0 - max(dot(N, V), 0.0);
+    float grain = noise3(q * quakerWeave(matId)) - 0.5;
+    return quakerClothColor(matId, q, wrap, edge * edge, pow(max(dot(N, H1), 0.0), 16.0), grain) * ao;
+#endif
   } else if (matId == 17) {
     vec3 base = toLinear(vec3(0.84, 0.12, 0.16));
     return (base * (0.32 + 0.82 * wrap) + vec3(1.0, 0.35, 0.38) * fres * 0.30) * ao;

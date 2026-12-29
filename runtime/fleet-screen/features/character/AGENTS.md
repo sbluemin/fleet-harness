@@ -12,5 +12,6 @@ Every Mongle, Quaker and Admiral is drawn from here: chat, sidebar, phone, deskt
 
 - A character receives who it is, what it is doing and what it wears. It never reads a server, a store or a map. `features/admiral/shared/admiral-actor.ts` turns server state into that input.
 - The stage decides where and when: terrain, routes, seats, weather and distances belong to `features/the-world`, the desktop work area to `features/companion`. The stage passes what it observed; the choice of gesture and expression is made here.
+- Marks that say who someone is look the same everywhere: the Admiral's hat, the Quakers' caps and insignia, the Commodore's gold star (`look/insignia-glsl.ts`). Never give one surface its own version.
 - When a look or motion changes, check both the small avatar and the walking body, the latter in The World and on the desktop.
 - `look/actor-glsl.ts` compiles one program per body kind (`ACTOR_KIND`) and guards its loops with `uLoopZero`, because a single program took too long to link on Windows (ANGLE). Keep that split.

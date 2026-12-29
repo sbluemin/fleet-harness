@@ -49,9 +49,10 @@ export function withLoopedRhythm(source: string): string {
   return source
     .replace("uniform float uTime;", `uniform float uTime;${LOOP_GLSL}`)
     .replace(/void main\(\) \{/, "void main() {\n  gLoop = uLoop;")
-    // 상태와 함께 바뀌지 않는 안테나·산타 모자의 흔들림은 두 바퀴를 섞어 잇는다.
+    // 상태와 함께 바뀌지 않는 안테나·산타 모자·도리 스카프의 흔들림은 두 바퀴를 섞어 잇는다.
     .replace(/sin\(t \* (3\.0)\) \* 0\.04;/, "swayBoth(t, $1) * 0.04;")
     .replace(/sin\(t \* (2\.4)\) \* 0\.016;/, "swayBoth(t, $1) * 0.016;")
+    .replace(/sin\(t \* (2\.5)\) \* 0\.026;/, "swayBoth(t, $1) * 0.026;")
     .replace(/\b(sin|cos)\(t \* (\d+\.\d+)\)/g, "$1(t * lw($2))")
     .replace("sin(t * wSpd)", "sin(t * lw(wSpd))")
     .replace(/fract\(t \/ (\d+\.\d+)\)/g, "fract(t * lw(6.28318531 / $1) / 6.28318531)")

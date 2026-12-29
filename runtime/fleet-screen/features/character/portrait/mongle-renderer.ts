@@ -70,7 +70,7 @@ import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop.js";
  * 3D 플러시 아바타 공용 WebGL2 렌더러.
  *
  * 일반 몽글(1–15)은 사령관에게 Plush Vivid, 지휘관·구성원에게 Fleet Pastel 팔레트를 역할에 따라 자동 적용하고
- * 미니멀 눈으로 그리며, 진급 퀘이커 사령관(토리·보리·도리)은 Fleet Pastel 팔레트 + 제독 모자·견장·날개짓을
+ * 미니멀 눈으로 그리며, 진급 퀘이커 사령관(토리·보리·도리)은 Fleet Pastel 팔레트 + 약모·휘장·견장·날개짓을
  * 하나의 공유 오프스크린 WebGL2 컨텍스트로 렌더링해 각 아바타 캔버스에 복사한다. 한 프레임에 그릴 모습은 아틀라스에
  * 모아 그리고(같은 모습은 한 번만) 묶음마다 스냅숏 한 번으로 나눠 붙이며, 그릴 것이 없으면 루프를 재운다.
  * 뷰포트 밖(IntersectionObserver)·숨은 탭·OS 감속 모션을 존중하고, 가벼운 모션(`data-state-motion="stepped"`, 비포커스
