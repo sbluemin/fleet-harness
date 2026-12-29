@@ -37,7 +37,11 @@ export const SWING_BELL_STATIONS = [2, 3, 4] as const;
 
 function painted(geometry: BufferGeometry, hex: number, jitter: number): BufferGeometry {
   const g = geometry.toNonIndexed();
-  g.deleteAttribute("uv");
+  // 줄과 잎의 원래 UV를 아틀라스의 잎 무늬 안에 넣는다.
+  const uv = g.getAttribute("uv");
+  for (let i = 0; i < uv.count; i += 1) {
+    uv.setXY(i, (522 + 492 * uv.getX(i)) / 1024, (522 + 236 * uv.getY(i)) / 1024);
+  }
   const count = g.getAttribute("position").count;
   const colors = new Float32Array(count * 3);
   const base = new Color(hex);

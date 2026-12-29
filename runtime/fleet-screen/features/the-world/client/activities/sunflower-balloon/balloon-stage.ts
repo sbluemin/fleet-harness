@@ -1,4 +1,5 @@
 import { Color, Euler, Group, Mesh, Vector3 } from "three";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import {
   pickActivityText, selectNearbyCompanions,
   type ActivityLocalizedText, type WorldActivityCompanionNeed, type WorldActivityEngineContext,
@@ -62,6 +63,7 @@ export function createBalloonStage(host: WorldActivityEngineContext): WorldActiv
     parts = loaded;
     const make = (part: keyof BalloonParts, parent: Group) => {
       const { material, uniforms } = paint(night);
+      applyStorybookAtlas(material);
       materials.push(material);
       const mesh = new Mesh(loaded[part], material);
       mesh.castShadow = mesh.receiveShadow = true;

@@ -2,6 +2,7 @@ import {
   AdditiveBlending, CanvasTexture, Color, CylinderGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, type Object3D, Quaternion, Sprite, SpriteMaterial, SRGBColorSpace, Vector3,
 } from "three";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { WORLD_WATER_Y } from "../../engine/regions/region-layout.js";
 import type {
@@ -56,6 +57,7 @@ export function createSurfStage(ctx: WorldActivityEngineContext): SurfStage3D {
     requested = true;
     void loadNavalModel(worldAsset("activities/harbor-surf/surf.glb.gz")).then(({ scene }) => {
       if (disposed) return;
+      applyStorybookAtlas(paint);
       const take = (name: string, material = name.endsWith("Lamp") ? lamp : paint): Mesh => {
         const part = scene.getObjectByName(name) as Mesh;
         (part.material as MeshStandardMaterial).dispose();

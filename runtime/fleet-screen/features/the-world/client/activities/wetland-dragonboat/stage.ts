@@ -1,4 +1,5 @@
-import { Color, Group, Matrix4, Mesh, Vector3, type BufferGeometry, type InstancedMesh, type Sprite } from "three";
+import { Color, Float32BufferAttribute, Group, Matrix4, Mesh, Vector3, type BufferGeometry, type InstancedMesh, type Sprite } from "three";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { createPaintKit } from "../../engine/regions/harbor/harbor-paint.js";
 import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
 import { setMarshBoatFootprint } from "../../engine/regions/wetland/grove.js";
@@ -58,6 +59,19 @@ function jettyDeck(): BufferGeometry {
   }
   const geometry = kit.build();
   geometry.deleteAttribute("aFx");
+  // 판재는 나루의 폭을 따라, 기둥은 위로 결이 흐른다.
+  const position = geometry.getAttribute("position");
+  const uv = new Float32BufferAttribute(new Float32Array(position.count * 2), 2);
+  for (let i = 0; i < position.count; i += 1) {
+    const x = position.getX(i) - JETTY.u;
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const post = y > DECK + 0.01 || y < DECK - 0.52;
+    const u = post ? y / 2.1 : 0.5 + x / (2 * JETTY.half);
+    const v = post ? Math.abs(x) - 1.9 : 0.5 + 0.4 * Math.cos((root - z) / plank * Math.PI);
+    uv.setXY(i, (10 + 492 * u) / 1024, (10 + 236 * v) / 1024);
+  }
+  geometry.setAttribute("uv", uv);
   return geometry;
 }
 
@@ -150,6 +164,7 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
 
   void loadDragonboatParts().then((loaded) => {
     if (disposed) return;
+    applyStorybookAtlas(materials.lacquer);
     parts = loaded;
     const solid = (mesh: Mesh, shadow = true) => {
       mesh.castShadow = shadow;

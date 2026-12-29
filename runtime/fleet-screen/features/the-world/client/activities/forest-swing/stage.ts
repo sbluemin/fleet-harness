@@ -16,6 +16,7 @@ import {
   type BufferGeometry,
   type Material,
 } from "three";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 
 import type { WorldActivityEngineContext, WorldActivityEngineStage } from "../activity-contract.js";
 import { SWING_STAGES, type SwingNode, type SwingVine } from "./course.js";
@@ -78,6 +79,7 @@ export function createForestSwingStage(ctx: WorldActivityEngineContext, visual: 
   };
   void loadSwingModels().then((models) => {
     if (disposed) return;
+    applyStorybookAtlas(paint);
     mountSwingStructures(models, root, near, paint, lamp, ground);
     const add = (id: string, count: number, material: Material = paint, shadow = true): void => {
       const geometry = models.get(id);
@@ -261,6 +263,7 @@ export function createForestSwingStage(ctx: WorldActivityEngineContext, visual: 
     },
     dispose() {
       disposed = true;
+      paint.dispose();
     },
   };
 }
