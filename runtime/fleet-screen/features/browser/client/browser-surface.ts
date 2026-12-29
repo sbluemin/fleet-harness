@@ -12,7 +12,6 @@ import {
   resolveDuplicateTabNumbers,
   type DesktopBrowserHandoffKind,
   type DesktopBrowserHandoffOutcome,
-  type StableTabNumberRegistry,
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
@@ -274,10 +273,9 @@ function readHandoffs(
   spaces: unknown,
   rawTabs: readonly RawBrowserTab[],
   activeTabId: unknown,
-  registry: StableTabNumberRegistry,
+  handoffTabNumber: (tabId: string) => number | undefined,
 ): readonly BrowserHandoffItem[] {
   if (!Array.isArray(spaces)) return EMPTY_HANDOFFS;
-  const duplicateNumbers = resolveDuplicateTabNumbers(rawTabs, registry);
   const currentActiveTabId = typeof activeTabId === "string" ? activeTabId : null;
   const result: BrowserHandoffItem[] = [];
   for (const raw of spaces) {
@@ -306,7 +304,7 @@ function readHandoffs(
     }
     const tabId = typeof att.tabId === "string" && att.tabId ? att.tabId : undefined;
     const requestedTab = tabId ? rawTabs.find((candidate) => candidate.id === tabId) : undefined;
-    const tabDisambiguator = requestedTab ? duplicateNumbers.get(requestedTab.id) : undefined;
+    const tabDisambiguator = requestedTab ? handoffTabNumber(requestedTab.id) : undefined;
     const kind = isDesktopBrowserHandoffKind(att.kind) ? att.kind : undefined;
     const loginRequest = isLoginHandoffAttention({ reason: att.reason, kind });
     const hasServerCount = typeof att.sameSiteOtherTabCount === "number" && Number.isSafeInteger(att.sameSiteOtherTabCount) && att.sameSiteOtherTabCount >= 0;
@@ -419,6 +417,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let tabs = EMPTY_TABS;
   let tabsReady = false;
   let duplicateTabNumbers: ReadonlyMap<string, number> = EMPTY_DUPLICATE_TAB_NUMBERS;
+  let handoffTabNumbers: ReadonlyMap<string, number> | null = null;
   let spaceLabels: ReadonlyMap<string, string> = new Map();
   let pendingHandoffVisit: PendingHandoffVisit | null = null;
   let handoffReturnCue: BrowserHandoffReturnCue | null = null;
@@ -435,6 +434,12 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     for (const listener of listeners) listener();
   };
 
+  // 목록은 표시 제목, 핸드오프는 원래 제목으로 묶는다. 요청 탭이 있을 때만 같은 목록에서 한 번 계산한다.
+  const handoffTabNumber = (tabId: string) => {
+    handoffTabNumbers ??= resolveDuplicateTabNumbers(tabs, tabNumberRegistry);
+    return handoffTabNumbers.get(tabId);
+  };
+
   const applyMeta = (frame: BrowserMetaFrame) => {
     hasMetaFrame = true;
     const prevTabs = tabs;
@@ -442,17 +447,17 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     // 최초 조회·재연결·Desktop 연결 대기와 실제로 비어 있는 목록을 구별한다.
     const nextReady = frame.available === true && server.connection.status.get() === "open"
       && Array.isArray(frame.tabs) && nextTabs.length === frame.tabs.length;
-    const nextDuplicateTabNumbers = nextTabs === prevTabs
-      ? duplicateTabNumbers
-      : resolveDuplicateTabNumbers(rawTabsForDisambiguation(nextTabs), tabNumberRegistry);
+    if (nextTabs !== prevTabs) {
+      tabs = nextTabs;
+      duplicateTabNumbers = resolveDuplicateTabNumbers(rawTabsForDisambiguation(tabs), tabNumberRegistry);
+      handoffTabNumbers = null;
+    }
     const nextSpaceLabels = readSpaceLabels(frame.spaces) ?? spaceLabels;
     const next = {
       activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
       driving: frame.driving === true,
-      handoffs: readHandoffs(frame.spaces, nextTabs, frame.activeTabId, tabNumberRegistry),
+      handoffs: readHandoffs(frame.spaces, tabs, frame.activeTabId, handoffTabNumber),
     };
-    tabs = nextTabs;
-    duplicateTabNumbers = nextDuplicateTabNumbers;
     spaceLabels = nextSpaceLabels;
 
     let nextReturnCue = handoffReturnCue;
