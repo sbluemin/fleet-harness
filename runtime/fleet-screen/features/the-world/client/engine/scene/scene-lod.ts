@@ -229,9 +229,9 @@ interface FoliageLod {
   readonly far: number;
 }
 
-const GRASS_LOD_GROUND: FoliageLod = { detail: 42, full: 76, mid: 114, near: 1, far: 0.55 };
+const GRASS_LOD_GROUND: FoliageLod = { detail: 34, full: 76, mid: 114, near: 1, far: 0.55 };
 const GRASS_LOD_FLYING: FoliageLod = { detail: 0, full: 42, mid: 66, near: 0.28, far: 0.14 };
-const FLOWER_LOD_GROUND: FoliageLod = { detail: 48, full: 68, mid: 102, near: 1, far: 0.45 };
+const FLOWER_LOD_GROUND: FoliageLod = { detail: 44, full: 68, mid: 102, near: 1, far: 0.45 };
 const FLOWER_LOD_FLYING: FoliageLod = { detail: 0, full: 38, mid: 58, near: 0.30, far: 0.15 };
 
 function applyFoliageLod(layer: FoliageLayer, camX: number, camZ: number, lod: FoliageLod): void {
