@@ -103,28 +103,22 @@ function injectedUpsertOverlay(payload) {
   const mountTarget = rootDoc.documentElement || rootDoc.body;
   if (!mountTarget) return { ok: false, reason: "no_document_root" };
 
-  // Register CSS custom properties once for smooth beam & ripple animation.
-  try {
-    if (typeof CSS !== "undefined" && typeof CSS.registerProperty === "function") {
-      const registerOnce = (name, syntax, inherits, initialValue) => {
-        try {
-          CSS.registerProperty({ name, syntax, inherits, initialValue });
-        } catch {
-          // Already registered in this document.
-        }
-      };
-      registerOnce("--fc-guard-beam", "<angle>", false, "0deg");
-      registerOnce("--fc-guard-x", "<length>", true, "-400px");
-      registerOnce("--fc-guard-y", "<length>", true, "-400px");
-    }
-  } catch {
-    // Fallback gracefully if registerProperty is unavailable.
-  }
-
   let host = rootDoc.getElementById(HOST_ID);
   let shadow = host && host.shadowRoot ? host.shadowRoot : null;
 
   if (!host || !shadow) {
+    // Registration lasts for the document, including across overlay updates.
+    const registerOnce = (name, syntax, inherits, initialValue) => {
+      try {
+        globalThis.CSS?.registerProperty?.({ name, syntax, inherits, initialValue });
+      } catch {
+        // Already registered before a previous overlay was removed.
+      }
+    };
+    registerOnce("--fc-guard-beam", "<angle>", false, "0deg");
+    registerOnce("--fc-guard-x", "<length>", true, "-400px");
+    registerOnce("--fc-guard-y", "<length>", true, "-400px");
+
     if (host) host.remove();
     host = rootDoc.createElement("div");
     host.id = HOST_ID;
@@ -592,15 +586,13 @@ function injectedUpsertOverlay(payload) {
   }
 
   const guardEl = shadow.querySelector(".fc-guard");
-  const cursorEl = shadow.querySelector(".fc-guard-cursor");
-  const labelEl = shadow.querySelector(".fc-guard-cursor-label span");
-  const rippleEl = shadow.querySelector(".fc-guard-ripple");
-
   if (payload.x === null) host.beginAction?.();
   if (guardEl && typeof payload.label === "string") {
-    if (labelEl) labelEl.textContent = payload.label;
+    const labelEl = shadow.querySelector(".fc-guard-cursor-label span");
+    if (labelEl && labelEl.textContent !== payload.label) labelEl.textContent = payload.label;
   }
 
+  const cursorEl = payload.x !== null && shadow.querySelector(".fc-guard-cursor");
   if (
     guardEl &&
     cursorEl &&
@@ -626,6 +618,7 @@ function injectedUpsertOverlay(payload) {
     }
 
     if (payload.kind === "click") {
+      const rippleEl = shadow.querySelector(".fc-guard-ripple");
       cursorEl.classList.remove("is-click");
       if (rippleEl) rippleEl.classList.remove("is-go");
       // Force reflow so rapid consecutive clicks restart the animations cleanly.

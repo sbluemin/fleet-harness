@@ -11,8 +11,11 @@ let reconnectAttempt = 0;
 let cachedHostName = null;
 let identity;
 
-function utf8ByteLength(text) {
-  return new TextEncoder().encode(text).byteLength;
+function exceedsResponseLimit(text) {
+  // Each UTF-16 code unit contributes 1–3 UTF-8 bytes (4 per surrogate pair).
+  // Most replies, including compact frames, fit without allocating a byte copy.
+  if (text.length * 3 <= MAX_RESPONSE_BYTES) return false;
+  return text.length > MAX_RESPONSE_BYTES || new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES;
 }
 
 async function resolveHostName() {
@@ -45,7 +48,7 @@ function sendSafe(activePort, message) {
   if (port !== activePort) return;
   try {
     const encoded = JSON.stringify(message);
-    if (utf8ByteLength(encoded) > MAX_RESPONSE_BYTES) {
+    if (exceedsResponseLimit(encoded)) {
       if (message && typeof message.id === "string") {
         activePort.postMessage({ type: "response", id: message.id, error: "response_too_large" });
       }

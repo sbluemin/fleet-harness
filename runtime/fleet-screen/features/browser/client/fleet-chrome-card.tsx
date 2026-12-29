@@ -104,18 +104,28 @@ export function setFleetChromeGuideStep(step: FleetChromeGuideStep | null): void
   publish({ ...snapshot, guideStep: step, feedback: null });
 }
 
+function sameStatus(previous: FleetChromeStatus | null, next: FleetChromeStatus): boolean {
+  return previous !== null && previous.installed === next.installed && previous.connected === next.connected
+    && previous.version === next.version && previous.availableVersion === next.availableVersion
+    && previous.platform === next.platform && previous.activeGroup === next.activeGroup && previous.error === next.error;
+}
+
 export async function loadFleetChromeStatus(): Promise<void> {
   const activeServer = syncServerScope();
   if (activeServer === null || snapshot.busy || snapshot.copying) return;
   const activeId = activeServer.id;
   const current = ++generation;
-  publish({ ...snapshot, loading: snapshot.status === null, unavailable: false });
+  const loading = snapshot.status === null;
+  if (loading !== snapshot.loading || snapshot.unavailable) {
+    publish({ ...snapshot, loading, unavailable: false });
+  }
   try {
     const status = await readChromeStatus(await activeServer.request(STATUS_ENDPOINT, { cache: "no-store" }));
     if (current === generation && getActiveServer()?.id === activeId) {
       // Immediately complete and collapse the guide once connected at any step.
       const nextStep = status.connected ? null : snapshot.guideStep;
       const nextFeedback = status.connected ? null : snapshot.feedback;
+      if (nextStep === snapshot.guideStep && nextFeedback === snapshot.feedback && sameStatus(snapshot.status, status)) return;
       publish({
         ...snapshot,
         status,
