@@ -210,7 +210,9 @@ export class TapeReader {
       else await new Promise((resolve) => setTimeout(resolve, 2));
     }
     if (fence) gl.deleteSync(fence);
-    if (ok) {
+    // 기다리는 사이 재생을 그만뒀다면 GPU가 끝냈어도 그림을 가져오지 않는다.
+    const ready = ok && alive();
+    if (ready) {
       const size = pictures.length * width * height * 4;
       if (!this.bytes || this.bytes.length < size) this.bytes = new Uint8Array(size);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
@@ -220,7 +222,7 @@ export class TapeReader {
     }
     gl.deleteBuffer(buffer);
     if (this.buffer === buffer) this.buffer = null;
-    return ok;
+    return ready;
   }
 
   rest(): void {
