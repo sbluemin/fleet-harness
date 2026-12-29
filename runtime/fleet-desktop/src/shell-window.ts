@@ -73,7 +73,12 @@ export interface DesktopShellWindow {
   loadFile(path: string): Promise<void>;
 }
 
-export function createDesktopViewStack(base: BaseWindow, consoleView: WebContentsView, viewport?: View): DesktopViewStack {
+export function createDesktopViewStack(
+  base: BaseWindow,
+  consoleView: WebContentsView,
+  viewport?: View,
+  platform: NodeJS.Platform = process.platform,
+): DesktopViewStack {
   // 문서와 팝업은 한 묶음으로 창을 옮겨 다닌다.
   const content = viewport ?? base.contentView;
   if (viewport) base.contentView.addChildView(viewport);
@@ -111,10 +116,14 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
 
   let host = base;
   let lastBounds: Rectangle | undefined;
+  /** 숨은 창으로 옮긴 문서가 아직 옛 크기로 그 창이 뜨기를 기다리는지. */
+  let awaitsShow = false;
 
   const layoutConsole = (): Rectangle => {
     const { width, height } = host.getContentBounds();
     const bounds = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
+    if (awaitsShow && !host.isVisible()) return bounds;
+    awaitsShow = false;
     if (lastBounds?.width !== bounds.width || lastBounds.height !== bounds.height) {
       viewport?.setBounds(bounds);
       consoleView.setBounds(bounds);
@@ -164,6 +173,13 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
       if (!viewport || host === next) return;
       host = next;
       next.contentView.addChildView(viewport);
+      // Windows에서 숨은 채로 창과 크기를 함께 바꾸면, 옛 크기로 그린 그림을 떠나온 숨은 창이 쥐고 놓지 않아
+      // 문서가 다시는 그려지지 않을 때가 있다. 새 창이 뜬 뒤에 크기를 맞춘다.
+      awaitsShow = platform === "win32" && !next.isVisible();
+      if (awaitsShow) {
+        next.off("show", layoutConsole);
+        next.once("show", layoutConsole);
+      }
       layoutConsole();
       if (veil && next === base) base.contentView.addChildView(veil);
     },

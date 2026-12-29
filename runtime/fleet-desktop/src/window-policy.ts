@@ -232,7 +232,7 @@ export function createConsoleWindow(
   });
   // 패널에서는 카드 밖이 비쳐야 한다. 보통 창에서는 창의 바탕색이 비친다.
   view.setBackgroundColor("#00000000");
-  return createDesktopShellWindow(base, view, createDesktopViewStack(base, view, viewport));
+  return createDesktopShellWindow(base, view, createDesktopViewStack(base, view, viewport, options.platform));
 }
 
 /** 퀵 입력과 갑판이 서는 투명한 패널. 전체 화면 앱 위에도 뜬다. */
