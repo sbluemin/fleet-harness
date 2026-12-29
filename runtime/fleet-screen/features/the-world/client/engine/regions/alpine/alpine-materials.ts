@@ -8,13 +8,13 @@ export function createAlpineSolidMaterial(): MeshStandardMaterial {
   return new MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
 }
 
-/** 불투명한 한 겹에 표면의 금과 그 아래 흐르는 푸른 결을 서로 다른 깊이로 투영한다. */
+/** 불투명한 한 겹에 표면의 빛과 그 아래 켜켜이 갇힌 기포를 서로 다른 깊이로 투영한다. */
 export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshStandardMaterial {
   const grain = new TextureLoader().load(new URL("./ice.webp", import.meta.url).href);
   grain.wrapS = grain.wrapT = RepeatWrapping;
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.24 });
   mat.addEventListener("dispose", () => grain.dispose());
-  mat.customProgramCacheKey = () => "the-world-alpine-ice-v2";
+  mat.customProgramCacheKey = () => "the-world-alpine-ice-v3";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = uniforms.uNight;
     shader.uniforms["uIce"] = { value: grain };
@@ -40,32 +40,25 @@ export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshSta
       #include <emissivemap_fragment>
       vec3 eye = normalize(cameraPosition - vIce);
       vec3 N = inverseTransformDirection(normal, viewMatrix);
-      float rim = pow(1.0 - clamp(dot(N, eye), 0.0, 1.0), 2.6);
-      vec2 uv = vec2(vIce.x - 0.72 * vIce.z, vIce.y + 0.19 * vIce.z) * 0.195;
-      vec2 inside = vec2(vIce.z + 0.47 * vIce.x, vIce.y + 0.38 * vIce.x) * 0.15;
-      float glacier = vSlope.z;
-      vec2 flow = vSlope.xy * vec2(0.10, 0.077);
-      vec3 face = texture2D(uIce, mix(uv, flow, glacier)).rgb;
-      inside = mix(inside, flow * 0.72 + vec2(0.43, 0.0), glacier);
-      vec3 veil = texture2D(uIce, inside + (eye.xz - N.xz * 0.46) * 0.055).rgb;
-      float cloud = smoothstep(0.29, 0.76, face.r * 0.32 + veil.r * 0.68);
-      float stria = smoothstep(0.38, 0.78, face.g * 0.72 + veil.g * 0.28);
-      float snow = smoothstep(0.62, 0.96, N.y + (face.r - 0.5) * 0.38);
-      float fissure = (face.b * 0.71 + veil.b * 0.25) * (1.0 - glacier * 0.6);
-      // 빙하에는 넓은 얼음판 사이의 어두운 골을 남기고 흰 결을 줄인다.
-      float groove = glacier * (1.0 - smoothstep(0.22, 0.41, face.r * 0.56 + veil.g * 0.44));
-      snow *= mix(1.0, smoothstep(0.44, 0.82, face.r), glacier);
-      stria = mix(stria, 0.42, glacier * 0.65);
-      vec3 body = diffuseColor.rgb * (0.51 + cloud * 0.54 + stria * 0.36);
-      body += vec3(0.05, 0.36, 0.41) * cloud * stria;
-      body = mix(body, vec3(0.008, 0.065, 0.20), groove);
-      body = mix(body, vec3(0.79, 0.97, 1.0), min(1.0, fissure + rim * 0.42));
-      diffuseColor.rgb = mix(body, vec3(0.87, 0.95, 1.0), snow);
-      float glint = smoothstep(0.84, 0.98, reflect(-eye, N).y + (face.g - 0.5) * 0.29);
-      totalEmissiveRadiance += (1.0 - snow) * (
-        vec3(0.52, 0.93, 1.0) * (glint * 0.38 + rim * 0.44 + fissure * 0.32)
-        + body * (0.11 + stria * 0.15 + uNight * 0.14)
-      ) * mix(1.0, 0.73, uNight);
+      float rim = pow(1.0 - clamp(dot(N, eye), 0.0, 1.0), 2.3);
+      // R은 휘어진 층, G는 가는 반사광, B는 얼음 안에 갇힌 기포.
+      vec2 uv = vec2(dot(vIce.xz, vec2(0.72, -0.694)), vIce.y + 0.16 * vIce.z) * 0.32;
+      vec2 flow = vSlope.xy * vec2(0.094, 0.065);
+      vec2 faceUV = mix(uv, flow, vSlope.z);
+      vec2 offset = vec2(eye.x - eye.z, eye.y) - vec2(N.x - N.z, N.y) * 0.54;
+      vec3 face = texture2D(uIce, faceUV).rgb;
+      vec3 deep = texture2D(uIce, faceUV * 0.73 + vec2(0.37, 0.15) + offset * 0.064).rgb;
+      float layer = smoothstep(0.21, 0.81, face.r * 0.36 + deep.r * 0.64);
+      float air = smoothstep(0.14, 0.86, deep.b) + smoothstep(0.28, 0.95, face.b) * 0.56;
+      float glint = smoothstep(0.74, 0.93, reflect(-eye, N).y + (face.r - 0.5) * 0.14);
+      float cut = smoothstep(0.28, 0.82, face.g) * (0.42 + 0.58 * layer);
+      vec3 body = diffuseColor.rgb * (0.46 + layer * 0.93) + vec3(0.005, 0.12, 0.14) * layer;
+      vec3 light = vec3(0.67, 1.0, 1.0);
+      float bright = min(1.0, air + cut + glint * 0.52 + rim * 0.82);
+      float cap = smoothstep(0.62, 0.96, N.y + (face.r - 0.5) * 0.33);
+      diffuseColor.rgb = mix(mix(body, light, bright), vec3(0.84, 0.96, 1.0), cap);
+      totalEmissiveRadiance += (1.0 - cap) * (light * bright * 0.54 + body * 0.19)
+        * mix(1.0, 0.42, uNight);
       `,
     );
   };
@@ -82,7 +75,8 @@ export function createAlpineFlagMaterial(uniforms: RegionSharedUniforms): MeshSt
 /**
  * 못·계류·폭포가 함께 쓰는 물.
  *
- * `aFlow` = (흐름 방향 거리, 가로 -1..1, 떨어지는 정도 0..1, 가장자리 0..1). 눈 날씨에는 초원 강처럼 언다.
+ * `aFlow` = (흐름 방향 거리, 가로 -1..1, 낙차 0..1 또는 물줄기 2, 가장자리 0..1).
+ * 포말은 (화면 가로, 화면 세로, -1, 위상). 눈 날씨에는 초원 강처럼 언다.
  */
 export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): ShaderMaterial {
   return new ShaderMaterial({
@@ -103,6 +97,8 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
     vertexShader: /* glsl */ `
       #include <fog_pars_vertex>
       attribute vec4 aFlow;
+      uniform float uTime;
+      uniform float uSnow;
       out vec4 vFlow;
       out vec3 vWorld;
       void main() {
@@ -110,6 +106,20 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorld = wp.xyz;
         vec4 mvPosition = viewMatrix * wp;
+        if (aFlow.z < 0.0) {
+          float phase = aFlow.w;
+          float age = fract(uTime * (1.14 + phase * 0.65) + phase * 19.0);
+          float spray = 1.0 - smoothstep(0.15, 0.85, uSnow);
+          float mist = step(0.57, phase);
+          float size = mix(0.029 + 0.073 * phase, 0.18 + 0.21 * phase, mist);
+          float lift = mix(0.45 + phase * 2.2, 0.13 + 0.48 * sin(phase * 42.0) * sin(phase * 42.0), mist);
+          float angle = phase * 83.0;
+          vec3 drift = vec3(cos(angle) * age * 1.56, 4.0 * age * (1.0 - age) * lift, sin(angle) * age * 1.56);
+          mvPosition.xyz += mat3(viewMatrix) * drift * spray;
+          mvPosition.xy += aFlow.xy * size * spray;
+          vFlow.w = spray * (1.0 - smoothstep(0.47, 1.0, age));
+          vFlow.z -= mist;
+        }
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
@@ -130,7 +140,9 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
       }
       void main() {
-        float fall = vFlow.z;
+        float fall = clamp(vFlow.z, 0.0, 1.0);
+        bool cascade = vFlow.z > 1.5;
+        bool spray = vFlow.z < 0.0;
         float edge = vFlow.w;
         float ice = smoothstep(0.15, 0.85, uSnow);
         float t = uTime * (1.0 - ice);
@@ -158,6 +170,18 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         float white = max(ripple * 0.23, shore * (0.57 + 0.43 * streak));
         white = mix(white, smoothstep(0.32, 0.78, streak * 0.46 + fine * 0.54) + shore * 0.17, fall);
         col = mix(col, foam, min(1.0, white));
+        if (cascade) {
+          // 둥근 한 줄기의 깊은 쪽, 밝은 능선, 가늘게 찢어지는 물결.
+          float side = vFlow.y;
+          float drift = vn(vec2(q.x * 0.42, side * 2.2));
+          float ridge = side + 0.35 * (drift - 0.5);
+          float roll = smoothstep(-0.88, 0.48, ridge) * (1.0 - smoothstep(0.56, 1.0, ridge));
+          float ribbon = 1.0 - smoothstep(0.03, 0.17, abs(ridge - 0.31));
+          float bead = smoothstep(0.57, 0.8, streak * 0.32 + drift * 0.68);
+          col = mix(deep * 0.65, pale, 0.07 + roll * (0.28 + 0.55 * drift));
+          col = mix(col, foam, min(1.0, roll * 0.11 + ribbon * (0.13 + 0.8 * streak)
+            + bead * 0.68 + smoothstep(0.81, 1.0, abs(side)) * (0.18 + 0.64 * fine)));
+        }
         vec3 V = normalize(cameraPosition - vWorld);
         vec3 N = normalize(vec3((fine - 0.5) * 0.22, 1.0, (streak - 0.5) * 0.22));
         float spec = pow(max(0.0, dot(N, normalize(normalize(uSunDir) + V))), 90.0) * (1.0 - fall) * (1.0 - ice);
@@ -174,6 +198,12 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
         iceCol *= mix(vec3(1.0), vec3(0.20, 0.31, 0.50), nightT);
         col = mix(col, iceCol, ice);
         float alpha = smoothstep(0.0, 0.09, edge) * mix(0.90, 0.96, fall) * (1.0 - smoothstep(-247.0, -241.0, vWorld.x));
+        if (spray) {
+          float r = length(vFlow.xy);
+          float mist = step(vFlow.z, -1.5);
+          alpha = vFlow.w * (1.0 - smoothstep(mix(0.72, 0.12, mist), 1.0, r)) * mix(0.97, 0.69, mist);
+          col = mix(foam, pale, 0.23 * r);
+        }
         fragColor = vec4(col, alpha);
         ${GLSL3_TONEMAP_AND_COLORSPACE}
         #ifdef USE_FOG
