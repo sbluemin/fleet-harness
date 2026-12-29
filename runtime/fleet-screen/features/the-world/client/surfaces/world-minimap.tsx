@@ -306,6 +306,8 @@ export const WorldMinimap = memo(
       ) {
         return;
       }
+      const moved = force || prev.mx !== mx || prev.my !== my;
+      const turned = force || prev.deg !== deg;
       prev.mx = mx;
       prev.my = my;
       prev.deg = deg;
@@ -315,14 +317,18 @@ export const WorldMinimap = memo(
         return;
       }
       // 소형 레이더는 플레이어를 가운데 두고 땅을 움직인다. 확인이 필요한 표식은 범위를 벗어나면 테두리에 붙인다.
-      g.setAttribute("transform", `translate(${m.center},${m.center}) rotate(${deg.toFixed(1)})`);
+      if (turned) {
+        g.setAttribute("transform", `translate(${m.center},${m.center}) rotate(${deg.toFixed(1)})`);
+      }
+      if (!moved) return;
       world.setAttribute("transform", `translate(${(m.center - mx).toFixed(2)},${(m.center - my).toFixed(2)})`);
       for (const pin of world.querySelectorAll<SVGGElement>("[data-edge-pin]")) {
         const [pinX, pinY] = pin.dataset["edgePin"]!.split(",").map(Number) as [number, number];
         const dx = pinX - mx;
         const dy = pinY - my;
         const scale = Math.min(1, COMPACT_EDGE_RADIUS / Math.max(1, Math.hypot(dx, dy)));
-        pin.setAttribute("transform", `translate(${(mx + dx * scale).toFixed(1)},${(my + dy * scale).toFixed(1)})`);
+        const translate = `translate(${(mx + dx * scale).toFixed(1)},${(my + dy * scale).toFixed(1)})`;
+        if (pin.getAttribute("transform") !== translate) pin.setAttribute("transform", translate);
       }
     };
 
