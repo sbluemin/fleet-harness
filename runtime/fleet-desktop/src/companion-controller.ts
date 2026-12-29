@@ -870,13 +870,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
   };
 
+  /**
+   * Windows의 floating은 창을 작업 표시줄 바로 뒤에 끼운다. 전체 화면 앱이 앞이면 작업 표시줄이 맨 위에서 내려가므로,
+   * 그때 부르면 창도 항상 위를 잃고 작업 표시줄이 돌아온 뒤에도 다른 앱 뒤에 남는다.
+   */
+  const topLevel = platform === "win32" ? "screen-saver" : "floating";
+
   /** 퀵 입력과 갑판은 쓰던 앱과 전체 화면 앱 위에 선다. */
   const applyPanelLayer = (): void => {
     const panel = screen?.panel;
     if (!panel || panel.isDestroyed()) return;
     if (nativeDialogGuardDepth > 0) panel.setAlwaysOnTop(false);
-    // Windows의 floating은 작업 표시줄 바로 뒤에 선다. 전체 화면 앱이 앞이면 작업 표시줄과 함께 그 앱 뒤로 내려간다.
-    else panel.setAlwaysOnTop(true, platform === "win32" ? "screen-saver" : "floating");
+    else panel.setAlwaysOnTop(true, topLevel);
     if (platform === "darwin") panel.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   };
 
@@ -1729,7 +1734,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ? bridge.attach(created.webContents, { role: "companion-overlay", windowId: "companion-overlay" })
       : null;
 
-    created.setAlwaysOnTop(true, "floating");
+    created.setAlwaysOnTop(true, topLevel);
     if (platform === "darwin") {
       // 프로세스 종류를 바꾸면 Dock 아이콘이 사라지므로 그대로 둔다.
       created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
