@@ -1,4 +1,4 @@
-import { BufferAttribute, type BufferGeometry, Color, Group, Mesh } from "three";
+import { BufferAttribute, type BufferGeometry, Color, Group, MathUtils, Mesh } from "three";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import type { RegionStageContext } from "../region-contract.js";
@@ -29,7 +29,8 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
       pos.setY(i, pos.getY(i) + y);
       // 눈은 색 대신 볕의 비율과 밑단의 접촉 그림자를 구워 두었다. 산길과 같은 두 색으로 칠한다.
       if (isSnow) {
-        tint.lerpColors(shade, light, colors.getX(i)).multiplyScalar(colors.getY(i));
+        const contact = 1 - MathUtils.smoothstep(colors.getY(i), 0.62, 0.9);
+        tint.lerpColors(shade, light, colors.getX(i)).multiplyScalar(1 - 0.1 * contact);
         colors.setXYZ(i, tint.r, tint.g, tint.b);
       }
     }

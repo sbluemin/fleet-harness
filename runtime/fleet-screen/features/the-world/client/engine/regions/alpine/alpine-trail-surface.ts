@@ -194,7 +194,7 @@ export function buildTrailSurfaceGeometry(ctx: RegionStageContext): BufferGeomet
       snowUv.push(x / ALPINE_TILE_METRES.snow, z / ALPINE_TILE_METRES.snow);
       trackUv.push(0.05 + (x - foot.x) * 0.03, z / 22.4);
       scratch.copy(cShade).lerp(cSnow, smoothstep(0.04, 0.36, rise));
-      scratch.multiplyScalar(0.66 + 0.34 * smoothstep(0, 0.11, rise));
+      scratch.multiplyScalar(0.9 + 0.1 * smoothstep(0, 0.065, rise));
       colors.push(scratch.r, scratch.g, scratch.b);
     }
     for (const index of bank.index) indices.push(start + index);
