@@ -13,10 +13,47 @@ export interface WorldBoxDrop {
   readonly materialOverflow: boolean;
 }
 
+export interface WorldBoxReceipt {
+  readonly count: number;
+  readonly materials: Readonly<Record<string, number>>;
+  readonly fragments: Readonly<Record<string, number>>;
+  readonly duplicates: Readonly<Record<string, number>>;
+  readonly overflow: Readonly<Record<string, number>>;
+  readonly dust: number;
+}
+
+// Retain one total per item even when a delivery contains thousands of crates.
+export function summarizeWorldBoxes(drops: Iterable<WorldBoxDrop>): WorldBoxReceipt {
+  const materials: Record<string, number> = {};
+  const overflow: Record<string, number> = {};
+  const fragments: Record<string, number> = {};
+  const duplicates: Record<string, number> = {};
+  let count = 0;
+  let dust = 0;
+  function add(items: Record<string, number>, id: string, delta = 1) {
+    const total = (items[id] ?? 0) + delta;
+    if (total > 0) items[id] = total;
+    else delete items[id];
+  }
+  for (const drop of drops) {
+    count++;
+    add(drop.materialOverflow ? overflow : materials, drop.materialId);
+    for (const id of drop.propIds) add(fragments, id);
+    for (const id of drop.dustPropIds) {
+      add(fragments, id, -1);
+      add(duplicates, id);
+    }
+    dust += drop.dust;
+  }
+  return { count, materials, fragments, duplicates, overflow, dust };
+}
+
 export interface WorldCollection {
   readonly boxes: number;
   readonly opened: number;
   readonly lastDrops: readonly WorldBoxDrop[];
+  /** Absent on hosts that only support opening up to WORLD_BOX_BATCH. */
+  readonly lastBulkReceipt?: WorldBoxReceipt | null;
   readonly dust: number;
   readonly fragments: Readonly<Record<string, number>>;
   readonly levels: Readonly<Record<string, WorldPropLevel>>;
@@ -30,6 +67,7 @@ export interface WorldCollection {
 
 export type WorldCollectionAction =
   | { kind: "open"; count: number; opened: number }
+  | { kind: "openAll"; count: number; opened: number }
   | { kind: "craft"; id: string }
   | { kind: "upgrade"; id: string; level: WorldPropLevel }
   | { kind: "color"; id: string; color: number }

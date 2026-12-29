@@ -269,7 +269,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       operationFlag: { broken: true },
       wardrobe: { owned: ["dawn-lantern"], outfits: {} },
       collection: {
-        boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2, broken: 8 },
+        boxes: 101, opened: 2, dust: 11, levels: { "dawn-lantern": 2, broken: 8 },
         fragments: { "harbor-gull": 4, bad: -1 },
         lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"], dustPropIds: [], dust: 0, materialOverflow: false }],
       },
@@ -297,11 +297,30 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     // Re-save a past draw table and a partially damaged map without losing progress.
     partiallyRecovered.stateStore!.setState({ weatherMode: "rain" });
     expect(JSON.parse(fs.readFileSync(worldStateFile, "utf8")).collection).toMatchObject({
-      boxes: 7, opened: 2, dust: 11, levels: { "dawn-lantern": 2 }, fragments: { "harbor-gull": 4 },
+      boxes: 101, opened: 2, dust: 11, levels: { "dawn-lantern": 2 }, fragments: { "harbor-gull": 4 },
       lastDrops: [{ materialId: "old:petal", propIds: ["harbor-gull"] }],
     });
     expect(partiallyRecovered.stateStore!.readState().state.collection!.levels).not.toHaveProperty("broken");
+
+    // The whole delivery and its receipt must survive a lost response and a retry after restart.
+    nextBody = { activityMutation: { collection: { kind: "openAll", count: 101, opened: 2 } } };
+    const bulkRoute = partiallyRecovered.routes.find(r => r.path === THE_WORLD_STATE_PATH)!;
+    await bulkRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    const bulk = writes.at(-1)!.body as TheWorldStateResponse;
+    const receipt = bulk.state.collection!.lastBulkReceipt!;
+    expect(bulk.activityMutationResult).toEqual({ applied: true, receipt });
+    expect(receipt.count).toBe(101);
+    const sum = (entries: Readonly<Record<string, number>>) => Object.values(entries).reduce((a, b) => a + b, 0);
+    expect(sum(receipt.materials) + sum(receipt.fragments) + receipt.dust).toBe(404);
+    expect(bulk.state.activityItems).toEqual(receipt.materials);
+    expect(bulk.state.collection).toMatchObject({ boxes: 0, opened: 103, dust: 11 + receipt.dust, fragments: receipt.fragments });
     partiallyRecovered.dispose();
+    const restarted = createTheWorldFeature({ consoleDataDir: tmpBase, events, listCommodoreTheaters: () => [], http: httpPort, security });
+    const retryRoute = restarted.routes.find(r => r.path === THE_WORLD_STATE_PATH)!;
+    await retryRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(writes.at(-1)?.body).toMatchObject({ activityMutationResult: { applied: false, reason: "stale_collection" } });
+    expect((writes.at(-1)!.body as TheWorldStateResponse).state).toEqual(bulk.state);
+    restarted.dispose();
 
     // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
     fs.writeFileSync(worldStateFile, "{not-valid-json", "utf8");

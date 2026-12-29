@@ -4,9 +4,9 @@ import { pickActivityText } from "../activities/activity-contract.js";
 import { BATH_SALTS } from "../activities/bath-salts/catalog.js";
 import { resolveRoastIngredient } from "../activities/shell-snack-share/catalog.js";
 import { getWorldT } from "../i18n/index.js";
-import type { WorldBoxDrop, WorldCollection } from "../props/contract.js";
+import type { WorldBoxReceipt, WorldCollection } from "../props/contract.js";
 import {
-  getWorldBlueprintPool, getWorldProp, WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
+  getWorldBlueprintPool, getWorldProp, summarizeWorldBoxes, WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
 } from "../props/index.js";
 import { openWorldBoxes } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
@@ -24,27 +24,14 @@ interface Props {
   onClose: () => void;
 }
 
-function summarize(drops: readonly WorldBoxDrop[]) {
-  const materials = new Map<string, number>();
-  const overflow = new Map<string, number>();
-  const fragments = new Map<string, number>();
-  const duplicates = new Map<string, number>();
-  let dust = 0;
-  function add(items: Map<string, number>, id: string, delta = 1) {
-    const total = (items.get(id) ?? 0) + delta;
-    if (total > 0) items.set(id, total);
-    else items.delete(id);
-  }
-  for (const drop of drops) {
-    add(drop.materialOverflow ? overflow : materials, drop.materialId);
-    for (const id of drop.propIds) add(fragments, id);
-    for (const id of drop.dustPropIds) {
-      add(fragments, id, -1);
-      add(duplicates, id);
-    }
-    dust += drop.dust;
-  }
-  return { materials, fragments, dust, duplicates, overflow };
+function total(entries: Readonly<Record<string, number>>) {
+  return Object.values(entries).reduce((sum, count) => sum + count, 0);
+}
+
+function savedReceipt(collection: WorldCollection, attempt: { opened: number; count: number }) {
+  if (collection.opened !== attempt.opened + attempt.count) return null;
+  const receipt = collection.lastBulkReceipt ?? summarizeWorldBoxes(collection.lastDrops);
+  return receipt.count === attempt.count ? receipt : null;
 }
 
 function chance(size: number) {
@@ -59,9 +46,12 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
   const backdrop = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [drops, setDrops] = useState<readonly WorldBoxDrop[]>([]);
-  const received = drops.length > 0;
+  const [receipt, setReceipt] = useState<WorldBoxReceipt | null>(null);
+  // A committed opening may reach us through the state refresh or live event after a lost response.
+  const [unconfirmed, setUnconfirmed] = useState<{ opened: number; count: number } | null>(null);
+  const result = receipt ?? (unconfirmed && savedReceipt(collection, unconfirmed));
   const batch = Math.min(count, WORLD_BOX_BATCH);
+  const canOpenAll = count > 1 && (count <= WORLD_BOX_BATCH || collection.lastBulkReceipt !== undefined);
   const pool = getWorldBlueprintPool(owned);
   useWorldPanelDismiss(true, panel, backdrop, () => { if (!pending) onClose(); });
 
@@ -69,19 +59,28 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     if (pending || amount > count) return;
     setPending(true);
     setError("");
+    const action = { count: amount, opened: collection.opened };
     try {
-      const result = await openWorldBoxes(amount);
-      if (result.applied && result.drops?.length) {
-        setDrops(result.drops);
-      } else {
-        const stale = !result.applied && (result.reason === "stale_collection" || result.reason === "insufficient_items");
-        setError(t(stale ? "theWorld.supply.changed" : "theWorld.supply.failed"));
+      const response = await openWorldBoxes({ ...action, kind: amount > WORLD_BOX_BATCH ? "openAll" : "open" });
+      if (response.applied && (response.receipt || response.drops?.length)) {
+        setReceipt(response.receipt ?? summarizeWorldBoxes(response.drops!));
+        return;
       }
+      const stale = !response.applied && (response.reason === "stale_collection" || response.reason === "insufficient_items");
+      if (!stale) setUnconfirmed(action);
+      setError(t(stale ? "theWorld.supply.changed" : "theWorld.supply.failed"));
     } catch {
+      setUnconfirmed(action);
       setError(t("theWorld.supply.failed"));
     } finally {
       setPending(false);
     }
+  }
+
+  function showOdds() {
+    setReceipt(null);
+    setUnconfirmed(null);
+    setError("");
   }
 
   function name(id: string) {
@@ -89,10 +88,10 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     return item ? pickActivityText(item.name, locale) : id;
   }
 
-  function items(entries: ReadonlyMap<string, number>) {
+  function items(entries: Readonly<Record<string, number>>) {
     return (
       <ul>
-        {Array.from(entries, ([id, quantity]) => {
+        {Object.entries(entries).map(([id, quantity]) => {
           const prop = getWorldProp(id);
           return (
             <li key={id}>
@@ -110,9 +109,8 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
     );
   }
 
-  const result = summarize(drops);
-  const dustLine = (entries: ReadonlyMap<string, number>) =>
-    Array.from(entries, ([id, quantity]) => `${name(id)} ×${quantity}`).join(" · ");
+  const dustLine = (entries: Readonly<Record<string, number>>) =>
+    Object.entries(entries).map(([id, quantity]) => `${name(id)} ×${quantity}`).join(" · ");
 
   return (
     <div className="the-world-panel-backdrop" ref={backdrop}
@@ -127,23 +125,30 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
             <WorldIcon name="close" size={18} />
           </button>
         </header>
-        <div className="the-world-supply-body" key={received ? "receipt" : "odds"}>
+        <div className="the-world-supply-body" key={result ? "receipt" : "odds"}>
           <div className="the-world-supply-hero">
-            <div className="the-world-supply-art" data-open={received} aria-hidden="true" />
-            <strong aria-live="polite">{received
-              ? t("theWorld.supply.opened", { count: drops.length })
+            <div className="the-world-supply-art" data-open={!!result} aria-hidden="true" />
+            <strong aria-live="polite">{result
+              ? t("theWorld.supply.opened", { count: result.count })
               : t("theWorld.supply.waiting", { count })}</strong>
-            {received && <span>{t("theWorld.supply.remaining", { count })}</span>}
+            {result && <>
+              <span>{t("theWorld.supply.remaining", { count })}</span>
+              <dl className="the-world-supply-totals">
+                <dt>{t("theWorld.supply.materials")}</dt><dd>+{total(result.materials)}</dd>
+                <dt>{t("theWorld.supply.fragments")}</dt><dd>+{total(result.fragments)}</dd>
+                <dt>{t("theWorld.supply.stardust")}</dt><dd>+{result.dust}</dd>
+              </dl>
+            </>}
           </div>
-          {received ? (
+          {result ? (
             <div className="the-world-supply-list" role="status">
-              {result.materials.size > 0 && <><h3>{t("theWorld.supply.materials")}</h3>{items(result.materials)}</>}
-              {result.fragments.size > 0 && <><h3>{t("theWorld.supply.fragments")}</h3>{items(result.fragments)}</>}
+              {Object.keys(result.materials).length > 0 && <><h3>{t("theWorld.supply.materials")}</h3>{items(result.materials)}</>}
+              {Object.keys(result.fragments).length > 0 && <><h3>{t("theWorld.supply.fragments")}</h3>{items(result.fragments)}</>}
               {result.dust > 0 && (
                 <div className="the-world-supply-dust">
                   <h3><WorldIcon name="sparkle" size={19} tone="amber" />{t("theWorld.supply.dust", { count: result.dust })}</h3>
-                  {result.duplicates.size > 0 && <p><b>{t("theWorld.supply.duplicates")}</b> {dustLine(result.duplicates)}</p>}
-                  {result.overflow.size > 0 && <p><b>{t("theWorld.supply.overflow")}</b> {dustLine(result.overflow)}</p>}
+                  {Object.keys(result.duplicates).length > 0 && <p><b>{t("theWorld.supply.duplicates")}</b> {dustLine(result.duplicates)}</p>}
+                  {Object.keys(result.overflow).length > 0 && <p><b>{t("theWorld.supply.overflow")}</b> {dustLine(result.overflow)}</p>}
                 </div>
               )}
             </div>
@@ -152,27 +157,32 @@ export function WorldSupplyBox({ locale, collection, owned, reducedMotion, onClo
               <h3>{t("theWorld.supply.materials")}
                 <small>{t("theWorld.supply.materialOdds", { chance: chance(WORLD_BOX_MATERIALS.length) })}</small>
               </h3>
-              {items(new Map(WORLD_BOX_MATERIALS.map(id => [id, 0])))}
+              {items(Object.fromEntries(WORLD_BOX_MATERIALS.map(id => [id, 0])))}
               {pool.length > 0 && <>
                 <h3>{t("theWorld.supply.fragments")}
                   <small>{t("theWorld.supply.fragmentOdds", { count: WORLD_BOX_FRAGMENTS, chance: chance(pool.length) })}</small>
                 </h3>
-                {items(new Map(pool.map(id => [id, 0])))}
+                {items(Object.fromEntries(pool.map(id => [id, 0])))}
               </>}
               <p>{t("theWorld.supply.repeat")}</p>
             </div>
           )}
         </div>
-        {error && <p role="alert">{error}</p>}
+        {error && !result && <p role="alert">{error}</p>}
         <footer>
-          {received && count > 0 && <button type="button" disabled={pending} onClick={() => setDrops([])}>{t("theWorld.supply.odds")}</button>}
-          {count > 0 && !received && !pending && <>
+          {result && count > 0 && <button type="button" disabled={pending} onClick={showOdds}>{t("theWorld.supply.odds")}</button>}
+          {count > 0 && !result && !pending && <>
             {batch > 1 && <button type="button" onClick={() => void open(1)}>{t("theWorld.supply.open", { count: 1 })}</button>}
-            <button type="button" className="is-primary" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</button>
+            {canOpenAll && count > batch && (
+              <button type="button" onClick={() => void open(batch)}>{t("theWorld.supply.open", { count: batch })}</button>
+            )}
+            <button type="button" className="is-primary" onClick={() => void open(canOpenAll ? count : batch)}>
+              {canOpenAll ? t("theWorld.supply.openAll", { count }) : t("theWorld.supply.open", { count: batch })}
+            </button>
           </>}
           {pending && <span role="status">{t("theWorld.supply.busy")}</span>}
-          {count === 0 && !received && !pending && <span>{t("theWorld.supply.empty")}</span>}
-          {(received || count === 0) && !pending && <button type="button" className="is-primary" onClick={onClose}>{t("theWorld.supply.done")}</button>}
+          {count === 0 && !result && !pending && <span>{t("theWorld.supply.empty")}</span>}
+          {(result || count === 0) && !pending && <button type="button" className="is-primary" onClick={onClose}>{t("theWorld.supply.done")}</button>}
         </footer>
       </section>
     </div>

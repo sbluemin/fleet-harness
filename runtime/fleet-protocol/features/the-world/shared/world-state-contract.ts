@@ -1,4 +1,4 @@
-import type { WorldBoxDrop, WorldCollection, WorldCollectionAction } from "./world-collection.js";
+import type { WorldBoxDrop, WorldBoxReceipt, WorldCollection, WorldCollectionAction } from "./world-collection.js";
 import {
   isWorldAdmiralHat,
   type WorldAdmiralHat,
@@ -247,7 +247,7 @@ export type WorldActivityMutationRejectionReason =
   | "request_failed";
 
 export type WorldActivityMutationResult =
-  | { readonly applied: true; readonly drops?: readonly WorldBoxDrop[] }
+  | { readonly applied: true; readonly drops?: readonly WorldBoxDrop[]; readonly receipt?: WorldBoxReceipt }
   | { readonly applied: false; readonly reason: WorldActivityMutationRejectionReason };
 
 export const THE_WORLD_PERSISTED_FIELDS = [
