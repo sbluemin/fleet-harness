@@ -16,7 +16,7 @@ import { MobileMarkedRow } from "./mobile-row-mark.js";
 
 /**
  * 대화 목록의 한 행이 읽는 사실. 대화의 단위는 지휘관 묶음이다 — 최상위 Objective 하나가 행 하나이고, 묶음의 구성원은 행으로 서지 않고
- * 지휘관 아바타 옆 미니 아바타로만 선다. 아바타 얼굴·구성원 셈법은 데스크톱 대화 중심 화면 사이드바와 같은 원천(`features/workspace`)이다.
+ * 지휘관 아바타 옆 미니 아바타로만 선다. 아바타 얼굴·구성원 셈법은 데스크톱 대화 중심 화면 사이드바와 같은 원천(`features/commodore/client/avatars`)이다.
  */
 export interface MobileConversation {
   readonly objectiveRecord: ObjectiveRecord;
