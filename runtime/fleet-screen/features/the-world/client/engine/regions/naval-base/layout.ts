@@ -55,6 +55,7 @@ export const NAVAL_BASE_LAYOUT = {
     end: { x: 501, z: -30 },
     seat: { x: 437.2, z: -30 },
     exit: { x: 435.6, z: -30 },
+    cannon: { x: 502.25, z: -31.65, radius: 0.85, yaw: -1.27 },
     seagulls: { x: 435, z: -27 },
   },
   signalTower: { x: 420, z: -86, y: 8, approach: { x: 411.5, z: -86 } },

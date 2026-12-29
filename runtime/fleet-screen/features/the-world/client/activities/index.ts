@@ -15,6 +15,7 @@ import { harborSurfActivity } from "./harbor-surf/index.js";
 import { landmarkThoughtsActivity } from "./landmark-thoughts/index.js";
 import { mapleSeesawActivity } from "./maple-seesaw/index.js";
 import { mushroomCodexActivity } from "./mushroom-codex/index.js";
+import { navalSaluteActivity } from "./naval-salute/index.js";
 import { onsenBathActivity } from "./onsen-bath/index.js";
 import { rainbowEndActivity } from "./rainbow-end/index.js";
 import { scenicSeatActivity } from "./scenic-seat/index.js";
@@ -58,7 +59,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   rainbowEndActivity,
   snowmanActivity,
   constellationActivity,
-  ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE)] : []),
+  ...(NAVAL_BASE_ENABLED ? [galleryAt(GALLERY_SITE), navalSaluteActivity] : []),
   bubblePlayActivity,
   sunflowerBalloonActivity,
   stoneSkipActivity,
