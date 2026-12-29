@@ -66,6 +66,8 @@ export interface CommodoreWorldInput {
   /** 구역별 제독 메모 병합 패치(`null` 또는 빈 문자열은 해당 구역 키 삭제, 맵 전체 `null`은 전체 초기화). */
   readonly districtNote?: Readonly<Record<string, string | null>> | null | undefined;
   readonly ifUnset?: boolean | undefined;
+  /** 함대 대표의 스탬프 수. 도감은 대표에만 있어, 다른 머신의 사령관에게 모자를 줄 때 그 머신이 자격을 이 수로 본다. */
+  readonly leadStamps?: number | undefined;
 }
 export type CommodoreWorldResponse = CommodoreStateView & { readonly changed: boolean };
 export const COMMODORE_ROUTES = {

@@ -289,7 +289,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       return hooks.deletion.remove(commodoreId, alias, language);
     }, false) },
     { name: "commodore/alias", method: "POST", summary: "Set or clear a Commodore alias by UUID, independently of autonomous work.", handler: json(commodoreRef.extend({ alias: z.union([z.string(), z.null()]).transform(normalizeCommodoreAlias).pipe(z.string().nullable()) }).strict(), ({ commodoreId, alias }) => { read(commodoreId); return view(commodoreId, store.setAlias(commodoreId, alias)); }) },
-    { name: "commodore/world", method: "POST", summary: "Update a Commodore's shared The World state (giftHat, villageBiome, villageLandmark, villageEmblem, districtStyle, districtNote; Santa hat rejected) with optional ifUnset one-time migration guard.", handler: json(commodoreRef.extend({
+    { name: "commodore/world", method: "POST", summary: "Update a Commodore's shared The World state (giftHat, villageBiome, villageLandmark, villageEmblem, districtStyle, districtNote; Santa hat rejected) with optional ifUnset one-time migration guard. leadStamps carries the fleet lead's stamp count, which decides whether a hat is unlocked on another machine.", handler: json(commodoreRef.extend({
       giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable().optional(),
       villageBiome: z.enum(WORLD_VILLAGE_BIOMES).nullable().optional(),
       villageLandmark: z.enum(WORLD_VILLAGE_LANDMARKS).nullable().optional(),
@@ -303,6 +303,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         z.string().max(MAX_DISTRICT_NOTE_LEN).nullable(),
       ).refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts").nullable().optional(),
       ifUnset: z.boolean().optional(),
+      leadStamps: z.number().int().nonnegative().optional(),
     }).strict().refine(
       (data) =>
         data.giftHat !== undefined
@@ -312,11 +313,11 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         || data.districtStyle !== undefined
         || data.districtNote !== undefined,
       "empty_world_patch",
-    ), ({ commodoreId, ifUnset, ...worldPatch }) => {
+    ), ({ commodoreId, ifUnset, leadStamps = 0, ...worldPatch }) => {
       const current = read(commodoreId);
       const hat = worldPatch.giftHat;
       if (!ifUnset && hat && hat !== current.world?.giftHat && hooks.worldStampCount
-        && hooks.worldStampCount() < requiredWorldStamps(hat)) {
+        && Math.max(hooks.worldStampCount(), leadStamps) < requiredWorldStamps(hat)) {
         throw new CommodoreStoreError("invalid_request");
       }
       const { state, changed } = store.setWorld(commodoreId, worldPatch, ifUnset ? { ifUnset: true } : undefined);

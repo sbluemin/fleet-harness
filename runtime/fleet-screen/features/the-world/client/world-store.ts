@@ -92,7 +92,6 @@ import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runt
 import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { subscribeActiveServer, subscribeServers } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { drainResponse } from "../../../connection/response-body.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import {
   readAdmiralStyle,
@@ -2149,16 +2148,20 @@ async function persistCommodoreWorldPatchToServer(
     bucket.commodoreWorldInflight.set(key, (bucket.commodoreWorldInflight.get(key) ?? 0) + 1);
   }
 
-  const send = (body: CommodoreWorldInput): Promise<Response> => home.request(COMMODORE_ROUTES.world, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(body),
-  });
   try {
-    // 모자를 여는 스탬프는 대표의 도감에 있어, 다른 머신은 그 수를 몰라 거절한다. 자격은 이미 여기서 봤으니 빈칸에 처음 채우는 길로 보낸다.
-    const elsewhere = home !== server && !options?.ifUnset && Boolean(patch.giftHat);
-    if (elsewhere) drainResponse(await send({ commodoreId, giftHat: null }));
-    const res = await send(options?.ifUnset || elsewhere ? { commodoreId, ...patch, ifUnset: true } : { commodoreId, ...patch });
+    // 모자를 여는 스탬프는 대표의 도감에 있어 다른 머신은 그 수를 모른다. 옛 버전은 모르는 칸을 거절하므로 스탬프가 드는 모자에만 싣는다.
+    const needsLeadStamps = home !== server && Boolean(patch.giftHat) && requiredWorldStamps(patch.giftHat!) > 0;
+    const body: CommodoreWorldInput = {
+      commodoreId,
+      ...patch,
+      ...(options?.ifUnset ? { ifUnset: true } : {}),
+      ...(needsLeadStamps ? { leadStamps: bucket.state.unlockedStamps.length } : {}),
+    };
+    const res = await home.request(COMMODORE_ROUTES.world, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
     if (!res.ok || bucket.disposed) return { response: null, status: res.status };
     const data = await res.json() as CommodoreWorldResponse;
     if (bucket.disposed) return { response: null, status: res.status };

@@ -4,7 +4,7 @@ import { isIdentityTone } from "@fleet-console/protocol/features/workspace/share
 import { readConsoleRosterBoard, type ConsoleRosterLook } from "@fleet-console/protocol/desktop/console-section";
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 import { EMPTY_RUN_TOTALS, type CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { commodoreListLoaded, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListLoaded, noteRosterCommodores, readCommodoreList, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
 import { GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
@@ -298,6 +298,7 @@ export function installWorldFleet(readMetrics: (server: ServerStore) => Promise<
   const watch = (server: ServerStore): (() => void) => {
     const lead = server === getFleetLead();
     const join = (): void => {
+      noteRosterCommodores(server, (getServerAttentionSnapshot(server).roster?.commodores ?? []).map(({ id }) => id));
       if (lead || joined.has(server)) return;
       const known = commodoreListLoaded(server) ? metricsRead.has(server) || isMachineOff(server) : isMachineOff(server) && getServerAttentionSnapshot(server).roster !== null;
       if (!known) return;

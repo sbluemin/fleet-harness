@@ -424,6 +424,28 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       districtNote: { "th-2": "North Dock" },
     });
 
+    // On a fleet machine that has no stamps of its own, the lead's count decides. One write gives or swaps the hat, and a refusal leaves the worn one.
+    const machineWorld = createCommodoreRoutes(
+      { consoleDataDir: tmpBase, host: { http: httpPort, security } },
+      commodoreStore,
+      { theaterIds: entities.theaterIds, worldStampCount: () => 0 },
+    ).find((r) => r.name === "commodore/world")!;
+    const give = async (commodoreId: string, body: Record<string, unknown>) => {
+      nextBody = { commodoreId, ...body };
+      await machineWorld.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: "/api/v1/commodore/world" });
+      const file = path.join(entities.dirOf(commodoreId)!, "state.json");
+      const saved = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { world?: { giftHat?: string | null } }).world?.giftHat : undefined;
+      return [writes.at(-1)?.status, saved];
+    };
+    const bare = entities.create();
+    expect(await give(bare, { giftHat: "flower_crown" })).toEqual([400, undefined]);
+    expect(await give(bare, { giftHat: "flower_crown", leadStamps: 2 })).toEqual([200, "flower_crown"]);
+    expect(await give(cid, { giftHat: "flower_crown", leadStamps: 1 })).toEqual([400, "crown"]);
+    expect(await give(cid, { giftHat: "flower_crown", leadStamps: 2 })).toEqual([200, "flower_crown"]);
+    expect(await give(cid, { giftHat: "explorer" })).toEqual([200, "explorer"]);
+    expect(await give(cid, { giftHat: null })).toEqual([200, null]);
+    expect(await give(cid, { giftHat: "crown", ifUnset: true })).toEqual([200, null]);
+
     // Corrupt world field on disk falls back per-field without losing valid world fields or alias/description.
     const rawCid = JSON.parse(fs.readFileSync(cidStatePath, "utf8")) as Record<string, unknown>;
     fs.writeFileSync(cidStatePath, JSON.stringify({

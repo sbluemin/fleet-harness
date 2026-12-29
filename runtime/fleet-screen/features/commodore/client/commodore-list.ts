@@ -41,6 +41,8 @@ interface CommodoreListBucket {
   reconnectedSwitchEpoch: number;
   /** 사령관마다 마지막으로 받은 `run` — 계열(`step`)과 나머지를 따로 둔다. */
   readonly lastRuns: Map<string, { readonly rest: string; readonly step: string | null }>;
+  /** 목록을 읽기 전에 명부로만 아는 사령관. */
+  rosterIds: readonly string[];
   readonly listeners: Set<() => void>;
   disposed: boolean;
 }
@@ -74,6 +76,7 @@ function createCommodoreListBucket(server: ServerStore | null): CommodoreListBuc
     completedSwitchEpoch: -1,
     reconnectedSwitchEpoch: -1,
     lastRuns: new Map(),
+    rosterIds: [],
     listeners: new Set(),
     disposed: false,
   };
@@ -95,6 +98,7 @@ function disposeCommodoreListBucket(bucket: CommodoreListBucket): void {
   bucket.completedSwitchEpoch = -1;
   bucket.reconnectedSwitchEpoch = -1;
   bucket.lastRuns.clear();
+  bucket.rosterIds = [];
   bucket.listeners.clear();
 }
 
@@ -208,9 +212,17 @@ export function readCommodoreList(targetServer?: ServerStore | null): readonly C
   return resolveBucket(targetServer).bucket.commodores;
 }
 
-/** 그 사령관이 사는 머신. 지금 보는 함대에서만 찾고, 없으면 `null`이다. */
+/** 그 사령관이 사는 머신. 지금 보는 함대에서만 찾고, 없으면 `null`이다. 목록을 읽기 전에 끊긴 머신의 사령관은 적어 둔 명부로 찾는다. */
 export function serverOfCommodore(commodoreId: string): ServerStore | null {
-  return getFleetMachines().find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId)) ?? null;
+  const machines = getFleetMachines();
+  return machines.find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId))
+    ?? machines.find((server) => { const { bucket } = resolveBucket(server); return !bucket.loaded && bucket.rosterIds.includes(commodoreId); })
+    ?? null;
+}
+
+/** 목록을 읽지 못한 머신에 사는 사령관. 명부로만 아는 사령관도 제 머신을 찾게 한다. */
+export function noteRosterCommodores(server: ServerStore, commodoreIds: readonly string[]): void {
+  resolveBucket(server).bucket.rosterIds = commodoreIds;
 }
 
 export function commodoreListLoaded(targetServer?: ServerStore | null): boolean {

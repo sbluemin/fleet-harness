@@ -3934,7 +3934,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
     for (let i = 0; i < actors.length; i += 1) {
       const actor = actors[i]!;
       if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      metaSig += `a:${actor.commodoreId}:${actor.id}:${actor.name}:${actor.tone}|`;
+      metaSig += `a:${actor.commodoreId}:${actor.id}:${actor.name}:${actor.tone}:${actor.offlineMachine ?? ""}|`;
     }
     for (let i = 0; i < commodoreList.length; i += 1) {
       const row = commodoreList[i]!;
