@@ -310,7 +310,7 @@ export function createCompanionAdmiralSource(
     }
     const changes: WorldAdmiralChanges = { questions: new Map(), fullState: false };
     bucket.admiralChanges = changes;
-    const applyNotices = bucket.notices.beginAdmiralState();
+    const finishNotices = bucket.notices.beginAdmiralState();
     void bucket.notices.hydrate().then(() => { if (isBucketActive(bucket)) emitNotices(); });
     const isCurrent = (): boolean =>
       isBucketActive(bucket) && changes === bucket.admiralChanges && !changes.fullState;
@@ -343,12 +343,14 @@ export function createCompanionAdmiralSource(
       if (!isCurrent()) return;
       const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
       bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
-      applyNotices(payload);
+      finishNotices(payload);
       notePlan(bucket, payload.planning ?? null, payload.run?.phase === "turn", payload.run?.phase === "error");
       emitAdmiral();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
     } finally {
+      // 조회가 실패했거나 소켓으로 전체 상태가 먼저 왔으면 더는 이벤트를 모으지 않는다.
+      finishNotices();
       if (bucket.admiralChanges === changes) bucket.admiralChanges = undefined;
     }
   };

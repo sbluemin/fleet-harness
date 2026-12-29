@@ -42,8 +42,8 @@ export interface CompanionNoticeCollector {
   /** 연결이 끊겨 놓친 것이 있을 수 있다. 다음 `hydrate`에서 다시 읽는다. */
   invalidate(): void;
   isHydrated(): boolean;
-  /** `/admiral/state`를 읽기 시작한다. 돌려준 함수로 응답을 넣으면 그사이 온 이벤트를 그 위에 다시 얹는다. */
-  beginAdmiralState(): (state: unknown) => void;
+  /** 조회가 끝나면 그사이 온 이벤트를 응답 위에 다시 얹는다. 응답 없이 끝내면 임시 목록만 놓는다. */
+  beginAdmiralState(): (state?: unknown) => void;
   /** 소식을 바꿨으면 true. */
   handleEvent(name: string, data: unknown): boolean;
   read(): readonly RawCompanionNotice[];
@@ -233,7 +233,10 @@ export function createCompanionNoticeCollector(
       const events: Record<string, unknown>[] = [];
       admiralEvents = events;
       return (state) => {
-        if (admiralEvents === events) admiralEvents = null;
+        // 먼저 시작한 조회가 뒤늦게 끝나도 다음 조회의 목록을 건드리지 않는다.
+        if (admiralEvents !== events) return;
+        admiralEvents = null;
+        if (state === undefined) return;
         applyState(state, false);
         for (const event of events) applyAdmiralEvent(event, false);
       };
