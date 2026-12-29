@@ -47,7 +47,7 @@ const QUOTA_CSS_PATH = new URL("../features/quota/client/quota.css", import.meta
 const QUOTA_PANEL_PATH = new URL("../features/quota/client/quota-panel.tsx", import.meta.url);
 const FONT_PICKER_CSS_PATH = new URL("../foundation/font-picker/styles.css", import.meta.url);
 const SDK_RAIL_TYPES_PATH = new URL("../features/workbench/shared/rail.ts", import.meta.url);
-const SDK_CAPTION_ACTIONS_PATH = new URL("@fleet-console/ui/caption-actions", import.meta.url);
+const SDK_CAPTION_ACTIONS_PATH = new URL("../foundation/ui/caption-actions.tsx", import.meta.url);
 const OWNED_SOURCES = [
   "app/app.tsx",
   "../../../features/workbench/client/workbench.tsx",
@@ -611,7 +611,7 @@ describe("Console core design contract", () => {
     expect(focus).not.toContain("border-color");
     expect(focus).not.toContain("outline:");
 
-    const conversation = new URL("features/workspace/client/conversation/", CONSOLE_ROOT);
+    const conversation = new URL("features/workbench/client/conversation/", CONSOLE_ROOT);
     const shell = externalSource(new URL("conversation-shell.tsx", conversation));
     expect(shell).toContain('className="fleet-caption-action conversation-avatar-profile-btn"');
     expect(shell).toContain('className="fleet-caption-action conversation-world-quest-btn"');
@@ -2104,10 +2104,10 @@ describe("Console core design contract", () => {
 
     // 이름 왼쪽 칸의 조형 선택은 한 모듈이 소유한다 — 표면마다 분기를 다시 적으면 같은 사실이 표면 수만큼의
     // 조형으로 갈라진다. 지휘관 줄과 목록 래퍼는 같은 몽글 아바타 모듈(역할·배정·상태 해석)을 지난다.
-    expect(row).toContain('import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js"');
+    expect(row).toContain('import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js"');
     expect(nameMark).toContain('return <ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={status}');
     // 목록 래퍼의 얼굴은 지휘관 줄과 같은 경로(표식 → 묶음 사실)로 고른다 — 종류 분기는 그 위층의 다른 질문이다.
-    expect(statusIcon).toContain('import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../workspace/client/avatars.js";');
+    expect(statusIcon).toContain('import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";');
     expect(statusIcon).toContain("mongleStateOfMark(status, clusterFaceFacts(clusters, objectiveRecord.id))");
     // Shell이 Objective을 떠난 뒤로 이 칸에는 활동 비콘만 선다 — 종류 분기가 사라졌다.
     expect(row).not.toContain("is-attention");

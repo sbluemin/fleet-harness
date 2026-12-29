@@ -17,7 +17,7 @@ if (existsSync(dir) && readdirSync(dir).length) throw new Error("offline seeding
 
 const { createCommodoreEntities } = await load("features/commodore/host/entities.ts");
 const { createCommodoreStore } = await load("features/commodore/host/store.ts");
-const { workspaceHash } = await load("features/workspace/host/theaters/theater-domain.ts");
+const { workspaceHash } = await load("features/commodore/host/theaters/theater-domain.ts");
 
 const entities = createCommodoreEntities(join(dir, "commodore"), workspaceHash);
 const store = createCommodoreStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: entities.theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit: () => {} });
