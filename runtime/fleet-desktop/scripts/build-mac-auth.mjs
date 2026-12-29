@@ -22,6 +22,8 @@ execFileSync("/usr/bin/clang++", [
   "-O2",
   "-arch",
   arch,
+  // 정하지 않으면 빌드한 Mac의 OS 버전이 최소 버전으로 적힌다.
+  "-mmacosx-version-min=15.0",
   "-shared",
   "-fPIC",
   "-undefined",
