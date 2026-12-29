@@ -214,13 +214,15 @@ export async function createWebpEncoder({ signal, maxBytes, region, maxEdge }: W
       last = header;
       chunks.push(header, payload);
     },
-    finish(atMs: number) {
+    finish(atMs: number, options?: { readonly allowPending?: boolean }) {
       if (signal.aborted) throw new Error("record_cancelled");
-      if (disposed || cancelPending) throw new Error("record_encode_failed");
+      if (disposed || (cancelPending && !options?.allowPending)) throw new Error("record_encode_failed");
       if (!last) throw new Error("record_no_frames");
       const durationMs = elapsed + endPrevious(atMs, true);
+      const frames = chunks.length / 2;
       const bytes = Buffer.concat([animationHeader(total, width, height), ...chunks], total);
-      return { bytes, frames: chunks.length / 2, width, height, durationMs, leadTrimMs };
+      if (options?.allowPending) dispose();
+      return { bytes, frames, width, height, durationMs, leadTrimMs };
     },
     dispose,
   };

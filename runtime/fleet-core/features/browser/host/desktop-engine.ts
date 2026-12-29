@@ -26,6 +26,9 @@ const ATTACH_TIMEOUT_MS = 10_000;
 /** 셸의 구독이 끊긴 뒤 이만큼 안에 다시 붙으면 뷰와 탭을 그대로 잇는다 — 절전·루프백 순단은 창이 닫힌 것이 아니다. */
 const RECONNECT_GRACE_MS = 5_000;
 const COMMAND_TIMEOUT_MS = 60_000;
+const COMMAND_TIMEOUT_SECONDS = COMMAND_TIMEOUT_MS / 1_000;
+export const DESKTOP_COMMAND_TIMEOUT_MESSAGE =
+  `desktop_command_timeout (${COMMAND_TIMEOUT_SECONDS}s limit). Split long waits or scripts into shorter steps under ${COMMAND_TIMEOUT_SECONDS}s.`;
 
 interface Pending { readonly command: DesktopBrowserCommand; readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void; readonly timer: ReturnType<typeof setTimeout> }
 interface ViewRecord { id: string; objectiveId: string; partition: string; profile: string | null; url: string; attached: boolean; active: boolean; agent: boolean; size: { width: number; height: number; scale: number } | null; frameSeq: number; dialog?: BrowserPageDialog | null; answering?: string | null }
@@ -333,7 +336,10 @@ export class DesktopEngine implements CdpClient {
       this.pending.delete(entry.id);
       removedResults += 1;
       clearTimeout(waiting.timer);
-      if (entry.error !== undefined) waiting.reject(new CdpError(waiting.command.method, -32000, entry.error)); else waiting.resolve(entry.result ?? {});
+      if (entry.error !== undefined) {
+        const message = entry.error === "desktop_command_timeout" ? DESKTOP_COMMAND_TIMEOUT_MESSAGE : entry.error;
+        waiting.reject(new CdpError(waiting.command.method, -32000, message));
+      } else waiting.resolve(entry.result ?? {});
     }
     for (const event of body.events ?? []) {
       const view = this.views.get(event.viewId);
@@ -725,7 +731,7 @@ export class DesktopEngine implements CdpClient {
     const id = this.nextCommandId++;
     const command: DesktopBrowserCommand = { id, viewId, method, params };
     const waiting = new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new CdpError(method, -32000, "desktop_command_timeout")); this.publishCommandDelta([]); }, COMMAND_TIMEOUT_MS);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new CdpError(method, -32000, DESKTOP_COMMAND_TIMEOUT_MESSAGE)); this.publishCommandDelta([]); }, COMMAND_TIMEOUT_MS);
       this.pending.set(id, { command, resolve: resolve as (value: unknown) => void, reject, timer });
     });
     return { command, waiting };

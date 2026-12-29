@@ -12,12 +12,28 @@ import { computerUseHelperConfiguration, createComputerUseHost } from "../src/co
 import { createRecorder } from "../src/recorder.js";
 
 // Run the real channel and recorder without an Electron renderer or access to a real window.
+let encodeGate: ((frame: number) => Promise<void>) | null = null;
 vi.mock("../src/record-webp.js", () => ({
   createWebpEncoder: async () => {
     let frames = 0;
+    let inFlight = false;
+    let disposed = false;
     return {
-      addFrame: async () => { frames += 1; }, dispose() {},
-      finish: (durationMs: number) => ({ bytes: Buffer.alloc(30), frames: Math.max(1, frames), width: 10, height: 10, durationMs }),
+      async addFrame() {
+        inFlight = true;
+        try {
+          await encodeGate?.(frames + 1);
+          if (disposed) throw new Error("record_cancelled");
+          frames += 1;
+        } finally {
+          inFlight = false;
+        }
+      },
+      dispose() { disposed = true; },
+      finish(durationMs: number, options?: { readonly allowPending?: boolean }) {
+        if (disposed || (inFlight && !options?.allowPending)) throw new Error("record_encode_failed");
+        return { bytes: Buffer.alloc(30), frames: Math.max(1, frames), width: 10, height: 10, durationMs };
+      },
     };
   },
 }));
@@ -84,6 +100,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
+  encodeGate = null;
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
@@ -293,6 +310,57 @@ describe("Desktop-owned computer use", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
     await expect(recorder.run({ action: "stop", id: "closed" })).rejects.toThrow("record_target_closed");
+    recorder.dispose();
+  });
+
+  it("salvages committed frames on watchdog timeout, resets the watchdog after startup, and distinguishes unsalvageable timeout from cancel", async () => {
+    const recorder = createRecorder();
+
+    // 1. Slow startup (6s) does not shorten the 15s post-start watchdog budget.
+    let slowStartCalls = 0;
+    const slowStart = recorder.run({ action: "start", id: "slow-start" }, async () => {
+      slowStartCalls += 1;
+      if (slowStartCalls === 1) await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return Buffer.from(`slow-${slowStartCalls}`);
+    });
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(slowStart).resolves.toEqual({ status: "started" });
+    await vi.advanceTimersByTimeAsync(10_500);
+    const full = await recorder.run({ action: "stop", id: "slow-start" });
+    expect(full).toMatchObject({ status: "stopped" });
+    if (full.status === "stopped") expect(full.truncated).toBeUndefined();
+
+    // 2. When encoding is still pending past the 15s watchdog, stop saves committed frames as truncated.
+    let releaseStuckEncode: (() => void) | undefined;
+    encodeGate = async (frame) => {
+      if (frame === 2) await new Promise<void>((resolve) => { releaseStuckEncode = resolve; });
+    };
+    let stuckCalls = 0;
+    await expect(
+      recorder.run({ action: "start", id: "slow-encode" }, async () => Buffer.from(`enc-${++stuckCalls}`)),
+    ).resolves.toEqual({ status: "started" });
+    await settle();
+    const stopPromise = recorder.run({ action: "stop", id: "slow-encode" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    const salvaged = await stopPromise;
+    releaseStuckEncode?.();
+    encodeGate = null;
+    expect(salvaged).toMatchObject({ status: "stopped", truncated: true });
+    if (salvaged.status === "stopped") {
+      expect(salvaged.truncatedReason).toBeUndefined();
+      expect(salvaged.frames).toBeGreaterThanOrEqual(1);
+    }
+
+    // 3. Startup hanging past 15s (nothing to save) rejects with record_timeout, distinct from cancel -> record_cancelled.
+    const timedOutStart = recorder.run({ action: "start", id: "hang-start" }, () => new Promise<Buffer>(() => {}));
+    const timedOutAssertion = expect(timedOutStart).rejects.toThrow("record_timeout");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await timedOutAssertion;
+
+    const cancelledStart = recorder.run({ action: "start", id: "cancel-start" }, () => new Promise<Buffer>(() => {}));
+    const cancelledAssertion = expect(cancelledStart).rejects.toThrow("record_cancelled");
+    await expect(recorder.run({ action: "cancel", id: "cancel-start" })).resolves.toEqual({ status: "cancelled" });
+    await cancelledAssertion;
     recorder.dispose();
   });
 

@@ -94,7 +94,9 @@ function formatRecordWarning(
   if (truncated) {
     parts.push(truncatedReason === "capture_timeout"
       ? "Recording stopped early because frame capture timed out. Only frames captured before the stall were saved; later actions are not included."
-      : "Recording stopped early because the recording limit was reached. Only earlier frames were saved.");
+      : truncatedReason === "limit"
+        ? "Recording stopped early because the recording limit was reached. Only earlier frames were saved."
+        : "Recording stopped early because the recording timed out. Only frames encoded before the timeout were saved; later actions may not be included.");
   }
   if (frames === 1) parts.push("No motion captured. Check the target and timing.");
   const gaps = captureGaps ?? [];
@@ -111,14 +113,24 @@ function formatRecordWarning(
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-function truncatedNotice(truncated?: true, truncatedReason?: DesktopRecordTruncatedReason): Record<string, unknown> {
+function truncatedNotice(
+  truncated?: true,
+  truncatedReason?: DesktopRecordTruncatedReason,
+  hasSegments = false,
+): Record<string, unknown> {
   if (!truncated) return {};
   return {
     truncated: true,
     ...(truncatedReason ? { truncatedReason } : {}),
     reason: truncatedReason === "capture_timeout"
       ? "Frame capture timed out. Only frames captured before the stall were saved."
-      : "Recording limit reached. Only earlier segments were saved.",
+      : truncatedReason === "limit"
+        ? (hasSegments
+          ? "Recording limit reached. Only earlier segments were saved."
+          : "Recording limit reached. Only earlier frames were saved.")
+        : (hasSegments
+          ? "Recording timed out. Only completed earlier segments were saved."
+          : "Recording timed out. Only frames encoded before the timeout were saved."),
   };
 }
 
@@ -251,6 +263,14 @@ function recordErrorCode(error: unknown): string | null {
   return error instanceof Error ? error.message : null;
 }
 
+function normalizeRecordError(error: unknown): unknown {
+  if (error instanceof RecordToolError) return error;
+  if (recordErrorCode(error) === "record_timeout") {
+    return new RecordToolError("record_timeout", "Recording timed out before a clip could be saved.");
+  }
+  return error;
+}
+
 function isBusyCode(code: string | null): code is BusyCode {
   return code === "record_busy" || code === "record_busy_active" || code === "record_busy_full";
 }
@@ -360,7 +380,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
           clear();
           tracker.markReleased(stopId);
           return result;
-        } catch (error) { abort(); throw error; }
+        } catch (error) { abort(); throw normalizeRecordError(error); }
       },
     };
     sessions.set(session, job);
@@ -426,7 +446,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
         ...(lastBusy !== null ? { waitedMs } : {}),
         next: "Perform the interaction now, then call stop.",
       };
-    } catch (error) { abort(); throw error; }
+    } catch (error) { abort(); throw normalizeRecordError(error); }
     finally {
       if (waiter) tracker.dequeue(waiter);
     }
@@ -460,7 +480,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
         for (const clip of [...result.previousSegments, result]) {
           segments.push(await save(deps, ctx, clip));
         }
-        const truncation = truncatedNotice(result.truncated, result.truncatedReason);
+        const truncation = truncatedNotice(result.truncated, result.truncatedReason, true);
         return {
           ...segments[0],
           ...truncation,
