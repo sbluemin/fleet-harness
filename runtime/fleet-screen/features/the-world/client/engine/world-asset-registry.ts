@@ -757,6 +757,7 @@ function isBuildingSlot(slot: WorldModelSlot): boolean {
     || slot.startsWith("district-tier2") || slot.startsWith("district-tier3")
     || VILLAGE_KIT_SLOTS.has(slot)
     || slot === "village-gate-stone" || slot === "village-gate-wood" || slot === "guild-hall"
+    || slot === "windmill" || slot === "pavilion" || slot === "lighthouse"
   );
 }
 
@@ -2075,7 +2076,7 @@ export function createWorldAssetRegistry(
         }
 
         const compactedStatic = staticBodyRaw.length >= 2
-          ? compactStaticSubMeshes(staticBodyRaw, mergedMatteMaterial, slot)
+          ? compactStaticSubMeshes(staticBodyRaw, isBuildingSlot(slot) ? mergedBuildingMaterial : mergedMatteMaterial, slot)
           : staticBodyRaw;
         const compactedBlades = bladeRaw.length >= 2
           ? compactStaticSubMeshes(bladeRaw, mergedMatteMaterial, slot)
