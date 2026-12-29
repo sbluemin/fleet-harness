@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { TASKFORCE_ID, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { RoomPosted } from "./taskforce/fleet-machine.js";
 import type { TaskforceStore } from "./taskforce/store.js";
 import type { CommodoreStore } from "./store.js";
 import { TASKFORCE_SHORT_REF } from "./taskforce-refs.js";
@@ -57,7 +58,9 @@ export const memorySearchInputSchema = z.object({
 }).strict();
 export type MemorySearchInput = z.output<typeof memorySearchInputSchema>;
 
-export type MemorySearchTaskforce = Pick<TaskforceStore, "append" | "list" | "read" | "readLedger">;
+export type MemorySearchTaskforce = Pick<TaskforceStore, "list" | "read" | "readLedger"> & {
+  append(...input: Parameters<TaskforceStore["append"]>): RoomPosted | Promise<RoomPosted>;
+};
 
 export interface MemorySearchDeps {
   readonly store: CommodoreStore;

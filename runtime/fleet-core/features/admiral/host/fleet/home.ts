@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AdmiralMachine } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MachineLinks } from "../../../remote-access/host/machines.js";
 import type { AdmiralQueryInbox } from "../../../commodore/host/admiral-query.js";
+import type { RoomHome } from "../../../commodore/host/taskforce/fleet-home.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type {
   AdmiralCommodorePort, AdmiralCommodoreReadResult, AdmiralCommodoreRecord, AdmiralFleetLedger, AdmiralFleetPort, AdmiralForwardImage,
@@ -28,6 +29,8 @@ interface Link {
   readonly wire: ReturnType<typeof createWire<HomeFrame, MachineFrame>>;
   readonly pending: Map<number, Pending>;
   live: boolean;
+  /** 방을 아는 버전의 머신에만 있다. */
+  rooms: ReturnType<RoomHome["join"]> | null;
   /** 마지막으로 알린 것. 같으면 다시 보내지 않는다. */
   watched: string;
 }
@@ -40,6 +43,8 @@ interface Machine {
   taskforces: readonly AdmiralTaskforceRecord[];
   readonly objectives: Map<string, AdmiralObjectiveDetail>;
   readonly reads: Map<string, unknown>;
+  /** 방을 아는 버전으로 이어진 적이 있다. */
+  rooms: boolean;
   /** 그 머신의 시계가 앞선 만큼. */
   ahead: number;
   link: Link | null;
@@ -57,7 +62,7 @@ const text = z.string();
 const theaters = z.array(z.object({ theaterId: text, label: text }));
 /** 끊긴 채 다시 켜져도 누가 어느 머신에 있는지는 안다. 기록과 질문은 담지 않는다. */
 const rosterSchema = z.object({ machines: z.array(z.object({
-  id: text, name: text, kind: z.enum(["ssh", "wsl"]),
+  id: text, name: text, kind: z.enum(["ssh", "wsl"]), rooms: z.boolean().optional(),
   commodores: z.array(z.object({ commodoreId: text, alias: text.optional(), label: text, description: text.optional(), theaters })),
   taskforces: z.array(z.object({ taskforceId: text, name: text, topic: text, createdAt: z.number(), members: z.array(z.object({ commodoreId: text, label: text })) })),
 })) });
@@ -67,6 +72,8 @@ export interface AdmiralFleetDeps {
   readonly machines: MachineLinks;
   readonly commodores: AdmiralCommodorePort;
   readonly objectives: AdmiralObjectivesPort;
+  /** 이 콘솔의 방을 머신의 사령관에게 잇는다. */
+  readonly rooms?: Pick<RoomHome, "join" | "roster" | "forget" | "connectHolds">;
   readonly recordFailure?: (kind: string, error: unknown) => void;
 }
 
@@ -92,13 +99,13 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   let disposed = false;
 
   for (const row of file.read()?.machines ?? []) machines.set(row.id, {
-    ...blank(row.id, row.name, row.kind),
+    ...blank(row.id, row.name, row.kind), rooms: row.rooms === true,
     commodores: row.commodores.map((item) => ({ ...item, phase: "off", acceptsMessage: false, openAsks: [] })) as readonly AdmiralCommodoreRecord[],
     taskforces: row.taskforces.map((item) => ({ ...item, members: item.members.map((member) => ({ ...member, acceptsMessage: false })), judging: [], chainPaused: false, lastSeq: 0 })),
   });
 
   function blank(id: string, name: string, kind: AdmiralMachine["kind"]): Machine {
-    return { id, name, kind, reachable: "off", commodores: [], taskforces: [], objectives: new Map(), reads: new Map(), ahead: 0, link: null, opening: false, retry: null };
+    return { id, name, kind, reachable: "off", commodores: [], taskforces: [], objectives: new Map(), reads: new Map(), rooms: false, ahead: 0, link: null, opening: false, retry: null };
   }
   /** 이름까지 같은 머신은 번호 앞자리로 가른다. */
   const ref = ({ id, kind, name }: Machine) => ({
@@ -108,8 +115,8 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   const guard = (run: () => void) => { try { run(); } catch (error) { deps.recordFailure?.("admiral_fleet_failed", error); } };
 
   const save = () => {
-    const next = { machines: [...machines.values()].map(({ id, name, kind, commodores, taskforces }) => ({
-      id, name, kind,
+    const next = { machines: [...machines.values()].map(({ id, name, kind, rooms, commodores, taskforces }) => ({
+      id, name, kind, ...(rooms ? { rooms } : {}),
       commodores: commodores.map((row) => ({ commodoreId: row.commodoreId, ...(row.alias ? { alias: row.alias } : {}), label: row.label, ...(row.description ? { description: row.description } : {}), theaters: row.theaters.map(({ theaterId, label }) => ({ theaterId, label })) })),
       taskforces: taskforces.map((row) => ({ taskforceId: row.taskforceId, name: row.name, topic: row.topic, createdAt: row.createdAt, members: row.members.map(({ commodoreId, label }) => ({ commodoreId, label })) })),
     })) };
@@ -130,7 +137,10 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   };
 
   const apply = (machine: Machine, state: MachineState) => {
-    if (state.commodores) machine.commodores = state.commodores;
+    if (state.commodores) {
+      machine.commodores = state.commodores;
+      guard(() => deps.rooms?.roster(machine.id, state.commodores!, machine.rooms));
+    }
     if (state.taskforces) machine.taskforces = timed(machine, state.taskforces);
     for (const row of state.objectives?.set ?? []) machine.objectives.set(row.objectiveId, timed(machine, row));
     for (const id of state.objectives?.gone ?? []) machine.objectives.delete(id);
@@ -159,6 +169,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   const lost = (machine: Machine, link: Link) => {
     if (machine.link !== link) return;
     machine.link = null;
+    guard(() => link.rooms?.close());
     loaded.clear();
     for (const { reject } of link.pending.values()) reject(new FleetLinkLost(machineLabel(ref(machine))));
     link.pending.clear();
@@ -173,13 +184,17 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
       machine.ahead = clockAhead(frame.at - Date.now());
       machine.objectives.clear();
       machine.reads.clear();
+      machine.rooms = frame.rooms === true;
       apply(machine, frame.state);
+      if (frame.rooms) link.rooms = deps.rooms?.join(machine.id, (m) => link.wire.send({ t: "rooms", m })) ?? null;
       link.live = true;
       guard(() => ledger?.machinesChanged());
       guard(() => ledger?.changed(machine.id, true));
     } else if (frame.t === "state") {
       apply(machine, frame.state);
       if (link.live) guard(() => ledger?.changed(machine.id, false));
+    } else if (frame.t === "rooms") {
+      link.rooms?.receive(frame.m);
     } else if (frame.t === "done" || frame.t === "fail") {
       const call = link.pending.get(frame.id);
       link.pending.delete(frame.id);
@@ -218,10 +233,10 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
         closed: () => { if (machine.link === link) again(RETRY_MS); lost(machine, link); },
       });
       const watched = ledger!.watch(machine.id);
-      const link: Link = { wire, pending: new Map(), live: false, reads: watched.reads, watched: JSON.stringify(watched) };
+      const link: Link = { wire, pending: new Map(), live: false, rooms: null, reads: watched.reads, watched: JSON.stringify(watched) };
       machine.link = link;
       machine.reachable = "on";
-      wire.send({ t: "hello", at: Date.now(), patches: true, ...watched });
+      wire.send({ t: "hello", at: Date.now(), patches: true, ...(deps.rooms ? { rooms: true as const } : {}), ...watched });
     }).catch((error: unknown) => { machine.opening = false; deps.recordFailure?.("admiral_fleet_failed", error); again(RETRY_MS); });
   };
 
@@ -234,6 +249,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
       machines.delete(machine.id);
       if (machine.retry) clearTimeout(machine.retry);
       machine.link?.wire.close();
+      deps.rooms?.forget(machine.id);
     }
     for (const row of listed) {
       const machine = machines.get(row.id) ?? blank(row.id, row.name, row.kind);
@@ -248,6 +264,9 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
     guard(() => ledger?.changed("", false));
   };
   const unsubscribe = deps.machines.subscribe(sync);
+  for (const machine of machines.values()) deps.rooms?.roster(machine.id, machine.commodores, machine.rooms);
+  // 제독이 지켜보는 방은 맡긴 일이 끝난 뒤에 옮긴다.
+  deps.rooms?.connectHolds((taskforceId) => [...machines.values()].some((machine) => machine.link?.reads.some(([method, target]) => method === "readTaskforce" && target === taskforceId)));
 
   const call = <T>(machine: Machine, request: FleetCall, signal?: AbortSignal): Promise<T> => {
     const { link } = machine;
@@ -306,7 +325,13 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
     machines: () => [...machines.values()].map((machine) => ({ ...ref(machine), state: machine.link?.live ? "on" : machine.reachable === "outdated" ? "outdated" : "off" })),
     isLive,
     isReadable(item) {
-      if (!item.machine) return true;
+      if (!item.machine) {
+        // 이 콘솔의 방에서 맡은 일이 끊긴 머신의 목표로 이어졌으면, 그 목표는 없는 것이 아니라 모르는 것이다.
+        return item.targetKind !== "taskforce" || !item.objectives?.some((row) => {
+          const owner = row.commodoreId && commodoreOwner(row.commodoreId);
+          return owner && !owner.link?.live;
+        });
+      }
       const machine = machines.get(item.machine.id);
       // 목록을 아직 모르면 뺀 것이 아니라 끊긴 것이다.
       if (!machine) return deps.machines.list() !== null;

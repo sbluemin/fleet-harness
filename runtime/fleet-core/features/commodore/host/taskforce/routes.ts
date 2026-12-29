@@ -5,6 +5,8 @@ import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { z } from "zod";
 
 import {
+  TASKFORCE_AT_FLEET,
+  TASKFORCE_MOVED,
   TASKFORCE_ROUTE_NAMES,
   type TaskforceJudgingStatus,
   type TaskforcePluginReference,
@@ -50,6 +52,15 @@ export interface TaskforceRouteHooks {
   readonly resolveGlobalPlugin?: (pluginId: string) => { readonly id: string; readonly label: string } | null;
   /** TF가 지워진 뒤 부르는 조합의 뒷정리 — 사이드바 순서·섹션 소속에서 id를 뺀다. */
   readonly onDeleted?: (taskforceId: string) => void;
+  /** 함대의 방은 함대 콘솔에만 있다. */
+  readonly fleet?: {
+    /** 다른 머신의 사령관을 새 성원으로 들일 수 있는가. 그 머신이 방을 알아야 한다. */
+    readonly canJoin: (commodoreId: string) => boolean;
+    /** 함대에 든 머신이라 여기서는 방을 만들지 않는다. */
+    readonly createsAtFleet: () => boolean;
+    /** 함대 콘솔로 옮긴 방인가. */
+    readonly isMoved: (taskforceId: string) => boolean;
+  };
 }
 
 export function createTaskforceRoutes(
@@ -73,6 +84,7 @@ export function createTaskforceRoutes(
     if (error instanceof TaskforceStoreError) {
       const status = error.code === "unknown_taskforce" ? 404
         : error.code === "invalid_request" ? 400
+        : error.code === TASKFORCE_MOVED || error.code === TASKFORCE_AT_FLEET ? 409
         : 500;
       ctx.host.http.writeJson(res, status, error.details ? { error: error.code, details: error.details } : { error: error.code });
       return;
@@ -83,9 +95,13 @@ export function createTaskforceRoutes(
   const known = (commodoreId: string): void => {
     if (hooks.isKnownCommodore && !hooks.isKnownCommodore(commodoreId)) throw new TaskforceStoreError("invalid_request");
   };
+  const joins = (commodoreId: string): void => {
+    known(commodoreId);
+    if (hooks.fleet && !hooks.fleet.canJoin(commodoreId)) throw new TaskforceStoreError("invalid_request");
+  };
   const read = (taskforceId: string) => {
     const state = store.read(taskforceId);
-    if (!state) throw new TaskforceStoreError("unknown_taskforce");
+    if (!state) throw new TaskforceStoreError(hooks.fleet?.isMoved(taskforceId) ? TASKFORCE_MOVED : "unknown_taskforce");
     return state;
   };
   /** 읽을 때의 판단 스냅샷 — 사건과 같은 모양에서 `op`만 뺀다. 아직 판단이 없으면 빈 모습이다. */
@@ -114,7 +130,8 @@ export function createTaskforceRoutes(
   return [
     { name: TASKFORCE_ROUTE_NAMES.list, method: "POST", summary: "List TaskForces with their last ledger preview.", handler: json(z.object({}).strict(), () => ({ taskforces: store.list() })) },
     { name: TASKFORCE_ROUTE_NAMES.create, method: "POST", summary: "Create a TaskForce with at least two Commodores and optionally ask a first question.", handler: json(taskforceCreateSchema, (input, req) => {
-      for (const member of input.members) known(member);
+      if (hooks.fleet?.createsAtFleet()) throw new TaskforceStoreError(TASKFORCE_AT_FLEET);
+      for (const member of input.members) joins(member);
       const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       const { state, ...entries } = store.create(input, clientSendId);
       return { taskforce: state, ...entries };
@@ -168,7 +185,7 @@ export function createTaskforceRoutes(
     }) },
     { name: TASKFORCE_ROUTE_NAMES.addMembers, method: "POST", summary: "Add Commodores to a TaskForce; a member-added system entry is appended.", handler: json(taskforceMembersAddSchema, ({ taskforceId, commodoreIds }) => {
       read(taskforceId);
-      for (const member of commodoreIds) known(member);
+      for (const member of commodoreIds) joins(member);
       return { taskforce: store.addMembers(taskforceId, commodoreIds) };
     }) },
     { name: TASKFORCE_ROUTE_NAMES.removeMembers, method: "POST", summary: "Remove a Commodore from a TaskForce; a member-removed system entry is appended.", handler: json(taskforceMembersRemoveSchema, ({ taskforceId, commodoreId }) => {

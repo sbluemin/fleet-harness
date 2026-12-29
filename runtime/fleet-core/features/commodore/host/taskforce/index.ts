@@ -22,6 +22,7 @@ export interface TaskforceFeatureDeps {
   readonly resolveGlobalPlugin?: (pluginId: string) => { readonly id: string; readonly label: string } | null;
   /** TF가 지워진 뒤 사이드바 한 줄을 걷는 조합의 뒷정리 — 순서·섹션 소속에서 id를 뺀다. */
   readonly onDeleted?: (taskforceId: string) => void;
+  readonly fleet?: TaskforceRouteHooks["fleet"];
 }
 
 /**
@@ -40,7 +41,7 @@ export function createTaskforceFeature(deps: TaskforceFeatureDeps): {
   const routes = createTaskforceRoutes(
     { host: { http: deps.http, security: deps.security } },
     store,
-    { ...(deps.isKnownCommodore ? { isKnownCommodore: deps.isKnownCommodore } : {}), ...(deps.resolveGlobalPlugin ? { resolveGlobalPlugin: deps.resolveGlobalPlugin } : {}), ...(deps.onDeleted ? { onDeleted: deps.onDeleted } : {}) },
+    { ...(deps.isKnownCommodore ? { isKnownCommodore: deps.isKnownCommodore } : {}), ...(deps.resolveGlobalPlugin ? { resolveGlobalPlugin: deps.resolveGlobalPlugin } : {}), ...(deps.onDeleted ? { onDeleted: deps.onDeleted } : {}), ...(deps.fleet ? { fleet: deps.fleet } : {}) },
   );
   return { store, routes };
 }

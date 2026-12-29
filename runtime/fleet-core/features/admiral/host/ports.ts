@@ -124,7 +124,7 @@ export interface AdmiralFleetPort {
   /** 지금 이어져 있고 상태를 다 받았다. */
   isLive(machineId: string): boolean;
   /** 이 위임의 지금 기록을 읽을 수 있다. 아니면 원장을 그대로 둔다. 함대에서 뺀 머신은 기다리지 않고 읽게 한다. */
-  isReadable(item: Pick<AdmiralDelegation, "machine" | "id" | "targetKind" | "taskforceId">): boolean;
+  isReadable(item: Pick<AdmiralDelegation, "machine" | "id" | "targetKind" | "taskforceId" | "objectives">): boolean;
   /** 이 콘솔에 없는 기록을 곧 동기로 읽을 수 있게 받아 둔다. 이 콘솔의 것이면 아무것도 하지 않는다. */
   load(method: "readCommodore" | "readTaskforce", id: string, options?: object): Promise<void>;
   /** 본체 원장이 바뀌었다. 지켜볼 위임을 머신에 다시 알린다. */

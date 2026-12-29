@@ -8,19 +8,24 @@
  */
 import { StringDecoder } from "node:string_decoder";
 import type { Duplex } from "node:stream";
+import type { HomeRoomMessage, MachineRoomMessage } from "../../../commodore/host/taskforce/fleet-link.js";
 import type { DelegationRouteRow } from "./routes.js";
 import type { AdmiralCommodoreRecord, AdmiralObjectiveDetail, AdmiralTaskforceRecord } from "../ports.js";
+
+/** 방을 두고 오가는 말. 이 연결은 내용을 보지 않고 싣기만 한다(`commodore/host/taskforce/fleet-link.ts`). */
+type RoomFrame<Message> = { readonly t: "rooms"; readonly m: Message };
 
 /** 그 머신의 포트에서 부를 메서드와 인자. */
 export type FleetCall = readonly [method: string, ...args: unknown[]];
 export const readKey = (call: FleetCall): string => JSON.stringify(call);
 
 export type HomeFrame =
-  /** `at`은 본체의 시계. `patches`는 `ReadPatch`를 받을 수 있다는 뜻이다. */
-  | { readonly t: "hello"; readonly at: number; readonly patches?: true; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
+  /** `at`은 본체의 시계. `patches`는 `ReadPatch`를, `rooms`는 `rooms` 프레임을 받을 수 있다는 뜻이다. */
+  | { readonly t: "hello"; readonly at: number; readonly patches?: true; readonly rooms?: true; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
   | { readonly t: "watch"; readonly routes: readonly DelegationRouteRow[]; readonly reads: readonly FleetCall[] }
   | { readonly t: "call"; readonly id: number; readonly call: FleetCall }
   | { readonly t: "cancel"; readonly id: number }
+  | RoomFrame<HomeRoomMessage>
   | { readonly t: "ping" };
 
 export interface MachineState {
@@ -82,7 +87,8 @@ export function patchedRead(base: unknown, { fields, dropped = [], lines = [], g
 
 export type MachineFrame =
   /** `at`은 그 머신의 시계. 첫 상태이고 전부를 담는다. */
-  | { readonly t: "hello"; readonly at: number; readonly state: MachineState }
+  | { readonly t: "hello"; readonly at: number; readonly rooms?: true; readonly state: MachineState }
+  | RoomFrame<MachineRoomMessage>
   | { readonly t: "state"; readonly state: MachineState }
   | { readonly t: "done"; readonly id: number; readonly value?: unknown }
   | { readonly t: "fail"; readonly id: number; readonly code: string }

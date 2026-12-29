@@ -539,13 +539,13 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         }
         const mentions = rawTo.filter((id) => id !== options.commodoreId);
         try {
-          const { entry } = ledger.append(resolvedTaskforceId, {
+          const posted = await ledger.append(resolvedTaskforceId, {
             speaker: { kind: "commodore", commodoreId: options.commodoreId },
             text: call.text,
             mentions,
             ...(call.replyTo !== undefined ? { replyTo: call.replyTo } : {}),
           });
-          return text({ taskforceId: call.taskforceId, seq: entry.seq });
+          return text({ taskforceId: call.taskforceId, ...("queued" in posted ? { queued: true } : { seq: posted.entry.seq }) });
         } catch (error) {
           // 원래 TF 깨움이 아닌 목표 후속 턴도 같은 도구를 쓴다 — 좌표를 확인하되 현재 권한 검사를 우회하지 않는다.
           if (error instanceof TaskforceStoreError && error.code === "unknown_taskforce") throw new TaskforceStoreError(error.code, undefined, { hint: unknownHint });
