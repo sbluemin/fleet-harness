@@ -1424,6 +1424,7 @@ export class BrowserService {
       const prefix = `${error.method}: `;
       const raw = error.message.startsWith(prefix) ? error.message.slice(prefix.length) : error.message;
       if (/^record_[a-z_]+$/u.test(raw)) return new BrowserPolicyError(raw, raw);
+      if (raw === "desktop_command_timeout" || raw.startsWith("desktop_command_timeout ")) return new BrowserPolicyError("record_timeout", "Recording timed out.");
       if (raw === "desktop_shell_unsupported") return new BrowserPolicyError("record_unavailable", "This Console's managing Fleet Desktop does not support recording.");
       if (raw === "desktop_browser_disconnected") return new BrowserPolicyError("record_disconnected", "This Console's managing Fleet Desktop is disconnected.");
       if (raw === "desktop_view_missing" || raw === "desktop_view_closed") return new BrowserPolicyError("browser_tab_not_found", "The recorded tab was closed.");

@@ -78,7 +78,10 @@ export function createRecorder({
     const cancel = new AbortController();
     const stop = new AbortController();
     const { signal } = cancel;
+    const watchdogMs = DESKTOP_RECORD_MAX_MS + 5_000;
     let ready!: () => void;
+    let armWatchdog!: () => void;
+    let salvage: (() => Clip | null) | undefined;
     const started = new Promise<void>((resolve) => { ready = resolve; });
     const previousSegments: Clip[] = [];
     const record = async (): Promise<Clip> => {
@@ -93,10 +96,9 @@ export function createRecorder({
         let previous = await capture();
         await encoder.addFrame(previous, 0);
         const start = performance.now();
-        ready();
         let failure: unknown;
         let queued = 0, pendingBytes = 0;
-        let lastCaptureAt = 0, maxCaptureGapMs = 0;
+        let lastCaptureAt = 0, lastEncodedAt = 0, maxCaptureGapMs = 0;
         const rawGaps: { startMs: number; durationMs: number }[] = [];
         const noteGap = (startMs: number, endMs: number) => {
           const gap = Math.max(0, endMs - startMs);
@@ -111,8 +113,11 @@ export function createRecorder({
         let truncated = false;
         let truncatedReason: DesktopRecordTruncatedReason | undefined;
         let hasFrame = true;
-        const finishSegment = (end: number): Clip => {
-          const { bytes, leadTrimMs = 0, ...metadata } = encoder.finish(Math.max(1, end - segmentStart));
+        const finishSegment = (end: number, allowPending = false): Clip => {
+          const { bytes, leadTrimMs = 0, ...metadata } = encoder.finish(
+            Math.max(1, end - segmentStart),
+            allowPending ? { allowPending: true } : undefined,
+          );
           const gaps = rawGaps.filter((gap) => gap.startMs >= segmentStart && gap.startMs < end);
           const captureGaps = gaps.filter((gap) => gap.durationMs >= DESKTOP_RECORD_CAPTURE_GAP_MS).map((gap) => ({
             atMs: Math.max(0, Math.min(metadata.durationMs, gap.startMs - segmentStart - leadTrimMs)),
@@ -126,6 +131,27 @@ export function createRecorder({
             webpBase64: bytes.toString("base64"),
           };
         };
+        salvage = () => {
+          if (!hasFrame) return null;
+          const duration = Math.min(Math.round(performance.now() - start), DESKTOP_RECORD_MAX_MS);
+          const lastKnownAt = queued > 0 ? lastEncodedAt : lastCaptureAt;
+          const endAt = Math.min(
+            DESKTOP_RECORD_MAX_MS,
+            Math.max(segmentStart + 1, Math.min(duration, lastKnownAt + DESKTOP_RECORD_FRAME_MS)),
+          );
+          const clip = finishSegment(endAt, true);
+          encoder.dispose();
+          hasFrame = false;
+          // Omit truncatedReason on the wire so older Consoles' strict validator still accepts the clip.
+          return {
+            ...clip,
+            ...(previousSegments.length ? { previousSegments: [...previousSegments] } : {}),
+            truncated: true as const,
+          };
+        };
+        // Reset the watchdog once startup finishes so slow encoder init does not eat recording time.
+        armWatchdog();
+        ready();
         const append = (image: Buffer, at: number) => {
           queued++;
           pendingBytes += image.length;
@@ -133,6 +159,7 @@ export function createRecorder({
             if (failure || signal.aborted || (truncated && truncatedReason !== "capture_timeout")) return;
             try {
               await encoder.addFrame(image, at - segmentStart);
+              lastEncodedAt = at;
             } catch (error) {
               if (!splitOnResize || !(error instanceof Error) || error.message !== "record_target_resized") throw error;
               if (previousSegments.length + 1 >= DESKTOP_RECORD_MAX_SEGMENTS) {
@@ -154,6 +181,7 @@ export function createRecorder({
               segmentStart = at;
               encoder = await openEncoder();
               await encoder.addFrame(image, 0);
+              lastEncodedAt = at;
               hasFrame = true;
             }
           }).catch((error: unknown) => {
@@ -212,6 +240,7 @@ export function createRecorder({
         if (failure) throw failure;
         signal.throwIfAborted();
         const clip = hasFrame ? finishSegment(endAt) : previousSegments.pop()!;
+        hasFrame = false;
         return previousSegments.length || truncated
           ? {
               ...clip,
@@ -220,24 +249,57 @@ export function createRecorder({
             }
           : clip;
       } finally {
+        salvage = undefined;
         // A capture can fail while a replacement encoder is still opening.
         if (splitOnResize) await encoding;
         encoder.dispose();
       }
     };
 
-    let watchdog: NodeJS.Timeout;
+    let watchdog: NodeJS.Timeout | undefined;
+    let settled = false;
     const interrupted = new Promise<Clip>((resolve, reject) => {
-      watchdog = setTimeout(() => {
-        // A stalled later capture must not discard completed Chrome segments.
+      const onTimeout = () => {
+        if (settled) return;
+        settled = true;
+        // Salvage committed frames before aborting so delayed encodes or captures still return a clip.
         // Explicit cancellation removes the job, so stop cannot retrieve these.
-        const last = previousSegments.at(-1);
-        if (last) resolve({ ...last, previousSegments: previousSegments.slice(0, -1), truncated: true });
+        let clip: Clip | null = null;
+        try {
+          clip = salvage?.() ?? null;
+        } catch {
+          clip = null;
+        }
+        if (!clip) {
+          const last = previousSegments.at(-1);
+          if (last) {
+            const earlier = previousSegments.slice(0, -1);
+            clip = {
+              ...last,
+              ...(earlier.length ? { previousSegments: earlier } : {}),
+              truncated: true,
+            };
+          }
+        }
+        stop.abort();
+        if (clip) resolve(clip);
+        else reject(new Error("record_timeout"));
         cancel.abort();
-      }, DESKTOP_RECORD_MAX_MS + 5_000);
-      signal.addEventListener("abort", () => reject(new Error("record_cancelled")), { once: true });
+      };
+      armWatchdog = () => {
+        if (settled || signal.aborted) return;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(onTimeout, watchdogMs);
+      };
+      armWatchdog();
+      signal.addEventListener("abort", () => {
+        if (settled) return;
+        settled = true;
+        reject(new Error("record_cancelled"));
+      }, { once: true });
     });
     const job: Job = { cancel, stop, result: Promise.race([record(), interrupted]).finally(() => {
+      settled = true;
       clearTimeout(watchdog);
       if (active === job) active = undefined;
       if (jobs.get(id) === job) job.expiry = setTimeout(() => discard(id, job), RETAIN_MS);

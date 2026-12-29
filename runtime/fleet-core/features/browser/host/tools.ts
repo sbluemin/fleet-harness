@@ -92,6 +92,7 @@ function text(value: unknown, isError = false): ToolResult {
 function failure(error: unknown): ToolResult {
   if (error instanceof BrowserPolicyError) return text({ error: error.code, message: error.message, ...error.detail }, true);
   const message = error instanceof Error ? error.message : "browser_tool_failed";
+  if (/\bdesktop_command_timeout\b/.test(message)) return text({ error: "desktop_command_timeout", message }, true);
   const aborted = /abort|interrupted|browser_engine_closed/i.test(message);
   return text({ error: aborted ? "browser_call_interrupted" : "browser_tool_failed", message: aborted ? "The call was interrupted (the user stopped the agent or the tab closed). Do not retry automatically; read the page again if you continue." : message }, true);
 }

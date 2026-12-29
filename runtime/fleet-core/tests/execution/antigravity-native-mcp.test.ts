@@ -131,10 +131,19 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
     computerUse: { record: async () => { throw new Error("unexpected computer access"); } },
     browser: { async record({ participantId, ownerId }, { command }): Promise<DesktopRecordReply> {
       calls.push({ participantId, ownerId, action: command.action });
-      if (command.action !== "stop") return { status: command.action === "start" ? "started" : "cancelled" };
-      return participantId === "member"
-        ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 717, captureGaps: [{ atMs: 120, durationMs: 717 }], truncated: true, truncatedReason: "capture_timeout" }
-        : { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 65 };
+      if (command.action !== "stop") {
+        if (participantId === "commander" && calls.filter((c) => c.participantId === "commander" && c.action === "start").length === 2) {
+          throw new Error("record_timeout");
+        }
+        return { status: command.action === "start" ? "started" : "cancelled" };
+      }
+      if (participantId === "member") {
+        const stopCount = calls.filter((c) => c.participantId === "member" && c.action === "stop").length;
+        return stopCount === 1
+          ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 717, captureGaps: [{ atMs: 120, durationMs: 717 }], truncated: true, truncatedReason: "capture_timeout" }
+          : { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, truncated: true };
+      }
+      return { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 65 };
     } },
   });
   cleanups.push(() => host.dispose());
@@ -183,6 +192,14 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   await call(commander, "start");
   turns.get("commander")!.abort();
   expect(calls.at(-1)).toMatchObject({ participantId: "commander", action: "cancel" });
+  turns.set("commander", new AbortController());
+  expect(await call(commander, "start")).toMatchObject({ error: "record_timeout", message: expect.stringContaining("timed out") });
+  expect(await call(member, "start")).toMatchObject({ status: "started" });
+  const timedOutClip = await call(member, "stop");
+  expect(timedOutClip).toMatchObject({ truncated: true });
+  expect(timedOutClip.truncatedReason).toBeUndefined();
+  expect(timedOutClip.reason).toContain("Recording timed out");
+  expect(timedOutClip.warning).toContain("recording timed out");
   connection.releaseSessionToken("chat:member");
   expect((await rpc(member, "tools/list")).status).not.toBe(200);
   expect(fs.existsSync(clip.path)).toBe(true);

@@ -127,6 +127,16 @@ describe("desktop native browser engine", () => {
     // 스트림이 잠깐 끊겼다 돌아오면 뷰와 명령은 그대로다 — 절전·순단은 창이 닫힌 것이 아니다.
     vi.useFakeTimers();
     try {
+      // 60초 명령 시간 초과(엔진 자체 및 Desktop 릴레이)는 60초 제한과 나눠 기다리라는 안내를 함께 돌려준다.
+      const engineTimedOut = engine.send("Runtime.evaluate", { expression: "await new Promise(() => {})" }, sessionId);
+      const engineTimeoutExpect = expect(engineTimedOut).rejects.toThrow(/desktop_command_timeout.*60s.*Split long waits/i);
+      vi.advanceTimersByTime(60_000);
+      await engineTimeoutExpect;
+      const relayTimedOut = engine.send("Page.captureScreenshot", {}, sessionId);
+      const relayCmd = published.at(-1)?.commands.at(-1);
+      engine.relay("local", { results: [{ id: relayCmd!.id, error: "desktop_command_timeout" }] });
+      await expect(relayTimedOut).rejects.toThrow(/desktop_command_timeout.*60s.*Split long waits/i);
+
       const orphaned = engine.send("Runtime.evaluate", { expression: "2" }, sessionId);
       engine.subscriberClosed("local");
       expect(engine.connected).toBe(true);
