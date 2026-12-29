@@ -84,18 +84,29 @@ function main() {
     process.exit(0);
   });
 
-  let inBuf = Buffer.alloc(0);
+  // Fill the header, then its bounded body, without copying earlier chunks again.
+  const header = Buffer.alloc(4);
+  let target = header;
+  let filled = 0;
   process.stdin.on("data", (chunk) => {
-    inBuf = Buffer.concat([inBuf, chunk]);
-    while (inBuf.length >= 4) {
-      const len = inBuf.readUInt32LE(0);
-      if (len > MAX_MESSAGE_BYTES) {
-        socket.destroy();
-        process.exit(1);
+    let offset = 0;
+    while (offset < chunk.length) {
+      const copied = chunk.copy(target, filled, offset);
+      offset += copied;
+      filled += copied;
+      if (filled < target.length) return;
+      filled = 0;
+      if (target === header) {
+        const len = header.readUInt32LE(0);
+        if (len > MAX_MESSAGE_BYTES) {
+          socket.destroy();
+          process.exit(1);
+        }
+        target = Buffer.alloc(len);
+        if (len > 0) continue;
       }
-      if (inBuf.length < 4 + len) return;
-      const body = inBuf.subarray(4, 4 + len).toString("utf8");
-      inBuf = inBuf.subarray(4 + len);
+      const body = target.toString("utf8");
+      target = header;
       if (sockReady && !socket.destroyed) {
         socket.write(body + "\n");
       } else if (pendingFromChrome.length < 64) {

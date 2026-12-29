@@ -46,6 +46,10 @@ let nextOpaqueSeq = 1;
 /** AI creator and group identity survive a tab move. groupedBy* records who moved a user tab. */
 const tabsByOpaque = new Map();
 
+// Only restored records can need migration. Preview and recording requests
+// should not scan every known Chrome tab for an old session format.
+const legacyTabs = new Set();
+
 /** chromeTabId -> opaqueId */
 const opaqueByChrome = new Map();
 
@@ -169,8 +173,7 @@ function keyOfGroup(groupId) {
 
 // Physical membership is required for restricted callers, including after manual tab moves.
 // Moving an AI-created tab never transfers its authority to a different group.
-function canAccess(caller, rec, tab) {
-  const liveKey = keyOfGroup(tab.groupId);
+function canAccess(caller, rec, tab, liveKey = keyOfGroup(tab.groupId)) {
   if (rec.groupKey && rec.groupKey !== caller.groupKey) return false;
   if (liveKey && liveKey !== caller.groupKey) return false;
   return !caller.restrictToGroup || liveKey === caller.groupKey;
@@ -239,7 +242,7 @@ async function ensureSessionLoaded() {
           const groupedByOwner = typeof rec.groupedByOwner === "string" ? rec.groupedByOwner : null;
           const legacyGroup = typeof rec.groupKey !== "string" && typeof rec.groupedByKey !== "string"
             && (Boolean(rec.createdByAi && owner) || Boolean(groupedByOwner));
-          tabsByOpaque.set(rec.opaqueId, {
+          const restored = {
             opaqueId: rec.opaqueId,
             chromeTabId: rec.chromeTabId,
             createdByAi: Boolean(rec.createdByAi),
@@ -248,7 +251,9 @@ async function ensureSessionLoaded() {
             groupedByKey: typeof rec.groupedByKey === "string" ? rec.groupedByKey : groupedByOwner,
             groupedByOwner,
             ...(legacyGroup ? { legacyGroup: true } : {}),
-          });
+          };
+          tabsByOpaque.set(rec.opaqueId, restored);
+          if (legacyGroup) legacyTabs.add(restored);
           opaqueByChrome.set(rec.chromeTabId, rec.opaqueId);
         }
       }
@@ -335,6 +340,7 @@ function dropTabRecord(chromeTabId) {
   persistedControls.delete(chromeTabId);
   tabQueues.delete(chromeTabId);
   if (opaqueId) {
+    legacyTabs.delete(tabsByOpaque.get(opaqueId));
     tabsByOpaque.delete(opaqueId);
     for (const selections of [currentTabByParticipant, previousTabByParticipant]) {
       for (const [key, val] of selections) {
@@ -549,7 +555,6 @@ async function acquireControlAndOverlay(caller, rec, { requireSelection = false,
   await refreshControlOverlay(tab, entry);
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
   updateActiveGroupCache();
-  void persistSessionState();
   return entry;
 }
 
@@ -637,14 +642,20 @@ async function handleTabsContext(caller, all = false) {
   ]);
   const currentOpaque = currentTabByParticipant.get(participantKey(owner, participant)) ?? null;
   const previousTabId = previousTabByParticipant.get(participantKey(owner, participant));
+  // Match keyOfGroup's first entry, scoped to this synchronous snapshot only.
+  const groupKeys = new Map();
+  for (const [key, { groupId }] of groupByKey) {
+    if (groupId != null && groupId >= 0 && !groupKeys.has(groupId)) groupKeys.set(groupId, key);
+  }
   const liveChromeIds = new Set();
   const formatted = [];
   for (const tab of tabs) {
     if (typeof tab?.id !== "number") continue;
     liveChromeIds.add(tab.id);
     const rec = getOrCreateTabRecord(tab.id);
-    if (!canAccess(caller, rec, tab)) continue;
-    if (!all && rec.groupKey !== groupKey && keyOfGroup(tab.groupId) !== groupKey && rec.opaqueId !== currentOpaque) continue;
+    const liveKey = groupKeys.get(tab.groupId) ?? null;
+    if (!canAccess(caller, rec, tab, liveKey)) continue;
+    if (!all && rec.groupKey !== groupKey && liveKey !== groupKey && rec.opaqueId !== currentOpaque) continue;
     formatted.push(formatTabSummary(tab, rec, owner, participant, groupTitles));
   }
   for (const chromeTabId of knownIds) {
@@ -945,7 +956,13 @@ async function handlePageAction(caller, action, input) {
       assertPageSelected(caller, rec, tab);
       await ensureAiGroupForTab(caller, input, rec);
     }
+    const previous = controlByChromeTab.get(tab.id);
     const control = await acquireControlAndOverlay(caller, rec, { requireSelection: true, captureQueued: queueWithCapture });
+    // Save new control before a potentially long action. A renewed lease with
+    // the same group already has a checkpoint and is saved again on completion.
+    if (!previous || previous.previewId !== control.previewId || previous.groupKey !== control.groupKey || input.groupTitle) {
+      void persistSessionState();
+    }
 
     let rawResult;
     try {
@@ -1057,8 +1074,8 @@ async function migrateLegacyOwner(caller) {
   if (!owner || !groupKey || groupKey === owner) return;
   const legacyGroup = groupByKey.get(owner)?.legacy ? groupByKey.get(owner) : null;
   const matchingTabs = [];
-  for (const rec of tabsByOpaque.values()) {
-    if (rec.legacyGroup && (rec.owner === owner || rec.groupedByOwner === owner)) {
+  for (const rec of legacyTabs) {
+    if (rec.owner === owner || rec.groupedByOwner === owner) {
       matchingTabs.push(rec);
     }
   }
@@ -1095,7 +1112,7 @@ async function migrateLegacyOwner(caller) {
 
     const toRegroup = [];
     for (const rec of matchingTabs) {
-      if (!rec.legacyGroup) continue;
+      if (!legacyTabs.delete(rec)) continue;
       if (rec.createdByAi && rec.owner === owner) rec.groupKey = groupKey;
       if (rec.groupedByOwner === owner) rec.groupedByKey = groupKey;
       delete rec.legacyGroup;

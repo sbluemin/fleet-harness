@@ -14,7 +14,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 
 export const FLEET_CHROME_EXTENSION_ID = "mhkjolejfhlbpieojpmfmegjmieaoedk";
-export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.13";
+export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.14";
 export const FLEET_CHROME_HOST_NAME_PROD = "com.dotobokuri.fleet.chrome";
 export const FLEET_CHROME_HOST_NAME_DEV = "com.dotobokuri.fleet.chrome.dev";
 const FLEET_CHROME_ORIGIN = `chrome-extension://${FLEET_CHROME_EXTENSION_ID}/`;
@@ -56,7 +56,6 @@ interface PeerConnection {
   authenticated: boolean;
   profileId: string | null;
   version: string | null;
-  buf: string;
   authTimer: NodeJS.Timeout;
 }
 
@@ -387,7 +386,6 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       authenticated: false,
       profileId: null,
       version: null,
-      buf: "",
       authTimer: setTimeout(() => {
         if (!peer.authenticated) {
           options.log("fleet-chrome rejected peer: auth timeout");
@@ -396,17 +394,22 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       }, AUTH_TIMEOUT_MS),
     };
 
+    // A frame can span many reads. Count and scan only the new text until a line ends.
+    let partial = "";
+    let bufferedBytes = 0;
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
-      peer.buf += chunk;
-      if (Buffer.byteLength(peer.buf, "utf8") > MAX_LINE_BYTES * 2) {
+      bufferedBytes += Buffer.byteLength(chunk, "utf8");
+      if (bufferedBytes > MAX_LINE_BYTES * 2) {
         socket.destroy();
         return;
       }
+      let start = 0;
       let idx: number;
-      while ((idx = peer.buf.indexOf("\n")) !== -1) {
-        const line = peer.buf.slice(0, idx);
-        peer.buf = peer.buf.slice(idx + 1);
+      while ((idx = chunk.indexOf("\n", start)) !== -1) {
+        const line = partial + chunk.slice(start, idx);
+        partial = "";
+        start = idx + 1;
         if (!line.trim()) continue;
         if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) {
           socket.destroy();
@@ -423,6 +426,8 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
           handlePeerMessage(peer, parsed as Record<string, unknown>);
         }
       }
+      partial += chunk.slice(start);
+      if (start > 0) bufferedBytes = Buffer.byteLength(partial, "utf8");
     });
 
     socket.on("close", () => {

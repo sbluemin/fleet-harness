@@ -456,8 +456,7 @@ function domBuildSnapshot(opts) {
       const wantRole = String(target.role).toLowerCase();
       const wantName = target.name !== undefined ? String(target.name) : null;
       const candidates = Array.from(scope.querySelectorAll("*")).filter((el) => {
-        if (!isVisible(el)) return false;
-        if (inferRole(el) !== wantRole) return false;
+        if (inferRole(el) !== wantRole || !isVisible(el)) return false;
         if (wantName === null) return true;
         const n = accessibleName(el);
         return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
@@ -495,7 +494,9 @@ function domBuildSnapshot(opts) {
   // never in page attributes. Report control names without copying whole rows.
   const identities = window.__fleetChromeIdentities ??= new WeakMap();
   const rowSelector = "tr, [role=row], li, [role=listitem], article";
-  function rowContext(row) {
+  function rowContext(row, cache) {
+    const saved = cache?.get(row);
+    if (saved) return saved;
     // Compare item text, never a draft. Keep bare numbers:
     // the only difference between two orders can be a single numeric cell.
     const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -512,14 +513,16 @@ function domBuildSnapshot(opts) {
       if (/^\d+\s*(?:자|characters?|\/\s*\d+)$/i.test(text) && row.querySelector("textarea,[contenteditable],[role=textbox]")) continue;
       parts.push(text);
     }
-    return { key: JSON.stringify(parts), times: times.length ? JSON.stringify(times) : null };
+    const context = { key: JSON.stringify(parts), times: times.length ? JSON.stringify(times) : null };
+    cache?.set(row, context);
+    return context;
   }
-  function duplicateRows() {
+  function duplicateRows(cache) {
     const seen = new Map();
     const duplicates = new Set();
     for (const row of document.querySelectorAll(rowSelector)) {
       if (!isVisible(row)) continue;
-      const { key } = rowContext(row);
+      const { key } = rowContext(row, cache);
       // A list item wrapping an article is still one item.
       const previous = seen.get(key);
       if (previous && !previous.contains(row)) duplicates.add(key);
@@ -527,9 +530,9 @@ function domBuildSnapshot(opts) {
     }
     return duplicates;
   }
-  function identity(el, role, name) {
+  function identity(el, role, name, cache) {
     const row = el.closest(rowSelector);
-    const context = row && rowContext(row);
+    const context = row && rowContext(row, cache);
     // An unlabelled contenteditable's accessible name falls back to its current draft.
     const label = el.isContentEditable ? el.getAttribute("aria-label") ?? el.getAttribute("aria-labelledby") : name;
     return { role, label, index: row?.getAttribute("aria-rowindex"), key: context?.key, times: context?.times };
@@ -566,6 +569,9 @@ function domBuildSnapshot(opts) {
   let totalChars = 0;
   let truncated = false;
   let duplicates;
+  // Only the synchronous snapshot walk can reuse a row. Live ref checks above
+  // must always read the current row and peers, even after an in-place edit.
+  const rowContexts = new WeakMap();
 
   function walk(el, depth) {
     if (truncated || depth > maxDepth || !el || el.nodeType !== 1) return;
@@ -574,19 +580,20 @@ function domBuildSnapshot(opts) {
 
     const role = inferRole(el);
     const interactive = isInteractive(el, role);
-    const name = accessibleName(el);
     const status = role === "status" || role === "alert" || el.tagName === "OUTPUT";
-    const leaf = !el.children.length && name.length > 0;
-    const include = interactive || (status && !el.querySelector("input,textarea,select,[contenteditable]")) ||
-      (withinTarget && el === root && leaf) ||
-      (filter === "all" && (role === "heading" || role === "row" || leaf));
+    const alwaysInclude = interactive || (status && !el.querySelector("input,textarea,select,[contenteditable]")) ||
+      (filter === "all" && (role === "heading" || role === "row"));
+    const leaf = !el.children.length && (filter === "all" || (withinTarget && el === root));
+    // Reading innerText for ignored containers walks their entire subtree.
+    const name = alwaysInclude || leaf ? accessibleName(el) : "";
+    const include = alwaysInclude || name.length > 0;
 
     if (include) {
       let refStr = "";
       if (interactive) {
-        const current = identity(el, role, name);
+        const current = identity(el, role, name, rowContexts);
         const previous = identities.get(el);
-        if (current.times || previous?.times) current.ambiguous = (duplicates ??= duplicateRows()).has(current.key);
+        if (current.times || previous?.times) current.ambiguous = (duplicates ??= duplicateRows(rowContexts)).has(current.key);
         if (!sameIdentity(previous, current)) {
           window.__fleetChromeRefs.delete(byElement.get(el));
           byElement.delete(el);
@@ -715,8 +722,7 @@ function domResolveAndReadElement(target, attributes, textCheck, observed = fals
       const wantRole = String(t.role).toLowerCase();
       const wantName = t.name !== undefined ? String(t.name) : null;
       return Array.from(base.querySelectorAll("*")).filter((el) => {
-        if (!isVisible(el)) return false;
-        if (inferRole(el) !== wantRole) return false;
+        if (inferRole(el) !== wantRole || !isVisible(el)) return false;
         if (wantRole === "row" && Array.isArray(t.cells)) {
           const text = (el.textContent || "").replace(/\s+/g, " ");
           return t.cells.every((c) => text.includes(String(c)));
@@ -841,8 +847,7 @@ function domPerformAction(opts) {
       const wantRole = String(t.role).toLowerCase();
       const wantName = t.name !== undefined ? String(t.name) : null;
       return Array.from(base.querySelectorAll("*")).filter((el) => {
-        if (!isVisible(el)) return false;
-        if (inferRole(el) !== wantRole) return false;
+        if (inferRole(el) !== wantRole || !isVisible(el)) return false;
         if (wantRole === "row" && Array.isArray(t.cells)) {
           const text = (el.textContent || "").replace(/\s+/g, " ");
           return t.cells.every((c) => text.includes(String(c)));

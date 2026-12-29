@@ -35,9 +35,16 @@ function readListing(result: FleetChromeResult): Listing | null {
 
 /** A listing can include tabs the person dragged out of the group. Those are theirs now. */
 function reusableTab(listing: Listing, url: URL): OpenTab | undefined {
-  const matches = listing.tabs.filter((tab) => !tab.busy && listing.activeGroup !== null && tab.groupTitle === listing.activeGroup
-    && webUrl(tab.url)?.href === url.href);
-  return matches.find((tab) => tab.id === listing.previousTabId) ?? matches[0];
+  if (listing.activeGroup === null) return;
+  let first: OpenTab | undefined;
+  for (const tab of listing.tabs) {
+    // Only the previous tab can take precedence over the first match.
+    if (first && tab.id !== listing.previousTabId) continue;
+    if (tab.busy || tab.groupTitle !== listing.activeGroup || webUrl(tab.url)?.href !== url.href) continue;
+    if (listing.previousTabId === undefined || tab.id === listing.previousTabId) return tab;
+    first = tab;
+  }
+  return first;
 }
 
 /**
@@ -53,13 +60,16 @@ function describeOpened(listing: Listing, step: Step, value: unknown, closed: Re
   const url = openingUrl(step);
   const opened = record(value);
   if (!url || typeof opened?.tabId !== "string") return value;
-  const relatedTabs = listing.tabs
-    .filter((tab) => {
-      const other = webUrl(tab.url);
-      return other !== null && siteOf(other) === siteOf(url) && !closed.has(tab.id);
-    })
-    .slice(0, MAX_RELATED_TABS)
-    .map(({ id, title, url: address, busy }) => ({ tabId: id, title, url: address, busy }));
+  const site = siteOf(url);
+  const relatedTabs = [];
+  for (const tab of listing.tabs) {
+    if (closed.has(tab.id)) continue;
+    const address = tab.url;
+    const other = webUrl(address);
+    if (!other || siteOf(other) !== site) continue;
+    relatedTabs.push({ tabId: tab.id, title: tab.title, url: address, busy: tab.busy });
+    if (relatedTabs.length === MAX_RELATED_TABS) break;
+  }
   return { ...opened, reused: false, ...(relatedTabs.length ? { relatedTabs } : {}) };
 }
 

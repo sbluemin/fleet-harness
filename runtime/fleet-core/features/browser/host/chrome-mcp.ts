@@ -436,10 +436,13 @@ function stripCallerFields(input: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
+// Only the validators are static. Each connection binds its own handlers and caller checks.
+const CHROME_TOOLS = CHROME_TOOL_SPECS.map((spec) => ({
+  spec,
+  schema: z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject,
+}));
 const SINGLE_CHROME_SCHEMAS = new Map<string, z.ZodType>(
-  CHROME_TOOL_SPECS
-    .filter((spec) => spec.id !== "browser_batch")
-    .map((spec) => [spec.id, z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0])]),
+  CHROME_TOOLS.filter(({ spec }) => spec.id !== "browser_batch").map(({ spec, schema }) => [spec.id, schema]),
 );
 
 /**
@@ -843,8 +846,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     let closing: Promise<void> | null = null;
     const endTurn = () => { fireRelease(owner, participant, "turn"); };
 
-    const handlers = CHROME_TOOL_SPECS.map((spec) => {
-      const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+    const handlers = CHROME_TOOLS.map(({ spec, schema }) => {
       const run = async (args: unknown, context?: { readonly signal?: AbortSignal }): Promise<ToolResult> => {
         if (closed || controller.signal.aborted || context?.signal?.aborted || !enabled()) {
           return refuse("caller_unresolved", language());
@@ -922,8 +924,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       const callers = new Map<string, { owner: string; participant: string }>();
       const registry = createMcpToolRegistry();
       const snapshotStore = createMcpToolSnapshotStore();
-      for (const spec of CHROME_TOOL_SPECS) {
-        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
+      for (const { spec, schema } of CHROME_TOOLS) {
         registry.registerAgentTool({
           ...spec,
           tag: spec.id,
