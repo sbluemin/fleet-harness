@@ -54,8 +54,10 @@ export default {
       effect: {
         motion: "rise",
         spark: "mote",
-        colors: [0xff4063, 0xffb75c],
-        center: [0, 0.04, -0.24],
+        colors: [0xff856d, 0xffcb79],
+        // 날개와 꼬리까지 잰 반경으로는 임프가 내려올 때 빛의 테두리가 바닥에 닿는다.
+        center: [0, 0.17, -0.24],
+        radius: 0.38,
         signature: () => import("./imp-flames.js"),
       },
       palette: [5.2, "violet", "teal"],
