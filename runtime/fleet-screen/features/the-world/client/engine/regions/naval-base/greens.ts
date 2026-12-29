@@ -3,7 +3,7 @@ import {
   Vector3,
   type BufferGeometry, type Camera,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { staticBatch } from "./static-batch.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { createTreeMaterial } from "../../meadow-tree-models.js";
 import type { SceneContext } from "../../scene/scene-context.js";
@@ -64,8 +64,6 @@ class RangedPlanting extends LOD {
       // 자리가 계속 바뀌므로 시야 거르기가 처음 자리를 기억하지 않게 한다(scene-sight-culling).
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.instanceColor!.setUsage(DynamicDrawUsage);
-      // 모든 자리를 품는 경계다. 뒤에 그리는 수가 줄어도 다시 재지 않는다.
-      mesh.computeBoundingSphere();
       this.add(mesh);
     }
   }
@@ -100,6 +98,11 @@ class RangedPlanting extends LOD {
       });
       mesh.count = count;
       mesh.visible = count > 0;
+      // 그림자 여유로만 남긴 덤불은 본화면에 안 들어올 수 있다. 바람에 흔들릴 폭은 남긴다.
+      if (count > 0) {
+        mesh.computeBoundingSphere();
+        mesh.boundingSphere!.radius += 0.5;
+      }
       mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.needsUpdate = true;
     }
@@ -255,8 +258,7 @@ function createStonework(ctx: SceneContext, models: Models, limestone: MeshStand
   stone.vertexColors = true;
   const matte = new MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
   for (const [parts, material] of [[cut, stone], [rough, matte]] as const) {
-    const mesh = new Mesh(mergeGeometries(parts), material);
-    for (const part of parts) part.dispose();
+    const mesh = staticBatch(parts, material);
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
   }

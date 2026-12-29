@@ -2,7 +2,7 @@ import {
   AdditiveBlending, DoubleSide, Group, LOD, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3,
   type BufferGeometry, type Material,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { staticBatch } from "./static-batch.js";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { registerFlame } from "../../scene/scene-ambient.js";
 import type { SceneContext } from "../../scene/scene-context.js";
@@ -94,12 +94,11 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials) {
       }
     }
     for (const [name, geometries] of groups) {
-      const combined = mergeGeometries(geometries);
-      for (const geo of geometries) geo.dispose();
-      attach(parent, new Mesh(combined, palette.get(name)), name);
+      attach(parent, staticBatch(geometries, palette.get(name)!), name);
     }
   }
-  batch(near, [{ ...gate, model: "Gate" }, { ...gate, model: "Walk" }, ...barracks, ...curtain, ...avenue, ...furniture, ...fixtures]);
+  batch(near, [{ ...gate, model: "Gate" }, { ...gate, model: "Walk" }, ...barracks, ...curtain, ...avenue, ...furniture, ...fixtures]
+    .sort((a, b) => a.z - b.z));
   // The skyline and wall share two vertex-painted batches. Only windows emit at night.
   batch(far, [
     { ...gate, model: "Horizon" },

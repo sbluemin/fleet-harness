@@ -2,12 +2,13 @@
  * 화면에 들지 않거나 알아볼 수 없이 작은 물체를 그리기 직전에 거른다.
  *
  * 종류마다 하나로 묶은 모델은 맵 전체에 흩어져 있어, 묶음의 경계로는 화면 밖인지 가릴 수 없다. 구획으로 쪼개면 드로우가 늘므로,
- * 쪼개지 않고 인스턴스를 하나씩 봐서 모두 화면 밖일 때만 묶음을 끈다. 끌 때는 다른 모듈이 쓰는 `visible` 대신 레이어를 쓴다.
+ * 낱개 경계로 화면과 그림자에 필요한 인스턴스를 고른다. 끌 때는 다른 모듈이 쓰는 `visible` 대신 레이어를 쓴다.
  */
 
 import { type DirectionalLight, DynamicDrawUsage, InstancedMesh, Matrix4, Mesh, type Object3D, Sphere } from "three";
 
 import type { SceneContext } from "./scene-context.js";
+import { StaticInstanceView } from "./scene-static-instances.js";
 import { cullPropBatches } from "./scene-prop-batches.js";
 import {
   createSight,
@@ -21,6 +22,7 @@ import {
 
 interface SightEntry {
   readonly mesh: Mesh;
+  readonly subset?: StaticInstanceView;
   /** 인스턴스마다 월드 중심과 반지름. 낱개 메시는 `null`이고 그릴 때마다 위치를 읽는다. */
   readonly spheres: Float32Array | null;
   readonly sizeCullable: boolean;
@@ -70,7 +72,13 @@ export function markSightDirty(ctx: SceneContext): void {
 
 /** 리빌드와 해제로 메시가 사라지기 전에 부른다. */
 export function clearSightEntries(ctx: SceneContext): void {
-  for (const { mesh } of ctx.sightCulling.sightEntries) mesh.layers.mask = DRAWN_LAYERS;
+  for (const { mesh, subset } of ctx.sightCulling.sightEntries) {
+    if (subset) {
+      subset.removeFromParent();
+      subset.dispose();
+    }
+    mesh.layers.mask = DRAWN_LAYERS;
+  }
   ctx.sightCulling.sightEntries = [];
 }
 
@@ -82,7 +90,15 @@ function collectSightEntries(ctx: SceneContext): void {
       if (!(node instanceof InstancedMesh)) {
         if (sizeCullable) ctx.sightCulling.sightEntries.push({ mesh: node, spheres: null, sizeCullable, lastHit: 0 });
       } else if (node.count > 0 && node.instanceMatrix.usage !== DynamicDrawUsage) {
-        ctx.sightCulling.sightEntries.push({ mesh: node, spheres: instanceSpheres(ctx, node), sizeCullable, lastHit: 0 });
+        const spheres = instanceSpheres(ctx, node);
+        const slot = node.userData["slot"] !== undefined;
+        const beds = node.parent?.name === "meadow-storybook-flowerbeds";
+        if ((slot || beds) && node.count > 1) {
+          const subset = new StaticInstanceView(node);
+          ctx.sightCulling.sightEntries.push({ mesh: node, spheres, sizeCullable, lastHit: 0, subset });
+        } else {
+          ctx.sightCulling.sightEntries.push({ mesh: node, spheres, sizeCullable, lastHit: 0 });
+        }
       }
     }
     for (const child of node.children) visit(child);
@@ -124,6 +140,11 @@ function cullStaticWorld(ctx: SceneContext, sight: Sight): void {
     const entry = sightEntries[i]!;
     const { mesh } = entry;
     if (!mesh.visible) continue;
+    if (entry.subset) {
+      if (anyInstanceInSight(entry, sight)) entry.subset.select(sight, entry.spheres!);
+      else entry.subset.visible = false;
+      continue;
+    }
     const drawn = entry.spheres ? anyInstanceInSight(entry, sight) : isMeshLargeEnough(mesh, sight);
     mesh.layers.mask = drawn ? DRAWN_LAYERS : HIDDEN_LAYERS;
   }
@@ -158,5 +179,6 @@ function isInstanceInSight(entry: SightEntry, index: number, sight: Sight): bool
   if (!sphereInFrustum(sight.view, x, y, z, radius)) {
     if (!sight.shadow || !mesh.castShadow || !sphereInFrustum(sight.shadow, x, y, z, radius)) return false;
   }
-  return !sizeCullable || isLargeEnough(sight, x, y, z, 0, radius, mesh.layers.mask === DRAWN_LAYERS);
+  const shown = entry.subset?.visible ?? (mesh.layers.mask === DRAWN_LAYERS);
+  return !sizeCullable || isLargeEnough(sight, x, y, z, 0, radius, shown);
 }

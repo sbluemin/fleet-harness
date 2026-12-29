@@ -1,4 +1,5 @@
 import { DoubleSide, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from "three";
+import { useBoxBounds } from "../static-batch.js";
 import { loadNavalModel } from "../load-model.js";
 import { createLighthouseBeam } from "../../harbor/harbor-lighthouse.js";
 import { disposeObjectTree } from "../../../instanced-buckets.js";
@@ -16,6 +17,7 @@ function applySurfaces(model: Group, materials: NavalMaterials, night: { value: 
   const finishes = new Map<MeshStandardMaterial, MeshStandardMaterial>();
   model.traverse(part => {
     if (!(part instanceof Mesh) || !(part.material instanceof MeshStandardMaterial)) return;
+    useBoxBounds(part);
     const source = part.material;
     const key = source.name;
     if (key === "marks" || key === "tide" || key === "wet") {
