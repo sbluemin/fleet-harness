@@ -27,10 +27,9 @@ export function disposeScene(ctx: SceneContext): void {
   } = ctx.signage;
   const { terrainMat, terrainTiles } = ctx.terrain;
   const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
-  const { brookGeo, brookMat, dockIceHoleRidgeGeo, dockIceHoleRimGeo, dockIceHoleWaterGeo } = ctx.water;
+  const { brookGeo, brookMat, dockIceHoleRimGeo, dockIceHoleWaterGeo } = ctx.water;
   const {
-    pondBottleCorkGeo, pondBottleGeo, pondFishBodyGeo, pondFishTailGeo, pondJellyBellGeo, pondJellyTendrilGeo,
-    pondRippleGeo, pondShellGeo, pondWaterGeo, pondWaterMat,
+    pondLifeGeos, pondRippleGeo, pondWaterGeo, pondWaterMat,
   } = ctx.pond;
   const {
     flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonCanopyGeo,
@@ -62,8 +61,7 @@ export function disposeScene(ctx: SceneContext): void {
     upgradeSparkMat,
   } = ctx.ambient;
   const {
-    birdBodyGeo, birdWingGeo, butterflyLayers, duckBeakGeo, duckBodyGeo, duckEyeGeo, duckHeadGeo, duckWingGeo,
-    ecosystemButterflyGroup, ecosystemKoiGroup, koiLayers,
+    butterflyLayers, ecosystemButterflyGroup, ecosystemKoiGroup, fowlGeos, koiLayers,
   } = ctx.wildlife;
   const {
     customizerClearableObjects, customizerGlbClearGroups, customizerHiddenGlbMatrices, customizerHiddenObjects,
@@ -162,26 +160,12 @@ export function disposeScene(ctx: SceneContext): void {
   mailboxEnvelopeGeo.dispose();
   mailboxSealGeo.dispose();
   mailboxSparkGeo.dispose();
-  pondFishBodyGeo.dispose();
-  pondFishTailGeo.dispose();
-  pondJellyBellGeo.dispose();
-  pondJellyTendrilGeo.dispose();
-  pondShellGeo.dispose();
-  pondBottleGeo.dispose();
-  pondBottleCorkGeo.dispose();
+  for (const geo of [...pondLifeGeos.values(), ...fowlGeos]) geo.dispose();
   pondRippleGeo.dispose();
-  duckBodyGeo.dispose();
-  duckHeadGeo.dispose();
-  duckBeakGeo.dispose();
-  duckWingGeo.dispose();
-  duckEyeGeo.dispose();
   dockIceHoleWaterGeo.dispose();
   dockIceHoleRimGeo.dispose();
-  dockIceHoleRidgeGeo.dispose();
   ctx.water.lilypadGroup = null;
   ctx.water.iceHoleGroup = null;
-  birdBodyGeo.dispose();
-  birdWingGeo.dispose();
   biomeParticleInst.dispose();
   biomeParticleGeo.dispose();
   disposeCanvasTexture(biomePetalTex);

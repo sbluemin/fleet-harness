@@ -4,7 +4,6 @@ import {
   AdditiveBlending,
   type BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   DoubleSide,
   GLSL3,
@@ -14,18 +13,12 @@ import {
   MeshStandardMaterial,
   RingGeometry,
   ShaderMaterial,
-  SphereGeometry,
 } from "three";
 
-import { turnedProfile } from "../facility-geometry.js";
+import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "../brook-life-models.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
-import {
-  buildStarShellGeometry,
-  paintAquaticGeometry,
-  paintWaterRipple,
-  sculptAquaticFauna,
-} from "../world-prop-geometry.js";
+import { paintWaterRipple } from "../world-prop-geometry.js";
 import type { SceneContext } from "./scene-context.js";
 import { ownMat } from "./scene-materials.js";
 import { smoothstep } from "./scene-math.js";
@@ -37,8 +30,9 @@ interface PondFishSlot {
   readonly root: Group;
   readonly fishWrap: Group;
   readonly fishTailPivot: Group;
+  readonly fishBody: Mesh;
+  readonly fishTail: Mesh;
   readonly fishMat: MeshStandardMaterial;
-  readonly finMat: MeshStandardMaterial;
   readonly jellyWrap: Group;
   readonly shellWrap: Group;
   readonly bottleWrap: Group;
@@ -54,13 +48,8 @@ interface PondFishSlot {
 export interface PondState {
   pondFishGroup: Group;
   pondWaterSurfaceY: number;
-  pondFishBodyGeo: SphereGeometry;
-  pondFishTailGeo: ConeGeometry;
-  pondJellyBellGeo: SphereGeometry;
-  pondJellyTendrilGeo: CylinderGeometry;
-  pondShellGeo: BufferGeometry;
-  pondBottleGeo: BufferGeometry;
-  pondBottleCorkGeo: CylinderGeometry;
+  /** 방생 생물의 부위별 도형. */
+  pondLifeGeos: Map<BrookLifePart, BufferGeometry>;
   pondRippleGeo: RingGeometry;
   pondSlots: PondFishSlot[];
   pondRippleMeshes: Mesh<RingGeometry, MeshBasicMaterial>[];
@@ -75,16 +64,18 @@ export interface PondState {
 // 중앙 광장 「별빛 연못 (Starlight Pond)」 방생 물고기·해파리·별조개·유리병 0-GC 풀 (최대 8종)
 const MAX_POND_FISH = 8;
 
-const POND_SPECIES_VISUALS: Readonly<Record<string, { readonly kind: "fish" | "jelly" | "shell" | "bottle"; readonly hex: number; readonly finHex: number; readonly scale: number }>> = {
-  meadow_minnow: { kind: "fish", hex: 0x38bdf8, finHex: 0xe0f2fe, scale: 0.92 },
-  cherry_loach: { kind: "fish", hex: 0xf472b6, finHex: 0xfce7f3, scale: 0.96 },
-  golden_koi: { kind: "fish", hex: 0xfbbf24, finHex: 0xfef08a, scale: 1.18 },
-  starlight_trout: { kind: "fish", hex: 0x60a5fa, finHex: 0xfef08a, scale: 1.06 },
-  rainbow_carp: { kind: "fish", hex: 0x34d399, finHex: 0xfde047, scale: 1.24 },
-  moon_jelly: { kind: "jelly", hex: 0xc084fc, finHex: 0xf5d0fe, scale: 1.0 },
-  star_shell: { kind: "shell", hex: 0xfcd34d, finHex: 0xfffbeb, scale: 1.0 },
-  message_bottle: { kind: "bottle", hex: 0x6ee7b7, finHex: 0xfef3c7, scale: 1.0 },
-};
+const POND_SPECIES_VISUALS = {
+  meadow_minnow: { kind: "fish", scale: 0.92 },
+  cherry_loach: { kind: "fish", scale: 0.96 },
+  golden_koi: { kind: "fish", scale: 1.18 },
+  starlight_trout: { kind: "fish", scale: 1.06 },
+  rainbow_carp: { kind: "fish", scale: 1.24 },
+  moon_jelly: { kind: "jelly", scale: 1.0 },
+  star_shell: { kind: "shell", scale: 1.0 },
+  message_bottle: { kind: "bottle", scale: 1.0 },
+} as const;
+// 낚아 올린 모델과 같은 도형을 연못 크기로 줄인다.
+const POND_LIFE_SCALE = 0.5;
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initPondState(ctx: SceneContext): void {
@@ -96,132 +87,83 @@ export function initPondState(ctx: SceneContext): void {
   ctx.pond.horizonColorScratch = new Color();
 }
 
+function pondLifeGeometry(geos: Map<BrookLifePart, BufferGeometry>, part: BrookLifePart): BufferGeometry {
+  let geo = geos.get(part);
+  if (!geo) geos.set(part, geo = brookLifeGeometry(part, POND_LIFE_SCALE));
+  return geo;
+}
+
 /** 연못 생물과 파문을 만든다. */
 export function setupPondLife(ctx: SceneContext): void {
   const { root } = ctx.core;
   const { pondRippleMeshes, pondSlots } = ctx.pond;
-  const { mailboxSparkGeo, matMailboxEnvelope } = ctx.plaza;
   const pondFishGroup = (ctx.pond.pondFishGroup = new Group());
   pondFishGroup.visible = false;
   root.add(pondFishGroup);
 
-  const pondFishBodyGeo = (ctx.pond.pondFishBodyGeo = markSharedGeometry(new SphereGeometry(0.11, 10, 8)));
-  const pondFishTailGeo = (ctx.pond.pondFishTailGeo = markSharedGeometry(new ConeGeometry(0.068, 0.16, 4)));
-  const pondJellyBellGeo = (ctx.pond.pondJellyBellGeo = markSharedGeometry(new SphereGeometry(0.125, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)));
-  const pondJellyTendrilGeo = (ctx.pond.pondJellyTendrilGeo = markSharedGeometry(new CylinderGeometry(0.01, 0.005, 0.22, 5)));
-  pondJellyTendrilGeo.translate(0, -0.11, 0);
-  const pondShellGeo = (ctx.pond.pondShellGeo = markSharedGeometry(buildStarShellGeometry(0.13, 0.048)));
-  sculptAquaticFauna(pondFishBodyGeo, "fish");
-  sculptAquaticFauna(pondJellyBellGeo, "jelly");
-  paintAquaticGeometry(pondFishTailGeo, 0xf79c79, 0xfffbe1, (p) => p.y > 0 ? 1 : 0);
-  paintAquaticGeometry(pondJellyTendrilGeo, 0x9584ea, 0xfffaff, (p) => -p.y / 0.22);
-  const pondBottleGeo = (ctx.pond.pondBottleGeo = markSharedGeometry(turnedProfile(8, [
-    [0, -0.11], [0.064, -0.11], [0.072, -0.085], [0.067, 0.044], [0.035, 0.081],
-    [0.034, 0.098], [0.043, 0.105], [0.04, 0.119], [0.027, 0.119],
-  ])));
-  const pondBottleCorkGeo = (ctx.pond.pondBottleCorkGeo = markSharedGeometry(new CylinderGeometry(0.032, 0.028, 0.055, 6)));
+  const lifeGeos = (ctx.pond.pondLifeGeos = new Map());
   const pondRippleGeo = (ctx.pond.pondRippleGeo = markSharedGeometry(new RingGeometry(0.16, 0.24, 24)));
   pondRippleGeo.rotateX(-Math.PI * 0.5);
   paintWaterRipple(pondRippleGeo);
 
-  const pondJellyMat = ownMat(ctx, new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xefdafe,
-    emissive: 0x9333ea,
-    emissiveIntensity: 0.72,
+  const pondJellyMat = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xffffff,
+    emissiveIntensity: 0.55,
     roughness: 0.22,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.8,
     side: DoubleSide,
   }));
-  const pondShellMat = ownMat(ctx, new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xffdf85,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.42,
-    roughness: 0.28,
-    metalness: 0.24,
+  const pondShellMat = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.34, side: DoubleSide,
   }));
-  const pondBottleMat = ownMat(ctx, new MeshStandardMaterial({
-    color: 0x6ee7b7,
-    emissive: 0x059669,
-    emissiveIntensity: 0.45,
-    roughness: 0.16,
-    transparent: true,
-    opacity: 0.72,
+  const pondBottleMat = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.12, transparent: true, opacity: 0.55,
   }));
-  const pondCorkMat = ownMat(ctx, new MeshStandardMaterial({ color: 0xb47843, roughness: 0.84 }));
+  const pondCargoMat = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.75, side: DoubleSide,
+  }));
   for (let i = 0; i < MAX_POND_FISH; i += 1) {
     const slotRoot = new Group();
     slotRoot.visible = false;
 
-    const fishMat = ownMat(ctx, new MeshStandardMaterial({
-      vertexColors: true,
-      color: 0x38bdf8,
-      emissive: 0x0c4a6e,
-      emissiveIntensity: 0.34,
-      roughness: 0.28,
-      metalness: 0.14,
-    }));
-    const finMat = ownMat(ctx, new MeshStandardMaterial({
-      vertexColors: true,
-      color: 0xfef08a,
-      emissive: 0x78350f,
-      emissiveIntensity: 0.24,
-      roughness: 0.34,
+    const fishMat = ownMat(ctx, createBrookLifeMaterial({
+      emissive: 0xffffff, emissiveIntensity: 0.26, roughness: 0.3, side: DoubleSide,
     }));
 
     const fishWrap = new Group();
-    const fBody = new Mesh(pondFishBodyGeo, fishMat);
-    fBody.scale.set(0.58, 0.74, 1.52);
-    fishWrap.add(fBody);
-    const fDorsal = new Mesh(pondFishTailGeo, finMat);
-    fDorsal.position.set(0, 0.095, -0.02);
-    fDorsal.rotation.x = -0.62;
-    fDorsal.scale.set(0.38, 0.76, 0.9);
-    fishWrap.add(fDorsal);
+    const fishBody = new Mesh(pondLifeGeometry(lifeGeos, "fish-meadow_minnow"), fishMat);
+    fishWrap.add(fishBody);
+    // 꼬리는 몸통이 끝나는 손목에서 꺾인다.
     const fishTailPivot = new Group();
-    fishTailPivot.position.set(0, 0, -0.16);
-    const fTail = new Mesh(pondFishTailGeo, finMat);
-    fTail.position.set(0, 0, -0.06);
-    fTail.rotation.x = -Math.PI * 0.5;
-    fTail.scale.set(0.32, 0.95, 0.82);
-    fishTailPivot.add(fTail);
+    fishTailPivot.position.set(0, 0, -0.31 * POND_LIFE_SCALE);
+    const fishTail = new Mesh(pondLifeGeometry(lifeGeos, "tail-meadow_minnow"), fishMat);
+    fishTailPivot.add(fishTail);
     fishWrap.add(fishTailPivot);
     slotRoot.add(fishWrap);
 
     const jellyWrap = new Group();
     jellyWrap.visible = false;
-    const jBell = new Mesh(pondJellyBellGeo, pondJellyMat);
-    jellyWrap.add(jBell);
+    jellyWrap.add(new Mesh(pondLifeGeometry(lifeGeos, "jelly-bell"), pondJellyMat));
     for (let t = 0; t < 3; t += 1) {
       const a = (t / 3) * Math.PI * 2;
-      const jt = new Mesh(pondJellyTendrilGeo, pondJellyMat);
-      jt.position.set(Math.cos(a) * 0.055, -0.01, Math.sin(a) * 0.055);
+      const jt = new Mesh(pondLifeGeometry(lifeGeos, "jelly-tentacle"), pondJellyMat);
+      jt.position.set(Math.cos(a) * 0.07, 0.025, Math.sin(a) * 0.07);
       jellyWrap.add(jt);
     }
     slotRoot.add(jellyWrap);
 
     const shellWrap = new Group();
     shellWrap.visible = false;
-    const shLower = new Mesh(pondShellGeo, pondShellMat);
-    shLower.rotation.x = 0.2;
-    const shUpper = new Mesh(pondShellGeo, pondShellMat);
-    shUpper.position.set(0, 0.055, -0.03);
-    shUpper.rotation.x = -0.78;
-    const shPearl = new Mesh(mailboxSparkGeo, matMailboxEnvelope);
-    shPearl.position.set(0, 0.02, 0.01);
-    shellWrap.add(shLower, shUpper, shPearl);
+    shellWrap.add(new Mesh(pondLifeGeometry(lifeGeos, "star-shell"), pondShellMat));
     slotRoot.add(shellWrap);
 
     const bottleWrap = new Group();
     bottleWrap.visible = false;
-    const bBody = new Mesh(pondBottleGeo, pondBottleMat);
-    const bCork = new Mesh(pondBottleCorkGeo, pondCorkMat);
-    bCork.position.y = 0.13;
-    const bScroll = new Mesh(pondBottleCorkGeo, matMailboxEnvelope);
-    bScroll.scale.set(0.95, 2.2, 0.95);
-    bottleWrap.add(bBody, bCork, bScroll);
+    bottleWrap.add(
+      new Mesh(pondLifeGeometry(lifeGeos, "bottle-cargo"), pondCargoMat),
+      new Mesh(pondLifeGeometry(lifeGeos, "bottle-glass"), pondBottleMat),
+    );
     bottleWrap.rotation.z = 0.72;
     slotRoot.add(bottleWrap);
 
@@ -230,8 +172,9 @@ export function setupPondLife(ctx: SceneContext): void {
       root: slotRoot,
       fishWrap,
       fishTailPivot,
+      fishBody,
+      fishTail,
       fishMat,
-      finMat,
       jellyWrap,
       shellWrap,
       bottleWrap,
@@ -379,8 +322,9 @@ export function syncPondFish(ctx: SceneContext, speciesIds: readonly string[]): 
       slot.root.visible = false;
       continue;
     }
-    const speciesId = speciesIds[i]!;
-    const vis = POND_SPECIES_VISUALS[speciesId] ?? POND_SPECIES_VISUALS["meadow_minnow"]!;
+    const requested = speciesIds[i]!;
+    const speciesId = (requested in POND_SPECIES_VISUALS ? requested : "meadow_minnow") as keyof typeof POND_SPECIES_VISUALS;
+    const vis = POND_SPECIES_VISUALS[speciesId];
     slot.kind = vis.kind;
     slot.isRainbow = speciesId === "rainbow_carp";
     slot.root.visible = true;
@@ -390,11 +334,10 @@ export function syncPondFish(ctx: SceneContext, speciesIds: readonly string[]): 
     slot.jellyWrap.visible = vis.kind === "jelly";
     slot.shellWrap.visible = vis.kind === "shell";
     slot.bottleWrap.visible = vis.kind === "bottle";
-    if (vis.kind === "fish") {
-      slot.fishMat.color.setHex(vis.hex);
-      slot.fishMat.emissive.setHex(vis.hex).multiplyScalar(0.28);
-      slot.finMat.color.setHex(vis.finHex);
-    }
+    if (speciesId === "moon_jelly" || speciesId === "star_shell" || speciesId === "message_bottle") continue;
+    slot.fishBody.geometry = pondLifeGeometry(ctx.pond.pondLifeGeos, `fish-${speciesId}`);
+    slot.fishTail.geometry = pondLifeGeometry(ctx.pond.pondLifeGeos, `tail-${speciesId}`);
+    slot.fishMat.color.setHex(0xffffff);
   }
 }
 
@@ -432,9 +375,8 @@ export function updatePondFish(ctx: SceneContext, frame: SceneFrame): void {
         slot.root.rotation.set(0, yaw + wiggle * 0.09, wiggle * 0.06);
         slot.fishTailPivot.rotation.y = wiggle * 0.44;
         if (slot.isRainbow) {
-          pondRainbowColorScratch.setHSL((elapsed * 0.18 + i * 0.13) % 1, 0.78, 0.62);
-          slot.fishMat.color.copy(pondRainbowColorScratch);
-          slot.fishMat.emissive.copy(pondRainbowColorScratch).multiplyScalar(0.36);
+          // 무지개 비늘 위로 옅은 빛깔만 돌게 한다.
+          slot.fishMat.color.copy(pondRainbowColorScratch.setHSL((elapsed * 0.18 + i * 0.13) % 1, 0.8, 0.82));
         }
       } else if (slot.kind === "jelly") {
         const jx = Math.cos(t * 0.65) * 0.74;

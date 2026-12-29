@@ -1,23 +1,21 @@
 /** 시냇물 수면, 목교, 수변 식물, 낚시터. */
 
 import {
-  CircleGeometry,
+  type BufferGeometry,
   GLSL3,
   Group,
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
-  RingGeometry,
   ShaderMaterial,
-  TorusGeometry,
   Vector3,
   Vector4,
 } from "three";
 
 import { BROOK_SPAN_HALF_X, brookProfile, brookSlope, distanceToBrookEdge } from "../brook-geometry.js";
-import { getUnitGeometries, type InstancedBucketBuilder, markSharedGeometry } from "../instanced-buckets.js";
+import { brookLifeGeometry } from "../brook-life-models.js";
+import { getUnitGeometries, type InstancedBucketBuilder } from "../instanced-buckets.js";
 import { BROOK_FRAGMENT, BROOK_MAX_WARM_LIGHTS, BROOK_VERTEX } from "../meadow-shaders.js";
-import { paintIceHole } from "../world-prop-geometry.js";
 import { WORLD_BROOK_PLANE_SEGMENTS_X, WORLD_BROOK_PLANE_WIDTH } from "../world-scale.js";
 import { BRIDGE_BANK_Y, BRIDGES, fromBridgeLocal } from "./scene-bridges.js";
 import type { SceneContext } from "./scene-context.js";
@@ -44,9 +42,8 @@ export interface WaterState {
   fishingSpotAnchors: FishingSpotAnchor[];
   lilypadGroup: Group | null;
   iceHoleGroup: Group | null;
-  dockIceHoleWaterGeo: CircleGeometry;
-  dockIceHoleRimGeo: RingGeometry;
-  dockIceHoleRidgeGeo: TorusGeometry;
+  dockIceHoleWaterGeo: BufferGeometry;
+  dockIceHoleRimGeo: BufferGeometry;
   matDockIceHoleWater: MeshStandardMaterial;
   matDockIceHoleFrost: MeshStandardMaterial;
 }
@@ -98,13 +95,8 @@ export function setupBrookWater(ctx: SceneContext): void {
 /** 얼음낚시 구멍 지오메트리를 만든다. */
 export function setupIceHoles(ctx: SceneContext): void {
   // 결빙 시 낚시터 앞 얼음낚시 구멍 공용 지오메트리·머티리얼 (리빌드 간 공유, dispose 시 1회 해제)
-  const dockIceHoleWaterGeo = (ctx.water.dockIceHoleWaterGeo = markSharedGeometry(new CircleGeometry(0.54, 24)));
-  dockIceHoleWaterGeo.rotateX(-Math.PI * 0.5);
-  const dockIceHoleRimGeo = (ctx.water.dockIceHoleRimGeo = markSharedGeometry(new RingGeometry(0.50, 0.74, 24)));
-  dockIceHoleRimGeo.rotateX(-Math.PI * 0.5);
-  const dockIceHoleRidgeGeo = (ctx.water.dockIceHoleRidgeGeo = markSharedGeometry(new TorusGeometry(0.56, 0.062, 8, 24)));
-  dockIceHoleRidgeGeo.rotateX(Math.PI * 0.5);
-  paintIceHole(dockIceHoleWaterGeo, dockIceHoleRimGeo, dockIceHoleRidgeGeo);
+  ctx.water.dockIceHoleWaterGeo = brookLifeGeometry("ice-water", 1.28);
+  ctx.water.dockIceHoleRimGeo = brookLifeGeometry("ice-rim", 1.28);
   ctx.water.matDockIceHoleWater = ownMat(ctx, new MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.24,
@@ -385,7 +377,7 @@ export function buildFishingSpotMarkers(ctx: SceneContext, b: InstancedBucketBui
   } = ctx.materials;
   const { fishingPlaqueGeo } = ctx.signage;
   const {
-    dockIceHoleRidgeGeo, dockIceHoleRimGeo, dockIceHoleWaterGeo, matDockIceHoleFrost, matDockIceHoleWater,
+    dockIceHoleRimGeo, dockIceHoleWaterGeo, matDockIceHoleFrost, matDockIceHoleWater,
   } = ctx.water;
   const { matBellRope } = ctx.plaza;
   const spots: readonly [number, number][] = [
@@ -463,13 +455,8 @@ export function buildFishingSpotMarkers(ctx: SceneContext, b: InstancedBucketBui
       waterDisc.renderOrder = 3;
       holeSpot.add(waterDisc);
       const rimRing = new Mesh(dockIceHoleRimGeo, matDockIceHoleFrost);
-      rimRing.position.y = 0.008;
       rimRing.renderOrder = 4;
       holeSpot.add(rimRing);
-      const ridgeTorus = new Mesh(dockIceHoleRidgeGeo, matDockIceHoleFrost);
-      ridgeTorus.position.y = 0.016;
-      ridgeTorus.renderOrder = 4;
-      holeSpot.add(ridgeTorus);
       ctx.water.iceHoleGroup.add(holeSpot);
     }
   }
