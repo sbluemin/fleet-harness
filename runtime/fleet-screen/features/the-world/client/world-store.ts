@@ -188,9 +188,12 @@ const COLD_ENTRY_FAILSAFE_MS = 15_000;
 const ESCAPE_DURATION_MS = 820;
 const REDUCED_TRANSITION_MS = 160;
 const ENTRY_CANCEL_FADE_MS = 180;
+/** 파일을 내려받은 입장에서 내려받기가 차지하는 진행률. 나머지에 장면 준비가 이어진다. */
+const ENTRY_DOWNLOAD_SHARE = 0.8;
 
 export type WorldEntryStage =
   | "idle"
+  | "downloading"
   | "loading_module"
   | "building_scene"
   | "compiling_shaders"
@@ -1297,6 +1300,7 @@ interface WorldBucket {
   transitionTimer: ReturnType<typeof setTimeout> | null;
   coldBootReported: boolean;
   coldBootReady: boolean;
+  entryDownloaded: boolean;
   suspendedBeforeReady: boolean;
   suspendedEntryStage: Exclude<WorldEntryStage, "idle" | "revealing" | "ready">;
   suspendedEntryProgress: number;
@@ -1338,6 +1342,7 @@ function clearBucketTransitionTimer(bucket: WorldBucket): void {
 function resetColdBootTracking(bucket: WorldBucket): void {
   bucket.coldBootReported = false;
   bucket.coldBootReady = false;
+  bucket.entryDownloaded = false;
   bucket.suspendedBeforeReady = false;
   bucket.suspendedEntryStage = "loading_module";
   bucket.suspendedEntryProgress = 0.04;
@@ -2585,6 +2590,7 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     transitionTimer: null,
     coldBootReported: false,
     coldBootReady: false,
+    entryDownloaded: false,
     suspendedBeforeReady: false,
     suspendedEntryStage: "loading_module",
     suspendedEntryProgress: 0.04,
@@ -3511,7 +3517,11 @@ export function onWorldExitToConsole(listener: WorldForegroundExitListener): () 
 export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
-  const clamped = Math.max(0, Math.min(0.99, Number.isFinite(input.progress) ? input.progress : 0));
+  if (input.stage === "downloading") bucket.entryDownloaded = true;
+  const reported = Math.max(0, Math.min(1, Number.isFinite(input.progress) ? input.progress : 0));
+  const share = input.stage === "downloading" ? reported * ENTRY_DOWNLOAD_SHARE
+    : bucket.entryDownloaded ? ENTRY_DOWNLOAD_SHARE + reported * (1 - ENTRY_DOWNLOAD_SHARE) : reported;
+  const clamped = Math.min(0.99, share);
   if (bucket.state.lifecycle === "suspended" && bucket.suspendedBeforeReady) {
     // 백그라운드 상주 상태에서 셰이더·건물 준비가 이어진 진행률을 보존해 복귀 시 바로 반영한다.
     bucket.suspendedEntryStage = input.stage;
@@ -3565,6 +3575,12 @@ export function reportWorldEntryProgress(input: WorldEntryProgressInput): void {
     entryTotalCount: nextTotal,
   };
   emitBucket(bucket, server);
+}
+
+/** 파일을 받지 못해 다시 시도를 기다리는 동안 안전장치가 빈 월드를 열지 않게 한다. */
+export function holdWorldEntry(): void {
+  const { bucket } = resolveBucket();
+  if (!bucket.disposed && bucket.state.lifecycle === "diving" && !bucket.state.entryCanceling) clearBucketTransitionTimer(bucket);
 }
 
 /**

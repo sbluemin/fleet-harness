@@ -3,10 +3,13 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig } from "vitest/config";
 
+import { worldAssets } from "../../scripts/world-assets.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(__dirname, "../..");
 
 export default defineConfig({
+  plugins: [worldAssets()],
   esbuild: {
     jsx: "automatic",
   },

@@ -38,7 +38,8 @@ import { getConversationSubject } from "../../../../features/workspace/client/co
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { followFleetLead, getFleetLead } from "../runtime/fleet-lead.js";
-import { getActiveServer } from "../runtime/server-bucket.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
+import { getActiveServer, getBoundActiveServerAccess } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { fleetLeadApi, fleetLeadEvents, keepFleetLeadReady } from "./fleet-lead-capabilities.js";
 import "./fleet-lead-view.js";
@@ -139,6 +140,11 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     sendMessageToCommodore: (commodoreId, text) => sendToWorldCommodore(commodore.host, commodoreId, text),
     sendMessageToObjective: sendToWorldObjective,
     closeCommandBoard: () => { boardLeft = suspendCommandBoardForWorld() ? getActiveServer() : null; closeStageView(); },
+    getAssetHost: () => {
+      const home = getScreenSlots()?.connections.home;
+      const server = home ? getBoundActiveServerAccess().get(home.id) : null;
+      return server?.isOpen() ? server : getFleetLead();
+    },
     loadBridge: async () => {
       const bridge = await import("./world-bridge.js");
       return {

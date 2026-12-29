@@ -494,6 +494,11 @@ html[data-window-drag="true"] .the-world-entry-note-layer {
   text-shadow: var(--entry-text-shadow);
 }
 
+.the-world-entry-amount {
+  margin-inline-start: 0.6em;
+  font-variant-numeric: tabular-nums;
+}
+
 .the-world-entry-line {
   position: relative;
   width: 180px;

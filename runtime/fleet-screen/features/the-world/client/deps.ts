@@ -27,6 +27,7 @@ import type {
   WorldTrophyHallSection,
   WorldTrophyVillageRollup,
 } from "../shared/world-types.js";
+import type { WorldAssetHost } from "./world-assets.js";
 
 /**
  * 코어가 `features/the-world`에 명시적으로 주입하는 의존성 객체.
@@ -379,6 +380,8 @@ export interface TheWorldBridgeDeps {
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {
   /** 본체 진입 시에만 무거운 인월드 브리지(채팅·목표·메모리 호스트, 131 KB i18n)를 지연 로드한다. */
   readonly loadBridge: () => Promise<TheWorldBridgeDeps>;
+  /** 월드 파일을 받아 두는 콘솔. 앞에 있는 머신이 아니라 이 컴퓨터의 콘솔이다. */
+  readonly getAssetHost?: () => WorldAssetHost | null;
 }
 
 export type TheWorldClientDeps = TheWorldCoreDeps & TheWorldBridgeDeps;

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
+import { worldAssets } from "../../scripts/world-assets.mjs";
+
 const desktopDir = path.dirname(fileURLToPath(import.meta.url));
 const screenDir = path.resolve(desktopDir, "screen");
 
@@ -158,7 +160,7 @@ export default defineConfig({
   root: screenDir,
   publicDir: path.resolve(screenDir, "public"),
   base: "/",
-  plugins: [react(), verifySingleReactCopy()],
+  plugins: [react(), worldAssets(), verifySingleReactCopy()],
   resolve: {
     dedupe: ["react", "react-dom"],
   },

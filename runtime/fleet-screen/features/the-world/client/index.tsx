@@ -8,6 +8,7 @@ import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
 import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
 export { TheWorldGlyph };
+import { ensureWorldAssets, WorldAssetsError, type WorldAssetsProblem } from "./world-assets.js";
 import { resolveEntrySkyPalette } from "./world-sky-palette.js";
 import {
   cancelColdWorldEntry,
@@ -17,6 +18,7 @@ import {
   exitTheWorld,
   getLastWorldAdmiralScreenSpot,
   getWorldStoreSnapshot,
+  holdWorldEntry,
   isWorldForegroundLifecycle,
   isWorldLoadedLifecycle,
   openAdmiralCommandRoom,
@@ -363,7 +365,13 @@ function WorldEntryVeilInner({
             style={{ opacity: 0, visibility: "hidden", pointerEvents: "none" }}
           >
             <p className="the-world-entry-text">
-              {isLongWait ? t("stage.loadingLong") : t("stage.loadingTitle")}
+              {store.entryStage === "downloading" ? (
+                <>
+                  {t("stage.downloading")}
+                  {/* 바뀔 때마다 읽어 주지 않는다. */}
+                  <span className="the-world-entry-amount" aria-hidden="true">{store.entryCompletedCount} / {store.entryTotalCount} MB</span>
+                </>
+              ) : isLongWait ? t("stage.loadingLong") : t("stage.loadingTitle")}
             </p>
             <div className="the-world-entry-line" aria-hidden="true">
               <span ref={fillRef} className="the-world-entry-line-fill" />
@@ -395,20 +403,24 @@ function WorldEntryVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
 
 function WorldErrorVeil({
   deps,
+  readProblem,
   onRetry,
 }: {
   readonly deps: TheWorldBootstrapDeps;
+  /** 내려받다가 멈췄으면 그 까닭. */
+  readonly readProblem: () => WorldAssetsProblem | null;
   readonly onRetry: () => void;
 }) {
   const t = getPortalT(deps.commodore.language());
+  const problem = readProblem();
   return (
     <div className="the-world-fallback-veil" role="alert">
       <div className="the-world-fallback-card">
         <span className="the-world-fallback-icon is-warn" aria-hidden="true">
           <WarnGlyph />
         </span>
-        <h2 className="the-world-fallback-title">{t("stage.errorTitle")}</h2>
-        <p className="the-world-fallback-sub">{t("stage.errorSub")}</p>
+        <h2 className="the-world-fallback-title">{t(problem ? "assets.errorTitle" : "stage.errorTitle")}</h2>
+        <p className="the-world-fallback-sub">{t(problem ? `assets.${problem}` : "stage.errorSub")}</p>
         <div className="the-world-fallback-actions">
           <button type="button" className="the-world-fallback-btn is-primary" onClick={onRetry}>
             <span>{t("stage.retry")}</span>
@@ -498,11 +510,30 @@ function CommodoreVillageMenuItem({
 export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClient {
   let stagePromise: Promise<{ default: ComponentType }> | null = null;
   let stageLoaded = false;
+  let assetsProblem: WorldAssetsProblem | null = null;
+  // 월드 모듈은 읽히는 순간 파일 주소를 정하므로, 파일을 다 받은 뒤에 불러온다.
+  const loadAssets = async (): Promise<void> => {
+    assetsProblem = null;
+    try {
+      await ensureWorldAssets(deps.getAssetHost?.() ?? null, (doneBytes, totalBytes) => {
+        reportWorldEntryProgress({
+          stage: "downloading",
+          progress: totalBytes > 0 ? doneBytes / totalBytes : 0,
+          completedCount: Math.floor(doneBytes / 1_000_000),
+          totalCount: Math.ceil(totalBytes / 1_000_000),
+        });
+      });
+    } catch (error) {
+      assetsProblem = error instanceof WorldAssetsError ? error.problem : "unknown";
+      holdWorldEntry();
+      throw error;
+    }
+  };
   const loadStage = (): Promise<{ default: ComponentType }> => {
     if (!stagePromise) {
       reportWorldEntryProgress({ stage: "loading_module", progress: 0.08 });
       stagePromise = Promise.all([
-        import("./surfaces/world-stage.js"),
+        loadAssets().then(() => import("./surfaces/world-stage.js")),
         deps.loadBridge().then(async (bridgeDeps) => {
           // 최초 진입 시 Theater 지표가 아직 비어 있으면 웜홀 로딩 중 선조회해
           // 마운트 직후 Tier 0 → 실제 Tier로 2회 연속 전체 씬 리빌드가 도는 병목을 제거한다(최대 180ms 상한).
@@ -638,6 +669,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         fallback={(
           <WorldErrorVeil
             deps={deps}
+            readProblem={() => assetsProblem}
             onRetry={() => {
               stageLoaded = false;
               stagePromise = null;

@@ -32,6 +32,8 @@ export {
   consoleReleaseTarballDir,
   downloadVerifiedConsoleTarball,
   fetchConsoleRelease,
+  fetchReleaseAsset,
+  ReleaseRequestError,
   retainOnlyConsoleReleaseTarball,
 } from "./release-source.js";
 export {
