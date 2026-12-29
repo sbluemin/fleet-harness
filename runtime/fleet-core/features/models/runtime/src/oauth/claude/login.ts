@@ -39,7 +39,18 @@ export interface ClaudeCliLoginDeps {
   readonly onSignedIn?: () => void;
   readonly verify?: (signal: AbortSignal) => Promise<boolean>;
   readonly pasteSupported?: () => boolean;
+  /** 주소를 보여 주고 코드를 stdin으로 받는 다른 공급자의 CLI. 없으면 Claude다. */
+  readonly dialect?: CliCodeLoginDialect;
   readonly onSettled?: (status: LoginStatus) => void;
+}
+
+/** 같은 로그인 수명을 쓰는 CLI들이 서로 다른 부분. */
+export interface CliCodeLoginDialect {
+  readonly provider: string;
+  readonly args: readonly string[];
+  readonly env: (inherited: Readonly<Record<string, string | undefined>>) => Readonly<Record<string, string | undefined>>;
+  readonly extractUrl: (output: string) => string | undefined;
+  readonly isCode: (value: unknown) => value is string;
 }
 
 /** CLI 명령 간에 동일한 격리 홈을 유지한다. 키체인 경로를 따로 덮어쓰지 않는다. */
@@ -95,6 +106,32 @@ export function isClaudeLoginCode(value: unknown): value is string {
   return typeof value === "string" && value.length <= CODE_MAX_LENGTH && /^[^\s\u0000-\u001f\u007f#]+#[^\s\u0000-\u001f\u007f#]+$/.test(value);
 }
 
+const CLAUDE_DIALECT: CliCodeLoginDialect = {
+  provider: CLAUDE_LOGIN_PROVIDER, args: ["auth", "login"], env: claudeLoginEnv, extractUrl: extractClaudeLoginUrl, isCode: isClaudeLoginCode,
+};
+
+/** agy는 코드 대신 돌아온 주소 전체도 받는다. */
+const AGY_CODE_MAX_LENGTH = 4_096;
+
+/** `agy login --no-browser`: 브라우저를 열지 않고 Google 로그인 주소를 보여 준 뒤 코드를 stdin으로 기다린다. */
+export const ANTIGRAVITY_CODE_LOGIN: CliCodeLoginDialect = {
+  provider: "antigravity",
+  args: ["login", "--no-browser"],
+  env: (inherited) => inherited,
+  extractUrl(output) {
+    // 주소가 여러 조각으로 올 수 있다. 뒤의 공백까지 와야 끝난 주소다.
+    const value = /(https:\/\/\S+)\s/.exec(output.replace(OSC, "").replace(CSI, ""))?.[1];
+    if (value === undefined) return undefined;
+    try {
+      const url = new URL(value);
+      return url.origin === "https://accounts.google.com" && !url.username && !url.password ? url.href : undefined;
+    } catch { return undefined; }
+  },
+  isCode: (value): value is string =>
+    // eslint-disable-next-line no-control-regex
+    typeof value === "string" && value.length <= AGY_CODE_MAX_LENGTH && /^[^\s\u0000-\u001f\u007f]+$/.test(value),
+};
+
 interface CliRun {
   readonly child: ChildProcess;
   readonly exited: Promise<number | null>;
@@ -105,14 +142,19 @@ class ClaudeLoginFlow implements LoginFlow {
   loginId: string | undefined;
   run: CliRun | undefined;
 
-  constructor(private readonly deps: ClaudeCliLoginDeps, private readonly timeoutMs: number, private readonly now: () => number) {}
+  constructor(
+    private readonly deps: ClaudeCliLoginDeps,
+    private readonly dialect: CliCodeLoginDialect,
+    private readonly timeoutMs: number,
+    private readonly now: () => number,
+  ) {}
 
   async start(signal: AbortSignal): Promise<LoginPage> {
     const command = await this.deps.resolveExecutable();
     if (command === undefined) throw new Error("Claude CLI not found");
     signal.throwIfAborted();
-    const env = claudeLoginEnv(this.deps.env());
-    const child = this.deps.spawn({ command, args: ["auth", "login"], env });
+    const env = this.dialect.env(this.deps.env());
+    const child = this.deps.spawn({ command, args: this.dialect.args, env });
     const run: CliRun = {
       child, exitCode: undefined,
       exited: new Promise<number | null>((resolve) => {
@@ -144,7 +186,7 @@ class ClaudeLoginFlow implements LoginFlow {
       };
       const onData = (chunk: Buffer | string) => {
         output = (output + chunk.toString()).slice(-OUTPUT_MAX_CHARS);
-        const url = extractClaudeLoginUrl(output);
+        const url = this.dialect.extractUrl(output);
         // 이 이후의 출력(붙여넣기 안내 등)은 읽지 않고 흘려보낸다 — pipe가 차지 않도록 리스너만 남긴다.
         if (url !== undefined) finish(() => { run.child.stdout?.on("data", () => undefined); resolve(url); });
       };
@@ -222,6 +264,7 @@ export type ClaudePasteResult = "accepted" | "not_found" | "not_pending" | "inva
 export function createClaudeCliLogin(deps: ClaudeCliLoginDeps) {
   const now = deps.now ?? Date.now;
   const timeoutMs = deps.timeoutMs ?? CLAUDE_LOGIN_TIMEOUT_MS;
+  const dialect = deps.dialect ?? CLAUDE_DIALECT;
   const sessions = createLoginSessions({ now, onSettled: (status) => {
     flows.clear();
     deps.onSettled?.(status);
@@ -230,8 +273,8 @@ export function createClaudeCliLogin(deps: ClaudeCliLoginDeps) {
   const cleanup = (loginId: string) => { if (sessions.status(loginId)?.state !== "pending") flows.delete(loginId); };
   return {
     async start(): Promise<LoginStart> {
-      const flow = new ClaudeLoginFlow(deps, timeoutMs, now);
-      const started = await sessions.start(CLAUDE_LOGIN_PROVIDER, flow);
+      const flow = new ClaudeLoginFlow(deps, dialect, timeoutMs, now);
+      const started = await sessions.start(dialect.provider, flow);
       // 진행 중인 로그인이 있으면 그 시작 결과가 돌아오고 새 흐름은 자식을 띄우지 않았다.
       if (flow.run !== undefined && !flows.has(started.loginId)) {
         flow.loginId = started.loginId;
@@ -255,7 +298,7 @@ export function createClaudeCliLogin(deps: ClaudeCliLoginDeps) {
       if (status === undefined) return "not_found";
       const flow = flows.get(loginId);
       if (status.state !== "pending" || flow === undefined) return "not_pending";
-      if (!isClaudeLoginCode(code)) return "invalid_code";
+      if (!dialect.isCode(code)) return "invalid_code";
       return flow.write(code) ? "accepted" : "not_pending";
     },
     dispose(): void {

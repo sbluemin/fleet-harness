@@ -600,6 +600,8 @@
   font-size: var(--t-xs);
 }
 
+.quota-connect-card .quota-login-device-hint { margin: 10px 0 0; }
+
 /* 로그인 카드의 단추 줄 — 1차 동작이 앞, 되돌리는 동작이 뒤. */
 .quota-connect-card__actions {
   display: flex;

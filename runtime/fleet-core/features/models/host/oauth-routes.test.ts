@@ -110,6 +110,11 @@ function fakeCli(provider: CliAuthProvider) {
           if (cmd === "auth login") child.stdout.write("visit: https://claude.com/fixture\n");
           else child.stdout.write("private");
           state.loggedIn = true;
+        } else if (cmd === "login --no-browser") {
+          child.stdout.write("Open this URL:\n\n  https://accounts.google.com/o/oauth2/auth?state=");
+          child.stdout.write("fixture\n\nPaste the authorization code:\n");
+          child.stdin.once("data", (line) => { state.loggedIn = String(line) === "4/fixture-code\n"; close(state.loggedIn ? 0 : 1); });
+          return;
         } else if (cmd === "logout" || cmd === "auth logout") {
           if (state.logoutWorks) state.loggedIn = false;
         } else throw new Error("unexpected command");
@@ -218,6 +223,23 @@ describe("official CLI authentication", () => {
     } finally { api.dispose(); }
   });
 
+  it("moves an Antigravity sign-in from this machine's browser to a pasted code", async () => {
+    const { api, state, commands } = fakeCli("antigravity");
+    try {
+      state.blocked = "login";
+      const here = await api.start();
+      expect(api.paste(here.loginId, "4/fixture-code")).toBe("not_found");
+      api.cancel(here.loginId);
+      const { loginId, verificationUri } = await api.start("code");
+      expect(verificationUri).toBe("https://accounts.google.com/o/oauth2/auth?state=fixture");
+      expect(commands).toContain("login --no-browser");
+      expect(api.paste(loginId, "two\nlines")).toBe("invalid_code");
+      expect(api.paste(loginId, "4/fixture-code")).toBe("accepted");
+      await expect.poll(() => api.status(loginId)?.state).toBe("signed_in");
+      expect(api.peek()?.status).toBe("signed_in");
+    } finally { api.dispose(); }
+  });
+
   it("extracts antigravity email with auth-method suffix and clears stale email and revision on omitted or unknown status", async () => {
     const { api, state } = fakeCli("antigravity");
     try {
@@ -291,14 +313,16 @@ describe("Console account homes", () => {
         starts.set(home, (starts.get(home) ?? 0) + 1);
         child.stdin.on("finish", () => setImmediate(finish));
         child.stdin.on("data", (chunk) => {
-          const { id, method } = JSON.parse(String(chunk));
+          const { id, method, params } = JSON.parse(String(chunk));
           const write = (frame: unknown) => child.stdout.write(JSON.stringify(frame) + "\n");
           if (method === "initialized") return;
           let result: unknown;
           if (method === "initialize") result = command === "mock-agy" ? { protocolVersion: 1 } : { codexHome: home };
           else if (method === "account/login/start") {
             if (overlapping || (starts.get(home) ?? 0) < 2) leaks.push("login before cold start finished");
-            result = { authUrl: "https://auth.openai.com/oauth/authorize", loginId: "private" };
+            result = params.type === "chatgptDeviceCode"
+              ? { verificationUrl: "https://auth.openai.com/codex/device", userCode: "ABCD-12345", loginId: "private" }
+              : { authUrl: "https://auth.openai.com/oauth/authorize", loginId: "private" };
             complete = () => {
               signedIn.set(home, identity);
               fs.writeFileSync(path.join(home, "auth.json"), "CLI-owned fixture");
@@ -329,7 +353,11 @@ describe("Console account homes", () => {
       const one = await homes.resolve("codex");
       expect(one.home).toBe(path.join(dataDir, "agent-runtime", "codex", "accounts", one.accountId!));
       identity = "workspace-2";
-      const second = await homes.codex.start({ mode: "add" });
+      const abandoned = await homes.codex.start({ mode: "add" });
+      expect(abandoned.userCode).toBe("");
+      homes.codex.cancel(abandoned.loginId);
+      const second = await homes.codex.start({ mode: "add" }, "code");
+      expect(second).toMatchObject({ verificationUri: "https://auth.openai.com/codex/device", userCode: "ABCD-12345" });
       complete();
       await expect.poll(() => homes.codex.status(second.loginId)?.state).toBe("signed_in");
       const quota = createQuotaService(homes.collectors);

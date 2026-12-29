@@ -1,14 +1,15 @@
-import type { CodexLoginIntent, LoginStart, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
+import type { CodexLoginIntent, LoginMethod, LoginStart, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { refreshAccountSummary, refreshAfterCliChange } from "./summary-store.js";
 import { drainResponse } from "../../../connection/response-body.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
-export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginStatus["code"]>;
+export type LoginFailure = "denied" | "expired" | "failed" | "console_outdated" | NonNullable<LoginStatus["code"]>;
 
 /**
  * 공급자 로그인 카드의 클라이언트 상태. 진행 중 코드·링크는 DTO가 아니라 여기에만 있다.
@@ -20,6 +21,7 @@ export type LoginState =
   | {
     readonly phase: "pending";
     readonly intent?: CodexLoginIntent;
+    readonly method?: LoginMethod;
     readonly loginId: string;
     /** 입력하거나 확인할 코드. 코드가 없는 흐름은 빈 문자열이다. */
     readonly userCode: string;
@@ -29,7 +31,7 @@ export type LoginState =
     readonly url: string;
     readonly expiresAt: number;
   }
-  | { readonly phase: "failed"; readonly reason: LoginFailure; readonly intent?: CodexLoginIntent }
+  | { readonly phase: "failed"; readonly reason: LoginFailure; readonly intent?: CodexLoginIntent; readonly method?: LoginMethod }
   | { readonly phase: "signed_in" };
 
 export type LoginStates = Readonly<Record<LoginProvider, LoginState>>;
@@ -122,7 +124,7 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
   }
   if (captured !== generation(provider)) return;
   // 서버가 이 로그인을 모른다(Console 재시작 등) — 이어서 기다릴 대상이 없다.
-  const fail = (reason: LoginFailure) => setState(provider, { phase: "failed", reason, ...(current.intent ? { intent: current.intent } : {}) });
+  const fail = (reason: LoginFailure) => setState(provider, { phase: "failed", reason, ...carried(current) });
   if (missing) { fail("failed"); return; }
   if (status === null || status.state === "pending") {
     if (Date.now() >= current.expiresAt) { fail("expired"); return; }
@@ -152,8 +154,19 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
   }
 }
 
+/** 다시 시도할 때 같은 계정과 같은 방식을 쓴다. */
+function carried({ intent, method }: { readonly intent?: CodexLoginIntent; readonly method?: LoginMethod }) {
+  return { ...(intent ? { intent } : {}), ...(method ? { method } : {}) };
+}
+
+/** Claude는 늘 코드를 받는다. 나머지는 Console이 다른 컴퓨터에 있을 때만 코드로 시작한다. */
+function defaultMethod(provider: LoginProvider): LoginMethod | undefined {
+  const path = getActiveServer()?.connection.accessPath;
+  return provider !== "claude" && path !== undefined && path !== "loopback" ? "code" : undefined;
+}
+
 /** 로그인을 시작한다. 서버에 이미 진행 중인 로그인이 있으면 같은 코드를 돌려받는다. */
-export async function startLogin(api: ClientApiCapability, provider: LoginProvider, intent?: CodexLoginIntent): Promise<void> {
+export async function startLogin(api: ClientApiCapability, provider: LoginProvider, intent?: CodexLoginIntent, method = defaultMethod(provider)): Promise<void> {
   const current = states[provider];
   if (current.phase === "starting" || current.phase === "pending") return;
   stopPolling(provider);
@@ -163,7 +176,10 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
     const response = await api.fetch(`quota/${provider}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: provider !== "antigravity" && intent && intent.mode !== "primary" ? JSON.stringify(intent) : "{}",
+      body: JSON.stringify({
+        ...(provider !== "antigravity" && intent && intent.mode !== "primary" ? intent : {}),
+        ...(method ? { method } : {}),
+      }),
     });
     if (!response.ok) throw new Error("start_failed");
     const started = await response.json() as LoginStart;
@@ -175,14 +191,44 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
       || !Number.isFinite(started.expiresAt) || started.expiresAt <= Date.now()) throw new Error("invalid_start");
     setState(provider, {
       phase: "pending", loginId: started.loginId, userCode: started.userCode,
-      ...(intent ? { intent } : {}),
+      // 원격 리스너는 요청에 없어도 코드로 시작한다. 받은 답이 실제 방식이다.
+      ...carried({ intent, method: provider !== "claude" && (started.userCode || (provider === "antigravity" && url)) ? "code" : undefined }),
       ...(started.pasteSupported === false ? { pasteSupported: false } : {}),
       codeInUrl: complete !== null, url, expiresAt: started.expiresAt,
     });
     schedulePoll(api, provider, captured);
-  } catch {
-    if (captured === generation(provider)) setState(provider, { phase: "failed", reason: "failed", ...(intent ? { intent } : {}) });
+  } catch (cause) {
+    if (captured !== generation(provider)) return;
+    const failure = cause as { status?: unknown; body?: { error?: unknown } } | null;
+    // 로그인 확인을 볼 수 없는 연결에서는 이미 로그인한 agy에도 단추가 설 수 있다.
+    if (provider === "antigravity" && failure?.body?.error === "status_changed") {
+      refreshAfterCliChange(api);
+      setState(provider, { phase: "signed_in" });
+      return;
+    }
+    // 코드 방식을 모르는 이전 Console은 요청을 거절한다.
+    const outdated = provider !== "claude" && (failure?.body?.error === "local_only" || (method === "code" && failure?.status === 400));
+    setState(provider, { phase: "failed", reason: outdated ? "console_outdated" : "failed", ...carried({ intent, method }) });
   }
+}
+
+/** Console 컴퓨터로 돌아오는 로그인을 그만두고, 어느 컴퓨터의 브라우저로도 끝낼 수 있는 방식으로 다시 시작한다. */
+export async function startCodeLogin(api: ClientApiCapability, provider: LoginProvider): Promise<void> {
+  const current = states[provider];
+  if (current.phase !== "pending" && current.phase !== "failed") return;
+  const cancelled = cancelLogin(api, provider);
+  const captured = generation(provider);
+  // 서버가 이전 로그인을 끝낸 뒤에 시작해야 한다.
+  setState(provider, { phase: "starting" });
+  await cancelled;
+  if (captured !== generation(provider)) return;
+  setState(provider, IDLE);
+  await startLogin(api, provider, current.intent, "code");
+}
+
+/** 붙여 넣을 코드를 기다리는 로그인인가. Codex의 코드는 거꾸로 로그인 페이지에 입력한다. */
+export function acceptsPaste(provider: LoginProvider, login: LoginState): boolean {
+  return login.phase === "pending" && (provider === "claude" ? login.pasteSupported !== false : provider === "antigravity" && login.url !== "");
 }
 
 /** 코드 전달의 결과. `invalid`는 서버가 코드 모양을 거절한 것(400 invalid_code)이다. */
@@ -191,7 +237,7 @@ export type LoginCodeResult = "accepted" | "invalid" | "failed";
 /** 승인 페이지에서 받은 코드를 진행 중인 로그인에 전한다. 받아들여져도 승인 확인은 계속 서버가 한다. */
 export async function submitLoginCode(api: ClientApiCapability, provider: LoginProvider, code: string): Promise<LoginCodeResult> {
   const current = states[provider];
-  if (provider !== "claude" || current.phase !== "pending" || current.pasteSupported === false) return "failed";
+  if (current.phase !== "pending" || !acceptsPaste(provider, current)) return "failed";
   try {
     const response = await api.fetch(`quota/${provider}/paste`, {
       method: "POST",
@@ -207,13 +253,13 @@ export async function submitLoginCode(api: ClientApiCapability, provider: LoginP
 }
 
 /** 진행 중인 로그인을 그만두고 처음 카드로 돌아간다. */
-export function cancelLogin(api: ClientApiCapability, provider: LoginProvider): void {
+export async function cancelLogin(api: ClientApiCapability, provider: LoginProvider): Promise<void> {
   const current = states[provider];
   stopPolling(provider);
   bump(provider);
   setState(provider, IDLE);
   if (current.phase !== "pending") return;
-  void api.fetch(`quota/${provider}/cancel`, {
+  await api.fetch(`quota/${provider}/cancel`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ loginId: current.loginId }),

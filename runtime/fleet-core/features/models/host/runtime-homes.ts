@@ -9,7 +9,7 @@ import {
   fetchClaudeUsage, newRuntimeAccount, readBoundedFile,
   type AccountProvider, type AuthService, type RuntimeAccount, type RuntimeAccounts,
 } from "@fleet-console/models";
-import type { CliAuthState, CodexLoginIntent, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
+import type { CliAuthState, CodexLoginIntent, LoginMethod, LoginStatus } from "@fleet-console/protocol/features/models/shared/oauth";
 import { agyAuthEnv } from "../../quota/host/antigravity-usage.js";
 import { CliAuthError, createCliAuth, runAuthCommand } from "./cli-auth.js";
 import { lockCodexLogin, openAccountRpc } from "./account-rpc.js";
@@ -217,6 +217,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
     return state.status === "signed_in";
   }
   const codexLogin = createLoginSessions();
+  let codexClosing: Promise<void> | undefined;
   let activeClaude: ReturnType<typeof createCliAuth> | undefined;
   function controller(provider: AccountProvider) {
     let busy = false;
@@ -229,7 +230,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
       busy = true;
     }
     return {
-      async start(intent: CodexLoginIntent = { mode: "primary" }) {
+      async start(intent: CodexLoginIntent = { mode: "primary" }, method?: LoginMethod) {
         acquire();
         let releaseOnError: (() => void) | undefined;
         try {
@@ -242,7 +243,10 @@ export function createRuntimeHomes(deps: HomeDeps) {
           const home = accountHome(provider, row);
           failure = undefined;
           if (provider === "codex") {
-            releaseOnError = await lockCodexLogin();
+            // A cancelled CLI still has to exit before another one opens the same home.
+            await codexClosing?.catch(() => undefined);
+            // Only the browser flow listens on 1455.
+            if (method !== "code") releaseOnError = await lockCodexLogin();
             await warm(provider, home);
           }
           // A CLI may write its new sign-in before cancellation, timeout or a mismatched identity.
@@ -275,13 +279,13 @@ export function createRuntimeHomes(deps: HomeDeps) {
           const release = releaseOnError;
           releaseOnError = undefined;
           let closing: Promise<void> | undefined;
-          const close = () => closing ??= cli.close().finally(release);
+          const close = () => closing ??= codexClosing = cli.close().finally(release);
           let auth: Awaited<ReturnType<typeof cli.startLogin>>;
           const started = await codexLogin.start(provider, {
             async start(attempt) {
               attempt.addEventListener("abort", () => { void close(); }, { once: true });
-              auth = await cli.startLogin();
-              return { verificationUri: auth.url, userCode: "", expiresAt: Date.now() + 10 * 60_000, interval: 1 };
+              auth = await cli.startLogin(method);
+              return { verificationUri: auth.url, userCode: auth.userCode, expiresAt: Date.now() + 10 * 60_000, interval: 1 };
             },
             async wait(attempt) {
               try {

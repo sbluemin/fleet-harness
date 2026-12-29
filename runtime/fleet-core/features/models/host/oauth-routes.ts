@@ -3,7 +3,7 @@ import { CliAuthError } from "./cli-auth.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { LoginStart, LoginStatus } from "@fleet-console/models";
-import { parseCliLogout, parseCodexMutation, type CliAuthState, type CodexLoginIntent } from "@fleet-console/protocol/features/models/shared/oauth";
+import { parseCliLogout, parseCodexMutation, takeLoginMethod, type CliAuthState, type CodexLoginIntent, type LoginMethod } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 
@@ -22,7 +22,8 @@ export type ConsoleOAuthProvider = "codex" | "claude" | "antigravity";
 
 /** 공급자 로그인 모듈이 라우트에 내주는 면. 자격·device code는 이 면을 넘지 않는다. */
 export interface ConsoleOAuthRoutesTarget {
-  start(intent?: CodexLoginIntent): Promise<LoginStart>;
+  /** `code`는 다른 컴퓨터의 브라우저로도 끝낼 수 있는 방식이다. Claude는 늘 그렇다. */
+  start(intent?: CodexLoginIntent, method?: LoginMethod): Promise<LoginStart>;
   select?(id: string): Promise<void>;
   status(loginId: string): LoginStatus | undefined;
   cancel(loginId: string): LoginStatus | undefined;
@@ -53,7 +54,7 @@ export function registerConsoleOAuthRoutes(
     const routes = [...(oauth.auth ? ["/auth"] : []), "/start", "/status", "/cancel", ...(oauth.logout ? ["/logout"] : []), ...(oauth.paste ? ["/paste"] : [])];
     if (!routes.includes(route) && !accountRoutes.some((entry) => entry.path === route)) return false;
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    if ((provider === "antigravity" || (provider === "claude" && (route === "/auth" || route === "/logout"))) && !ctx.isLocalCliRequest(req)) {
+    if (provider !== "codex" && (route === "/auth" || route === "/logout") && !ctx.isLocalCliRequest(req)) {
       ctx.host.http.writeJson(res, 403, { error: "local_only" });
       return true;
     }
@@ -70,8 +71,12 @@ export function registerConsoleOAuthRoutes(
     }
     const contentType = req.headers["content-type"]?.toLowerCase().split(";")[0]?.trim();
     if (contentType !== "application/json") { ctx.host.http.writeJson(res, 415, { error: "json_required" }); return true; }
-    const body = await ctx.host.http.readJsonBody<unknown>(req);
-    if (!body || typeof body !== "object" || Array.isArray(body)) { ctx.host.http.writeJson(res, 400, { error: "invalid_json" }); return true; }
+    const received = await ctx.host.http.readJsonBody<unknown>(req);
+    if (!received || typeof received !== "object" || Array.isArray(received)) { ctx.host.http.writeJson(res, 400, { error: "invalid_json" }); return true; }
+    const taken: ReturnType<typeof takeLoginMethod> = route === "/start" && provider !== "claude"
+      ? takeLoginMethod(received as Record<string, unknown>) : { body: received as Record<string, unknown> };
+    if (!taken) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
+    const { body } = taken;
     const fields = Object.keys(body);
     if (route === "/paste") {
       const { loginId, code } = body as { loginId?: unknown; code?: unknown };
@@ -98,7 +103,8 @@ export function registerConsoleOAuthRoutes(
     try {
       if (route === "/start") {
         const intent = mutation?.action === "start" ? mutation.intent : undefined;
-        ctx.host.http.writeJson(res, 200, intent ? await oauth.start(intent) : await oauth.start());
+        const method = provider === "claude" ? undefined : ctx.isLocalCliRequest(req) ? taken.method : "code";
+        ctx.host.http.writeJson(res, 200, await oauth.start(intent, method));
       } else if (confirmation) {
         ctx.host.http.writeJson(res, 200, await oauth.logout!(confirmation.authRevision));
       } else if (mutation?.action === "select") {

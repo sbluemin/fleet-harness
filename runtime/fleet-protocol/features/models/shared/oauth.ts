@@ -26,6 +26,16 @@ export type CodexLoginIntent =
   | { readonly mode: "primary" | "add" }
   | { readonly mode: "reauth"; readonly id: string };
 
+/** 사람이 Console과 다른 컴퓨터의 브라우저를 쓴다. 그 브라우저는 Console 컴퓨터의 localhost로 돌아올 수 없다. */
+export type LoginMethod = "code";
+
+/** 시작 요청에서 로그인 방식을 떼어 낸다. 모르는 방식은 거절한다. */
+export function takeLoginMethod(body: Record<string, unknown>): { readonly method?: LoginMethod; readonly body: Record<string, unknown> } | null {
+  if (!Object.hasOwn(body, "method")) return { body };
+  const { method, ...rest } = body;
+  return method === "code" ? { method, body: rest } : null;
+}
+
 /** 구 클라이언트의 빈 요청과 대상이 잘못된 요청은 구별한다. */
 export function parseCodexMutation(action: string, body: Record<string, unknown>) {
   const size = Object.keys(body).length;

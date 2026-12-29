@@ -150,7 +150,7 @@ describe("Claude sign-in through the quota routes", () => {
       await handleProviderLogin(logout.req, logout.res, logout.ctx, "claude", "logout", gateway, logout.service);
       expect(logout.writes[0]?.status).toBe(400);
     }
-    for (const action of ["auth", "logout", "start"] as const) {
+    for (const action of ["auth", "logout"] as const) {
       const local = harness(action === "auth" ? "GET" : "POST", `/api/v1/quota/antigravity/${action}`, action === "logout" ? confirmation : {});
       const remote = { host: { ...local.ctx.host, isLocalCliRequest: () => false } };
       await handleProviderLogin(local.req, local.res, remote, "antigravity", action, gateway, local.service);
@@ -163,6 +163,16 @@ describe("Claude sign-in through the quota routes", () => {
     await handleProviderLogin(other.req, other.res, other.ctx, "codex", "paste", gateway, other.service);
     expect(other.writes[0]?.status).toBe(404);
     expect(gateway.call).toHaveBeenCalledTimes(1);
+    // A remote browser cannot return to this machine's localhost, even when an older app does not ask for a code.
+    for (const provider of ["codex", "antigravity"] as const) {
+      const start = harness("POST", `/api/v1/quota/${provider}/start`, {});
+      const remote = { host: { ...start.ctx.host, isLocalCliRequest: () => false } };
+      await handleProviderLogin(start.req, start.res, remote, provider, "start", gateway, start.service);
+      expect(gateway.call).toHaveBeenLastCalledWith(provider, "start", { body: { method: "code" } });
+      const local = harness("POST", `/api/v1/quota/${provider}/start`, {});
+      await handleProviderLogin(local.req, local.res, local.ctx, provider, "start", gateway, local.service);
+      expect(gateway.call).toHaveBeenLastCalledWith(provider, "start", { body: {} });
+    }
     const confirmed = harness("POST", "/api/v1/quota/antigravity/logout", confirmation);
     await handleProviderLogin(confirmed.req, confirmed.res, confirmed.ctx, "antigravity", "logout", gateway, confirmed.service);
     expect(gateway.call).toHaveBeenLastCalledWith("antigravity", "logout", { body: confirmation });

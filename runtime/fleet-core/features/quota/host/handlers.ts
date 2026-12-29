@@ -1,7 +1,7 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
-import { parseCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/models/shared/oauth";
+import { parseCliLogout, parseCodexMutation, takeLoginMethod } from "@fleet-console/protocol/features/models/shared/oauth";
 import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/models";
 
 import { isModelQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -237,7 +237,8 @@ export async function handleProviderLogin(
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   // 중계할 때는 로컬 출처로 바뀐다. 그 전에 원 요청의 리스너·출처를 반드시 확인한다.
-  if ((provider === "antigravity" || (provider === "claude" && (action === "auth" || action === "logout"))) && !ctx.host.isLocalCliRequest(req)) {
+  const local = ctx.host.isLocalCliRequest(req);
+  if (provider !== "codex" && (action === "auth" || action === "logout") && !local) {
     return rejectQuotaRequest(ctx, res, 403, "local_only");
   }
   if (!loginActionsOf(provider).includes(action)) {
@@ -285,6 +286,14 @@ export async function handleProviderLogin(
         return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
       }
       request = { body: confirmation };
+    } else if (action === "start" && provider !== "claude") {
+      const taken = takeLoginMethod(body);
+      if (!taken || (provider === "codex" ? !parseCodexMutation(action, taken.body) : Object.keys(taken.body).length !== 0)) {
+        return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
+      }
+      // 원격 브라우저는 이 컴퓨터의 localhost로 돌아올 수 없고, 여기서 열린 브라우저도 볼 수 없다.
+      const method = local ? taken.method : "code";
+      request = { body: { ...taken.body, ...(method ? { method } : {}) } };
     } else if (provider !== "antigravity") {
       if (!parseCodexMutation(action, body) || (provider === "claude" && action === "logout" && !body.id)) {
         return rejectQuotaRequest(ctx, res, 400, "invalid_login_request");
