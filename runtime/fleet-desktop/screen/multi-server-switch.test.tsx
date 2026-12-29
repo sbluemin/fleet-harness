@@ -124,7 +124,7 @@ function createMultiServerFetchHarness(
     if (apiPath === "/api/v1/desktop/unified-sidebar") {
       return jsonResponse(method === "GET" ? { v: 1, layout: null } : { ok: true });
     }
-    if (apiPath === "/api/v1/console-roster") {
+    if (apiPath === "/api/v1/commodore/roster" || apiPath === "/api/v1/console-roster") {
       return jsonResponse({
         v: 1,
         more: 0,

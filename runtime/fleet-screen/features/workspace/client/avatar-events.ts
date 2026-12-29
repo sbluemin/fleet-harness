@@ -1,8 +1,9 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { refreshServerAttentionRoster } from "../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -184,11 +185,15 @@ function subscribe(listener: () => void): () => void {
 
 const getBook = () => book;
 
+/** 다른 머신의 줄이 그 머신의 얼굴로 서게 한다. 없으면 화면의 서버의 책을 읽는다. */
+export const AvatarBookScope = createContext<AvatarBook | null>(null);
+
 /** 지금 아는 책. 아직 못 읽었으면 null 이고, 읽기를 시작한다. */
 export function useAvatarBook(): AvatarBook | null {
+  const scoped = useContext(AvatarBookScope);
   const current = useSyncExternalStore(subscribe, getBook, getBook);
   useEffect(() => { void load(); }, []);
-  return current;
+  return scoped ?? current;
 }
 
 /** 그릴 모습. 저장값이 없으면 키에서 정한 베이스와 원래 색이다(저장하지 않는다). */
@@ -236,6 +241,8 @@ async function write(body: unknown): Promise<AvatarBook | null> {
   if (response.status === 401 || response.status === 403) claimsRefused = true;
   const next = await readBook(response);
   if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) publish(next, true);
+  // 얼굴이 바뀐 것은 사건으로 오지 않는다. 명부도 새 얼굴을 알아야 이 서버를 떠날 때 줄의 얼굴이 되돌아가지 않는다.
+  if (next && originStore) refreshServerAttentionRoster(originStore);
   return next;
 }
 

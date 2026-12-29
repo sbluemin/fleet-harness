@@ -138,7 +138,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
       }
-      if (reqPath === "/api/v1/console-roster") {
+      if (reqPath === "/api/v1/commodore/roster" || reqPath === "/api/v1/console-roster") {
         return new Response(JSON.stringify({
           v: 1,
           more: 0,
@@ -529,9 +529,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // 1. Move remote commodore from "플릿" to "플릿 메타" via row menu -> Move-to-section submenu.
     const remoteRowBefore = root.querySelector<HTMLElement>(`[data-sidebar-section="sec-fleet"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
     expect(remoteRowBefore).not.toBeNull();
-    const menuTrigger = remoteRowBefore!.querySelector<HTMLButtonElement>(".unified-row-menu-trigger");
-    expect(menuTrigger).not.toBeNull();
-    act(() => { menuTrigger!.click(); });
+    const rowHead = remoteRowBefore!.querySelector<HTMLElement>(".side-bar-theater-header");
+    expect(rowHead).not.toBeNull();
+    act(() => { rowHead!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
     await flushUi(100);
 
     const submenuTrigger = document.querySelector<HTMLButtonElement>('[role="menu"] [aria-haspopup="menu"]');

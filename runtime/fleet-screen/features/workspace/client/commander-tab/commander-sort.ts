@@ -1,3 +1,4 @@
+import { compareSidebarRows, isSidebarRowListed, type SidebarRowGlyph, type SidebarRowRank } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 
 /** 시작 전 행 — fresh 글리프이고 사람에게 넘긴 항목이 없는 목표. */
@@ -34,25 +35,17 @@ function waitsForPerson(item: SideBarRowItem): boolean {
   return item.row.personTurnAt !== undefined || entriesOf(item).some((entry) => (entry.mark ?? entry.status) === "awaiting");
 }
 
-function progressOf(item: SideBarRowItem): number | undefined {
-  return item.row.progress && item.row.progress.total > 0 ? item.row.progress.done / item.row.progress.total : undefined;
+function rankOf(item: SideBarRowItem): SidebarRowRank {
+  const { done = 0, total = 0 } = item.row.progress ?? {};
+  return { waiting: waitsForPerson(item), done, total, activityAt: activityOf(item) ?? 0 };
 }
 
-/**
- * 지휘관 목록 고정 정렬 정책 — 사람의 답을 기다리는 줄을 맨 위에 두고,
- * 각 묶음 안에서는 진행률 내림차순(진행률이 없는 줄은 뒤)으로 세운다. 같으면 최근 활동 순이다.
- */
+/** 지휘관 목록 고정 정렬 정책 — 다른 머신에 보내는 명부와 같은 비교(`compareSidebarRows`)를 쓴다. */
 export function sortCommanderRows(items: readonly SideBarRowItem[]): SideBarRowItem[] {
-  return [...items].sort((left, right) => {
-    const waiting = Number(waitsForPerson(right)) - Number(waitsForPerson(left));
-    if (waiting !== 0) return waiting;
-    const a = progressOf(left);
-    const b = progressOf(right);
-    if (a !== undefined && b !== undefined) {
-      if (b !== a) return b - a;
-    } else if (a !== undefined || b !== undefined) {
-      return a === undefined ? 1 : -1;
-    }
-    return (activityOf(right) ?? 0) - (activityOf(left) ?? 0);
-  });
+  return items.map((item) => ({ item, rank: rankOf(item) })).sort((left, right) => compareSidebarRows(left.rank, right.rank)).map(({ item }) => item);
+}
+
+/** 좌측 사이드바에 남길 진행 중 행 — 시작 전(사람 차례 제외)과 완료는 뺀다. */
+export function isActiveSidebarRow(row: { readonly glyph?: SidebarRowGlyph; readonly personTurnAt?: number } | undefined): boolean {
+  return isSidebarRowListed(row?.glyph, row?.personTurnAt !== undefined);
 }

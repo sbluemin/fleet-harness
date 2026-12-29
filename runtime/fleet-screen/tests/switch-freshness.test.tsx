@@ -204,7 +204,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
         if (reqPath.startsWith("/api/v1/objectives/state")) {
           return jsonResponse({ objectives: [], launch: { available: true } });
         }
-        if (reqPath === "/api/v1/console-roster") {
+        if (reqPath === "/api/v1/commodore/roster" || reqPath === "/api/v1/console-roster") {
           return jsonResponse({ commodores: [] });
         }
         return jsonResponse({

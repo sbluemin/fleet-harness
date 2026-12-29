@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
-import { CONSOLE_ROSTER_PATH, isConsoleRosterSummary, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH, isConsoleRosterSummary, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
+import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
+import { sessionRuntime, type AgentActivitySource } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { drainResponse } from "../../../../connection/response-body.js";
 import { createListenerSet } from "../integration/listener-set.js";
@@ -14,8 +16,9 @@ import { isConnectionStoppedError, type ServerStore } from "./server-store.js";
  *
  * 예산 규칙:
  * - 미개봉·정지 서버(`closed`·`unauthorized`·`incompatible`·`connecting`)에서는 요청·SSE 열기 0건.
- * - `open` 서버에서만 `core:sse` 1스트림(`RequestGate.scheduleEventOpen` 경유) + `GET /api/v1/console-roster` 1건
+ * - `open` 서버에서만 `core:sse` 1스트림(`RequestGate.scheduleEventOpen` 경유) + 명부 `GET` 1건(`/api/v1/commodore/roster`, 옛 머신이 404면 `/api/v1/console-roster`)
  *   (`RequestGate.scheduleRequest` 뒤 부류, single-flight, SSE 이벤트 시 앞쪽 즉시 1회 + 500ms 뒤쪽 쓰로틀, 숨김 탭 보류).
+ * - 보드·세션 활동·태스크포스·브라우저 넘김이 바뀔 때도 명부를 같은 쓰로틀로 다시 읽는다. 보고 있는 서버도 따라가야 떠나는 순간 줄이 옛 값으로 돌아가지 않는다. 도구 계열(`step`)만 바뀐 사건은 요청 없이 덮어쓴다.
  * - 구버전 서버(`404`)는 `rosterStatus = "unsupported"`로 고정해 재시도하지 않고 SSE 승인·읽지 않음만 유지한다.
  */
 
@@ -23,6 +26,7 @@ export const SERVER_ATTENTION_RETAIN_KEY = "core:attention";
 const ROSTER_DEBOUNCE_MS = 500;
 const OBJECTIVE_USE_STATE_CHANNEL = "objective-use:state";
 const COMMODORE_CHANNEL = "commodore";
+const BROWSER_STATE_CHANNEL = "browser:state";
 
 export interface ServerAttentionSnapshot {
   /** 승인 대기 요청 수 (`APPROVAL_CHANNEL` 스냅숏 기준) */
@@ -40,7 +44,13 @@ export interface ServerAttentionSnapshot {
   /** 사이드바 비활성 섹션에 그대로 그릴 경량 명부 */
   readonly roster: ConsoleRosterSummary | null;
   readonly rosterStatus: "idle" | "ok" | "unsupported" | "unavailable";
+  /** 세션이 지금 하는 일의 계열 — 명부를 읽은 뒤 도착한 사건이 명부의 `step` 보다 새 값이다. */
+  readonly steps: ReadonlyMap<string, string | null>;
+  /** 마지막 `objective-use:state` 원문. 도구를 쓰는 줄이 자기 기능의 해석기로 읽는다. */
+  readonly use: unknown;
 }
+
+const NO_STEPS: ReadonlyMap<string, string | null> = new Map();
 
 const IDLE_ATTENTION_SNAPSHOT: ServerAttentionSnapshot = {
   pendingApprovals: 0,
@@ -51,6 +61,8 @@ const IDLE_ATTENTION_SNAPSHOT: ServerAttentionSnapshot = {
   working: 0,
   roster: null,
   rosterStatus: "idle",
+  steps: NO_STEPS,
+  use: null,
 };
 
 interface ServerAttentionController {
@@ -99,11 +111,25 @@ function snapshotsEqual(a: ServerAttentionSnapshot, b: ServerAttentionSnapshot):
     && a.unread === b.unread
     && a.working === b.working
     && a.roster === b.roster
-    && a.rosterStatus === b.rosterStatus;
+    && a.rosterStatus === b.rosterStatus
+    && a.steps === b.steps
+    && a.use === b.use;
 }
 
 function createServerAttentionController(store: ServerStore): ServerAttentionController {
   let activeCheck: () => boolean = () => getActiveServer() === store;
+  let lastAsking = "[]";
+  /** 자세한 명부가 없는 옛 머신은 최소 명부만 읽는다. 다시 이어지면 새 버전일 수 있어 한 번 더 묻는다. */
+  let minimizedOnly = false;
+  const requestRoster = async (): Promise<Response> => {
+    if (!minimizedOnly) {
+      const response = await store.request(CONSOLE_ROSTER_BOARDS_PATH);
+      if (response.status !== 404) return response;
+      drainResponse(response);
+      minimizedOnly = true;
+    }
+    return store.request(CONSOLE_ROSTER_PATH);
+  };
 
   const publish = (patch: Partial<ServerAttentionSnapshot>): void => {
     const next: ServerAttentionSnapshot = { ...controller.snapshot, ...patch };
@@ -143,6 +169,22 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     }, waitMs);
   };
 
+  /** 세션마다 마지막으로 본 활동. 활동이 바뀐 사건만 명부를 다시 읽게 한다. */
+  const sessionActivities = new Map<string, string>();
+  const handoffs = new Map<string, string>();
+  const noteSession = (payload: unknown, attention: boolean): void => {
+    if (!isRecord(payload) || !isRecord(payload.session) || typeof payload.session.sessionId !== "string") return;
+    const session = payload.session as unknown as AgentActivitySource & { readonly sessionId: string; readonly step?: unknown };
+    const runtime = sessionRuntime(attention ? { ...session, attentionPending: true } : session);
+    const activity = runtime.lifecycle === "live" ? runtime.activity : runtime.lifecycle;
+    const step = typeof session.step === "string" ? session.step : null;
+    const { steps } = controller.snapshot;
+    if (!steps.has(session.sessionId) || steps.get(session.sessionId) !== step) publish({ steps: new Map(steps).set(session.sessionId, step) });
+    if (sessionActivities.get(session.sessionId) === activity) return;
+    sessionActivities.set(session.sessionId, activity);
+    scheduleRosterRefresh();
+  };
+
   const attachLiveTransport = (): void => {
     if (controller.started || !isServerBootAuthorized(store)) return;
     controller.started = true;
@@ -155,7 +197,29 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
 
     const offUse = subscribeServerConsoleChannel(store, OBJECTIVE_USE_STATE_CHANNEL, (payload) => {
       if (!isRecord(payload) || !Array.isArray(payload.requests)) return;
-      publish({ pendingUseRequests: payload.requests.length });
+      publish({ pendingUseRequests: payload.requests.length, use: payload });
+      // 허용을 기다리는 세션은 줄의 상태와 순서를 바꾼다.
+      const asking = JSON.stringify(payload.requests.map((request: unknown) => isRecord(request) ? request.objectiveId : null));
+      const changed = asking !== lastAsking;
+      lastAsking = asking;
+      if (changed) scheduleRosterRefresh();
+    });
+
+    const offBoard = subscribeServerConsoleChannel(store, OBJECTIVE_CHANNEL, scheduleRosterRefresh);
+    const offBrowser = subscribeServerConsoleChannel(store, BROWSER_STATE_CHANNEL, (payload) => {
+      if (!isRecord(payload) || !Array.isArray(payload.spaces)) return;
+      // 화면이 움직일 때마다 오는 사건이다. 사람에게 넘기거나 돌려받은 때만 명부를 다시 읽는다.
+      for (const space of payload.spaces) {
+        if (!isRecord(space) || typeof space.id !== "string") continue;
+        const handed = space.control === "user" && isRecord(space.attention) ? String(space.attention.reason) : "";
+        if ((handoffs.get(space.id) ?? "") === handed) continue;
+        handoffs.set(space.id, handed);
+        scheduleRosterRefresh();
+      }
+    });
+    const offSession = subscribeServerConsoleChannel(store, "session:updated", (payload) => noteSession(payload, false));
+    const offSessionAttention = subscribeServerConsoleChannel(store, "session:attention", (payload) => {
+      if (!isRecord(payload) || payload.reason !== "idle_prompt") noteSession(payload, true);
     });
 
     const offAdmiral = subscribeServerConsoleChannel(store, ADMIRAL_CHANNEL, (payload) => {
@@ -165,7 +229,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     const offCommodore = subscribeServerConsoleChannel(store, COMMODORE_CHANNEL, (payload) => {
       if (!isRecord(payload)) return;
       const op = payload.op;
-      if (op === "state" || op === "run" || op === "removed") {
+      if (op === "state" || op === "run" || op === "removed" || (typeof op === "string" && op.startsWith("taskforce-"))) {
         scheduleRosterRefresh();
       }
       if (op === "removed" && typeof payload.commodoreId === "string") {
@@ -201,6 +265,9 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     });
 
     const offReconnect = subscribeServerConsoleReconnect(store, () => {
+      minimizedOnly = false;
+      sessionActivities.clear();
+      publish({ steps: NO_STEPS });
       if (controller.snapshot.rosterStatus !== "unsupported") controller.refreshRoster();
     });
 
@@ -217,6 +284,10 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     controller.cleanups.push(
       offApproval,
       offUse,
+      offBoard,
+      offBrowser,
+      offSession,
+      offSessionAttention,
       offAdmiral,
       offCommodore,
       offObjectiveChanged,
@@ -291,7 +362,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
         return;
       }
       controller.lastRosterTriggerAt = Date.now();
-      const flight = store.request(CONSOLE_ROSTER_PATH)
+      const flight = requestRoster()
         .then(async (response) => {
           if (response.status === 404) {
             publish({ roster: null, rosterStatus: "unsupported", awaitingInput: 0, working: 0 });

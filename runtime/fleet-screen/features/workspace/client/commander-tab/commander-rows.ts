@@ -5,14 +5,9 @@ import { objectiveRecordOrderFromNodes } from "../../../../core/client/src/integ
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../execution/client/objective-marks.js";
 import { useClusterIndex, type ClusterLayout } from "../objective-clusters.js";
 import { buildTheaterEntries, sideBarRowItems, type SideBarEntry, type SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
-import { isNotStartedRow, sortCommanderRows } from "./commander-sort.js";
+import { isActiveSidebarRow, isNotStartedRow, sortCommanderRows } from "./commander-sort.js";
 
-export { isNotStartedRow };
-
-/** 좌측 사이드바(로컬·원격)에 남길 진행 중 행 — 시작 전(사람 차례 제외)과 완료는 뺀다. */
-export function isActiveSidebarRow(row: { readonly glyph?: string; readonly personTurnAt?: number } | undefined): boolean {
-  return !isNotStartedRow(row) && row?.glyph !== "done";
-}
+export { isActiveSidebarRow, isNotStartedRow };
 
 function sameEntry(a: SideBarEntry | null, b: SideBarEntry | null): boolean {
   return a === b || (a !== null && b !== null && a.objectiveRecord === b.objectiveRecord

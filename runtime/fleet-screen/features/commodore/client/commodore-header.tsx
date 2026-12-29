@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import { mongleStateOf, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { TheaterContribution, TheaterContributionContext } from "../../workspace/shared/surface-contracts.js";
@@ -72,7 +72,6 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   useEffect(() => { if (commodoreId && !loaded) void loadCommodore(commodoreId); }, [commodoreId, loaded]);
   // 표식이 사라지면(Theater 잊기 등) 밝힘을 거둔다.
   useEffect(() => () => setCommodorePeek(null), [theater.id]);
-  const peek = (inside: boolean) => () => setCommodorePeek(inside ? theater.id : null);
   const { meta, routine, errorReason } = commodoreSummary(t, view, board.objectives);
   const warn = (view?.run.phase === "error" || view?.run.phase === "retrying");
   const name = useCommodoreName(commodoreId, t);
@@ -88,22 +87,11 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   const glyph = <CommodoreAvatar commodoreId={commodoreId} state={state} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />;
   // 숫자 배지와 말풍선은 대기함과 같은 합계다 — 질문 수와 살아있는 넘김 건수.
   const decisionWords = formatCommodoreDecisionWords(t, holdCount, asks);
-  return (
-    <button
-      type="button"
-      className={`objectives-commodore-mark${warn ? " is-warn" : ""}`}
-      aria-label={[t("commodore.mark.open", { theater: theater.label }), decisionWords || null].filter((part) => part !== null && part !== "").join(", ")}
-      title={[theater.label, status, decisionWords || null, t("commodore.mark.open", { theater: theater.label })].filter((part) => part !== null && part !== "").join("\n")}
-      onClick={(event) => { event.stopPropagation(); if (!commodoreId || !openCommodoreConversation(commodoreId)) theaterInbox?.open({ theaterId: theater.id, sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "conversation" }); }}
-      onMouseEnter={peek(true)}
-      onMouseLeave={peek(false)}
-      onFocus={peek(true)}
-      onBlur={peek(false)}
-    >
-      {glyph}
-      {total > 0 ? <span className="objectives-commodore-mark-badge" aria-hidden="true">{total}</span> : null}
-    </button>
-  );
+  return <CommodoreMark glyph={glyph} total={total} warn={warn}
+    label={[t("commodore.mark.open", { theater: theater.label }), decisionWords || null].filter((part) => part !== null && part !== "").join(", ")}
+    title={[theater.label, status, decisionWords || null, t("commodore.mark.open", { theater: theater.label })].filter((part) => part !== null && part !== "").join("\n")}
+    onOpen={() => { if (!commodoreId || !openCommodoreConversation(commodoreId)) theaterInbox?.open({ theaterId: theater.id, sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "conversation" }); }}
+    onPeek={(inside) => setCommodorePeek(inside ? theater.id : null)} />;
 }
 
 /** 사령관 행 툴팁·aria-label의 대기 항목 문구 — 목표 행과 같은 용어(검토 대기 · 열린 질문)로 0보다 큰 항목만 적는다. */
@@ -122,6 +110,47 @@ export function formatCommodoreDecisionWords(
 }
 
 type CommodoreView = ReturnType<typeof useCommodoreView>;
+
+/** 사이드바 머리가 명부와 견주는 이 사령관의 얼굴 — 표식(`CommodoreHeaderMark`)과 같은 셈이다. 아직 못 읽었으면 null. */
+export function useCommodoreFaceFacts(commodoreId: string): { readonly state: MongleState; readonly decisions: number } | null {
+  const view = useCommodoreView(commodoreId);
+  const board = useObjectiveTheater(commodoreId);
+  const holds = usePersonHoldCount(commodoreId, board.objectives);
+  // 표식이 아직 서지 않은 동안에도 표식이 읽을 것을 읽어 둔다.
+  useEffect(() => { if (commodoreId && !finishedObjectivesLoaded(commodoreId)) loadFinishedObjectives(commodoreId); }, [commodoreId]);
+  useEffect(() => { if (commodoreId && !view) void loadCommodore(commodoreId); }, [commodoreId, !view]);
+  if (!view || !board.loaded) return null;
+  const decisions = openAsks(commodoreId).length + holds;
+  return { state: commodoreMongleState(view, decisions > 0), decisions };
+}
+
+/** 머리 표식의 단추와 답할 항목 수. 얼굴은 부르는 쪽이 그린다. */
+export function CommodoreMark({ glyph, total, warn, label, title, onOpen, onPeek }: {
+  readonly glyph: ReactNode;
+  readonly total: number;
+  readonly warn: boolean;
+  readonly label: string;
+  readonly title: string;
+  readonly onOpen: () => void;
+  readonly onPeek?: (inside: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`objectives-commodore-mark${warn ? " is-warn" : ""}`}
+      aria-label={label}
+      title={title}
+      onClick={(event) => { event.stopPropagation(); onOpen(); }}
+      onMouseEnter={() => onPeek?.(true)}
+      onMouseLeave={() => onPeek?.(false)}
+      onFocus={() => onPeek?.(true)}
+      onBlur={() => onPeek?.(false)}
+    >
+      {glyph}
+      {total > 0 ? <span className="objectives-commodore-mark-badge" aria-hidden="true">{total}</span> : null}
+    </button>
+  );
+}
 
 /** 완료한 목표의 후속도 사람 차례다. 두 목록에 걸친 목표는 현재 보드를 우선한다. */
 function countPersonHolds(objectives: readonly Objective[], finished: readonly Objective[]): number {

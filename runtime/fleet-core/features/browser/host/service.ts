@@ -2241,6 +2241,15 @@ export class BrowserService {
   }
 
   /** 로그인 공유 가능성만 알린다. 현재 열린 같은 사이트의 개수 외에 탭 주소·저장 상태는 내보내지 않는다. */
+  /** 사람에게 넘긴 채 기다리는 스페이스의 까닭. 화면의 핸드오프 목록과 같은 조건이다. */
+  handoffReason(spaceId: string): string | null {
+    for (const op of this.objectiveRecords.values()) {
+      const space = op.spaces.get(spaceId);
+      if (space?.control === "user" && space.attention) return space.attention.reason;
+    }
+    return null;
+  }
+
   private attentionFor(op: ObjectiveBrowser, attention?: DesktopBrowserAttention | null): DesktopBrowserAttention | null {
     if (!attention?.tabId || !isLoginHandoffAttention(attention)) return attention ?? null;
     const target = op.tabs.get(attention.tabId);

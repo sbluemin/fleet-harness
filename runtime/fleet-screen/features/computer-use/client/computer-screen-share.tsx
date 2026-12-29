@@ -6,6 +6,7 @@ import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
@@ -204,6 +205,19 @@ const ManagedDesktopContext = createContext(false);
 const StopComputerOperatorContext = createContext<(id: string) => Promise<void>>(async () => undefined);
 export function useStopComputerUseOperator(): (id: string) => Promise<void> {
   return useContext(StopComputerOperatorContext);
+}
+/** 안쪽 줄이 화면의 서버 대신 `server` 의 도구 사용(`use` — 그 서버의 `objective-use:state` 원문)을 읽고, 중지도 그 서버로 보낸다. */
+export function ComputerUseServerScope({ server, use, children }: { readonly server: ServerStore | null; readonly use: unknown; readonly children: ReactNode }) {
+  const activity = useContext(ObjectiveUseContext);
+  const stop = useContext(StopComputerOperatorContext);
+  const scoped = useMemo(() => server ? readActivity(use) : null, [server, use]);
+  const stopThere = useCallback(async (id: string) => {
+    if (!id || !server) return;
+    try {
+      drainResponse(await server.request(COMPUTER_USE_STOP_OPERATOR_PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }));
+    } catch { /* 다음 사용 상태 사건이 실제 결과를 말한다. */ }
+  }, [server]);
+  return <ObjectiveUseContext.Provider value={scoped ?? activity}><StopComputerOperatorContext.Provider value={server ? stopThere : stop}>{children}</StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 /** 공용 개별 중지 인라인 버튼 — 기존 조작자 칩·행에만 얹어 쓴다. */
 export function ComputerUseStopButton({ operatorId, target, prefix, className }: {

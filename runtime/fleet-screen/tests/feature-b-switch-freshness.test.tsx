@@ -166,7 +166,7 @@ function makeMutableServer(initial: MutableServerState): {
           layout: { sections: [], unsectioned: ids },
         }), { status: 200 });
       }
-      if (reqPath === "/api/v1/console-roster") {
+      if (reqPath === "/api/v1/commodore/roster" || reqPath === "/api/v1/console-roster") {
         return new Response(JSON.stringify({
           v: 1,
           commodores: state.commodores.map((c) => ({
