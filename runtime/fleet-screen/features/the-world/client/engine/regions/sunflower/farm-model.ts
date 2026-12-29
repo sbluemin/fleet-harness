@@ -2,6 +2,7 @@ import {
   Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Vector3, Vector4,
   type BufferGeometry, type Material,
 } from "three";
+import { applyStorybookAtlas } from "../../storybook.js";
 import { mountLandmarkModel, paintedLandmark } from "../landmark-model.js";
 import type { RegionStageContext } from "../region-contract.js";
 
@@ -24,8 +25,8 @@ const NOISE = /* glsl */ `
   }
 `;
 
-// The models carry palette and contact shade in COLOR_0. Their UVs run along the
-// grain in metres, and each hundred of v selects a surface: wood, stone, plain, straw, soil.
+// Barn and BarnFar use the atlas in [0, 1]. Other farm meshes keep negative
+// glTF V for metre-based grain, with each 100 m band selecting a surface.
 const paint = new WeakMap<RegionStageContext, MeshStandardMaterial>();
 
 export function farmPaint(ctx: RegionStageContext): MeshStandardMaterial {
@@ -33,16 +34,16 @@ export function farmPaint(ctx: RegionStageContext): MeshStandardMaterial {
   if (cached) return cached;
   const m = paintedLandmark(ctx);
   const base = m.onBeforeCompile.bind(m);
-  m.customProgramCacheKey = () => "the-world-farm-paint-v4";
+  applyStorybookAtlas(m);
+  m.customProgramCacheKey = () => "the-world-farm-paint-v5";
   m.onBeforeCompile = (shader, renderer) => {
     base(shader, renderer);
-    shader.vertexShader = `varying vec2 vGrain;\n${shader.vertexShader}`.replace(
-      "#include <begin_vertex>", "#include <begin_vertex>\n vGrain = vec2(uv.x, 1.0 - uv.y);",
-    );
-    shader.fragmentShader = `varying vec2 vGrain;\n${NOISE}\n${shader.fragmentShader}`.replace(
-      "#include <color_fragment>", /* glsl */ `
-      #include <color_fragment>
-      {
+    shader.fragmentShader = `${NOISE}\n${shader.fragmentShader}`.replace(
+      "#include <map_fragment>", /* glsl */ `
+      if (vMapUv.y >= 0.0) {
+        #include <map_fragment>
+      } else {
+        vec2 vGrain = vec2(vMapUv.x, 1.0 - vMapUv.y);
         float kind = floor(vGrain.y / 100.0);
         vec2 g = vec2(vGrain.x, mod(vGrain.y, 100.0));
         float metre = max(length(dFdx(g)), length(dFdy(g)));
@@ -61,6 +62,11 @@ export function farmPaint(ctx: RegionStageContext): MeshStandardMaterial {
         }
         diffuseColor.rgb *= 1.0 + tone;
       }`,
+    ).replace(
+      "#include <roughnessmap_fragment>", /* glsl */ `
+      #include <roughnessmap_fragment>
+      // Burnished metal shares the last tile with a white swatch at the right.
+      if (vMapUv.y > 0.75 && vMapUv.x > 0.5 && vMapUv.x < 0.94) roughnessFactor = 0.48;`,
     ).replace(
       "#include <emissivemap_fragment>", /* glsl */ `
       #include <emissivemap_fragment>
