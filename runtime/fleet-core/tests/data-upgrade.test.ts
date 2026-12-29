@@ -43,7 +43,7 @@ function oldConsole() {
   write("console-use/state.json", JSON.stringify({ version: 3, automations: [] }));
   write("server-id", "id");
   const warn = vi.fn<(message: string) => void>();
-  return { fleet, dir, write, warn, read: (file: string) => fs.readFileSync(path.join(dir, file), "utf8"), upgrade: (now = 7) => { upgradeConsoleData({ dir, fleetDataDir: fleet, warn, now: () => now }); } };
+  return { fleet, dir, write, warn, read: (file: string) => fs.readFileSync(path.join(dir, file), "utf8"), upgrade: () => { upgradeConsoleData({ dir, fleetDataDir: fleet, warn }); } };
 }
 
 const files = (dir: string, at = ""): string[] => fs.readdirSync(path.join(dir, at), { withFileTypes: true })
@@ -77,7 +77,7 @@ describe("console data upgrade", () => {
       for (const directory of ["models", "models/quota", "logs", "commodore"]) expect(fs.statSync(path.join(h.dir, directory)).mode & 0o777, directory).toBe(0o700);
     }
     const settled = files(h.dir).map((file) => [file, h.read(file), fs.statSync(path.join(h.dir, file)).mtimeMs]);
-    h.upgrade(8);
+    h.upgrade();
     expect(files(h.dir).map((file) => [file, h.read(file), fs.statSync(path.join(h.dir, file)).mtimeMs])).toEqual(settled);
     expect(h.warn).not.toHaveBeenCalled();
   });
@@ -99,12 +99,12 @@ describe("console data upgrade", () => {
         vi.spyOn(fs, "rmdirSync").mockImplementation(dying(rmdirSync) as typeof rmdirSync),
       ];
       syncBuiltinESMExports();
-      h.upgrade();
+      try { h.upgrade(); } catch { /* 배치와 설정을 쓰지 못하면 기동도 멈춘다 */ }
       for (const spy of spies) spy.mockRestore();
       syncBuiltinESMExports();
       // 로그인 파일은 끊긴 때에도 한 곳에만 있다.
       expect(["auth.json", CONSOLE_DATA_FILES.modelAuth].filter((file) => fs.existsSync(path.join(h.dir, file)))).toHaveLength(1);
-      h.upgrade(8);
+      h.upgrade();
       expectUpgraded(h);
       return cut;
     };
@@ -127,26 +127,49 @@ describe("console data upgrade", () => {
     expect(paths.file("modelSettings")).toBe(path.join(h.dir, "models", "settings.json"));
     expect(h.warn.mock.calls.flat().join("\n")).toContain("auth.json");
     expect(h.warn.mock.calls.flat().join("\n")).not.toContain(h.dir);
-    h.upgrade(8);
+    h.upgrade();
     expectUpgraded(h);
     expect(paths.file("modelAuth")).toBe(path.join(h.dir, "models", "auth.json"));
   });
 
-  it("keeps what an older version wrote after a downgrade beside the current file", () => {
+  it("stops the start instead of running without the layout when the layout cannot be saved", () => {
+    const h = oldConsole();
+    const before = files(h.dir).map((file) => [file, h.read(file)]);
+    const { renameSync } = fs;
+    const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith("workbench.json")) throw Object.assign(new Error(`${String(to)} is full`), { code: "ENOSPC" });
+      renameSync(from, to);
+    });
+    syncBuiltinESMExports();
+    let message = "";
+    try { h.upgrade(); } catch (error) { message = (error as Error).message; }
+    blocked.mockRestore();
+    syncBuiltinESMExports();
+    expect(message).toContain("ENOSPC");
+    expect(message).not.toContain(h.dir);
+    expect(files(h.dir).map((file) => [file, h.read(file)])).toEqual(before);
+    h.upgrade();
+    expectUpgraded(h);
+  });
+
+  it("lets the current file win after a downgrade and leaves no copy of the old one", () => {
     const h = oldConsole();
     h.upgrade();
     h.write("auth.json", "typed on the older version");
+    h.write("auth.json.broken-1", "damaged");
     h.write("avatars.json", h.read(CONSOLE_DATA_FILES.avatars));
-    h.write("errors.jsonl", "older log");
+    h.write("conversation-workbench.json", JSON.stringify({ version: 1, layouts: {} }));
     h.write("settings.json", JSON.stringify({ ...JSON.parse(h.read("settings.json")), commodoreOrder: [A, B] }));
-    h.upgrade(9);
-    expect(h.read(CONSOLE_DATA_FILES.modelAuth)).toBe(content("auth.json"));
-    expect(h.read(`${CONSOLE_DATA_FILES.modelAuth}.older-9`)).toBe("typed on the older version");
-    if (process.platform !== "win32") expect(fs.statSync(path.join(h.dir, `${CONSOLE_DATA_FILES.modelAuth}.older-9`)).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(h.read("workbench.json")).sidebar.order).toEqual([B, A]);
-    expect(JSON.parse(h.read("workbench.json.older-9")).sidebar.order).toEqual([A, B]);
-    expect(h.read("logs/errors.jsonl.1")).toBe("older log");
-    expect(files(h.dir).filter((file) => file.includes(".older-"))).toHaveLength(2);
+    h.upgrade();
+    expectUpgraded(h);
+  });
+
+  it("keeps a damaged original while nothing has replaced it", () => {
+    const h = oldConsole();
+    fs.rmSync(path.join(h.dir, "auth.json"));
+    h.write("auth.json.broken-1", "damaged");
+    h.upgrade();
+    expect(h.read("auth.json.broken-1")).toBe("damaged");
   });
 
   it.skipIf(process.platform === "win32")("never follows or moves a link, and keeps a folder it does not recognize", () => {

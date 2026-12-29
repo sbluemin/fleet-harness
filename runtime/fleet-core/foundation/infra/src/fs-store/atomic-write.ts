@@ -108,7 +108,7 @@ export async function writeAtomicAsync(
 }
 
 /**
- * dir 내의 특정 prefix를 가진 고아 temp 파일(`.tmp`)들을 제거한다. 같은 prefix로 남겨 둔 `.older-*`, `.broken-*`는 사람의 데이터다.
+ * dir 내의 특정 prefix를 가진 고아 temp 파일들을 제거한다.
  * 단, minAgeMs보다 새로운 파일은 건드리지 않는다.
  */
 export function cleanupTempFiles(
@@ -124,7 +124,7 @@ export function cleanupTempFiles(
     return;
   }
   for (const entry of entries) {
-    if (!entry.startsWith(prefix) || !entry.endsWith(".tmp")) {
+    if (!entry.startsWith(prefix)) {
       continue;
     }
     const tempPath = path.join(dir, entry);

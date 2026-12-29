@@ -14,16 +14,15 @@ import { upgradeConsoleSettings } from "../../../features/settings/host/settings
  *
  * 복사하지 않고 이름만 바꾸므로 로그인 파일은 늘 한 곳에만 있다. 항목마다 지금 있는 것을 보고 정하므로 중간에
  * 끊겨도 다음 기동이 남은 것을 잇는다. 옮기지 못한 파일은 `retiredFileInUse`가 이번 실행에서 옛 자리로 답한다.
+ * 새 자리에 파일이 있으면 새 것이 이기고 옛 자리의 것은 지운다. 옆에 남기는 사본은 없다.
  */
 export function upgradeConsoleData(options: {
   readonly dir: string;
   readonly fleetDataDir: string;
   readonly warn?: (message: string) => void;
-  readonly now?: () => number;
 }): void {
   const { dir } = options;
   const warn = options.warn ?? console.warn;
-  const stamp = (options.now ?? Date.now)();
   const attempt = (name: string, run: () => void): void => {
     // 로그에는 파일 이름과 오류 코드만 적는다. 원문 오류에는 사용자 경로가 들어 있다.
     try { run(); } catch (error) { warn(`[fleet-console] ${name} not upgraded: ${(error as NodeJS.ErrnoException).code ?? "failed"}; original kept`); }
@@ -36,7 +35,7 @@ export function upgradeConsoleData(options: {
     const [from, to] = [path.join(options.fleetDataDir, "workspaces"), path.join(dir, "workspaces")];
     if (isDirectory(from) && !stat(to)) rename(from, to);
   });
-  attempt("settings.json", () => composeLayoutAndSettings(dir, roots[1], stamp));
+  attempt("conversation-workbench.json", composeLayoutAndSettings(dir, roots[1]));
   attempt("errors.jsonl", () => moveLog(dir));
   attempt("avatars.json", () => renameAvatarKeys(path.join(dir, "avatars.json")));
   for (const { from, to } of RETIRED_CONSOLE_FILES) for (const root of roots) {
@@ -44,7 +43,7 @@ export function upgradeConsoleData(options: {
     if (root !== dir && to !== "modelAuth" && to !== "modelSettings") continue;
     attempt(from, () => {
       const source = path.join(root, from);
-      move(dir, source, CONSOLE_DATA_FILES[to], stamp);
+      move(dir, source, CONSOLE_DATA_FILES[to]);
       if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[to]));
     });
   }
@@ -65,31 +64,36 @@ export function retiredFileInUse(dir: string, name: ConsoleDataFile): string | n
 }
 
 /**
- * 화면 배치는 두 파일에 나뉘어 있었다. 합친 것을 먼저 쓰고, 설정에서 옛 항목을 빼고, 옛 파일을 마지막에 지운다.
- * 새 배치가 이미 있는데 옛 자리의 것이 다르면 옛 버전으로 돌아갔다 온 것이므로 옆에 남긴다.
+ * 화면 배치는 두 파일에 나뉘어 있었다. 합친 것을 먼저 쓰고, 설정에서 옛 항목을 뺀 뒤, 옛 파일을 지우는 일을 돌려준다.
+ *
+ * 이 단계의 실패만 기동을 멈춘다. 그대로 켜면 이번 실행이 빈 배치와 옛 항목이 빠진 설정을 저장해, 다음 기동이 이을 원본이 없어진다.
  */
-function composeLayoutAndSettings(dir: string, fleetRoot: string | undefined, stamp: number): void {
+function composeLayoutAndSettings(dir: string, fleetRoot: string | undefined): () => void {
   const settingsFile = path.join(dir, CONSOLE_DATA_FILES.settings);
   const workbenchFile = path.join(dir, CONSOLE_DATA_FILES.workbench);
   const conversationFile = path.join(dir, "conversation-workbench.json");
-  const settings = readObject(settingsFile);
-  const conversations = object(readObject(conversationFile)?.layouts);
-  const first = stat(workbenchFile) === null;
   const fleetSettingsFile = fleetRoot ? path.join(fleetRoot, "settings.json") : undefined;
-  const { settings: next, sidebar, fleetSidebar, adoptedFleetAgent } = upgradeConsoleSettings(settings, {
-    remoteListener: readObject(path.join(dir, CONSOLE_DATA_DIRECTORIES.remote, "listener.json")),
-    fleetAgentOptions: fleetSettingsFile ? readObject(fleetSettingsFile) : undefined,
-  });
-  const layout = { ...(sidebar ? { sidebar } : {}), ...(fleetSidebar ? { fleetSidebar } : {}), ...(conversations ? { conversations } : {}) };
-  if (first ? settings || conversations : Object.keys(layout).length > 0) {
-    const current = first ? undefined : readObject(workbenchFile);
-    const known = current && Object.entries(layout).every(([key, value]) => isDeepStrictEqual(current[key], value));
-    if (!known) write(first ? workbenchFile : `${workbenchFile}.older-${stamp}`, { version: 1, ...layout });
+  try {
+    return patiently(() => {
+      const settings = readObject(settingsFile);
+      const conversations = object(readObject(conversationFile)?.layouts);
+      const { settings: next, sidebar, fleetSidebar, adoptedFleetAgent } = upgradeConsoleSettings(settings, {
+        remoteListener: readObject(path.join(dir, CONSOLE_DATA_DIRECTORIES.remote, "listener.json")),
+        fleetAgentOptions: fleetSettingsFile ? readObject(fleetSettingsFile) : undefined,
+      });
+      if (!stat(workbenchFile) && (settings || conversations)) {
+        write(workbenchFile, { version: 1, ...(sidebar ? { sidebar } : {}), ...(fleetSidebar ? { fleetSidebar } : {}), ...(conversations ? { conversations } : {}) });
+      }
+      if (next && !isDeepStrictEqual(next, settings)) write(settingsFile, next);
+      return () => {
+        if (adoptedFleetAgent) removeFile(fleetSettingsFile!);
+        if (stat(workbenchFile)) removeFile(conversationFile);
+        if (!stat(conversationFile)) clearLeftovers(conversationFile, workbenchFile);
+      };
+    });
+  } catch (error) {
+    throw new Error(`Console settings and layout could not be upgraded (${(error as NodeJS.ErrnoException).code ?? "failed"}). The original files are kept; start Console again to retry.`);
   }
-  if (next && !isDeepStrictEqual(next, settings)) write(settingsFile, next);
-  if (adoptedFleetAgent) removeFile(fleetSettingsFile!);
-  if (conversations) removeFile(conversationFile);
-  if (!stat(conversationFile)) clearLeftovers(conversationFile);
 }
 
 /** 목표를 `operation`이라 부르던 시절의 얼굴 키. 같은 목표의 지금 키가 있으면 그 얼굴이 이긴다. */
@@ -116,40 +120,40 @@ function prepareParent(dir: string, relative: string): void {
   for (const part of path.dirname(relative).split("/")) ensureSafeDirectory(at = path.join(at, part));
 }
 
-function move(dir: string, source: string, relative: string, stamp: number): void {
+function move(dir: string, source: string, relative: string): void {
   // 링크와 폴더는 우리가 만든 파일이 아니다. 따라가지도 옮기지도 않는다.
   if (!isFile(source)) return;
-  let target = path.join(dir, relative);
-  prepareParent(dir, relative);
+  const target = path.join(dir, relative);
   const taken = stat(target);
   if (taken && !taken.isFile()) throw new Error("unsafe_target");
-  if (taken && fs.readFileSync(source).equals(fs.readFileSync(target))) { removeFile(source); return; }
-  if (taken) target = `${target}.older-${stamp}`;
+  if (taken) { removeFile(source); return; }
+  prepareParent(dir, relative);
   if (process.platform !== "win32") fs.chmodSync(source, 0o600);
   rename(source, target);
 }
 
-/** 옮긴 파일에 딸린 것. 끝난 잠금과 쓰다 만 사본은 걷고, 깨져서 따로 둔 원본은 함께 옮긴다. */
-function clearLeftovers(source: string, target?: string): void {
+/** 옮긴 파일에 딸린 것. 끝난 잠금과 쓰다 만 사본을 걷는다. 깨져서 비켜 둔 원본은 새 자리에 파일이 있을 때만 지운다. */
+function clearLeftovers(source: string, target: string): void {
   const [directory, name] = [path.dirname(source), path.basename(source)];
   if (!isDirectory(directory)) return;
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory() && entry.name === `${name}.lock`) fs.rmSync(file, { recursive: true, force: true });
     else if (entry.isFile() && entry.name.startsWith(`${name}.`) && entry.name.endsWith(".tmp")) removeFile(file);
-    else if (target && entry.isFile() && entry.name.startsWith(`${name}.broken-`)) rename(file, `${target}${entry.name.slice(name.length)}`);
+    else if (entry.isFile() && entry.name.startsWith(`${name}.broken-`) && stat(target)) removeFile(file);
   }
 }
 
-/** Windows에서는 백신이나 색인기가 잠깐 쥔 파일의 이름을 바꿀 수 없다. */
-function rename(from: string, to: string): void {
+/** Windows에서는 백신이나 색인기가 잠깐 쥔 파일을 읽거나 이름을 바꿀 수 없다. */
+function patiently<T>(run: () => T): T {
   for (let tries = 0; ; tries++) {
-    try { fs.renameSync(from, to); return; } catch (error) {
+    try { return run(); } catch (error) {
       if (tries >= 20 || process.platform !== "win32" || !["EACCES", "EBUSY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
   }
 }
+function rename(from: string, to: string): void { patiently(() => fs.renameSync(from, to)); }
 
 function write(file: string, value: unknown): void { writeAtomicSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 }); }
 function stat(file: string): fs.Stats | null { return fs.lstatSync(file, { throwIfNoEntry: false }) ?? null; }
