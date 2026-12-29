@@ -17,7 +17,7 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/s
 import { KeyedAvatar, useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { openTaskforce } from "../../../../../features/commodore/client/taskforce/nav.js";
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce-stack.js";
-import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { AdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
@@ -76,7 +76,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
   const admiralSnap = useAdmiralSettled();
   const attention = useMobileAttentionRows();
   const commodores = useCommodoreList();
-  const taskforces = useTaskforces();
+  const taskforces = useFleetTaskforces();
   useAvatarClaims();
   const bindings = useRailEntries();
   const shown = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());

@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
+import { bindViewModeLayoutPolicy } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MemberPicker } from "./member-picker.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -16,6 +17,7 @@ it("omits group presets by default and picks only remaining members from a share
   const host = document.createElement("div");
   document.body.append(anchor, host);
   const root = createRoot(host);
+  const restore = bindViewModeLayoutPolicy("compact");
   const onClose = vi.fn();
   const onPickGroup = vi.fn<(ids: readonly string[]) => void>();
   const props = {
@@ -30,6 +32,12 @@ it("omits group presets by default and picks only remaining members from a share
   try {
     act(() => root.render(createElement(MemberPicker, props)));
     expect(document.querySelector('[data-testid="taskforce-picker-groups"]')).toBeNull();
+    // Opening the phone keyboard to search must still let the user select members.
+    act(() => {
+      document.querySelector<HTMLInputElement>('[role="combobox"]')!.focus();
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(onClose).not.toHaveBeenCalled();
     act(() => root.render(createElement(MemberPicker, {
       ...props,
       groups: [{ id: "g1", label: "shared-kit", memberIds: ["a", "b", "already-picked"] }],
@@ -43,6 +51,7 @@ it("omits group presets by default and picks only remaining members from a share
     expect(onClose).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
+    restore();
     anchor.remove();
     host.remove();
     if (originalScroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScroll);

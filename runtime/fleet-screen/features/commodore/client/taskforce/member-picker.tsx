@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 
 export interface MemberPickerCandidate {
@@ -36,6 +37,7 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
   readonly onPickGroup?: ((memberIds: readonly string[]) => void) | undefined;
   readonly onClose: () => void;
 }) {
+  const mobile = useViewMode().effective === "mobile";
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
@@ -113,11 +115,11 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
 
   // 첫 렌더는 숨김 자리(style 미정)라 focus가 무시된다 — 위치가 정해져 보이게 된 뒤에 둔다.
   useEffect(() => {
-    if (style && inputRef.current) {
+    if (!mobile && style && inputRef.current) {
       getOwnerWindow(inputRef.current)?.focus?.();
       inputRef.current.focus({ preventScroll: true });
     }
-  }, [style]);
+  }, [mobile, style]);
 
   // 활성 행이 목록 스크롤 밖에 있으면 따라간다.
   useEffect(() => {
@@ -139,6 +141,11 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
     dismissOnResize: true,
     dismissOnScroll: shouldDismissOnScroll,
     onDismiss: (reason) => {
+      // 폰에서는 검색창을 눌러 키보드를 열고 닫을 때마다 화면 크기와 스크롤 위치가 바뀐다.
+      if (mobile && (reason === "resize" || reason === "scroll")) {
+        place.current();
+        return;
+      }
       close.current();
       if (reason === "escape" && anchorRef.current?.isConnected) {
         getOwnerWindow(anchorRef.current)?.focus?.();

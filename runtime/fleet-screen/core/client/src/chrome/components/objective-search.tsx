@@ -18,7 +18,7 @@ import { useFeatureRegistry } from "../../integration/feature-registry.js";
 import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { openTaskforce, requestTaskforceCreate, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
+import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
@@ -287,7 +287,7 @@ export function ObjectiveSearch({
     () => open ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : EMPTY_RESULTS,
     [open, ownedTheaters, theaterSections, language, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const taskforces = useTaskforces();
+  const taskforces = useFleetTaskforces(open);
   const taskforceRows = useMemo(() => taskforces
     .flatMap((taskforce) => {
       const match = text.trim() ? fuzzyMatchPaletteLabel(taskforce.name, text) : { exactTokens: 0, score: 0 };
