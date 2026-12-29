@@ -108,6 +108,8 @@ export interface CommodoreStore {
   errandSave(commodoreId: string, input: Omit<CommodoreErrand, "id" | "admiralDelegationId">, errandId?: string, admiralDelegationId?: string): CommodoreErrand;
   /** 끝낸 일을 지운다. 같은 위임의 하던 일이 더 없으면 그 위임에 완료를 남긴다. */
   errandDone(commodoreId: string, errandId: string): void;
+  /** 거둔 위임이 적어 둔 하던 일을 지운다. 남기면 새 세션이 이어서 한다. */
+  errandsRecall(commodoreId: string, delegationId: string): void;
   /** 하던 일이 남은 채 사람이 턴을 멈췄는지 남긴다(`errandsHeld`). */
   errandsHold(commodoreId: string, held: boolean): void;
   /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. `wake: false` 는 저장·방송하되 사령관 깨움만 건너뛴다. */
@@ -658,6 +660,12 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
         }
       }
       commit(commodoreId, { ...current, errands: rest }, "errands");
+    },
+    errandsRecall(commodoreId, delegationId) {
+      const { errandsHeld, ...current } = load(commodoreId);
+      const errands = current.errands ?? [];
+      const rest = errands.filter((item) => item.admiralDelegationId !== delegationId);
+      if (rest.length !== errands.length) commit(commodoreId, { ...current, errands: rest, ...(errandsHeld && rest.length ? { errandsHeld } : {}) }, "errands");
     },
     errandsHold(commodoreId, held) {
       const { errandsHeld = false, ...current } = load(commodoreId);
