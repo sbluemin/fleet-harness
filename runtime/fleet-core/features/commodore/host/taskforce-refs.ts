@@ -1,7 +1,6 @@
 import { TASKFORCE_ID, type TaskforceEvent, type TaskforceLedgerEntry, type TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TaskforceStoreError } from "./errors.js";
 import type { MemorySearchTaskforce } from "./memory-search.js";
-import type { CommodoreStore } from "./store.js";
 
 /**
  * 세션 단위 TaskForce·성원 짧은 참조 레지스트리.
@@ -86,7 +85,7 @@ export interface TaskforceRefRegistry {
 
 export interface TaskforceRefRegistryOptions {
   readonly commodoreId: string;
-  readonly store: Pick<CommodoreStore, "read">;
+  readonly store: { read(commodoreId: string): { readonly alias?: string } | null };
   readonly taskforce?: Pick<MemorySearchTaskforce, "list" | "read"> & {
     readonly subscribe?: (listener: (event: TaskforceEvent) => void) => () => void;
   };

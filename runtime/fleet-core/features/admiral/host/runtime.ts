@@ -1517,7 +1517,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (joined && assembled) operations.rejoin(machineId);
       if (!machineId && assembled) operations.abandonLost();
       // 빈 번호는 함대에서 빠진 머신을 가려내라는 뜻이다.
-      reconcile((item) => machineId ? item.machine?.id === machineId : item.machine !== undefined);
+      // 이 콘솔의 방에는 그 머신의 사령관이 있을 수 있다.
+      reconcile((item) => (machineId ? item.machine?.id === machineId : item.machine !== undefined) || (item.targetKind === "taskforce" && !item.machine));
       const far = new Set(deps.commodores.listCommodores().filter((row) => row.machine?.id === machineId).map((row) => row.commodoreId));
       if (far.size) for (const row of deps.objectives.listObjectives()) if (far.has(row.commodoreId)) noteFarObjective(row);
       showMachines();

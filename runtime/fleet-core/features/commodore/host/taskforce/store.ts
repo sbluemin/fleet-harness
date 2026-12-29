@@ -39,7 +39,12 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/featu
  * taskforce/<TF UUID>/state.json      TF 상태 한 건(성원·주제·chain·readSeq·lastSeq)
  * taskforce/<TF UUID>/ledger.jsonl    원장(한 줄 한 항목, seq 단조 증가, 덧붙이기만)
  * taskforce/<TF UUID>/images/<seq>/   원장 항목의 이미지 사본
+ * taskforce/<TF UUID>/receipts.jsonl  다른 머신이 부탁한 말의 번호
+ * taskforce/fleet.json                머신: 함대 콘솔에 보낼 말과 넘긴 방 (`fleet-machine.ts`)
+ * taskforce/moved/<TF UUID>/          머신: 함대 콘솔로 옮긴 방의 보관본
+ * taskforce/incoming/<TF UUID>/       함대 콘솔: 머신에서 받는 중인 방 (`fleet-home.ts`)
  * ```
+ * 방은 번호 모양의 폴더만이다.
  *
  * Console이 유일한 쓰는 쪽이라 잠금도 감시도 없고, 상태 변경은 tmp→rename으로 쓰고
  * 원장은 덧붙인 뒤에야 캐시가 갈리고 마지막에 사건으로 방송한다. 보관 정책은 전부 보관 —
@@ -83,9 +88,51 @@ export interface TaskforceImageUpload {
   readonly bytes: Uint8Array;
 }
 
+/** 다른 머신이 부탁한 말의 번호와 적힌 자리. 다시 온 부탁을 가려낸다. */
+const RECEIPTS_FILE = "receipts.jsonl";
 const STATE_FILE = "state.json";
 const LEDGER_FILE = "ledger.jsonl";
 const EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" } as const;
+
+/**
+ * 성원이 아직 읽지 않은 항목. 취소한 지목은 재기동·다른 깨움에도 되살리지 않는다. 읽음 커서의 연속성을 위해
+ * 원문 위치는 남기고, 재개한 지목만 그 자리에서 일반 발언으로 판단한다.
+ */
+export function pendingEntries(state: TaskforceState, ledger: readonly TaskforceLedgerEntry[], commodoreId: string): readonly TaskforceLedgerEntry[] {
+  const through = state.readSeq[commodoreId] ?? 0;
+  const entries = ledger.filter((entry) => entry.seq > through);
+  if (!entries.some((entry) => entry.deferred)) return entries;
+  const resumed = new Set<number>();
+  for (const entry of entries) {
+    if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") resumed.clear();
+    if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.replyTo && entry.mentions.includes(commodoreId)) {
+      resumed.add(entry.replyTo);
+    }
+    // 단일 지목에 이미 게시했다면 명시적인 인용이 없어도 재전달하지 않는다.
+    const answered = entry.replyTo ?? entry.respondingTo;
+    if (answered && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId && entry.text) resumed.delete(answered);
+  }
+  return entries.map((entry) => entry.deferred && resumed.has(entry.seq) ? { ...entry, deferred: false } : entry);
+}
+
+/** 원장 한 쪽 — 새 쪽부터 `limit`개, 오래된 순서로. */
+export function ledgerPage(entries: readonly TaskforceLedgerEntry[], options?: { readonly limit?: number; readonly before?: number }): { readonly entries: readonly TaskforceLedgerEntry[]; readonly hasMore: boolean } {
+  const limit = Math.max(1, Math.min(MAX_TASKFORCE_LEDGER_PAGE, options?.limit ?? DEFAULT_TASKFORCE_LEDGER_PAGE));
+  const before = options?.before;
+  const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
+  return { entries: scoped.slice(Math.max(0, scoped.length - limit)), hasMore: scoped.length > limit };
+}
+
+export function taskforceSummary(state: TaskforceState, preview: TaskforceLedgerEntry | null): TaskforceSummary {
+  return {
+    id: state.id, name: state.name, topic: state.topic, members: [...state.members],
+    lastSeq: state.lastSeq, createdAt: state.createdAt,
+    counts: { ...(state.counts ?? { person: 0, commodore: 0 }) },
+    judging: state.chain.paused ? [] : [...(state.judging?.judging ?? [])],
+    chainPaused: state.chain.paused,
+    ...(preview ? { preview: { seq: preview.seq, at: preview.at, text: preview.text, speaker: preview.speaker } } : {}),
+  };
+}
 
 export interface TaskforceStore {
   /** 읽을 수 있는 TF — 재시작 복원이 읽는다. 폴더를 읽을 수 없는 자리는 빠진다. */
@@ -121,6 +168,16 @@ export interface TaskforceStore {
   readImage(taskforceId: string, seq: number, imageId: string): { readonly bytes: Buffer; readonly mime: TaskforceLedgerImage["mime"]; readonly name: string } | null;
   /** 같은 TF의 동시 post로 seq가 어긋났을 때 사본 디렉터리를 실제 seq로 옮긴다. */
   moveImages(taskforceId: string, fromSeq: number, toSeq: number): void;
+  /** `seq` 뒤에 쌓인 항목 전부. */
+  entriesAfter(taskforceId: string, seq: number): readonly TaskforceLedgerEntry[];
+  /** 다른 머신이 부탁한 말. 같은 번호가 다시 오면 적지 않고 이미 적힌 자리를 돌려준다. */
+  appendOnce(taskforceId: string, opId: string, input: TaskforceAppendInput | { readonly commodoreId: string; readonly actions: readonly TaskforceAction[]; readonly replyTo: number }): number;
+  /** 그 부탁이 적힌 자리. */
+  receipt(taskforceId: string, opId: string): number | null;
+  /** 밖에서 제자리에 놓은 방을 연다. */
+  adopt(taskforceId: string): void;
+  /** 방 폴더를 통째로 `archive`로 옮기고 놓는다. */
+  release(taskforceId: string, archive: string): void;
   /** 우리가 둔 사본 파일만 거둔다 — append가 거절됐을 때의 되돌리기다. */
   removeImages(taskforceId: string, seq: number, imageIds: readonly string[]): void;
   forget(taskforceId: string): void;
@@ -329,19 +386,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     const seq = seqOf(taskforceId) + 1;
     const { speaker } = input;
     const resumed = speaker.kind === "system" && speaker.code === "chain-resumed";
-    let chain = current.chain;
-    if (speaker.kind === "person" || speaker.kind === "admiral" || resumed) {
-      chain = { count: 0, limit: chain.limit, paused: false };
-    } else if (speaker.kind === "commodore") {
-      chain = { ...chain, count: chain.count + 1 };
-      if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
-        chain.paused = true;
-        chain.pause = { seq, targets: mentions.filter((id) => id !== speaker.commodoreId) };
-      } else if (chain.pause && (input.replyTo ?? input.respondingTo) === chain.pause.seq) {
-        // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
-        chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== speaker.commodoreId) };
-      }
-    }
+    const chain = speaker.kind === "person" || speaker.kind === "admiral" || resumed
+      ? { count: 0, limit: current.chain.limit, paused: false }
+      : speaker.kind === "commodore" ? chainAfterPost(current.chain, speaker.commodoreId, seq, mentions, input.replyTo ?? input.respondingTo) : current.chain;
     const deferred = speaker.kind === "commodore" && chain.paused && mentions.length > 0;
     const entry = { ...restInput, mentions, ...(deferred ? { deferred } : {}), ...(contextReferences ? { contextReferences } : {}), seq, at: now() } as TaskforceLedgerEntry;
     const parsed = taskforceLedgerEntrySchema.safeParse(entry);
@@ -375,6 +422,43 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     return { state: resumed || chain.paused ? load(taskforceId) : validated, entry: parsed.data };
   };
 
+  /** 사령관의 말 한마디 뒤의 연쇄. 상한에 닿으면 그 말에서 멈춘다. */
+  const chainAfterPost = (before: TaskforceState["chain"], commodoreId: string, seq: number, mentions: readonly string[], answered: number | undefined): TaskforceState["chain"] => {
+    const chain = { ...before, count: before.count + 1 };
+    if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
+      chain.paused = true;
+      chain.pause = { seq, targets: mentions.filter((id) => id !== commodoreId) };
+    } else if (chain.pause && answered === chain.pause.seq) {
+      // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
+      chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== commodoreId) };
+    }
+    return chain;
+  };
+
+  const receiptOf = (taskforceId: string, opId: string, input?: Parameters<TaskforceStore["appendOnce"]>[2]): number | null => {
+    const raw = readContainedFile(path.join(base, taskforceId, RECEIPTS_FILE), "receipts");
+    if (!raw?.includes(opId)) return null;
+    let seq: number | null = null;
+    for (const line of raw.split("\n")) {
+      if (!line.includes(opId)) continue;
+      try { const row = JSON.parse(line) as { op?: unknown; seq?: unknown }; if (row.op === opId && typeof row.seq === "number") seq = row.seq; } catch { /* 적다 만 줄 */ }
+    }
+    if (seq === null) return null;
+    const entry = readLedgerFile(taskforceId).find((row) => row.seq === seq);
+    if (entry?.speaker.kind !== "commodore") return null;
+    if (input && ("commodoreId" in input
+      ? entry.text || entry.speaker.commodoreId !== input.commodoreId || JSON.stringify(entry.actions) !== JSON.stringify(input.actions)
+      : entry.text !== input.text || JSON.stringify(entry.speaker) !== JSON.stringify(input.speaker))) return null;
+    // 원장까지 적고 꺼졌으면 상태가 한 줄 뒤처져 있다.
+    const state = load(taskforceId);
+    if (state.lastSeq < seq) {
+      const chain = entry.text ? chainAfterPost(state.chain, entry.speaker.commodoreId, seq, entry.mentions, entry.replyTo ?? entry.respondingTo) : state.chain;
+      commit(taskforceId, { ...state, lastSeq: seq, chain, counts: { ...state.counts, commodore: state.counts.commodore + (entry.text ? 1 : 0) } }, "ledger");
+      if (chain.paused && !state.chain.paused) appendSystem(taskforceId, "chain-paused", "");
+    }
+    return seq;
+  };
+
   const appendEntry: TaskforceStore["append"] = (taskforceId, input, clientSendId) =>
     appendToState(load(taskforceId), input, clientSendId);
 
@@ -385,14 +469,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
   const summaryOf = (state: TaskforceState): TaskforceSummary => {
     const preview = lastEntries.get(state.id) ?? readLedgerFile(state.id).at(-1) ?? null;
     if (preview !== undefined && preview !== null) lastEntries.set(state.id, preview);
-    return {
-      id: state.id, name: state.name, topic: state.topic, members: [...state.members],
-      lastSeq: state.lastSeq, createdAt: state.createdAt,
-      counts: { ...(state.counts ?? { person: 0, commodore: 0 }) },
-      judging: state.chain.paused ? [] : [...(state.judging?.judging ?? [])],
-      chainPaused: state.chain.paused,
-      ...(preview ? { preview: { seq: preview.seq, at: preview.at, text: preview.text, speaker: preview.speaker } } : {}),
-    };
+    return taskforceSummary(state, preview);
   };
 
   const availableTaskforces = (onSkipped?: () => void): readonly string[] => {
@@ -435,30 +512,43 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     },
     readLedger(taskforceId, pageOptions) {
       load(taskforceId);
-      const limit = Math.max(1, Math.min(MAX_TASKFORCE_LEDGER_PAGE, pageOptions?.limit ?? DEFAULT_TASKFORCE_LEDGER_PAGE));
-      const entries = readLedgerFile(taskforceId);
-      const before = pageOptions?.before;
-      const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
-      return { entries: scoped.slice(Math.max(0, scoped.length - limit)), hasMore: scoped.length > limit };
+      return ledgerPage(readLedgerFile(taskforceId), pageOptions);
     },
     pending(taskforceId, commodoreId) {
       const state = load(taskforceId);
-      const through = state.readSeq[commodoreId] ?? 0;
-      const entries = readLedgerFile(taskforceId).filter((entry) => entry.seq > through);
-      // 취소한 지목은 재기동·다른 깨움에도 되살리지 않는다. 읽음 커서의 연속성을 위해
-      // 원문 위치는 남기고, 재개한 지목만 그 자리에서 일반 발언으로 판단한다.
-      if (!entries.some((entry) => entry.deferred)) return entries;
-      const resumed = new Set<number>();
-      for (const entry of entries) {
-        if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") resumed.clear();
-        if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.replyTo && entry.mentions.includes(commodoreId)) {
-          resumed.add(entry.replyTo);
-        }
-        // 단일 지목에 이미 게시했다면 명시적인 인용이 없어도 재전달하지 않는다.
-        const answered = entry.replyTo ?? entry.respondingTo;
-        if (answered && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId && entry.text) resumed.delete(answered);
-      }
-      return entries.map((entry) => entry.deferred && resumed.has(entry.seq) ? { ...entry, deferred: false } : entry);
+      return pendingEntries(state, readLedgerFile(taskforceId), commodoreId);
+    },
+    entriesAfter(taskforceId, seq) {
+      load(taskforceId);
+      return readLedgerFile(taskforceId).filter((entry) => entry.seq > seq);
+    },
+    appendOnce(taskforceId, opId, input) {
+      load(taskforceId);
+      const written = receiptOf(taskforceId, opId, input);
+      if (written !== null) return written;
+      // 자리를 먼저 적는다. 원장에 적기 전에 꺼지면 그 자리가 비어 있거나 다른 말이라 다시 적고, 적은 뒤에 꺼지면 같은 말을 찾아낸다.
+      const file = path.join(base, taskforceId, RECEIPTS_FILE);
+      if (readContainedFile(file, "receipts") === null && fs.existsSync(file)) throw new TaskforceStoreError("invalid_request");
+      fs.appendFileSync(file, `${JSON.stringify({ op: opId, seq: seqOf(taskforceId) + 1 })}\n`, { mode: 0o600 });
+      return ("commodoreId" in input
+        ? storeRef.appendActions(taskforceId, input.commodoreId, input)
+        : appendEntry(taskforceId, input))!.entry.seq;
+    },
+    receipt(taskforceId, opId) { return receiptOf(taskforceId, opId); },
+    adopt(taskforceId) {
+      forget(taskforceId);
+      const state = load(taskforceId);
+      broadcast({ op: "taskforce-state", taskforceId, state, change: "created" });
+      const last = readLedgerFile(taskforceId).at(-1);
+      if (last) { lastEntries.set(taskforceId, last); broadcast({ op: "taskforce-ledger", taskforceId, entry: last }); }
+    },
+    release(taskforceId, archive) {
+      load(taskforceId);
+      const dir = dirOf(taskforceId);
+      if (!dir) throw new TaskforceStoreError("unknown_taskforce");
+      fs.renameSync(dir, archive);
+      forget(taskforceId);
+      broadcast({ op: "taskforce-removed", taskforceId, moved: true });
     },
     create(input, clientSendId) {
       // 첫 질문과 지목까지 검증한 뒤에만 방을 만든다.

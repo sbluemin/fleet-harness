@@ -228,6 +228,7 @@ import {
   TASKFORCE_SURFACE_ID,
   TaskforceBody,
 } from "../../../../features/commodore/client/taskforce/taskforce.js";
+import { canJoinRoomOn, readRoomCommodores, taskforceCreateServer } from "../../../../features/commodore/client/taskforce/room-members.js";
 import {
   loadTaskforce,
   readTaskforce,
@@ -2208,7 +2209,7 @@ function subscribeFleetTaskforces(listener: () => void): () => void {
   const off = subscribeEveryMachine((server) => subscribeTaskforces(listener, server), listener);
   return () => { offActive(); off(); };
 }
-/** 원탁은 한 머신에 산다. 구성원도 그 머신의 사령관이다. */
+/** 원탁이 놓인 콘솔. 구성원은 함대의 어느 머신에나 산다. */
 const taskforceHome = (taskforceId: string): ServerStore | undefined =>
   worldMachines().find((server) => readTaskforces(server).some((row) => row.id === taskforceId));
 
@@ -2805,10 +2806,10 @@ export function openCreateTaskforce(options?: {
   readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((taskforceId: string) => void) | undefined;
 }): void {
-  // 원탁은 한 머신의 사령관끼리만 선다. 고른 사령관의 머신에서 만들고, 다른 머신의 묶음은 권하지 않는다.
-  const server = options?.preselectedMembers?.[0] ? serverOfCommodore(options.preselectedMembers[0]) : getActiveServer();
+  // 원탁은 함대 콘솔에 놓이고 어느 머신의 사령관이든 앉는다. 옛 버전 머신의 사령관은 그 머신의 원탁에만 앉는다.
+  const server = taskforceCreateServer(options?.preselectedMembers?.[0] ? serverOfCommodore(options.preselectedMembers[0]) : getActiveServer());
   standOn(server);
-  const here = (commodoreId: string) => serverOfCommodore(commodoreId) === server;
+  const here = (commodoreId: string) => readRoomCommodores().some((row) => row.commodoreId === commodoreId && canJoinRoomOn(server, row));
   requestTaskforceCreate({
     ...options,
     ...(options?.preselectedMembers ? { preselectedMembers: options.preselectedMembers.filter(here) } : {}),

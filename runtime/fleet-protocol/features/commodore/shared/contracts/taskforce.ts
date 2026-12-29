@@ -192,7 +192,15 @@ export type TaskforceEvent =
   | { readonly op: "taskforce-state"; readonly taskforceId: string; readonly state: TaskforceState; readonly change: TaskforceStateChange }
   | { readonly op: "taskforce-ledger"; readonly clientSendId?: string; readonly taskforceId: string; readonly entry: TaskforceLedgerEntry }
   | TaskforceJudgingEvent
-  | { readonly op: "taskforce-removed"; readonly taskforceId: string };
+  /** `moved`면 지워진 것이 아니라 함대 콘솔로 옮겨졌다. 번호는 그대로다. */
+  | { readonly op: "taskforce-removed"; readonly taskforceId: string; readonly moved?: true };
+
+/** 이 콘솔은 방의 성원을 다른 머신에서도 들이고, 함대 콘솔의 방에 자기 사령관을 보낸다. */
+export const TASKFORCE_FLEET_CAPABILITY = "taskforce-fleet-v1" as const;
+/** 409. 이 머신의 방은 함대 콘솔로 옮겨졌다. 같은 번호로 함대 콘솔에 있다. */
+export const TASKFORCE_MOVED = "taskforce_moved";
+/** 409. 함대에 든 머신이라 방은 함대 콘솔에서 만든다. */
+export const TASKFORCE_AT_FLEET = "taskforce_at_fleet";
 
 /** 라우트 이름 — Console 서버에는 `/api/v1/<이름>` 으로 걸린다. */
 export const TASKFORCE_ROUTE_NAMES = {

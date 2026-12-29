@@ -1,4 +1,3 @@
-import { getFleetMachines } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
@@ -10,7 +9,7 @@ import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TAS
 import { removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useAvatarBook, resolveMongleLook } from "../../../workspace/client/avatar-events.js";
+import { useAvatarBook, resolveMongleLook, withOtherBooks } from "../../../workspace/client/avatar-events.js";
 import { useConversationSurface } from "../../../workspace/client/conversation/conversation-surface-store.js";
 import { CaptionTipHost } from "../../../workspace/client/components/caption-actions.js";
 import { GroupContextMenu } from "../../../workspace/client/sidebar/group-context-menu.js";
@@ -22,8 +21,10 @@ import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
 import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
-import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
+import { commodoreSectionLabel } from "../commodore-list.js";
+import { canJoinRoomOn, otherServerOf, readRoomCommodores, type RoomCommodore, subscribeRoomCommodores, taskforceCreateServer, useFollowMembers, useOtherFaces, useRoomCommodores } from "./room-members.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
+import { readConversationDraft, saveConversationDraft } from "../conversation-draft.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile, type CommodoreOutgoingReference } from "../commodore-state.js";
@@ -46,7 +47,6 @@ import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
-import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -68,7 +68,7 @@ import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
-import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforces, subscribeTaskforceMoved, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
 import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceStack } from "./taskforce-stack.js";
@@ -163,7 +163,12 @@ function clearTaskforceImagePayloads(taskforceId: string, server?: ServerStore |
     if (payload.taskforceId === taskforceId) map.delete(imageId);
   }
 }
-subscribeTaskforceRemoved((taskforceId, server) => {
+subscribeTaskforceRemoved((taskforceId, server, movedTo) => {
+  // 쓰다 만 말도 새 방으로 따라간다.
+  if (movedTo) {
+    const key = `commodore:${taskforceId}`;
+    if (!readConversationDraft(movedTo, key).text) saveConversationDraft(movedTo, key, readConversationDraft(server, key));
+  }
   clearTaskforceImagePayloads(taskforceId, server);
   disposeCommodoreDraft(taskforceId, server);
 });
@@ -201,9 +206,15 @@ const taskforceAttachmentPort = (taskforceId: string, server: ServerStore | null
   },
 });
 const memberName = (id: string, language: string) => {
-  const row = readCommodoreList().find((row) => row.commodoreId === id);
+  const row = readRoomCommodores().find((row) => row.commodoreId === id);
   return row ? commodoreSectionLabel(row, language === "ko" ? "사령관" : "Commodore") : language === "ko" ? "사령관" : "Commodore";
 };
+
+/** 고를 사령관. 머신이 여럿이면 사는 머신도 보인다. */
+const candidateOf = (row: RoomCommodore, language: string): MemberPickerCandidate => ({
+  id: row.commodoreId, name: memberName(row.commodoreId, language),
+  ...(row.server ? { note: `${row.server.connection.label.get()}${row.away ? ` · ${taskforceT(language)("taskforce.away")}` : ""}` } : {}),
+});
 
 /**
  * TF 행의 우클릭 메뉴 — 사령관 행과 같은 자리에 서고, 삭제에 더해 사용자 섹션
@@ -291,8 +302,11 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   };
 }) {
   const language = useConsoleLocale(); const t = taskforceT(language);
-  const localCommodores = useCommodoreList();
-  const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? localCommodores.map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }));
+  const fleetCommodores = useRoomCommodores();
+  // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
+  useOtherFaces(fleetCommodores.map((row) => row.commodoreId));
+  const [host] = useState(() => adapter ? null : taskforceCreateServer());
+  const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
   const avatar = (id: string) => person(id)?.avatar ?? <CommodoreAvatar commodoreId={id} state="idle" size={28} label="" decorative />;
   const resolvedInitialTopic = (initialTopic ?? "").slice(0, MAX_TASKFORCE_TOPIC);
@@ -340,7 +354,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       if (askNow) input.initialQuestion = { text: question.trim(), mentions: selected };
       if (adapter) { await adapter.create(input); onClose(); }
       else {
-        const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined);
+        const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined, host);
         if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); }
       }
     } catch { setFailed(true); } finally { setBusy(false); }
@@ -377,7 +391,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
             onClose={() => setPicking(false)}
           />
         ) : null}
-        {getFleetMachines().length > 1 ? <small>{t("taskforce.oneMachine")}</small> : null}
+        {!adapter && fleetCommodores.some((row) => !canJoinRoomOn(host, row)) ? <small>{t("taskforce.oldMachine")}</small> : null}
       </fieldset>
       <label>{t("taskforce.name")}<input required maxLength={MAX_TASKFORCE_NAME} value={name} placeholder={t("taskforce.namePlaceholder")} onChange={(event) => { setEditedName(true); setName(event.target.value); }} /></label>
       <div className="taskforce-create-mode" role="group" aria-label={t("taskforce.createMode")}>
@@ -421,6 +435,15 @@ export function TaskforceHost() {
     openTaskforce(mobile);
     releaseMobileTaskforce();
   }, [mobile, viewMode, releaseMobileTaskforce]);
+  useEffect(() => {
+    // 보고 있던 방이 함대 콘솔로 옮겨지면 같은 자리에서 새 방을 이어 본다.
+    return subscribeTaskforceMoved((id, from) => {
+      if (getActiveServer() !== from) return;
+      const surface = getConversationSurface();
+      const destination = getMobileDestination();
+      if ((surface?.surfaceId === SURFACE && idOf(surface.params) === id) || (destination.kind === "taskforce" && destination.id === id)) openTaskforce(id, { focusComposer: false });
+    });
+  }, []);
   useEffect(() => {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
     if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
@@ -539,7 +562,7 @@ function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonl
 function useActionTargets(commodoreIds: readonly string[], language: string): (commodoreId: string | undefined, action: TaskforceAction) => ReturnType<typeof objectiveTarget> {
   const archive = useArchivedObjectiveTitles();
   const key = [...new Set(commodoreIds)].sort().join(",");
-  useEffect(() => { for (const commodoreId of key ? key.split(",") : []) loadFinishedObjectives(commodoreId); }, [key]);
+  useEffect(() => { for (const commodoreId of key ? key.split(",") : []) loadFinishedObjectives(commodoreId, otherServerOf(commodoreId)); }, [key]);
   const version = useSyncExternalStore(subscribeVersion, readVersion, readVersion);
   return useMemo(() => {
     const t = getCommodoreT(language === "ko" ? "ko" : "en");
@@ -547,10 +570,11 @@ function useActionTargets(commodoreIds: readonly string[], language: string): (c
     const indexOf = (commodoreId: string): CommodoreObjectiveIndex => {
       let index = indexes.get(commodoreId);
       if (!index) {
-        const board = readTheater(commodoreId);
+        const server = otherServerOf(commodoreId);
+        const board = readTheater(commodoreId, server);
         index = {
           live: board.objectives,
-          finished: finishedObjectivesLoaded(commodoreId) ? finishedObjectives(commodoreId) : null,
+          finished: finishedObjectivesLoaded(commodoreId, server) ? finishedObjectives(commodoreId, server) : null,
           archived: board.loaded ? archive(commodoreId) : null,
         };
         indexes.set(commodoreId, index);
@@ -751,7 +775,8 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
   const cursor = useTaskforceCursor(id);
-  const commodores = useCommodoreList();
+  const commodores = useRoomCommodores();
+  useFollowMembers(state?.members ?? []);
   const book = useAvatarBook();
   const activeServer = useOptionalActiveServerStore();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -810,9 +835,10 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   }, [id, onOpenReportDetail]);
   const actionTarget = useActionTargets(entries.flatMap((entry) => entry.actions?.length && entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []), language);
   const speaker = useCallback((commodoreId: string): ConversationSpeaker => {
-    const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId));
+    const key = commodoreAvatarKey(commodoreId);
+    const look = resolveMongleLook(withOtherBooks(book, key), key);
     return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } };
-  }, [book, language]);
+  }, [book, commodores, language]);
 
   const expandReply = useCallback((seq: number) => {
     const target = supersedes.foldedEntryToTarget.get(seq);
@@ -936,17 +962,12 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives } } : {}),
       ...(entry.images?.length ? {
         attachments: entry.images.map((image) => {
-          const imagePath = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
-          const resolvedUrl = (activeServer ?? getActiveServer())?.mediaUrl(imagePath) ?? `${getConsoleRouteBase()}${imagePath}`;
-          return {
-            preview: {
-              id: image.id,
-              url: resolvedUrl,
-            },
-          };
+          // 서버 주소는 그리는 쪽이 붙인다.
+          const url = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
+          return { preview: { id: image.id, url } };
         }),
       } : {}) }];
-  }, [actionsByReply, actionTarget, activeServer, id, language, lastSeenSeq, speaker, t]);
+  }, [actionsByReply, actionTarget, id, language, lastSeenSeq, speaker, t]);
 
   const items = useMemo<readonly AgentConversationEntry[]>(() => {
     const out: AgentConversationEntry[] = [];
@@ -1248,7 +1269,7 @@ export interface TaskforceDetailsProps {
 }
 export function TaskforceDetails({ id, tab, language, onOpenCommodore }: TaskforceDetailsProps) {
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
-  const commodores = useCommodoreList(); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const commodores = useRoomCommodores(); useOtherFaces(commodores.map((row) => row.commodoreId)); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (tab === "settings") { setAdding(false); setRemoving(null); }
@@ -1267,7 +1288,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
     <div className="taskforce-overview">
       {tab === "members" && editingTopic ? <span className="taskforce-editing-topic">{t("taskforce.editingTopic")}</span> : null}
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}
-      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" aria-label={t("taskforce.activity.openCommodore", { name: memberName(member, language) })} onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong>{onOpenCommodore ? <span className="taskforce-member-chat">{t("taskforce.chat")}<MobileIcon name="right" size={16} /></span> : null}</button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
+      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member} data-away={commodores.find((row) => row.commodoreId === member)?.away || undefined}><button type="button" className="taskforce-member-open" aria-label={t("taskforce.activity.openCommodore", { name: memberName(member, language) })} onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong>{onOpenCommodore ? <span className="taskforce-member-chat">{t("taskforce.chat")}<MobileIcon name="right" size={16} /></span> : null}</button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId) && canJoinRoomOn(getActiveServer(), row)).map((row) => candidateOf(row, language))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
       {tab !== "members" ? <TaskforceChainLimitRow value={state.chain.limit} language={language} onChange={(chainLimit) => void run("update", { chainLimit })} /> : null}
     </div>
     {(tab === "overview" || tab === "settings") && snapshot.hasMore ? <button type="button" className="taskforce-link" disabled={busy} onClick={() => { setBusy(true); void loadTaskforce(id, true).finally(() => setBusy(false)); }}>{t("taskforce.older")}</button> : null}
@@ -1373,7 +1394,7 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   },
   subscribe: (listener) => {
     const off = subscribeTaskforces(listener);
-    const offList = subscribeCommodoreList(listener);
+    const offList = subscribeRoomCommodores(listener);
     const offActivity = subscribeTaskforceActivityPanel(listener);
     return () => { off(); offList(); offActivity(); };
   },

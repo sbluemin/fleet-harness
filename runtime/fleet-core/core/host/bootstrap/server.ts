@@ -52,6 +52,7 @@ import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
+import { TASKFORCE_FLEET_CAPABILITY } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
@@ -2764,7 +2765,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const payload: ApiContractInfo = {
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id, version },
-      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, MACHINE_RELAY_CAPABILITY, FLEET_LINK_CAPABILITY],
+      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, MACHINE_RELAY_CAPABILITY, FLEET_LINK_CAPABILITY, TASKFORCE_FLEET_CAPABILITY],
     };
     const body = JSON.stringify(payload);
     res.writeHead(200, withSecurityHeaders({
@@ -4211,14 +4212,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 이 콘솔의 사령관을 함대의 제독에게 내준다. 관리 데스크톱이 연 연결만 받고, 짝지은 기기의 요청은 여기에 닿지 못한다.
       const fleetServe = createFleetServe({
         dataDir: path.join(durablePaths.dir, "admiral"), commodores: commodore.admiralBridge, objectives: admiralObjectives,
-        events: consoleFeaturePorts.events, recordFailure,
+        events: consoleFeaturePorts.events, rooms: commodore.rooms.machine, recordFailure,
       });
       upgradeRegistry.register(DESKTOP_FLEET_PATH, ({ req, socket, head }) =>
         isLoopbackListener(req) && isManagingDesktopProcess(req) && fleetServe.handleUpgrade(req, socket, head));
       featureCleanupCallbacks.add(() => fleetServe.dispose());
       const admiralFleet = createAdmiralFleet({
         dataDir: path.join(durablePaths.dir, "admiral"), machines: machineRelay.links,
-        commodores: commodore.admiralBridge, objectives: admiralObjectives, recordFailure,
+        commodores: commodore.admiralBridge, objectives: admiralObjectives, rooms: commodore.rooms.home, recordFailure,
       });
       featureCleanupCallbacks.add(() => admiralFleet.dispose());
       const admiralFeature = createAdmiralFeature({

@@ -39,6 +39,8 @@ import { createConsoleIsolatedAgentHost, createConsoleResidentAgentHost, type Co
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
 import { commodoreChatState, createCommodoreStore, type DelegationRoute } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
+import { createRoomHome } from "./taskforce/fleet-home.js";
+import { createRoomMachine } from "./taskforce/fleet-machine.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
 import { createDeckSpeech, type DeckTurn } from "./deck-speech.js";
@@ -150,8 +152,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const releaseSidebarChannel = deps.events.registerSseChannel(COMMODORE_SIDEBAR_CHANNEL);
   const agent = createConsoleResidentAgentHost(deps.agent);
   const isolatedAgent = createConsoleIsolatedAgentHost(deps.agent);
+  let rooms: { readonly home: ReturnType<typeof createRoomHome>; readonly machine: ReturnType<typeof createRoomMachine> } | undefined;
   const emit = (event: CommodoreEvent | TaskforceEvent) => {
     deps.events.publish(COMMODORE_CHANNEL, event);
+    if (event.op === "state") rooms?.home.namesChanged();
   };
   const plugins = createCommodorePlugins({
     ...(deps.listPluginHomes ? { listPluginHomes: deps.listPluginHomes } : {}),
@@ -223,10 +227,35 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   const taskforce = createTaskforceFeature({
     consoleDataDir: deps.paths.consoleDataDir, events: deps.events, http: deps.http, security: deps.security,
-    isKnownCommodore: (id) => entities.ids().includes(id),
+    isKnownCommodore: (id) => entities.ids().includes(id) || rooms?.home.far(id) !== undefined,
     resolveGlobalPlugin,
     onDeleted: forgetTaskforceRow,
+    fleet: {
+      canJoin: (id) => entities.ids().includes(id) || rooms?.home.far(id)?.capable === true,
+      createsAtFleet: () => rooms?.machine.createsAtFleet() === true,
+      isMoved: (id) => rooms?.machine.isMoved(id) === true,
+      names: () => rooms?.home.names() ?? {},
+    },
   });
+  const isLocal = (id: string) => entities.dirOf(id) !== null;
+  const roomDeps = { consoleDataDir: deps.paths.consoleDataDir, isLocal, ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}) };
+  /** 함대의 방. 이 콘솔의 방을 다른 머신의 사령관에게 잇고, 이 콘솔의 사령관을 함대 콘솔의 방에 잇는다. */
+  rooms = {
+    home: createRoomHome({
+      ...roomDeps, store: taskforce.store, aliasOf: (id) => store.read(id)?.alias,
+      judging: { read: (id) => supervisor.taskforceJudging.read(id), report: (...args) => supervisor.taskforceJudging.report(...args) },
+    }),
+    machine: createRoomMachine({
+      ...roomDeps, local: taskforce.store,
+      isBusy: (id) => supervisor.taskforceBusy(id),
+      judging: {
+        read: (id, members) => supervisor.taskforceJudging.read(id, members),
+        peers: (id, judging) => supervisor.taskforceJudging.report(id, (rooms!.machine.taskforces.read(id)?.members ?? []).filter((member) => !isLocal(member)), judging, Infinity),
+      },
+      requeue: (ids) => supervisor.requeueTaskforces(ids),
+    }),
+  };
+  const { home, machine } = rooms;
   const created = (commodoreId: string) => {
     deps.created?.(commodoreId);
     assignVillageSeats();
@@ -255,8 +284,19 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     ...(deps.voiceOf ? { voiceOf: deps.voiceOf } : {}),
     emit,
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
-    taskforce: taskforce.store,
-    onTaskforceEvent: (event) => emit(event),
+    taskforce: machine.taskforces,
+    farCommodore: (id) => {
+      const row = home.far(id);
+      if (row) return { alias: row.alias ?? row.label, live: row.live };
+      const alias = machine.nameOf(id);
+      return alias ? { alias, live: true } : undefined;
+    },
+    onTaskforceEvent: (event) => {
+      // 함대 콘솔의 방은 그 콘솔의 화면이 그린다.
+      if (machine.taskforces.isFar(event.taskforceId)) return;
+      emit(event);
+      home.judgingChanged(event.taskforceId);
+    },
     ...(proposals ? { proposals: (commodoreId: string) => proposals!.forCommodore(commodoreId) } : {}),
   });
   noteProposal = (commodoreId, kind, status) => supervisor.noteProposal(commodoreId, kind, status);
@@ -434,6 +474,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       const result = await commodoreDeletion.remove(id, alias, language);
       try { taskforce.store.removeCommodoreFromAll(id); }
       catch (error) { console.warn(`[objectives] taskforce member cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
+      machine.leave(id);
       return result;
     },
   } : undefined;
@@ -550,6 +591,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     },
   });
   const apiRoutes = [...commodoreRoutes, ...taskforce.routes];
+  /** 방의 성원은 다른 머신에 살 수 있다. */
+  const labelOf = (id: string): string => store.read(id)?.alias ?? ownership.theaterSummaries(id)[0]?.label ?? home.far(id)?.label ?? "Commodore";
+  const acceptsMessage = (id: string): boolean => {
+    const row = home.far(id);
+    return row ? row.live && row.acceptsMessage : supervisor.acceptsMessage(id);
+  };
   return {
     host,
     /** 미전환 사이드바의 표시 facts. 세션 좌표·설정·기록은 내보내지 않는다. */
@@ -689,7 +736,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         return { askId: result.ask.id, repeated: result.repeated };
       },
       listTaskforces: () => {
-        const labelOf = (commodoreId: string) => store.read(commodoreId)?.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore";
         return taskforce.store.list().map((summary) => ({
           taskforceId: summary.id,
           name: summary.name,
@@ -697,7 +743,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           members: summary.members.map((commodoreId) => ({
             commodoreId,
             label: labelOf(commodoreId),
-            acceptsMessage: supervisor.acceptsMessage(commodoreId),
+            acceptsMessage: acceptsMessage(commodoreId),
           })),
           judging: [...summary.judging],
           chainPaused: summary.chainPaused === true,
@@ -712,7 +758,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const uniqueMentions = [...new Set(mentions)];
         if (uniqueMentions.some((id) => !state.members.includes(id))) throw new CommodoreStoreError("invalid_request");
         const targets = uniqueMentions.length ? uniqueMentions : state.members;
-        if (!targets.some((id) => supervisor.acceptsMessage(id))) throw new CommodoreStoreError("commodore_unavailable");
+        if (!targets.some(acceptsMessage)) throw new CommodoreStoreError("commodore_unavailable");
         const { state: next, entry } = appendAdmiralTaskforceDelegation(taskforce.store, taskforceId, { text, mentions: uniqueMentions, delegationId, images });
         return {
           taskforceId: next.id,
@@ -745,7 +791,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       readTaskforce: (taskforceId: string, options?: { readonly afterSeq?: number; readonly limit?: number; readonly stateOnly?: boolean }) => {
         const state = taskforce.store.read(taskforceId);
         if (!state) return null;
-        const labelOf = (commodoreId: string) => store.read(commodoreId)?.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore";
         const afterSeq = options?.afterSeq ?? 0;
         const limit = Math.min(Math.max(options?.limit ?? 60, 1), 200);
         const page = options?.stateOnly ? { entries: [], hasMore: false } : taskforce.store.readLedger(taskforceId, { limit });
@@ -781,6 +826,13 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const members = [...memberSet].map((commodoreId) => {
           const cState = store.read(commodoreId);
           const run = supervisor.status(commodoreId);
+          const away = home.far(commodoreId);
+          if (away) return {
+            commodoreId, label: labelOf(commodoreId), inRoom: state.members.includes(commodoreId),
+            phase: away.live ? away.phase : "off" as const, acceptsMessage: acceptsMessage(commodoreId), readSeq: state.readSeq[commodoreId] ?? 0,
+            openAsks: away.openAsks.map((ask) => ({ ...ask, commodoreId, commodoreAlias: labelOf(commodoreId) })),
+            unreadAnsweredTfAsks: away.unreadAnsweredTaskforceIds?.includes(taskforceId) ? 1 : 0,
+          };
           const openAsks = (cState?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
             id: ask.id,
             ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
@@ -828,6 +880,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     routes: apiRoutes,
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,
+    rooms: { home, machine },
     sync: () => { restored = true; assignVillageSeats(); supervisor.sync("restart"); },
     /** 응답 말투가 바뀌었다 — 진행 중인 턴은 끊지 않고 다음 턴을 새 세션으로 연다(모델 변경과 같은 경로). */
     replaceSessionNext: (commodoreId: string) => supervisor.replaceSessionNext(commodoreId),
@@ -843,6 +896,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     async dispose() {
       if (disposed) return;
       disposed = true;
+      home.dispose();
+      machine.dispose();
       try { admiralMailbox.dispose(); await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
     },
   };

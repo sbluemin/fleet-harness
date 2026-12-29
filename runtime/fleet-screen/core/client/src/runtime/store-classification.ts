@@ -43,6 +43,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "features/execution/client/composer-primitives/attachment-store.ts": "모듈 가변 상태 없는 첨부 상태 팩토리(인스턴스는 서버별 초안 스토어 소유)",
   "features/objectives/client/member-run-state.ts": "목표와 구성원의 현재 활동을 받아 표시 상태만 계산하는 순수 함수",
   "features/the-world/client/village-aura-state.ts": "마을 작업 상태 오라 순수 팔레트·분류 유틸리티(모듈 가변 상태 없음)",
+  "features/commodore/client/taskforce/room-members.ts": "머신마다의 목록을 읽어 방의 성원을 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 구독자 집합만 있음)",
   "features/workspace/client/command-board/command-board-fleet.ts": "머신마다의 상점을 읽어 모으는 훅(값은 각 서버의 상점이 보유하고, 여기에는 바뀌지 않은 결과의 재사용만 있음)",
   "features/updates/client/release-state.ts": "릴리스 노트 키 순수 계산 함수(상태는 core:console-state 보유)",
 };

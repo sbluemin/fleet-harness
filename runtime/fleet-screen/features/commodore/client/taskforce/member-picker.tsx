@@ -6,6 +6,8 @@ import { CommodoreAvatar } from "../commodore-avatar.js";
 export interface MemberPickerCandidate {
   readonly id: string;
   readonly name: string;
+  /** 이름 옆에 흐리게 붙는 말. 사는 머신을 적는다. */
+  readonly note?: string;
   readonly avatar?: ReactNode;
 }
 
@@ -245,6 +247,7 @@ export function MemberPicker({ anchor, candidates, searchPlaceholder, emptyText,
             >
               {row.avatar ?? <CommodoreAvatar commodoreId={row.id} state="idle" size={28} label="" decorative />}
               <span>{row.name}</span>
+              {row.note ? <small className="taskforce-picker-note">{row.note}</small> : null}
             </button>
           )) : <p className="taskforce-picker-empty">{emptyText}</p>}
         </div>

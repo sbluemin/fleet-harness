@@ -30,6 +30,8 @@ import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/co
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { TaskforceStore } from "./taskforce/store.js";
+import type { MemberTaskforces, RoomPosted } from "./taskforce/fleet-machine.js";
+import type { RoomJudging, RoomJudgings } from "./taskforce/fleet-link.js";
 import { contextWindowForModel, noteResidentUsage, refreshResidentContext, type ResidentContext } from "../../execution/host/agent/resident-events.js";
 import { delegationHeadline } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreCompactAt, EMPTY_RUN_TOTALS, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreRunTurn, type CommodoreTranscriptEntry, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -96,7 +98,9 @@ export interface CommodoreSupervisorDeps {
    * TaskForce 원장 — 판단·깨움 런타임. 없으면 TF 깨움·판단을 모두 쉬고 TF 도구는 거절한다.
    * 저장소는 판단 대상 항목·chain·readSeq의 주인이고, 여기서 깨움·판단 상태만 얹는다.
    */
-  readonly taskforce?: TaskforceStore;
+  readonly taskforce?: TaskforceStore | MemberTaskforces;
+  /** 함대의 다른 머신에 사는 사령관. 이 콘솔 하나만 쓰면 없다. */
+  readonly farCommodore?: (commodoreId: string) => { readonly alias?: string; readonly live: boolean } | undefined;
   /** `commodore` 채널로 나가는 TF 사건 — 화면이 판단 중 표시를 그린다. */
   readonly onTaskforceEvent?: (event: TaskforceEvent) => void;
   /** 이 사령관의 설명 제안 도구. 없으면 그 제안 도구를 싣지 않는다. */
@@ -145,6 +149,16 @@ export interface CommodoreSupervisor {
   stopForDeletion(commodoreId: string): Promise<void>;
   /** 실험 기능을 다시 읽어 자동 운영할 사령관을 세운다. */
   sync(reason?: string): void;
+  /** 방에서 누가 판단 중이고 어떻게 끝났는지. 다른 머신의 성원 것은 그 머신이 알려 준다. */
+  readonly taskforceJudging: {
+    read(taskforceId: string, members?: ReadonlySet<string>): RoomJudgings;
+    /** `known` 뒤에 온 지목은 그 머신이 아직 모르므로 남긴다. */
+    report(taskforceId: string, members: Iterable<string>, judging: RoomJudgings, known: number): void;
+  };
+  /** 이 방의 말을 읽고 답하는 중인 사령관이 있다. */
+  taskforceBusy(taskforceId: string): boolean;
+  /** 방을 새로 받았다. 읽지 않은 말이 있으면 판단으로 깨운다. */
+  requeueTaskforces(commodoreIds: readonly string[]): void;
   /** 설명 제안이 결말 났다. 실행 중이 아니면 깨우지 않는다 — 제안 목록 도구가 결말을 남긴다. */
   noteProposal(commodoreId: string, kind: "description-proposal", outcome: string): void;
   /** 수동 메모리 정리를 요청한다 — 유휴면 즉시 시작, 바쁘면 다음 유휴 기회에 실행, 후보 없거나 미지원이면 모델 호출 없이 종료. */
@@ -303,7 +317,8 @@ interface Runner extends ResidentContext {
   /** 지금 턴에 새로 전달된 판단 대상만 담는다. 읽은 이력과 인용문은 제외한다. */
   tfJudgedSeqs?: ReadonlyMap<string, readonly number[]>;
   /** 도는 턴에 TF 원장에 남긴 말 — 성공한 턴이 보드 쓰기 묶음을 그 말 아래에 덧붙인다. */
-  tfPosts: { readonly taskforceId: string; readonly seq: number }[];
+  /** 끊긴 동안 한 말은 `after`에 부탁 번호를 두고, 자리는 아직 없다. */
+  tfPosts: { readonly taskforceId: string; readonly seq: number; readonly after?: string }[];
   turnSent: Set<string>;
   /** 이번 턴에 실은 메시지만 보드 도구가 복사할 수 있다. 대기·과거 메시지는 권한이 아니다. */
   turnMessages: readonly QueuedMessage[];
@@ -499,6 +514,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       });
     }
   };
+  /** 함대 콘솔에 있는 방의 그림을 브리핑에 붙이려면 먼저 받아 온다. */
+  const withFarImages = (tool: ConsoleMcpTool): ConsoleMcpTool => {
+    const { taskforce } = deps;
+    if (!taskforce || !("isFar" in taskforce)) return tool;
+    return { ...tool, execute: async (...args) => {
+      const ids = [...new Set(JSON.stringify(args[0] ?? null).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gu) ?? [])];
+      if (ids.length && taskforce.list().some((row) => taskforce.isFar(row.id))) await taskforce.fetchImages(ids);
+      return tool.execute(...args);
+    } };
+  };
   const boardTools = (runner: Runner, taskforceRefs?: TaskforceRefRegistry): readonly ConsoleMcpTool[] => {
     const readBriefImages: CommodoreAttachmentReader = (ids) => {
       const board = deps.board();
@@ -532,7 +557,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       stopping,
     };
     return [
-      ...(deps.board()?.tools(runner.commodoreId, boardTurn) ?? []).map((tool) => runner.board?.attribute(tool, boardTurn) ?? tool),
+      ...(deps.board()?.tools(runner.commodoreId, boardTurn) ?? []).map((tool) => runner.board?.attribute(tool, boardTurn) ?? tool).map(withFarImages),
       ...(deps.managementTools?.(runner.commodoreId, managementTurn) ?? []),
     ];
   };
@@ -828,8 +853,14 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const accountRevision = deps.accountRevision?.(coordinates.model) ?? 0;
     const taskforce = deps.taskforce;
     const taskforceRefs = taskforce
-      ? createTaskforceRefRegistry({ commodoreId: runner.commodoreId, store: deps.store, taskforce, counters: taskforceCountersFor(runner.commodoreId) })
+      ? createTaskforceRefRegistry({ commodoreId: runner.commodoreId, store: aliases, taskforce, counters: taskforceCountersFor(runner.commodoreId) })
       : undefined;
+    /** 끊긴 동안 한 말도 한 말이다. 침묵으로 적지 않고, 이 턴의 보드 쓰기를 그 말에 잇는다. */
+    const noteQueued = (taskforceId: string, posted: RoomPosted) => {
+      if (!("queued" in posted)) return;
+      if (runner.phase === "turn" && !runner.queryActive) runner.tfPosts.push({ taskforceId, seq: 0, after: posted.after });
+      recordTfOutcome(taskforceId, runner.commodoreId, "spoke", runner.tfJudgedSeqs?.get(taskforceId)?.at(-1));
+    };
     const session: CommodoreSession = createCommodoreSession({
       commodoreId: runner.commodoreId, cwd, theaterLabel: deps.store.read(runner.commodoreId)?.alias ?? "Commodore", language, ...(voice ? { voice } : {}), theaterRoot: cwd, theaters: () => deps.theaterIds(runner.commodoreId).map((theaterId) => { const theater = deps.theater(runner.commodoreId, theaterId); return { theaterId, label: theater?.label ?? theaterId, root: theater?.root ?? null }; }), agent: deps.agent, store: deps.store, coordinates: { model, ...(coordinates.effort ? { effort: coordinates.effort } : {}), ...(compactAt === null ? {} : { compactAt }), ...(coordinates.speed ? { speed: coordinates.speed } : {}) },
       boardTools: boardTools(runner, taskforceRefs), now,
@@ -839,12 +870,21 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       ...(deps.proposals ? { proposals: deps.proposals(runner.commodoreId) } : {}),
       requestMemoryConsolidation: () => consolidator.requestManual(runner.commodoreId),
       ...(taskforce ? { taskforce: {
-        list: taskforce.list, read: taskforce.read, readLedger: taskforce.readLedger,
+        list: () => { if ("isFar" in taskforce) taskforce.assertReachable(runner.commodoreId); return taskforce.list(); },
+        read: (id) => {
+          const state = taskforce.read(id);
+          if (!state && "isFar" in taskforce) taskforce.assertReachable(runner.commodoreId, id);
+          return state;
+        },
+        readLedger: taskforce.readLedger,
         append: (id, input) => {
           // 표시용 추정은 이 세션이 실제로 받은 단일 항목에만 한정한다. replyTo는 다음 깨움의 인용을 바꾼다.
           const targets = runner.resident.session === session ? runner.tfJudgedSeqs?.get(id) : undefined;
-          return taskforce.append(id, input.replyTo === undefined && targets?.length === 1
-            ? { ...input, respondingTo: targets[0]! } : input);
+          const said = input.replyTo === undefined && targets?.length === 1
+            ? { ...input, respondingTo: targets[0]! } : input;
+          if (!("isFar" in taskforce)) return taskforce.append(id, said);
+          const posted = taskforce.append(id, said);
+          return posted instanceof Promise ? posted.then((result) => { noteQueued(id, result); return result; }) : (noteQueued(id, posted), posted);
         },
       } } : {}),
       ...(taskforceRefs ? { taskforceRefs } : {}),
@@ -1040,13 +1080,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     try { deps.taskforce?.saveJudging(taskforceId, snapshot); }
     catch (error) { console.warn(`[objectives] taskforce judging persist failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  /** 함대 콘솔의 방에서 다른 콘솔에 사는 성원. 그 판단은 그쪽이 알려 준다. */
+  const judgedElsewhere = (taskforceId: string, member: string): boolean =>
+    !!deps.taskforce && "isFar" in deps.taskforce && deps.taskforce.isFar(taskforceId) && deps.store.read(member) === null;
   const judgingAdd = (taskforceId: string, member: string, seq: number, reviewing = false) => {
-    if (!isTfMember(taskforceId, member)) return;
+    if (!isTfMember(taskforceId, member) || judgedElsewhere(taskforceId, member)) return;
     let members = tfJudging.get(taskforceId);
     if (!members) { members = new Map(); tfJudging.set(taskforceId, members); }
     const current = members.get(member);
     if (current && (current.seq > seq || (current.seq === seq && (current.reviewing || !reviewing)))) return;
-    members.set(member, { seq, reviewing, blocksPeers: current?.seq === seq ? current.blocksPeers : true });
+    members.set(member, { seq, reviewing, blocksPeers: current?.seq === seq ? current.blocksPeers : deps.farCommodore?.(member)?.live !== false });
     tfOutcomes.get(taskforceId)?.delete(member);
     publishTfJudging(taskforceId);
   };
@@ -1055,6 +1098,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (tfJudging.get(taskforceId)?.delete(member)) publishTfJudging(taskforceId);
   };
   const recordTfOutcome = (taskforceId: string, member: string, outcome: "spoke" | "silent" | "failed", through: number | undefined) => {
+    if (judgedElsewhere(taskforceId, member)) return;
     if (!isTfMember(taskforceId, member)) { judgingDropQuiet(taskforceId, member); return; }
     const members = tfJudging.get(taskforceId);
     const current = members?.get(member);
@@ -1111,7 +1155,33 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     catch { return []; }
   };
 
-  const tfAliasOf = (id: string): string => deps.store.read(id)?.alias ?? id;
+  /** 방의 동료는 다른 머신에 살 수 있다. */
+  const aliases = { read: (id: string) => deps.store.read(id) ?? deps.farCommodore?.(id) ?? null };
+  const tfAliasOf = (id: string): string => aliases.read(id)?.alias ?? id;
+  const readJudging = (taskforceId: string, members?: ReadonlySet<string>): RoomJudgings => {
+    const rows: Record<string, RoomJudging> = {};
+    for (const [member, outcome] of tfOutcomes.get(taskforceId) ?? []) if (!members || members.has(member)) rows[member] = { outcome };
+    for (const [member, row] of tfJudging.get(taskforceId) ?? []) if (!members || members.has(member)) rows[member] = { ...rows[member], ...row };
+    return rows;
+  };
+  /** 다른 머신이 알려 준 판단. `known` 뒤에 온 지목은 그 머신이 아직 모르므로 남긴다. */
+  const reportJudging = (taskforceId: string, members: Iterable<string>, judging: RoomJudgings, known: number) => {
+    const before = JSON.stringify(readJudging(taskforceId));
+    const rows = tfJudging.get(taskforceId) ?? new Map<string, { seq: number; reviewing: boolean; blocksPeers: boolean }>();
+    tfJudging.set(taskforceId, rows);
+    const outcomes = tfOutcomes.get(taskforceId) ?? new Map<string, NonNullable<RoomJudging["outcome"]>>();
+    tfOutcomes.set(taskforceId, outcomes);
+    for (const member of members) {
+      const current = rows.get(member);
+      const { seq, reviewing = false, blocksPeers = false, outcome } = judging[member] ?? {};
+      if (current && current.seq > known) { current.blocksPeers &&= known >= 0; continue; }
+      if (seq !== undefined) rows.set(member, { seq, reviewing, blocksPeers });
+      else rows.delete(member);
+      if (outcome) outcomes.set(member, outcome);
+      else outcomes.delete(member);
+    }
+    if (JSON.stringify(readJudging(taskforceId)) !== before) publishTfJudging(taskforceId);
+  };
 
   /** 같은 턴의 성공한 보드 쓰기 — 단건 `objectiveId`와 다건 `archived`/`restored`를 모두 모은다. 새 쪽부터 걷는다. */
   const collectTurnBoardWrites = (commodoreId: string, afterSeq: number): TaskforceAction[] => {
@@ -1889,7 +1959,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             for (let at = 0; at < writes.length; at += 8) {
               const actions = writes.slice(at, at + 8);
               for (const post of runner.tfPosts) {
-                try { deps.taskforce.appendActions(post.taskforceId, runner.commodoreId, { actions, replyTo: post.seq }); }
+                try { deps.taskforce.appendActions(post.taskforceId, runner.commodoreId, { actions, replyTo: post.seq, ...(post.after ? { after: post.after } : {}) }); }
                 catch (error) { console.warn(`[objectives] taskforce actions append failed: ${error instanceof Error ? error.message : String(error)}`); }
               }
             }
@@ -2278,6 +2348,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   if (deps.taskforce) cleanups.push(deps.taskforce.subscribe((event) => {
     if (disposed) return;
     const taskforce = deps.taskforce!;
+    // 함대 콘솔로 옮긴 방의 판단은 새 방으로 이어진다.
+    if (event.op === "taskforce-removed" && event.moved) return;
     if (event.op === "taskforce-removed") { tfJudging.delete(event.taskforceId); tfOutcomes.delete(event.taskforceId); return; }
     if (event.op === "taskforce-state") { pruneTfJudging(event.taskforceId, event.state.members); return; }
     if (event.op !== "taskforce-ledger") return;
@@ -2321,6 +2393,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 같은 턴에 말한 기록 — 성공한 턴이 보드 쓰기 묶음을 그 말 아래에 덧붙인다.
     if (entry.speaker.kind === "commodore") {
       const runner = runners.get(entry.speaker.commodoreId);
+      // 같은 턴에 끊겼다 이어져 이제야 적힌 말이면 이미 세어 두었다.
+      const queued = runner?.tfPosts.findIndex((post) => post.after && post.taskforceId === event.taskforceId) ?? -1;
+      if (queued >= 0) runner!.tfPosts.splice(queued, 1);
       if (runner?.phase === "turn" && !runner.queryActive) runner.tfPosts.push({ taskforceId: event.taskforceId, seq: entry.seq });
     }
   }));
@@ -2537,6 +2612,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       await clears.get(commodoreId);
     },
     sync,
+    taskforceJudging: { read: readJudging, report: reportJudging },
+    taskforceBusy: (taskforceId: string) => [...runners.values()].some((runner) => !!runner.tfJudgedSeqs?.get(taskforceId)?.length),
+    requeueTaskforces(commodoreIds) {
+      for (const id of commodoreIds) { const runner = runners.get(id); if (runner && !runner.stopping) requeueTaskforce(runner); }
+    },
     noteProposal(commodoreId, kind, outcome) {
       const runner = runners.get(commodoreId);
       if (!runner) return;

@@ -5,7 +5,7 @@ import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase
 import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { refreshServerAttentionRoster } from "../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
-import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getActiveServer, getBoundActiveServerAccess, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
@@ -233,8 +233,16 @@ export function resolveMongleLook(current: AvatarBook | null, key: string): Reso
   return { base, tone: null, origin: base, stored: false };
 }
 
+/** 화면의 책에 없는 얼굴은 다른 머신의 사령관일 수 있다. 키는 콘솔을 넘어 겹치지 않는다. */
+export function withOtherBooks(current: AvatarBook | null, key: string): AvatarBook | null {
+  if (!current || current[key]) return current;
+  return getBoundActiveServerAccess().all().map(avatarBookOf).find((other) => other?.[key]) ?? current;
+}
+
 export function useMongleLook(key: string): ResolvedMongleLook {
-  return resolveMongleLook(useAvatarBook(), key);
+  const current = useAvatarBook();
+  const read = () => withOtherBooks(current, key);
+  return resolveMongleLook(useSyncExternalStore(subscribeAvatarBooks, read, read), key);
 }
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {

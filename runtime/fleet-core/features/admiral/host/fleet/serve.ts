@@ -10,6 +10,7 @@ import { FLEET_LINK_PROTOCOL } from "@fleet-console/protocol/remote/machines";
 import { QUESTION_TTL_MS } from "../commodore-questions.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "../ports.js";
+import type { RoomMachine } from "../../../commodore/host/taskforce/fleet-machine.js";
 import { routeDelegation, type DelegationRouteRow } from "./routes.js";
 import { clockAhead, createWire, readKey, readPatch, sentRead, type FleetCall, type HomeFrame, type MachineFrame, type MachineState, type ReadPatch, type SentRead } from "./wire.js";
 
@@ -28,6 +29,8 @@ export interface FleetServeDeps {
   readonly commodores: AdmiralCommodorePort;
   readonly objectives: AdmiralObjectivesPort;
   readonly events: Pick<EventPort, "subscribe">;
+  /** 함대 콘솔의 방에 이 콘솔의 사령관을 잇는다. */
+  readonly rooms?: Pick<RoomMachine, "join">;
   readonly recordFailure?: (kind: string, error: unknown) => void;
 }
 
@@ -190,8 +193,10 @@ export function createFleetServe(deps: FleetServeDeps) {
   const accept = (socket: Duplex, head: Buffer) => {
     if (head.length) socket.unshift(head);
     wire?.close();
+    let rooms: ReturnType<RoomMachine["join"]> = null;
     const mine = createWire<MachineFrame, HomeFrame>(socket, {
       closed() {
+        rooms?.close();
         if (wire !== mine) return;
         wire = null;
         // 갑판의 한마디는 듣는 사람이 떠나면 뜻이 없다. 맡은 일과 질문은 그대로 잇는다.
@@ -206,11 +211,16 @@ export function createFleetServe(deps: FleetServeDeps) {
           patching = frame.patches === true;
           sent = { commodores: "", taskforces: "", objectives: new Map(), reads: new Map() };
           watch(frame);
-          mine.send({ t: "hello", at: Date.now(), state: changes() });
+          mine.send({ t: "hello", at: Date.now(), ...(deps.rooms ? { rooms: true as const } : {}), state: changes() });
+          rooms?.close();
+          rooms = deps.rooms?.join(frame.rooms ? (m) => mine.send({ t: "rooms", m }) : null) ?? null;
           for (const reply of held.splice(0)) mine.send(reply);
         } else if (frame.t === "watch") {
           watch(frame);
           flush();
+        } else if (frame.t === "rooms") {
+          // 방에서 생긴 문제로 제독의 연결까지 끊지 않는다.
+          try { rooms?.receive(frame.m); } catch (error) { deps.recordFailure?.("taskforce_link_failed", error); mine.close(); }
         } else if (frame.t === "cancel") running.get(frame.id)?.abort();
         else if (frame.t === "call") {
           const stop = new AbortController();
