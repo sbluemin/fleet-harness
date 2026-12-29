@@ -4,7 +4,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,

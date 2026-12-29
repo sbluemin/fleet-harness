@@ -4,7 +4,7 @@ import { memo, useMemo, useRef } from "react";
 import type { WorldActorSpec, WorldTaskforceSummary } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
 import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldIcon } from "./world-icons.js";
 import { useWorldPanelDismiss } from "./world-panel-controls.js";

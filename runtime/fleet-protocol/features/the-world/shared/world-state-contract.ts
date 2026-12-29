@@ -865,7 +865,7 @@ export type EffectiveCommodoreHat = WorldAdmiralHat | "santa" | null;
  * - 착용 가능한 선물 모자(`admiral` | `crown` | `explorer` | `flower_crown`)가 있으면 눈 날씨에도 선물 모자를 유지한다.
  * - 명시적 모자 벗김(`"none"`)은 유지한다.
  * - 선물 모자가 없는 사령관(`null` | `undefined`)은 `weatherMode === "snow"`일 때 `"santa"`를 착용하고,
- *   눈이 그치면 `null`(기본 외형: 일반 몽글 별빛 참 / 진급 퀘이커 약모 `uHat == 5`)로 복귀한다.
+ *   눈이 그치면 `null`(기본 외형: 일반 몽글 별 배지 / 진급 퀘이커 약모 `uHat == 5`)로 복귀한다.
  */
 export function resolveEffectiveCommodoreHat(
   giftHat: WorldAdmiralHat | null | undefined,

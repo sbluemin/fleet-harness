@@ -4,7 +4,7 @@ import { pickActivityText } from "../activities/activity-contract.js";
 import { MUSHROOM_SPECIES } from "../activities/mushroom-codex/catalog.js";
 import type { WorldProp } from "../props/contract.js";
 import { getWorldCollectionCost, getWorldPropLevel, getWorldWorkshopRank, WORLD_WORKSHOP } from "../props/index.js";
-import { propPalette } from "../props/prop-palette.js";
+import { propPalette } from "../../../character/props/prop-palette.js";
 import { setWorldPropColor, upgradeWorldProp, useWorldStore } from "../world-store.js";
 import "./world-prop-growth.css";
 
@@ -23,7 +23,7 @@ function PaintChoices({ prop, locale, color, pending, onPick }: GrowthProps & {
     const target = row.current;
     if (!target) return;
     const controller = new AbortController();
-    void import("../props/paint-choices.js").then(({ paintChoices }) =>
+    void import("../../../character/props/paint-choices.js").then(({ paintChoices }) =>
       paintChoices(prop, target.querySelectorAll("canvas"), controller.signal),
     ).catch(() => { /* Keep the labeled choices available without WebGL. */ });
     return () => controller.abort();

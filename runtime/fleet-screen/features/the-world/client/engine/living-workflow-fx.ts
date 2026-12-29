@@ -29,7 +29,7 @@ import {
   Vector3,
 } from "three";
 
-import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
+import { PLUSH_VIVID_TONES } from "../../../character/look/mongle-palette.js";
 import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { createAngelRings } from "./angel-ring.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";

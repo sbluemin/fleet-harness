@@ -18,7 +18,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
 
 import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarHopSpot } from "@fleet-console/ui/avatar-hop";
-import { MongleAvatar } from "../../../../foundation/ui/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";

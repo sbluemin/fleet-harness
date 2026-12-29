@@ -2,7 +2,7 @@ import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
 import type { SelectOption } from "@fleet-console/ui/react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { ClusterRowProgressRing } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
 import type {
   WorldActorSpec,

@@ -5,7 +5,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
 import { IntroCard, IntroLink, type IntroCardCopy } from "./intro-card.js";
 import { useOsReducedMotion } from "./use-os-reduced-motion.js";

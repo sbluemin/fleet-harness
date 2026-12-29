@@ -15,7 +15,7 @@ function GalleryArt({ prop, color }: { prop: WorldProp; color: number }) {
     const target = ref.current;
     if (!target) return;
     const controller = new AbortController();
-    void import("../../props/paint-choices.js")
+    void import("../../../../character/props/paint-choices.js")
       .then(({ paintPropThumbnail }) => paintPropThumbnail(prop, color, target, controller.signal))
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();

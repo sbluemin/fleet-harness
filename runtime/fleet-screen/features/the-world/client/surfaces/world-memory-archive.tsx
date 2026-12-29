@@ -23,7 +23,7 @@ import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
 import { indexCommodoreActors } from "./world-panel-data.js";
 

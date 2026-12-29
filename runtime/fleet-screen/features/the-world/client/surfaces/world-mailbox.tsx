@@ -4,7 +4,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldActorSpec,

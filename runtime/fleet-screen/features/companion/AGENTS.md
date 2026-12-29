@@ -1,6 +1,6 @@
 # Admiral Companion
 
-Use [The World's character implementation and ownership rule](../the-world/AGENTS.md) directly. The companion follows the same changes, including breaking changes; fix the shared Admiral at its source rather than giving the desktop a lookalike or an independent animation policy.
+A Desktop Companion **is** a character from The World. Use [the shared character implementation and its ownership rule](../character/AGENTS.md) directly. The companion follows the same changes, including breaking changes; fix the shared Admiral at its source rather than giving the desktop a lookalike or an independent animation policy.
 
 The desktop hosts the floating Admiral. The browser page and the desktop window share one Console chat and Flow. Keep placement, native events and window controls in the host adapter. Conversation selection, navigation and feature screens belong to the shared screen. `stepAdmiralTalk` in `fleet-protocol/features/workspace/shared/admiral-talk.ts` owns talk transitions. Every way into Flow goes through `command-board-store.ts`, with the active screen bound via `bindFlowWindow`.
 

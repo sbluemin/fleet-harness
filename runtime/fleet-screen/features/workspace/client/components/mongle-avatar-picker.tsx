@@ -1,6 +1,6 @@
 import { isPromotedBaseId, MONGLE_BASES, mongleBase, PROMOTED_BASES, type MongleBase, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { IDENTITY_TONES, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { MongleAvatar } from "./mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 
 /**
  * 몽글 아바타 편집기 — 베이스 15종 격자(사령관에게는 위에 「진급 사령관」 3종 줄이 더 선다), 색 8톤, 상태 미리보기, 다시 뽑기·처음 값으로·취소·적용.

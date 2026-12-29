@@ -18,7 +18,7 @@ import {
   ACTOR_COMMAND_REACTION_DURATION_SEC,
   resolveActorCommandReactionPreset,
   resolveActorStateTransitionReaction,
-} from "./engine/actor-presentation-policy.js";
+} from "../../character/motion/actor-presentation-policy.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import {
   resolveVillageAuraState,

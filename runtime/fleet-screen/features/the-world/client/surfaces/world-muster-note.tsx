@@ -3,7 +3,7 @@ import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/c
 import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import type { WorldAdmiralHat, WorldWeatherMode } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import {

@@ -23,7 +23,7 @@ import {
 
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { resolveCommodoreStatusFromActor } from "../../shared/commodore-status-projection.js";
 import {
   WORLD_ADMIRAL_ACTOR_ID,

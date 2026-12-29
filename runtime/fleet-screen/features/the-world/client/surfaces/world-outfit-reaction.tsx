@@ -3,7 +3,7 @@ import { useEffect, useState, type RefObject } from "react";
 
 import type { WorldActorSpec } from "../../shared/world-types.js";
 import { isRestingWorldMonggle, pickActivityText } from "../activities/activity-contract.js";
-import { resolveActorEmotePreset } from "../engine/actor-presentation-policy.js";
+import { resolveActorEmotePreset } from "../../../character/motion/actor-presentation-policy.js";
 import type { WorldRuntimeHandle } from "../engine/world-runtime.js";
 import { getWorldT } from "../i18n/index.js";
 import type { WorldProp, WorldWardrobe } from "../props/contract.js";

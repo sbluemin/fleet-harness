@@ -24,7 +24,7 @@ import {
   type Material,
 } from "three";
 
-import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
+import type { ActorEmoteKind } from "../../../../character/motion/actor-presentation-policy.js";
 import { PLAZA, PLAZA_LAYOUT } from "../../engine/plaza-layout.js";
 import type {
   WorldActivityEngineContext,

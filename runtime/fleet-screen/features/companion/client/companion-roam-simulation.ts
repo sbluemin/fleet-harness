@@ -1,4 +1,4 @@
-import { ADMIRAL_YAW } from "../../admiral/client/admiral-3d-glsl.js";
+import { ADMIRAL_YAW } from "../../character/look/admiral-glsl.js";
 import {
   actorLeisurePreset,
   advanceActorHopBoost,
@@ -14,7 +14,7 @@ import {
   type ActorEmoteKind,
   type ActorPresentation,
   type ActorReactionTimers,
-} from "../../the-world/client/engine/actor-presentation-policy.js";
+} from "../../character/motion/actor-presentation-policy.js";
 import {
   COMPANION_MAX_ACTOR_SIZE,
   COMPANION_MIN_ACTOR_SIZE,

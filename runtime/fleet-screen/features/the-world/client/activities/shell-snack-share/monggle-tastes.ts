@@ -7,7 +7,7 @@
  *   `favoriteFlavor` · `likedFlavor` · `curiousFlavor` · 말투를 배정한다.
  */
 
-import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
+import type { ActorEmoteKind } from "../../../../character/motion/actor-presentation-policy.js";
 import {
   FLAVOR_SPECS,
   pickActivityText,

@@ -118,7 +118,7 @@ import { normalizeWorldObjectiveId } from "../../../../features/the-world/shared
 import {
   projectWorldAdmiralActor,
   readWorldAdmiralSnapshot,
-} from "../../../../features/the-world/shared/world-admiral-actor.js";
+} from "../../../../features/admiral/shared/admiral-actor.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { browserHandoffsOf, subscribeBrowserHandoffsOf, useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";

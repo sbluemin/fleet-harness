@@ -1,5 +1,5 @@
 import type { WorldRegionId } from "../../engine/regions/region-contract.js";
-import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
+import type { ActorEmoteKind } from "../../../../character/motion/actor-presentation-policy.js";
 
 export interface HideSeekLocalizedText {
   readonly ko: string;

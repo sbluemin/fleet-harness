@@ -13,8 +13,9 @@ import {
   resolveActorPresentationInto,
   type AdmiralTrick,
   type MutableActorPresentation,
-} from "./actor-presentation-policy.js";
-import type { MongleActorRig, WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+} from "../../../character/motion/actor-presentation-policy.js";
+import type { MongleActorRig } from "../../../character/actor/mongle-actor-rig.js";
+import type { WorldAnimMode, WorldExpression } from "../../../character/motion/actor-motion.js";
 
 /**
  * 단일 제독(`playerRig`) 5초 유휴 대기 트릭 스케줄러 및 공용 3D 리그 직결 헬퍼.

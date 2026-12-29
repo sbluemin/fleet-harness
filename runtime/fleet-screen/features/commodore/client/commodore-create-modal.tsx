@@ -7,7 +7,7 @@ import { COMMODORE_ALIAS_MAX_LENGTH, clampCommodoreAlias } from "@fleet-console/
 import { commodoreAvatarKey, isPromotedBaseId, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleBaseGrid, MonglePreviewStates, MongleToneDots, type MongleAvatarPreviewState } from "../../workspace/client/components/mongle-avatar-picker.js";
-import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { useT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { UNIFIED_SIDEBAR_HOME, type UnifiedCreateReason, type UnifiedSidebarMachine } from "@fleet-console/protocol/desktop/console-section";
 import { useUnifiedSidebar } from "../../workspace/client/sidebar/unified-sidebar.js";

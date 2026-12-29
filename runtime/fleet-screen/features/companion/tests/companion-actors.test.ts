@@ -41,7 +41,7 @@ vi.mock("three", async (importOriginal) => {
   };
 });
 
-import { projectWorldAdmiralActor, readWorldAdmiralSnapshot } from "../../the-world/shared/world-admiral-actor.js";
+import { projectWorldAdmiralActor, readWorldAdmiralSnapshot } from "../../admiral/shared/admiral-actor.js";
 import { ADMIRAL_TALK_AWAY, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";

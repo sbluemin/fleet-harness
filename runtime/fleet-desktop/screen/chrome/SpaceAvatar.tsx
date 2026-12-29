@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
-import "@fleet-console/ui/mongle-avatar.css";
-import { MongleAvatar } from "@fleet-console/ui/mongle-avatar";
+import "@fleet-console/screen/mongle-avatar.css";
+import { MongleAvatar } from "@fleet-console/screen/mongle-avatar";
 import type { ResolvedSpaceAvatar } from "./model.js";
 
 export interface SpaceAvatarProps {

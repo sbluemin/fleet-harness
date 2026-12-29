@@ -2,7 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { memo, useEffect, useRef } from "react";
 
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { getWorldT } from "../i18n/index.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
 import { useWorldWeatherMode } from "../world-store.js";

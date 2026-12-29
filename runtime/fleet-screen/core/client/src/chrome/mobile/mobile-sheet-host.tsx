@@ -17,7 +17,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { commodoreAvatarKey, isPromotedBaseId, mongleVoiceOf, pickMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setMongleLook, useMongleLook } from "../../../../../features/workspace/client/avatar-events.js";
 import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../../features/workspace/client/components/mongle-avatar-picker.js";
-import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
+import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import {

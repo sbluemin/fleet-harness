@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { Group } from "three";
 
-import type { ActorEmoteKind } from "../engine/actor-presentation-policy.js";
+import type { ActorEmoteKind } from "../../../character/motion/actor-presentation-policy.js";
 import { disposeObjectTree } from "../engine/instanced-buckets.js";
 import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import { REGION_PLACEMENTS } from "../engine/regions/region-layout.js";

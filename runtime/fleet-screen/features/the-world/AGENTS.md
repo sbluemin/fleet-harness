@@ -1,5 +1,5 @@
-# The World characters
+# The World
 
-A Desktop Companion **is** a character from The World. The World owns the common character behavior: identity and appearance, the 3D rig, projection of product state, and choreography decisions such as which motion or expression takes precedence. Change these at their source so both surfaces change together. Consistency takes priority over failure isolation: do not keep a copy, compatibility adapter, pinned version, or alternate character to protect one surface from changes in the other.
+The characters come from [`features/character`](../character/AGENTS.md), which the desktop, chat and phone share. Change how a character looks, moves or chooses a gesture there, never here.
 
-Separate what a character does from where it is staged. Terrain, flight paths, other scene actors and world effects belong to this scene; a shared character decision must not require loading the world map. When changing a shared decision, check the character on **both** surfaces, including the existing World scene.
+This feature owns the stage: terrain, routes, flight paths, seats, weather, other scene actors and world effects. Pass what the scene observes to the shared character; do not infer a second identity, pose or expression here. A shared character decision must not require loading the world map.

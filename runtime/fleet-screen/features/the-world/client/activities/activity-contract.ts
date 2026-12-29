@@ -17,7 +17,7 @@ import {
   type WorldTimeMode,
 } from "../../shared/world-types.js";
 import type { WorldChallengeTier } from "../../shared/world-challenge.js";
-import type { ActorEmoteKind } from "../engine/actor-presentation-policy.js";
+import type { ActorEmoteKind } from "../../../character/motion/actor-presentation-policy.js";
 import type { RegionPlacement, WorldRegionId } from "../engine/regions/region-contract.js";
 import { REGION_PLACEMENTS } from "../engine/regions/region-layout.js";
 import type { WorldAssetRegistry } from "../engine/world-asset-registry.js";
