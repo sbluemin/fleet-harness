@@ -2043,7 +2043,6 @@ async function boot(): Promise<void> {
           }
         : {}),
       ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
-      isAppFocused: () => process.platform === "darwin" ? app.isActive() : BaseWindow.getFocusedWindow() !== null,
       isPointerPressed: () => (process.platform === "darwin" ? macLocalAuth : windowsOverlayInput)?.isPointerPressed?.() === true,
       captureFrontmostApp: captureDarwinFrontmostAppPid,
       restoreFrontmostApp: restoreDarwinFrontmostAppPid,

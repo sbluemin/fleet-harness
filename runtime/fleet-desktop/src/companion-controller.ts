@@ -97,12 +97,6 @@ const CHAT_READY_TIMEOUT_MS = 1_500;
 const CHAT_PASSTHROUGH_POLL_MS = 16;
 /** 화면이 새로 그린 것이 창에 오르는 두 장쯤의 시간. */
 const DRAWN_MS = 34;
-/** 다른 앱으로 간 뒤 제독이 바탕화면으로 나오기까지. 잠깐 다녀올 때는 드나들지 않는다. */
-const AVATAR_LEAVE_MS = 350;
-/** 나올 때가 됐지만 아직 우리 앱의 다른 창에 있거나 채팅이 움직이는 중이면 다시 보는 간격. */
-const AVATAR_LEAVE_RETRY_MS = 300;
-/** 채팅 안을 눌러 돌아왔을 때 제독이 뒤따르기까지. 닫기 단추를 누른 것이면 제독은 그대로 있는다. */
-const AVATAR_RETURN_PRESSED_MS = 160;
 /** 채팅이 제독의 자리를 알려 주거나 비운 자리를 다시 그리기를 기다리는 한도. */
 const AVATAR_SEAT_LIMIT_MS = 250;
 /** 여는 창이 첫 자리를 잡기를 기다리는 한도. */
@@ -253,8 +247,6 @@ export interface CompanionControllerDeps {
   readonly restoreFrontmostApp?: (pid: number) => void;
   /** Windows: 이 창이 전경이면 바로 아래 앱에 초점을 넘긴다. 넘겼으면 참이다. */
   readonly passFocusBelow?: (window: CompanionChatWindowLike) => boolean;
-  /** 우리 앱의 창(떼어낸 브라우저 등)이 초점을 갖고 있다. 다른 앱으로 간 것이 아니다. */
-  readonly isAppFocused?: () => boolean;
   /** macOS: 앱을 활성으로 만든다. 쓰던 앱은 위에서 기록해 두었다가 닫을 때 되살린다. */
   readonly activateApp?: () => void;
   /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
@@ -592,7 +584,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 채팅을 연 채 다른 앱으로 갔다. */
   let chatLeft = false;
   let chatReturns = 0;
-  /** 채팅을 연 채 다른 앱으로 간 동안 제독이 바탕화면에 나와 있다. */
+  /** 창을 최소화한 동안 제독이 바탕화면에 나와 있다. */
   let avatarOut = false;
   /** 채팅과 바탕화면 사이를 오가는 중이다. 바탕화면의 창이 그린다. */
   let avatarFlight: CompanionAvatarFlight | null = null;
@@ -603,8 +595,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 채팅에 자리를 묻는 중이다. 돌아오는 동안에는 자리가 바뀔 때마다 다시 듣는다. */
   let avatarAsk: "out" | "in" | null = null;
   let avatarSeq = 0;
-  let avatarLeaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let avatarReturnTimer: ReturnType<typeof setTimeout> | null = null;
   let avatarLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let chatConnectionId: string | null = null;
   // 퀵 입력은 기본 제독을 따르고, Dock·트레이는 마지막으로 열었던 화면을 따른다.
@@ -1157,10 +1147,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     };
   };
 
-  const clearAvatarTimers = (): void => {
-    for (const timer of [avatarLeaveTimer, avatarReturnTimer, avatarLimitTimer]) if (timer !== null) clearTimeout(timer);
-    avatarLeaveTimer = null;
-    avatarReturnTimer = null;
+  const clearAvatarLimit = (): void => {
+    if (avatarLimitTimer !== null) clearTimeout(avatarLimitTimer);
     avatarLimitTimer = null;
   };
 
@@ -1182,8 +1170,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   /** 갑판에 제독이 서 있다. 창으로 떠나는 순간부터는 바탕화면의 제독이다. */
   const standsOnDeck = (): boolean => chatPlanning && deckDrawn && avatarFlight === null;
 
-  /** 채팅을 연 채 다른 앱을 쓰고 있어, 제독이 바탕화면에 서야 한다. */
-  const wantsAvatarOut = (): boolean => chatLeft && talk.form === "chat" && overlayVisible && !snoozed && !hiddenByWorld
+  /** 창을 최소화해 제독이 바탕화면에 서야 한다. 다른 앱 뒤에 있기만 한 창에서는 앉은 채로 있는다. */
+  const wantsAvatarOut = (): boolean => mainWindowMinimized && talk.form === "chat" && overlayVisible && !snoozed && !hiddenByWorld
     && !powerPaused && !quitting && !disposed && !deps.showChatInactive;
 
   /**
@@ -1208,7 +1196,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 채팅이나 바탕화면이 사라지거나 숨었다. 움직이지 않고 채팅 안의 제독으로 되돌린다. */
   const resetAvatar = (): void => {
-    clearAvatarTimers();
+    clearAvatarLimit();
     if (avatarAway() || avatarVacant || avatarAsk || avatarLanding) avatarSeq += 1;
     setAvatarFlight(null);
     avatarOut = false;
@@ -1219,10 +1207,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   /** 채팅이 닫히거나 다른 모습이 된다. 돌아가던 제독은 그 자리에서 바탕화면으로 되돌아 나온다. */
   const leaveChatAvatar = (): void => {
-    if (avatarLeaveTimer !== null) clearTimeout(avatarLeaveTimer);
-    if (avatarReturnTimer !== null) clearTimeout(avatarReturnTimer);
-    avatarLeaveTimer = null;
-    avatarReturnTimer = null;
     avatarAsk = null;
     avatarOut = false;
     avatarLanding = false;
@@ -1292,40 +1276,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     askSeat("in", arriveAvatarIn, AVATAR_SEAT_OPEN_LIMIT_MS);
   };
 
-  const leaveToDesktop = (): void => {
-    if (!wantsAvatarOut() || avatarAway() || avatarAsk) return;
-    // 최소화한 채팅의 제독은 이미 바탕화면에 서 있다.
-    if (mainWindowMinimized || !chatWindow?.isVisible()) arriveAvatarOut();
-    else askSeat("out", arriveAvatarOut);
+  /** 최소화한 창의 제독은 이미 바탕화면에 그려져 있다. 창에는 빈자리만 남긴다. 움직이던 제독은 다 앉은 뒤에 나온다. */
+  const vacateMinimized = (): boolean => {
+    if (!wantsAvatarOut() || avatarAway() || avatarAsk !== null || avatarLanding || chatVeilTimer !== null) return false;
+    avatarOut = true;
+    avatarVacant = true;
+    return true;
   };
 
-  const waitToLeave = (ms = AVATAR_LEAVE_MS): void => {
-    if (avatarLeaveTimer !== null || !wantsAvatarOut() || avatarOut) return;
-    avatarLeaveTimer = setTimeout(() => {
-      avatarLeaveTimer = null;
-      if (!wantsAvatarOut() || avatarOut) return;
-      const busy = avatarAway() || avatarAsk !== null || avatarLimitTimer !== null || chatVeilTimer !== null
-        || nativeDialogGuardDepth > 0 || deps.isAppFocused?.() === true;
-      if (busy) {
-        waitToLeave(AVATAR_LEAVE_RETRY_MS);
-        return;
-      }
-      if (!shouldMonitorWindowsFullScreen()) {
-        leaveToDesktop();
-        return;
-      }
-      void Promise.resolve().then(deps.detectWindowsFullScreenApp).catch(() => false).then((full) => {
-        if (!wantsAvatarOut()) return;
-        if (full === true && mayHideOnFullScreen()) hideOverlayForFullScreen();
-        else leaveToDesktop();
-      });
-    }, ms);
-  };
-
-  /** 채팅이 다시 앞에 왔다. 나와 있던 제독이 지금 선 자리에서 채팅으로 돌아간다. */
+  /** 최소화가 풀렸다. 나와 있던 제독이 지금 선 자리에서 채팅으로 돌아간다. */
   const comeBack = (): void => {
-    if (avatarReturnTimer !== null) clearTimeout(avatarReturnTimer);
-    avatarReturnTimer = null;
     if (talk.form !== "chat" || !avatarAway() || avatarFlight?.way === "in" || avatarAsk === "in" || (avatarOut && !avatarVacant)) return;
     // 채팅에는 나눈 말이 모두 있다.
     if (talk.words && talk.words.phase !== "sent") talk = { ...talk, words: null };
@@ -1345,10 +1305,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 숨긴 제독과 월드의 제독은 바탕화면에 나오지 않는다. 채팅 안의 제독이 자리를 지킨다.
     const returns = (snoozed || hiddenByWorld) && (avatarAway() || avatarVacant || avatarAsk !== null);
     if (returns) resetAvatar();
-    waitToLeave();
+    const vacates = vacateMinimized();
     deps.getBridge()?.emit("companion.stateChanged", currentState());
     deps.onStateChanged?.();
-    if (returns) emitChatTargetChanged();
+    if (returns || vacates) emitChatTargetChanged();
   };
 
   const emitChatTargetChanged = (): void => {
@@ -2230,10 +2190,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // 바깥을 눌렀다. 사용자가 선택한 창에 포커스를 남기고, 이전 앱을 다시 활성화하지 않는다.
         runTalk({ type: "outside" });
         chatLeft = talk.form === "chat";
-        if (!chatLeft) return;
-        if (avatarReturnTimer !== null) clearTimeout(avatarReturnTimer);
-        avatarReturnTimer = null;
-        waitToLeave();
       });
     }
     bound.webContents.on("did-finish-load", () => {
@@ -2462,7 +2418,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     chatConnectionId = connectionId;
     if (next.form === "chat") lastScreenConnectionId = connectionId;
-    if (wasOpen && before.form === next.form && before.selectionNonce === next.selectionNonce) {
+    // 새로 고른 것이 없으면 창을 띄우지 않는다. 최소화한 동안 제독에 올리거나 답이 와도 창은 그대로다.
+    if (before.form === next.form && before.selectionNonce === next.selectionNonce) {
       emitChatTargetChanged();
       // 바탕화면의 제독도 새 서버를 따라간다.
       if (movesServer) emitStateChanged();
@@ -3268,6 +3225,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         worldReportedVisible = true;
       }
       syncWorldHidden();
+      if (!next) comeBack();
       emitStateChanged();
     },
 
@@ -3282,18 +3240,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           emitChatTargetChanged();
         }
       }
-      if (avatarLeaveTimer !== null) clearTimeout(avatarLeaveTimer);
-      avatarLeaveTimer = null;
-      if (avatarAsk === "out" && !chatClosing) {
-        // 아직 떠나지 않았다.
-        resetAvatar();
-        emitChatTargetChanged();
-      }
-      if (deps.isPointerPressed?.() !== true) comeBack();
-      else if (avatarAway()) avatarReturnTimer ??= setTimeout(comeBack, AVATAR_RETURN_PRESSED_MS);
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
       if (mainWindowMinimized) {
         mainWindowMinimized = false;
+        comeBack();
         emitStateChanged();
       }
       // 가려졌던 콘솔 창이 클릭·전환으로 앞에 나오면 더 월드가 열려 있는 즉시 오버레이를 내린다.

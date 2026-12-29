@@ -1152,12 +1152,11 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     }
   });
 
-  it("stands the Admiral on the desktop while another app covers the open chat, and brings it back with the chat", () => {
+  it("keeps the Admiral seated behind other apps, and stands it on the desktop while the chat is minimized or closed", () => {
     vi.useFakeTimers();
     try {
       const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
       let focused = false;
-      let ownWindow = false;
       let chat!: ReturnType<typeof createFakeScreen>;
       const state = () => controller.getState();
       const target = () => controller.getChatTarget();
@@ -1179,22 +1178,20 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
           });
           return chat.win;
         },
-        isAppFocused: () => ownWindow,
         showMainWindow: vi.fn(),
         getBridge: () => ({ attach: () => () => undefined, emit: () => undefined }) as unknown as ScreenBridge,
       });
-      const visit = (ms: number): void => {
+      const minimize = (): void => {
         focused = false;
+        vi.spyOn(chat.win.console, "isVisible").mockReturnValue(false);
+        controller.setMainWindowMinimized(true);
         chat.emit("blur");
-        vi.advanceTimersByTime(ms);
+      };
+      const restore = (): void => {
+        vi.mocked(chat.win.console.isVisible).mockRestore();
+        controller.setMainWindowMinimized(false);
       };
       const spot = { x: 500, y: 120, size: 80 };
-      const leave = (): void => {
-        visit(400);
-        controller.chatSeat({ seq: target().seat!.seq, spot });
-        controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
-        controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
-      };
       const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
       const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
 
@@ -1212,35 +1209,35 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(state()).toMatchObject(inChat);
       const seated = target().seat;
 
-      // A short visit and another window of our own app leave the Admiral seated.
-      visit(200);
-      chat.console.win.focus();
-      vi.advanceTimersByTime(1_000);
+      // Another app in front leaves the Admiral seated, however long it stays there.
+      focused = false;
+      chat.emit("blur");
+      vi.advanceTimersByTime(10_000);
       expect(target().seat).toEqual(seated);
-      ownWindow = true;
-      visit(1_000);
-      expect(target().seat).toEqual(seated);
-      ownWindow = false;
+      expect(state()).toMatchObject(inChat);
 
-      // The seat empties only after the desktop drew the Admiral over it. The chat stays open behind.
-      vi.advanceTimersByTime(400);
-      controller.chatSeat({ seq: target().seat!.seq, spot });
-      expect(state().avatarFlight).toMatchObject({ way: "out" });
-      expect(target().seat?.vacant).toBeUndefined();
-      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "drawn" });
+      // Minimizing stands it on the desktop. Hovering it, or a reply arriving, leaves the window minimized.
+      minimize();
       expect(target().seat?.vacant).toBe(true);
-      controller.avatarFlight({ seq: state().avatarFlight!.seq, phase: "landed" });
       expect(state()).toMatchObject(onDesktop);
+      const shows = vi.mocked(chat.win.console.show).mockClear();
+      controller.talk({ event: { type: "ways", on: true }, anchor: near });
+      controller.talk({ event: { type: "ways", on: false }, anchor: near });
+      expect(target().talk).toMatchObject({ form: "chat", ways: false });
 
       // Words that arrive meanwhile stand beside the Admiral, as if the chat were closed.
       controller.talk({ event: { type: "relayed" } });
       expect(target().talk).toMatchObject({ form: "chat", words: { phase: "reply" } });
 
-      // Pressing the Admiral raises the chat even if the press itself already focused it, and never closes it.
-      focused = true;
+      expect(shows).not.toHaveBeenCalled();
+      expect(state()).toMatchObject(onDesktop);
+
+      // Pressing the Admiral opens the window again and it hops back in.
       const moved = { ...near, x: 900 };
       controller.reportAnchor(moved);
       controller.talk({ event: { type: "press" }, anchor: moved });
+      expect(shows).toHaveBeenCalled();
+      restore();
       expect(target()).toMatchObject({ talk: { form: "chat", words: null }, seat: { ask: true } });
       controller.chatSeat({ seq: target().seat!.seq, spot });
       expect(state().avatarFlight).toMatchObject({ way: "in" });
@@ -1250,19 +1247,19 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       expect(state().avatarFlight).toBeUndefined();
 
       // Hiding the Admiral seats it again. A renderer that never answers cannot leave it missing.
-      leave();
+      minimize();
       controller.setSnoozed(true);
       expect(target().seat?.vacant).toBeUndefined();
       controller.setSnoozed(false);
-      vi.advanceTimersByTime(3_000);
       expect(state()).toMatchObject(onDesktop);
-      chat.console.win.focus();
+      restore();
       vi.advanceTimersByTime(3_000);
       expect(state()).toMatchObject(inChat);
 
       // Closing while it is out just takes the window away.
-      leave();
+      minimize();
       controller.closeScreen();
+      restore();
       expect(state()).toMatchObject({ chatOpen: false, chatAvatarHeld: false });
       expect(chat.live.isVisible()).toBe(false);
 
