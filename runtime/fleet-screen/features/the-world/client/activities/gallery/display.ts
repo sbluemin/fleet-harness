@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, ShapeGeometry, Vector3 } from "three";
+import { Box3, BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, ShapeGeometry, Vector3 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { releaseModel, retainModel } from "../../props/attachments.js";
@@ -60,10 +60,16 @@ function completedFrame() {
     else crest.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
   }
   const star = new Mesh(new ShapeGeometry(crest), gold);
-  star.position.set(0, 3.09, -.53);
+  star.position.set(0, 3.09, -.47);
   frame.add(star);
   return frame;
 }
+
+// Lamplight on the room's own colors. A flat emissive would wash the wood and velvet grey at night.
+const lamplight: MeshStandardMaterial["onBeforeCompile"] = shader => {
+  shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>",
+    "#include <emissivemap_fragment>\n  totalEmissiveRadiance *= diffuseColor.rgb;");
+};
 
 export function createDisplay(materials: NavalMaterials) {
   const root = new Group();
@@ -77,13 +83,20 @@ export function createDisplay(materials: NavalMaterials) {
   let disposed = false;
   let ready = false;
   const surfaces: MeshStandardMaterial[] = [];
+  let lamps: MeshStandardMaterial | undefined;
   void loadNavalModel(new URL("./display.glb.gz", import.meta.url)).then(({ scene }) => {
     if (disposed) return disposeObjectTree(scene);
     dressGallery(scene, materials);
     scene.traverse(child => {
       if (!(child instanceof Mesh) || !(child.material instanceof MeshStandardMaterial)) return;
-      if (child.material.name === "Inset lighting") child.material.emissiveIntensity = .42;
-      else surfaces.push(child.material);
+      // Paint and baked shade. The gallery front shares these materials, so its clones start without them.
+      child.material.vertexColors = child.geometry.hasAttribute("color");
+      child.material.side = DoubleSide;
+      if (child.material.name === "Inset lighting") lamps = child.material;
+      else {
+        child.material.onBeforeCompile = lamplight;
+        surfaces.push(child.material);
+      }
     });
     root.add(scene);
     ready = true;
@@ -156,10 +169,8 @@ export function createDisplay(materials: NavalMaterials) {
     update(night: number, elapsed: number, reduced: boolean) {
       // The case lights stay on, so exhibits dim less than the plaza.
       for (const effect of finishes) effect.update(elapsed, reduced, 0, night * .4);
-      for (const surface of surfaces) {
-        const glow = surface.name === "limestone" ? .17 : surface.name === "oak" ? .095 : .036;
-        surface.emissive.setRGB(glow * night, glow * night * .62, glow * night * .32);
-      }
+      if (lamps) lamps.emissiveIntensity = .42 + .7 * night;
+      for (const surface of surfaces) surface.emissive.setRGB(.62 * night, .47 * night, .31 * night);
     },
     dispose() {
       disposed = true;

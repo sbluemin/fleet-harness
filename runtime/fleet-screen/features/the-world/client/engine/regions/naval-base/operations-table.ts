@@ -1,5 +1,5 @@
 import {
-  CanvasTexture, CircleGeometry, Group, Mesh, MeshBasicMaterial, SRGBColorSpace, type Scene,
+  CanvasTexture, CircleGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, SRGBColorSpace, type Material, type Scene,
 } from "three";
 import { loadNavalModel } from "./load-model.js";
 import { NAVAL_BASE_LAYOUT as layout } from "./layout.js";
@@ -100,6 +100,8 @@ export const operationsTable: NavalBaseStructure = {
     parent.add(root);
     const naval = acquireNavalMaterials();
     const lamp = new MeshBasicMaterial();
+    // 재질별로 정점 색(구운 그늘과 나무 색조)을 켠 사본. 텍스처는 공용 재질의 것이다.
+    const finishes: Material[] = [];
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 512;
     const map = new CanvasTexture(canvas);
@@ -146,7 +148,14 @@ export const operationsTable: NavalBaseStructure = {
           node.geometry.dispose();
           return;
         }
-        node.material = name === "lamp" ? lamp : naval.materials[name as NavalSurface];
+        if (name === "lamp") node.material = lamp;
+        else {
+          const finish = naval.materials[name as NavalSurface].clone();
+          finish.vertexColors = true;
+          finish.side = DoubleSide;
+          finishes.push(finish);
+          node.material = finish;
+        }
         node.castShadow = node.receiveShadow = true;
       });
       if (!removed) root.add(model, chart, pool);
@@ -167,6 +176,7 @@ export const operationsTable: NavalBaseStructure = {
       chart.material.dispose();
       map.dispose();
       lamp.dispose();
+      for (const finish of finishes) finish.dispose();
       naval.release();
     };
   },
