@@ -1,5 +1,5 @@
 import {
-  Color, Group, InstancedMesh, LOD, Mesh, MeshStandardMaterial, Object3D, Vector3, type Camera,
+  Color, DoubleSide, Group, InstancedMesh, LOD, Mesh, MeshStandardMaterial, Object3D, Vector3, type Camera,
 } from "three";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { createTreeMaterial } from "../../meadow-tree-models.js";
@@ -9,12 +9,15 @@ import { queueInstancedSlot } from "../../scene/scene-slot-queue.js";
 import { addGrassClearBox, addGrassClearZone } from "../../scene/scene-spatial.js";
 import { getTerrainBaseHeight } from "../../scene/scene-terrain.js";
 import { NAVAL_BASE_LAYOUT as base } from "./layout.js";
+import { keepLeafNormals } from "./garden/leaf-normals.js";
 import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { MONUMENT, PAVILION, WOODS_LANTERNS, WOODS_PLANTS, WOODS_TRAIL, woodsBounds } from "./woods-layout.js";
 
 const HIDE_DISTANCE = 230;
+// 이보다 멀면 솔잎과 꽃잎이 한두 픽셀이라 잎 수를 줄인 나무로 바꾼다.
+const THIN_DISTANCE = 78;
 // 모서리를 기준으로 서쪽 숲길과 북쪽 정원을 따로 끈다. 광장에서는 북쪽 전체가 사령부에 가린다.
 const SPLIT_X = 282;
 const halls = { x0: 279, x1: 391, front: -62, back: -90 };
@@ -39,14 +42,49 @@ class Garden extends LOD {
 
   override update(camera: Camera): void {
     super.update(camera);
-    const near = this.levels[0]?.object;
-    if (this.screened && near?.visible && hiddenByHeadquarters(this.eye.setFromMatrixPosition(camera.matrixWorld))) {
-      near.visible = false;
+    if (this.screened && hiddenByHeadquarters(this.eye.setFromMatrixPosition(camera.matrixWorld))) {
+      for (const { object } of this.levels) object.visible = false;
     }
   }
 }
 
-/** 텍스처가 없는 흙과 자연석에 잔결을 준다. 먼 곳에서는 지운다. */
+/** 붉은 줄기에는 세로로 긴 껍질 조각과 그 사이의 어두운 골을 그린다. */
+function createWoodsLeaves(ctx: SceneContext): MeshStandardMaterial {
+  const mat = createTreeMaterial({
+    uTime: ctx.core.windTimeUniform, uNight: ctx.core.meadowNightUniform, uSnow: ctx.core.meadowSnowUniform,
+  });
+  const base = mat.onBeforeCompile;
+  mat.side = DoubleSide;
+  mat.customProgramCacheKey = () => "naval-woods-leaves";
+  mat.onBeforeCompile = (shader, renderer) => {
+    base.call(mat, shader, renderer);
+    keepLeafNormals(shader);
+    shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", /* glsl */ `
+        float bark = smoothstep(1.12, 1.5, vColor.r / max(vColor.g, 1e-3)) * smoothstep(1.2, 1.7, vColor.r / max(vColor.b, 1e-3));
+        vec3 plate = vTreePoint * vec3(66.0, 10.0, 66.0);
+        float barkNear = bark * (1.0 - smoothstep(0.3, 1.1, length(fwidth(plate))));
+        if (barkNear > 0.0) {
+          vec3 cell = floor(plate), local = fract(plate);
+          float first = 9.0, second = 9.0, tone = 0.0;
+          for (int i = 0; i < 27; i++) {
+            vec3 o = vec3(i % 3, (i / 3) % 3, i / 9) - 1.0;
+            vec3 seed = fract(sin(vec3(dot(cell + o, vec3(127.1, 311.7, 74.7)), dot(cell + o, vec3(269.5, 183.3, 246.1)),
+              dot(cell + o, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+            float d = length(o + 0.15 + 0.7 * seed - local);
+            if (d < first) { second = first; first = d; tone = seed.x; } else second = min(second, d);
+          }
+          float groove = (1.0 - smoothstep(0.0, 0.26, second - first)) * (1.0 - 0.7 * smoothstep(0.16, 0.5, vTreePoint.y));
+          diffuseColor.rgb *= 1.0 + barkNear * (0.42 * tone - 0.16 - 0.4 * groove);
+        }
+        #include <emissivemap_fragment>`);
+  };
+  return mat;
+}
+
+/**
+ * 텍스처가 없는 흙과 자연석에 잔결을 준다. 먼 곳에서는 지운다.
+ * 정점 색의 알파가 1보다 작으면 길 가장자리다. 그만큼 풀이 흙을 들쭉날쭉하게 덮는다.
+ */
 function roughen(mat: MeshStandardMaterial): void {
   mat.customProgramCacheKey = () => "naval-woods-trail";
   mat.onBeforeCompile = shader => {
@@ -63,6 +101,11 @@ function roughen(mat: MeshStandardMaterial): void {
       }
       ${shader.fragmentShader}`.replace("#include <color_fragment>", `#include <color_fragment>
         float near = 1.0 - smoothstep(0.02, 0.09, length(fwidth(vGrit)));
+        if (vColor.a < 0.995) {
+          float ragged = vColor.a + 0.55 * grit(vGrit * 4.3) + near * (0.55 * grit(vGrit * 12.0) + 0.3 * grit(vGrit * 31.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.235, 0.36, 0.085), smoothstep(0.42, 0.58, ragged));
+          diffuseColor.a = 1.0;
+        }
         diffuseColor.rgb *= 1.0 + 0.2 * grit(vGrit * 3.1) + near * (0.34 * grit(vGrit * 13.0) + 0.3 * grit(vGrit * 37.0));`);
   };
 }
@@ -80,6 +123,12 @@ function finish(name: string, materials: NavalMaterials, night: { value: number 
   return mat;
 }
 
+interface Side {
+  readonly near: Group;
+  readonly thin: Group;
+  readonly origin: Vector3;
+}
+
 function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): Group {
   const root = new Group();
   root.name = "naval-woods";
@@ -87,16 +136,16 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): G
     const lod = new Garden(screened);
     lod.position.set(screened ? 322 : 273, base.plazaY, screened ? -108 : -74);
     const near = new Group();
+    const thin = new Group();
     lod.addLevel(near, 0);
+    lod.addLevel(thin, THIN_DISTANCE, 0.06);
     lod.addLevel(new Group(), HIDE_DISTANCE, 0.06);
     root.add(lod);
-    return near;
+    return { near, thin, origin: lod.position };
   });
-  const [west, north] = sides as [Group, Group];
+  const [west, north] = sides as [Side, Side];
   const palette = new Map<string, MeshStandardMaterial>();
-  const leaves = createTreeMaterial({
-    uTime: ctx.core.windTimeUniform, uNight: ctx.core.meadowNightUniform, uSnow: ctx.core.meadowSnowUniform,
-  });
+  const leaves = createWoodsLeaves(ctx);
   const plants = new Map<string, Mesh>();
   model.traverse(part => {
     if (!(part instanceof Mesh)) return;
@@ -109,10 +158,13 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): G
     if (!mat) palette.set(name, mat = finish(name, materials, ctx.core.meadowNightUniform));
     const side = area === "West" ? west : north;
     const mesh = new Mesh(part.geometry.clone(), mat);
-    mesh.position.copy(side.parent!.position).negate();
+    mesh.position.copy(side.origin).negate();
     mesh.castShadow = name !== "trail" && name !== "glow" && name !== "paving";
     mesh.receiveShadow = true;
-    side.add(mesh);
+    side.near.add(mesh);
+    const distant = mesh.clone();
+    distant.castShadow = false;
+    side.thin.add(distant);
   });
 
   const dummy = new Object3D();
@@ -120,18 +172,17 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): G
   function plant(
     names: readonly string[], sites: readonly (readonly [number, number])[], height: number, vary: number,
   ) {
-    for (const side of [west, north]) {
+    for (const side of [west, north]) for (const suffix of ["", "Far"]) {
       names.forEach((name, kind) => {
-        const source = plants.get(name);
+        const source = plants.get(name + suffix);
         const mine = sites.map((site, i) => ({ site, i }))
           .filter(({ site: [x], i }) => (x < SPLIT_X) === (side === west) && i % names.length === kind);
         if (!source || !mine.length) return;
         const mesh = new InstancedMesh(source.geometry.clone(), leaves, mine.length);
-        mesh.name = `woods-${name}`;
-        const origin = side.parent!.position;
+        mesh.name = `woods-${name}${suffix}`;
         mine.forEach(({ site: [x, z], i }, slot) => {
           const size = height * (1 + vary * Math.sin(i * 2.4 + x));
-          dummy.position.set(x, getTerrainBaseHeight(ctx, x, z) - 0.04 * size, z).sub(origin);
+          dummy.position.set(x, getTerrainBaseHeight(ctx, x, z) - 0.04 * size, z).sub(side.origin);
           dummy.rotation.set(0, i * 2.4, 0);
           dummy.scale.setScalar(size);
           dummy.updateMatrix();
@@ -139,9 +190,10 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): G
           const warm = Math.sin(i * 5.1) * 0.5;
           mesh.setColorAt(slot, tint.setRGB(1 + warm * 0.1, 1 + warm * 0.06, 1 - warm * 0.06));
         });
-        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.castShadow = !suffix;
+        mesh.receiveShadow = true;
         mesh.computeBoundingSphere();
-        side.add(mesh);
+        (suffix ? side.thin : side.near).add(mesh);
       });
     }
   }
