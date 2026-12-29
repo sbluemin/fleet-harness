@@ -32,7 +32,7 @@ export function disposeScene(ctx: SceneContext): void {
     pondLifeGeos, pondRippleGeo, pondWaterGeo, pondWaterMat,
   } = ctx.pond;
   const {
-    flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonForest,
+    flowerTiles, flowerMat, grassTiles, grassMat, horizonForest,
   } = ctx.vegetation;
   const {
     flowerbedBlossomSakuraGeo, flowerbedBlossomStdGeo, flowerbedCurbGeo, flowerbedFoliageGeo, flowerbedPlacements,
@@ -210,10 +210,12 @@ export function disposeScene(ctx: SceneContext): void {
   disposeFoliageLayer(grassTiles);
   // 이동 반경이 중심 초원보다 클 때만 만든다.
   if (ctx.range.farTreeModels) disposeFarTreeModels(ctx.range.farTreeModels);
-  grassBladeGeo.dispose();
+  grassTiles.geometry.dispose();
+  grassTiles.farGeometry.dispose();
   grassMat.dispose();
   disposeFoliageLayer(flowerTiles);
-  flowerHeadGeo.dispose();
+  flowerTiles.geometry.dispose();
+  flowerTiles.farGeometry.dispose();
   flowerMat.dispose();
   lodInstancedMeshes.length = 0;
   fireflyInstanced.dispose();

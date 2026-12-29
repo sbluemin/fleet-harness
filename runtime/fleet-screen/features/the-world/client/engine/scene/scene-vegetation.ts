@@ -2,23 +2,20 @@
 
 import { NAVAL_BASE_ENABLED } from "../regions/naval-base/layout.js";
 import {
-  BufferAttribute,
-  BufferGeometry,
   Color,
   DoubleSide,
   type Group,
-  InstancedMesh,
   MeshStandardMaterial,
   Object3D,
   type Vector4,
 } from "three";
 
-import tuft from "../../assets/models/grass/meadow.json";
 import { rimLeafPalette } from "../horizon/rim-hills.js";
 import { createRimTreeGeometry } from "../horizon/rim-trees.js";
 import { createTreeLevels, type PlantedTrees, type TreeLevels } from "../horizon/tree-levels.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
+import { createPlantGeometry } from "../meadow-plants.js";
 import { queueMeadowTree } from "../meadow-tree-models.js";
 import {
   WORLD_FLOWER_TILE_SPAN,
@@ -90,10 +87,8 @@ type VillageList = Pick<WorldRebuildPass, "villages">;
 type GroveTreeKind = "oak" | "pine" | "blossom" | "birch" | "cypress";
 
 export interface VegetationState {
-  grassBladeGeo: BufferGeometry;
   grassMat: MeshStandardMaterial;
   grassTiles: FoliageLayer;
-  flowerHeadGeo: BufferGeometry;
   flowerMat: MeshStandardMaterial;
   flowerTiles: FoliageLayer;
   /** 중심 초원 밖 들꽃 군락. 그 구획을 처음 채울 때 심는다. */
@@ -115,7 +110,7 @@ export interface VegetationState {
   matGladeRock: MeshStandardMaterial;
 }
 
-// 5. GPU 바람 파동(Wind Gust) 8×8 프러스텀 컬링 청크 인스탄싱 풀잎(28,000개, 12-tri 2단 곡선 터프트) & 6×6 청크 들꽃(5,400개) & 야간 반딧불이(128개)
+// 5. GPU 바람 파동(Wind Gust) 8×8 프러스텀 컬링 청크 인스탄싱 풀잎(28,000개, 가까이 44면·멀리 9면) & 6×6 청크 들꽃(5,400개) & 야간 반딧불이(128개)
 export /** 구획 중심이 이보다 멀면 그리지 않는다(지상). 비행 중에는 `scene-lod.ts`가 더 줄인다. */
 const GRASS_HIDE_DISTANCE = 114;
 const FLOWER_HIDE_DISTANCE = 102;
@@ -127,6 +122,7 @@ const MAX_FLOWERS = WORLD_MAX_FLOWERS;
 const MAX_WILDFLOWER_MODEL_SPOTS = 68;
 /** 초원 색에 섞는 풀잎 색. */
 const GRASS_COLORS = [0x43b253, 0x73d457, 0x349f52, 0x91d854, 0x55c758] as const;
+const BUSH_LEAF_COLORS = [0x5fa056, 0x6fae58, 0x549550] as const;
 const FLOWER_COLORS = [
   0xf5f0e2, // 데이지 크림
   0xf0e3b0, // 미나리아재비 파스텔 골드
@@ -155,19 +151,6 @@ export function initVegetationState(ctx: SceneContext): void {
   ctx.vegetation.horizonCanopyNightTint = new Color(0x476186);
 }
 
-// Blender의 휜 속잎 5장과 낮은 겉잎 3장. GLB 정점 스트림을 미리 풀어 첫 구획부터 같은 메시를 쓴다.
-// blade는 잎 안의 상대 높이(1 - glTF V)와 잎마다 고정한 바람 위상이다.
-function createGrassTuftGeometry(): BufferGeometry {
-  const geo = new BufferGeometry();
-  geo.setIndex(tuft.index);
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(tuft.position), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(tuft.normal), 3));
-  geo.setAttribute("color", new BufferAttribute(new Float32Array(tuft.color), 3));
-  geo.setAttribute("aBlade", new BufferAttribute(new Float32Array(tuft.blade), 2));
-  geo.computeBoundingSphere();
-  return geo;
-}
-
 /** 풀잎·들꽃 구획 인스턴스를 만든다. */
 export function setupGrassAndFlowers(ctx: SceneContext): void {
   const {
@@ -175,7 +158,6 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
     windTimeUniform,
   } = ctx.core;
 
-  const grassBladeGeo = (ctx.vegetation.grassBladeGeo = createGrassTuftGeometry());
   const grassMat = (ctx.vegetation.grassMat = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -183,7 +165,7 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
     metalness: 0.0,
     side: DoubleSide,
   }));
-  grassMat.customProgramCacheKey = () => "the-world-grass-v7";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v8";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -242,16 +224,14 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        // 잎허리는 청록빛, 볕을 받는 잎끝은 노랑이 감돌도록 정점 색 위에 얹는다.
-        vec3 bladeGrad = mix(vec3(0.46, 0.60, 0.62), vec3(0.64, 0.82, 0.92), smoothstep(0.0, 0.45, vBladeH));
-        bladeGrad += vec3(1.82, 0.52, 0.10) * smoothstep(0.48, 1.0, vBladeH);
+        // 밑동은 바닥 잔디의 색에 묻히고, 볕을 받는 잎끝으로 갈수록 노랑이 감돈다.
+        vec3 bladeGrad = mix(vec3(0.66, 0.66, 0.34), vec3(1.06, 0.94, 0.48), smoothstep(0.0, 0.5, vBladeH));
+        bladeGrad += vec3(0.86, 0.30, 0.06) * smoothstep(0.42, 1.0, vBladeH);
         // 바람이 스칠 때 잎끝이 햇살을 머금고 연둣빛으로 반짝이는 효과 (밤에는 차분하게 억제)
         bladeGrad *= mix(1.0, 1.10, vGust * vBladeH * (1.0 - uNight * 0.75));
         diffuseColor.rgb *= bladeGrad;
-        // 야간 무드 대비: 밤에 형광 녹색 채도를 차분한 지브리 미드나잇 블루/슬레이트로 톤 다운
-        float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.20, 0.35, 0.45), vBladeH) * max(0.35, gLuma * 1.45);
-        diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
+        // 밤에는 바닥 잔디와 같은 짙은 풀빛으로 가라앉힌다.
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.38, 0.56, 0.34), uNight * 0.85);
         // 눈 날씨 풀 포기 전체 눈 덮임 (연한 초록 기운 제거 · 지면 설경과 자연스럽게 일체화, uSnow=0 불변)
         if (uSnow > 0.005) {
           float tipFrost = smoothstep(0.08, 0.95, vBladeH);
@@ -280,7 +260,8 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
   };
   const grassTiles = (ctx.vegetation.grassTiles = createFoliageLayer({
     parent: root,
-    geometry: grassBladeGeo,
+    geometry: createPlantGeometry("tuftNear"),
+    farGeometry: createPlantGeometry("tuftFar"),
     material: grassMat,
     playRadius: WORLD_PLAY_RADIUS,
     span: WORLD_GRASS_TILE_SPAN,
@@ -291,20 +272,19 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
   }));
   grassTiles.grow = (minX, minZ, span) => growOuterGrass(ctx, minX, minZ, span);
 
-  const flowerHeadGeo = (ctx.vegetation.flowerHeadGeo = createWildflowerGeometry());
   const flowerMat = (ctx.vegetation.flowerMat = new MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.82,
     side: DoubleSide,
   }));
-  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v3";
+  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v4";
   flowerMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
     shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nattribute float aPart;\nvarying float vPart;\n` + shader.vertexShader.replace(
+    shader.vertexShader = `uniform float uWindTime;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nattribute vec2 aPart;\nvarying vec2 vPart;\n` + shader.vertexShader.replace(
       "#include <begin_vertex>",
       /* glsl */ `
       #include <begin_vertex>
@@ -333,7 +313,7 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
       #endif
       `,
     );
-    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying float vPart;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec2 vPart;\n` + shader.fragmentShader
       .replace(
         "#include <normal_fragment_begin>",
         /* glsl */ `
@@ -345,11 +325,13 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        if (vPart < 0.5) {
-          diffuseColor.rgb = vec3(0.28, 0.68, 0.28);
-        } else if (vPart > 1.5) {
-          diffuseColor.rgb = vec3(0.95, 0.82, 0.34);
+        if (vPart.x < 0.5) {
+          diffuseColor.rgb = vec3(0.15, 0.36, 0.08);
+        } else if (vPart.x > 1.5) {
+          diffuseColor.rgb = vec3(0.96, 0.62, 0.10);
         }
+        // 꽃잎 목은 그늘지고 끝은 밝다.
+        diffuseColor.rgb *= vPart.y;
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.42, 0.62), uNight * 0.76);
         if (uSnow > 0.005) {
           vec3 wfSnow = mix(vec3(0.91, 0.95, 0.99), vec3(0.66, 0.76, 0.89), uNight);
@@ -360,7 +342,8 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
   };
   const flowerTiles = (ctx.vegetation.flowerTiles = createFoliageLayer({
     parent: root,
-    geometry: flowerHeadGeo,
+    geometry: createPlantGeometry("flowerNear"),
+    farGeometry: createPlantGeometry("flowerFar"),
     material: flowerMat,
     playRadius: WORLD_PLAY_RADIUS,
     span: WORLD_FLOWER_TILE_SPAN,
@@ -370,59 +353,6 @@ export function setupGrassAndFlowers(ctx: SceneContext): void {
     clearPad: 0.20,
   }));
   flowerTiles.grow = (minX, minZ, span) => growOuterFlowers(ctx, minX, minZ, span);
-}
-
-// 경량 18-tri 2단 곡선 터프트 지오메트리를 그대로 유지해 70-tri GLB 대비 잔디 삼각형 부하를 74% 절감한다.
-
-function createWildflowerGeometry(): BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const partTags: number[] = [];
-  const pushTri = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    tag: number,
-  ) => {
-    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-    partTags.push(tag, tag, tag);
-  };
-  const sw = 0.016;
-  pushTri(-sw, 0, 0, sw, 0, 0, 0, 0.24, 0, 0);
-  pushTri(0, 0, -sw, 0, 0, sw, 0, 0.24, 0, 0);
-
-  const petals = 5;
-  const pR = 0.115;
-  for (let i = 0; i < petals; i += 1) {
-    const a = (i / petals) * Math.PI * 2;
-    const aL = a - 0.47;
-    const aR = a + 0.47;
-    const tip = pR * (1 + 0.14 * Math.sin(2 * a));
-    pushTri(
-      0, 0.238, 0,
-      Math.cos(aR) * tip, 0.268 + 0.014 * Math.cos(a), Math.sin(aR) * tip,
-      Math.cos(aL) * tip, 0.257, Math.sin(aL) * tip,
-      1,
-    );
-  }
-  const cR = 0.042;
-  for (let i = 0; i < 5; i += 1) {
-    const a0 = (i / 5) * Math.PI * 2;
-    const a1 = ((i + 1) / 5) * Math.PI * 2;
-    pushTri(
-      0, 0.258, 0,
-      Math.cos(a1) * cR, 0.252, Math.sin(a1) * cR,
-      Math.cos(a0) * cR, 0.252, Math.sin(a0) * cR,
-      2,
-    );
-  }
-
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-  geo.setAttribute("aPart", new BufferAttribute(new Float32Array(partTags), 1));
-  return geo;
 }
 
 /** 원경 수목 띠 재질을 만든다. */
@@ -649,35 +579,37 @@ export function setupGladeRock(ctx: SceneContext): void {
   matGladeRock.onBeforeCompile = matStone.onBeforeCompile;
 }
 
+/** 꽃송이가 앉는 덤불 겉면. 가운데와 네 갈래 잎 뭉치의 꼭대기다. */
+const BUSH_BLOOM_SPOTS: readonly (readonly [number, number, number, number])[] = [
+  [0.10, 0.54, -0.04, 1.1],
+  [0.44, 0.39, 0.20, 1.0],
+  [-0.34, 0.40, -0.24, 0.9],
+  [-0.22, 0.45, 0.22, 0.95],
+  [0.12, 0.37, -0.40, 0.85],
+];
+
 export function addBushFrame(ctx: SceneContext, b: InstancedBucketBuilder, bx: number, gy: number, bz: number, scale: number): void {
   const { matBushBlossom, matBushCrown } = ctx.materials;
   const { matGladeRock } = ctx.vegetation;
   const rotY = hash2(bx, bz) * Math.PI * 2;
   const seed = hash2(bx * 2.13, bz * 1.79);
   const rise = (seed - 0.5) * 0.16;
-  // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
-  b.withRange("detail", () => b.withFrame(bx, gy, bz, rotY, scale, () => {
-    b.add("leafCrown", matBushCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
-    b.add("leafCrown", matBushCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
-    b.add("leafCrown", matBushCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
-
-    // 잎 돔 상단·측면 표면에 은은하고 또렷이 핀 파스텔 꽃송이 5송이 (낮 가시성 확보 · 야간 감광 연동)
-    const blossomPts: readonly [number, number, number, number][] = [
-      [0.06, 0.55 + rise, 0.08, 0.22],
-      [0.42, 0.47 - rise, 0.22, 0.20],
-      [-0.26, 0.44, -0.18, 0.17],
-      [-0.14, 0.46 + rise * 0.65, 0.32, 0.17],
-      [0.24, 0.45 + rise * 0.65, -0.26, 0.16],
-    ];
-    for (let bi = 0; bi < blossomPts.length; bi += 1) {
-      const [fx, fy, fz, bs] = blossomPts[bi]!;
-      const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
-      b.add("bushBloom", matBushBlossom, [fx, fy, fz], [bs * 1.24, bs * 0.66, bs * 1.24], [fz * 1.6, bi + seed, -fx * 1.4], {
-        color: colHex,
+  // 겹겹이 난 새순이 덮은 덤불 한 포기와 그 겉면에 핀 작은 꽃 다발. 키와 폭을 자리마다 달리한다.
+  const height = 1 + rise * 1.2;
+  const width = 1.04 - rise * 0.6;
+  b.withPlantLevels("mid", (level) => b.withFrame(bx, gy, bz, rotY, scale, () => {
+    b.add(`bush${level}`, matBushCrown, [0, -0.02, 0], [width, height, width], undefined, {
+      color: BUSH_LEAF_COLORS[Math.floor(seed * 97) % BUSH_LEAF_COLORS.length]!, receiveShadow: true,
+    });
+    for (let bi = 0; bi < BUSH_BLOOM_SPOTS.length; bi += 1) {
+      const [fx, fy, fz, size] = BUSH_BLOOM_SPOTS[bi]!;
+      b.add(`florets${level}`, matBushBlossom, [fx * width, fy * height - 0.03, fz * width], [size, size, size], [fz * 1.1, bi * 1.3 + seed, -fx * 1.1], {
+        color: PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!,
         receiveShadow: true,
       });
     }
-
+  }));
+  b.withRange("detail", () => b.withFrame(bx, gy, bz, rotY, scale, () => {
     // 풍화 이끼 강돌 악센트
     b.add("fieldStone", matGladeRock, [-0.42, 0.13, 0.20], [0.68 + rise, 0.38 - rise, 0.52], [0.22, 0.8 + seed, 0.14], {
       receiveShadow: true, color: seed > 0.5 ? 0xe2eab8 : 0xffedd7,

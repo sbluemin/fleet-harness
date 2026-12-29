@@ -21,6 +21,8 @@ import {
   Vector3,
 } from "three";
 
+import { createBushGeometry, createPlantGeometry, type PlantLevel } from "./meadow-plants.js";
+
 /**
  * 초원 월드 & 심시티 사령관 마을용 공용 단위 지오메트리 풀 + 재질 버킷 `InstancedMesh` 빌더.
  *
@@ -42,7 +44,11 @@ export type UnitGeometryKey =
   | "treeBough"
   | "leafCrown"
   | "pineSkirt"
-  | "bushBloom"
+  | `bush${PlantLevel}`
+  | `florets${PlantLevel}`
+  | `mound${PlantLevel}`
+  | `spray${PlantLevel}`
+  | `plume${PlantLevel}`
   | "dodecaSmooth"
   | "dodecaFlat"
   | "fieldStone"
@@ -75,7 +81,7 @@ export interface PitchedRoofOptions {
 }
 
 /** 카메라 거리로 끊어 그리는 등급. 같은 등급은 `scene-instance-range.ts`가 정한 거리에서 함께 사라진다. */
-export type InstanceRange = "tree" | "detail";
+export type InstanceRange = "tree" | "detail" | "near" | "mid" | "beyond";
 
 /** 자리(구획)별로 묶어 정렬한 인스턴스. 카메라 둘레 구획만 골라 `mesh`에 담는다. */
 export interface RangedInstances {
@@ -97,6 +103,8 @@ export interface InstancedBucketBuilder {
   withFrame(x: number, y: number, z: number, rotY: number, scale: number, fn: () => void): void;
   /** `fn`이 추가하는 인스턴스를 거리로 끊어 그릴 수 있게 따로 묶는다. 빌더에 구획 크기를 주지 않았으면 아무 일도 하지 않는다. */
   withRange(range: InstanceRange, fn: () => void): void;
+  /** 같은 자리에 가까운 모델(`near`)과 먼 모델(`far`)을 함께 담아 거리로 바꿔 그린다. 구획 크기를 주지 않았으면 가까운 모델만 담는다. */
+  withPlantLevels(far: "mid" | "beyond", fn: (level: PlantLevel) => void): void;
   /** 임의의 로컬-투-월드 행렬로 인스턴스를 추가한다. */
   addMatrix(
     geoKey: UnitGeometryKey,
@@ -255,18 +263,6 @@ function createLeafCrown(pine: boolean): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
-// 다섯 갈래 꽃잎을 한 줄의 교차 반경으로 표현한다(꽃당 20면).
-function createBushBloom(): BufferGeometry {
-  const geo = new SphereGeometry(0.5, 10, 2);
-  const pos = geo.getAttribute("position");
-  for (let i = 11; i < 22; i++) {
-    const tip = i % 2 === 1;
-    const scale = tip ? 1.06 : 0.53;
-    pos.setXYZ(i, pos.getX(i) * scale, tip ? 0.28 : -0.06, pos.getZ(i) * scale);
-  }
-  return markSharedGeometry(geo);
-}
-
 // 뿌리에서 가지 끝까지 완만한 굽이와 수피 세로 골을 공유한다.
 function createTreeBough(): BufferGeometry {
   const geo = new CylinderGeometry(0.31, 0.5, 1, 6, 2);
@@ -377,7 +373,16 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
     treeBough: createTreeBough(),
     leafCrown: createLeafCrown(false),
     pineSkirt: createLeafCrown(true),
-    bushBloom: createBushBloom(),
+    bushNear: markSharedGeometry(createBushGeometry("bushNear")),
+    bushFar: markSharedGeometry(createBushGeometry("bushFar")),
+    floretsNear: markSharedGeometry(createPlantGeometry("floretsNear")),
+    floretsFar: markSharedGeometry(createPlantGeometry("floretsFar")),
+    moundNear: markSharedGeometry(createBushGeometry("moundNear")),
+    moundFar: markSharedGeometry(createBushGeometry("moundFar")),
+    sprayNear: markSharedGeometry(createPlantGeometry("sprayNear")),
+    sprayFar: markSharedGeometry(createPlantGeometry("sprayFar")),
+    plumeNear: markSharedGeometry(createBushGeometry("plumeNear")),
+    plumeFar: markSharedGeometry(createBushGeometry("plumeFar")),
     cone,
     sphere,
     sphereLow,
@@ -416,7 +421,8 @@ export function disposeUnitGeometries(): void {
 
 const GEOMETRY_INDEX: Readonly<Record<UnitGeometryKey, number>> = {
   box: 0, cylinder: 1, cylinderTapered: 2, cone: 3, sphere: 4, sphereLow: 5, treeBough: 6, leafCrown: 7, pineSkirt: 8,
-  bushBloom: 9, dodecaSmooth: 10, dodecaFlat: 11, octahedron: 12, planeXZ: 13, torusXZ: 14, torusLow: 15, gableWall: 16, fieldStone: 17,
+  bushNear: 9, dodecaSmooth: 10, dodecaFlat: 11, octahedron: 12, planeXZ: 13, torusXZ: 14, torusLow: 15, gableWall: 16, fieldStone: 17,
+  bushFar: 18, floretsNear: 19, floretsFar: 20, moundNear: 21, moundFar: 22, sprayNear: 23, sprayFar: 24, plumeNear: 25, plumeFar: 26,
 };
 
 interface BucketEntry {
@@ -433,6 +439,8 @@ interface BucketEntry {
   readonly anchors: number[];
   hasColor: boolean;
 }
+
+const RANGE_INDEX: Readonly<Record<InstanceRange, number>> = { tree: 1, detail: 2, near: 3, mid: 4, beyond: 5 };
 
 const WHITE_COLOR = new Color(0xffffff);
 const TMP_POS = new Vector3();
@@ -462,8 +470,8 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
     const receiveShadow = options?.receiveShadow === true;
     const renderOrder = options?.renderOrder ?? 0;
     // 조각마다 부르므로 문자열을 만들지 않는다. `renderOrder`는 소수일 수 있어 가장 큰 자리에 둔다.
-    const range = activeRange === null ? 0 : activeRange === "tree" ? 1 : 2;
-    const key = renderOrder * 4096 + GEOMETRY_INDEX[geoKey] * 12 + range * 4 + (castShadow ? 2 : 0) + (receiveShadow ? 1 : 0);
+    const range = activeRange === null ? 0 : RANGE_INDEX[activeRange];
+    const key = renderOrder * 4096 + GEOMETRY_INDEX[geoKey] * 24 + range * 4 + (castShadow ? 2 : 0) + (receiveShadow ? 1 : 0);
     let ofMaterial = bucketsByMaterial.get(material);
     if (!ofMaterial) bucketsByMaterial.set(material, (ofMaterial = new Map()));
     let entry = ofMaterial.get(key);
@@ -550,6 +558,10 @@ export function createInstancedBucketBuilder(options?: { readonly rangeSpan?: nu
       activeRange = range;
       fn();
       activeRange = null;
+    },
+    withPlantLevels(far, fn) {
+      builder.withRange("near", () => fn("Near"));
+      if (rangeSpan !== undefined && !activeRange) builder.withRange(far, () => fn("Far"));
     },
     withFrame(x, y, z, rotY, scale, fn) {
       TMP_POS.set(x, y, z);

@@ -434,9 +434,15 @@ export function setupMaterials(ctx: SceneContext): void {
   };
   // 수풀 꽃송이 전용 재질: 건물 창틀 화분(`matBlossomBase`)과 분리해 가림 수풀 꽃송이만 잎 돔과 함께 옅어지게 한다.
   const matBushBlossom = (ctx.materials.matBushBlossom = ownMat(ctx, matBlossomBase.clone()));
-  matBushBlossom.customProgramCacheKey = () => "the-world-bush-blossom-v1";
+  matBushBlossom.vertexColors = true;
+  matBushBlossom.customProgramCacheKey = () => "the-world-bush-blossom-v2";
   matBushBlossom.onBeforeCompile = (shader, renderer) => {
     matBlossomBase.onBeforeCompile(shader, renderer);
+    // 꽃잎은 인스턴스 색을 입고, 파랑이 거의 없는 꽃술은 정점에 칠한 노랑을 지킨다.
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <color_vertex>",
+      "#include <color_vertex>\nif (color.b < color.r * 0.3) vColor.rgb = color.rgb;",
+    );
     attachSightFadeToShader(ctx, shader, 0.0, 0.18);
   };
 

@@ -29,11 +29,8 @@ import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markShar
 import {
   applyPainterlyClothShader,
   buildMarketAwningGeometry,
-  buildSmoothFernClusterGeometry,
-  buildSmoothMossyBoulderGeometry,
-  buildSmoothReedsGeometry,
-  buildSmoothWildflowerClusterGeometry,
   ensurePlanarClothAttributes,
+  takePaintedGeometry,
 } from "./world-prop-geometry.js";
 
 /**
@@ -67,7 +64,6 @@ export type WorldModelSlot =
   | "bench"
   | "streetlamp"
   | "quest-board"
-  | "grass-tuft"
   | "fishing-dock"
   | "district-tier0"
   | "district-tier1"
@@ -104,7 +100,6 @@ export type WorldModelSlot =
   | "river-rock"
   | "reeds"
   | "lilypad"
-  | "flowerbed"
   | "butterfly"
   | "koi-fish"
   | "lantern-arch"
@@ -121,7 +116,6 @@ export type WorldModelSlot =
   | "mossy-boulder"
   | "wildflower-cluster"
   | "tree-willow"
-  | "stepping-stones"
   | "foothill-crag"
   | "ruin-arch"
   | "fallen-log"
@@ -213,7 +207,7 @@ export interface WorldAssetRegistry {
    */
   mountInstancedSlot(options: MountInstancedSlotOptions): void;
   /**
-   * `grass-tuft.glb` 등 단일/다중 서브메시 GLB에서 정규화된 `BufferGeometry`(`aBladeH` 포함)를
+   * 단일/다중 서브메시 GLB에서 정규화된 `BufferGeometry`(`aBladeH` 포함)를
    * 추출해 기존 바람 셰이더 `InstancedMesh`에 바로 꽂을 수 있게 반환한다.
    */
   loadSlotGeometry(slot: WorldModelSlot, options?: LoadSlotGeometryOptions): Promise<BufferGeometry | null>;
@@ -1761,22 +1755,16 @@ export function createWorldAssetRegistry(
       slot === "mossy-boulder"
       || slot === "wildflower-cluster"
       || slot === "fern-cluster"
+      || slot === "fallen-log"
       || slot === "reeds"
     ) {
-      // 바위와 부들은 GLB 메시를, 들꽃과 고사리는 곡면 지오메트리를 쓰되 모두 같은 유기물 재질로 그린다(드로우콜 +0).
-      const smoothGeo =
-        slot === "mossy-boulder"
-          ? buildSmoothMossyBoulderGeometry(root)
-          : slot === "wildflower-cluster"
-            ? buildSmoothWildflowerClusterGeometry()
-            : slot === "fern-cluster"
-              ? buildSmoothFernClusterGeometry()
-              : buildSmoothReedsGeometry(root);
+      // 색과 흔들림을 정점에 구운 GLB는 모두 같은 유기물 재질로 그린다(드로우콜 +0).
+      const paintedGeo = takePaintedGeometry(root);
       for (const ch of [...root.children]) {
         root.remove(ch);
         disposeFullTemplate(ch);
       }
-      const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
+      const smoothMesh = new Mesh(paintedGeo, mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
       return;

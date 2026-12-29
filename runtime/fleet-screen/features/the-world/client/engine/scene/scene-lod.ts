@@ -89,15 +89,12 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
     "lilypad",
     "reeds",
     "river-rock",
-    "flowerbed",
-    "grass-tuft",
     "bush",
     "bench",
     "village-signpost",
     "campfire",
     "road-milestone",
     "wildflower-cluster",
-    "stepping-stones",
     "fallen-log",
     "mossy-boulder",
     "fern-cluster",
@@ -223,6 +220,8 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
 }
 
 interface FoliageLod {
+  /** 이 거리까지 가까운 모델을 끼운다. 구획 중심까지 재므로 구획 반폭보다 커야 발밑이 늘 가까운 모델이다. */
+  readonly detail: number;
   /** 이 거리까지 `near` 비율로, `mid` 거리까지 `far` 비율로 그리고 그 밖은 숨긴다. */
   readonly full: number;
   readonly mid: number;
@@ -230,10 +229,10 @@ interface FoliageLod {
   readonly far: number;
 }
 
-const GRASS_LOD_GROUND: FoliageLod = { full: 76, mid: 114, near: 1, far: 0.55 };
-const GRASS_LOD_FLYING: FoliageLod = { full: 42, mid: 66, near: 0.28, far: 0.14 };
-const FLOWER_LOD_GROUND: FoliageLod = { full: 68, mid: 102, near: 1, far: 0.45 };
-const FLOWER_LOD_FLYING: FoliageLod = { full: 38, mid: 58, near: 0.30, far: 0.15 };
+const GRASS_LOD_GROUND: FoliageLod = { detail: 34, full: 76, mid: 114, near: 1, far: 0.55 };
+const GRASS_LOD_FLYING: FoliageLod = { detail: 0, full: 42, mid: 66, near: 0.28, far: 0.14 };
+const FLOWER_LOD_GROUND: FoliageLod = { detail: 44, full: 68, mid: 102, near: 1, far: 0.45 };
+const FLOWER_LOD_FLYING: FoliageLod = { detail: 0, full: 38, mid: 58, near: 0.30, far: 0.15 };
 
 function applyFoliageLod(layer: FoliageLayer, camX: number, camZ: number, lod: FoliageLod): void {
   for (let i = 0; i < layer.slots.length; i += 1) {
@@ -242,7 +241,9 @@ function applyFoliageLod(layer: FoliageLayer, camX: number, camZ: number, lod: F
     const dz = centerZ - camZ;
     const dSq = dx * dx + dz * dz;
     mesh.visible = fullCount > 0 && dSq <= lod.mid * lod.mid;
-    if (mesh.visible) mesh.count = Math.max(1, Math.floor(fullCount * (dSq <= lod.full * lod.full ? lod.near : lod.far)));
+    if (!mesh.visible) continue;
+    mesh.count = Math.max(1, Math.floor(fullCount * (dSq <= lod.full * lod.full ? lod.near : lod.far)));
+    mesh.geometry = dSq <= lod.detail * lod.detail ? layer.geometry : layer.farGeometry;
   }
 }
 

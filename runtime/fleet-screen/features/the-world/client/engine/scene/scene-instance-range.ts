@@ -16,8 +16,16 @@ import type { FarTreeModels, FarTreeShape } from "./scene-far-trees.js";
 const RANGE_SPAN = 22;
 /** 이만큼 움직일 때마다 담긴 구획을 다시 고른다. */
 const REFILL_DISTANCE = 11;
-/** 등급별로 원래 모델을 그리는 거리. */
-const RANGE_DISTANCE: Readonly<Record<InstanceRange, number>> = { tree: 72, detail: 150 };
+/** 덤불과 꽃띠가 가까운 모델에서 먼 모델로 바뀌는 거리. */
+const PLANT_DETAIL_DISTANCE = 34;
+/** 등급별로 그리는 거리의 시작과 끝. `near`와 `mid`·`beyond`는 같은 구획 판정으로 맞물린다. */
+const RANGE_DISTANCE: Readonly<Record<InstanceRange, readonly [number, number]>> = {
+  tree: [-1, 72],
+  detail: [-1, 150],
+  near: [-1, PLANT_DETAIL_DISTANCE],
+  mid: [PLANT_DETAIL_DISTANCE, 150],
+  beyond: [PLANT_DETAIL_DISTANCE, Infinity],
+};
 /** 나무 단순 모델을 그리는 거리. */
 const FAR_TREE_DISTANCE = 520;
 
@@ -136,10 +144,13 @@ function tileDistanceSq(tileX: number, tileZ: number, camX: number, camZ: number
 
 function fillRanged(instances: RangedInstances, camX: number, camZ: number): void {
   const { mesh, matrices, colors, tiles, range } = instances;
-  const limitSq = RANGE_DISTANCE[range] ** 2;
+  const [from, to] = RANGE_DISTANCE[range];
+  const fromSq = from < 0 ? -1 : from * from;
+  const toSq = to * to;
   let count = 0;
   for (let t = 0; t < tiles.length; t += 4) {
-    if (tileDistanceSq(tiles[t]!, tiles[t + 1]!, camX, camZ) > limitSq) continue;
+    const dSq = tileDistanceSq(tiles[t]!, tiles[t + 1]!, camX, camZ);
+    if (dSq <= fromSq || dSq > toSq) continue;
     const start = tiles[t + 2]!;
     const end = start + tiles[t + 3]!;
     mesh.instanceMatrix.array.set(matrices.subarray(start * 16, end * 16), count * 16);
@@ -151,7 +162,7 @@ function fillRanged(instances: RangedInstances, camX: number, camZ: number): voi
 
 function fillFarTrees(layer: FarTreeLayer, camX: number, camZ: number): void {
   const { mesh, trees, matrices, colors } = layer;
-  const nearSq = RANGE_DISTANCE.tree ** 2;
+  const nearSq = RANGE_DISTANCE.tree[1] ** 2;
   const farSq = FAR_TREE_DISTANCE ** 2;
   let count = 0;
   for (let i = 0; i < trees.length; i += 1) {
