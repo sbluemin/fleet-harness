@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.387.0] - 2026-12-29
+
+### fleet-console
+
+#### Added
+- 더 월드에 함대의 모든 SSH·WSL 머신에 있는 사령관이 함께 섭니다. 다른 머신의 사령관을 열어도 월드가 꺼지지 않습니다. 마을 크기까지 제대로 보려면 다른 머신도 업데이트하세요.
+
+### fleet-desktop
+
+#### Fixed
+- Windows에서 전체 화면 앱이 앞에 있을 때 데스크톱 앱을 켜도 제독이 다른 창 뒤로 가지 않고 항상 위에 있습니다.
+
 ## [1.386.0] - 2026-12-29
 
 ### fleet-console

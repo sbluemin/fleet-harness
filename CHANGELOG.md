@@ -5,6 +5,18 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.387.0] - 2026-12-29
+
+### fleet-console
+
+#### Added
+- The World now holds the Commodores of every SSH and WSL machine in your fleet, and stays open when you open one on another machine. Update the other machines too to see their villages at full size.
+
+### fleet-desktop
+
+#### Fixed
+- Keep the Admiral above other windows on Windows even when Desktop starts while a full-screen app is in front.
+
 ## [1.386.0] - 2026-12-29
 
 ### fleet-console
