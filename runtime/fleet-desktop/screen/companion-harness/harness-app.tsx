@@ -118,7 +118,6 @@ export function HarnessApp() {
   const [quickReducedMotion, setQuickReducedMotion] = useState(false);
   const [quickSpotRatio, setQuickSpotRatio] = useState<{ readonly id: string; readonly xRatio: number; readonly yRatio: number } | null>(null);
   const [bgClickCount, setBgClickCount] = useState(0);
-  const [chatOpenClicks, setChatOpenClicks] = useState(0);
   const quickOpenRef = useRef(false);
   quickOpenRef.current = quickOpen;
   const streamTimerRef = useRef<number | null>(null);
@@ -555,7 +554,6 @@ export function HarnessApp() {
               reducedMotion={quickReducedMotion}
               messages={quickMessages}
               withNoticeStrip={quickWithNotice}
-              onOpenChat={() => setChatOpenClicks((c) => c + 1)}
             />
             {bridgeSnapshot && bridgeSnapshot.talk.form !== "away" && lastRequest?.anchor && (
               <div
@@ -1012,6 +1010,8 @@ export function HarnessApp() {
               <option value="default3">{isKo ? "최근 3개 (기본)" : "3 messages (default)"}</option>
               <option value="long5">{isKo ? "긴 대화 5개 (3개 표시)" : "5 messages (shows 3)"}</option>
               <option value="longText">{isKo ? "긴 말 + OpenUI 카드" : "Long text + OpenUI"}</option>
+              <option value="cut3">{isKo ? "잘린 말 3개" : "3 cut messages"}</option>
+              <option value="veryLong">{isKo ? "아주 긴 말" : "Very long"}</option>
               <option value="single">{isKo ? "1개" : "1 message"}</option>
               <option value="empty">{isKo ? "말 없음 (0개)" : "Empty (0)"}</option>
             </select>
@@ -1041,10 +1041,6 @@ export function HarnessApp() {
             <div className="companion-harness-stat">
               <span className="companion-harness-stat-label">{isKo ? "배경 클릭 통과" : "Bg Click-Through"}</span>
               <span className="companion-harness-stat-value" data-testid="harness-bg-clicks">{bgClickCount}</span>
-            </div>
-            <div className="companion-harness-stat">
-              <span className="companion-harness-stat-label">{isKo ? "채팅 열기 클릭" : "See in Chat Clicks"}</span>
-              <span className="companion-harness-stat-value" data-testid="harness-chat-clicks">{chatOpenClicks}</span>
             </div>
           </div>
         </section>
