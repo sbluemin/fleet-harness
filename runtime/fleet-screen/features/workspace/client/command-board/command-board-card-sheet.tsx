@@ -638,7 +638,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
     const button = event.currentTarget;
     setStatus("loading");
     const opened = await openTaskforceRequest(
-      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here ? (id, at) => { standOn(server); here.openTaskforce(id, at); } : undefined, server,
+      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here ? (id, at, room) => { standOn(room); here.openTaskforce(id, at); } : undefined, server,
     );
     setStatus(opened ? "idle" : "failed");
   };

@@ -1,8 +1,9 @@
 import { CONVERSATION_REFERENCE_MARK as MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { CommodoreAvatar } from "../commodore-avatar.js";
-import { commodoreSectionLabel, readCommodoreList } from "../commodore-list.js";
+import { commodoreSectionLabel } from "../commodore-list.js";
 import type { CommodoreReferenceValue } from "../commodore-reference-input.js";
 import { taskforceT } from "./i18n.js";
+import { readRoomCommodores } from "./room-members.js";
 
 export interface PastedMember {
   readonly name: string;
@@ -11,7 +12,7 @@ export interface PastedMember {
 }
 
 function matchingMembers(name: string, members: readonly string[]): string[] {
-  const roster = readCommodoreList();
+  const roster = readRoomCommodores();
   return members.filter((id) => {
     const row = roster.find((row) => row.commodoreId === id);
     return row && commodoreSectionLabel(row, "") === name;
@@ -30,7 +31,7 @@ export function pastedMember(text: string, before: string, after: string, member
   const at = text.indexOf("@");
   if (at < 0 || at !== text.lastIndexOf("@")) return null;
   const full = before + text + after;
-  const names = readCommodoreList().filter((row) => members.includes(row.commodoreId))
+  const names = readRoomCommodores().filter((row) => members.includes(row.commodoreId))
     .map((row) => commodoreSectionLabel(row, ""))
     .filter((name) => name && text.startsWith("@" + name, at) && exactToken(full, name) === before.length + at);
   const name = names.sort((a, b) => b.length - a.length)[0];
@@ -70,7 +71,7 @@ export function changePastedMember(value: CommodoreReferenceValue, paste: Pasted
 
 export function memberCaption(id: string, name: string, members: readonly string[], language: string) {
   if (matchingMembers(name, members).length < 2) return name;
-  const area = readCommodoreList().find((row) => row.commodoreId === id)?.theaters[0]?.label;
+  const area = readRoomCommodores().find((row) => row.commodoreId === id)?.theaters[0]?.label;
   const position = taskforceT(language)("taskforce.memberPosition", { n: members.indexOf(id) + 1 });
   return [name, area === name ? null : area, position].filter(Boolean).join(" · ");
 }

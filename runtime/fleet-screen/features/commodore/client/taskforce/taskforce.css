@@ -72,6 +72,8 @@
 .taskforce-picker-group-count { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-2xs); font-weight: var(--weight-medium); }
 .taskforce-picker-option { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; padding: 4px 12px 4px 11px; border: 0; border-radius: var(--taskforce-radius-row); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-picker-option[data-active="true"], .taskforce-picker-option:hover { background: var(--wash-hover); }
+.taskforce-picker-option > span { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.taskforce-picker-note { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: var(--t-xs); text-align: right; white-space: nowrap; text-overflow: ellipsis; }
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-close:hover { background: var(--wash-hover); }
 /* 더 월드(원탁 소집 등) 전용 크림 라이트 외관 — data-appearance="world-light"가 켜진 포털 인스턴스에만 적용해
@@ -252,6 +254,8 @@
 .taskforce-member-open, .taskforce-member-picked { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 4px; border: 0; border-radius: var(--taskforce-radius-member-hit); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-member-picked { cursor: default; }
 .taskforce-member strong { font-weight: var(--weight-medium); }
+/* 머신이 이어져 있지 않은 성원. 다시 이어지면 밀린 말부터 받는다. */
+.taskforce-member[data-away] > .taskforce-member-open { opacity: 0.45; }
 .taskforce-member .taskforce-text-button { visibility: hidden; }
 .taskforce-member:hover .taskforce-text-button, .taskforce-member:focus-within .taskforce-text-button { visibility: visible; }
 .taskforce-member .taskforce-member-remove { padding: 4px 10px; border-radius: var(--radius-pill); color: var(--coral); background: color-mix(in oklch, var(--coral) 12%, transparent); }

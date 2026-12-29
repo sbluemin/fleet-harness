@@ -539,7 +539,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       if (!dir) throw new TaskforceStoreError("unknown_taskforce");
       fs.renameSync(dir, archive);
       forget(taskforceId);
-      broadcast({ op: "taskforce-removed", taskforceId });
+      broadcast({ op: "taskforce-removed", taskforceId, moved: true });
     },
     create(input, clientSendId) {
       // 첫 질문과 지목까지 검증한 뒤에만 방을 만든다.
