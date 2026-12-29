@@ -1,5 +1,6 @@
 import type { WorldChallengeTier } from "../../../shared/world-challenge.js";
 import type { WorldRideInput } from "../activity-contract.js";
+import { DEVIL_COURSES, DEVIL_PERFECT_SECONDS, devilGate, touchesChain } from "./devil.js";
 import { insideStorm } from "./storm.js";
 
 export const ANGEL_RINGS_ID = "angel-rings";
@@ -14,7 +15,7 @@ const COURSES = {
   3: { seconds: 25, spacing: 28, centers: [[5, 0], [-4, 3], [-6, -2], [5, -1], [-3, 2], [2, 7]] },
 } as const;
 
-export type Outcome = "clear" | "storm" | "timeout" | "wrongNote";
+export type Outcome = "clear" | "storm" | "timeout" | "wrongNote" | "decoy" | "chain";
 export type FlightEvent = "pass" | "miss" | "preview" | Outcome;
 
 export class RingFlight {
@@ -34,21 +35,28 @@ export class RingFlight {
   outcome: Outcome | null = null;
   after = 0;
 
-  constructor(tier: WorldChallengeTier, reduced: boolean) {
+  constructor(tier: WorldChallengeTier, reduced: boolean, readonly devil = false, readonly canReveal = false) {
     this.tier = tier;
-    this.course = COURSES[tier];
+    this.course = devil ? DEVIL_COURSES[tier] : COURSES[tier];
     this.reduced = reduced;
     // 첫 먹구름까지 기본 속도로 3초. 그 뒤의 고리 간격과 속도는 유지한다.
-    if (tier === 3) this.distance = -15;
-    this.intro = tier === 2 ? 1 + MELODY.length * 0.55 : 1.4;
+    if (devil) this.distance = this.course.spacing - 36;
+    else if (tier === 3) this.distance = -15;
+    this.intro = !devil && tier === 2 ? 1 + MELODY.length * 0.55 : 1.4;
+  }
+
+  get revealing() {
+    return this.canReveal && !this.devil && this.tier === 3 && this.outcome === "clear" && this.misses === 0;
   }
 
   get perfect(): boolean {
-    return this.misses === 0 && (this.tier === 1 || (this.tier === 2 && this.seconds <= PERFECT_SECONDS));
+    const limit = this.devil ? DEVIL_PERFECT_SECONDS : PERFECT_SECONDS;
+    return this.misses === 0 && (this.tier === 1 || (this.tier === 2 && this.seconds <= limit));
   }
 
   // 그리기와 판정 양쪽에서 같은 시각의 중심과 안쪽 반지름을 쓴다.
   gate(index: number, alternate = false) {
+    if (this.devil) return devilGate(this.tier, index, this.seconds, this.reduced, alternate);
     const [cx, cy] = this.course.centers[index]!;
     const phase = this.seconds * 1.55 + index * 2.2;
     const swing = this.tier === 2 ? (this.reduced ? 0.5 : 1.15) : 0;
@@ -60,12 +68,12 @@ export class RingFlight {
       x: (alternate ? -cx : cx) + swing * Math.sin(phase),
       y: cy + swing * Math.cos(phase),
       distance: (index + 1) * this.course.spacing,
-      radius, portal, note: alternate ? note % 4 + 1 : note,
+      radius, portal, chainY: null, note: alternate ? note % 4 + 1 : note,
     };
   }
 
   storm(index: number) {
-    if (this.tier !== 3 || index === this.course.centers.length - 1) return null;
+    if (this.devil || this.tier !== 3 || index === this.course.centers.length - 1) return null;
     const gate = this.gate(index);
     return { x: gate.x - Math.sign(gate.x) * 5.6, y: gate.y, distance: gate.distance - 5 };
   }
@@ -84,7 +92,7 @@ export class RingFlight {
     }
     if (this.intro > 0) {
       this.intro = Math.max(0, this.intro - dt);
-      if (this.tier === 2 && this.intro <= (MELODY.length - this.preview - 1) * 0.55 && this.preview < MELODY.length - 1) {
+      if (!this.devil && this.tier === 2 && this.intro <= (MELODY.length - this.preview - 1) * 0.55 && this.preview < MELODY.length - 1) {
         this.preview++;
         return "preview";
       }
@@ -111,14 +119,17 @@ export class RingFlight {
     const gate = this.gate(this.passed);
     if (this.distance < gate.distance) return null;
     if (Math.hypot(this.x - gate.x, this.y - gate.y) > gate.radius) {
-      if (this.tier === 2) {
+      if (this.devil ? this.tier === 1 : this.tier === 2) {
         const other = this.gate(this.passed, true);
-        if (Math.hypot(this.x - other.x, this.y - other.y) <= other.radius) return this.finish("wrongNote");
+        if (Math.hypot(this.x - other.x, this.y - other.y) <= other.radius) return this.finish(this.devil ? "decoy" : "wrongNote");
       }
       // 빗나가면 바람이 한 번 밀어낸다. 이미 통과한 고리는 유지한다.
       this.misses++;
       this.rewind = 14;
       return "miss";
+    }
+    if (touchesChain(gate, this.y)) {
+      return this.finish("chain");
     }
     this.passed++;
     if (this.passed === this.course.centers.length) return this.finish("clear");

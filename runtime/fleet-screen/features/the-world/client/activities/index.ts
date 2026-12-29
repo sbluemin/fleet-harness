@@ -1,7 +1,7 @@
 import type { WorldActivityDefinition } from "./activity-contract.js";
 import { createWorldActivityRegistry } from "./activity-registry.js";
 import { alpineSledActivity } from "./alpine-sled/index.js";
-import { angelRingsActivity } from "./angel-rings/index.js";
+import { angelRingsActivity, devilRingsActivity } from "./angel-rings/index.js";
 import { bathSaltsActivity } from "./bath-salts/index.js";
 import { bubblePlayActivity } from "./bubble-play/index.js";
 import { canyonEchoActivity } from "./canyon-echo/index.js";
@@ -48,6 +48,7 @@ export const WORLD_ACTIVITIES: readonly WorldActivityDefinition[] = [
   canyonEchoActivity,
   canyonGlideActivity,
   angelRingsActivity,
+  devilRingsActivity,
   stoneTowerActivity,
   alpineSledActivity,
   harborSurfActivity,

@@ -13,7 +13,7 @@ export function createStormClouds(capacity: number) {
     new SphereGeometry(1, 24, 16).scale(3.2, 1.8, 1.9), 0x473f79);
 }
 
-function skyBatch(capacity: number, url: string, name: string, fallback: BufferGeometry, color: number) {
+export function skyBatch(capacity: number, url: string, name: string, fallback: BufferGeometry, color: number) {
   const material = new MeshBasicMaterial({ color, toneMapped: false });
   const mesh = new InstancedMesh(fallback, material, capacity);
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);

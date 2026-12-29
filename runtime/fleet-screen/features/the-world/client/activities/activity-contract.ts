@@ -419,6 +419,8 @@ export interface WorldChallengeTierSpec {
  * `onInteract`에서 `ctx.challenge.open()`을 부르면 단계 고르기가 열린다.
  */
 export interface WorldChallengeDefinition {
+  /** 같은 자리에서 기록을 달성한 뒤 고를 수 있는 다른 도전. */
+  readonly alternate?: { readonly id: string; readonly record: string } | undefined;
   readonly name: ActivityLocalizedText;
   readonly icon?: WorldIconName | undefined;
   /** 조작법 한 줄. */
@@ -457,6 +459,8 @@ export interface WorldChallengeProgress {
 }
 
 export interface WorldChallengeResult {
+  /** 이번 성공으로 다른 도전이 처음 열렸다. */
+  readonly revealed?: boolean | undefined;
   readonly success: boolean;
   readonly perfect?: boolean | undefined;
   /** 결과에 보일 수치(최대 3개). */
