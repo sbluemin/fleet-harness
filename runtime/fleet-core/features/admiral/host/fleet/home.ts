@@ -10,13 +10,11 @@ import type {
 } from "../ports.js";
 import { AdmiralRefusal } from "../refusal.js";
 import { machineDisconnected, machineLabel } from "./mark.js";
-import { createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
+import { clockAhead, createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
 
 const RETRY_MS = 5_000;
 /** 옛 버전은 업데이트하기 전에는 달라지지 않는다. */
 const OUTDATED_RETRY_MS = 60_000;
-/** 두 머신의 시계가 이보다 적게 다르면 같은 시계로 본다. */
-const CLOCK_SLACK_MS = 2_000;
 
 /** 보냈지만 답을 받기 전에 끊겼다. 닿았는지 모르므로 실패로 적지 않는다. */
 export class FleetLinkLost extends AdmiralRefusal {
@@ -167,8 +165,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
   const receive = (machine: Machine, link: Link, frame: MachineFrame) => {
     if (machine.link !== link) return;
     if (frame.t === "hello") {
-      const ahead = frame.at - Date.now();
-      machine.ahead = Math.abs(ahead) < CLOCK_SLACK_MS ? 0 : Math.round(ahead / 1000) * 1000;
+      machine.ahead = clockAhead(frame.at - Date.now());
       machine.objectives.clear();
       machine.reads.clear();
       apply(machine, frame.state);

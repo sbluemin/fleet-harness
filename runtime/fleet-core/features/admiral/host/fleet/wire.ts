@@ -38,6 +38,11 @@ export type MachineFrame =
   | { readonly t: "query"; readonly event: "start" | "reply" | "failed"; readonly input: { readonly commodoreId: string; readonly queryId: string; readonly text?: string; readonly code?: string; readonly tools?: readonly { readonly name: string; readonly ok: boolean }[] } }
   | { readonly t: "ping" };
 
+/** 두 머신의 시계가 이보다 적게 다르면 같은 시계로 본다. */
+const CLOCK_SLACK_MS = 2_000;
+/** 초 단위로 맞춘다. 이을 때마다 몇 밀리초씩 달라지면 같은 기록이 달라 보인다. */
+export const clockAhead = (difference: number): number => Math.abs(difference) < CLOCK_SLACK_MS ? 0 : Math.round(difference / 1000) * 1000;
+
 const PING_MS = 10_000;
 /** 큰 이미지를 보내는 동안에도 상대의 ping은 온다. 이만큼 아무것도 오지 않으면 끊긴 것이다. */
 const SILENT_MS = 35_000;

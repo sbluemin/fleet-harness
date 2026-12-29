@@ -11,7 +11,7 @@ import { QUESTION_TTL_MS } from "../commodore-questions.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "../ports.js";
 import { routeDelegation, type DelegationRouteRow } from "./routes.js";
-import { createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
+import { clockAhead, createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
 
 /** 이어진 사건을 한 번에 읽는다. 말이 흐르는 동안에도 이보다 늦지 않는다. */
 const SETTLE_MS = 120;
@@ -49,6 +49,8 @@ export function createFleetServe(deps: FleetServeDeps) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 목표는 많고 드물게 바뀐다. 사령관의 기록만 바뀌었으면 다시 훑지 않는다. */
   let objectivesDirty = true;
+  /** 이 머신의 시계가 본체보다 앞선 만큼. 본체가 준 시각을 이 머신의 기록과 견줄 때 쓴다. */
+  let ahead = 0;
   const held: Extract<MachineFrame, { t: "query" }>[] = [];
 
   const tell = (input: Extract<MachineFrame, { t: "query" }>) => {
@@ -62,8 +64,8 @@ export function createFleetServe(deps: FleetServeDeps) {
     if (method === "readCommodore") return commodores.readCommodore(id.parse(target), about);
     if (method === "readTaskforce") return commodores.readTaskforce?.(id.parse(target), about) ?? null;
     if (method === "readObjectiveClosing") {
-      const { objectiveIds, ...rest } = z.object({ objectiveIds: z.array(id) }).loose().parse(about);
-      return commodores.readObjectiveClosing?.(id.parse(target), objectiveIds, rest) ?? null;
+      const { objectiveIds, afterAt, ...rest } = z.object({ objectiveIds: z.array(id), afterAt: z.number().optional() }).loose().parse(about);
+      return commodores.readObjectiveClosing?.(id.parse(target), objectiveIds, { ...rest, ...(afterAt !== undefined ? { afterAt: afterAt + ahead } : {}) }) ?? null;
     }
     throw new Error("unknown_method");
   };
@@ -193,6 +195,7 @@ export function createFleetServe(deps: FleetServeDeps) {
         if (wire !== mine) return;
         if (frame.t === "hello") {
           objectivesDirty = true;
+          ahead = clockAhead(Date.now() - frame.at);
           sent = { commodores: "", taskforces: "", objectives: new Map(), reads: new Map() };
           watch(frame);
           mine.send({ t: "hello", at: Date.now(), state: changes() });

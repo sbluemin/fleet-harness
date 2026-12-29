@@ -632,7 +632,13 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       deliveredSeq: (target: { readonly commodoreId: string } | { readonly taskforceId: string }, delegationId: string): number | null => {
         if ("taskforceId" in target) {
           if (!taskforce.store.read(target.taskforceId)) return null;
-          return taskforce.store.readLedger(target.taskforceId, { limit: 200 }).entries.find((entry) => entry.admiralDelegationId === delegationId)?.seq ?? null;
+          // 끊긴 동안 방에 많은 말이 오갔어도 받은 위임을 다시 받지 않게, 찾을 때까지 거슬러 읽는다.
+          for (let before: number | undefined; ;) {
+            const page = taskforce.store.readLedger(target.taskforceId, { limit: 200, ...(before !== undefined ? { before } : {}) });
+            const found = page.entries.find((entry) => entry.admiralDelegationId === delegationId);
+            if (found || !page.hasMore || !page.entries.length) return found?.seq ?? null;
+            before = Math.min(...page.entries.map((entry) => entry.seq));
+          }
         }
         if (!store.read(target.commodoreId)) return null;
         return store.delegationEntries(target.commodoreId, delegationId, 0).find((entry) => entry.kind === "message")?.seq ?? null;
