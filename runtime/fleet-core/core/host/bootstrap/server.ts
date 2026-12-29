@@ -123,7 +123,7 @@ import { deletionObjectiveRecords, STATE_VERSION, createConsoleDurableStateStore
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
 
 import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
-import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
+import { isDesktopDevelopmentEnvironment, readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
 import { createConsoleServeLifecycle, type ConsoleServeLifecycle } from "./serve-lifecycle.js";
 import { createAgentProcessSpawner } from "./agent-process.js";
 import { createSystemFontsRouter, createSystemFontsService, type SystemFontsService } from "../shell/system-fonts.js";
@@ -620,6 +620,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const commodoreAgentSettings = createCommodoreAgentSettings(agentOptions);
   const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
     getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
+    // 개발 실행의 Desktop은 브라우저로도 화면을 볼 수 있게 둔다.
+    desktopOnly: desktop !== null && !isDesktopDevelopmentEnvironment(),
   });
   const routeRegistry = new RouteRegistry();
   const upgradeRegistry = new UpgradeRegistry();

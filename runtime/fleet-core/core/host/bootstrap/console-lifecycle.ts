@@ -149,8 +149,8 @@ export interface StartFleetConsoleDeps {
 }
 
 export interface StartFleetConsoleResult {
-  /** 사용자가 직접 열 주소. CLI는 화면을 대신 열지 않고 이것만 건넨다. */
-  readonly url: string;
+  /** 사용자가 직접 열 주소. CLI는 화면을 대신 열지 않고 이것만 건넨다. Desktop이 돌리는 Console에는 없다. */
+  readonly url: string | null;
 }
 
 export interface ConsoleStatusDeps {
@@ -654,7 +654,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
         readinessError: null,
         probeError: null,
         cleanupError: null,
-        healthyEndpoint: null,
+        healthyConsole: null,
         dataDir: paths.dir,
         startupTimeoutMs,
       }));
@@ -707,7 +707,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
             readinessError: null,
             probeError: null,
             cleanupError,
-            healthyEndpoint: next.lock.endpoint,
+            healthyConsole: isDesktopConsole(next.lock) ? OPEN_IN_DESKTOP : `${next.lock.endpoint}console/`,
             dataDir: paths.dir,
             startupTimeoutMs,
           }));
@@ -735,7 +735,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
           readinessError: null,
           probeError: null,
           cleanupError,
-          healthyEndpoint: finalProbe.lock.endpoint,
+          healthyConsole: isDesktopConsole(finalProbe.lock) ? OPEN_IN_DESKTOP : `${finalProbe.lock.endpoint}console/`,
           dataDir: paths.dir,
           startupTimeoutMs,
         }));
@@ -751,7 +751,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
         readinessError: null,
         probeError: lastProbeError,
         cleanupError,
-        healthyEndpoint: null,
+        healthyConsole: null,
         dataDir: paths.dir,
         startupTimeoutMs,
       }));
@@ -773,7 +773,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
         readinessError: describeUnknownError(error),
         probeError: lastProbeError,
         cleanupError,
-        healthyEndpoint: null,
+        healthyConsole: null,
         dataDir: paths.dir,
         startupTimeoutMs,
       }));
@@ -964,6 +964,12 @@ async function recoverStuckConsoleLock(env: NodeJS.ProcessEnv): Promise<void> {
   if (result.kind === "cleared") process.stderr.write(`Fleet Console lock: cleared ${result.removed.length} stuck lock entr${result.removed.length === 1 ? "y" : "ies"} after --recover.\n`);
 }
 
+const OPEN_IN_DESKTOP = "Open it in the Fleet Desktop app.";
+
+function isDesktopConsole(lock: ConsoleLockPayload): boolean {
+  return lock.owner?.kind === "desktop";
+}
+
 export async function startFleetConsole(deps: StartFleetConsoleDeps = {}): Promise<StartFleetConsoleResult> {
   const lifecycle = deps.lifecycle ?? createConsoleDaemonLifecycle(deps.env ? { env: deps.env } : {});
   if (deps.recover) await recoverStuckConsoleLock(deps.env ?? process.env);
@@ -972,7 +978,7 @@ export async function startFleetConsole(deps: StartFleetConsoleDeps = {}): Promi
   if (!status.healthy || !status.lock) {
     throw new Error("Fleet Console server is not healthy after ensure");
   }
-  return { url: `${status.lock.endpoint}console/` };
+  return { url: isDesktopConsole(status.lock) ? null : `${status.lock.endpoint}console/` };
 }
 
 export async function runConsoleStatus(deps: ConsoleStatusDeps = {}): Promise<string> {
@@ -982,15 +988,14 @@ export async function runConsoleStatus(deps: ConsoleStatusDeps = {}): Promise<st
     const reason = status.error ? ` (${status.error})` : "";
     return `Fleet Console server: not running${reason}`;
   }
-  const consoleUrl = `${status.lock.endpoint}console/`;
   const workspaceCount = typeof status.health?.workspaceCount === "number" ? status.health.workspaceCount : 0;
   const staleNote = status.buildStale ? " · build stale (restart recommended)" : "";
-  const ownerNote = status.lock.owner?.kind === "desktop" ? " · owned by desktop" : "";
   return [
     `Fleet Console server: running (pid ${status.lock.pid})`,
-    `  endpoint   ${status.lock.endpoint}`,
-    `  console    ${consoleUrl}`,
-    `  workspaces ${workspaceCount}${staleNote}${ownerNote}`,
+    ...(isDesktopConsole(status.lock)
+      ? [`  console    ${OPEN_IN_DESKTOP}`]
+      : [`  endpoint   ${status.lock.endpoint}`, `  console    ${status.lock.endpoint}console/`]),
+    `  workspaces ${workspaceCount}${staleNote}`,
   ].join("\n");
 }
 
@@ -1094,20 +1099,20 @@ export async function runConsolePublishedCommand(
     return;
   }
   if (mode === "restart") {
-    await runConsoleRestart();
-    io.stdout.write(`${describeConsoleReady("Fleet Console restarted.")}\n${await runConsoleStatus()}\n`);
+    const { url } = await runConsoleRestart();
+    io.stdout.write(`${describeConsoleReady("Fleet Console restarted.", url)}\n${await runConsoleStatus()}\n`);
     return;
   }
-  await startFleetConsole({ recover: options.recover === true, ...(io.env ? { env: io.env } : {}) });
-  io.stdout.write(`${describeConsoleReady("Fleet Console is ready.")}\n${await runConsoleStatus()}\n`);
+  const { url } = await startFleetConsole({ recover: options.recover === true, ...(io.env ? { env: io.env } : {}) });
+  io.stdout.write(`${describeConsoleReady("Fleet Console is ready.", url)}\n${await runConsoleStatus()}\n`);
 }
 
 /**
  * 화면을 대신 열지 않는 대신, 바로 뒤에 붙는 상태 출력의 `console` 줄이 사용자가 열 주소라는
  * 사실을 한 줄로 말해 둔다.
  */
-function describeConsoleReady(headline: string): string {
-  return `${headline} Open the console address below in your browser.`;
+function describeConsoleReady(headline: string, url: string | null): string {
+  return url === null ? headline : `${headline} Open the console address below in your browser.`;
 }
 
 /** The reaper ships beside the Console bundle (dist/console-reaper.mjs). */

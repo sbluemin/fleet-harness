@@ -28,7 +28,8 @@ export interface DaemonStartFailureInput {
   readonly readinessError: string | null;
   readonly probeError: string | null;
   readonly cleanupError: string | null;
-  readonly healthyEndpoint: string | null;
+  /** 이긴 쪽 Console을 여는 법. 주소이거나, Desktop이 돌리면 그 앱에서 열라는 말이다. */
+  readonly healthyConsole: string | null;
   readonly dataDir: string;
   readonly startupTimeoutMs: number;
 }
@@ -38,12 +39,12 @@ export interface DaemonStartFailureInput {
  * 사용자가 취할 조치가 서로 다르므로 갈라서 말한다.
  */
 export function describeDaemonStartFailure(input: DaemonStartFailureInput): string {
-  if (input.healthyEndpoint && input.cleanupError) {
+  if (input.healthyConsole && input.cleanupError) {
     return formatFailureNotice({
       what: "Fleet Console is running, but startup cleanup failed.",
       why: `another healthy server won startup, but the redundant child could not be stopped — ${input.cleanupError}`,
       next: [
-        `Open the running Console: ${input.healthyEndpoint}console/`,
+        `Open the running Console: ${input.healthyConsole}`,
         "Show the current state: fleet console status",
       ],
     });
