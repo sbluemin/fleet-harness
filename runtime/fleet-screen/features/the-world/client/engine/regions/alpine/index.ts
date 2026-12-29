@@ -1,6 +1,6 @@
 import { Color } from "three";
 import type { RegionPoint, WorldRegionDefinition } from "../region-contract.js";
-import { SNOW, SNOW_SHADE } from "./alpine-geometry.js";
+import { ROCK_DARK, ROCK_LIGHT, SNOW, SNOW_SHADE } from "./alpine-geometry.js";
 import { ALPINE_COLLIDERS, ALPINE_LAMPS, ALPINE_OCCLUDERS, ALPINE_SHELTER_S, besideTrail, glacierAmount } from "./alpine-layout.js";
 import { alpineFoothill, alpineSnowCover } from "./alpine-snowline.js";
 import { createAlpineFar, createAlpineNear } from "./alpine-stage.js";
@@ -18,8 +18,9 @@ import {
 
 const snowLight = new Color(SNOW);
 const snowBlue = new Color(SNOW_SHADE);
-const rockLight = new Color(0xa0b3ca);
-const rockDark = new Color(0x566d92);
+// 암벽 사이로 드러나는 비탈은 눈이 얇게 덮여 바위 색이 살짝 비친다.
+const rockLight = new Color(ROCK_LIGHT).lerp(snowLight, 0.86);
+const rockDark = new Color(ROCK_DARK).lerp(snowBlue, 0.78);
 const glacier = new Color(0x6fc8f2);
 /** 눈 녹은 물에 젖은 흙과 눌린 풀. */
 const thawed = new Color(0x7d7a56);

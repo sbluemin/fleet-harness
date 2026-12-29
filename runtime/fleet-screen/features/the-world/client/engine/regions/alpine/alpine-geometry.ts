@@ -98,20 +98,23 @@ export class PaintedMeshBuilder {
 
 export const SNOW = 0xf7fcff;
 export const SNOW_SHADE = 0xc2d8ef;
-export const ROCK_LIGHT = 0xa9bde0;
-export const ROCK_DARK = 0x6a80b0;
+export const ROCK_LIGHT = 0xcdbba8;
+export const ROCK_DARK = 0x6f7a8c;
 
 const cSnow = new Color(SNOW);
 const cSnowShade = new Color(SNOW_SHADE);
+const cRockMid = new Color(0x9c948e);
 const cRockLight = new Color(ROCK_LIGHT);
 const cRockDark = new Color(ROCK_DARK);
 
-/** 위를 보는 면은 눈, 옆면은 층진 푸른 바위. */
-export function paintSnowRock(x: number, y: number, z: number, _nx: number, ny: number, _nz: number, out: Color): void {
+/** 위를 보는 면은 눈, 옆면은 면 방향과 층에 따라 밝기가 다른 화강암. */
+export function paintSnowRock(x: number, y: number, z: number, nx: number, ny: number, nz: number, out: Color): void {
   if (ny > 0.62) {
     out.copy(cSnowShade).lerp(cSnow, Math.min(1, (ny - 0.62) * 4));
     return;
   }
-  const strata = Math.sin(y * 5.2 + alpineNoise(x * 1.7 + 9, z * 1.7 + 3) * 3) * 0.5 + 0.5;
-  out.copy(cRockDark).lerp(cRockLight, strata * 0.6 + Math.max(0, ny) * 0.5);
+  const bed = alpineNoise(x * 0.85 + y * 1.3, z * 0.75 - y * 1.6);
+  const sun = Math.min(1, Math.max(0, 0.34 + nx * 0.24 - nz * 0.25 + ny * 0.35 + bed * 0.28));
+  if (sun < 0.5) out.copy(cRockDark).lerp(cRockMid, sun * 2);
+  else out.copy(cRockMid).lerp(cRockLight, sun * 2 - 1);
 }

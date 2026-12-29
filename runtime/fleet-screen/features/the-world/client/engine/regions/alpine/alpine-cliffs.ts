@@ -3,7 +3,7 @@ import { disposeObjectTree } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 
-/** Ledges의 정점 색에서 눈 없는 바위의 빨강은 0.48 미만, 쌓인 눈은 0.94다. */
+/** 길가 바위 위로 부풀린 눈 처마는 정점 색의 빨강이 0.94다. */
 function createLedgeMaterial() {
   const rock = createAlpineSurfaceMaterial("rock");
   const snow = createAlpineSurfaceMaterial("snow", false);
@@ -15,8 +15,11 @@ function createLedgeMaterial() {
     shader.fragmentShader = `uniform sampler2D uSnow;\nuniform float uSnowRepeat;\n` + shader.fragmentShader
       .replace("#include <color_fragment>", /* glsl */ `
         #include <color_fragment>
-        float cover = smoothstep(0.48, 0.61, vColor.r + (sampledDiffuseColor.r - 0.88) * 0.18);
-        vec3 frost = texture2D(uSnow, vMapUv * uSnowRepeat).rgb * vec3(1.01, 1.06, 1.12);
+        float cover = smoothstep(0.68, 0.74, vColor.r + (sampledDiffuseColor.r - 0.88) * 0.09);
+        vec3 powder = texture2D(uSnow, vMapUv * uSnowRepeat).rgb;
+        // 처마 밑은 반사광이 푸르고 윗면은 햇빛을 받는다.
+        float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
+        vec3 frost = powder * mix(vec3(0.59, 0.74, 0.94), vec3(1.01, 1.06, 1.12), smoothstep(-0.5, 0.65, up));
         diffuseColor.rgb = mix(diffuseColor.rgb, frost, cover);
       `)
       .replace("#include <normal_fragment_maps>", /* glsl */ `
@@ -26,6 +29,30 @@ function createLedgeMaterial() {
       `);
   };
   return rock;
+}
+
+/** 산 전체에 구운 큰 지층 위로, 급한 사면에는 길가와 같은 크기의 붓결을 옆에서 투영한다. */
+function createRidgeMaterial(ledges: MeshStandardMaterial | null) {
+  const ridge = new MeshStandardMaterial({ vertexColors: !ledges, roughness: 0.9 });
+  if (!ledges) return ridge;
+  ridge.customProgramCacheKey = () => "alpine-ridge";
+  ridge.onBeforeCompile = shader => {
+    shader.uniforms["uRock"] = { value: ledges.map };
+    shader.uniforms["uRockSize"] = { value: ALPINE_TILE_METRES.rock };
+    shader.vertexShader = `varying vec2 vCliffUv; uniform float uRockSize;\n` + shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+       vCliffUv = vec2(dot(position.xz, vec2(0.72, 0.69)), -position.y) / uRockSize;`,
+    );
+    shader.fragmentShader = `varying vec2 vCliffUv; uniform sampler2D uRock;\n` + shader.fragmentShader
+      .replace("#include <map_fragment>", /* glsl */ `
+        #include <map_fragment>
+        vec3 grain = texture2D(uRock, vCliffUv).rgb;
+        float bare = 1.0 - smoothstep(0.54, 0.8, sampledDiffuseColor.b);
+        diffuseColor.rgb *= mix(vec3(1.0), grain * 1.15, bare);
+      `);
+  };
+  return ridge;
 }
 
 /**
@@ -40,7 +67,7 @@ export function addMountain(root: Group, near: boolean) {
     : new URL("./horizon.glb.gz", import.meta.url);
   const loader = new TextureLoader();
   const ledges = near ? createLedgeMaterial() : null;
-  const ridge = new MeshStandardMaterial({ vertexColors: !near, roughness: 0.9 });
+  const ridge = createRidgeMaterial(ledges);
   let disposed = false;
 
   async function mount() {
@@ -70,7 +97,8 @@ export function addMountain(root: Group, near: boolean) {
       mesh.material.dispose();
       mesh.material = ledges && mesh.name === "Ledges" ? ledges : ridge;
       mesh.receiveShadow = true;
-      mesh.castShadow = near;
+      // 큰 그림자는 산 본체만 드리운다. 길가의 작은 눈턱 밑 그늘은 정점에 구웠다.
+      mesh.castShadow = near && mesh.material === ridge;
     });
     group.add(scene);
   }
