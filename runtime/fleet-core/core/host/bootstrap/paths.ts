@@ -2,10 +2,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { getFleetDataDir } from "@fleet-console/infra";
-import { CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
+import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, type ConsoleDataDirectory, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 
 import { resolveCanonicalStableConsolePaths } from "../shell/desktop-protocol.js";
-import { retiredFileInUse } from "./data-upgrade.js";
+import { retiredDirectoryInUse, retiredFileInUse } from "./data-upgrade.js";
 import { readFleetConsoleRelease, type FleetConsoleChannel } from "./release.js";
 
 export interface ConsolePaths {
@@ -17,6 +17,8 @@ export interface ConsoleDataPaths {
   readonly dir: string;
   /** 이 Console 데이터 파일의 절대 경로. 자리는 `console-data.ts` 표만 정한다. */
   file(name: ConsoleDataFile): string;
+  /** 이 Console 데이터 폴더의 절대 경로. 옛 자리에서 옮기지 못했으면 이번 실행은 옛 자리다. */
+  directory(name: ConsoleDataDirectory): string;
 }
 
 export interface CreateConsolePathsDeps {
@@ -60,6 +62,7 @@ export function createConsoleDataPaths(deps: CreateConsoleDataPathsDeps = {}): C
   return {
     dir,
     file: (name) => retiredFileInUse(dir, fleetDataDir, name) ?? path.join(dir, CONSOLE_DATA_FILES[name]),
+    directory: (name) => retiredDirectoryInUse(dir, name) ?? path.join(dir, CONSOLE_DATA_DIRECTORIES[name]),
   };
 }
 

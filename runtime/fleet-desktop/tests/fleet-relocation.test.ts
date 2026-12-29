@@ -52,6 +52,8 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     write(`${old}/auth.json`, JSON.stringify({ home: `${old}/agent-runtime` }));
     write(`${old}/models/auth.json`, JSON.stringify({ home: `${old}/agent-runtime` }));
     write(`${old}/commodore/approvals.json`, JSON.stringify({ requests: [{ payload: { cwd: work } }] }));
+    // A machine has its plugins under the old name until its Console starts on a version that moves them.
+    for (const name of ["commodore-plugins", "plugins"]) for (const file of ["registry.json", "claude/plugins/cache/tool/a.json"]) write(`${old}/${name}/${file}`, JSON.stringify({ at: `${old}/${name}` }));
     write(`${old}/taskforce/room/ledger.jsonl`, `{"text":"${work}"}\n`);
     write(`${work}/goal/objective.json`, JSON.stringify({ cwd: work, theaterId: digest(work).slice(0, 12), note: `see ${work}/goal/shared/a.md, not ${old}-other/x` }, null, 2));
     write(`${work}/goal/chat-goal.jsonl`, `${JSON.stringify({ at: 1, event: { kind: "text", text: `[a](${work}/goal/shared/a.md)` } })}\n{"at":2,"cut`);
@@ -79,9 +81,11 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     const workNow = `${now}/commodore/one/objectives`;
     const account = `${now}/agent-runtime/claude/accounts/a`;
     const goal = JSON.parse(fs.readFileSync(`${workNow}/goal/objective.json`, "utf8")) as Record<string, string>;
-    expect(fs.readdirSync(now).sort()).toEqual(["agent-runtime", "auth.json", "commodore", "models", "server-id", "settings.json", "taskforce"]);
+    expect(fs.readdirSync(now).sort()).toEqual(["agent-runtime", "auth.json", "commodore", "commodore-plugins", "models", "plugins", "server-id", "settings.json", "taskforce"]);
     for (const file of ["auth.json", "models/auth.json"]) expect(JSON.parse(fs.readFileSync(`${now}/${file}`, "utf8"))).toEqual({ home: `${now}/agent-runtime` });
     expect(JSON.parse(fs.readFileSync(`${now}/commodore/approvals.json`, "utf8"))).toEqual({ requests: [{ payload: { cwd: workNow } }] });
+    // What a plugin itself brought keeps its bytes.
+    for (const name of ["commodore-plugins", "plugins"]) for (const [file, at] of [["registry.json", now], ["claude/plugins/cache/tool/a.json", old]]) expect(JSON.parse(fs.readFileSync(`${now}/${name}/${file}`, "utf8"))).toEqual({ at: `${at}/${name}` });
     // Its remote access was known under an identity that stayed behind.
     expect(JSON.parse(fs.readFileSync(`${now}/settings.json`, "utf8"))).toMatchObject({ general: { remoteAccess: { enabled: false } } });
     expect(goal).toEqual({ cwd: workNow, theaterId: digest(workNow).slice(0, 12), note: `see ${workNow}/goal/shared/a.md, not ${old}-other/x` });

@@ -14,7 +14,7 @@ import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/c
 export function createCommodoreOwnership(paths: ConsolePathPort) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
   migrateCommodoreIntel(paths.consoleDataDir);
-  migrateCommodorePlugins(paths.consoleDataDir);
+  migrateCommodorePlugins(paths.consoleDataDir, paths.consoleDirectory?.("plugins"));
   const entities = createCommodoreEntities(path.join(paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodore), paths.workspaceHash);
   const deleting = new Set<string>();
   const assertWritable = (id: string) => {

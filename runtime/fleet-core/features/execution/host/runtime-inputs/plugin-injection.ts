@@ -32,7 +32,7 @@ const SKIP_COPY_NAMES = new Set([".in_use", ".DS_Store"]);
 export interface SessionPluginInjectionRequest {
   readonly runtime: SessionInjectionRuntime;
   readonly label: string;
-  /** Allowed `commodore-plugins` directories for this session. */
+  /** Allowed Console plugin directories for this session. */
   readonly plugins?: readonly ClaudeLocalPlugin[];
   /** Registered Theater roots, supplied only by Objective chat. */
   readonly theaterDirs?: readonly string[];
@@ -280,7 +280,7 @@ function expandExternalEndpoint(
 }
 
 /**
- * Prepares per-session skills-only and MCP-only injection from `commodore-plugins` for Claude, Codex, or agy.
+ * Prepares per-session skills-only and MCP-only injection from the Console `plugins/` directory for Claude, Codex, or agy.
  *
  * - Extracts ONLY verified `SKILL.md` skills (never hooks, commands, or agents) into a `0o700` temp directory.
  * - Routes plugin MCP candidates through the optional session-scoped `relay` port, preventing caller `plugin:`
@@ -310,7 +310,7 @@ export async function prepareSessionPluginInjection(
   };
 
   try {
-    // 1. Parse and filter allowed commodore-plugins directories.
+    // 1. Parse and filter allowed Console plugin directories.
     const parsedPlugins: ParsedPlugin[] = [];
     const seenDirs = new Set<string>();
     for (const pluginRef of request.plugins ?? []) {

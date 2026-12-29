@@ -15,7 +15,7 @@ let root: string;
 let dir: string;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-mcp-security-"));
-  dir = path.join(root, "mcp-vault");
+  dir = path.join(root, "plugins", "mcp-vault");
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 

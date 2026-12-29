@@ -21,7 +21,7 @@ export const pluginIdSchema = z.string().max(256).refine((value) => {
   const at = value.lastIndexOf("@");
   return at > 0 && segment.test(value.slice(0, at)) && segment.test(value.slice(at + 1));
 });
-/** 전역 설치 목록 — `commodore-plugins/global.json`의 `plugins`. 순서를 유지한다. */
+/** 전역 설치 목록 — `plugins/global.json`의 `plugins`. 순서를 유지한다. */
 export const globalPluginsSchema = z.array(pluginIdSchema).max(MAX_GLOBAL_PLUGINS);
 
 export const pluginIconQuerySchema = z.object({ pluginId: pluginIdSchema }).strict();

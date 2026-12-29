@@ -2,7 +2,7 @@
  * 플러그인 — Console 이 소유하는 마켓플레이스 등록부와 카탈로그, 전역 설치 목록의 브라우저 계약.
  *
  * 마켓플레이스·플러그인 파일은 Console 데이터의 Fleet 전용 Claude 홈 하나에 받아 둔다(사용자 `~/.claude` 는 읽지도 쓰지도
- * 않는다). 설치 목록은 `commodore-plugins/global.json` 하나가 기억하고, 모든 사령관 세션이 다음 턴부터 로컬 경로로 싣는다.
+ * 않는다). 설치 목록은 `plugins/global.json` 하나가 기억하고, 모든 사령관 세션이 다음 턴부터 로컬 경로로 싣는다.
  * 목표의 지휘관·구성원 세션은 같은 집합에서 `objectiveExcluded` 로 뺀 항목만, 제독 세션은 `admiralExcluded` 로 뺀 항목만
  * 걸러 싣는다(`objectiveSessionPlugins`·`admiralSessionPlugins`).
  * 이 DTO 에는 파일 경로가 실리지 않는다 — 위치는 사람이

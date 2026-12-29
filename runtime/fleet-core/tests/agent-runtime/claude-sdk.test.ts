@@ -72,7 +72,7 @@ describe("direct Claude sessions", () => {
     const account = await createClaudeSdk({ home, models: [MODEL], env });
     const api = await createClaudeSdk({ home: { kind: "api-key", configDir, apiKey: "fixture-key" }, models: [MODEL], env });
     try {
-      const plugin = path.resolve("commodore-plugins", "tool");
+      const plugin = path.resolve("plugins", "tool");
       await account.openSession({ model: MODEL, plugins: [{ path: plugin }] });
       await drain(await api.startTurn({ model: MODEL, prompt: "hi" }));
       const sub = runVendorSession.mock.calls[0]![0].options;

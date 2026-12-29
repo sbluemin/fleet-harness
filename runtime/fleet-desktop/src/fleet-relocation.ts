@@ -1,5 +1,5 @@
 import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, CONSOLE_FLEET_HOME_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
-import { RETIRED_FLEET_HOME_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
+import { RETIRED_CONSOLE_DIRECTORIES, RETIRED_FLEET_HOME_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
 
 /**
  * Moves one stopped Console's runtime and data to its fleet's directory, on the machine that holds them.
@@ -25,12 +25,12 @@ import { RETIRED_FLEET_HOME_FILES } from "@fleet-console/protocol/lifecycle/cons
  */
 export const FLEET_RELOCATION_JOURNAL = ".relocation.json";
 
-const { agentRuntime, commodore, commodorePlugins } = CONSOLE_DATA_DIRECTORIES;
+const { agentRuntime, commodore, plugins } = CONSOLE_DATA_DIRECTORIES;
 /** Names the script knows, from the one table of where a Console keeps its data. A machine may still have the old layout. */
 const NAMES = JSON.stringify({
   stays: [...CONSOLE_FLEET_HOME_DIRECTORIES, ...RETIRED_FLEET_HOME_FILES],
   lock: CONSOLE_DATA_FILES.lock, settings: CONSOLE_DATA_FILES.settings,
-  commodore, agents: agentRuntime, plugins: commodorePlugins,
+  commodore, agents: agentRuntime, plugins: [plugins, ...RETIRED_CONSOLE_DIRECTORIES.filter(({ to }) => to === "plugins").map(({ from }) => from)],
 });
 
 export const FLEET_RELOCATION_SOURCE = String.raw`"use strict";
@@ -296,11 +296,11 @@ const jobs = records.map((file) => [file, replace]);
 for (const entry of entries(data)) {
   const file = path.join(data, entry.name);
   if (entry.isFile() && text.test(entry.name)) jobs.push([file, replace]);
-  else if (entry.isDirectory() && ![names.agents, names.commodore, names.plugins].includes(entry.name)) for (const inner of walk(file, objectiveSkip, (name) => text.test(name))) jobs.push([inner, replace]);
+  else if (entry.isDirectory() && ![names.agents, names.commodore, ...names.plugins].includes(entry.name)) for (const inner of walk(file, objectiveSkip, (name) => text.test(name))) jobs.push([inner, replace]);
 }
 // What all Commodores share sits beside their own directories.
 for (const entry of entries(path.join(data, names.commodore))) if (entry.isFile() && text.test(entry.name)) jobs.push([path.join(data, names.commodore, entry.name), replace]);
-for (const file of walk(path.join(data, names.plugins), (name) => name === "node_modules" || name === "cache", (name) => name.endsWith(".json"))) jobs.push([file, replace]);
+for (const directory of names.plugins) for (const file of walk(path.join(data, directory), (name) => name === "node_modules" || name === "cache", (name) => name.endsWith(".json"))) jobs.push([file, replace]);
 // The agent CLIs' own homes: settings, indexes and live transcripts, without caches or what a tool printed.
 const agentSkip = (name, directory) => ["cache", "backups", "shell-snapshots", "shell_snapshots", "tool-results", "file-history", "brain", "conversations", "skills", "node_modules", "tmp", "log", "logs"].includes(name) || path.basename(directory) === "plugins";
 for (const file of walk(agents, agentSkip, (name) => text.test(name) || /^(?:state_\d+\.sqlite|conversation_summaries\.db)$/.test(name))) {

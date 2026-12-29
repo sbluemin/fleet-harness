@@ -1,4 +1,4 @@
-import { CONSOLE_DATA_FILES, CONSOLE_FLEET_HOME_DIRECTORIES, type ConsoleDataFile } from "./console-data.js";
+import { CONSOLE_DATA_FILES, CONSOLE_FLEET_HOME_DIRECTORIES, type ConsoleDataDirectory, type ConsoleDataFile } from "./console-data.js";
 
 /**
  * Where Consoles before 1.388 kept files that now have an owner's directory. Core moves them once at startup and Desktop
@@ -18,6 +18,15 @@ export const RETIRED_CONSOLE_FILES: readonly { readonly from: string; readonly t
   { from: "antigravity-quota-cache.json", to: "antigravityQuota" },
   { from: "agent-cli-paths.json", to: "cliPaths" },
   { from: "errors.jsonl", to: "failureLog" },
+];
+
+/**
+ * Whole directories that moved, in the order they move. `settledBy` is the file its owner always writes: where the new
+ * directory has it, the new one is in use and wins.
+ */
+export const RETIRED_CONSOLE_DIRECTORIES: readonly { readonly from: string; readonly to: ConsoleDataDirectory; readonly settledBy: string }[] = [
+  { from: "commodore-plugins", to: "plugins", settledBy: "registry.json" },
+  { from: "mcp-vault", to: "mcpVault", settledBy: "key" },
 ];
 
 /** Old names of what stays on the computer that manages the fleet. */

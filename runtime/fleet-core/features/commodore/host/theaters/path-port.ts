@@ -1,4 +1,4 @@
-import type { ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
+import type { ConsoleDataDirectory, ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 
 export interface ConsolePathPort {
   /**
@@ -13,6 +13,8 @@ export interface ConsolePathPort {
   readonly consoleDataDir: string;
   /** Console 데이터 파일의 절대 경로. 기능은 폴더에 이름을 이어 붙이지 않고 자기 파일을 여기서 받는다. */
   consoleFile(name: ConsoleDataFile): string;
+  /** 옛 자리에서 옮기지 못한 폴더까지 아는 절대 경로. 없으면 `consoleDataDir` 아래 표의 자리다. */
+  consoleDirectory?(name: ConsoleDataDirectory): string;
   resolveCommodoreTheaterPath(commodoreId: string, theaterId: string): string | null;
   listCommodoreTheaters(commodoreId: string): readonly { readonly id: string; readonly label: string }[];
   resolveObjectiveOwner(objectiveId: string): string | null;

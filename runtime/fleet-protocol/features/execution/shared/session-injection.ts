@@ -1,5 +1,5 @@
 /**
- * Secret-free summary of skills and MCP servers injected into a CLI session from `commodore-plugins`.
+ * Secret-free summary of skills and MCP servers injected into a CLI session from the Console `plugins/` directory.
  *
  * Shared between host runtime injection and context breakdown provenance.
  * Must never contain tokens, headers, credentials, environment values, raw URLs, or filesystem paths.

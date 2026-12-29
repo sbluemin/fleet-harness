@@ -1351,6 +1351,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     fleetDataDir,
     consoleDataDir: durablePaths.dir,
     consoleFile: durablePaths.file,
+    consoleDirectory: durablePaths.directory,
     resolveCommodoreTheaterPath: (commodoreId, theaterId) => {
       if (!ownership?.entities.dirOf(commodoreId) || ownership.isDeleting(commodoreId)) return null;
       const root = ownership.theaterPath(commodoreId, theaterId);

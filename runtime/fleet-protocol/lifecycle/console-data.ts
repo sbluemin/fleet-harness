@@ -8,11 +8,12 @@ export const CONSOLE_DATA_DIRECTORIES = {
   admiral: "admiral",
   agentRuntime: "agent-runtime",
   commodore: "commodore",
-  commodorePlugins: "commodore-plugins",
   fleetChrome: "fleet-chrome",
   logs: "logs",
-  mcpVault: "mcp-vault",
   models: "models",
+  /** Plugins the Admiral and every Commodore share, with the MCP logins they use. */
+  plugins: "plugins",
+  mcpVault: "plugins/mcp-vault",
   remote: "remote",
   taskforce: "taskforce",
   /** Rooms this machine handed to the fleet's home Console, and rooms that Console is still receiving. */
