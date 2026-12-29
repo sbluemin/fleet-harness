@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { LiveSweep } from "@fleet-console/ui/live-sweep";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 import { ConsoleManagementSurface } from "../../../../core/client/src/chrome/components/console-management-surface.js";
 import { useUpdateProgress } from "../../../updates/client/update-progress-store.js";
@@ -8,7 +7,7 @@ import type {
   UnifiedSidebarRef,
   UnifiedSidebarRow,
 } from "@fleet-console/protocol/desktop/console-section";
-import { useT } from "../../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import {
   useOptionalActiveServerStore,
   useOptionalScreenRuntime,
@@ -25,9 +24,7 @@ import { refreshServerAttentionRoster, useServerAttention } from "../../../../co
 import { isManagedTransitioningState, managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { IDENTITY_TONES, isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { MongleAvatar } from "../components/mongle-avatar.js";
+import { IDENTITY_TONES } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -36,8 +33,15 @@ import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.j
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarContentCompact } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
-import { useShowSidebarCommanderAvatar } from "./side-bar-cluster-row.js";
-import { CommanderRosterRow } from "./console-roster.js";
+import { SidebarCommanderList } from "../commander-tab/commander-sidebar-list.js";
+import { isActiveSidebarRow, useCommanderRows } from "../commander-tab/commander-rows.js";
+import { useCommodoreFaceFacts } from "../../../commodore/client/commodore-header.js";
+import { getIdleArrivalIds, subscribeIdleArrival } from "../../../execution/client/objective-marks.js";
+import { useLocalTodayIso } from "../../../objectives/client/local-date.js";
+import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { RosterScope, legacyRosterRow, liveSignature, rosterEntry, rosterHeader, rosterSignature, useRosterHandover } from "./console-roster.js";
+import { useCommanderExpanded } from "./commander-expansion.js";
+import { readConsoleRosterBoard, readConsoleRosterTaskforces } from "@fleet-console/protocol/desktop/console-section";
 import { CommodoreSectionMoveMenu, CompactSectionRule, MenuItem, SectionMenu, SectionNameInput } from "./commodore-sidebar-sections.js";
 import { PlusIcon, TrashIcon, PencilIcon } from "./sidebar-menu-icons.js";
 import { commodoreSectionDropFromPoint, theaterDropIndexFromPoint, type CommodoreSectionDrop } from "./objective-records-side-bar-hit-test.js";
@@ -91,14 +95,17 @@ interface UnifiedDragState {
 }
 
 /**
- * 서 있는 콘솔 행에만 붙는 기존 사령관 동작. 항목과 조건은 비통합 분기의 TheaterActionsMenu와 같고,
+ * 서 있는 콘솔 행에만 붙는 기존 사령관 동작과 화면의 상태. 항목과 조건은 비통합 분기의 TheaterActionsMenu와 같고,
  * 자리만 통합 행의 ⋯ 메뉴(통합 이동·새 섹션 아래)와 행 머리(별칭 입력)다. 다른 머신 행에는 주지 않는다.
  */
 export interface UnifiedStandingMenu {
   readonly renderItems: (row: UnifiedSidebarRow, onClose: () => void, opener: HTMLElement | null) => ReactNode;
   /** 배치는 통합 스토어가, 현재 Console의 얼굴·목록·상호작용은 원래 라이브 렌더러가 소유한다. */
   readonly renderHeader: (row: UnifiedSidebarRow, frame: UnifiedStandingFrame) => ReactNode;
-  readonly renderCommanders: (row: UnifiedSidebarRow) => ReactNode;
+  /** 지금 대화가 가리키는 지휘관. */
+  readonly selectedObjective: (row: UnifiedSidebarRow) => string | null;
+  /** 화면이 읽어 둔 태스크포스의 마지막 순번. 아직 없으면 null. */
+  readonly taskforceSeq: (row: UnifiedSidebarRow) => number | null;
 }
 
 export interface UnifiedStandingFrame {
@@ -425,7 +432,6 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   readonly onCancelPendingDrag: () => void;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, key: string) => void;
 }) {
-  const showCommanderAvatar = useShowSidebarCommanderAvatar();
   const { theWorld } = useFeatureRegistry();
   const t = useT();
   const runtime = useOptionalScreenRuntime();
@@ -448,7 +454,6 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpen={openProfile} />
     : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const longPress = useLongPress<HTMLDivElement>((element) => openMenu(element.getBoundingClientRect(), returnFocusRef.current));
   const openMenu = (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst = false) => {
     onCancelPendingDrag();
     returnFocusRef.current = returnFocus;
@@ -477,107 +482,56 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     requestServerJump(runtime.servers, screenStore, { commodoreId: row.commodoreId, commanderId });
   };
 
-  const look = row.look ?? { base: fallbackMongleBase(commodoreAvatarKey(row.commodoreId)), tone: null };
-  const tone = look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
-  const avatarState = row.run === "waiting" ? "awaiting" : row.run === "working" ? "running" : "idle";
-  const effectiveHat = useCommodoreEffectiveHat(row.commodoreId, homeHere ? undefined : screenStore);
-  // 서 있는 콘솔의 행에만 기존 사령관 동작을 둔다 — 별칭 입력은 행 머리에, 나머지는 ⋯ 메뉴의 통합 이동 아래에.
+  // 모든 머신의 줄은 같은 머리·목록 컴포넌트로 선다. 다른 것은 값의 출처뿐이다 — 고른 머신은 화면의 상태, 나머지는 명부다.
   const standingRow = standingHere && standingMenu && row.status !== "unreachable" ? row : null;
-  // 대화가 없는 사령관은 둘째 줄을 비운다 — 이름 한 줄로 서고, 작업 중 물결은 이름이 그대로 진다.
-  const previewText = row.preview && row.preview.length > 0 ? row.preview : null;
-  const commanders = row.commanders ?? [];
-  const moreCommanders = row.moreCommanders ?? 0;
+  const isTaskforce = row.commodoreId.startsWith("taskforce:");
+  const locale = useConsoleLocale();
+  const effectiveHat = useCommodoreEffectiveHat(row.commodoreId, homeHere ? undefined : screenStore);
+  const attention = useServerAttention(screenStore);
+  const { roster } = attention;
+  // 닿지 않는 머신의 줄은 배치가 `run`·`commanders` 를 뺀다 — 마지막 명부의 상태를 지금 상태처럼 남기지 않는다.
+  const reachable = row.run !== undefined;
+  const board = useMemo(() => reachable && !isTaskforce ? readConsoleRosterBoard(roster, row.commodoreId) : null, [roster, row.commodoreId, reachable, isTaskforce]);
+  const taskforce = useMemo(() => isTaskforce ? readConsoleRosterTaskforces(roster).find((item) => `taskforce:${item.id}` === row.commodoreId) ?? null : null, [roster, row.commodoreId, isTaskforce]);
+  const legacyRows = useMemo(() => reachable && !board ? (row.commanders ?? []).map(legacyRosterRow) : [], [reachable, board, row.commanders]);
+  const standingId = standingRow && !isTaskforce ? row.commodoreId : "";
+  const liveState = useConsoleState();
+  const liveFace = useCommodoreFaceFacts(standingId);
+  const { sorted } = useCommanderRows(standingId, null);
+  const live = liveFace && liveState.objectiveRecordsHydrated ? liveSignature(liveFace, sorted.filter((item) => isActiveSidebarRow(item.row)), liveState) : null;
+  const rosterKey = useMemo(() => board ? rosterSignature(board) : null, [board]);
+  const commodoreSettled = useRosterHandover(standingId !== "", live, rosterKey);
+  const settled = isTaskforce ? standingRow !== null && (taskforce === null || (standingMenu?.taskforceSeq(row) ?? -1) >= taskforce.lastSeq) : commodoreSettled;
+  const expanded = useCommanderExpanded(screenStore).has(row.commodoreId);
+  const today = useLocalTodayIso();
+  const readUnseen = useCallback(() => getIdleArrivalIds(screenStore), [screenStore]);
+  const unseen = useSyncExternalStore(subscribeIdleArrival, readUnseen, readUnseen);
+  const entries = useMemo(() => settled ? [] : (board?.rows ?? legacyRows).map((item) => rosterEntry(item, { commodoreId: row.commodoreId, today, steps: attention.steps, unseen, legacy: board === null })),
+    [settled, board, legacyRows, row.commodoreId, today, attention.steps, unseen]);
   const dim = row.status === "unreachable";
   const renderMachineCard = () => {
     if (!chipCard || !screenStore) return null;
     return <ConsoleManagementPopover anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} onClose={() => setChipCard(null)} />;
   };
 
-  if (standingRow && standingMenu) return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
-    data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId}>
-    {standingMenu.renderHeader(row, { accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
-      onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
-      onPointerDragStart: (event) => onPointerDragStart(event, rowKey) })}
-    {!compact && !hideCommanders ? standingMenu.renderCommanders(row) : null}
-    {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
-    {renderMachineCard()}
-  </li>;
-
-  if (compact) {
-    return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dim ? " is-unified-dim" : ""}`}
-      data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId}>
-      <button type="button" className="unified-compact-row" title={`${row.name}${row.home ? "" : ` · ${row.machineLabel}`}`}
-        aria-label={row.name} aria-disabled={blocked && !homeHere || undefined}
-        onClick={() => open(null)}
-        onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openMenu(new DOMRect(event.clientX, event.clientY, 0, 0), null); }}>
-        <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-          <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} hat={effectiveHat} size={32} label={row.name} decorative />
-        </span>
-      </button>
-      {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={null} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
-    </li>;
-  }
-
+  const frame: UnifiedStandingFrame = {
+    accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
+    onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
+    onPointerDragStart: (event) => onPointerDragStart(event, rowKey),
+  };
+  const { onMenu, ...headerFrame } = frame;
   return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
     data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId}>
-    <div
-      className={`side-bar-theater-header side-bar-theater-header--split is-card unified-row-head${dragging ? " side-bar-theater-header--dragging" : ""}`}
-      style={dragging ? ({ "--drag-dy": `${Math.round(dragOffsetY)}px` } as CSSProperties) : undefined}
-      onContextMenu={(event) => {
-        if (event.target instanceof Element && event.target.closest(".unified-machine-chip, .unified-row-menu-trigger")) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (longPress.claimContextMenu(event)) return;
-        openMenu(new DOMRect(event.clientX, event.clientY, 0, 0), null);
-      }}
-      onPointerDown={(event) => {
-        if (event.target instanceof Element && (event.target.closest(".unified-machine-chip, .unified-row-menu-trigger") || event.target.closest("button.unified-machine-chip"))) return;
-        longPress.onPointerDown(event);
-        onPointerDragStart(event, rowKey);
-      }}
-      onPointerMove={longPress.onPointerMove}
-      onPointerUp={() => { longPress.onPointerUp(); }}
-      onPointerCancel={longPress.onPointerCancel}
-    >
-      <button
-        type="button"
-        className="side-bar-theater-activate"
-        aria-label={row.name}
-        aria-disabled={blocked && !homeHere || undefined}
-        title={row.home ? row.name : `${row.name} · ${row.machineLabel}`}
-        onClick={() => open(null)}
-        onKeyDown={(event) => {
-          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-          event.preventDefault();
-          openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
-        }}
-      />
-      <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-        <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} hat={effectiveHat} size={32} label={row.name} decorative />
-      </span>
-      <span className="side-bar-theater-text">
-        <span className="unified-row-line">
-          <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={() => open(null)}>{row.name}{row.run === "working" ? <LiveSweep /> : null}</span>
-          {machineChip}
-        </span>
-        {previewText !== null ? <span className="side-bar-theater-sub">{previewText}</span> : null}
-      </span>
-      <button type="button" className="unified-row-menu-trigger" aria-label={t("sidebar.commodoreSection.actions", { name: row.name })}
-        title={t("sidebar.commodoreSection.actions", { name: row.name })}
-        onClick={(event) => openMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, event.detail === 0)}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1" fill="currentColor" /><circle cx="8" cy="8" r="1" fill="currentColor" /><circle cx="12.5" cy="8" r="1" fill="currentColor" /></svg>
-      </button>
-    </div>
-    {!compact && !hideCommanders && (commanders.length > 0 || moreCommanders > 0) ? <div className="side-bar-commander-list" data-keep-objective-active="">
-      <div className="commander-tab">
-        <ol className="commander-tab-list side-bar-group-chips">
-          {commanders.map((commander) => <CommanderRosterRow key={commander.id} commander={commander} blocked={blocked && !homeHere}
-            showCommanderAvatar={showCommanderAvatar}
-            onOpen={() => open(commander.id)} />)}
-        </ol>
-        {moreCommanders > 0 ? <p className="side-console-more">{t("chrome.consoles.rosterMore", { count: String(moreCommanders) })}</p> : null}
-      </div>
-    </div> : null}
+    <RosterScope store={settled ? null : screenStore} use={attention.use} roster={roster}>
+      {settled && standingMenu ? standingMenu.renderHeader(row, frame) : rosterHeader({
+        commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, language: locale,
+        frame: { ...headerFrame, onContextMenu: onMenu, active: current, unavailable: blocked && !homeHere }, onOpen: () => open(null),
+      })}
+      {!compact && !hideCommanders && !isTaskforce && expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
+        <SidebarCommanderList commodoreId={row.commodoreId} selectedId={standingRow ? standingMenu?.selectedObjective(row) ?? null : null}
+          roster={settled ? null : { entries, more: board ? board.more ?? 0 : legacyRows.length > 0 ? row.moreCommanders ?? 0 : 0, onOpen: open }} />
+      </div> : null}
+    </RosterScope>
     {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
     {renderMachineCard()}
   </li>;

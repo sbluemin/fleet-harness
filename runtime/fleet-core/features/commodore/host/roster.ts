@@ -1,5 +1,7 @@
 import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterCommander, type ConsoleRosterLook, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
+import { compareSidebarRows } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
+import { mongleStateOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { CONSOLE_ROSTER_MAX_BOARD_ROWS, CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterBoard, type ConsoleRosterCommander, type ConsoleRosterCommodore, type ConsoleRosterLook, type ConsoleRosterRow, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary, type ConsoleRosterTaskforce } from "@fleet-console/protocol/desktop/console-section";
 
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 /** 치환용 — 한 줄에 제어 문자가 여럿이어도 모두 바꾼다. 하나라도 남으면 명부 검증기가 응답 전체를 거절한다. */
@@ -34,22 +36,6 @@ export function consoleRosterRun(personWaiting: boolean, activities: readonly (s
   return working ? "working" : "quiet";
 }
 
-/**
- * 사이드바의 진행 중 구역 — 완료·보관·정리는 빠지고, 세션 없는 시작 전은 사람의 차례일 때만 남는다.
- * `fresh` 는 사이드바 글리프와 같다: 완료·검토 대기가 아니고 지휘관 세션을 한 번도 깨운 적이 없다.
- */
-export function rosterCommanderIncluded(input: {
-  readonly removed: boolean;
-  readonly archived: boolean;
-  readonly done: boolean;
-  readonly fresh: boolean;
-  readonly personWaiting: boolean;
-}): boolean {
-  if (input.removed || input.archived || input.done) return false;
-  if (input.fresh && !input.personWaiting) return false;
-  return true;
-}
-
 /** 정렬에 필요한 사실만. 목표 저장 모양은 조립부가 읽고 여기로 접는다. */
 export interface RosterCommanderSource {
   readonly id: string;
@@ -64,6 +50,38 @@ export interface RosterCommanderSource {
   readonly look?: ConsoleRosterLook | null;
   /** 최신 수행 방식. */
   readonly executionMode?: ExecutionMode;
+  /** 새 화면이 자기 사이드바와 똑같이 그릴 나머지 사실. 제목·진행·얼굴·수행 방식은 위의 값을 쓴다. */
+  readonly row?: Pick<ConsoleRosterRow, "activity" | "step" | "glyph" | "personTurnAt" | "due" | "notes" | "members">;
+}
+
+/** 명부 훅이 내는 한 줄. `board` 는 경로가 요약의 `boards` 로 옮긴다. */
+export type RosterCommodoreEntry = ConsoleRosterCommodore & { readonly board?: ConsoleRosterBoard };
+
+/** 옛 화면이 읽는 요약은 이 크기를 넘지 않는다. */
+export const CONSOLE_ROSTER_SUMMARY_BYTES = 16_384;
+/** `boards` 가 더할 수 있는 크기. 넘으면 뒤 사령관부터 빠지고, 그 사령관은 요약의 `commanders` 로 그려진다. */
+export const CONSOLE_ROSTER_BOARDS_BYTES = 262_144;
+
+export function consoleRosterBoards(rows: readonly RosterCommodoreEntry[], taskforces: readonly ConsoleRosterTaskforce[] = []): Pick<ConsoleRosterSummary, "boards" | "taskforces"> {
+  const boards: Record<string, ConsoleRosterBoard> = {};
+  let bytes = 0;
+  for (const { id, board } of rows) {
+    if (!board) continue;
+    bytes += Buffer.byteLength(JSON.stringify([id, board]), "utf8");
+    if (bytes > CONSOLE_ROSTER_BOARDS_BYTES) break;
+    boards[id] = board;
+  }
+  return {
+    ...(Object.keys(boards).length > 0 ? { boards } : {}),
+    ...(taskforces.length > 0 ? { taskforces: taskforces.slice(0, CONSOLE_ROSTER_MAX_COMMODORES).map((row) => ({ ...row, name: consoleRosterTitle(row.name) || row.id.slice(0, 8), topic: consoleRosterTitle(row.topic) })) } : {}),
+  };
+}
+
+/** 사령관 머리의 얼굴 — 화면의 `commodoreMongleState` 와 같은 순서다. */
+export function consoleRosterFace(phase: string | undefined, decisions: number): ConsoleRosterBoard["face"] {
+  if (phase === "error" || phase === "retrying") return "error";
+  const state = mongleStateOf({ activity: phase === "turn" ? "running" : "idle", personTurn: decisions > 0 });
+  return state === "decision" || state === "running" ? state : "idle";
 }
 
 function clampCount(value: number): number {
@@ -109,24 +127,22 @@ export function consoleRosterSections(layout: { readonly sections: readonly { re
   return { sections, ...(layout.unsectionedCollapsed ? { unsectionedCollapsed: true as const } : {}) };
 }
 
-function compareSources(left: RosterCommanderSource, right: RosterCommanderSource): number {
-  const waiting = Number(right.waiting) - Number(left.waiting);
-  if (waiting !== 0) return waiting;
-  const a = left.total > 0 ? left.done / left.total : undefined;
-  const b = right.total > 0 ? right.done / right.total : undefined;
-  if (a !== undefined && b !== undefined) {
-    if (b !== a) return b - a;
-  } else if (a !== undefined || b !== undefined) return a === undefined ? 1 : -1;
-  return right.activityAt - left.activityAt;
-}
-
-/** 진행 중 지휘관을 고정 정책(답할 것 우선 + 진행률 내림차순)으로, 계약 상한까지. 넘는 수는 `moreCommanders`. */
+/** 진행 중 지휘관을 고정 정책(답할 것 우선 + 진행률 내림차순)으로 세운다. 요약은 계약 상한까지이고 넘는 수는 `moreCommanders`, `rows` 는 새 화면의 줄이다. */
 export function consoleRosterCommanders(
   sources: readonly RosterCommanderSource[],
-): { readonly commanders: readonly ConsoleRosterCommander[]; readonly moreCommanders: number } {
-  const ranked = [...sources].sort(compareSources).flatMap((source) => {
-    const row = publishable(source);
-    return row ? [row] : [];
+): { readonly commanders: readonly ConsoleRosterCommander[]; readonly moreCommanders: number; readonly rows: readonly ConsoleRosterRow[]; readonly moreRows: number } {
+  const ranked = [...sources].sort(compareSidebarRows).flatMap((source) => {
+    const commander = publishable(source);
+    return commander ? [{ commander, source }] : [];
   });
-  return { commanders: ranked.slice(0, CONSOLE_ROSTER_MAX_COMMANDERS), moreCommanders: Math.max(0, ranked.length - CONSOLE_ROSTER_MAX_COMMANDERS) };
+  const rows = ranked.flatMap(({ commander: { id, title, done, total, look }, source: { row, executionMode } }): ConsoleRosterRow[] => row ? [{
+    id, title, done, total, look: look ?? null, ...(isExecutionMode(executionMode) ? { executionMode } : {}), ...row,
+    ...(row.members?.length ? { members: row.members.map((member) => ({ ...member, name: consoleRosterTitle(member.name) || member.id.slice(0, 8), look: consoleRosterLook(member.look) ?? null })) } : {}),
+  }] : []);
+  return {
+    commanders: ranked.slice(0, CONSOLE_ROSTER_MAX_COMMANDERS).map(({ commander }) => commander),
+    moreCommanders: Math.max(0, ranked.length - CONSOLE_ROSTER_MAX_COMMANDERS),
+    rows: rows.slice(0, CONSOLE_ROSTER_MAX_BOARD_ROWS),
+    moreRows: Math.max(0, rows.length - CONSOLE_ROSTER_MAX_BOARD_ROWS),
+  };
 }

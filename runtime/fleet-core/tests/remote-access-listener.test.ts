@@ -23,8 +23,8 @@ import * as remoteAuth from "../features/remote-access/host/auth.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH, EVENTS_WS_PATH, parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER } from "@fleet-console/protocol/foundation/presence/contract";
-import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, rosterCommanderIncluded, type RosterCommanderSource } from "../features/commodore/host/roster.js";
+import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isConsoleRosterSummary, isUnifiedSidebarLayout, readConsoleRosterBoard } from "@fleet-console/protocol/desktop/console-section";
+import { consoleRosterCommanders, consoleRosterLook, consoleRosterPreview, consoleRosterRun, consoleRosterSections, type RosterCommanderSource } from "../features/commodore/host/roster.js";
 import { normalizeFingerprint } from "../features/remote-access/host/remote-identity.js";
 import { parseAccessLink } from "../features/remote-access/host/access-link.js";
 import { createConsoleServer, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
@@ -1049,6 +1049,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await fetch(`${origin}${CONSOLE_ROSTER_PATH}`, { headers: { Origin: "http://other.invalid" } })).status).toBe(401);
     expect((await fetch(`${origin}${CONSOLE_ROSTER_PATH}`, { method: "POST" })).status).toBe(405);
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH)).status).toBe(401);
+    const attached = await fetch(`${origin}${CONSOLE_ROSTER_BOARDS_PATH}`, { headers: { Origin: origin } });
+    expect(await attached.json()).toEqual({ ...expected, boards: { [commodoreId]: { face: "idle", decisions: 0, replies: { firstSeq: 0, lastSeq: 0, count: 0 }, rows: [] } } });
 
     const snapshot = () => ({ full: access.hasSession("remote", "full"), monitoring: access.hasSession("remote", "monitoring"), sessions: access.listSessions("remote") });
     const readWithoutChange = async (cookie: string) => {
@@ -1078,6 +1080,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     await readWithoutChange(paired);
     const monitoringSession = monitoring.split("; ").find((cookie) => cookie.startsWith("fleet_console_session_"))!;
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH, undefined, monitoringSession)).status).toBe(200);
+    expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_BOARDS_PATH, undefined, monitoringSession)).status).toBe(200);
     const devicesNow = (await readRemoteStatus(fixture)).devices;
     const heldMonitor = devicesNow.find((device) => device.device === "roster-monitor")!;
     const heldFull = devicesNow.find((device) => device.device === "roster-device")!;
@@ -1090,6 +1093,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(head.body).toBe("");
     for (const method of ["POST", "PUT", "DELETE"]) expect((await remoteRequest(fixture, method, CONSOLE_ROSTER_PATH, "{}", paired)).status).toBe(401);
     expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, paired)).status).toBe(401);
+    expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_BOARDS_PATH, undefined, paired)).status).toBe(401);
     // 퇴역한 console-sidebar / console-roster 하위 경로는 페어링 예외에 포함되지 않는다.
     for (const retiredPath of ["/api/v1/console-sidebar/runtime", "/api/v1/console-roster/runtime", "/api/v1/console-roster/changes"]) {
       expect((await remoteRequest(fixture, "GET", retiredPath, undefined, paired)).status).toBe(401);
@@ -2362,10 +2366,6 @@ describe("console roster commanders", () => {
   });
 
   it("keeps in-progress rows in fixed waiting-first progress-desc order, within the contract", () => {
-    expect(rosterCommanderIncluded({ removed: false, archived: false, done: false, fresh: true, personWaiting: false })).toBe(false);
-    expect(rosterCommanderIncluded({ removed: false, archived: false, done: false, fresh: true, personWaiting: true })).toBe(true);
-    expect(rosterCommanderIncluded({ removed: false, archived: false, done: true, fresh: false, personWaiting: false })).toBe(false);
-    expect(rosterCommanderIncluded({ removed: false, archived: false, done: false, fresh: false, personWaiting: false })).toBe(true);
     expect(consoleRosterRun(true, ["running"])).toBe("waiting");
     expect(consoleRosterRun(false, ["idle", "awaiting"])).toBe("waiting");
     expect(consoleRosterRun(false, ["background"])).toBe("working");
@@ -2389,6 +2389,12 @@ describe("console roster commanders", () => {
     expect(consoleRosterCommanders([source({ id: "face", look: { base: 4, tone: "teal" }, executionMode: "swarm" })]).commanders[0]).toMatchObject({ look: { base: 4, tone: "teal" }, executionMode: "swarm" });
     expect(isConsoleRosterSummary({ v: 1, commodores: [{ id: "commodore-1", name: "보리", look: null, run: "quiet", commanders: [{ id: "s1", title: "Swarm", done: 0, total: 0, run: "working", executionMode: "swarm" }] }], more: 0 })).toBe(true);
     expect(isConsoleRosterSummary({ v: 1, commodores: [{ id: "commodore-1", name: "보리", look: null, run: "quiet", commanders: [{ id: "s1", title: "Bad", done: 0, total: 0, run: "working", executionMode: "invalid" }] }], more: 0 })).toBe(false);
+    // 새 화면의 줄은 요약 상한과 무관하게 같은 순서로 모두 서고, 모르는 값은 그 값만 빠진다.
+    const detailed = consoleRosterCommanders(Array.from({ length: 9 }, (_, index) => source({ id: `c${index}`, activityAt: index, row: { activity: "background", glyph: "review", notes: ["stalled"] } })));
+    expect(detailed.rows.map((row) => row.id)).toEqual(["c8", "c7", "c6", "c5", "c4", "c3", "c2", "c1", "c0"]);
+    const future = { v: 1 as const, commodores: [], more: 0, boards: { c: { face: "dancing", decisions: 2, rows: [{ ...detailed.rows[0], glyph: "later", notes: ["stalled", "later"] }, { id: "" }] } } } as never;
+    expect(readConsoleRosterBoard(future, "c")).toEqual({ face: "idle", decisions: 2, rows: [{ id: "c8", title: "c8", done: 1, total: 4, look: null, activity: "background", notes: ["stalled"] }] });
+    expect(readConsoleRosterBoard(future, "toString")).toBeNull();
     expect(consoleRosterLook(null)).toBeNull();
     expect(consoleRosterLook({ base: -1, tone: null })).toBeNull();
     expect(consoleRosterSections(undefined)).toEqual({});

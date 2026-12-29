@@ -7,6 +7,7 @@ import { openCommanderConversation } from "./commander-navigation.js";
 import { openCommanderRowMenu } from "../sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
+import type { RosterEntry } from "../sidebar/console-roster.js";
 import { SideBarClusterRow } from "../sidebar/side-bar-cluster-row.js";
 import { commodoreSectionLabel, useCommodoreList } from "../../../commodore/client/commodore-list.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
@@ -19,7 +20,7 @@ function showRowMenu(item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLEle
 }
 
 /** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, showCommanderAvatar = true, compactObjective = false, completedSection, heading }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, showCommanderAvatar = true, compactObjective = false, completedSection, heading, roster = null }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -39,6 +40,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly completedSection?: "rule" | "label";
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
+  /** 화면의 상태 대신 명부가 보낸 줄을 그린다. 정렬과 표시 대상은 보낸 머신이 같은 판정으로 정했다. */
+  readonly roster?: { readonly entries: readonly RosterEntry[]; readonly more: number; readonly onOpen: (objectiveId: string) => void } | null;
 }) {
   const t = useT();
   const { sorted } = useCommanderRows(commodoreId, selectedId);
@@ -46,12 +49,14 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
     ? "none"
     : completedSection ?? (card && compactObjective ? "rule" : "none");
   const groups = useMemo(() => (dividerMode !== "none" ? groupObjectiveCardRows(sorted) : null), [dividerMode, sorted]);
-  const rows = groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
+  const rows = roster ? roster.entries.map((entry) => entry.item) : groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
   const focus = useCallback((id: string, _opener: HTMLElement | undefined, item: SideBarRowItem) => {
-    if (onSelect) onSelect(item);
+    if (roster) roster.onOpen(id);
+    else if (onSelect) onSelect(item);
     else openCommanderConversation(commodoreId, id);
-  }, [commodoreId, onSelect]);
+  }, [commodoreId, onSelect, roster]);
   if (activeOnly && rows.length === 0) return null;
+  const presentations = roster ? new Map(roster.entries.map((entry) => [entry.item, entry.presentation])) : null;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const selected = objectiveId !== null && selectedId === objectiveId;
@@ -60,7 +65,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
         showCommanderAvatar={showCommanderAvatar}
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={focus}
-        onContextMenu={onRowMenu ?? showRowMenu} />
+        presentation={presentations?.get(item)}
+        onContextMenu={roster ? undefined : onRowMenu ?? showRowMenu} />
     </Fragment>;
   });
 
@@ -75,6 +81,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
         completedDivider={dividerMode === "label" ? "label" : "rule"}
         renderItems={renderItems}
       />
+      {roster && roster.more > 0 ? <p className="side-console-more">{t("chrome.consoles.rosterMore", { count: String(roster.more) })}</p> : null}
     </section>
   );
 }

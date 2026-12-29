@@ -54,7 +54,7 @@ class ReplyReads {
     this.publish(id, true);
   }
 
-  list(rows: readonly ConsoleCommodoreSummary[]) {
+  list(rows: readonly Pick<ConsoleCommodoreSummary, "commodoreId" | "replies">[]) {
     for (const { commodoreId: id, replies } of rows) {
       // 옛 서버는 집계를 주지 않는다. 미리보기로 대신 세면 코드만 있는 답이 빠진다.
       if (!replies) {

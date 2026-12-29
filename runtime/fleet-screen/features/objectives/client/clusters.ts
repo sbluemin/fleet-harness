@@ -5,8 +5,8 @@ import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
 import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress, ObjectiveClusterRow, ObjectiveClusterRowNote, ObjectiveClusterRowProvenance, ObjectiveClusterSource } from "../shared/objective-clusters.js";
 
-import { inboxReasons, isObjectiveStarted, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { isObjectiveStarted, objectiveRowNoteKinds, stalledObjectives, type BoardObservation, type BoardObserver, type ObjectiveRowNoteKind, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { sidebarRowGlyph } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
 import { objectiveProgress, latestRecord, missionReady, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { actorKind, actorName, lastAct } from "./actors.js";
 import { objectiveConversation } from "./conversation.js";
@@ -69,26 +69,15 @@ export function originTitleOf(objective: Objective, byId: ReadonlyMap<string, Ob
 const NOTE_REVIEWING: ObjectiveClusterRowNote = { kind: "reviewing", text: (locale) => getT(locale)("objectives.autonomy.note.reviewing"), tone: "accent" };
 const NOTE_STALLED: ObjectiveClusterRowNote = { kind: "stalled", text: (locale) => getT(locale)("objectives.autonomy.note.stalled"), tone: "warn" };
 /** 사령관이 사람에게 넘긴 항목이 선 줄 — 「내 결정」에 선 까닭(`personNote`). 대화 중심 화면에서도 줄의 상태 문구로 보인다. */
-const HANDED_NOTE = (locale: "en" | "ko") => getT(locale)("objectives.autonomy.note.handed");
+export const OBJECTIVE_HANDED_NOTE = (locale: "en" | "ko") => getT(locale)("objectives.autonomy.note.handed");
 /** 구성원 실패 — 확인하지 않은 실패가 남은 동안만. 자율 운영과 상관없이 사람의 줄에 선다. 사유가 하나로 모이면 그 사유로 말한다. */
 const NOTE_MEMBER_FAILED: ObjectiveClusterRowNote = { kind: "member-failed", text: (locale) => getT(locale)("objectives.note.memberFailed"), tone: "warn" };
 const NOTE_MEMBER_LIMITED: ObjectiveClusterRowNote = { kind: "member-limited", text: (locale) => getT(locale)("objectives.note.memberLimited"), tone: "warn" };
 const NOTE_MEMBER_RATE_LIMITED: ObjectiveClusterRowNote = { kind: "member-rate-limited", text: (locale) => getT(locale)("objectives.note.memberRateLimited"), tone: "warn" };
-const FAILURE_NOTE_TEXT = { limit_exhausted: "objectives.note.memberLimited", rate_limited: "objectives.note.memberRateLimited" } as const;
-type MemberFailureNoteKey = "objectives.note.memberFailed" | (typeof FAILURE_NOTE_TEXT)[keyof typeof FAILURE_NOTE_TEXT];
-
-/**
- * 사용자가 멈춘 동안에는 이전 실패를 상세에만 남긴다.
- * 목록 줄의 구성원 실패 표식 — 에이전트 inbox 의 `member-failed` 사유와 같은 판정(`inboxReasons`)을 그대로 쓴다. 실패가 풀리거나
- * 확인되면(acknowledged) 사유가 빠지고 표식도 내려간다. 확인하지 않은 실패가 모두 같은 사유(`memberFailureReason`)일 때만 그 사유로
- * 말한다 — 사유가 섞이거나 없는 실패가 하나라도 있으면 한 줄이 다른 실패를 그 사유로 덮지 않게 일반 표식이다. 구성원 행이 각자의 사유를 말한다.
- * 사이드바 줄·전환 목록이 이 하나를 읽는다.
- */
-export const memberFailureNote = (objective: Objective): MemberFailureNoteKey | null => {
-  if (objective.stoppedAt != null || !inboxReasons(objective).includes("member-failed")) return null;
-  const reasons = new Set(objective.members.flatMap((member) => member.failure && !member.failure.acknowledged ? [memberFailureReason(member.failure)] : []));
-  const [only] = reasons;
-  return reasons.size === 1 && only ? FAILURE_NOTE_TEXT[only] : "objectives.note.memberFailed";
+/** 메모 종류마다 하나 — 다른 머신의 명부에서 온 줄도 같은 글과 톤으로 선다. */
+export const OBJECTIVE_ROW_NOTES: Readonly<Record<ObjectiveRowNoteKind, ObjectiveClusterRowNote>> = {
+  "reviewing": NOTE_REVIEWING, "stalled": NOTE_STALLED,
+  "member-failed": NOTE_MEMBER_FAILED, "member-limited": NOTE_MEMBER_LIMITED, "member-rate-limited": NOTE_MEMBER_RATE_LIMITED,
 };
 /**
  * 줄이 읽는 사령관 — `active` 는 자율 운영이 실제로 도는가(메모의 근거), `enabled` 는 실험 기능(꺼지면 사령관 표식이 서지 않는다),
@@ -144,13 +133,7 @@ function provenanceOf(objective: Objective, now: number, aliasOverride?: string 
 }
 
 function rowNotes(objective: Objective, board: CommodoreBoard, stalled: boolean): Pick<ObjectiveClusterRow, "notes"> {
-  const failureNote = memberFailureNote(objective);
-  const failed = failureNote === null ? [] : [failureNote === "objectives.note.memberLimited" ? NOTE_MEMBER_LIMITED : failureNote === "objectives.note.memberRateLimited" ? NOTE_MEMBER_RATE_LIMITED : NOTE_MEMBER_FAILED];
-  if (!board.active) return stalled || failed.length ? { notes: [...failed, ...(stalled ? [NOTE_STALLED] : [])] } : {};
-  // 검토하는 중은 사람에게 넘기지 않은 항목에만 선다.
-  const notes: ObjectiveClusterRowNote[] = [...failed];
-  if (objective.awaitingReview && !livePersonHold(objective, "review")) notes.push(NOTE_REVIEWING);
-  if (board.stalled.includes(objective.id)) notes.push(NOTE_STALLED);
+  const notes = objectiveRowNoteKinds(objective, board, stalled).map((kind) => OBJECTIVE_ROW_NOTES[kind]);
   return notes.length ? { notes } : {};
 }
 
@@ -161,7 +144,7 @@ function personZoneOf(objective: Objective): Pick<ObjectiveClusterRow, "personTu
   const holds = livePersonHolds(objective);
   const at = personTurnAt(objective);
   // 사령관이 넘긴 항목은 자율 운영과 상관없이 사람의 차례다 — 줄이 사람 차례에 선 까닭과 건수를 함께 단다.
-  return at !== null ? { personTurnAt: at, personItems: holds.length, personNote: HANDED_NOTE } : {};
+  return at !== null ? { personTurnAt: at, personItems: holds.length, personNote: OBJECTIVE_HANDED_NOTE } : {};
 }
 
 /**
@@ -175,12 +158,12 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
   const overdue = isDueDateOverdue(objective.dueDate, done, localTodayIso(now));
   const progress = objectiveProgress(objective);
   const review = objective.awaitingReview;
-  const started = isObjectiveStarted(objective, commanderActivity);
+  const glyph = sidebarRowGlyph({ done, awaitingReview: review, started: isObjectiveStarted(objective, commanderActivity) });
   return {
     order,
     fold,
     // 「시작 전」은 실제 시작 전 목표에 붙인다 — 보관 후 복원돼 휴면 세션만 생긴 목표도 시작 전으로 남는다.
-    ...(done ? { glyph: "done" as const } : review ? { glyph: "review" as const } : !started ? { glyph: "fresh" as const } : {}),
+    ...(glyph ? { glyph } : {}),
     // 완료한 목표는 「오늘」 구역에 올리지 않는다 — 완료 전 Today·기한 표시는 보관 전까지 줄을 긴급 구역으로 승격시켜 끝난 일을 오늘 일로 보인다.
     ...(done ? {} : { ...(objective.today || overdue ? { today: true } : {}), ...(objective.dueDate ? { due: { date: objective.dueDate, overdue } } : {}) }),
     ...(objective.done ? { doneAt: objective.done.at } : {}),

@@ -5,10 +5,13 @@ import {
   applyUnifiedSidebarCommand,
   isUnifiedSidebarLayout,
   projectUnifiedSidebar,
+  readConsoleRosterBoard,
+  readConsoleRosterTaskforces,
   reconcileUnifiedSidebar,
   seedUnifiedFromSnapshots,
   withoutUnifiedConsole,
   type ConsoleCommodoreCreateResult,
+  type ConsoleRosterCommodore,
   type UnifiedCommodoreLook,
   type UnifiedCreateReason,
   type UnifiedMachineSnapshot,
@@ -30,6 +33,8 @@ import {
 } from "../../../../core/client/src/runtime/server-attention.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { isMonitoringReadOnlyError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { commodoreReads } from "../../../commodore/client/commodore-reads.js";
+import { rosterActivityVisual, trackRosterActivityTransitions } from "./objective-records-side-bar-store.js";
 import { groupFleets, useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import { drainResponse } from "../../../../connection/response-body.js";
 
@@ -117,6 +122,20 @@ function mapMachineStatus(
   }
 }
 
+/** 보고 있지 않은 머신의 새 답 수와, 그 사이 끝난 턴의 「새 답」을 남긴다. */
+function noteRosterActivity(store: ServerStore): void {
+  const { roster } = getServerAttentionSnapshot(store);
+  if (!roster || roster === notedRosters.get(store)) return;
+  notedRosters.set(store, roster);
+  commodoreReads.forServer(store).list(roster.commodores.flatMap(({ id }) => {
+    const replies = readConsoleRosterBoard(roster, id)?.replies;
+    return replies ? [{ commodoreId: id, replies }] : [];
+  }));
+  trackRosterActivityTransitions(roster.commodores.flatMap(({ id }) => (readConsoleRosterBoard(roster, id)?.rows ?? [])
+    .map((row) => ({ id: row.id, activity: rosterActivityVisual(row.activity) }))), store);
+}
+const notedRosters = new WeakMap<ServerStore, object>();
+
 function createScreenUnifiedController(
   runtime: ScreenRuntimeValue,
   homeStore: ServerStore,
@@ -162,12 +181,19 @@ function createScreenUnifiedController(
       // 꺼진 머신은 마지막 명부로 행을 흐리게 남긴다. 한 번도 읽지 못했으면 하단 머신 알림 줄이 상태와 복구 동작을 준다.
       let roster: UnifiedMachineSnapshot["roster"] = null;
       const running = connStatus === "open" && (!isManaged || !lifecycle || lifecycle === "running");
+      const commodores: readonly ConsoleRosterCommodore[] = attention.roster ? [
+        ...attention.roster.commodores,
+        // 태스크포스도 한 줄이다. 화면의 서버가 세우는 줄과 같은 `taskforce:` id 를 쓴다.
+        ...readConsoleRosterTaskforces(attention.roster).map((row) => ({
+          id: `taskforce:${row.id}`, name: row.name, look: null, run: row.judging.length > 0 && !row.chainPaused ? "working" as const : "quiet" as const, ...(row.section ? { section: row.section } : {}),
+        })),
+      ] : [];
       if (attention.roster !== null && connStatus !== "unauthorized" && connStatus !== "incompatible") {
         roster = {
           status: running && attention.rosterStatus === "ok" ? "ok" : "unavailable",
           more: attention.roster.more,
           sections: attention.roster.sections ?? [],
-          commodores: running ? attention.roster.commodores : attention.roster.commodores.map(({ run: _run, commanders: _commanders, moreCommanders: _more, ...rest }) => rest),
+          commodores: running ? commodores : commodores.map(({ run: _run, commanders: _commanders, moreCommanders: _more, ...rest }) => rest),
           ...(attention.roster.unsectionedCollapsed ? { unsectionedCollapsed: true as const } : {}),
         };
       } else if (connStatus === "reconnecting") {
@@ -364,14 +390,26 @@ function createScreenUnifiedController(
       const stopAttention = startServerAttention(store, {
         isActive: () => runtime.servers.activeId.get() === store.id,
       });
-      const onChange = () => {
+      const syncHome = () => {
         if (store.id === homeStore.id) {
           if (homeReadState === "idle") syncFromHome();
           else if (dirtyLayout !== null) flushPendingWrite();
         }
+      };
+      const onChange = () => {
+        syncHome();
         projectAndEmit(true);
       };
-      const offAtt = subscribeServerAttention(store, onChange);
+      let seen = getServerAttentionSnapshot(store);
+      const offAtt = subscribeServerAttention(store, () => {
+        syncHome();
+        const { roster, rosterStatus } = getServerAttentionSnapshot(store);
+        // 승인·안 읽음·도구 계열만 바뀐 알림은 배치와 무관하다.
+        if (roster === seen.roster && rosterStatus === seen.rosterStatus) return;
+        seen = getServerAttentionSnapshot(store);
+        if (runtime.servers.activeId.get() !== store.id) noteRosterActivity(store);
+        projectAndEmit(true);
+      });
       const offLabel = store.connection.label.subscribe(onChange);
       const offDetail = store.connection.detail.subscribe(onChange);
       const offStatus = store.connection.status.subscribe(onChange);
@@ -393,7 +431,15 @@ function createScreenUnifiedController(
   };
 
   cleanups.push(runtime.servers.all.subscribe(syncServerSubscriptions));
-  cleanups.push(runtime.servers.activeId.subscribe(() => projectAndEmit(false)));
+  // 떠난 머신은 보는 동안 바뀐 얼굴·보드를 명부로 한 번 맞춘 뒤 사건을 따라간다.
+  let activeId = runtime.servers.activeId.get();
+  cleanups.push(runtime.servers.activeId.subscribe(() => {
+    const left = activeId;
+    activeId = runtime.servers.activeId.get();
+    const store = left !== null && left !== activeId ? fleetMachines().find((item) => item.id === left) : undefined;
+    if (store) refreshServerAttentionRoster(store);
+    projectAndEmit(false);
+  }));
   if (runtime.slots.shell.managed) {
     cleanups.push(runtime.slots.shell.managed.targets.subscribe(() => projectAndEmit(false)));
     cleanups.push(runtime.slots.shell.managed.states.subscribe(() => projectAndEmit(false)));

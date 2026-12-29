@@ -2,6 +2,7 @@ import type { ConsoleObjectiveObservation } from "../../execution/shared/control
 import { runsWithoutMissions } from "./execution-mode.js";
 import type { Objective, ObjectivePersonHold, PersonHoldTarget, StoredPersonHold } from "./types.js";
 import { liftNestedActivity } from "./records/activity.js";
+import { memberFailureReason } from "./signals.js";
 
 /** 사령관이 맡아 기다리는 목표. 호스트 명부와 모든 사람 화면이 같은 판정을 쓴다. */
 export function isCommodoreWaiting(objective: Objective): boolean {
@@ -284,4 +285,30 @@ export function reasonAwaits(objective: Objective, reason: InboxReason): InboxAw
 /** 대기 이유마다 차례 — inbox 줄의 `awaits`. */
 export function inboxAwaits(objective: Objective, reasons: readonly InboxReason[]): Readonly<Partial<Record<InboxReason, InboxAwaits>>> {
   return Object.fromEntries(reasons.map((reason) => [reason, reasonAwaits(objective, reason)]));
+}
+
+/** 목록 줄의 메모 — 사이드바 줄과 다른 머신에 보내는 명부가 같은 판정을 쓴다. */
+export type ObjectiveRowNoteKind = "reviewing" | "stalled" | "member-failed" | "member-limited" | "member-rate-limited";
+
+/**
+ * 구성원 실패 메모 — `inboxReasons` 의 `member-failed` 와 같은 판정이다. 사용자가 멈춘 동안에는 이전 실패를 상세에만 남긴다.
+ * 확인하지 않은 실패가 모두 같은 사유일 때만 그 사유로 말하고, 섞이거나 사유가 없으면 일반 표식이다.
+ */
+export function memberFailureNoteKind(objective: Objective): Extract<ObjectiveRowNoteKind, `member-${string}`> | null {
+  if (objective.stoppedAt != null || !inboxReasons(objective).includes("member-failed")) return null;
+  const reasons = new Set(objective.members.flatMap((member) => member.failure && !member.failure.acknowledged ? [memberFailureReason(member.failure)] : []));
+  const [only] = reasons;
+  if (reasons.size !== 1 || !only) return "member-failed";
+  return only === "limit_exhausted" ? "member-limited" : "member-rate-limited";
+}
+
+/** `active` 는 자율 운영이 실제로 도는가, `stalled` 는 감독자가 정체로 보는 목표, `observedStalled` 는 자율 운영이 없을 때 직접 센 정체다. */
+export function objectiveRowNoteKinds(objective: Objective, board: { readonly active: boolean; readonly stalled: readonly string[] }, observedStalled: boolean): readonly ObjectiveRowNoteKind[] {
+  const failure = memberFailureNoteKind(objective);
+  return [
+    ...(failure ? [failure] : []),
+    // 검토하는 중은 사람에게 넘기지 않은 항목에만 선다.
+    ...(board.active && objective.awaitingReview && !livePersonHold(objective, "review") ? ["reviewing" as const] : []),
+    ...((board.active ? board.stalled.includes(objective.id) : observedStalled) ? ["stalled" as const] : []),
+  ];
 }

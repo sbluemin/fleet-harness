@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /**
@@ -83,7 +83,7 @@ function commitOpen(bucket: CommanderExpansionBucket, next: ReadonlySet<string>)
   } catch {
     // 저장하지 못하면 이번 화면에서만 기억한다.
   }
-  if (bucket.server === getActiveServer()) emitOpen();
+  emitOpen();
 }
 
 /**
@@ -124,8 +124,10 @@ export function readCommanderExpanded(server?: ServerStore | null): ReadonlySet<
   return resolveBucket(server).open;
 }
 
-export function useCommanderExpanded(): ReadonlySet<string> {
-  const bucket = commanderExpansionBucket.useActive();
+/** `server` 를 주면 화면의 서버가 아니어도 그 서버에서 펼쳐 둔 목록을 읽는다. */
+export function useCommanderExpanded(server?: ServerStore | null): ReadonlySet<string> {
+  const active = commanderExpansionBucket.useActive();
+  const bucket = server ? commanderExpansionBucket.forServer(server) : active;
   const getSnapshot = useCallback(
     () => bucket.open,
     [bucket],

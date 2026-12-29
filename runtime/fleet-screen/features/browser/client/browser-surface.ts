@@ -805,7 +805,7 @@ export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
 
 /** C1: 특정 사령관 스페이스에 대기 중인 브라우저 핸드오프 1건. */
 export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserHandoffItem | null {
-  const handoffs = useBrowserHandoffs();
+  const handoffs = useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS, commodoreId !== null);
   if (!commodoreId) return null;
   return handoffs.find((item) => item.commodoreId === commodoreId) ?? null;
 }

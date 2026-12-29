@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/models/shared/models";
-import { CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
@@ -21,6 +21,7 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import { getModelAuthStoreState } from "../features/models/client/model-auth.js";
+import { serverStorageKey } from "../core/client/src/runtime/screen-storage.js";
 import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/models/client/model-roster-store.js";
 import { openModelsPage } from "../features/models/client/models-page-nav.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
@@ -362,6 +363,7 @@ function makeMutableFakeServer(
           })),
         }), { status: 200 });
       }
+      if (reqPath === CONSOLE_ROSTER_BOARDS_PATH) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
       if (reqPath === CONSOLE_ROSTER_PATH && state.exposeConsoleRoster) {
         return new Response(JSON.stringify({
           v: 1,
@@ -1493,6 +1495,8 @@ describe("feature-a switch freshness across inactive server mutations", () => {
           { sessionId: BETA_OBJECTIVE_2_ID, cwdLabel: "beta-target", live: true },
         ],
       },
+      // The list follows what was left open on that server.
+      { [serverStorageKey("srv-b", "fleet-console.sidebar.commanderExpanded")]: JSON.stringify([BETA_COMMODORE_ID]) },
     );
     const selectServer = (id: string) => {
       act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });

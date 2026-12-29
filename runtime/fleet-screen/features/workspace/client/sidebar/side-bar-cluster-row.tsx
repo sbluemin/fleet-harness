@@ -170,11 +170,12 @@ export interface ClusterRowPresentation {
   readonly state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual;
   readonly avatar: ReactNode;
   readonly activity: MongleActivity | null;
-  readonly toolUse: { readonly tool: ObjectiveUseTool; readonly actor: string | null } | null;
+  /** 옛 머신이 상태를 다 말해 주지 않았다. 지어내지 않고 상태 칩과 상태 문구를 비운다. */
+  readonly unknown?: boolean;
 }
 
 interface SideBarClusterRowProps {
-  /** 다른 Console의 facts. 지역 런타임·아바타 상점을 조회하지 않는다. */
+  /** 명부가 보낸 상태. 있으면 화면의 런타임·아바타 상점 대신 이 값을 그린다. 도구 사용은 서버 범위(`ComputerUseServerScope`)에서 읽는다. */
   readonly presentation?: ClusterRowPresentation;
   readonly showCommanderAvatar?: boolean;
   readonly item: SideBarRowItem;
@@ -277,15 +278,15 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const { layout, row, anchor } = item;
   const compact = compactObjective && !row.commodore;
   // 지휘관이나 구성원이 브라우저·컴퓨터를 쓰는 동안 상태 줄이 그 도구를 말한다.
-  const useIds = presentation ? [] : rowUseIds(item);
-  const localToolUse = useObjectivesToolUse(useIds);
+  const useIds = rowUseIds(item);
+  const toolUse = useObjectivesToolUse(useIds);
   const computerOperators = useObjectiveComputerOperators(useIds);
-  const toolUse = presentation ? presentation.toolUse : localToolUse;
   const toolUseLabel = toolUse ? rowToolUseLabel(item, toolUse, t) : null;
   const localActivity = useClusterRowActivity(item, presentation !== undefined);
   const activity = presentation ? presentation.activity : localActivity;
   const { state, label, personNote, conversationLine } = clusterRowSummary(item, locale, t, activity, presentation?.state);
-  const compactTone = compact ? compactObjectiveTone(row, state) : null;
+  const unknown = presentation?.unknown === true;
+  const compactTone = compact && !unknown ? compactObjectiveTone(row, state) : null;
   const active = selected;
   // 이름 변경 — 칩과 같은 인라인 편집이다(F2·메뉴·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
   const renameRow = row.rename;
@@ -437,8 +438,8 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
       aria-label={[
         modeLabel(layout.cluster.executionMode, locale),
         layout.cluster.title,
-        label,
-        compact && conversationLine && conversationLine !== label ? conversationLine : "",
+        unknown ? "" : label,
+        compact && !unknown && conversationLine && conversationLine !== label ? conversationLine : "",
         toolUseLabel ?? "",
         ...meta.map((part) => sourceLabel && (part.key === "from" || part.key === "prov-0" && !row.followup) ? `${sourceLabel} · ${part.text}` : part.text),
         row.mark && !row.mark.toggle ? resolveLocalizedText(row.mark.label, locale) : "",
@@ -667,7 +668,7 @@ export interface ClusterRowAvatarHeaderProps {
 
 export type ClusterRowAvatarProps = ClusterRowAvatarSidebarProps | ClusterRowAvatarHeaderProps;
 
-function ClusterAvatarComposite({ full, placement, leadNode, miniNodes }: {
+export function ClusterAvatarComposite({ full, placement, leadNode, miniNodes }: {
   readonly full: number;
   readonly placement: "sidebar" | "header";
   readonly leadNode: ReactNode;

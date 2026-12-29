@@ -88,7 +88,7 @@ describe("compact objective sidebar row", () => {
       selected: true,
       compactObjective: true,
       onFocus,
-      presentation: { state: "running", avatar: createElement("span", null, "av"), activity: "background", toolUse: null },
+      presentation: { state: "running", avatar: createElement("span", null, "av"), activity: "background" },
     });
 
     const li = host.querySelector<HTMLLIElement>("li.side-bar-cluster-row")!;
@@ -110,7 +110,7 @@ describe("compact objective sidebar row", () => {
     const unread = renderRow({
       ...base,
       item: buildRowItem(),
-      presentation: { state: "unseen", avatar: null, activity: null, toolUse: null },
+      presentation: { state: "unseen", avatar: null, activity: null },
     });
     const unreadChip = unread.querySelector(".side-bar-cluster-row-status-chip");
     expect(unreadChip?.textContent).toBe("진행");
@@ -120,28 +120,28 @@ describe("compact objective sidebar row", () => {
     const resting = renderRow({
       ...base,
       item: buildRowItem(),
-      presentation: { state: "idle", avatar: null, activity: null, toolUse: null },
+      presentation: { state: "idle", avatar: null, activity: null },
     });
     expect(resting.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("진행");
 
     const ended = renderRow({
       ...base,
       item: buildRowItem(),
-      presentation: { state: "ended", avatar: null, activity: null, toolUse: null },
+      presentation: { state: "ended", avatar: null, activity: null },
     });
     expect(ended.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("진행");
 
     const fresh = renderRow({
       ...base,
       item: buildRowItem({ row: { glyph: "fresh" } }),
-      presentation: { state: "fresh", avatar: null, activity: null, toolUse: null },
+      presentation: { state: "fresh", avatar: null, activity: null },
     });
     expect(fresh.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("대기");
 
     const asked = renderRow({
       ...base,
       item: buildRowItem({ row: { personTurnAt: 1 } }),
-      presentation: { state: "unseen", avatar: null, activity: null, toolUse: null },
+      presentation: { state: "unseen", avatar: null, activity: null },
     });
     expect(asked.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("응답");
   });

@@ -43,8 +43,10 @@ export interface TheaterAvatarEditing {
 export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterAvatarEditing {
   readonly accessory?: ReactNode;
   readonly taskforce?: Parameters<typeof useTaskforceUnreadCount>[0];
-  /** 원격 사실은 지역 기여/도구 스토어를 사용하지 않는다. 행 문법과 입력 처리는 공유한다. */
-  readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly browsing: boolean };
+  /** 명부가 보낸 상태. 있으면 화면의 사령관 상점 대신 이 값을 그린다. 도구 사용과 읽은 자리는 서버 범위에서 그대로 읽는다. */
+  readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly needsRetry: boolean; readonly handoff: { readonly reason: string; readonly onOpen: () => void } | null };
+  /** 지금은 열 수 없는 머신의 줄이다. */
+  readonly unavailable?: boolean;
   readonly theater: SideBarHead;
   readonly active: boolean;
   readonly lastResponse: string | undefined;
@@ -95,6 +97,7 @@ export function TheaterSectionHeader({
   accessory,
   taskforce,
   presentation,
+  unavailable = false,
   theater,
   active,
   lastResponse,
@@ -131,7 +134,7 @@ export function TheaterSectionHeader({
   // 자기 아바타를 가진 행(TaskForce)은 사령관 표식을 받지 않는다 — 표식이 TF id를 사령관으로 그리지 않게 한다.
   // 「사령관 설정」 중에는 표식 자리에도 고치는 아바타가 선다 — 미리보기가 보일 자리가 있어야 한다. 표식(사령관 글리프)을
   // 대신할 때는 그 글리프와 같은 크기·진급 모양으로 그려, 고르기 전의 얼굴이 행에서 달라 보이지 않게 한다.
-  const mark = presentation ? presentation.mark : avatarOverride || editingAvatar ? null : contributedMark;
+  const mark = presentation && !avatarOverride ? presentation.mark : avatarOverride || editingAvatar ? null : contributedMark;
   const editingInMarkSlot = editingAvatar && !presentation && !avatarOverride && contributedMark !== null;
   const contributedLive = useTheaterHeaderLive(contributionId);
   const live = presentation?.live ?? liveOverride ?? contributedLive;
@@ -150,23 +153,26 @@ export function TheaterSectionHeader({
   const summaryText = lastResponse && lastResponse.length > 0 ? lastResponse : null;
   // 사령관이 자기 세션으로 플릿 브라우저·컴퓨터를 쓰는 동안 제목이 지휘관 행과 같은 제어 시그니처 톤·물결로 그 상태를 말한다.
   // 그 사령관의 목표가 쓰는 것은 목표 줄의 몫이고, 자기 아바타를 가진 행(TaskForce)은 사령관이 아니다.
-  const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
-  const browsing = presentation?.browsing ?? localBrowsing;
-  // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
-  const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
+  const ownCommodoreId = avatarOverride ? null : theater.commodore?.id ?? null;
+  const browsing = useCommodoreBrowserUse(ownCommodoreId);
+  // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다.
+  const localCommodoreId = presentation ? null : ownCommodoreId;
   const locale = useConsoleLocale();
-  const retryLabel = useCommodoreNeedsRetry(localCommodoreId) ? getCommodoreT(locale)("commodore.retry.needed") : null;
-  const browserHandoff = useCommodoreBrowserHandoff(localCommodoreId);
+  const needsRetry = useCommodoreNeedsRetry(localCommodoreId);
+  const retryLabel = presentation?.needsRetry ?? needsRetry ? getCommodoreT(locale)("commodore.retry.needed") : null;
+  const localHandoff = useCommodoreBrowserHandoff(localCommodoreId);
+  const browserHandoff = presentation ? presentation.handoff
+    : localHandoff && { reason: localHandoff.reason, onOpen: () => { void openBrowserHandoffTab(localHandoff.spaceId, localHandoff.tabId); } };
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const counts = useCommodoreUnreadCounts();
   const roomCount = useTaskforceUnreadCount(taskforce);
-  const count = useVisibleReplyCount(localCommodoreId ? counts.get(localCommodoreId) ?? 0 : roomCount);
+  const count = useVisibleReplyCount(ownCommodoreId ? counts.get(ownCommodoreId) ?? 0 : roomCount);
   const unreadLabel = count ? taskforceT(locale)("taskforce.unreadCount", { count }) : null;
   // 읽자마자 접근성 이름을 갱신하고, 숫자만 사라지는 동안 마지막 값을 유지한다.
   const [lastCount, setLastCount] = useState(count);
   if (count && count !== lastCount) setLastCount(count);
-  const computing = useCommodoreComputerUse(localCommodoreId);
-  const computerOperators = useCommodoreComputerOperators(localCommodoreId);
+  const computing = useCommodoreComputerUse(ownCommodoreId);
+  const computerOperators = useCommodoreComputerOperators(ownCommodoreId);
   const rowTool = computing ? "computer" : browsing ? "browser" : null;
   const computerAppsText = computerOperators.flatMap((operator) => operator.apps).join(", ");
   const rowToolLabel = rowTool === "computer"
@@ -317,6 +323,7 @@ export function TheaterSectionHeader({
             className="side-bar-theater-activate"
             aria-label={[displayName, rowToolLabel, retryLabel, unreadLabel].filter(Boolean).join(", ")}
             aria-haspopup="dialog"
+            aria-disabled={unavailable || undefined}
             onClick={select}
             onKeyDown={handleKeyDown}
             aria-current={selected ? "true" : undefined}
@@ -341,7 +348,7 @@ export function TheaterSectionHeader({
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    void openBrowserHandoffTab(browserHandoff.spaceId, browserHandoff.tabId);
+                    browserHandoff.onOpen();
                   }}
                 >
                   {t("sidebar.row.browserNeedsYou")}

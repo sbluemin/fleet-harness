@@ -11,9 +11,11 @@ import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admir
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
-import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded } from "../../../features/commodore/host/roster.js";
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { CONSOLE_ROSTER_MAX_ROW_MEMBERS, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout, type ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
+import { consoleRosterCommanders, consoleRosterRun, type RosterCommanderSource } from "../../../features/commodore/host/roster.js";
+import { livePersonHold, objectiveRowNoteKinds } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { isSidebarRowListed, sidebarRowGlyph } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
+import { liftNestedActivity, sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, objectiveProgress, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
@@ -519,10 +521,9 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
 export const REMOTE_HOSTS_PATH = "/api/v1/remote-hosts";
 export const LOCAL_CONSOLES_PATH = "/api/v1/local-consoles";
 
-/** 사이드바 `personTurnAt` 과 같다 — 사람에게 넘긴 기준·검토·후속이 아직 서 있다. */
-function rosterPersonWaiting(objective: Objective, _commodoreOn: boolean): boolean {
-  if (objective.removed || objective.done) return false;
-  return PERSON_HOLD_TARGETS.some((target) => livePersonHold(objective, target) !== null);
+/** 사람에게 넘긴 기준·검토·후속 가운데 아직 서 있는 것. 가장 이른 시각이 사이드바의 `personTurnAt` 이다. */
+function rosterPersonHolds(objective: Objective) {
+  return objective.removed ? [] : PERSON_HOLD_TARGETS.flatMap((target) => livePersonHold(objective, target) ?? []);
 }
 
 export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer {
@@ -3900,32 +3901,67 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
         rosterLookOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? { base: look.base, tone: look.tone } : null; },
         // 진행 중 지휘관 — 목표 목록·세션 관측은 조립만 읽고, 계약 모양과 고정 정렬은 명부 도우미가 접는다.
-        rosterCommandersOf: (commodoreId) => {
+        rosterCommandersOf: (commodoreId, stalled) => {
           const boards = objectives?.listAll().filter((objective) => objective.commodoreId === commodoreId) ?? [];
-          const commodoreOn = consoleFeaturePorts.experiments?.read().commodore ?? true;
-          const sources = [];
+          const sessions = new Map(execution.listSessions().map((session) => [session.sessionId, session]));
+          const asking = new Set(useRequests.list().requests.map((request) => request.objectiveId));
+          const book = avatarStore.load().avatars;
+          const lookOf = (id: string) => { const face = book[objectiveRecordAvatarKey(id)]; return face ? { base: face.base, tone: face.tone } : null; };
+          // 화면의 공개 활동 축과 같다 — 세션이 휴면이면 ended, 허용을 기다리면 awaiting 이다.
+          const activityOf = (id: string): ConsoleRosterActivity => {
+            const session = sessions.get(id);
+            if (!session) return objectiveRecords.get(id)?.restoredDormant === true ? "ended" : "idle";
+            const runtime = sessionRuntime(session);
+            return runtime.lifecycle === "dormant" ? "ended" : asking.has(id) ? "awaiting" : runtime.activity;
+          };
+          const stepOf = (id: string) => { const step = sessions.get(id)?.step; return step ? { step } : {}; };
+          const sources: RosterCommanderSource[] = [];
+          let holds = 0;
           for (const objective of boards) {
+            const personHolds = rosterPersonHolds(objective);
+            if (objective.archived !== true || objective.done) holds += personHolds.length;
             if (objective.archived === true || objective.removed) continue;
-            const personWaiting = rosterPersonWaiting(objective, commodoreOn);
+            const personWaiting = !objective.done && personHolds.length > 0;
             const commanderObs = consoleControl.observe(objective.id);
             const commanderActivity = commanderObs?.lifecycle === "live" ? commanderObs.activity : undefined;
-            const fresh = !objective.done && !objective.awaitingReview && !isObjectiveStarted(objective, commanderActivity);
-            if (!rosterCommanderIncluded({ removed: false, archived: false, done: objective.done !== null, fresh, personWaiting })) continue;
+            const glyph = sidebarRowGlyph({ done: objective.done !== null, awaitingReview: objective.awaitingReview, started: isObjectiveStarted(objective, commanderActivity) });
+            if (glyph === "done" || !isSidebarRowListed(glyph, personWaiting)) continue;
             const times = [objective.boardUpdatedAt ?? objective.createdAt];
             const stamp = (id: string) => { const updated = objectiveRecords.get(id)?.ts.updatedAt; if (updated !== undefined) times.push(updated); };
             if (objective.hasSession) stamp(objective.id);
             for (const member of objective.members) stamp(member.id);
             const activities = [objective.id, ...objective.members.map((member) => member.id)].map((id) => consoleControl.observe(id)?.activity);
-            const face = avatarStore.load().avatars[objectiveRecordAvatarKey(objective.id)];
+            const own = activityOf(objective.id);
+            // 묶음과 같은 순서 — 대표 임무(끝나지 않은 첫 임무, 없으면 마지막 임무)의 차례이고 임무 없는 구성원은 뒤다.
+            const turnOf = (id: string) => {
+              const own = objective.missions.flatMap((mission, index) => mission.objectiveId === id ? [{ index, done: mission.done }] : []);
+              return (own.find((mission) => !mission.done) ?? own.at(-1))?.index ?? objective.missions.length;
+            };
+            const working = [...objective.members].sort((left, right) => turnOf(left.id) - turnOf(right.id)).flatMap((member) => {
+              const activity = activityOf(member.id);
+              return activity === "running" || activity === "background" || activity === "awaiting"
+                ? [{ id: member.id, name: member.role, activity, look: lookOf(member.id), ...stepOf(member.id) }] : [];
+            });
+            const activity = own === "ended" ? own : liftNestedActivity(own, working.map((member) => member.activity));
+            const notes = objectiveRowNoteKinds(objective, { active: true, stalled }, false);
             sources.push({
               id: objective.id, title: objective.title, activityAt: Math.max(...times),
               ...objectiveProgress(objective),
-              run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activities.some((activity) => activity === "awaiting"),
-              look: face ? { base: face.base, tone: face.tone } : null,
+              run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activity === "awaiting",
+              look: lookOf(objective.id),
               ...(objective.executionMode ? { executionMode: objective.executionMode } : {}),
+              row: {
+                activity, ...stepOf(objective.id),
+                ...(glyph ? { glyph } : {}),
+                ...(personWaiting ? { personTurnAt: Math.min(...personHolds.map((hold) => hold.at)) } : {}),
+                ...(objective.dueDate ? { due: objective.dueDate } : {}),
+                ...(notes.length ? { notes } : {}),
+                ...(working.length ? { members: working.slice(0, CONSOLE_ROSTER_MAX_ROW_MEMBERS) } : {}),
+              },
             });
           }
-          return consoleRosterCommanders(sources);
+          const handoff = browserService.handoffReason(commodoreBrowserSpaceId(commodoreId));
+          return { ...consoleRosterCommanders(sources), holds, ...(handoff ? { handoff } : {}) };
         },
         modelTools: { name: FLEET_MODELS_MCP_SERVER, tools: [catalogModelsTool], alwaysLoad: true },
         ownership,

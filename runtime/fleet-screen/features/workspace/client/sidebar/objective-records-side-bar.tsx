@@ -563,14 +563,8 @@ export function ObjectiveRecordsSideBar({
         accessory={frame.accessory} dragOffsetY={frame.dragOffsetY} onOpenInbox={openTheaterHeaderInbox} onContextMenu={frame.onMenu}
         menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart} />;
     },
-    renderCommanders: (row) => {
-      if (hideSidebarCommanders || row.commodoreId.startsWith("taskforce:")) return null;
-      const expanded = expandedCommanders.has(row.commodoreId);
-      const selected = selectedObjectiveFor(row.commodoreId);
-      return expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
-        <SidebarCommanderList commodoreId={row.commodoreId} selectedId={selected} />
-      </div> : null;
-    },
+    selectedObjective: (row) => selectedObjectiveFor(row.commodoreId),
+    taskforceSeq: (row) => tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId)?.lastSeq ?? null,
     renderItems: (row, onClose, opener) => {
       if (row.commodoreId.startsWith("taskforce:")) return <button type="button" role="menuitem" className="theater-menu-item theater-menu-forget" onClick={() => { onClose(); requestTaskforceDelete(row.commodoreId.slice("taskforce:".length)); }}>
         <span className="theater-menu-check" aria-hidden="true"><TrashIcon /></span><span className="theater-menu-label">{tfStanding("taskforce.delete")}</span>

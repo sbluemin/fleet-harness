@@ -1,3 +1,4 @@
+import type { ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
 import { useSyncExternalStore } from "react";
 
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
@@ -130,18 +131,22 @@ if (typeof window !== "undefined") {
 // 기기 범위 폭·수동 접힘(`sideBarState`)은 `storage.device`에 두고, 활동 전이 기준선은 서버별 `ServerStore.retain`에 보관한다.
 interface SidebarActivityBucket {
   previousActivityById: Map<string, SideBarStatus>;
+  /** 화면의 서버가 아닌 동안 명부에서 본 활동. 아직 열지 않은 서버는 이 값끼리만 견준다. */
+  readonly rosterActivityById: Map<string, SideBarStatus>;
   baselinedLiveActivityIds: Set<string>;
 }
 
 function createActivityBucket(): SidebarActivityBucket {
   return {
     previousActivityById: new Map(),
+    rosterActivityById: new Map(),
     baselinedLiveActivityIds: new Set(),
   };
 }
 
 function disposeActivityBucket(bucket: SidebarActivityBucket): void {
   bucket.previousActivityById.clear();
+  bucket.rosterActivityById.clear();
   bucket.baselinedLiveActivityIds.clear();
 }
 
@@ -285,6 +290,28 @@ export function trackObjectiveActivityTransitions(
   }
   bucket.previousActivityById = nextStatuses;
   return movedIds;
+}
+
+/** 명부의 활동 → 표시 어휘. 화면의 `resolveObjectiveActivity` 와 같이 background 는 작업 중이다. */
+export function rosterActivityVisual(activity: ConsoleRosterActivity): SideBarStatus {
+  return activity === "background" ? "running" : activity;
+}
+
+/**
+ * 화면의 서버가 아닌 동안의 활동 전이. 그 사이 끝난 턴도 그 서버를 보고 있었을 때와 같이 「새 답」으로 남고,
+ * 돌아왔을 때의 추적(`trackObjectiveActivityTransitions`)은 여기서 본 활동을 이어받는다.
+ */
+export function trackRosterActivityTransitions(entries: readonly { readonly id: string; readonly activity: SideBarStatus }[], server: ServerStore): void {
+  const { bucket } = resolveActivityBucket(server);
+  for (const { id, activity } of entries) {
+    const known = bucket.previousActivityById.get(id);
+    const previous = known ?? bucket.rosterActivityById.get(id);
+    bucket.rosterActivityById.set(id, activity);
+    if (known !== undefined) bucket.previousActivityById.set(id, activity);
+    if (previous === undefined || previous === activity) continue;
+    if (activity === "idle") markIdleArrival(id, server);
+    else clearIdleArrival(id, server);
+  }
 }
 
 export function subscribeObjectiveActivityTracking(): () => void {

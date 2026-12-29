@@ -989,7 +989,7 @@ describe("mountScreen in a floating window", () => {
           return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
         }
         if (path === "/api/v1/desktop/unified-sidebar") return jsonResponse({ v: 1, layout: null });
-        if (path === "/api/v1/console-roster") {
+        if (path === "/api/v1/commodore/roster" || path === "/api/v1/console-roster") {
           return jsonResponse({ v: 1, more: 0, sections: [], commodores: [
             { id: commodoreId, name: alias, run: "quiet", preview: "Ready", look: { base: 1, tone: "teal" }, commanders: [] },
           ] });
