@@ -745,13 +745,8 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const file = transcriptFile(commodoreId);
       const raw = readContainedFile(path.dirname(file), file, "transcript") ?? "";
       const entries: CommodoreTranscriptEntry[] = [];
-      // 한 번 읽은 원장을 뒤에서부터 검증한다. 잘못된 줄은 세지 않고, 유효한 한 줄을 더 찾아야 다음 구간이 있다.
-      let end = raw.length;
-      while (end > 0) {
-        const start = raw.lastIndexOf("\n", end - 1) + 1;
-        const entry = parseTranscriptLine(raw.slice(start, end));
-        end = start - 1;
-        if (!entry || entry.seq <= clearedThrough || entry.seq >= before) continue;
+      for (const entry of transcriptFromEnd(raw)) {
+        if (entry.seq <= clearedThrough || entry.seq >= before) continue;
         if (entries.length === limit) return { entries: entries.reverse(), hasMore: true, clearedThrough };
         entries.push(entry);
       }
@@ -760,29 +755,34 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     transcriptRead(commodoreId, pageOptions) {
       const limit = Math.max(1, Math.min(MAX_TRANSCRIPT_PAGE, pageOptions?.limit ?? DEFAULT_PAGE));
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
-      const source = readForRecovery(commodoreId);
-      const entries = source.filter((entry) => entry.seq > clearedThrough && !(pageOptions?.person && isAdmiralDelegationEntry(entry)));
+      const file = transcriptFile(commodoreId);
+      const raw = readContainedFile(path.dirname(file), file, "transcript") ?? "";
+      const cached = recovery?.file === file && recovery.raw === raw ? recovery.entries : undefined;
       const before = pageOptions?.before;
-      const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
-      let start = Math.max(0, scoped.length - limit);
-      // 턴 중간(`wake`~`result` 사이)이 페이지 시작에 걸리면 직전 여는 `wake`(및 인접 `wake-scope`)까지 포함해 경계를 맞춘다.
-      if (start > 0 && scoped[start]!.kind !== "wake") {
-        let inOpenTurn = false;
-        for (let index = start; index < scoped.length; index += 1) {
-          const kind = scoped[index]!.kind;
-          if (kind === "wake" || kind === "session") break;
-          if (TURN_BODY_KINDS.has(kind)) { inOpenTurn = true; break; }
-        }
-        if (inOpenTurn) {
-          for (let index = start - 1; index >= 0; index -= 1) {
-            const kind = scoped[index]!.kind;
-            if (kind === "result" || kind === "session") break;
-            if (kind === "wake") { start = index; break; }
-          }
+      const entries: CommodoreTranscriptEntry[] = [];
+      let keep = limit;
+      let seekWake = false;
+      for (const entry of transcriptFromEnd(raw, cached)) {
+        if (entry.seq <= clearedThrough || (before !== undefined && entry.seq >= before)) continue;
+        if (pageOptions?.person && isAdmiralDelegationEntry(entry)) continue;
+        entries.push(entry);
+        if (entries.length < limit) continue;
+        if (entries.length === limit) {
+          // 역순이므로 페이지의 첫 턴 경계는 배열 끝에서 찾는다.
+          const first = entries.findLast(({ kind }) => kind === "wake" || kind === "session" || TURN_BODY_KINDS.has(kind));
+          seekWake = first !== undefined && TURN_BODY_KINDS.has(first.kind);
+        } else if (!seekWake || entry.kind === "result" || entry.kind === "session") {
+          break;
+        } else if (entry.kind === "wake") {
+          // 여는 줄을 찾은 경우에만 페이지를 확장한다. 그 앞의 유효한 한 줄로 hasMore를 판정한다.
+          keep = entries.length;
+          seekWake = false;
         }
       }
-      const page = scoped.slice(start);
-      return { entries: source === recovery?.entries ? structuredClone(page) : page, hasMore: start > 0, clearedThrough };
+      const hasMore = entries.length > keep;
+      if (hasMore) entries.length = keep;
+      entries.reverse();
+      return { entries: cached ? structuredClone(entries) : entries, hasMore, clearedThrough };
     },
     transcriptRequest(commodoreId, requestSeq) {
       const cleared = load(commodoreId).transcriptClearedThrough ?? 0;
@@ -1110,6 +1110,21 @@ function parseTranscriptLine(line: string): CommodoreTranscriptEntry | undefined
     const parsed = commodoreTranscriptEntrySchema.safeParse(JSON.parse(line));
     if (parsed.success) return parsed.data;
   } catch { /* 손상된 줄은 건너뛴다. */ }
+}
+
+/** 복원 중 검증한 같은 원문이 있으면 재사용하고, 그 밖에는 필요한 줄까지만 뒤에서부터 검증한다. */
+function* transcriptFromEnd(raw: string, cached?: readonly CommodoreTranscriptEntry[]): Generator<CommodoreTranscriptEntry> {
+  if (cached) {
+    for (let index = cached.length - 1; index >= 0; index--) yield cached[index]!;
+    return;
+  }
+  let end = raw.length;
+  while (end > 0) {
+    const start = raw.lastIndexOf("\n", end - 1) + 1;
+    const entry = parseTranscriptLine(raw.slice(start, end));
+    end = start - 1;
+    if (entry) yield entry;
+  }
 }
 
 function parseTranscript(raw: string): CommodoreTranscriptEntry[] {
