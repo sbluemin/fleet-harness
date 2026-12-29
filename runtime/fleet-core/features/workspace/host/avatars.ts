@@ -31,7 +31,7 @@ export function createAvatarStore(filePath: () => string): DurableJsonStore<Avat
   return createDurableJsonStore<AvatarStoreData>({
     filePath,
     sanitize: sanitizeAvatarStoreData,
-    sensitivity: "normal",
+    sensitivity: "sensitive",
   });
 }
 
