@@ -2328,6 +2328,8 @@ describe("Commodores on another machine of the fleet", () => {
       onReceipt: (act: () => void) => { onReceipt = () => { onReceipt = () => undefined; act(); }; },
       links, log, recalled, owner: (turn: string) => resolveOwner("far", undefined, undefined, turn),
       messages: () => log.filter((entry) => entry.kind === "message"),
+      say: (id: string, text: string) => append({ kind: "text", text, admiralDelegationId: id }),
+      read: (options: object) => commodores.readCommodore("far", options),
       finish: (id: string, summary: string) => append({ kind: "result", turnId: `t-${id}`, outcome: "ok", admiralDelegationId: id, delegationReport: { status: "completed", summary } }),
       connect(on: boolean) { state = on ? "on" : "off"; if (!on) cut(); for (const listener of changed) listener(); },
     };
@@ -2414,5 +2416,59 @@ describe("Commodores on another machine of the fleet", () => {
     expect(far.owner(id)).toBeUndefined();
     expect(h.host.store.getDelegation(id)!.status).toBe("cancelled");
     await h.host.dispose();
+  });
+
+  it("repeats only what changed of a long log, and all of it to a home Console that cannot take changes", async () => {
+    const far = outpost();
+    const options = { delegationId: "d1", afterSeq: 0 };
+    const reads = [["readCommodore", "far", options]] as const;
+    let traffic = "";
+    const open: MachineLinks["open"] = async (id) => {
+      const opened = await far.links.open(id);
+      if ("link" in opened) opened.link.on("data", (chunk: Buffer) => { traffic += chunk; });
+      return opened;
+    };
+    const fleet = createAdmiralFleet({
+      dataDir: fs.mkdtempSync(path.join(dirs[0]!, "home-")), machines: { ...far.links, open }, objectives: { listObjectives: () => [] },
+      commodores: { listCommodores: () => [], readCommodore: () => null, dispatchToCommodore: () => { throw new Error("local"); }, answerCommodoreAsk: () => { throw new Error("local"); } },
+    });
+    fleet.commodores.fleet!.connect({ watch: () => ({ routes: [], reads }), changed: () => undefined, machinesChanged: () => undefined });
+    const same = async () => { await sail(); expect(fleet.commodores.readCommodore("far", options)).toEqual(far.read(options)); };
+    for (let index = 0; index < 50; index += 1) far.say("d1", `line-${index}.`);
+    await same();
+
+    traffic = "";
+    far.say("d1", "line-50.");
+    await same();
+    expect(traffic).toContain("line-50.");
+    expect(traffic).not.toContain("line-49.");
+
+    // 지난 줄이 바뀌거나 빠져도 머신의 기록과 같다.
+    traffic = "";
+    far.log[10] = { ...far.log[10]!, text: "edited." } as CommodoreTranscriptEntry;
+    far.log.splice(0, 5);
+    far.say("d1", "line-51.");
+    await same();
+    expect(traffic).toContain("edited.");
+    expect(traffic).not.toContain("line-49.");
+    far.connect(false);
+    far.log.splice(0, 5);
+    far.say("d1", "line-52.");
+    far.connect(true);
+    await same();
+    fleet.dispose();
+
+    // v1.387.0의 본체는 달라진 것만 받을 줄 모르고, 그렇다고 말하지도 않는다.
+    traffic = "";
+    const old = await open("m1");
+    if (!("link" in old)) throw new Error("refused");
+    old.link.write(`${JSON.stringify({ t: "hello", at: Date.now(), routes: [], reads })}\n`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    far.say("d1", "line-53.");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const states = traffic.trim().split("\n").map((row) => JSON.parse(row) as { t: string; state: { reads: unknown; patches?: unknown } });
+    expect(states.map((row) => row.t)).toEqual(["hello", "state"]);
+    expect(states[1]!.state).toEqual({ reads: [[JSON.stringify(reads[0]), far.read(options)]] });
+    old.link.destroy();
   });
 });
