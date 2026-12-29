@@ -1544,6 +1544,8 @@ describe("commodore theater state", () => {
     h.store.transcriptAppend("t1", { kind: "result", turnId: "t_1", source: "wake", threadObjectiveId: "o1", outcome: "ok" }); // seq 6
     h.store.transcriptAppend("t1", { kind: "wake", turnId: "t_2", source: "wake", threadObjectiveId: "o2", reasons: ["settled:1"] }); // seq 7
     h.store.transcriptAppend("t1", { kind: "wake-scope", turnId: "t_2", source: "wake", threadObjectiveId: "o2", woke: [{ id: "o2", codes: ["settled"] }] }); // seq 8
+    // 중간의 깨진 줄은 페이지 크기에 포함하지 않고, 턴을 여는 wake도 가리지 않는다.
+    fs.appendFileSync(path.join(h.objectivesDir, "transcript.jsonl"), "{broken\n");
     h.store.transcriptAppend("t1", { kind: "text", turnId: "t_2", source: "wake", threadObjectiveId: "o2", text: "Turn 2 reply" }); // seq 9
     h.store.transcriptAppend("t1", { kind: "result", turnId: "t_2", source: "wake", threadObjectiveId: "o2", outcome: "ok" }); // seq 10
 

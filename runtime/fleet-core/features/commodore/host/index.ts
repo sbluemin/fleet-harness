@@ -90,7 +90,7 @@ export interface CommodoreFeatureDeps {
    * 그 사령관의 진행 중 지휘관 — 사이드바와 같은 순서·진행·한 낱말. 없으면 이름만 내보낸다.
    * 목표 저장은 조립부가 읽고, 여기에는 이미 계약 모양으로 접은 목록만 온다.
    */
-  readonly rosterCommandersOf?: (commodoreId: string, stalled: readonly string[]) => ReturnType<typeof consoleRosterCommanders> & {
+  readonly prepareRosterCommanders?: () => (commodoreId: string, stalled: readonly string[]) => ReturnType<typeof consoleRosterCommanders> & {
     /** 사람이 답할 기준·검토·후속의 수. 완료한 목표에 남은 후속도 센다. */
     readonly holds: number;
     /** 이 사령관의 플릿 브라우저가 사람을 기다리는 까닭. */
@@ -486,6 +486,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       const ids = orderedIds().filter((id) => entities.dirOf(id) !== null);
       // 접힘은 빼고 섹션을 펼친 순서다. 섹션 없는 행은 사이드바처럼 맨 뒤에 둔다.
       const ordered = [...layout.sections.flatMap((section) => ids.filter((id) => layout.membership[id] === section.id)), ...ids.filter((id) => !layout.membership[id])];
+      if (!ordered.length) return [];
+      const commandersOf = deps.prepareRosterCommanders?.();
       return ordered.map((id): RosterCommodoreEntry => {
         const state = store.read(id);
         const status = supervisor.status(id);
@@ -493,7 +495,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const name = state?.alias || ownership.theaterSummaries(id).find((theater) => theater.label)?.label || "Commodore";
         // 사이드바 행과 같은 출처 — 사령관의 마지막 응답 한 줄. 사람 말·운영 줄은 그 함수가 이미 걸러 둔다.
         const preview = consoleRosterPreview(store.transcriptLast(id, "commodore")?.text);
-        const listed = deps.rosterCommandersOf?.(id, status?.stalled ?? []);
+        const listed = commandersOf?.(id, status?.stalled ?? []);
         const decisions = asks + (listed?.holds ?? 0);
         const commanders = listed?.commanders ?? [];
         const moreCommanders = listed?.moreCommanders ?? 0;
