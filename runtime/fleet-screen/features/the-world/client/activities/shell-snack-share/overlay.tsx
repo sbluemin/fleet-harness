@@ -40,7 +40,7 @@ import {
   ROAST_CYCLE_DURATION_MS,
   evaluateRoastDoneness,
 } from "./roast-game.js";
-import type { RoastFxCommandPayload, ShareReactionCommandPayload } from "./stage.js";
+import type { RoastFxCommandPayload, RoastViewCommandPayload, ShareReactionCommandPayload } from "./stage.js";
 import "./shell-snack-share.css";
 
 export interface ShellSnackOverlayPayload {
@@ -188,6 +188,17 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
     };
   }, [roasting]);
 
+  // 굽는 동안 고른 간식을 불 위에 보여 준다.
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  const roastingSnackId = roasting ? resolveRoastSnack(selectedIngredients, "perfect").id : null;
+  useEffect(() => {
+    if (!roastingSnackId) return;
+    const view: RoastViewCommandPayload = { snackId: roastingSnackId };
+    ctxRef.current.sendEngineCommand("roast-view", view);
+    return () => ctxRef.current.sendEngineCommand("roast-view", { snackId: null } satisfies RoastViewCommandPayload);
+  }, [roastingSnackId]);
+
   const handleAddIngredient = useCallback((id: string) => {
     if (roasting || mutating) return;
     setErrorMsg(null);
@@ -256,6 +267,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
       const fxPayload: RoastFxCommandPayload = {
         colorHex: FLAVOR_SPECS[effectiveFlavor].particleHex,
         perfect: doneness === "perfect",
+        snackId: snack.id,
       };
       ctx.sendEngineCommand("roast-fx", fxPayload);
       ctx.playSfx(doneness === "perfect" ? "cheer" : "sparkle");
@@ -320,6 +332,7 @@ export function ShellSnackOverlay({ session, ctx, onClose }: WorldActivityOverla
         burstCount: reaction.burstCount,
         starSparkles: reaction.starSparkles,
         speech: reaction.speech,
+        snackId: snack.id,
       };
       ctx.sendEngineCommand("share-reaction", cmdPayload);
       setShareOutcome({
