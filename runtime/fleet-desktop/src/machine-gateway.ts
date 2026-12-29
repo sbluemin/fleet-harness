@@ -5,11 +5,15 @@ import type { Duplex } from "node:stream";
 import { API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
 import {
+  DESKTOP_FLEET_PATH,
   DESKTOP_MACHINES_PATH,
+  FLEET_LINK_CAPABILITY,
+  FLEET_LINK_PROTOCOL,
   isMachineId,
   MACHINE_RELAY_CAPABILITY,
   MACHINE_TUNNEL_ACCESS_HEADER,
   MACHINE_TUNNEL_END_PATH,
+  MACHINE_TUNNEL_FLEET_PATH,
   MACHINE_TUNNEL_PROTOCOL,
   MACHINE_TUNNEL_SOCKET_HEADER,
   MACHINE_TUNNEL_STREAM_WINDOW,
@@ -39,7 +43,7 @@ export interface MachineGateway {
   dispose(): void;
 }
 
-interface Known { readonly token: string; readonly origin: string; readonly state: Exclude<MachineState, "off">; readonly name: string | null; }
+interface Known { readonly token: string; readonly origin: string; readonly state: Exclude<MachineState, "off">; readonly fleetLink: boolean; readonly name: string | null; }
 interface Session { readonly token: string; readonly origin: string; readonly access: string; readonly id: Promise<string>; readonly streams: Set<http2.ServerHttp2Stream>; lost: boolean; }
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -53,10 +57,13 @@ const CONNECTION_HEADERS = new Set(["connection", "keep-alive", "proxy-connectio
  * paired devices"). The Console names a machine and the paired device's session; where the machine is and the token that
  * opens it stay in this process, which dials out to the Console and listens nowhere. On the machine every request runs in a remote-grade session of that device, never with
  * the rights of someone at the machine.
+ *
+ * One stream is the Console's own: the Admiral's link to a machine's Commodores. It reaches one fixed endpoint and nothing else.
  */
 export function createMachineGateway(deps: { readonly log: (message: string) => void }): MachineGateway {
   const sessions = new Map<string, Session>();
   const known = new Map<string, Known>();
+  const fleetLinks = new Map<http2.ServerHttp2Stream, { readonly machine: string; readonly token: string; readonly origin: string }>();
   let machines = new Map<string, GatewayMachine>();
   let tunnel: { readonly token: string; readonly origin: string; readonly session: http2.ServerHttp2Session } | null = null;
   let used = false;
@@ -172,6 +179,9 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
       for (const [slot, session] of [...sessions]) if (slot.startsWith(viewer)) endSession(slot, session);
       return answer(200, {});
     }
+    const linked = given[MACHINE_TUNNEL_VIEWER_HEADER] === undefined && given[":path"]?.endsWith(MACHINE_TUNNEL_FLEET_PATH)
+      ? given[":path"].slice(1, -MACHINE_TUNNEL_FLEET_PATH.length) : "";
+    if (isMachineId(linked)) return openFleetLink(stream, linked, answer);
     void route(given).then((way) => {
       if (stream.destroyed || stream.closed) return;
       if (!way) return unreachable();
@@ -196,7 +206,27 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
   }
 
   function openMachineSocket(stream: http2.ServerHttp2Stream, way: Way, unreachable: () => void): void {
-    const upstream = http.request({ ...way.options, method: "GET", headers: { ...way.options.headers as http.OutgoingHttpHeaders, connection: "Upgrade", upgrade: "websocket" } });
+    joinSocket(stream, { ...way.options, method: "GET", headers: { ...way.options.headers as http.OutgoingHttpHeaders, connection: "Upgrade", upgrade: "websocket" } }, unreachable);
+  }
+
+  /** The Admiral of this computer's Console and the Commodores of one machine. It ends with the proof it was opened on. */
+  function openFleetLink(stream: http2.ServerHttp2Stream, machine: string, answer: (status: number, body: unknown) => void): void {
+    const unreachable = (): void => answer(503, { error: "machine_unreachable" });
+    const connection = machines.get(machine)?.connection;
+    const seen = known.get(machine);
+    if (!connection || seen?.token !== connection.token || seen.origin !== connection.origin) return unreachable();
+    if (!seen.fleetLink) return answer(404, { error: "machine_outdated" });
+    fleetLinks.set(stream, { machine, token: connection.token, origin: connection.origin });
+    stream.once("close", () => fleetLinks.delete(stream));
+    const target = new URL(connection.origin);
+    joinSocket(stream, {
+      host: target.hostname, port: target.port, method: "GET", path: DESKTOP_FLEET_PATH, agent: false,
+      headers: { ...nativeHeaders(connection), host: target.host, connection: "Upgrade", upgrade: FLEET_LINK_PROTOCOL },
+    }, unreachable);
+  }
+
+  function joinSocket(stream: http2.ServerHttp2Stream, options: http.RequestOptions, unreachable: () => void): void {
+    const upstream = http.request(options);
     stream.once("close", () => upstream.destroy());
     upstream.once("upgrade", (received, machine: Duplex, first: Buffer) => {
       machine.on("error", () => machine.destroy());
@@ -231,9 +261,9 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
     try {
       const [contract, status] = await Promise.all([read(API_CONTRACT_PATH), machine.name === null ? read("/api/v1/status") : null]);
       if (contract === null) return;
-      const capable = Array.isArray(contract.capabilities) && contract.capabilities.includes(MACHINE_RELAY_CAPABILITY);
+      const capabilities: readonly unknown[] = Array.isArray(contract.capabilities) ? contract.capabilities : [];
       const name = typeof status?.name === "string" && status.name.trim() ? status.name.trim() : seen?.name ?? null;
-      known.set(machine.id, { token: connection.token, origin: connection.origin, state: capable ? "on" : "outdated", name });
+      known.set(machine.id, { token: connection.token, origin: connection.origin, state: capabilities.includes(MACHINE_RELAY_CAPABILITY) ? "on" : "outdated", fleetLink: capabilities.includes(FLEET_LINK_CAPABILITY), name });
     } catch { /* No answer: it stays off for now and the next look asks again. */ }
   }
 
@@ -253,6 +283,10 @@ export function createMachineGateway(deps: { readonly log: (message: string) => 
       for (const [slot, session] of [...sessions]) {
         const connection = machines.get(slot.slice(slot.indexOf("\n") + 1))?.connection;
         if (connection?.token !== session.token || connection.origin !== session.origin) endSession(slot, session);
+      }
+      for (const [stream, link] of fleetLinks) {
+        const connection = machines.get(link.machine)?.connection;
+        if (connection?.token !== link.token || connection.origin !== link.origin) stream.close(http2.constants.NGHTTP2_CANCEL);
       }
       // Nothing was ever added, so the home Console has nothing to hear.
       if (machines.size === 0 && !used) return;

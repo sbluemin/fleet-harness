@@ -496,6 +496,8 @@ export interface AdmiralRecallResult {
   readonly posted: readonly string[];
   /** 이미 만들어져 그대로 남는 목표. */
   readonly objectives: readonly AdmiralCommodoreObjectiveSummary[];
+  /** 끊겨 있어 다시 이어질 때 멈출 머신의 이름. */
+  readonly disconnected?: readonly string[];
 }
 
 /** 실제 위임 원장에서 계산한다. 정리는 작업 취소와 독립적이다. */
@@ -529,7 +531,21 @@ export function compareTasksNewestFirst(
   return b.createdAt - a.createdAt || a.id.localeCompare(b.id);
 }
 
+/** 함대의 다른 머신. 이 콘솔의 사령관에는 없다. */
+export interface AdmiralMachineRef {
+  readonly id: string;
+  readonly kind: "ssh" | "wsl";
+  readonly name: string;
+}
+
+export interface AdmiralMachine extends AdmiralMachineRef {
+  /** `outdated`: 켜져 있지만 제독이 닿을 수 없는 옛 버전이다. */
+  readonly state: "on" | "off" | "outdated";
+}
+
 export interface AdmiralDelegation {
+  /** 맡긴 상대가 있는 머신. 이 콘솔이면 없다. */
+  readonly machine?: AdmiralMachineRef;
   readonly taskId: string;
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
@@ -688,6 +704,7 @@ export interface AdmiralLaunch extends Pick<AdmiralTaskMetadata, "title" | "emoj
 }
 
 export interface AdmiralCommodoreSummary {
+  readonly machine?: AdmiralMachineRef;
   readonly commodoreId: string;
   readonly alias?: string;
   readonly label: string;
@@ -702,6 +719,7 @@ export interface AdmiralCommodoreSummary {
 }
 
 export interface AdmiralTaskforceSummary {
+  readonly machine?: AdmiralMachineRef;
   readonly taskforceId: string;
   readonly name: string;
   readonly topic: string;
@@ -820,6 +838,8 @@ export interface AdmiralStateView {
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];
   readonly taskforces?: readonly AdmiralTaskforceSummary[];
+  /** 함대의 다른 머신. 하나도 없으면 없다. */
+  readonly machines?: readonly AdmiralMachine[];
   /** 없으면 `ask`. */
   readonly command?: AdmiralCommandMode;
   readonly planning?: AdmiralPlan;

@@ -61,6 +61,7 @@ const EN = {
   "admiral.rail.holdAdvanceFailed": "Could not send the next wave.",
   "admiral.rail.recallOperation": "Recall operation",
   "admiral.rail.commodoreUnavailable": "Commodore unavailable",
+  "admiral.error.machineDisconnected": "Not sent: that machine is disconnected.",
   "admiral.rail.taskforceUnavailable": "TaskForce unavailable",
   "admiral.rail.taskforceChainPaused": "Discussion turn limit reached",
   "admiral.rail.taskforceDeliveryFailed": "TaskForce delivery failed",
@@ -148,6 +149,7 @@ const EN = {
   "admiral.recall.summaryStopped": "Stopped {stopped} active turns.",
   "admiral.recall.summaryNone": "Closed the operation. No queued messages or active turns remained to stop.",
   "admiral.recall.posted": "Already posted in TaskForce rooms (cannot retract; excluded from operation): {names}",
+  "admiral.recall.disconnected": "Disconnected machines stop their work when they reconnect: {names}",
   "admiral.recall.objectivesHeading": "Already-created objectives left open:",
   "admiral.recall.dismissAria": "Dismiss recall summary",
   "admiral.recall.failed": "Could not recall the operation.",
@@ -307,6 +309,7 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.rail.holdAdvanceFailed": "다음 진을 보내지 못했어요.",
   "admiral.rail.recallOperation": "작전 거둬들이기",
   "admiral.rail.commodoreUnavailable": "사령관 연결 불가",
+  "admiral.error.machineDisconnected": "그 머신과 연결이 끊겨 보내지 못했어요.",
   "admiral.rail.taskforceUnavailable": "태스크포스를 찾을 수 없음",
   "admiral.rail.taskforceChainPaused": "태스크포스 논의 턴 상한 도달",
   "admiral.rail.taskforceDeliveryFailed": "태스크포스 전달 실패",
@@ -394,6 +397,7 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.recall.summaryStopped": "진행 중이던 턴 {stopped}건을 멈췄어요.",
   "admiral.recall.summaryNone": "남아 있던 대기열이나 진행 중인 턴은 없었어요. 작전을 정리했어요.",
   "admiral.recall.posted": "태스크포스 방에 이미 올라가 되물릴 수 없는 말(범위에서 제외됨): {names}",
+  "admiral.recall.disconnected": "연결이 끊긴 머신의 일은 다시 연결되면 멈춰요: {names}",
   "admiral.recall.objectivesHeading": "이미 만들어져 열려 있는 목표:",
   "admiral.recall.dismissAria": "거둬들이기 결과 닫기",
   "admiral.recall.failed": "작전을 거둬들이지 못했어요.",
@@ -521,6 +525,7 @@ function knownAdmiralReason(trimmed: string, language: AdmiralLanguage): string 
   const ct = getCommodoreT(language);
   switch (trimmed) {
     case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "machine_disconnected": return t("admiral.error.machineDisconnected");
     case "taskforce_unavailable": return t("admiral.rail.taskforceUnavailable");
     case "taskforce_chain_paused": return t("admiral.rail.taskforceChainPaused");
     case "taskforce_delivery_failed": return t("admiral.rail.taskforceDeliveryFailed");

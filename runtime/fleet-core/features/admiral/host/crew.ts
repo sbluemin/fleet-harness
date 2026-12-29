@@ -1,3 +1,4 @@
+import { machineMark } from "./fleet/mark.js";
 import type { AdmiralCommodorePort } from "./ports.js";
 import { AdmiralRefusal } from "./refusal.js";
 
@@ -10,19 +11,22 @@ type CrewKind = "commodore" | "taskforce";
  * 모델이 번호나 이름으로 가리킨 상대를 번호로 바꾼다. 긴 번호를 옮기다 틀려도 이름으로 빠져나올 수 있다.
  * 비슷한 번호를 짐작하지 않고, 이름은 앞뒤 공백만 빼고 정확히 같을 때만 받는다. 저장하는 것은 언제나 번호다.
  */
-export function createCrew(port: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces">) {
+export function createCrew(port: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces" | "fleet">) {
   const find = (kind: CrewKind, given: string): string => {
     const crew = kind === "commodore"
-      ? port.listCommodores().map(({ commodoreId, label }) => ({ id: commodoreId, name: label.trim() }))
-      : (port.listTaskforces?.() ?? []).map(({ taskforceId, name }) => ({ id: taskforceId, name: name.trim() }));
+      ? port.listCommodores().map(({ commodoreId, label, plainLabel, machine }) => ({ id: commodoreId, name: label.trim(), plain: plainLabel?.trim(), machine }))
+      : (port.listTaskforces?.() ?? []).map(({ taskforceId, name, plainName, machine }) => ({ id: taskforceId, name: name.trim(), plain: plainName?.trim(), machine }));
     const ref = given.trim();
     const exact = crew.find((row) => row.id === ref);
     if (exact) return exact.id;
     const key = `${kind}Id`;
-    const named = crew.filter((row) => row.name === ref);
+    const named = crew.filter((row) => row.name === ref || row.plain === ref);
     if (named.length === 1) return named[0]!.id;
     if (named.length) {
-      throw new AdmiralRefusal(`ambiguous_${kind}`, { [key]: given, matches: named.slice(0, MAX_CREW_NAMES).map(({ id, name }) => ({ [key]: id, name })) });
+      throw new AdmiralRefusal(`ambiguous_${kind}`, {
+        [key]: given, matches: named.slice(0, MAX_CREW_NAMES).map(({ id, name, machine }) => ({ [key]: id, name, ...machineMark(port.fleet, machine) })),
+        ...(named.some((row) => row.machine) ? { next: "Use the matching ID. If unclear, ask which machine." } : {}),
+      });
     }
     const rest = crew.length - MAX_CREW_NAMES;
     throw new AdmiralRefusal(`unknown_${kind}`, {

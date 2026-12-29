@@ -6,6 +6,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { pairedCliFailureError } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { machineDisconnected } from "./fleet/mark.js";
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 import { maskAttentionReason, maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
@@ -386,9 +387,11 @@ export function createDelegationMonitor(deps: {
     // 같은 동기화 순회에서 앞선 재시도 성공이 이전 실패의 주의를 해제할 수 있다.
     item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
-    if (saved.delivery || item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+    // 끊긴 머신의 일은 그 머신에서 계속된다. 읽지 못하는 동안에는 아무 결론도 내리지 않고, 이어지면 그때의 기록을 한 번에 읽는다.
+    const held = deps.commodores.fleet?.isReadable(item) === false;
+    if (held || saved.delivery || item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       deps.onClosingWait?.(item.id, undefined);
-      return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
+      return { delegation: item, commodorePhase: held ? "off" : "idle", openAsks: held ? item.openAsks ?? [] : [], replies: [], objectives: details(item) };
     }
     if (item.targetKind === "taskforce" && item.taskforceId) {
       deps.onClosingWait?.(item.id, undefined);
@@ -637,13 +640,14 @@ export function createDelegationMonitor(deps: {
   const answer = (input: AdmiralAskAnswer) => {
     const item = store.getDelegation(input.delegationId);
     if (!item) throw new Error("unknown_delegation");
+    if (item.machine && !deps.commodores.fleet?.isLive(item.machine.id)) throw machineDisconnected(item.machine);
     const ask = refresh(item).openAsks.find((row) => row.id === input.askId);
     if (!ask) throw new Error("unknown_ask");
     const targetCommodoreId = item.targetKind === "taskforce" ? ask.commodoreId : item.commodoreId;
     if (!targetCommodoreId) throw new Error("unknown_commodore");
+    const settle = <T>(result: T): T => { refresh(store.getDelegation(item.id)!); return result; };
     const result = deps.commodores.answerCommodoreAsk(targetCommodoreId, ask.id, input.answers);
-    refresh(store.getDelegation(item.id)!);
-    return result;
+    return result instanceof Promise ? result.then(settle) : settle(result);
   };
   /**
    * 목표의 보관·복원을 위임 원장의 목표 줄에 옮긴다. `refresh` 가 다시 읽지 않는 끝난 위임(완료·제외·복구됨)도 포함한다.

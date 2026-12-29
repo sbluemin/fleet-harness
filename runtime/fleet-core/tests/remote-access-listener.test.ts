@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_DEVELOPMENT_ENV, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, LOCAL_KEY_HEADER, DESKTOP_OWNER_KIND_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { UPDATE_MANAGER_ENV, UPDATE_MANAGER_LEASE_HEADER, UPDATE_MANAGER_PATH, type UpdateManagerLease } from "@fleet-console/protocol/features/updates/shared/manager";
 import { parseConsoleUpdateApplyResponse, parseConsoleUpdateProgress, type ConsoleUpdatePolicy } from "@fleet-console/protocol/features/updates/shared/contract";
-import { DESKTOP_MACHINES_PATH, MACHINE_SESSION_LOST, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_PROTOCOL, MACHINE_TUNNEL_SOCKET_HEADER, MACHINES_PATH, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
+import { DESKTOP_MACHINES_PATH, MACHINE_SESSION_LOST, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_FLEET_PATH, MACHINE_TUNNEL_PROTOCOL, MACHINE_TUNNEL_SOCKET_HEADER, MACHINE_TUNNEL_VIEWER_HEADER, MACHINES_PATH, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -874,7 +874,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", privatePath, "{}")).status).toBe(401);
     expect(expected).toMatchObject({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
-      capabilities: ["console-update-v1", "objective-descriptions-v1", "machine-relay-v1"],
+      capabilities: ["console-update-v1", "objective-descriptions-v1", "machine-relay-v1", "fleet-link-v1"],
     });
 
     await expect(remoteRequest(fixture, "GET", API_CONTRACT_PATH)).resolves.toMatchObject({ status: 401 });
@@ -1845,6 +1845,12 @@ describe.skipIf(REMOTE_HOST === null)("machines behind a server", () => {
         const session = http2.performServerHandshake(socket);
         session.on("error", () => undefined);
         session.on("stream", (stream, headers) => {
+          // The Console's own link to a machine. No device is behind it.
+          if (headers[":path"] === `/m1${MACHINE_TUNNEL_FLEET_PATH}` && headers[MACHINE_TUNNEL_VIEWER_HEADER] === undefined) {
+            stream.on("error", () => undefined);
+            stream.respond({ ":status": 503 }, { endStream: true });
+            return;
+          }
           seen.push(headers);
           stream.on("error", () => undefined);
           const target = headers[":path"]!;
@@ -1875,6 +1881,8 @@ describe.skipIf(REMOTE_HOST === null)("machines behind a server", () => {
 
       expect(JSON.parse((await remoteRequest(home, "GET", MACHINES_PATH, undefined, phone)).body)).toEqual({ machines: [{ id: "m1", name: "Build", kind: "ssh", state: "on" }], reported: true });
       expect((await fetch(`${origin}${at("/contract")}`)).status).toBe(404);
+      // The Admiral's way to a machine is not a device's.
+      expect((await remoteRequest(home, "GET", `${MACHINES_PATH}/m1${MACHINE_TUNNEL_FLEET_PATH}`, undefined, phone)).status).toBe(404);
       expect((await remoteRequest(home, "GET", at("/contract"))).status).toBe(401);
       expect(seen).toHaveLength(0);
 

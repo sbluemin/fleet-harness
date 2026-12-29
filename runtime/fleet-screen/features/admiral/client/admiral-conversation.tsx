@@ -64,9 +64,11 @@ import {
   sendAdmiralMessage,
   setAdmiralError,
   setAdmiralRailOpen,
+  useAdmiralSettled,
   useAdmiralSnapshot,
   type AdmiralRecallNotice,
 } from "./admiral-state.js";
+import { machineText } from "./machines.js";
 import { formatAdmiralAttentionReason, formatAdmiralTurnFailure, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort, type NormalizedDelegationObjective } from "./openui-ports.js";
 
@@ -180,6 +182,7 @@ function AdmiralDelegationEntry({
   const stateLabel = excluded ? t("admiral.status.excluded") : recovery === "superseded" ? t("admiral.status.superseded") : state && admiralLineLabel(state, language);
   const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
   const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
+  const { state: fleetState } = useAdmiralSettled();
   const targetTone = resolveDelegationTone(toneOf, entry.commodoreId, taskforceId, taskforces);
   const objectives: readonly NormalizedDelegationObjective[] = liveDelegation
     ? delegationObjectives(liveDelegation)
@@ -195,7 +198,7 @@ function AdmiralDelegationEntry({
       const owner = commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
       if (nav?.openObjective) {
         nav.openObjective(objectiveId, owner ?? null);
-      } else if (archived || status === "archived" || findAnyObjective(objectiveId)?.archived) {
+      } else if (liveDelegation?.machine || archived || status === "archived" || findAnyObjective(objectiveId)?.archived) {
         openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
       } else {
         openCommandBoard();
@@ -227,6 +230,7 @@ function AdmiralDelegationEntry({
           />
           <span className="admiral-delegation-sub">
             {t("admiral.conversation.delegationLabel", { alias: entry.commodoreAlias })}
+            {liveDelegation?.machine ? ` · ${machineText(liveDelegation.machine, fleetState, language === "ko")}` : null}
             {objectives.length ? ` · ${t(objectives.length === 1 ? "admiral.line.goal" : "admiral.line.goals", { n: objectives.length })}` : null}
           </span>
         </> : (
@@ -274,9 +278,19 @@ function AdmiralDelegationEntry({
   );
 }
 
+/** 승인하기 전에 다른 머신으로 가는 일인지, 그 머신이 끊겨 있는지 보인다. */
+function ApprovalMachine({ item, language }: { readonly item: AdmiralApproval["items"][number]; readonly language: AdmiralLanguage }) {
+  const { state } = useAdmiralSettled();
+  const { machine } = (item.taskforceId ? state?.taskforces?.find((row) => row.taskforceId === item.taskforceId)
+    : state?.commodores.find((row) => row.commodoreId === item.commodoreId)) ?? {};
+  const text = machineText(machine, state, language === "ko");
+  return text ? <span className="admiral-task-commodore-machine"> {text}</span> : null;
+}
+
 function formatApprovalError(code: string, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
   if (code === "approval_limit") return t("admiral.approval.error.approval_limit");
+  if (code === "machine_disconnected") return t("admiral.error.machineDisconnected");
   if (code === "unknown_approval" || code === "ship_not_waiting") return t("admiral.approval.error.settled");
   if (
     code === "unknown_commodore"
@@ -446,7 +460,7 @@ export function AdmiralApprovalDeck({
                     key={`${approval.id}-${idx}`}
                     className={`admiral-approval-item${sections.length ? " is-structured" : ""}`}
                   >
-                    <span className="admiral-approval-target">{item.alias}</span>
+                    <span className="admiral-approval-target">{item.alias}<ApprovalMachine item={item} language={language} /></span>
                     {sections.length ? (
                       <dl className="admiral-approval-fields">
                         {sections.map(([key, value]) => (
@@ -503,7 +517,7 @@ function AdmiralRecallResultBanner({
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
-  const { cancelled, stopped, posted, objectives } = notice.result;
+  const { cancelled, stopped, posted, objectives, disconnected = [] } = notice.result;
   const summaryText = cancelled > 0 && stopped > 0
     ? t("admiral.recall.summaryBoth", { cancelled, stopped })
     : cancelled > 0
@@ -528,6 +542,9 @@ function AdmiralRecallResultBanner({
       <p className="admiral-recall-summary">{summaryText}</p>
       {posted.length > 0 ? (
         <p className="admiral-recall-posted">{t("admiral.recall.posted", { names: posted.join(", ") })}</p>
+      ) : null}
+      {disconnected.length > 0 ? (
+        <p className="admiral-recall-posted">{t("admiral.recall.disconnected", { names: disconnected.join(", ") })}</p>
       ) : null}
       {objectives.length > 0 ? (
         <div className="admiral-recall-objectives">

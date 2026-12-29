@@ -1,4 +1,5 @@
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { findAnyObjective, loadObjective } from "./objectives-state.js";
 
@@ -35,6 +36,7 @@ export function registerObjectiveDetailOpener(opener: ObjectiveDetailOpener): ()
  */
 export function openObjectiveDetail(request: OpenObjectiveDetailRequest): void {
   const ticket = ++navigation;
+  if (jumpToMachine({ commodoreId: request.commodoreId, objectiveId: request.objectiveId })) return;
   const open = registeredOpener;
   if (!open) return;
   const commodoreId = request.commodoreId ?? findAnyObjective(request.objectiveId)?.commodoreId;

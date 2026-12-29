@@ -3,6 +3,7 @@ import type { CommodoreMessageReference, CommodoreMessageReferenceInput } from "
 import { resolveMessageReferences } from "../../commodore/host/message-references.js";
 import { messagePromptText } from "../../commodore/host/prompt.js";
 import type { ComposerTools } from "../../execution/host/composer-tools.js";
+import { machineMark } from "./fleet/mark.js";
 import { isClearedTask, predatesClear } from "./memory-search.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import { maskSensitiveText } from "./reports.js";
@@ -26,7 +27,8 @@ export function resolveAdmiralMessage(deps: AdmiralReferencePorts & { readonly s
     composerTools: deps.composerTools,
     peer(id) {
       const peer = peers.find((row) => row.commodoreId === id);
-      return peer && { title: peer.alias ?? peer.label, available: peer.acceptsMessage };
+      // 끊긴 머신의 사령관을 부른 말도 제독에게 보낸다. 끊겼다고 답하는 것은 제독이다.
+      return peer && { title: peer.plainLabel ? peer.label : peer.alias ?? peer.label, available: peer.acceptsMessage || peer.machine !== undefined };
     },
     taskforce(id) {
       const room = taskforces.find((row) => row.taskforceId === id);
@@ -46,8 +48,10 @@ export function resolveAdmiralMessage(deps: AdmiralReferencePorts & { readonly s
   });
 }
 
-export function admiralMessagePrompt(text: string, references?: readonly CommodoreMessageReference[]): string {
-  return messagePromptText({ text, references }, "admiral");
+export function admiralMessagePrompt(text: string, references?: readonly CommodoreMessageReference[], commodores?: AdmiralCommodorePort): string {
+  const machineOf = (kind: "commodore" | "taskforce", id: string) => machineMark(commodores?.fleet, kind === "commodore"
+    ? commodores?.listCommodores().find((row) => row.commodoreId === id)?.machine : commodores?.listTaskforces?.().find((row) => row.taskforceId === id)?.machine);
+  return messagePromptText({ text, references }, "admiral", machineOf);
 }
 
 /** 묶음 보고에서 사람이 고른 위임만 가리킨다. 오래된 작전이 정리돼도 보고 원문은 쓸 수 있다. */

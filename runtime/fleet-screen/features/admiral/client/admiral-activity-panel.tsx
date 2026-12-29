@@ -7,6 +7,7 @@ import {
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
   type AdmiralDelegation,
+  type AdmiralMachineRef,
   type AdmiralDelegationStatus,
   type AdmiralOpenAsk,
   type AdmiralPlanShip,
@@ -61,6 +62,8 @@ import {
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
 import { useAdmiralOperationAdvance } from "./admiral-operation-hold.js";
+import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
+import { machineText } from "./machines.js";
 import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { admiralReportLines, admiralSummaryLine, admiralSummaryLines } from "./admiral-summary-line.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
@@ -148,6 +151,7 @@ export interface TaskDelegationResult {
 }
 
 export interface TaskCommodoreBranch {
+  readonly machine?: AdmiralMachineRef;
   readonly targetKind: "commodore" | "taskforce";
   readonly taskforceId?: string;
   readonly taskforceMemberIds?: readonly string[];
@@ -356,6 +360,7 @@ export function buildTaskCommodoreBranches(
       targetKind: isTaskforce ? "taskforce" : "commodore",
       ...(isTaskforce && first.taskforceId ? { taskforceId: first.taskforceId } : {}),
       ...(taskforceMemberIds ? { taskforceMemberIds } : {}),
+      ...(first.machine ? { machine: first.machine } : {}),
       commodoreId,
       commodoreAlias: isTaskforce ? (first.taskforceName ?? first.commodoreAlias) : first.commodoreAlias,
       delegations: list,
@@ -982,6 +987,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [uncoverChat]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
+    // 다른 머신의 목표는 이 콘솔에 보드가 없다.
+    if (jumpToMachine({ objectiveId })) return;
     stopFollowRef.current?.();
     lastObjectiveRowRef.current = objectiveId;
     setExpandedObjectiveId(objectiveId);
@@ -1281,6 +1288,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                           />
                         )}
                         <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
+                        {branch.machine ? <span className="admiral-task-commodore-machine">{machineText(branch.machine, state, language === "ko")}</span> : null}
                       </button>
 
                       {branchAsk ? (

@@ -59,7 +59,7 @@ export interface QuestionOutcome {
 
 export interface CommodoreQuestionsDeps {
   readonly dataDir: string;
-  readonly commodores: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces" | "askCommodore" | "connectQueryInbox" | "cancelAsk">;
+  readonly commodores: Pick<AdmiralCommodorePort, "listCommodores" | "listTaskforces" | "askCommodore" | "connectQueryInbox" | "cancelAsk" | "fleet">;
   /** 결과 전달 턴을 큐에 넣는다. `done`은 그 턴이 끝난 뒤, 정상 결말이었는지와 함께 부른다. */
   readonly onMissedAnswers?: (aliases: string[], turnId: string, outcome: QuestionOutcome) => void;
   /** `outcome`은 턴이 시작할 때 읽는다. 그 사이 이어 물은 말도 이 질문에 이어질 수 있다. */

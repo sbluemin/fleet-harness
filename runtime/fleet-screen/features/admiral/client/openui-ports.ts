@@ -6,6 +6,7 @@ import type {
   AdmiralCommodoreObjectiveSummary,
   AdmiralCommodoreSummary,
   AdmiralDelegation,
+  AdmiralMachineRef,
   AdmiralTaskforceSummary,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -29,6 +30,7 @@ import { readAdmiralSnapshot, useAdmiralSettled } from "./admiral-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
 import type { AdmiralNavigationOverrides } from "./admiral-nav-context.js";
 import type { AdmiralLanguage } from "./i18n.js";
+import { canOpenHere, machineText } from "./machines.js";
 
 export interface NormalizedDelegationObjective {
   readonly executionMode?: ExecutionMode | undefined;
@@ -213,8 +215,11 @@ export function useAdmiralOpenUIPort(
 
   return useMemo(() => {
     const ko = language === "ko";
+    const withMachine = (subtitle: string, machine: AdmiralMachineRef | undefined) =>
+      [subtitle, machineText(machine, readAdmiralSnapshot().state, ko)].filter(Boolean).join(" · ");
 
     const accepts = (target: OpenUIOpenTarget): boolean => {
+      if (!canOpenHere(target.kind === "commodore" ? { commodoreId: target.id } : target.kind === "taskforce" ? { taskforceId: target.id } : target.kind === "objective" ? { objectiveId: target.id } : {})) return false;
       if (target.kind === "commodore") {
         const listHit = readCommodoreList().some((item) => item.commodoreId === target.id);
         if (listHit) return true;
@@ -281,7 +286,7 @@ export function useAdmiralOpenUIPort(
 
         return {
           title,
-          subtitle,
+          subtitle: withMachine(subtitle, admiralRow?.machine),
           ...(badge ? { badge } : {}),
           ...(badgeTone ? { badgeTone } : {}),
           avatarTone: toneOf(commodoreAvatarKey(target.id)),
@@ -324,7 +329,7 @@ export function useAdmiralOpenUIPort(
 
         return {
           title,
-          subtitle,
+          subtitle: withMachine(subtitle, admiralRow?.machine),
           ...(badge ? { badge } : {}),
           ...(badgeTone ? { badgeTone } : {}),
         };
@@ -344,7 +349,7 @@ export function useAdmiralOpenUIPort(
         const countWord = (live?.executionMode ?? summary?.executionMode) === "voyage" ? (ko ? "기준" : "criteria") : ko ? "임무" : "missions";
 
         const parts: string[] = [];
-        if (lookup.commodoreLabel) parts.push(lookup.commodoreLabel);
+        if (lookup.commodoreLabel) parts.push(withMachine(lookup.commodoreLabel, findAdmiralCommodore(lookup.commodoreId ?? "", readAdmiralSnapshot().state?.commodores)?.machine));
         if (missionsTotal > 0) {
           parts.push(ko ? `${countWord} ${missionsDone}/${missionsTotal}` : `${missionsDone}/${missionsTotal} ${countWord}`);
         } else if (parts.length === 0 && title !== defaultTitle) {
@@ -410,6 +415,7 @@ export function useAdmiralOpenUIPort(
     admiralSnap.state?.commodores,
     admiralSnap.state?.taskforces,
     admiralSnap.state?.delegations,
+    admiralSnap.state?.machines,
     commodores,
     taskforces,
     consoleState.objectiveRecords,

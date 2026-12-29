@@ -1,6 +1,7 @@
 import { delegationHeadline, type AdmiralApproval, type AdmiralPlan, type AdmiralPlanOption, type AdmiralPlanShip, type AdmiralTask } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { ApprovalLedger, ApprovalReply } from "./approvals.js";
-import type { AdmiralCommodoreRecord, AdmiralTaskforceRecord } from "./ports.js";
+import { machineMark } from "./fleet/mark.js";
+import type { AdmiralCommodoreRecord, AdmiralFleetPort, AdmiralTaskforceRecord } from "./ports.js";
 import type { StrandedShip } from "./store.js";
 import { preview } from "./tool-pages.js";
 
@@ -61,10 +62,10 @@ const PLAN_GUIDE = [
 ].join("\n");
 
 /** 첫 편성에서만 싣는 명단. 명단을 부르는 왕복 한 번을 줄여 첫 장면이 빨리 선다. */
-export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], taskforces: readonly AdmiralTaskforceRecord[]): string {
+export function planCrewNote(commodores: readonly AdmiralCommodoreRecord[], taskforces: readonly AdmiralTaskforceRecord[], fleet?: AdmiralFleetPort): string {
   return "Crew (commodoreId and taskforceId also take the exact label or name): " + JSON.stringify([
-    ...commodores.map(({ commodoreId, label, description, theaters }) => ({ commodoreId, label, role: preview(description, 120), ...(theaters.length > 1 ? { theaters: theaters.map(({ theaterId, label: name }) => ({ theaterId, name })) } : {}) })),
-    ...taskforces.map(({ taskforceId, name, topic, members }) => ({ taskforceId, name, topic: preview(topic, 80), members: members.map((member) => member.label) })),
+    ...commodores.map(({ commodoreId, label, description, theaters, machine }) => ({ commodoreId, label, role: preview(description, 120), ...(theaters.length > 1 ? { theaters: theaters.map(({ theaterId, label: name }) => ({ theaterId, name })) } : {}), ...machineMark(fleet, machine) })),
+    ...taskforces.map(({ taskforceId, name, topic, members, machine }) => ({ taskforceId, name, topic: preview(topic, 80), members: members.map((member) => member.label), ...machineMark(fleet, machine) })),
   ].slice(0, 40));
 }
 

@@ -3,6 +3,7 @@ import {
   type AdmiralDelegation, type AdmiralLineState, type AdmiralReportRow, type AdmiralTask,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { DelegationMonitor } from "./delegations.js";
+import { machineLabel } from "./fleet/mark.js";
 import type { AdmiralObjectiveDetail } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 import { strandedRow } from "./turn-notes.js";
@@ -30,6 +31,7 @@ export function maskAttentionReason(text: string): string {
 
 const FALLBACK_REASON_KO: Readonly<Record<string, string>> = {
   commodore_unavailable: "사령관 연결 불가",
+  machine_disconnected: "머신 연결이 끊겨 보내지 못함",
   taskforce_unavailable: "태스크포스를 찾을 수 없음",
   taskforce_chain_paused: "태스크포스 논의 턴 상한 도달",
   taskforce_delivery_failed: "태스크포스 전달 실패",
@@ -43,6 +45,7 @@ const FALLBACK_REASON_KO: Readonly<Record<string, string>> = {
 
 const FALLBACK_REASON_EN: Readonly<Record<string, string>> = {
   commodore_unavailable: "Commodore unavailable",
+  machine_disconnected: "Not sent: the machine is disconnected",
   taskforce_unavailable: "TaskForce unavailable",
   taskforce_chain_paused: "Discussion turn limit reached",
   taskforce_delivery_failed: "TaskForce delivery failed",
@@ -78,6 +81,7 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, sto
     ...(item.targetKind === "taskforce" && item.taskforceId
       ? { taskforce: { id: item.taskforceId, name: item.taskforceName ?? item.commodoreAlias } }
       : { commodore: { id: item.commodoreId, name: item.commodoreAlias } }),
+    ...(item.machine ? { machine: machineLabel(item.machine) } : {}),
     request: item.request,
     verifiedStatus: item.status,
     retryOf: item.retryOf,

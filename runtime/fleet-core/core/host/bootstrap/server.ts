@@ -6,7 +6,7 @@ import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
 import { createTheWorldFeature } from "../../../features/the-world/host/index.js";
 import { admiralObjectiveDetail } from "../../../features/admiral/host/objectives.js";
-import { createAdmiralFeature } from "../../../features/admiral/host/index.js";
+import { createAdmiralFeature, createAdmiralFleet, createFleetServe } from "../../../features/admiral/host/index.js";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
@@ -52,7 +52,7 @@ import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createMachineRelay } from "../../../features/remote-access/host/machines.js";
-import { DESKTOP_MACHINES_PATH, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
+import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
 import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
@@ -2763,7 +2763,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const payload: ApiContractInfo = {
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id, version },
-      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, MACHINE_RELAY_CAPABILITY],
+      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, MACHINE_RELAY_CAPABILITY, FLEET_LINK_CAPABILITY],
     };
     const body = JSON.stringify(payload);
     res.writeHead(200, withSecurityHeaders({
@@ -4203,6 +4203,25 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
       }
+      const admiralObjectives = {
+        listObjectives: (commodoreId?: string) => (objectives?.listAll() ?? [])
+          .filter((item) => !item.removed && (!commodoreId || item.commodoreId === commodoreId))
+          .sort((a, b) => (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt))
+          .map(admiralObjectiveDetail),
+      };
+      // 이 콘솔의 사령관을 함대의 제독에게 내준다. 관리 데스크톱이 연 연결만 받고, 짝지은 기기의 요청은 여기에 닿지 못한다.
+      const fleetServe = createFleetServe({
+        dataDir: path.join(durablePaths.dir, "admiral"), commodores: commodore.admiralBridge, objectives: admiralObjectives,
+        events: consoleFeaturePorts.events, recordFailure,
+      });
+      upgradeRegistry.register(DESKTOP_FLEET_PATH, ({ req, socket, head }) =>
+        isLoopbackListener(req) && isManagingDesktopProcess(req) && fleetServe.handleUpgrade(req, socket, head));
+      featureCleanupCallbacks.add(() => fleetServe.dispose());
+      const admiralFleet = createAdmiralFleet({
+        dataDir: path.join(durablePaths.dir, "admiral"), machines: machineRelay.links,
+        commodores: commodore.admiralBridge, objectives: admiralObjectives, recordFailure,
+      });
+      featureCleanupCallbacks.add(() => admiralFleet.dispose());
       const admiralFeature = createAdmiralFeature({
         worldStampCount,
         ...(consoleSettingsStore.load().admiralPausePending ? {
@@ -4214,14 +4233,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,
         models: consoleFeaturePorts.models,
-        commodores: commodore.admiralBridge,
+        commodores: admiralFleet.commodores,
         composerTools,
-        objectives: {
-          listObjectives: (commodoreId) => (objectives?.listAll() ?? [])
-            .filter((item) => !item.removed && (!commodoreId || item.commodoreId === commodoreId))
-            .sort((a, b) => (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt))
-            .map(admiralObjectiveDetail),
-        },
+        objectives: admiralFleet.objectives,
         agentDeps: {
           computerUseMcp,
           recordMcp,

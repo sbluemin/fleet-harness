@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { duplexPair } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -23,7 +24,8 @@ import { appendAdmiralDelegation } from "../features/commodore/host/messaging.js
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import type { ConsoleIsolatedOptions, ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
-import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectiveDetail } from "../features/admiral/host/index.js";
+import type { MachineLinks } from "../features/remote-access/host/machines.js";
+import { createAdmiralFeature, createAdmiralFleet, createFleetServe, type AdmiralCommodorePort, type AdmiralObjectiveDetail } from "../features/admiral/host/index.js";
 import { CLOSING_TURN_GRACE_MS } from "../features/admiral/host/delegations.js";
 import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
 import { COUNCIL_LIMITS } from "../features/admiral/host/plan-council.js";
@@ -42,7 +44,7 @@ afterEach(() => {
 });
 
 /** 받는 쪽 기록까지 흉내 내는 제독. `script`의 한 칸이 제독의 한 턴이다. */
-function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), port: Partial<AdmiralCommodorePort> = {}) {
+function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), port: Partial<AdmiralCommodorePort> = {}, links?: MachineLinks) {
   if (!dirs.includes(dir)) dirs.push(dir);
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const published: AdmiralEvent[] = [];
@@ -90,9 +92,11 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   let body: unknown = {};
   let steering = false;
   const steered: string[] = [];
+  const ownObjectives = { listObjectives: () => objectives };
   const start = (finishInitialPause?: () => void) => createAdmiralFeature({
     ...(finishInitialPause ? { finishInitialPause } : {}),
-    consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => objectives },
+    consoleDataDir: dir, events,
+    ...(links ? createAdmiralFleet({ dataDir: path.join(dir, "admiral"), machines: links, commodores, objectives: ownObjectives }) : { commodores, objectives: ownObjectives }),
     http: { writeJson: (_res, status, value) => { writes.push({ status, body: value }); }, readJsonBody: async <T>() => body as T, securityHeaders: () => ({}) },
     security: { validateHost: () => true, isTerminalAuthorized: () => true, isLockAuthorized: () => true, isWriteAdmitted: () => true, expectedOrigin: () => "http://127.0.0.1" },
     agentHost: {
@@ -2246,5 +2250,139 @@ describe("Admiral structured brief (3 fields + Person's words) and plan limits",
     expect(bay.sent).toHaveLength(2);
     expect(last(bay.sent)).toMatchObject({ to: "gull", text: "Also log p99 latency" });
     expect(bay.host.store.waves(opId)?.upcoming.map((s) => s.id)).toEqual(["s2", "s3"]);
+  });
+});
+
+describe("Commodores on another machine of the fleet", () => {
+  /** 다른 머신의 코어. 사령관 기록은 연결과 관계없이 남는다. */
+  function outpost(label = "Osprey") {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-far-"));
+    dirs.push(dir);
+    const listeners = new Set<(payload: unknown) => void>();
+    const log: CommodoreTranscriptEntry[] = [];
+    const recalled: string[] = [];
+    let resolveOwner: Parameters<NonNullable<AdmiralCommodorePort["connectDelegations"]>>[0] = () => undefined;
+    let seq = 0;
+    let onReceipt = () => undefined as void;
+    const append = (entry: object) => { log.push({ seq: ++seq, at: Date.now(), ...entry } as CommodoreTranscriptEntry); for (const listener of listeners) listener({ op: "transcript", commodoreId: "far" }); };
+    const commodores: AdmiralCommodorePort = {
+      listCommodores: () => [{ commodoreId: "far", label, phase: "idle", acceptsMessage: true, openAsks: [], theaters: [] }],
+      dispatchToCommodore: (commodoreId, text, admiralDelegationId) => { append({ kind: "message", text, admiralDelegationId }); onReceipt(); return { commodoreId, commodoreAlias: label, seq, at: Date.now() }; },
+      readCommodore: (commodoreId, options) => ({
+        commodoreId, alias: label, phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+        entries: log.filter((entry) => entry.seq > (options?.afterSeq ?? 0) && "admiralDelegationId" in entry && entry.admiralDelegationId === options?.delegationId) as never,
+      }),
+      answerCommodoreAsk: () => { throw new Error("unknown_ask"); },
+      deliveredSeq: (_target, id) => log.find((entry) => entry.kind === "message" && entry.admiralDelegationId === id)?.seq ?? null,
+      recallDelegation: (_commodoreId, id) => { recalled.push(id); return "running"; },
+      connectDelegations: (resolve) => { resolveOwner = resolve; return () => undefined; },
+    };
+    const serve = createFleetServe({ dataDir: dir, commodores, objectives: { listObjectives: () => [] }, events: { subscribe: (_channel, listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } } });
+    let state: "on" | "off" = "on";
+    let cut = () => undefined as void;
+    const changed = new Set<() => void>();
+    const links: MachineLinks = {
+      list: () => [{ id: "m1", name: "build", kind: "ssh", state }],
+      async open() {
+        const [near, far] = duplexPair();
+        // 데스크톱이 업그레이드를 끝낸 뒤의 소켓이다.
+        const [desktop, core] = duplexPair();
+        serve.handleUpgrade({ headers: { upgrade: "fleet-link" } } as http.IncomingMessage, core, Buffer.alloc(0));
+        desktop.once("data", (head: Buffer) => { desktop.unshift(head.subarray(head.indexOf("\r\n\r\n") + 4)); far.pipe(desktop).pipe(far); });
+        cut = () => { far.destroy(); desktop.destroy(); near.destroy(); };
+        return { link: near };
+      },
+      subscribe: (listener) => { changed.add(listener); return () => { changed.delete(listener); }; },
+    };
+    return {
+      onReceipt: (act: () => void) => { onReceipt = () => { onReceipt = () => undefined; act(); }; },
+      links, log, recalled, owner: (turn: string) => resolveOwner("far", undefined, undefined, turn),
+      messages: () => log.filter((entry) => entry.kind === "message"),
+      finish: (id: string, summary: string) => append({ kind: "result", turnId: `t-${id}`, outcome: "ok", admiralDelegationId: id, delegationReport: { status: "completed", summary } }),
+      connect(on: boolean) { state = on ? "on" : "off"; if (!on) cut(); for (const listener of changed) listener(); },
+    };
+  }
+  const order = (commodoreId: string) => ({ operation: task, delegations: [{ commodoreId, goal: "Fix the login", context: "It fails" }] });
+  const sail = () => vi.advanceTimersByTimeAsync(6_000);
+
+  it("delegates once and reports once, however the connection breaks", async () => {
+    const far = outpost();
+    const h = harbor(undefined, {}, far.links);
+    h.host.runtime.setCommand("full");
+    await sail();
+    await h.say("Who is there?", async () => {
+      expect((await h.tool("admiral_list_commodores", {})).structuredContent.commodores).toEqual(expect.arrayContaining([
+        expect.objectContaining({ commodoreId: "gull", machine: "local" }), expect.objectContaining({ commodoreId: "far", machine: "SSH build" }),
+      ]));
+    });
+
+    // 그 머신은 일을 받았지만 받았다는 답이 돌아오기 전에 끊긴다.
+    let id = "";
+    await h.say("Fix it over there", async () => {
+      far.onReceipt(() => far.connect(false));
+      const { delegations } = (await h.tool("admiral_delegate", order("far"))).structuredContent as { delegations: { delegationId: string; status: string; error?: string }[] };
+      expect(delegations).toMatchObject([{ status: "queued", error: "machine_disconnected", machine: "SSH build", next: expect.stringContaining("Do not resend") }]);
+      id = delegations[0]!.delegationId;
+    });
+    expect(far.messages()).toHaveLength(1);
+    expect(h.host.store.getDelegation(id)).toMatchObject({ status: "queued", machine: { id: "m1", name: "build" } });
+
+    // 끊긴 동안: 새 일은 바로 거절하고, 이미 맡은 일은 그 머신에서 끝난다.
+    await h.say("And this too", async () => {
+      expect((await h.tool("admiral_delegate", order("far"))).structuredContent).toMatchObject({ error: "machine_disconnected", machine: "SSH build" });
+    });
+    far.finish(id, "Login fixed");
+    await sail();
+    expect(h.host.store.getDelegation(id)!.status).toBe("queued");
+    const told = () => h.host.store.transcriptRead({ limit: 100 }).entries.filter((entry) => entry.kind === "text" && entry.reportDelegationIds?.includes(id));
+    expect(told()).toHaveLength(0);
+
+    far.connect(true);
+    await sail();
+    await sail();
+    expect(far.messages()).toHaveLength(1);
+    expect(h.host.store.getDelegation(id)).toMatchObject({ status: "completed", latestReply: "Login fixed" });
+    expect(told()).toHaveLength(1);
+    far.connect(false);
+    far.connect(true);
+    await sail();
+    await sail();
+    expect(told()).toHaveLength(1);
+    await h.host.dispose();
+  });
+
+  it("keeps the work over a restart of the home Console and recalls it once connected", async () => {
+    const far = outpost("Gull");
+    const h = harbor(undefined, {}, far.links);
+    h.host.runtime.setCommand("full");
+    await sail();
+    let id = "";
+    await h.say("Fix it over there", async () => {
+      // 두 머신에 같은 이름이 있으면 이름만으로 고르지 않는다.
+      expect((await h.tool("admiral_delegate", order("Gull"))).structuredContent).toMatchObject({ error: "ambiguous_commodore", matches: [{ machine: "local" }, { name: "Gull (SSH build)", machine: "SSH build" }] });
+      const { delegations } = (await h.tool("admiral_delegate", order("far"))).structuredContent as { delegations: { delegationId: string }[] };
+      id = delegations[0]!.delegationId;
+    });
+    await sail();
+    expect(h.host.store.getDelegation(id)).toMatchObject({ commodoreAlias: "Gull (SSH build)", commodoreMessageSeq: 1 });
+    // 그 머신은 끊겨도 이 턴의 주인을 안다.
+    expect(far.owner(id)).toBe(id);
+    far.connect(false);
+    expect(far.owner(id)).toBe(id);
+
+    await h.restart();
+    await sail();
+    expect(h.host.store.getDelegation(id)!.status).toBe("queued");
+    expect(h.state().commodores.find((row) => row.commodoreId === "far")).toMatchObject({ phase: "off", machine: { name: "build" } });
+    let recall: unknown;
+    await h.say("Never mind", async () => { recall = (await h.tool("admiral_manage_operation", { action: "recall" })).structuredContent; });
+    expect(recall).toMatchObject({ disconnected: ["SSH build"] });
+    expect(far.recalled).toEqual([]);
+    far.connect(true);
+    await sail();
+    expect(far.recalled).toEqual([id]);
+    expect(far.owner(id)).toBeUndefined();
+    expect(h.host.store.getDelegation(id)!.status).toBe("cancelled");
+    await h.host.dispose();
   });
 });
