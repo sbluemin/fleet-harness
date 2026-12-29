@@ -261,7 +261,7 @@ function createHideSeekStage(ctx: WorldActivityEngineContext): WorldActivityEngi
       const propLimit = props.root.visible ? FARM_PROPS_HIDE_DIST : FARM_PROPS_SHOW_DIST;
       props.root.visible = camDistFromFarm <= propLimit;
       if (props.root.visible) {
-        props.update(frame.elapsed, frame.playerX, frame.playerZ, ctx.isReducedMotion());
+        props.update(frame.elapsed, frame.playerX, frame.playerZ, frame.night, ctx.isReducedMotion());
       }
 
       if (currentRound.phase === "idle") return;

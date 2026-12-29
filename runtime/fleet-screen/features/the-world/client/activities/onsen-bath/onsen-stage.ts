@@ -9,12 +9,13 @@ import {
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
-  RingGeometry,
   SRGBColorSpace,
 } from "three";
 
-import { createInstancedBucketBuilder, disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import type {
   WorldActivityEngineContext,
   WorldActivityEngineFrame,
@@ -33,18 +34,25 @@ const RIPPLE_RING_COUNT = 3;
 const RAIN_RING_COUNT = 6;
 const PETAL_COUNT = 10;
 
+/** 여러 겹의 둥근 덩이가 뭉친 김 한 송이. */
 function createSoftSteamTexture(): CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
+  canvas.width = canvas.height = 128;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-    grad.addColorStop(0, "rgba(255,255,255,0.82)");
-    grad.addColorStop(0.45, "rgba(255,255,255,0.36)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 15; i += 1) {
+      const angle = i * 2.39996;
+      const reach = Math.sqrt(i / 15) * 34;
+      const x = 64 + Math.cos(angle) * reach;
+      const y = 64 + Math.sin(angle) * reach;
+      const r = 27 - (i % 5) * 2.4;
+      const puff = ctx.createRadialGradient(x, y, 0, x, y, r);
+      puff.addColorStop(0, `rgba(255,255,255,${0.3 - i * 0.01})`);
+      puff.addColorStop(0.55, `rgba(255,255,255,${0.12 - i * 0.004})`);
+      puff.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = puff;
+      ctx.fillRect(0, 0, 128, 128);
+    }
   }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
@@ -52,70 +60,24 @@ function createSoftSteamTexture(): CanvasTexture {
   return tex;
 }
 
-function buildPoolsideMarkers(
-  ctx: WorldActivityEngineContext,
-  woodMat: MeshStandardMaterial,
-  metalMat: MeshStandardMaterial,
-  towelMat: MeshStandardMaterial,
-): Group {
-  const b = createInstancedBucketBuilder();
-  const placement = REGION_PLACEMENTS.springs;
-
-  for (let i = 0; i < ONSEN_POOLS.length; i += 1) {
-    const pool = ONSEN_POOLS[i]!;
-    if (!pool.markerProp) continue;
-    const wx = placement.x + pool.markerProp.lx;
-    const wz = placement.z + pool.markerProp.lz;
-    const wy = ctx.getGroundHeight(wx, wz);
-
-    // Cedar bath stool, wooden pail, and neatly folded towel beside the pool entry
-    b.withFrame(wx, wy, wz, pool.markerProp.yaw, 1, () => {
-      b.addBox(woodMat, [0, 0.24, 0], [0.74, 0.08, 0.44], undefined, {
-        color: 0xc28a4f,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      for (const sx of [-0.28, 0.28]) {
-        b.addBox(woodMat, [sx, 0.12, 0], [0.08, 0.24, 0.36], undefined, {
-          color: 0xa16c3a,
-          castShadow: true,
-        });
-      }
-      b.addBox(towelMat, [0.04, 0.32, 0], [0.46, 0.09, 0.3], [0, 0.14, 0], {
-        color: 0xfff6e5,
-        receiveShadow: true,
-      });
-      b.addCylinder(woodMat, [-0.62, 0.22, 0.12], [0.46, 0.44, 0.46], undefined, {
-        color: 0xb98048,
-        castShadow: true,
-      });
-      b.addCylinder(metalMat, [-0.62, 0.12, 0.12], [0.48, 0.04, 0.48], undefined, {
-        color: 0xd4a44a,
-      });
-      b.addCylinder(metalMat, [-0.62, 0.34, 0.12], [0.48, 0.04, 0.48], undefined, {
-        color: 0xd4a44a,
-      });
-    });
+/** 물 위로 번지는 부드러운 두 겹 고리. */
+function createRippleTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const g = canvas.getContext("2d");
+  if (g) {
+    const ring = g.createRadialGradient(64, 64, 34, 64, 64, 63);
+    ring.addColorStop(0, "rgba(255,255,255,0)");
+    ring.addColorStop(0.22, "rgba(255,255,255,0.28)");
+    ring.addColorStop(0.4, "rgba(255,255,255,0.04)");
+    ring.addColorStop(0.74, "rgba(255,255,255,1)");
+    ring.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = ring;
+    g.fillRect(0, 0, 128, 128);
   }
-
-  return b.build("onsen-poolside-markers");
-}
-
-function buildFloatingTray(woodMat: MeshStandardMaterial, towelMat: MeshStandardMaterial): Group {
-  const b = createInstancedBucketBuilder();
-  // Floating hinoki tray with a small tea cup and folded towel that drifts near the soaking mongle
-  b.addBox(woodMat, [0, 0.04, 0], [0.76, 0.06, 0.52], undefined, {
-    color: 0xd6a063,
-    castShadow: true,
-    receiveShadow: true,
-  });
-  b.addCylinder(towelMat, [-0.18, 0.14, 0.04], [0.16, 0.15, 0.16], undefined, {
-    color: 0x3b8c80,
-  });
-  b.addBox(towelMat, [0.16, 0.11, -0.02], [0.3, 0.09, 0.24], [0, 0.2, 0], {
-    color: 0xfff7e6,
-  });
-  return b.build("onsen-floating-tray");
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
 }
 
 export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivityEngineStage {
@@ -123,11 +85,13 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
   root.name = "activity-onsen-bath";
 
   const placement = REGION_PLACEMENTS.springs;
-  const woodMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.76, metalness: 0.06 });
-  const metalMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0.65 });
-  const towelMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
+  const uNight = { value: 0 };
+  const uSnow = { value: 0 };
+  const finish = createSpringsFinish({ uNight, uSnow }, true);
 
-  const markers = buildPoolsideMarkers(ctx, woodMat, metalMat, towelMat);
+  // 탕 옆의 목욕 의자, 수건과 물통. 모양은 모델이 도착하면 붙는다.
+  const markers = new Group();
+  markers.name = "onsen-poolside-markers";
   markers.visible = false;
   root.add(markers);
 
@@ -136,16 +100,20 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
   soakFxGroup.visible = false;
   root.add(soakFxGroup);
 
-  const floatingTray = buildFloatingTray(woodMat, towelMat);
+  // 몽글 곁을 떠다니는 편백 쟁반과 찻주전자
+  const floatingTray = new Group();
+  floatingTray.name = "onsen-floating-tray";
   soakFxGroup.add(floatingTray);
 
   // Concentric warm water ripples around the soaking mongle
-  const rippleGeo = new RingGeometry(0.68, 0.82, 28);
+  const rippleGeo = new PlaneGeometry(1.76, 1.76);
   rippleGeo.rotateX(-Math.PI / 2);
+  const rippleTex = createRippleTexture();
   const rippleMaterials: MeshBasicMaterial[] = [];
   const rippleMeshes: Mesh[] = [];
   for (let i = 0; i < RIPPLE_RING_COUNT; i += 1) {
     const mat = new MeshBasicMaterial({
+      map: rippleTex,
       color: 0xc2fff3,
       transparent: true,
       opacity: 0.45,
@@ -163,6 +131,7 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
   const rainRingMeshes: Mesh[] = [];
   for (let i = 0; i < RAIN_RING_COUNT; i += 1) {
     const mat = new MeshBasicMaterial({
+      map: rippleTex,
       color: 0xb5e6f8,
       transparent: true,
       opacity: 0,
@@ -194,17 +163,36 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
   // Floating sakura petals on the warm water surface during sakura weather
   const petalGeo = new PlaneGeometry(0.24, 0.16);
   petalGeo.rotateX(-Math.PI / 2);
-  const petalMat = new MeshBasicMaterial({
-    color: 0xffb7d0,
-    transparent: true,
-    opacity: 0.86,
-    depthWrite: false,
-    side: DoubleSide,
-  });
-  const petalMesh = new InstancedMesh(petalGeo, petalMat, PETAL_COUNT);
+  const petalMesh = new InstancedMesh(petalGeo, finish, PETAL_COUNT);
   petalMesh.visible = false;
   petalMesh.frustumCulled = false;
   soakFxGroup.add(petalMesh);
+
+  let disposed = false;
+  void loadNavalModel(new URL("./onsen.glb.gz", import.meta.url)).then(({ scene }) => {
+    const [marker, tray, petal] = ["Marker", "Tray", "Petal"].map((name) => scene.getObjectByName(name));
+    if (disposed || !(marker instanceof Mesh && tray instanceof Mesh && petal instanceof Mesh)) {
+      return disposeObjectTree(scene);
+    }
+    (tray.material as MeshStandardMaterial).dispose();
+    const spots = ONSEN_POOLS.flatMap((pool) => pool.markerProp ?? []);
+    const stools = new InstancedMesh(marker.geometry, finish, spots.length);
+    spots.forEach((spot, i) => {
+      const x = placement.x + spot.lx;
+      const z = placement.z + spot.lz;
+      dummy.position.set(x, ctx.getGroundHeight(x, z), z);
+      dummy.rotation.set(0, spot.yaw, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      stools.setMatrixAt(i, dummy.matrix);
+    });
+    stools.computeBoundingSphere();
+    tray.material = finish;
+    for (const mesh of [stools, tray]) mesh.castShadow = mesh.receiveShadow = true;
+    markers.add(stools);
+    floatingTray.add(tray);
+    petalMesh.geometry = petal.geometry;
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the hot spring props", error));
 
   const dummy = new Object3D();
   const tmpColor = new Color();
@@ -223,6 +211,8 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
       const dz = placement.z - frame.cameraZ;
       const inSprings = dx * dx + dz * dz < SPRINGS_CULL_RADIUS_SQ;
       markers.visible = inSprings;
+      uNight.value = frame.night;
+      uSnow.value += ((frame.weather === "snow" ? 1 : 0) - uSnow.value) * Math.min(1, frame.dt * 0.6);
 
       const activePool = inSprings ? findOnsenPoolForSeat(ctx.getActiveSeat()) : null;
       if (!activePool) {
@@ -340,10 +330,10 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
       }
     },
     dispose() {
+      disposed = true;
       disposeObjectTree(root);
-      woodMat.dispose();
-      metalMat.dispose();
-      towelMat.dispose();
+      finish.dispose();
+      rippleTex.dispose();
       rippleGeo.dispose();
       for (const m of rippleMaterials) m.dispose();
       for (const m of rainRingMaterials) m.dispose();
@@ -351,7 +341,6 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
       steamMat.dispose();
       steamTex.dispose();
       petalGeo.dispose();
-      petalMat.dispose();
     },
   };
 }

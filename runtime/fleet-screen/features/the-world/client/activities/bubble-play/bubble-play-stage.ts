@@ -1,22 +1,23 @@
 import {
   Color,
-  CylinderGeometry,
   DynamicDrawUsage,
+  Euler,
   GLSL3,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
   Quaternion,
   ShaderMaterial,
-  TorusGeometry,
   Vector3,
 } from "three";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../engine/meadow-shaders.js";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import { onWorldExitToConsole } from "../../world-store.js";
 import type {
   WorldActivityEngineContext,
@@ -67,6 +68,21 @@ interface BorrowedChaser {
   emoteCooldown: number;
   speakCooldown: number;
 }
+
+/** 모델 좌표에서 막대 고리 안의 비누막과 항아리 거품이 놓이는 자리. */
+const STAND_FILMS: readonly {
+  readonly at: [number, number, number];
+  readonly tilt: [number, number, number];
+  readonly size: [number, number, number];
+  readonly hue: number;
+}[] = [
+  { at: [0.173, 1.389, -0.105], tilt: [-0.1, 0.15, -0.38], size: [0.12, 0.12, 0.006], hue: 0.2 },
+  { at: [-0.371, 1.283, 0.01], tilt: [0.02, -0.25, 0.34], size: [0.12, 0.112, 0.006], hue: 0.7 },
+  { at: [-0.03, 1.15, 0.12], tilt: [0, 0, 0], size: [0.085, 0.085, 0.085], hue: 0.45 },
+  { at: [-0.22, 1.17, 0.09], tilt: [0, 0, 0], size: [0.062, 0.062, 0.062], hue: 0.9 },
+  { at: [-0.12, 1.26, 0.03], tilt: [0, 0, 0], size: [0.055, 0.055, 0.055], hue: 0.1 },
+  { at: [0.36, 0.76, -0.02], tilt: [0, 0, 0], size: [0.055, 0.055, 0.055], hue: 0.6 },
+];
 
 const MAX_CHASERS = 3;
 const NEARBY_MONGGLE_RANGE = 46;
@@ -147,60 +163,18 @@ export function createBubblePlayStage(ctx: WorldActivityEngineContext): WorldAct
   const root = new Group();
   root.name = "activity-bubble-play";
 
-  // 1. 해바라기 농장 비눗방울 의자·용액 병·황금 막대 소품 (저폴리, 거리 컬링)
+  // 1. 비눗물 항아리와 고리 막대를 올린 의자. 앞면이 놀이 자리를 본다. (거리 컬링)
   const standGroup = new Group();
   standGroup.position.set(standX, standY, standZ);
+  standGroup.rotation.y = Math.atan2(spotX - standX, spotZ - standZ);
   standGroup.visible = false;
-
-  const stoolTopGeo = new CylinderGeometry(0.46, 0.44, 0.1, 12);
-  const stoolLegGeo = new CylinderGeometry(0.055, 0.045, 0.66, 6);
-  const jarBodyGeo = new CylinderGeometry(0.19, 0.22, 0.36, 10);
-  const jarRimGeo = new TorusGeometry(0.17, 0.032, 6, 12);
-  const wandStickGeo = new CylinderGeometry(0.018, 0.018, 0.42, 6);
-  const wandRingGeo = new TorusGeometry(0.105, 0.02, 6, 14);
-
-  const woodMat = new MeshStandardMaterial({ color: 0xb97a45, roughness: 0.82, metalness: 0.04 });
-  const timberMat = new MeshStandardMaterial({ color: 0x7c4a28, roughness: 0.86, metalness: 0.04 });
-  const jarMat = new MeshStandardMaterial({ color: 0x4ca9b8, roughness: 0.32, metalness: 0.08 });
-  const goldMat = new MeshStandardMaterial({ color: 0xf4c44e, roughness: 0.34, metalness: 0.45 });
-
-  const stoolTop = new Mesh(stoolTopGeo, woodMat);
-  stoolTop.position.set(0, 0.65, 0);
-  stoolTop.receiveShadow = true;
-  standGroup.add(stoolTop);
-
-  for (let i = 0; i < 3; i += 1) {
-    const angle = (i * Math.PI * 2) / 3 + 0.3;
-    const leg = new Mesh(stoolLegGeo, timberMat);
-    leg.position.set(Math.cos(angle) * 0.28, 0.33, Math.sin(angle) * 0.28);
-    leg.rotation.set(Math.sin(angle) * 0.12, 0, -Math.cos(angle) * 0.12);
-    standGroup.add(leg);
-  }
-
-  const jar = new Mesh(jarBodyGeo, jarMat);
-  jar.position.set(-0.08, 0.88, 0.04);
-  standGroup.add(jar);
-
-  const jarRim = new Mesh(jarRimGeo, goldMat);
-  jarRim.position.set(-0.08, 1.06, 0.04);
-  jarRim.rotation.x = Math.PI / 2;
-  standGroup.add(jarRim);
-
-  const wandGroup = new Group();
-  wandGroup.position.set(0.05, 1.08, 0.02);
-  wandGroup.rotation.z = -0.36;
-  const wandStick = new Mesh(wandStickGeo, goldMat);
-  wandStick.position.set(0, 0.12, 0);
-  const wandRing = new Mesh(wandRingGeo, goldMat);
-  wandRing.position.set(0, 0.42, 0);
-  wandGroup.add(wandStick, wandRing);
-  standGroup.add(wandGroup);
   root.add(standGroup);
 
   // 2. 단일 InstancedMesh 비눗방울 풀 (최대 18개 → 1 draw call, 비활성 시 0 draw call)
   const bubbleGeo = new IcosahedronGeometry(1, 2);
   const uTime = { value: 0 };
   const uNight = { value: 0 };
+  const uSnow = { value: 0 };
   const bubbleMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -216,6 +190,26 @@ export function createBubblePlayStage(ctx: WorldActivityEngineContext): WorldAct
   bubbleMesh.receiveShadow = false;
   bubbleMesh.visible = false;
   root.add(bubbleMesh);
+
+  // 고리에 맺힌 비누막과 항아리 위 거품. 날아다니는 비눗방울과 같은 무지갯빛을 쓴다.
+  const filmMesh = new InstancedMesh(bubbleGeo, bubbleMat, STAND_FILMS.length);
+  STAND_FILMS.forEach(({ at, tilt, size, hue }, i) => {
+    filmMesh.setMatrixAt(i, new Matrix4().compose(
+      new Vector3(...at), new Quaternion().setFromEuler(new Euler(...tilt, "ZYX")), new Vector3(...size),
+    ));
+    filmMesh.setColorAt(i, new Color(hue, 0.7, 1));
+  });
+  filmMesh.computeBoundingSphere();
+  standGroup.add(filmMesh);
+
+  let disposed = false;
+  void loadNavalModel(new URL("./bubble-stand.glb.gz", import.meta.url)).then(({ scene }) => {
+    const stand = scene.getObjectByName("Stand");
+    if (disposed || !(stand instanceof Mesh)) return disposeObjectTree(scene);
+    stand.material = createSpringsFinish({ uNight, uSnow });
+    stand.castShadow = stand.receiveShadow = true;
+    standGroup.add(scene);
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the bubble stand", error));
 
   // 0-GC 작업용 버퍼
   const pool = createBubblePool();
@@ -495,6 +489,7 @@ export function createBubblePlayStage(ctx: WorldActivityEngineContext): WorldAct
         uTime.value = frame.elapsed;
       }
       uNight.value = frame.night;
+      uSnow.value += ((frame.weather === "snow" ? 1 : 0) - uSnow.value) * Math.min(1, dt * 0.6);
 
       // 비활성 상태일 때는 0 draw call + 최소 비용 조기 복귀
       let anyActive = false;
@@ -606,16 +601,8 @@ export function createBubblePlayStage(ctx: WorldActivityEngineContext): WorldAct
       statusListener = null;
       poppedListener = null;
       clearTransientBubblesAndChasers();
-      stoolTopGeo.dispose();
-      stoolLegGeo.dispose();
-      jarBodyGeo.dispose();
-      jarRimGeo.dispose();
-      wandStickGeo.dispose();
-      wandRingGeo.dispose();
-      woodMat.dispose();
-      timberMat.dispose();
-      jarMat.dispose();
-      goldMat.dispose();
+      disposed = true;
+      disposeObjectTree(standGroup);
       bubbleGeo.dispose();
       bubbleMat.dispose();
     },
