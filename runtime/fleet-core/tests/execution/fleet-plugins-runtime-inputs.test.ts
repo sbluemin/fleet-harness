@@ -47,7 +47,7 @@ function createSamplePlugin(
     readonly marketplaceOnly?: boolean;
   } = {},
 ): string {
-  const dir = path.join(root, "commodore-plugins", "claude", "plugins", "cache", "official", name, "1.0.0");
+  const dir = path.join(root, "plugins", "claude", "plugins", "cache", "official", name, "1.0.0");
   if (!options.marketplaceOnly) writeFile(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name, version: "1.0.0" }));
   if (options.skill) {
     writeFile(path.join(dir, "skills", options.skill, "SKILL.md"), `---\nname: ${options.skill}\ndescription: Demo\n---\nUse ${options.skill}.\n`);

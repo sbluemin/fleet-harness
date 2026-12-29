@@ -11,7 +11,7 @@ import { writeFileAtomic } from "./memory.js";
 import { pluginIdSchema } from "./schemas/plugins.js";
 
 /**
- * 구형 사령관별 `plugins`·`objectiveExcluded` → 전역 설치 목록(`commodore-plugins/global.json`) 기동 이관.
+ * 구형 사령관별 `plugins`·`objectiveExcluded` → 전역 설치 목록(`plugins/global.json`) 기동 이관.
  *
  * - Console 슬롯 lock 아래, `migrateCommodoreIntel` 직후이자 `createCommodoreEntities` 전에 실행한다.
  * - 기존 `global.json`의 `plugins` 항목·순서는 그대로 보존하고, 이미 수록된 `same-id`·`same-name`(`@` 왼쪽) 후보는
@@ -29,7 +29,6 @@ import { pluginIdSchema } from "./schemas/plugins.js";
  */
 
 const MIGRATION_MARKER_FILE = ".migration.json";
-const PLUGINS_DIR = CONSOLE_DATA_DIRECTORIES.commodorePlugins;
 const GLOBAL_FILE = "global.json";
 const GLOBAL_MIGRATION_MARKER_FILE = "global-migration.json";
 const REGISTRY_FILE = "registry.json";
@@ -107,7 +106,7 @@ function clearLegacyPlugins(record: Record<string, unknown>): Record<string, unk
 }
 
 /** Console 슬롯 lock 아래, `migrateCommodoreIntel` 직후이자 `createCommodoreEntities` 전에 실행한다. */
-export function migrateCommodorePlugins(dataDir: string): CommodorePluginMigrationResult {
+export function migrateCommodorePlugins(dataDir: string, pluginsDir = path.join(dataDir, CONSOLE_DATA_DIRECTORIES.plugins)): CommodorePluginMigrationResult {
   let migratedCommodores = 0;
   let migratedPlugins = 0;
   let deferredPlugins = 0;
@@ -124,7 +123,7 @@ export function migrateCommodorePlugins(dataDir: string): CommodorePluginMigrati
     if (!entitiesStat) return { migratedCommodores, migratedPlugins, deferredPlugins, unresolved };
     ensureExistingContainedDirectory(root, entitiesRoot);
 
-    const pluginsRoot = path.join(root, PLUGINS_DIR);
+    const pluginsRoot = path.join(root, path.relative(dataDir, pluginsDir));
     const pluginsRootStat = lstatOrNull(pluginsRoot);
     if (pluginsRootStat) ensureExistingContainedDirectory(root, pluginsRoot);
 

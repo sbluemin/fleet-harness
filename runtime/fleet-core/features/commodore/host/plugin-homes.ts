@@ -9,7 +9,7 @@ import { COMPONENT_KEYS, type PluginMcpServer } from "./plugins.js";
 /**
  * 기존 CLI 홈의 Fleet 플러그인 설치분 안전 이전·복원 및 중복 보고.
  *
- * - 새 구조에서는 `commodore-plugins`의 스킬·MCP 를 세션마다 주입하므로, Codex·agy 홈에 플러그인을 새로 변환·복사·등록하지 않는다.
+ * - 새 구조에서는 Console의 `plugins/`의 스킬·MCP 를 세션마다 주입하므로, Codex·agy 홈에 플러그인을 새로 변환·복사·등록하지 않는다.
  * - 기존 업그레이드 홈에 남아 있는 Fleet 소유 설치분만 **설치 기록(`fleet-plugins.json`) + 경로(링크 차단) + 내용 해시/표식**으로
  *   검증해 2단계로 전환한다:
  *   1. `prepareHome`: 검증된 Fleet 소유분만 `.fleet-plugin-migration/backups/<migrationId>/`에 백업(소유 표식 + 해시 재검증)하고
@@ -30,7 +30,7 @@ export interface PluginHome {
   readonly home: string;
 }
 
-/** Fleet 이 세션마다 주입할 원본 — `commodore-plugins` 전역 설치본(`ResolvedPlugin`의 id·이름·경로). */
+/** Fleet 이 세션마다 주입할 원본 — Console의 `plugins/` 전역 설치본(`ResolvedPlugin`의 id·이름·경로). */
 export interface ManagedPluginSource {
   readonly id: string;
   readonly name: string;

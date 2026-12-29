@@ -914,7 +914,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
   try {
     const data = path.join(temp, "console");
     const entitiesRoot = path.join(data, "commodore");
-    const pluginsRoot = path.join(data, "commodore-plugins");
+    const pluginsRoot = path.join(data, "plugins");
     const cache = path.join(pluginsRoot, "claude", "plugins", "cache", "m");
     const market = path.join(pluginsRoot, "markets", "strictm");
     const writeJson = (file: string, value: unknown) => {
@@ -1190,8 +1190,8 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     const symlinkData = path.join(temp, "symlink-console");
     const outsideTarget = path.join(temp, "outside-global.json");
     writeJson(outsideTarget, { version: 1, plugins: ["evil@m"] });
-    fs.mkdirSync(path.join(symlinkData, "commodore-plugins"), { recursive: true });
-    fs.symlinkSync(outsideTarget, path.join(symlinkData, "commodore-plugins", "global.json"));
+    fs.mkdirSync(path.join(symlinkData, "plugins"), { recursive: true });
+    fs.symlinkSync(outsideTarget, path.join(symlinkData, "plugins", "global.json"));
     const symlinkStateFile = path.join(symlinkData, "commodore", alphaId, "state.json");
     writeJson(symlinkStateFile, { ...EMPTY_COMMODORE_STATE, theaters: [], plugins: ["safe@m"] });
     const symlinkResult = migrateCommodorePlugins(symlinkData);
@@ -1214,7 +1214,7 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     const migratedOwnership = createCommodoreOwnership({ consoleDataDir: legacyWsData, workspaceHash } as unknown as CommodoreFeatureDeps["paths"]);
     const migratedIds = migratedOwnership.entities.ids();
     expect(migratedIds).toHaveLength(1);
-    expect(readJson(path.join(legacyWsData, "commodore-plugins", "global.json"))).toEqual({
+    expect(readJson(path.join(legacyWsData, "plugins", "global.json"))).toEqual({
       version: 1,
       plugins: ["ws-legacy@m"],
     });
@@ -1232,7 +1232,7 @@ it("caps global plugin migration at MAX_GLOBAL_PLUGINS (64), preserves overflow 
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const data = path.join(temp, "console");
-    const pluginsRoot = path.join(data, "commodore-plugins");
+    const pluginsRoot = path.join(data, "plugins");
     const globalFile = path.join(pluginsRoot, "global.json");
     const alphaId = "11111111-1111-4111-8111-111111111111";
     const betaId = "22222222-2222-4222-8222-222222222222";

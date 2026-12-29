@@ -84,7 +84,7 @@ async function seedAgyFleetInstall(home: string, name: string, pluginId: string,
 describe("plugin homes migration and rollback", () => {
   it("never installs or registers plugins into fresh Codex or agy homes", async () => {
     const root = await tempDir();
-    const source = path.join(root, "commodore-plugins", "cache", "m", "tool", "1.0.0");
+    const source = path.join(root, "plugins", "cache", "m", "tool", "1.0.0");
     claudePlugin(source, "tool", "skill-tool");
     const codexHome = path.join(root, "agent-runtime", "codex", "accounts", "a1");
     const agyHome = path.join(root, "agent-runtime", "antigravity", ".gemini");
@@ -113,10 +113,10 @@ describe("plugin homes migration and rollback", () => {
 
   it("migrates only verified Fleet-owned Codex installs (including legacy source-verified records), preserves user/modified/unknown/login/Figma state, and reports duplicates", async () => {
     const root = await tempDir();
-    const srcTool = path.join(root, "commodore-plugins", "cache", "m", "tool", "1.0.0");
-    const srcLegacy = path.join(root, "commodore-plugins", "cache", "m", "legacy", "1.0.0");
-    const srcEdited = path.join(root, "commodore-plugins", "cache", "m", "edited", "1.0.0");
-    const srcOverlap = path.join(root, "commodore-plugins", "cache", "m", "overlap", "1.0.0");
+    const srcTool = path.join(root, "plugins", "cache", "m", "tool", "1.0.0");
+    const srcLegacy = path.join(root, "plugins", "cache", "m", "legacy", "1.0.0");
+    const srcEdited = path.join(root, "plugins", "cache", "m", "edited", "1.0.0");
+    const srcOverlap = path.join(root, "plugins", "cache", "m", "overlap", "1.0.0");
     claudePlugin(srcTool, "tool", "tool-skill", "tool-mcp");
     claudePlugin(srcLegacy, "legacy", "legacy-skill", "legacy-mcp");
     claudePlugin(srcEdited, "edited", "edited-skill", "edited-mcp");
@@ -308,9 +308,9 @@ describe("plugin homes migration and rollback", () => {
 
   it("handles agy pre-marker and marked Fleet installs, preserves user/modified/orphan items, rolls back without clobbering user config edits, then commits", async () => {
     const root = await tempDir();
-    const srcOld = path.join(root, "commodore-plugins", "cache", "m", "old", "1.0.0");
-    const srcTool = path.join(root, "commodore-plugins", "cache", "m", "tool", "1.0.0");
-    const srcEdited = path.join(root, "commodore-plugins", "cache", "m", "edited", "1.0.0");
+    const srcOld = path.join(root, "plugins", "cache", "m", "old", "1.0.0");
+    const srcTool = path.join(root, "plugins", "cache", "m", "tool", "1.0.0");
+    const srcEdited = path.join(root, "plugins", "cache", "m", "edited", "1.0.0");
     claudePlugin(srcOld, "old", "old-skill", "old-mcp");
     claudePlugin(srcTool, "tool", "tool-skill", "tool-mcp");
     claudePlugin(srcEdited, "edited", "edited-skill", "edited-mcp");

@@ -29,6 +29,13 @@ const oldSettings = {
     experiments: { computerUse: false, computerUseRemotePreview: true, theWorld: true, commodore: true, taskforce: true, commandBoard: true, admiral: true, analystModel: "sonnet[1m]", analystEffort: "medium", commodoreModel: "opus[1m]", commodoreEffort: "high" },
   },
 };
+/** `source`는 경로가 든 JSON을 문자열로 담는다. */
+const pluginRecords = (dir: string, name: string, root = path.join(dir, name)) => ({
+  "registry.json": { version: 1, marketplaces: [{ name: "m", revisions: { tool: { source: JSON.stringify([path.join(root, "claude", "plugins", "marketplaces", "m"), "./"]), sha: "a" } } }], trusted: {} },
+  "claude/plugins/installed_plugins.json": { version: 2, plugins: { "tool@m": [{ installPath: path.join(root, "claude", "plugins", "cache", "m", "tool", "1.0.0"), version: "1.0.0" }] } },
+  "claude/plugins/known_marketplaces.json": { m: { installLocation: path.join(root, "claude", "plugins", "marketplaces", "m"), note: path.join(dir, "commodore-plugins-mine") } },
+});
+const PLUGIN_FILES = ["global.json", "claude/plugins/cache/m/tool/1.0.0/SKILL.md", "mcp-vault/key", "mcp-vault/a.sealed"] as const;
 const content = (from: string) => JSON.stringify({ from });
 
 function oldConsole() {
@@ -37,6 +44,8 @@ function oldConsole() {
   const dir = path.join(fleet, "console");
   const write = (file: string, value: string) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), value, { mode: 0o644 }); };
   for (const { from } of RETIRED_CONSOLE_FILES) write(from, content(from));
+  for (const [file, value] of Object.entries(pluginRecords(dir, "commodore-plugins"))) write(`commodore-plugins/${file}`, JSON.stringify(value));
+  for (const file of PLUGIN_FILES) write(file.startsWith("mcp-vault/") ? file : `commodore-plugins/${file}`, content(file));
   write("errors.jsonl.1", "rotated");
   write("settings.json", JSON.stringify(oldSettings));
   write("conversation-workbench.json", JSON.stringify({ version: 1, layouts: { [`session:commodore:commodore:${A}`]: conversation } }));
@@ -51,9 +60,11 @@ const files = (dir: string, at = ""): string[] => fs.readdirSync(path.join(dir, 
 
 /** 옮긴 뒤의 모습. 몇 번을 끊겼다 이어도 여기에 닿아야 한다. */
 function expectUpgraded(h: ReturnType<typeof oldConsole>) {
-  expect(files(h.dir)).toEqual([...RETIRED_CONSOLE_FILES.map(({ to }) => CONSOLE_DATA_FILES[to]), "logs/errors.jsonl.1", "server-id", "settings.json", "workbench.json"].sort());
+  expect(files(h.dir)).toEqual([...RETIRED_CONSOLE_FILES.map(({ to }) => CONSOLE_DATA_FILES[to]), "logs/errors.jsonl.1", "server-id", "settings.json", "workbench.json", ...[...Object.keys(pluginRecords("", "")), ...PLUGIN_FILES].map((file) => `plugins/${file}`)].sort());
   for (const { from, to } of RETIRED_CONSOLE_FILES) expect(h.read(CONSOLE_DATA_FILES[to])).toBe(content(from));
-  expect(fs.readdirSync(h.dir).sort()).toEqual(["admiral", "agent-runtime", "commodore", "logs", "models", "server-id", "settings.json", "workbench.json"]);
+  expect(fs.readdirSync(h.dir).sort()).toEqual(["admiral", "agent-runtime", "commodore", "logs", "models", "plugins", "server-id", "settings.json", "workbench.json"]);
+  for (const [file, value] of Object.entries(pluginRecords(h.dir, "plugins"))) expect(JSON.parse(h.read(`plugins/${file}`)), file).toEqual(value);
+  for (const file of PLUGIN_FILES) expect(h.read(`plugins/${file}`)).toBe(content(file));
   expect(createWorkbenchStore(() => path.join(h.dir, "workbench.json")).load()).toEqual({
     version: 1, sidebar: { order: [B, A], ...oldSettings.commodoreSidebar }, fleetSidebar, conversations: { [`session:commodore:commodore:${A}`]: conversation },
   });
@@ -132,6 +143,23 @@ describe("console data upgrade", () => {
     expect(paths.file("modelAuth")).toBe(path.join(h.dir, "models", "auth.json"));
   });
 
+  it("keeps plugins and MCP logins together in the old place for one run when the plugins cannot be moved", () => {
+    const h = oldConsole();
+    const { renameSync } = fs;
+    const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from) === path.join(h.dir, "commodore-plugins")) throw Object.assign(new Error("open"), { code: "EIO" });
+      renameSync(from, to);
+    });
+    h.upgrade();
+    blocked.mockRestore();
+    const paths = createConsoleDataPaths({ fleetDataDir: h.fleet });
+    expect([paths.directory("plugins"), paths.directory("mcpVault")]).toEqual([path.join(h.dir, "commodore-plugins"), path.join(h.dir, "mcp-vault")]);
+    expect(JSON.parse(h.read("commodore-plugins/registry.json"))).toEqual(pluginRecords(h.dir, "commodore-plugins")["registry.json"]);
+    h.upgrade();
+    expectUpgraded(h);
+    expect([paths.directory("plugins"), paths.directory("mcpVault")]).toEqual([path.join(h.dir, "plugins"), path.join(h.dir, "plugins", "mcp-vault")]);
+  });
+
   it("stops the start when the layout cannot be saved, but not when only the settings cannot", () => {
     const { renameSync } = fs;
     const upgradeWithout = (h: ReturnType<typeof oldConsole>, name: string): string => {
@@ -165,6 +193,8 @@ describe("console data upgrade", () => {
     const h = oldConsole();
     h.upgrade();
     h.write("auth.json", "typed on the older version");
+    h.write("commodore-plugins/registry.json", "made by the older version");
+    h.write("mcp-vault/key", "made by the older version");
     h.write("auth.json.broken-1", "damaged");
     h.write("avatars.json", h.read(CONSOLE_DATA_FILES.avatars));
     h.write("conversation-workbench.json", JSON.stringify({ version: 1, layouts: {} }));

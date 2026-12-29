@@ -1636,7 +1636,7 @@ describe("commodore theater state", () => {
   });
   it("serves a plugin icon only as a verified image inside that plugin's folder, and a detail README only from inside that folder", async () => {
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     const pluginDir = path.join(market, "plugins", "tool");
     const relativeExternalDir = path.join(market, "external_plugins", "linear");
@@ -1767,7 +1767,7 @@ describe("commodore theater state", () => {
   });
   it("settles marketplace fetches as failed instead of fetching forever when the Claude Code CLI is missing", async () => {
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
     fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
@@ -1791,7 +1791,7 @@ describe("commodore theater state", () => {
   it("loads a globally installed plugin once when a Commodore also selects it by the same id or name", async () => {
     // 전역∪사령관 중복 제거의 대표 계약 — 전역 쪽만 실제 적재 경로(resolve)에 한 번 실린다.
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     const pluginDir = path.join(market, "plugins", "tool");
     fs.mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
@@ -1848,7 +1848,7 @@ describe("commodore theater state", () => {
   });
   it("loads an MCP server the person added as a plugin, behind the trust gate and without returning its secrets", async () => {
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const plugins = createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); }, env: () => ({}) });
     const lists: (readonly string[])[] = [];
     const forgotten: string[] = [];
@@ -1912,7 +1912,7 @@ describe("commodore theater state", () => {
     const SHA_B = "b".repeat(40);
     const SHA_C = "c".repeat(40);
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     const cache = path.join(root, "claude", "plugins", "cache", "team");
     const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
@@ -2127,7 +2127,7 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     const SHA_A = "a".repeat(40);
     const SHA_B = "b".repeat(40);
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     const cache = path.join(root, "claude", "plugins", "cache", "team");
     const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
@@ -2192,7 +2192,7 @@ setTimeout(() => console.log(JSON.stringify({ command: "update", outcome: "ok", 
     const SHA_A = "a".repeat(40);
     const SHA_C = "c".repeat(40);
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
+    const root = path.join(h.objectivesDir, "plugins");
     const market = path.join(root, "markets", "team");
     const cache = path.join(root, "claude", "plugins", "cache", "team");
     const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {

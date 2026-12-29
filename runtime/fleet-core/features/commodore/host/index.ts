@@ -158,7 +158,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   const plugins = createCommodorePlugins({
     ...(deps.listPluginHomes ? { listPluginHomes: deps.listPluginHomes } : {}),
-    root: path.join(deps.paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodorePlugins),
+    root: deps.paths.consoleDirectory?.("plugins") ?? path.join(deps.paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.plugins),
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
@@ -311,7 +311,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   const pluginAuth = createFleetPluginAuth({
     installed: () => plugins.listGlobal(),
-    oauth: createMcpOAuth(createMcpVault(deps.paths.consoleDataDir)),
+    oauth: createMcpOAuth(createMcpVault(deps.paths.consoleDataDir, deps.paths.consoleDirectory?.("mcpVault"))),
     relay: createMcpRelay(),
     servers: (ids) => plugins.authServers(ids),
     env: (ids) => plugins.pluginEnv(ids),

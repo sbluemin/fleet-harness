@@ -3,8 +3,8 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { ensureSafeDirectory, writeAtomicSync } from "@fleet-console/infra";
-import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
-import { RETIRED_CONSOLE_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
+import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, type ConsoleDataDirectory, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
+import { RETIRED_CONSOLE_DIRECTORIES, RETIRED_CONSOLE_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
 
 import { layoutInConsoleSettings, upgradeConsoleSettings } from "../../../features/settings/host/settings-upgrade.js";
 
@@ -13,8 +13,8 @@ import { layoutInConsoleSettings, upgradeConsoleSettings } from "../../../featur
  * `settings-upgrade.ts`와 부르는 곳 두 줄(`paths.ts`, `server.ts`)을 지우면 옮기기가 통째로 없어진다.
  *
  * 복사하지 않고 이름만 바꾸므로 로그인 파일은 늘 한 곳에만 있다. 항목마다 지금 있는 것을 보고 정하므로 중간에
- * 끊겨도 다음 기동이 남은 것을 잇는다. 옮기지 못한 파일은 `retiredFileInUse`가 이번 실행에서 옛 자리로 답한다.
- * 새 자리에 파일이 있으면 새 것이 이기고 옛 자리의 것은 지운다. 옆에 남기는 사본은 없다.
+ * 끊겨도 다음 기동이 남은 것을 잇는다. 옮기지 못한 것은 `retiredFileInUse`와
+ * `retiredDirectoryInUse`가 이번 실행에서 옛 자리로 답한다. 새 자리에 파일이 있으면 새 것이 이기고 옛 자리의 것은 지운다. 옆에 남기는 사본은 없다.
  */
 export function upgradeConsoleData(options: {
   readonly dir: string;
@@ -44,6 +44,8 @@ export function upgradeConsoleData(options: {
       if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[retired.to]));
     }
   });
+  for (const retired of RETIRED_CONSOLE_DIRECTORIES) attempt(retired.from, () => moveDirectory(dir, retired));
+  for (const file of PLUGIN_PATH_RECORDS) attempt(`plugins/${file}`, () => repointPlugins(dir, file));
   // 자동 실행 정책의 옛 저장소. 만들거나 다시 켜는 길이 없어진 뒤 남은 기록이다.
   attempt("console-use", () => { if (isDirectory(path.join(dir, "console-use"))) removeFile(path.join(dir, "console-use", "state.json")); });
   for (const empty of ["ai-gateway", "approvals", "console-use"]) attempt(empty, () => {
@@ -57,6 +59,14 @@ export function retiredFileInUse(dir: string, fleetDataDir: string, name: Consol
   const retired = RETIRED_CONSOLE_FILES.find(({ to }) => to === name);
   if (!retired || stat(path.join(dir, CONSOLE_DATA_FILES[name]))) return null;
   return retiredPlaces(dir, fleetDataDir, retired).find((file) => { try { return isFile(file); } catch { return false; } }) ?? null;
+}
+
+/** 새 자리를 아직 쓰지 않는데 옛 폴더가 남아 있으면 그 경로. 옮기지 못했거나 사람이 링크로 바꿔 둔 폴더가 여기로 온다. */
+export function retiredDirectoryInUse(dir: string, name: ConsoleDataDirectory): string | null {
+  const retired = RETIRED_CONSOLE_DIRECTORIES.find(({ to }) => to === name);
+  if (!retired) return null;
+  const source = path.join(dir, retired.from);
+  return stat(source) && !isSettled(dir, retired) ? source : null;
 }
 
 /** Fleet 루트가 Console 데이터의 집이던 시절의 자리. 체크아웃별 개발 슬롯이 사용자의 루트에서 가져가지 않게 부모일 때만 본다. */
@@ -140,6 +150,57 @@ function move(dir: string, source: string, relative: string): void {
   if (taken) { removeFile(source); return; }
   if (process.platform !== "win32") fs.chmodSync(source, 0o600);
   rename(source, target);
+}
+
+function isSettled(dir: string, { to, settledBy }: (typeof RETIRED_CONSOLE_DIRECTORIES)[number]): boolean {
+  const target = path.join(dir, CONSOLE_DATA_DIRECTORIES[to]);
+  return isDirectory(target) && isFile(path.join(target, settledBy));
+}
+
+/** 폴더는 통째로 이름을 바꾼다. 그래서 끊겨도 한 폴더의 내용이 두 자리로 갈리지 않는다. */
+function moveDirectory(dir: string, retired: (typeof RETIRED_CONSOLE_DIRECTORIES)[number]): void {
+  const source = path.join(dir, retired.from);
+  if (!isDirectory(source)) return;
+  if (isSettled(dir, retired)) { fs.rmSync(source, { recursive: true, force: true, maxRetries: 5 }); return; }
+  const relative = CONSOLE_DATA_DIRECTORIES[retired.to];
+  if (relative.includes("/")) {
+    // 플러그인을 옮기지 못한 실행에서 로그인만 먼저 옮기면 `plugins/`가 생겨 다음 실행의 이름 바꾸기를 막는다.
+    if (retiredDirectoryInUse(dir, "plugins")) return;
+    prepareParent(dir, relative);
+  }
+  const target = path.join(dir, relative);
+  if (stat(target)) {
+    if (!isDirectory(target)) throw new Error("unsafe_target");
+    // 주인이 쓴 적 없는 폴더다. 든 것을 옛 폴더로 모은 뒤 함께 옮긴다. 이름이 겹치면 아무것도 덮지 않고 옛 자리를 계속 쓴다.
+    const strays = fs.readdirSync(target);
+    if (strays.some((name) => stat(path.join(source, name)))) throw new Error("unsafe_target");
+    for (const name of strays) rename(path.join(target, name), path.join(source, name));
+    fs.rmdirSync(target);
+  }
+  rename(source, target);
+}
+
+/** 플러그인의 절대 경로를 적어 두는 파일. 앞의 것은 Fleet이, 뒤의 둘은 Claude Code CLI가 쓴다. */
+const PLUGIN_PATH_RECORDS = ["registry.json", "claude/plugins/installed_plugins.json", "claude/plugins/known_marketplaces.json"] as const;
+
+/** 폴더를 옮긴 뒤 끊겨도 다음 기동이 잇도록, 옮겼는지가 아니라 옛 경로가 남았는지를 본다. */
+function repointPlugins(dir: string, name: (typeof PLUGIN_PATH_RECORDS)[number]): void {
+  if (retiredDirectoryInUse(dir, "plugins")) return;
+  const file = path.join(dir, CONSOLE_DATA_DIRECTORIES.plugins, name);
+  if (!isFile(file)) return;
+  const before = patiently(() => fs.readFileSync(file, "utf8"));
+  // `registry.json`은 경로를 JSON 문자열 안의 JSON에 넣어 Windows의 역슬래시가 두 번 이스케이프된다.
+  const quoted = (value: string): string => JSON.stringify(value).slice(1, -1);
+  let after = before;
+  for (const root of new Set([path.resolve(dir), fs.realpathSync.native(dir)])) {
+    let [from, to] = [path.join(root, RETIRED_CONSOLE_DIRECTORIES.find(({ to }) => to === "plugins")!.from), path.join(root, CONSOLE_DATA_DIRECTORIES.plugins)];
+    for (let depth = 0; depth < 2; depth++) {
+      [from, to] = [quoted(from), quoted(to)];
+      const found = new RegExp(`${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[\\\\/"])`, process.platform === "win32" ? "gi" : "g");
+      after = after.replace(found, () => to);
+    }
+  }
+  if (after !== before) patiently(() => writeAtomicSync(file, after, { mode: fs.statSync(file).mode & 0o777 }));
 }
 
 /** 옮긴 파일에 딸린 것. 끝난 잠금과 쓰다 만 사본을 걷는다. 깨져서 비켜 둔 원본은 새 자리에 파일이 있을 때만 지운다. */

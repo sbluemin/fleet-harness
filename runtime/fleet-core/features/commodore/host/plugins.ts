@@ -57,7 +57,7 @@ import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
  */
 
 export interface CommodorePluginsOptions {
-  /** `<consoleDataDir>/commodore-plugins`. */
+  /** `<consoleDataDir>/plugins`. */
   readonly root: string;
   readonly executable: () => Promise<string>;
   readonly processes?: OwnedProcessPort;
@@ -1519,7 +1519,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
 
   /**
    * 기존 Codex·agy 홈의 Fleet 설치분 안전 이전·복원 및 중복 보고(`plugin-homes.ts`).
-   * 플러그인은 이제 `commodore-plugins`에서 세션마다 주입하므로 설치·제거·갱신 시 계정 홈에 복사·등록하지 않는다.
+   * 플러그인은 이제 Console의 `plugins/`에서 세션마다 주입하므로 설치·제거·갱신 시 계정 홈에 복사·등록하지 않는다.
    */
   const homes = createPluginHomes({
     managed: () => resolve(readGlobalRecord().plugins).map(({ id, name, path: dir }) => ({ id, name, path: dir })),

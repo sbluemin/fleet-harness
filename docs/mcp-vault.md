@@ -1,6 +1,6 @@
 # Console의 MCP 로그인 정보 보관
 
-[createMcpVault(root)](../runtime/fleet-core/features/commodore/host/mcp-vault.ts)는 Console이 지정한 `root/mcp-vault/`에 연결별 비밀값을 보관한다. 단독 Console과 Desktop에서 기동한 Console은 같은 운영체제 사용자와 같은 저장 경로를 쓰면 키를 공유한다. Desktop 설치나 별도 네이티브 헬퍼가 필요하지 않다.
+[createMcpVault(root)](../runtime/fleet-core/features/commodore/host/mcp-vault.ts)는 Console이 지정한 `root/plugins/mcp-vault/`에 연결별 비밀값을 보관한다. 단독 Console과 Desktop에서 기동한 Console은 같은 운영체제 사용자와 같은 저장 경로를 쓰면 키를 공유한다. Desktop 설치나 별도 네이티브 헬퍼가 필요하지 않다.
 
 | Console 실행 환경 | 열쇠 위치와 전제 |
 | --- | --- |
