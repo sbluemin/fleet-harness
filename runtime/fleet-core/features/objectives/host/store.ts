@@ -1884,7 +1884,9 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       if (!claim || claim.length > MAX_RECORD_LINE) throw new ObjectiveStoreError("summary_format");
       if (!items.length || items.length > MAX_CRITERION_EVIDENCE) throw new ObjectiveStoreError("invalid_arguments");
       const files = items.flatMap((item) => "file" in item && !isVideo(item.file) ? [item.file] : []);
-      const types = items.map((item) => !("file" in item) ? item.kind : isVideo(item.file) ? "video" : item.file.mediaType === "text/plain" ? "text" : "image");
+      // 움직이는 WebP(Fleet Record의 녹화)는 이미지로 저장하되 영상 기준도 채운다.
+      const types = items.flatMap((item) => !("file" in item) ? [item.kind] : isVideo(item.file) ? ["video"] : item.file.mediaType === "text/plain" ? ["text"]
+        : imageInfo(item.file.data)?.animated ? ["image", "video"] : ["image"]);
       if (found.evidence && !types.includes(found.evidence.type)) throw new ObjectiveStoreError("evidence_type_missing", undefined, { needs: found.evidence, hint: "Include the needed type, or consult if it cannot be produced." });
       try {
         const saved = sealBatch(objectiveId, objectiveId, files, (sealed) => {

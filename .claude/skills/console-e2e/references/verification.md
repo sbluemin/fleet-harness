@@ -56,7 +56,7 @@ return window.seekPanel(120);
 
 Expect four paused animations. Capture at 120 ms, run `return window.seekPanel(200)` and capture again, then reload. Compare computed opacity and title position at each time. The clock includes the incoming fade’s 90 ms delay. These stills can’t show smoothness.
 
-When motion itself is an Objective acceptance criterion, capture one short `fleet-record` clip through the transition during final verification. After checking it, seal the clip with `result_seal` and attach it to the mission. A 0 px shift of adjacent text measures stability, not how smoothly the new row appears. If recording is unavailable, report that gap.
+When motion is an Objective criterion, capture and check one short `fleet-record` clip of the transition at final verification. In Voyage, use `criterion_seal`. For legacy missions, use `result_seal` and attach the clip. A 0 px shift of adjacent text measures stability, not how smoothly the new row appears. If recording is unavailable, report that gap.
 
 Decode the saved clip and check the frame count and duration against the recording response (`frames`, `durationMs` for Fleet Record). Look for the intended intermediate state, such as a panel edge between its start and end positions. Repeated endpoints can’t show how it moved. In one 0.3 s transition at 2× scale, separating capture from compression yielded 10 frames instead of 4. Neither count is a pass threshold.
 
