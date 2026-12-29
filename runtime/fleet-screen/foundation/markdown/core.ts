@@ -420,18 +420,19 @@ function decorateCodeBlocks(
   openui = false,
 ): void {
   const codes = [...document.querySelectorAll("pre > code")];
-  // marked가 아직 닫지 않은 마지막 mermaid 펜스만 코드로 남긴다. 앞선 닫힌 펜스는 그대로 그린다.
+  // 정제 뒤 해당 블록이 남은 경우에만 원문의 펜스를 확인한다. 두 언어가 섞여도 토큰은 한 번만 읽는다.
   let trailingOpenMermaid: Element | null = null;
-  if (deferUnclosedMermaidSource !== undefined && trailingFenceOpen(deferUnclosedMermaidSource, isMermaidLanguage)) {
-    for (const code of codes) {
-      if (languageFromClass(code.className) === "mermaid") trailingOpenMermaid = code;
-    }
-  }
-  // OpenUI는 미완성 원문도 그 자리에서 자라며 그려진다 — 닫히지 않은 마지막 펜스는 자리표시자로 두되 미확정으로 표시한다.
   let trailingOpenOpenUI: Element | null = null;
-  if (openui && deferUnclosedMermaidSource !== undefined && trailingFenceOpen(deferUnclosedMermaidSource, isOpenUILanguage)) {
+  if (deferUnclosedMermaidSource !== undefined) {
     for (const code of codes) {
-      if (OPENUI_LANGUAGES.has(languageFromClass(code.className) ?? "")) trailingOpenOpenUI = code;
+      const language = languageFromClass(code.className);
+      if (language === "mermaid") trailingOpenMermaid = code;
+      if (openui && OPENUI_LANGUAGES.has(language ?? "")) trailingOpenOpenUI = code;
+    }
+    if (trailingOpenMermaid || trailingOpenOpenUI) {
+      const tokens = marked.lexer(deferUnclosedMermaidSource);
+      if (trailingOpenMermaid && !trailingFenceOpen(tokens, isMermaidLanguage)) trailingOpenMermaid = null;
+      if (trailingOpenOpenUI && !trailingFenceOpen(tokens, isOpenUILanguage)) trailingOpenOpenUI = null;
     }
   }
   for (const code of codes) {
@@ -477,8 +478,8 @@ function isOpenUILanguage(language: string | undefined): boolean {
 }
 
 /** marked가 낸 마지막 해당 언어 코드 토큰의 raw에 닫는 펜스가 없으면, 스트리밍 중인 미완성 원문이다. */
-function trailingFenceOpen(source: string, matches: (language: string | undefined) => boolean): boolean {
-  const last = lastFencedCode(marked.lexer(source), matches);
+function trailingFenceOpen(tokens: readonly Token[], matches: (language: string | undefined) => boolean): boolean {
+  const last = lastFencedCode(tokens, matches);
   if (!last) return false;
   return !fenceClosed(last.raw);
 }
