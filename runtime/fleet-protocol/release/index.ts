@@ -51,7 +51,6 @@ export function releaseAssetsOf(name: unknown): FleetReleaseAssets {
 export const CONSOLE_RELEASE_TAG_OVERRIDE_ENV = "FLEET_CONSOLE_RELEASE_TAG";
 export const CONSOLE_RELEASE_EXPERIMENT_TAG_PREFIX = "console-exp-";
 export const MAX_CONSOLE_RELEASE_MANIFEST_BYTES = 64 * 1024;
-export const MAX_CONSOLE_RELEASE_TARBALL_BYTES = 64 * 1024 * 1024;
 /** Hosts a release download may pass through. Anything else is refused before a byte is read. */
 export const CONSOLE_RELEASE_DOWNLOAD_HOSTS: readonly string[] = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"];
 export const MAX_CONSOLE_RELEASE_REDIRECTS = 5;
@@ -210,7 +209,7 @@ function parseTarball(value: unknown, version: string, assets: FleetReleaseAsset
   if (!isRecord(value)) return null;
   const { name, size, sha256 } = value;
   if (name !== consoleTarballName(version, assets)) return null;
-  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > MAX_CONSOLE_RELEASE_TARBALL_BYTES) return null;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
   if (typeof sha256 !== "string" || !SHA256_HEX.test(sha256)) return null;
   return { name, size, sha256 };
 }

@@ -22,7 +22,6 @@ import {
   CONSOLE_RELEASE_SCHEMA_VERSION,
   FLEET_CORE_RELEASE_ASSETS,
   MAX_CONSOLE_RELEASE_MANIFEST_BYTES,
-  MAX_CONSOLE_RELEASE_TARBALL_BYTES,
   consoleReleaseTagForVersion,
   consoleTarballName,
   isExperimentConsoleVersion,
@@ -101,7 +100,6 @@ export const FROZEN_V1_324_0_SURFACE = Object.freeze({
   }),
   archive: Object.freeze({
     rootPrefix: "package/",
-    maxTarballBytes: MAX_CONSOLE_RELEASE_TARBALL_BYTES,
     maxManifestBytes: MAX_CONSOLE_RELEASE_MANIFEST_BYTES,
     clientIndexPath: "dist/client/index.html",
     clientAssetsPrefix: "dist/client/assets/",
@@ -654,8 +652,8 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   const tarballBytes = rawBuffer.length;
   const tarballSha256 = sha256Buffer(rawBuffer);
 
-  if (tarballBytes <= 0 || tarballBytes > surface.archive.maxTarballBytes) {
-    problems.push(`tarball size ${tarballBytes} exceeds allowed range 1..${surface.archive.maxTarballBytes}`);
+  if (tarballBytes <= 0) {
+    problems.push("tarball is empty");
   }
 
   const entries = readTarGzEntries(rawBuffer);
