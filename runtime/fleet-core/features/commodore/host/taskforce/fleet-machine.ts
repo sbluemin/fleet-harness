@@ -60,6 +60,8 @@ interface Room {
   readonly images: Map<string, RoomImage>;
   /** 나눠 오는 중이라 아직 보이지 않는다. */
   whole: boolean;
+  /** 나눠 온 줄 중에서 아직 알리지 않은 것. */
+  fresh: TaskforceLedgerEntry[];
 }
 
 /** 옛 방을 옮기는 머신인가. "이전"을 고른 머신의 자료는 `fleets/<함대 ID>/console`에 있다. */
@@ -152,13 +154,16 @@ export function createRoomMachine(deps: RoomMachineDeps) {
     const before = rooms.get(message.state.id);
     // 받은 데가 이어지지 않으면 처음부터 다시 받는다.
     if ((before?.entries.at(-1)?.seq ?? 0) < message.from) throw new Error("taskforce_gap");
-    const room: Room = before ?? { state: message.state, names: {}, entries: [], images: new Map(), whole: false };
+    const room: Room = before ?? { state: message.state, names: {}, entries: [], images: new Map(), whole: false, fresh: [] };
     rooms.set(message.state.id, room);
     for (const image of message.images ?? []) room.images.set(`${image.seq}/${image.id}`, image);
     const last = room.entries.at(-1)?.seq ?? 0;
-    const fresh = message.entries.filter((entry) => entry.seq > last);
-    room.entries.push(...fresh);
+    const received = message.entries.filter((entry) => entry.seq > last);
+    room.entries.push(...received);
+    room.fresh.push(...received);
     if (message.more) return;
+    const fresh = room.fresh;
+    room.fresh = [];
     const first = !room.whole;
     const members = room.state.members;
     room.state = readThrough(message.state);
@@ -187,6 +192,13 @@ export function createRoomMachine(deps: RoomMachineDeps) {
 
   const movable = (): readonly string[] => moves ? local.availableTaskforces() : [];
   const sealedDir = (taskforceId: string) => path.join(archive, taskforceId);
+  /** 방 폴더 안에 실제로 있는 파일만. 링크로 바뀐 폴더를 따라 다른 방의 그림을 넘기지 않는다. */
+  const isContained = (dir: string, file: string): boolean => {
+    try {
+      const target = path.join(fs.realpathSync.native(dir), file);
+      return fs.realpathSync.native(target) === target && fs.lstatSync(target).isFile();
+    } catch { return false; }
+  };
   const filesOf = (dir: string) => {
     const found: { path: string; size: number }[] = [];
     let seqs: string[] = [];
@@ -197,14 +209,13 @@ export function createRoomMachine(deps: RoomMachineDeps) {
       for (const name of names) {
         const file = `images/${seq}/${name}`;
         if (!MOVE_IMAGE.test(file)) continue;
-        const stat = fs.lstatSync(path.join(dir, file));
-        if (stat.isFile()) found.push({ path: file, size: stat.size });
+        if (isContained(dir, file)) found.push({ path: file, size: fs.lstatSync(path.join(dir, file)).size });
       }
     }
     return found;
   };
   const ledgerOf = (dir: string): Buffer => {
-    try { return fs.lstatSync(path.join(dir, MOVE_LEDGER)).isFile() ? fs.readFileSync(path.join(dir, MOVE_LEDGER)) : Buffer.alloc(0); } catch { return Buffer.alloc(0); }
+    return isContained(dir, MOVE_LEDGER) ? fs.readFileSync(path.join(dir, MOVE_LEDGER)) : Buffer.alloc(0);
   };
   const moveStep = (message: Extract<HomeRoomMessage, { k: "move" }>): MoveAnswer => {
     const { taskforceId } = message;
@@ -217,9 +228,8 @@ export function createRoomMachine(deps: RoomMachineDeps) {
     const dir = sealed ? sealedDir(taskforceId) : path.join(deps.consoleDataDir, "taskforce", taskforceId);
     if (message.act === "open") return { size: ledgerOf(dir).byteLength, files: filesOf(dir) };
     if (message.act === "file") {
-      if (message.path !== MOVE_LEDGER && !MOVE_IMAGE.test(message.path)) throw new Error("invalid_request");
+      if ((message.path !== MOVE_LEDGER && !MOVE_IMAGE.test(message.path)) || !isContained(dir, message.path)) throw new Error("invalid_request");
       const target = path.join(dir, message.path);
-      if (!fs.lstatSync(target).isFile()) throw new Error("invalid_request");
       const fd = fs.openSync(target, "r");
       try {
         const bytes = Buffer.alloc(MOVE_CHUNK);

@@ -381,19 +381,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     const seq = seqOf(taskforceId) + 1;
     const { speaker } = input;
     const resumed = speaker.kind === "system" && speaker.code === "chain-resumed";
-    let chain = current.chain;
-    if (speaker.kind === "person" || speaker.kind === "admiral" || resumed) {
-      chain = { count: 0, limit: chain.limit, paused: false };
-    } else if (speaker.kind === "commodore") {
-      chain = { ...chain, count: chain.count + 1 };
-      if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
-        chain.paused = true;
-        chain.pause = { seq, targets: mentions.filter((id) => id !== speaker.commodoreId) };
-      } else if (chain.pause && (input.replyTo ?? input.respondingTo) === chain.pause.seq) {
-        // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
-        chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== speaker.commodoreId) };
-      }
-    }
+    const chain = speaker.kind === "person" || speaker.kind === "admiral" || resumed
+      ? { count: 0, limit: current.chain.limit, paused: false }
+      : speaker.kind === "commodore" ? chainAfterPost(current.chain, speaker.commodoreId, seq, mentions, input.replyTo ?? input.respondingTo) : current.chain;
     const deferred = speaker.kind === "commodore" && chain.paused && mentions.length > 0;
     const entry = { ...restInput, mentions, ...(deferred ? { deferred } : {}), ...(contextReferences ? { contextReferences } : {}), seq, at: now() } as TaskforceLedgerEntry;
     const parsed = taskforceLedgerEntrySchema.safeParse(entry);
@@ -427,6 +417,19 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     return { state: resumed || chain.paused ? load(taskforceId) : validated, entry: parsed.data };
   };
 
+  /** 사령관의 말 한마디 뒤의 연쇄. 상한에 닿으면 그 말에서 멈춘다. */
+  const chainAfterPost = (before: TaskforceState["chain"], commodoreId: string, seq: number, mentions: readonly string[], answered: number | undefined): TaskforceState["chain"] => {
+    const chain = { ...before, count: before.count + 1 };
+    if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
+      chain.paused = true;
+      chain.pause = { seq, targets: mentions.filter((id) => id !== commodoreId) };
+    } else if (chain.pause && answered === chain.pause.seq) {
+      // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
+      chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== commodoreId) };
+    }
+    return chain;
+  };
+
   const receiptOf = (taskforceId: string, opId: string, input?: Parameters<TaskforceStore["appendOnce"]>[2]): number | null => {
     const raw = readContainedFile(path.join(base, taskforceId, RECEIPTS_FILE), "receipts");
     if (!raw?.includes(opId)) return null;
@@ -444,8 +447,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     // 원장까지 적고 꺼졌으면 상태가 한 줄 뒤처져 있다.
     const state = load(taskforceId);
     if (state.lastSeq < seq) {
-      const said = entry.text ? 1 : 0;
-      commit(taskforceId, { ...state, lastSeq: seq, chain: { ...state.chain, count: state.chain.count + said }, counts: { ...state.counts, commodore: state.counts.commodore + said } }, "ledger");
+      const chain = entry.text ? chainAfterPost(state.chain, entry.speaker.commodoreId, seq, entry.mentions, entry.replyTo ?? entry.respondingTo) : state.chain;
+      commit(taskforceId, { ...state, lastSeq: seq, chain, counts: { ...state.counts, commodore: state.counts.commodore + (entry.text ? 1 : 0) } }, "ledger");
+      if (chain.paused && !state.chain.paused) appendSystem(taskforceId, "chain-paused", "");
     }
     return seq;
   };

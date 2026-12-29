@@ -3,8 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { duplexPair } from "node:stream";
+import type http from "node:http";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createAdmiralFleet, createFleetServe, type AdmiralCommodorePort } from "../features/admiral/host/index.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { TF_PERSON_QUIET_MS, createCommodoreSupervisor, type CommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import { createRoomHome, type FarCommodore } from "../features/commodore/host/taskforce/fleet-home.js";
@@ -190,12 +194,14 @@ describe("a room with Commodores of two machines", () => {
       expect(line.isOpen()).toBe(false);
       osprey.finish();
       await settle();
+      // 이 말에서 논의 상한에 닿는다.
+      const near15 = at === "ledger" ? { ...JSON.parse(state) as object, chain: { count: 14, limit: 15, paused: false } } : null;
       // 끊긴 동안에도 방은 그대로다.
       await home.route("post", { taskforceId: room, text: "Anyone?", mentions: [near] });
       await home.stop();
       await machine.stop();
       if (at === "receipt" || at === "ledger") {
-        fs.writeFileSync(path.join(homeDir, "taskforce", room, "state.json"), state);
+        fs.writeFileSync(path.join(homeDir, "taskforce", room, "state.json"), near15 ? JSON.stringify(near15) : state);
         if (at === "receipt") fs.writeFileSync(path.join(homeDir, "taskforce", room, "ledger.jsonl"), ledger);
         else fs.writeFileSync(path.join(homeDir, "taskforce", room, "ledger.jsonl"), fs.readFileSync(path.join(homeDir, "taskforce", room, "ledger.jsonl"), "utf8").split("\n").slice(0, 3).join("\n") + "\n");
       }
@@ -207,6 +213,7 @@ describe("a room with Commodores of two machines", () => {
       await settle(TF_PERSON_QUIET_MS + 50);
       expect(texts(home, room).filter((text) => text === "Done here"), at).toHaveLength(1);
       expect(home.local.read(room)!.readSeq[far], at).toBe(2);
+      expect(home.local.read(room)!.chain.paused, at).toBe(at === "ledger");
       expect(home.local.read(room)!.lastSeq, at).toBe(home.local.readLedger(room).entries.at(-1)!.seq);
       // 이미 답한 말로 다시 깨지 않는다.
       expect(machine.sessions, at).toHaveLength(0);
@@ -214,6 +221,21 @@ describe("a room with Commodores of two machines", () => {
       await home.stop();
       await machine.stop();
     }
+  });
+
+  it("wakes a member called early in a long absence", async () => {
+    const { home, machine } = pair();
+    const line = link(home, machine);
+    await settle();
+    const { id: room } = home.local.create({ name: "Dock", topic: "Harbor", members: [near, far] }).state;
+    await settle();
+    line.cut();
+    home.local.append(room, { speaker: { kind: "person" }, text: "Osprey?", mentions: [far] });
+    for (let count = 0; count < 700; count += 1) home.local.append(room, { speaker: { kind: "admiral" }, text: "tick", mentions: [near] });
+    link(home, machine);
+    await settle(TF_PERSON_QUIET_MS + 50);
+    expect(machine.session("Osprey").sent[0]).toContain("Osprey?");
+    expect(machine.machine.taskforces.read(room)!.lastSeq).toBe(702);
   });
 
   it("accepts only room work, in the name of a member living on that machine", async () => {
@@ -285,6 +307,18 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
     expect(await post(heron, { taskforceId: "T1", text: "Agreed", to: "none" })).toMatchObject({ seq: 4 });
     expect(texts(home, id)).toEqual(["Look", "Seen", "Agreed"]);
     expect([...home.failures, ...machine.failures]).toEqual([]);
+  });
+
+  it("hands over nothing that lies outside the room's directory", async () => {
+    const { dir, id } = settled();
+    const other = path.join(dir, "elsewhere");
+    fs.renameSync(path.join(dir, "taskforce", id, "images"), other);
+    fs.symlinkSync(other, path.join(dir, "taskforce", id, "images"));
+    const home = consoleAt(tempDir(), { [near]: "Gull" });
+    link(home, consoleAt(dir, crew));
+    await settle(50);
+    expect(texts(home, id)).toEqual(["Look", "Seen"]);
+    expect(fs.existsSync(path.join(home.dir, "taskforce", id, "images"))).toBe(false);
   });
 
   it("loses nothing wherever it is cut off, with the person writing meanwhile", async () => {
@@ -366,5 +400,52 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
     await settle(1_000);
     expect(texts(own, apart.id)).toEqual(["Look", "Seen"]);
     expect(await own.route("create", { name: "New", topic: "t", members: [one, two] })).toMatchObject({ status: 200 });
+  });
+
+  it("waits on the Admiral's own link until the work the Admiral gave that room is over", async () => {
+    const { dir, id } = settled();
+    // 연결의 소켓은 가짜 시계와 따로 흐른다.
+    const sail = async () => { for (let step = 0; step < 200; step += 1) { await settle(100); for (const session of machine.sessions) session.finish(); } };
+    const home = consoleAt(tempDir(), { [near]: "Gull" });
+    const machine = consoleAt(dir, crew);
+    const port = (console: Console): AdmiralCommodorePort => ({
+      listCommodores: () => console.roster().map((row) => ({ ...row, theaters: [] })),
+      listTaskforces: () => console.local.list().map((row) => ({ ...row, taskforceId: row.id, members: [], chainPaused: false })),
+      readTaskforce: (room) => console.local.read(room) as never,
+      dispatchToCommodore: () => { throw new Error("unused"); }, readCommodore: () => null, answerCommodoreAsk: () => { throw new Error("unused"); },
+    });
+    const objectives = { listObjectives: () => [] };
+    const serve = createFleetServe({ dataDir: path.join(dir, "admiral"), commodores: port(machine), objectives, events: { subscribe: () => () => undefined }, rooms: machine.machine });
+    const fleet = createAdmiralFleet({
+      dataDir: path.join(home.dir, "admiral"), commodores: port(home), objectives, rooms: home.home,
+      machines: {
+        list: () => [{ id: "m1", name: "build", kind: "ssh", state: "on" }], subscribe: () => () => undefined,
+        async open() {
+          const [link, far] = duplexPair();
+          const [desktop, core] = duplexPair();
+          serve.handleUpgrade({ headers: { upgrade: "fleet-link" } } as http.IncomingMessage, core, Buffer.alloc(0));
+          desktop.once("data", (head: Buffer) => { desktop.unshift(head.subarray(head.indexOf("\r\n\r\n") + 4)); far.pipe(desktop).pipe(far); });
+          return { link };
+        },
+      },
+    });
+    let reads: readonly (readonly [string, ...unknown[]])[] = [["readTaskforce", id, { limit: 200 }]];
+    fleet.commodores.fleet!.connect({ watch: () => ({ routes: [], reads }), changed: () => undefined, machinesChanged: () => undefined });
+    await sail();
+    expect(fleet.commodores.fleet!.isLive("m1")).toBe(true);
+    expect(texts(machine, id)).toEqual(["Look", "Seen"]);
+    expect(home.local.read(id)).toBeNull();
+    expect(fleet.commodores.listTaskforces!().map((row) => [row.taskforceId, row.machine?.name])).toEqual([[id, "build"]]);
+
+    reads = [];
+    fleet.commodores.fleet!.ledgerChanged();
+    await sail();
+    expect(texts(home, id)).toEqual(["Look", "Seen"]);
+    expect(machine.local.read(id)).toBeNull();
+    // 같은 번호가 이제 이 콘솔의 방이다. 제독의 기록은 같은 방을 가리킨다.
+    expect(fleet.commodores.listTaskforces!().map((row) => [row.taskforceId, row.machine?.name])).toEqual([[id, undefined]]);
+    expect([...home.failures, ...machine.failures]).toEqual([]);
+    fleet.dispose();
+    serve.dispose();
   });
 });
