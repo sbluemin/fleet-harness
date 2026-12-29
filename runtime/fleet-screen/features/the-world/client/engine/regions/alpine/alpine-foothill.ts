@@ -1,13 +1,14 @@
-import { BufferAttribute, type BufferGeometry, Group, Mesh } from "three";
+import { BufferAttribute, type BufferGeometry, Color, Group, Mesh } from "three";
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import type { RegionStageContext } from "../region-contract.js";
+import { SNOW, SNOW_SHADE } from "./alpine-geometry.js";
 import { solidMesh } from "./alpine-mesh.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { createDrawnGround } from "./alpine-trail-surface.js";
 
 /**
- * 들머리의 눈밭·바위·자갈. 모델의 높이는 땅에서 잰 값이라 놓을 때 실제 땅에 앉힌다.
+ * 들머리의 눈밭·바위·자갈과 산길 안쪽 비탈의 눈더미. 모델의 높이는 땅에서 잰 값이라 놓을 때 실제 땅에 앉힌다.
  * 돌과 그 위의 눈은 한 덩이가 기울지 않게 둘째 UV에 적힌 제 중심의 땅 높이를 쓴다.
  */
 export function addFoothill(root: Group, ctx: RegionStageContext) {
@@ -16,12 +17,21 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
   const ground = createDrawnGround(ctx);
   let disposed = false;
 
-  function seat(geometry: BufferGeometry): void {
+  function seat(geometry: BufferGeometry, isSnow: boolean): void {
+    const light = new Color(SNOW);
+    const shade = new Color(SNOW_SHADE);
+    const tint = new Color();
+    const colors = geometry.getAttribute("color");
     const pos = geometry.getAttribute("position");
     const anchor = geometry.getAttribute("uv1");
     for (let i = 0; i < pos.count; i += 1) {
       const y = anchor ? ctx.groundHeight(anchor.getX(i), anchor.getY(i)) : ground(pos.getX(i), pos.getZ(i));
       pos.setY(i, pos.getY(i) + y);
+      // 눈은 색 대신 볕의 비율과 밑단의 접촉 그림자를 구워 두었다. 산길과 같은 두 색으로 칠한다.
+      if (isSnow) {
+        tint.lerpColors(shade, light, colors.getX(i)).multiplyScalar(colors.getY(i));
+        colors.setXYZ(i, tint.r, tint.g, tint.b);
+      }
     }
     geometry.deleteAttribute("uv1");
     if (!geometry.getAttribute("uv")) {
@@ -48,7 +58,7 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
       const mesh = scene.getObjectByName(name);
       if (!(mesh instanceof Mesh)) throw new Error(`Missing alpine foothill mesh: ${name}`);
       mesh.material.dispose();
-      seat(mesh.geometry);
+      seat(mesh.geometry, material === snow);
       group.add(solidMesh(mesh.geometry, material, shadow));
     }
   }
