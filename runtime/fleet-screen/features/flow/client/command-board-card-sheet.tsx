@@ -682,7 +682,8 @@ function ObjectiveDetailBody({
   const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
   const theWorldActive = useSyncExternalStore(subscribeWorldActive, readWorldActive, () => false);
   const objectiveSummaries = useObjectiveSummaries();
-  const now = useNow();
+  // 상대 시각은 PR 결과에만 있다. 다른 목표는 시계 때문에 상세 전체를 갱신하지 않는다.
+  const now = useNow(objective.results?.some((result) => result.kind === "pr") ? 30_000 : null);
   const today = useLocalTodayIso();
 
   const commodoreId = item?.commodoreId ?? objective.commodoreId;

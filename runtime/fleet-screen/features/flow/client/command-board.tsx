@@ -1,14 +1,14 @@
 import { getState as getConsoleState } from "../../../core/client/src/integration/store.js";
 import { getT as getObjectiveT } from "../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId, type UsePopupDismissOptions } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { DeliveryNotice } from "../../execution/client/composer-primitives/delivery-notice.js";
-import { DeliveryDismissed, useMessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
+import { DeliveryDismissed, useMessageDelivery, type MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
 import { CommandBoardRecipient } from "./command-board-recipient.js";
 import { BehindConversationContext, InPlaceNavigationContext, ObjectiveOpensGlyph } from "../../workbench/client/conversation/in-place-navigation.js";
@@ -337,6 +337,16 @@ function useCommandBoardScrollMemory(
       element.removeEventListener("scroll", onScroll);
     };
   }, [ready, memoryKey, scrollerRef, serverStore]);
+}
+
+const NO_CARD_ASKS: readonly CommandBoardOpenAsk[] = [];
+
+function groupByColumn(items: readonly CommandBoardCardItem[]) {
+  const columns = new Map<CommandBoardColumnId, CommandBoardCardItem[]>(
+    COMMAND_BOARD_COLUMNS.map((col) => [col.id, []]),
+  );
+  for (const item of items) columns.get(item.column)?.push(item);
+  return columns;
 }
 
 const DONE_PREVIEW_COUNT = 4;
@@ -1022,14 +1032,14 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
       : { kind: "board", boardId: presenceOwner ?? "unified" }),
     [boardServer, inTriage, presenceOwner],
   );
-  const listedCount = board.items.filter((item) => !item.objective.archived).length;
+  const listedCount = useMemo(() => board.items.reduce((count, item) => count + Number(!item.objective.archived), 0), [board.items]);
   const firstRequest = store.firstRequest;
   useEffect(() => {
     if (firstRequest && listedCount) setFirstObjectiveRequest(null, boardServer);
   }, [boardServer, firstRequest, listedCount]);
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
-  const boardOpenAsks = board.openAsks ?? [];
+  const boardOpenAsks = board.openAsks ?? NO_CARD_ASKS;
   // 질문은 카드에 연결만 한다. 대기함에서는 같은 질문을 별도 항목으로 한 번만 센다.
   const asksByCard = useMemo(() => {
     const grouped = new Map<string, CommandBoardOpenAsk[]>();
@@ -1041,9 +1051,10 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     }
     return grouped;
   }, [boardOpenAsks, itemMap]);
-  const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
+  // 사령관별 건수와 화면에 그릴 카드가 같은 검색 결과를 쓴다.
+  const allFilteredItems = useMemo(() => {
+    if (!onlyAttention && !onlyDue && !onlyOverdue && !query) return board.items;
     return board.items.filter((item) => {
-      if (!ignoreCommodoreFilter && store.selectedCommodores.size > 0 && !store.selectedCommodores.has(item.commodoreId)) return false;
       if (onlyAttention && !item.needsAttention && !asksByCard.has(item.id)) return false;
       if (onlyDue && item.due === null) return false;
       if (onlyOverdue && item.due?.overdue !== true) return false;
@@ -1054,16 +1065,20 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
       }
       return true;
     });
-  }, [asksByCard, board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query, store.selectedCommodores]);
+  }, [asksByCard, board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query]);
 
-  const allFilteredItems = useMemo(() => filterItems(true), [filterItems]);
   const allFiltered = useMemo(() => allFilteredItems.filter((item) => !item.objective.archived), [allFilteredItems]);
-  const matchingItems = useMemo(() => filterItems(false), [filterItems]);
-  const visibleItems = useMemo(() => matchingItems.filter((item) => !item.objective.archived), [matchingItems]);
+  const matchingItems = useMemo(() => store.selectedCommodores.size
+    ? allFilteredItems.filter((item) => store.selectedCommodores.has(item.commodoreId))
+    : allFilteredItems, [allFilteredItems, store.selectedCommodores]);
+  const visibleItems = useMemo(() => matchingItems === allFilteredItems
+    ? allFiltered
+    : matchingItems.filter((item) => !item.objective.archived), [allFiltered, allFilteredItems, matchingItems]);
   const visibleQuestionCount = onlyAttention && !inTriage
     ? visibleItems.reduce((count, item) => count + (asksByCard.get(item.id)?.length ?? 0), 0)
     : 0;
-  const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done"), [visibleItems]);
+  const itemsByColumn = useMemo(() => groupByColumn(visibleItems), [visibleItems]);
+  const doneVisible = itemsByColumn.get("done")!;
   const triageItems = useMemo(() => selectTriageItems(matchingItems), [matchingItems]);
   const triageAsks = useMemo(
     () => selectTriageOpenAsks(boardOpenAsks, {
@@ -1074,11 +1089,12 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     }),
     [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
   );
-  const allFilteredTriageItems = useMemo(() => selectTriageItems(allFilteredItems), [allFilteredItems]);
-  const allFilteredTriageAsks = useMemo(
-    () => selectTriageOpenAsks(boardOpenAsks, { searchQuery, onlyDue, onlyOverdue }),
-    [boardOpenAsks, onlyDue, onlyOverdue, searchQuery],
-  );
+  const allFilteredTriageItems = useMemo(() => matchingItems === allFilteredItems
+    ? triageItems
+    : selectTriageItems(allFilteredItems), [allFilteredItems, matchingItems, triageItems]);
+  const allFilteredTriageAsks = useMemo(() => store.selectedCommodores.size
+    ? selectTriageOpenAsks(boardOpenAsks, { searchQuery, onlyDue, onlyOverdue })
+    : triageAsks, [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores, triageAsks]);
   const personItems = useMemo(() => triageItems.filter((item) => board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
   const commodoreItems = useMemo(() => triageItems.filter((item) => !board.personObjectiveIds.has(item.id)), [board.personObjectiveIds, triageItems]);
   const personTotal = triageAsks.length + personItems.length;
@@ -1496,6 +1512,53 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     setQuickTrayExitNonce((n) => n + 1);
   }, []);
 
+  // 카드마다 다른 인자는 카드 안에서 묶는다. 보드의 다른 팝업이나 선택이 바뀌어도 같은 동작을 쓴다.
+  const cardActionsFor = useCallback((item: CommandBoardCardItem, dispatch: CommandBoardPendingDispatch | null): CardActions => ({
+    onAnswer: (ask) => handleOpenCommodoreChat(item.commodoreId, ask),
+    onCheckMove: () => handleOpenSentMessage({ commodoreId: item.commodoreId, receipt: dispatch?.receipt }),
+    onQuickOpenChange: (open) => {
+      setQuickInstructCardId((prev) => (open ? item.id : prev === item.id ? null : prev));
+    },
+    onQuickDispatch: (value) => handleDispatchCard(item, value),
+    onQuickTrayExited: handleQuickTrayExited,
+    onSelect: (el, target, section, fallback) => handleOpenCard(item.id, el, target, section, fallback),
+    onOpenPacket: inTriage ? () => openDecisionPacketFor(item.id) : undefined,
+    onMoveTo: dispatch?.acceptedAt === null ? undefined : (to) => triggerMoveIntent(item.id, to),
+    onSettleEnd: () => clearCardSettle(item.id),
+    onDragStart: (event) => {
+      setQuickInstructCardId(null);
+      const rect = event.currentTarget.getBoundingClientRect();
+      setDragCardId(item.id);
+      setDragCardHeight(rect.height > 0 ? Math.round(rect.height) : null);
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", item.id);
+      if (!prefersReducedMotion() && typeof event.dataTransfer.setDragImage === "function" && rect.width > 0) {
+        const ghost = event.currentTarget.cloneNode(true) as HTMLElement;
+        ghost.style.position = "fixed";
+        ghost.style.top = "-10000px";
+        ghost.style.left = "-10000px";
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.margin = "0";
+        ghost.style.pointerEvents = "none";
+        ghost.style.transform = "rotate(-1.5deg) scale(1.02)";
+        ghost.style.boxShadow = "0 12px 26px rgb(0 0 0 / 38%)";
+        ghost.style.opacity = "0.96";
+        document.body.appendChild(ghost);
+        const offsetX = Math.max(12, Math.min(rect.width - 12, event.clientX - rect.left));
+        const offsetY = Math.max(12, Math.min(rect.height - 12, event.clientY - rect.top));
+        event.dataTransfer.setDragImage(ghost, offsetX, offsetY);
+        requestAnimationFrame(() => ghost.remove());
+      }
+    },
+    onDragEnd: () => {
+      setDragCardId(null);
+      setDragCardHeight(null);
+      setDragOverCol(null);
+      setDragOverLane(null);
+      triggerCardSettle(item.id);
+    },
+  }), [clearCardSettle, handleDispatchCard, handleOpenCard, handleOpenCommodoreChat, handleOpenSentMessage, handleQuickTrayExited, inTriage, openDecisionPacketFor, triggerCardSettle, triggerMoveIntent]);
+
   const renderCard = (
     item: CommandBoardCardItem,
     options?: {
@@ -1503,7 +1566,6 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
       readonly hideCommodore?: boolean;
       readonly draggable?: boolean;
       readonly showColumnBadge?: boolean;
-      readonly onOpenPacket?: () => void;
     },
   ) => {
     const commodore = commodoreMap.get(item.commodoreId);
@@ -1527,54 +1589,12 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
         settling={settlingCardIds.has(item.id)}
         movePending={movePending}
         pendingDispatch={pendingDispatch}
-        asks={inTriage ? [] : asksByCard.get(item.id) ?? []}
-        onAnswer={(ask) => handleOpenCommodoreChat(item.commodoreId, ask)}
-        onCheckMove={() => handleOpenSentMessage({ commodoreId: item.commodoreId, receipt: pendingDispatch?.receipt })}
+        asks={inTriage ? NO_CARD_ASKS : asksByCard.get(item.id) ?? NO_CARD_ASKS}
         hideCommodore={options?.hideCommodore === true}
         showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
         quickOpen={quickInstructCardId === item.id}
-        onQuickOpenChange={(open) => {
-          setQuickInstructCardId((prev) => (open ? item.id : prev === item.id ? null : prev));
-        }}
-        onQuickDispatch={(value) => handleDispatchCard(item, value)}
-        onQuickTrayExited={handleQuickTrayExited}
-        onSelect={(el, target, section, fallback) => handleOpenCard(item.id, el, target, section, fallback)}
-        onOpenPacket={options?.onOpenPacket}
-        onMoveTo={!sending ? (to) => triggerMoveIntent(item.id, to) : undefined}
-        onSettleEnd={() => clearCardSettle(item.id)}
-        onDragStart={(event) => {
-          setQuickInstructCardId(null);
-          const rect = event.currentTarget.getBoundingClientRect();
-          setDragCardId(item.id);
-          setDragCardHeight(rect.height > 0 ? Math.round(rect.height) : null);
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("text/plain", item.id);
-          if (!prefersReducedMotion() && typeof event.dataTransfer.setDragImage === "function" && rect.width > 0) {
-            const ghost = event.currentTarget.cloneNode(true) as HTMLElement;
-            ghost.style.position = "fixed";
-            ghost.style.top = "-10000px";
-            ghost.style.left = "-10000px";
-            ghost.style.width = `${rect.width}px`;
-            ghost.style.margin = "0";
-            ghost.style.pointerEvents = "none";
-            ghost.style.transform = "rotate(-1.5deg) scale(1.02)";
-            ghost.style.boxShadow = "0 12px 26px rgb(0 0 0 / 38%)";
-            ghost.style.opacity = "0.96";
-            document.body.appendChild(ghost);
-            const offsetX = Math.max(12, Math.min(rect.width - 12, event.clientX - rect.left));
-            const offsetY = Math.max(12, Math.min(rect.height - 12, event.clientY - rect.top));
-            event.dataTransfer.setDragImage(ghost, offsetX, offsetY);
-            requestAnimationFrame(() => ghost.remove());
-          }
-        }}
-        onDragEnd={() => {
-          setDragCardId(null);
-          setDragCardHeight(null);
-          setDragOverCol(null);
-          setDragOverLane(null);
-          triggerCardSettle(item.id);
-        }}
+        actionsFor={cardActionsFor}
       /></ServerScope>
     );
   };
@@ -1608,10 +1628,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
     );
   };
 
-  const renderTriageCard = (item: CommandBoardCardItem) => renderCard(item, {
-    showColumnBadge: true,
-    onOpenPacket: () => openDecisionPacketFor(item.id),
-  });
+  const renderTriageCard = (item: CommandBoardCardItem) => renderCard(item, { showColumnBadge: true });
 
   const columnDropClass = (colId: CommandBoardColumnId): string => {
     if (!dragCardId || dragOverCol !== colId) return "";
@@ -2121,7 +2138,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                   <>
                     <nav ref={narrowColsRef} className="command-board-narrow-cols" aria-label={t("commandBoard.narrowColNavAria")}>
                       {COMMAND_BOARD_COLUMNS.map((col) => {
-                        const cnt = visibleItems.filter((item) => item.column === col.id).length;
+                        const cnt = itemsByColumn.get(col.id)!.length;
                         return (
                           <button
                             key={col.id}
@@ -2170,7 +2187,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                     >
                       <div className="command-board-grid">
                         {COMMAND_BOARD_COLUMNS.map((col) => {
-                          const colItems = visibleItems.filter((item) => item.column === col.id);
+                          const colItems = itemsByColumn.get(col.id)!;
                           const dropClass = columnDropClass(col.id);
                           const showDropPlaceholder = dropClass === " is-drop-valid";
                           return (
@@ -2243,7 +2260,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
                   <div className="command-board-swim-wrap">
                     <div className="command-board-swim-sticky">
                       {COMMAND_BOARD_COLUMNS.map((col) => {
-                        const count = visibleItems.filter((item) => item.column === col.id).length;
+                        const count = itemsByColumn.get(col.id)!.length;
                         return (
                           <div key={col.id} className="command-board-swim-col-head">
                             <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
@@ -2885,15 +2902,7 @@ function FleetMobileCommandBoard({
     () => (selectedCommodore ? board.items.filter((item) => item.commodoreId === selectedCommodore) : board.items),
     [board.items, selectedCommodore],
   );
-  const itemsByColumn = useMemo(() => {
-    const grouped = new Map<CommandBoardColumnId, CommandBoardCardItem[]>(
-      COMMAND_BOARD_COLUMNS.map((col) => [col.id, []]),
-    );
-    for (const item of visible) {
-      grouped.get(item.column)?.push(item);
-    }
-    return grouped;
-  }, [visible]);
+  const itemsByColumn = useMemo(() => groupByColumn(visible), [visible]);
   // 필터마다 처음 목표가 들어온 칸을 한 번만 고른다. 이후 실시간 갱신으로 탭을 옮기지 않는다.
   const firstAvailable = COMMAND_BOARD_COLUMNS.find((col) => itemsByColumn.get(col.id)?.length)?.id;
   const activeTab = tab?.id ?? firstAvailable ?? "fresh";
@@ -2912,6 +2921,13 @@ function FleetMobileCommandBoard({
   const activeCard = selectedCardId ? board.items.find((item) => item.id === selectedCardId) ?? null : null;
   const activeCardCommodore = activeCard ? commodoreMap.get(activeCard.commodoreId) ?? null : null;
   const mobileSheet = useCardSheetPresentation(activeCard, activeCardCommodore);
+  const cardActionsFor = useCallback((item: CommandBoardCardItem): CardActions => ({
+    onAnswer: () => undefined,
+    onSelect: (_, target) => {
+      setDecisionTarget(target === "criteria" || target === "review" || target === "followup" ? target : undefined);
+      setSelectedCardId(item.id);
+    },
+  }), []);
 
   const syncIndicator = useCallback((animate: boolean) => {
     const tabsEl = tabsRef.current;
@@ -3256,7 +3272,7 @@ function FleetMobileCommandBoard({
                   return (
                     <ServerScope key={item.id} server={item.server}><CommandBoardCard
                       query=""
-                      asks={[]}
+                      asks={NO_CARD_ASKS}
                       item={item}
                       commodore={comm}
                       tone={toneOf(commodoreAvatarKey(comm.id))}
@@ -3267,11 +3283,7 @@ function FleetMobileCommandBoard({
                       pendingDispatch={pendingDispatch}
                       hideCommodore={selectedCommodore !== null}
                       draggable={false}
-                      onAnswer={() => undefined}
-                      onSelect={(_, target) => {
-                        setDecisionTarget(target === "criteria" || target === "review" || target === "followup" ? target : undefined);
-                        setSelectedCardId(item.id);
-                      }}
+                      actionsFor={cardActionsFor}
                     /></ServerScope>
                   );
                 }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
@@ -3561,55 +3573,9 @@ function MoveStatusMenu({
   );
 }
 
-/** 제목 우선 트렐로 스타일 목표 카드 — 5행 계층(제목·사람 차례·메타 배지·푸터 사령관/퀵액션·진행 막대). */
-function CommandBoardCard({
-  query,
-  cardRef,
-  item,
-  commodore,
-  tone,
-  language,
-  selected,
-  dragging,
-  settling = false,
-  movePending,
-  pendingDispatch: dispatch,
-  asks,
-  onAnswer,
-  onCheckMove,
-  hideCommodore,
-  showColumnBadge = false,
-  draggable,
-  quickOpen = false,
-  onQuickOpenChange,
-  onQuickDispatch,
-  onQuickTrayExited,
-  onSelect,
-  onOpenPacket,
-  onMoveTo,
-  onSettleEnd,
-  onDragStart,
-  onDragEnd,
-}: {
-  readonly query: string;
-  readonly cardRef?: React.RefCallback<HTMLElement>;
-  readonly item: CommandBoardCardItem;
-  readonly commodore: CommandBoardCommodore;
-  readonly tone: string;
-  readonly language: "en" | "ko";
-  readonly selected: boolean;
-  readonly dragging: boolean;
-  readonly settling?: boolean;
-  readonly movePending: boolean;
-  readonly pendingDispatch: CommandBoardPendingDispatch | null;
-  readonly asks: readonly CommandBoardOpenAsk[];
+interface CardActions {
   readonly onAnswer: (ask: CommandBoardOpenAsk["ask"]) => void;
   readonly onCheckMove?: () => void;
-  readonly hideCommodore: boolean;
-  readonly showColumnBadge?: boolean;
-  readonly draggable: boolean;
-  /** 이 카드의 빠른 지시 트레이가 열려 있는지(보드 전체 단일 열림). */
-  readonly quickOpen?: boolean;
   readonly onQuickOpenChange?: (open: boolean) => void;
   readonly onQuickDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
@@ -3625,7 +3591,80 @@ function CommandBoardCard({
   readonly onSettleEnd?: () => void;
   readonly onDragStart?: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd?: () => void;
+}
+
+interface CardProps {
+  readonly query: string;
+  readonly cardRef?: React.RefCallback<HTMLElement>;
+  readonly item: CommandBoardCardItem;
+  readonly commodore: CommandBoardCommodore;
+  readonly tone: string;
+  readonly language: "en" | "ko";
+  readonly selected: boolean;
+  readonly dragging: boolean;
+  readonly settling?: boolean;
+  readonly movePending: boolean;
+  readonly pendingDispatch: CommandBoardPendingDispatch | null;
+  readonly asks: readonly CommandBoardOpenAsk[];
+  readonly hideCommodore: boolean;
+  readonly showColumnBadge?: boolean;
+  readonly draggable: boolean;
+  /** 이 카드의 빠른 지시 트레이가 열려 있는지(보드 전체 단일 열림). */
+  readonly quickOpen?: boolean;
+  readonly actionsFor: (item: CommandBoardCardItem, dispatch: CommandBoardPendingDispatch | null) => CardActions;
+}
+
+// 전송 기록·초안과 상대 시각은 카드 데이터가 그대로여도 바뀐다. 매번 읽되 표시가 달라진 카드만 다시 그린다.
+function CommandBoardCard(props: CardProps) {
+  const { item, language, pendingDispatch, quickOpen } = props;
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const room = cardDraftKey(item.commodoreId, item.id);
+  const tracked = pendingDispatch?.acceptedAt === null || quickOpen || !!server?.conversations?.readDelivery(room);
+  const delivery = useMessageDelivery(tracked ? room : null);
+  // 닫힌 카드에서도 복구한 접수 기록을 대화에 연결하고 다음 초안은 건드리지 않는다.
+  const closedDraft = delivery && !quickOpen ? getQuickDraft(room, server) : null;
+  const view = delivery?.read();
+  const hasDraft = view?.phase !== "accepted" && !!closedDraft?.read().text;
+  const timeLabel = item.column === "done" && item.doneAt ? formatDoneStamp(item.doneAt, language)
+    : item.column === "fresh" && !item.due && !item.progress && !item.note ? formatRelativeTime(item.updatedAt, language)
+    : null;
+  return <CardFace {...props} delivery={delivery} deliveryView={view} hasDraft={hasDraft} timeLabel={timeLabel} />;
+}
+
+/** 제목 우선 트렐로 스타일 목표 카드 — 5행 계층(제목·사람 차례·메타 배지·푸터 사령관/퀵액션·진행 막대). */
+const CardFace = memo(function CardFace({
+  query,
+  cardRef,
+  item,
+  commodore,
+  tone,
+  language,
+  selected,
+  dragging,
+  settling = false,
+  movePending,
+  pendingDispatch: dispatch,
+  asks,
+  hideCommodore,
+  showColumnBadge = false,
+  draggable,
+  quickOpen = false,
+  actionsFor,
+  delivery,
+  deliveryView,
+  hasDraft,
+  timeLabel,
+}: CardProps & {
+  readonly delivery: MessageDelivery | undefined;
+  readonly deliveryView: ReturnType<MessageDelivery["read"]> | undefined;
+  readonly hasDraft: boolean;
+  readonly timeLabel: string | null;
 }) {
+  const {
+    onAnswer, onCheckMove, onQuickOpenChange,
+    onQuickDispatch, onQuickTrayExited, onSelect, onOpenPacket,
+    onMoveTo, onSettleEnd, onDragStart, onDragEnd,
+  } = actionsFor(item, dispatch);
   const t = useT();
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const openButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -3633,15 +3672,9 @@ function CommandBoardCard({
   const quickEnabled = onQuickOpenChange !== undefined && onQuickDispatch !== undefined;
   const quickActive = quickEnabled && quickOpen;
   const quickMotion = usePresenceMotion(quickActive, EXIT_MOTION_FALLBACK_MS);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
-  const room = cardDraftKey(item.commodoreId, item.id);
-  const tracked = dispatching || quickActive || !!server?.conversations?.readDelivery(room);
-  const delivery = useMessageDelivery(tracked ? room : null);
-  // 닫힌 카드에서도 복구한 접수 기록을 대화에 연결하고 다음 초안은 건드리지 않는다.
-  const closedDraft = delivery && !quickActive ? getQuickDraft(room, server) : null;
   const openChat = () => onSelect(openButtonRef.current, { decisionsOnly: false });
   // 미확정 원문은 한 곳에서만 다룬다. 접수 뒤에는 원문으로 가는 기존 기록 줄이 맡는다.
-  const phase = delivery?.read()?.phase;
+  const phase = deliveryView?.phase;
   const pendingDispatch = phase && phase !== "sending" && phase !== "accepted" ? null : dispatch;
   const quickMountedRef = useRef(quickMotion.mounted);
   // 닫힘 언마운트를 같은 커밋(페인트 전)에 알려 형제 카드가 한 프레임 튐 없이 FLIP으로 복귀하게 한다.
@@ -3682,7 +3715,7 @@ function CommandBoardCard({
   const showAwaitingTag = !stopped && item.column === "active" && item.mongleState === "awaiting";
   const showNoteBadge = Boolean(item.note) && item.column !== "done";
   const showDoneStamp = item.column === "done";
-  const showFreshUpdated = !item.due && !item.progress && !item.note && item.column === "fresh";
+  const showFreshUpdated = item.column === "fresh" && timeLabel !== null;
   const hasMetaBadges = Boolean(item.due) || showRunningTag || showAwaitingTag || Boolean(item.progress) || showNoteBadge || showDoneStamp || showFreshUpdated;
   const showFooterLane = !hideCommodore;
   const allMissionsDone = item.progress !== null && item.progress.done === item.progress.total;
@@ -3900,17 +3933,17 @@ function CommandBoardCard({
 
           {showDoneStamp ? (
             <span className="command-board-done-stamp">
-              ✓ {item.doneAt ? formatDoneStamp(item.doneAt, language) : t("commandBoard.col.done")}
+              ✓ {timeLabel ?? t("commandBoard.col.done")}
             </span>
           ) : null}
 
           {showFreshUpdated ? (
-            <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
+            <span className="command-board-card-updated">{timeLabel}</span>
           ) : null}
         </div>
       ) : null}
 
-      {!quickActive && delivery && phase !== "accepted" && <DeliveryNotice delivery={delivery} hasDraft={!!closedDraft?.read().text} language={language} openChat={openChat} />}
+      {!quickActive && delivery && phase !== "accepted" && <DeliveryNotice delivery={delivery} hasDraft={hasDraft} language={language} openChat={openChat} />}
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
       {pendingDispatch ? (
         <div className="command-board-dispatch-bar" data-sent={!dispatching && !pendingTargetCol} role="status">
@@ -4026,7 +4059,7 @@ function CommandBoardCard({
       ) : null}
     </article>
   );
-}
+});
 
 /**
  * 카드별 빠른 지시 트레이 — 사령관 미니 헤더 + 열별 공용 프리셋 칩 + 컴팩트 입력창.

@@ -37,14 +37,17 @@ const ERROR_KEYS: Readonly<Record<PrErrorCode, ObjectiveMessageKey>> = {
   lookup_failed: "objectives.results.err.lookup_failed",
 };
 
-/** 상대 시각이 낡지 않게 — 30초마다 다시 그린다. */
-export function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
+/** 상대 시각을 표시하지 않는 동안에는 갱신을 멈추고, 다시 표시할 때 현재 시각부터 시작한다. */
+export function useNow(intervalMs: number | null = 30_000): number {
+  const [now, setNow] = useState(() => intervalMs === null ? null : Date.now());
+  const current = intervalMs === null ? null : now ?? Date.now();
+  if (current !== now) setNow(current);
   useEffect(() => {
+    if (intervalMs === null) return;
     const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
   }, [intervalMs]);
-  return now;
+  return current ?? 0;
 }
 
 export function relative(at: number, now: number, language: ConsoleLocale): string {

@@ -63,45 +63,18 @@ function round1(value: number): number {
 }
 
 /**
- * 상시 임무 그래프 카드의 위상 정렬·중앙 배치 계산.
+ * 상시 임무 그래프의 차수별 순서와 간선 상태를 정한다.
  *
  * 위상 깊이는 프로토콜의 `missionDepths`를 그대로 사용해 기존 그래프·편성 순과 동일한 차수를
  * 보장한다. 세로 배치는 위→아래 차수 행, 가로 배치는 좌→우 차수 열로 배치하며 각 차수는
- * 교차축 중앙에 정렬된다. 선행 평균 레인 기준 정렬로 분기→합류 교차를 줄이고, 가용 공간에 맞춰
- * 1.0~0.68 사이로 축소한 뒤 카드 정중앙에 배치한다.
+ * 교차축 중앙에 정렬된다. 선행 평균 레인 기준 정렬로 분기→합류 교차를 줄인다.
  */
-export function computeMissionDockLayout(
+export function prepareMissionDock(
   missions: readonly ObjectiveMission[],
   states: ReadonlyMap<string, MissionDockVisualState>,
   direction: MissionDockDirection,
-  viewW: number,
-  viewH: number,
-  panX = 0,
-  panY = 0,
-): MissionDockLayout {
-  if (missions.length === 0) {
-    return {
-      nodes: new Map(),
-      edges: [],
-      scale: 1,
-      contentW: 0,
-      contentH: 0,
-      offsetX: 0,
-      offsetY: 0,
-      isPannable: false,
-      panX: 0,
-      panY: 0,
-      panMinX: 0,
-      panMaxX: 0,
-      panMinY: 0,
-      panMaxY: 0,
-      overflowX: 0,
-      overflowY: 0,
-    };
-  }
-
-  const safeW = Math.max(160, viewW);
-  const safeH = Math.max(96, viewH);
+) {
+  if (missions.length === 0) return null;
   const orderIndex = new Map<string, number>();
   missions.forEach((mission, index) => orderIndex.set(mission.id, index + 1));
 
@@ -155,6 +128,66 @@ export function computeMissionDockLayout(
   }
 
   const maxLanes = Math.max(1, ...ranks.map((group) => group.length));
+  const edges: MissionDockEdge[] = [];
+  for (const mission of placed) {
+    const toState = states.get(mission.id) ?? "blocked";
+    for (const parentId of prereqsById.get(mission.id) ?? []) {
+      const fromState = states.get(parentId) ?? "blocked";
+      const edgeState: MissionDockEdgeState = toState === "error"
+        ? "error"
+        : toState === "running"
+          ? "running"
+          : toState === "awaiting"
+            ? "awaiting"
+            : fromState === "done" && toState === "done"
+              ? "done"
+              : toState === "blocked" || toState === "unplaced"
+                ? "blocked"
+                : "ready";
+      edges.push({
+        id: `${parentId}->${mission.id}`,
+        from: parentId,
+        to: mission.id,
+        state: edgeState,
+      });
+    }
+  }
+
+  return { direction, ranks, maxRank, maxLanes, edges };
+}
+
+/** 도크 크기나 팬 위치가 바뀌어도 임무의 차수와 간선은 그대로 쓴다. */
+export function computeMissionDockLayout(
+  graph: ReturnType<typeof prepareMissionDock>,
+  viewW: number,
+  viewH: number,
+  panX = 0,
+  panY = 0,
+): MissionDockLayout {
+  if (!graph) {
+    return {
+      nodes: new Map(),
+      edges: [],
+      scale: 1,
+      contentW: 0,
+      contentH: 0,
+      offsetX: 0,
+      offsetY: 0,
+      isPannable: false,
+      panX: 0,
+      panY: 0,
+      panMinX: 0,
+      panMaxX: 0,
+      panMinY: 0,
+      panMaxY: 0,
+      overflowX: 0,
+      overflowY: 0,
+    };
+  }
+
+  const { direction, ranks, maxRank, maxLanes, edges } = graph;
+  const safeW = Math.max(160, viewW);
+  const safeH = Math.max(96, viewH);
   const padX = direction === "vertical" && safeW < 300 ? 12 : 18;
   const padY = direction === "horizontal" && safeH < 150 ? 10 : 18;
   const innerW = Math.max(120, safeW - padX * 2);
@@ -255,32 +288,6 @@ export function computeMissionDockLayout(
       h: box.h,
       scale,
     });
-  }
-
-  const edges: MissionDockEdge[] = [];
-  for (const mission of placed) {
-    const toState = states.get(mission.id) ?? "blocked";
-    for (const parentId of prereqsById.get(mission.id) ?? []) {
-      if (!nodes.has(parentId)) continue;
-      const fromState = states.get(parentId) ?? "blocked";
-      const edgeState: MissionDockEdgeState = toState === "error"
-        ? "error"
-        : toState === "running"
-          ? "running"
-          : toState === "awaiting"
-            ? "awaiting"
-            : fromState === "done" && toState === "done"
-              ? "done"
-              : toState === "blocked" || toState === "unplaced"
-                ? "blocked"
-                : "ready";
-      edges.push({
-        id: `${parentId}->${mission.id}`,
-        from: parentId,
-        to: mission.id,
-        state: edgeState,
-      });
-    }
   }
 
   return {

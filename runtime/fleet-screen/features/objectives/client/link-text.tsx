@@ -1,4 +1,4 @@
-import { createContext, useContext, type MouseEvent as ReactMouseEvent } from "react";
+import { createContext, memo, useContext, type MouseEvent as ReactMouseEvent } from "react";
 import { gestureFromEvent, type OpenLinkHandler } from "@fleet-console/link/core";
 
 import { linkParts } from "./http-links.js";
@@ -33,7 +33,7 @@ export function useObjectiveBriefOpenLink(): ((href: string, event: ReactMouseEv
  * 주면 그 자리에서 명시 호출해 전역 브라우저로 잇고, 모르면 앵커 기본 동작
  * (Desktop 창 정책이 OS 기본 브라우저로 넘긴다)으로 떨어진다.
  */
-export function LinkText({ text }: { readonly text: string }) {
+export const LinkText = memo(function LinkText({ text }: { readonly text: string }) {
   const openLink = useObjectiveLinkOpen();
   const parts = linkParts(text);
   if (parts.every((part) => part.kind === "text")) return <>{text}</>;
@@ -60,4 +60,4 @@ export function LinkText({ text }: { readonly text: string }) {
       ))}
     </>
   );
-}
+});

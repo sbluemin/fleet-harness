@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 
@@ -36,6 +36,13 @@ export function DecisionList({ objective, t, language, flash, memberMark, onSele
   readonly onSelectMission?: (missionId: string) => void;
   readonly onOpenResults?: (missionId: string, opener: HTMLElement | null) => void;
 }) {
+  const resultsByMission = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { sourceMissionId } of objective.results) {
+      if (sourceMissionId) counts.set(sourceMissionId, (counts.get(sourceMissionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [objective.results]);
   const list = [...objective.decisions].reverse();
   return (
     <div className="objectives-decisions">
@@ -43,7 +50,7 @@ export function DecisionList({ objective, t, language, flash, memberMark, onSele
         const missionIndex = decision.missionId ? objective.missions.findIndex((mission) => mission.id === decision.missionId) : -1;
         const missionN = missionIndex + 1;
         const mission = missionIndex >= 0 ? objective.missions[missionIndex] : null;
-        const missionResults = mission ? objective.results.filter((result) => result.sourceMissionId === mission.id).length : 0;
+        const missionResults = mission ? resultsByMission.get(mission.id) ?? 0 : 0;
         const member = decision.memberId ? memberMark(decision.memberId) : null;
         return (
           <div key={decision.id} data-decision-id={decision.id} className={`objectives-decision${flash === decision.id ? " is-flash" : ""}`}>

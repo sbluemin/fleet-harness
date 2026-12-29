@@ -132,6 +132,7 @@ export function useFlowMachines(): readonly FlowMachine[] {
       timer = null;
       notify();
     };
+    const settle = (): void => { timer ??= setTimeout(flush, OTHER_MACHINE_SETTLE_MS); };
     // 처음 열면 머신마다 응답이 여러 번에 나눠 온다. 화면의 서버가 그대로면 모아서 한 번에 그린다.
     const listener = (): void => {
       const active = getActiveServer();
@@ -139,11 +140,19 @@ export function useFlowMachines(): readonly FlowMachine[] {
       if (now === null || now !== seen) {
         seen = now;
         flush();
-      } else timer ??= setTimeout(flush, OTHER_MACHINE_SETTLE_MS);
+      } else settle();
     };
     const offs = [
       onEveryMachine((server) => {
-        const own = [subscribeCommodoreList(listener, server), subscribeSidebar(listener, server), subscribeServerConsoleState(server, listener), clusters.subscribe(listener, server)];
+        const other = (): void => {
+          const active = getActiveServer();
+          // 화면의 서버는 아래 공통 구독에서 받는다. 첫 응답과 서버 전환 때만 화면을 다시 확인한다.
+          if (server === active) return;
+          if (seen && seen.roster.server === active) settle();
+          else listener();
+        };
+        // 묶음은 서버를 지정해도 함대 전체의 목표 변경을 알린다.
+        const own = [subscribeCommodoreList(other, server), subscribeSidebar(other, server), subscribeServerConsoleState(server, other), clusters.subscribe(listener, server)];
         return () => { for (const off of own) off(); };
       }),
       subscribeCommodoreList(listener), subscribeSidebar(listener), subscribeConsoleState(listener), subscribeObjective(listener), clusters.subscribe(listener),
