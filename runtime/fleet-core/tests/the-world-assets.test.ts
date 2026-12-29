@@ -88,7 +88,7 @@ describe("월드 파일 보관소", () => {
   });
 
   it("인터넷이 없으면 전에 받은 월드로 들어가고, 받은 적이 없으면 실패를 알린다", async () => {
-    const { open, publish, network } = setup();
+    const { open, publish, network, stored } = setup();
     const first = listOf({ "common/well.glb": ["well", "world-v1"] });
     network.online = false;
     expect(await settle(open(), first)).toEqual({ state: "failed", error: "offline" });
@@ -98,8 +98,14 @@ describe("월드 파일 보관소", () => {
     network.online = false;
     expect(await settle(open(), first)).toEqual({ state: "ready" });
     const second = listOf({ "common/well.glb": ["new well", "world-v2"] });
-    expect(await settle(open(), second)).toEqual({
+    const store = open();
+    expect(await settle(store, second)).toEqual({
       state: "stale", error: "offline", substitutes: { "common/well.glb": `${hashOf("well")}.glb` },
     });
+    // 옛 파일로 들어온 화면이 열려 있는 동안에는 새 파일을 다 받아도 옛 파일을 남긴다.
+    network.online = true;
+    publish(second, { "common/well.glb": "new well" });
+    expect(await settle(store, second)).toEqual({ state: "ready" });
+    expect(stored()).toHaveLength(2);
   });
 });

@@ -212,7 +212,10 @@ export function createWorldAssetStore(options: WorldAssetStoreOptions) {
       const name = worldAssetFileName(file, old.hash);
       if (has({ name, size: old.size })) { substitutes[file] = name; usable = true; }
     }
-    return usable ? { state: "stale", error, substitutes } : { state: "failed", error };
+    if (!usable) return { state: "failed", error };
+    // 이 화면은 닫힐 때까지 옛 파일을 읽는다. 다른 화면이 새 파일을 다 받아도 지우지 않는다.
+    inUse.set("substitutes", saved);
+    return { state: "stale", error, substitutes };
   }
 
   return {
