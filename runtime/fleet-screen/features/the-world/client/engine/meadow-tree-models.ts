@@ -143,7 +143,7 @@ export function mountTreeBatch(
   meadow?: SceneContext,
 ): void {
   if (!placements.length) return;
-  if (kind === "oak" && !material.map && typeof window !== "undefined") {
+  if (!material.map && typeof window !== "undefined") {
     applyStorybookAtlas(material);
     material.needsUpdate = true;
   }
