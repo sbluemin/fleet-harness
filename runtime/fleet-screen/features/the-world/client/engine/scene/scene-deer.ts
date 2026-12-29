@@ -2,7 +2,7 @@
 import {
   Bone, type BufferGeometry, DetachedBindMode, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Sphere, Vector3,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadNavalModel } from "../regions/naval-base/load-model.js";
 
 import type { SceneContext } from "./scene-context.js";
 import type { Animal } from "./scene-fauna-models.js";
@@ -112,7 +112,7 @@ export class DeerHerd {
   }
 
   private async load(): Promise<void> {
-    const { scene } = await new GLTFLoader().loadAsync(urls["./deer.glb"]!);
+    const { scene } = await loadNavalModel(urls["./deer.glb"]!);
     const doe = scene.getObjectByName("Doe");
     const stag = scene.getObjectByName("Stag");
     if (!(doe instanceof SkinnedMesh) || !(stag instanceof SkinnedMesh)) throw new Error("Missing deer meshes");

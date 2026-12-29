@@ -22,10 +22,11 @@ import {
   Texture,
   Vector3,
 } from "three";
-import { type GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
+import { loadNavalModel, parseModel } from "./regions/naval-base/load-model.js";
 import {
   applyPainterlyClothShader,
   buildMarketAwningGeometry,
@@ -37,7 +38,7 @@ import {
  * Blender `.glb` 드롭인 3D 에셋 레지스트리 (인스탠싱 · 지붕 틴팅 · 야간 창문 발광 · 지오메트리 추출).
  *
  * `features/the-world/client/assets/models/<slot>.glb` 경로에 파일을 넣어두면
- * Vite가 빌드/서빙 시 자동으로 URL을 매핑하고, `GLTFLoader`로 1회 로드한 뒤
+ * Vite가 빌드/서빙 시 자동으로 URL을 매핑하고, `loadNavalModel`로 1회 로드한 뒤
  * 각 구조물·나무·잔디·구역 건물의 프로시저럴 폴백을 자동으로 대체한다.
  *
  * 머티리얼/노드 규약:
@@ -1188,7 +1189,6 @@ export function createWorldAssetRegistry(
     readonly isBootReady?: () => boolean;
   },
 ): WorldAssetRegistry {
-  const loader = new GLTFLoader();
   const cache = new Map<WorldModelSlot, Promise<LoadedTemplate | null>>();
   const loadedTemplates: LoadedTemplate[] = [];
   const extractedGeometries = new Map<string, Promise<BufferGeometry | null>>();
@@ -1364,17 +1364,17 @@ export function createWorldAssetRegistry(
   /** 미리 받은 파일이 있으면 그것을 파싱하고, 없거나 받지 못했으면 평소처럼 불러온다. */
   function loadGltf(url: string): Promise<GLTF> {
     const file = prefetchedFiles.get(url);
-    if (!file) return loader.loadAsync(url);
+    if (!file) return loadNavalModel(url);
     prefetchedFiles.delete(url);
     return file.then(
       async (data) => {
         // 이미 받아 둔 파일은 기다림 없이 풀려 여러 개가 한 덩어리로 이어진다. 하나마다 차례를 넘겨 화면이 멈추지 않게 한다.
         await yieldParseTurn();
-        return loader.parseAsync(data, LoaderUtils.extractUrlBase(url));
+        return parseModel(data, LoaderUtils.extractUrlBase(url));
       },
       (error: unknown) => {
         if (disposed) throw error;
-        return loader.loadAsync(url);
+        return loadNavalModel(url);
       },
     );
   }

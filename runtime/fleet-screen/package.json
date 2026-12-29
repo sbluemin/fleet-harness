@@ -21,6 +21,7 @@
       "import": "./fonts.ts",
       "default": "./fonts.ts"
     },
+    "./packed-glb": "./features/the-world/shared/packed-glb.ts",
     "./presence": {
       "types": "./core/client/src/runtime/server-presence.ts",
       "import": "./core/client/src/runtime/server-presence.ts",

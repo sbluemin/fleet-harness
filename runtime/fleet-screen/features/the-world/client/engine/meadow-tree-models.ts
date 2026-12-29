@@ -9,9 +9,9 @@ import {
   MeshStandardMaterial,
   Object3D,
 } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sortIntoTiles } from "./instanced-buckets.js";
 import type { SceneContext } from "./scene/scene-context.js";
+import { loadNavalModel } from "./regions/naval-base/load-model.js";
 import { rangeSpanFor } from "./scene/scene-instance-range.js";
 import { ownMat } from "./scene/scene-materials.js";
 import { createTreeSilhouetteGeometry } from "./tree-silhouettes.js";
@@ -20,14 +20,13 @@ import type { InstancedSlotTransform } from "./world-asset-registry.js";
 type TreeKind = "oak" | "pine" | "blossom" | "autumn" | "snow-pine" | "birch" | "cypress" | "willow" | "christmas";
 const urls = import.meta.glob<string>("../assets/models/tree-*.glb", { eager: true, query: "?url", import: "default" });
 const models = new Map<TreeKind, Promise<BufferGeometry>>();
-const loader = new GLTFLoader();
 
 // 타일·지역이 사라져도 캐시에 GPU 자원이 남지 않게 원본은 복제용으로만 쓴다.
 function loadTree(kind: TreeKind): Promise<BufferGeometry> {
   const cached = models.get(kind);
   if (cached) return cached;
   const url = urls[`../assets/models/tree-${kind === "autumn" ? "maple" : kind}.glb`]!;
-  const model = loader.loadAsync(url).then(({ scene }) => {
+  const model = loadNavalModel(url).then(({ scene }) => {
     const tree = scene.children[0];
     if (!(tree instanceof Mesh) || !tree.geometry.hasAttribute("color")) throw new Error("Missing vertex colors");
     tree.material.dispose();

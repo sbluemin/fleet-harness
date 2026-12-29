@@ -1,5 +1,5 @@
 import { BufferGeometry, Mesh, MeshStandardMaterial } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import modelUrl from "./models/balloon.glb?url";
 
 /** 열기구 한 벌(`models/balloon.glb`)의 부품 이름. 모두 정점 색으로 칠한 한 덩이 메쉬다. */
@@ -11,7 +11,7 @@ export type BalloonPart = (typeof PARTS)[number];
 export type BalloonParts = Readonly<Record<BalloonPart, BufferGeometry>>;
 
 export async function loadBalloonParts(): Promise<BalloonParts> {
-  const { scene } = await new GLTFLoader().loadAsync(modelUrl);
+  const { scene } = await loadNavalModel(modelUrl);
   const parts: Partial<Record<BalloonPart, BufferGeometry>> = {};
   scene.updateMatrixWorld(true);
   for (const name of PARTS) {
