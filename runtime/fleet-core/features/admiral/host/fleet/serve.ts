@@ -11,7 +11,7 @@ import { QUESTION_TTL_MS } from "../commodore-questions.js";
 import { createLedgerFile } from "../ledger-file.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "../ports.js";
 import { routeDelegation, type DelegationRouteRow } from "./routes.js";
-import { clockAhead, createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
+import { clockAhead, createWire, readKey, readPatch, sentRead, type FleetCall, type HomeFrame, type MachineFrame, type MachineState, type ReadPatch, type SentRead } from "./wire.js";
 
 /** 이어진 사건을 한 번에 읽는다. 말이 흐르는 동안에도 이보다 늦지 않는다. */
 const SETTLE_MS = 120;
@@ -45,7 +45,9 @@ export function createFleetServe(deps: FleetServeDeps) {
   let wire: ReturnType<typeof createWire<MachineFrame, HomeFrame>> | null = null;
   let running = new Map<number, AbortController>();
   /** 마지막으로 보낸 값. 연결마다 처음부터 다시 보낸다. */
-  let sent = { commodores: "", taskforces: "", objectives: new Map<string, string>(), reads: new Map<string, string>() };
+  let sent = { commodores: "", taskforces: "", objectives: new Map<string, string>(), reads: new Map<string, SentRead>() };
+  /** 이어진 본체가 달라진 것만 받을 수 있다. */
+  let patching = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 목표는 많고 드물게 바뀐다. 사령관의 기록만 바뀌었으면 다시 훑지 않는다. */
   let objectivesDirty = true;
@@ -88,19 +90,24 @@ export function createFleetServe(deps: FleetServeDeps) {
       return true;
     });
     const read: [string, unknown][] = [];
+    const patches: [string, ReadPatch][] = [];
     for (const call of reads) {
       const key = readKey(call);
       try {
         const value = readOf(call);
-        const next = JSON.stringify(value) ?? "null";
-        if (sent.reads.get(key) === next) continue;
+        const whole = JSON.stringify(value) ?? "null";
+        const before = sent.reads.get(key);
+        if (before?.whole === whole) continue;
+        const next = patching ? sentRead(value, whole) : { whole };
+        const patch = readPatch(before, next, value);
         sent.reads.set(key, next);
-        read.push([key, value]);
+        if (patch) patches.push([key, patch]);
+        else read.push([key, value]);
       } catch (error) { deps.recordFailure?.("fleet_read_failed", error); }
     }
     return {
       ...once("commodores", commodores.listCommodores()), ...once("taskforces", commodores.listTaskforces?.() ?? []),
-      ...(set.length || gone.length ? { objectives: { set, gone } } : {}), ...(read.length ? { reads: read } : {}),
+      ...(set.length || gone.length ? { objectives: { set, gone } } : {}), ...(read.length ? { reads: read } : {}), ...(patches.length ? { patches } : {}),
     };
   };
   const flush = () => {
@@ -196,6 +203,7 @@ export function createFleetServe(deps: FleetServeDeps) {
         if (frame.t === "hello") {
           objectivesDirty = true;
           ahead = clockAhead(Date.now() - frame.at);
+          patching = frame.patches === true;
           sent = { commodores: "", taskforces: "", objectives: new Map(), reads: new Map() };
           watch(frame);
           mine.send({ t: "hello", at: Date.now(), state: changes() });

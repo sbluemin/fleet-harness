@@ -10,7 +10,7 @@ import type {
 } from "../ports.js";
 import { AdmiralRefusal } from "../refusal.js";
 import { machineDisconnected, machineLabel } from "./mark.js";
-import { clockAhead, createWire, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
+import { clockAhead, createWire, patchedRead, readKey, type FleetCall, type HomeFrame, type MachineFrame, type MachineState } from "./wire.js";
 
 const RETRY_MS = 5_000;
 /** 옛 버전은 업데이트하기 전에는 달라지지 않는다. */
@@ -135,6 +135,11 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
     for (const row of state.objectives?.set ?? []) machine.objectives.set(row.objectiveId, timed(machine, row));
     for (const id of state.objectives?.gone ?? []) machine.objectives.delete(id);
     for (const [key, value] of state.reads ?? []) machine.reads.set(key, timed(machine, value));
+    for (const [key, patch] of state.patches ?? []) {
+      const base = machine.reads.get(key);
+      // 그만 보기로 한 읽기의 늦은 소식이다. 다시 보기로 하면 전체가 온다.
+      if (base) machine.reads.set(key, patchedRead(base, timed(machine, patch)));
+    }
     if (state.commodores || state.taskforces) save();
   };
 
@@ -216,7 +221,7 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
       const link: Link = { wire, pending: new Map(), live: false, reads: watched.reads, watched: JSON.stringify(watched) };
       machine.link = link;
       machine.reachable = "on";
-      wire.send({ t: "hello", at: Date.now(), ...watched });
+      wire.send({ t: "hello", at: Date.now(), patches: true, ...watched });
     }).catch((error: unknown) => { machine.opening = false; deps.recordFailure?.("admiral_fleet_failed", error); again(RETRY_MS); });
   };
 
