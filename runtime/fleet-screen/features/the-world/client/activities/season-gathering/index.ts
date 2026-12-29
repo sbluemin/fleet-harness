@@ -1,7 +1,8 @@
-import { Group } from "three";
+import { Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { matchSceneOutput, propFragment, propVertex } from "../../props/prop-finish.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../../props/season-materials.js";
 import type { WorldActivityDefinition, WorldActivityQueryContext } from "../activity-contract.js";
 
@@ -10,6 +11,17 @@ const models = import.meta.glob<string>("../../props/season-pickups/*.glb", {
 });
 const loader = new GLTFLoader();
 const regrowMs = 4_000;
+
+// The same finish as the accessories, without dyes or the level 3 shimmer.
+function pickupMaterial() {
+  const material = new ShaderMaterial({
+    vertexColors: true, side: DoubleSide, toneMapped: false,
+    uniforms: { finish: { value: new Vector4(-1, 0, 0, 0) }, dye: { value: new Color() }, night: { value: 0 } },
+    vertexShader: propVertex, fragmentShader: propFragment,
+  });
+  matchSceneOutput(material);
+  return material;
+}
 
 function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActivityDefinition {
   const slug = id.split(":")[1];
@@ -61,6 +73,7 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
       const pickup = new Group();
       root.add(pickup);
       pickup.scale.setScalar(2.2);
+      let finish: ShaderMaterial | undefined;
       let requested = false;
       let disposed = false;
       return {
@@ -73,10 +86,19 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
             requested = true;
             const url = models[`../../props/season-pickups/${slug}.glb`]!;
             void loader.loadAsync(url).then(({ scene }) => {
-              if (disposed) disposeObjectTree(scene);
-              else pickup.add(scene);
+              if (disposed) return disposeObjectTree(scene);
+              const material = pickupMaterial();
+              scene.traverse(child => {
+                if (!(child instanceof Mesh)) return;
+                child.material.dispose();
+                child.material = material;
+              });
+              finish = material;
+              pickup.add(scene);
             }, () => { /* The nearby gather prompt still works if the model cannot load. */ });
           }
+          // Dim less than the ground so a pickup still reads as one at night.
+          if (finish) finish.uniforms.night!.value = frame.night * 0.55;
           const bob = ctx.isReducedMotion() ? 0 : 0.09 * Math.sin(frame.elapsed * 2.4);
           pickup.position.set(x, ctx.getGroundHeight(x, z) + 0.92 + bob, z);
           pickup.rotation.y = Math.atan2(frame.cameraX - x, frame.cameraZ - z);

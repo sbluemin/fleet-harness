@@ -1,4 +1,4 @@
-import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, ShapeGeometry, Vector3 } from "three";
+import { Box3, BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, ShapeGeometry, Vector3 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { releaseModel, retainModel } from "../../props/attachments.js";
@@ -60,7 +60,7 @@ function completedFrame() {
     else crest.lineTo(Math.cos(a) * radius, Math.sin(a) * radius);
   }
   const star = new Mesh(new ShapeGeometry(crest), gold);
-  star.position.set(0, 3.09, -.53);
+  star.position.set(0, 3.09, -.47);
   frame.add(star);
   return frame;
 }
@@ -82,6 +82,9 @@ export function createDisplay(materials: NavalMaterials) {
     dressGallery(scene, materials);
     scene.traverse(child => {
       if (!(child instanceof Mesh) || !(child.material instanceof MeshStandardMaterial)) return;
+      // Paint and baked shade. The gallery front shares these materials, so its clones start without them.
+      child.material.vertexColors = child.geometry.hasAttribute("color");
+      child.material.side = DoubleSide;
       if (child.material.name === "Inset lighting") child.material.emissiveIntensity = .42;
       else surfaces.push(child.material);
     });
@@ -157,7 +160,7 @@ export function createDisplay(materials: NavalMaterials) {
       // The case lights stay on, so exhibits dim less than the plaza.
       for (const effect of finishes) effect.update(elapsed, reduced, 0, night * .4);
       for (const surface of surfaces) {
-        const glow = surface.name === "limestone" ? .17 : surface.name === "oak" ? .095 : .036;
+        const glow = surface.name === "marble" ? .12 : surface.name === "oak" ? .095 : .036;
         surface.emissive.setRGB(glow * night, glow * night * .62, glow * night * .32);
       }
     },

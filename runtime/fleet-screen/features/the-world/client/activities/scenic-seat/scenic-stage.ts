@@ -1,4 +1,4 @@
-import { Group, Mesh, MeshStandardMaterial } from "three";
+import { DoubleSide, Group, Mesh, MeshStandardMaterial } from "three";
 
 import { createInstancedBucketBuilder, disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { applyAlpineTimber } from "../../engine/regions/alpine/alpine-timber.js";
@@ -155,14 +155,17 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
         if (disposed) return disposeObjectTree(scene);
         const bench = scene.getObjectByName("Scenic");
         const glass = scene.getObjectByName("Glass");
-        if (!(bench instanceof Mesh && glass instanceof Mesh)) {
+        const soft = scene.getObjectByName("Soft");
+        if (!(bench instanceof Mesh && glass instanceof Mesh && soft instanceof Mesh)) {
           disposeObjectTree(scene);
-          throw new Error("Missing alpine bench or lantern");
+          throw new Error("Missing alpine bench, lantern or covers");
         }
-        const wood = new MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+        const wood = new MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: DoubleSide });
         applyAlpineTimber(wood);
         bench.material = wood;
         bench.castShadow = bench.receiveShadow = true;
+        // Snow, stone, wool and metal carry their own vertex colors without the timber map.
+        soft.castShadow = soft.receiveShadow = true;
         glass.material = lanternMat;
         scene.position.set(coords.x, wy, coords.z);
         scene.rotation.y = faceYaw;
