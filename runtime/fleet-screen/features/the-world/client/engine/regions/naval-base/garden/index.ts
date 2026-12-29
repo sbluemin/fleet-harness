@@ -7,6 +7,7 @@ import { addGrassClearBox, addGrassClearZone } from "../../../scene/scene-spatia
 import { addTree } from "../../../scene/scene-vegetation.js";
 import { createNavalTrees, type NavalTreeSite } from "../greens.js";
 import { NAVAL_BASE_LAYOUT } from "../layout.js";
+import { useBoxBounds } from "../static-batch.js";
 import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "../materials.js";
 import type { NavalBaseStructure } from "../structures.js";
@@ -209,6 +210,7 @@ export const garden: NavalBaseStructure = {
       if (disposed) return disposeObjectTree(scene);
       scene.traverse(part => {
         if (!(part instanceof Mesh) || !(part.material instanceof MeshStandardMaterial)) return;
+        useBoxBounds(part);
         const key = part.material.name;
         part.material.dispose();
         let material = palette.get(key);

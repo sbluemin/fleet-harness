@@ -2,7 +2,7 @@ import {
   AdditiveBlending, CanvasTexture, CircleGeometry, Color, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, Vector3, type BufferGeometry,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { staticBatch } from "../static-batch.js";
 import { disposeObjectTree } from "../../../instanced-buckets.js";
 import { queueMeadowTree } from "../../../meadow-tree-models.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
@@ -108,8 +108,7 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): L
     for (const [name, geometries] of batches) {
       const material = palette.get(name) ?? finish(name, materials, night);
       palette.set(name, material);
-      const mesh = new Mesh(mergeGeometries(geometries), material);
-      for (const geometry of geometries) geometry.dispose();
+      const mesh = staticBatch(geometries, material);
       mesh.receiveShadow = shadows;
       // 잎과 꽃잎의 그림자는 안쪽 덩어리가 대신한다.
       mesh.castShadow = shadows && name !== "glow" && name !== "pane" && name !== "leaf";
@@ -118,14 +117,8 @@ function assemble(ctx: SceneContext, model: Group, materials: NavalMaterials): L
   }
   const near = new Group();
   const far = new Group();
-  // 시작 자리에서는 등 뒤의 분수와 안벽을 그리지 않도록 세 구역으로 나눈다.
-  // 멀리 떨어진 전망대 의자도 따로 묶어, 그 앞에서 안벽 전체를 그리지 않는다.
-  const quay = PLAZA_SITES.filter(p => p.x > 380 && p.x < 400);
-  const inland = PLAZA_SITES.filter(p => p.x <= 380);
-  batch(near, quay, true);
-  batch(near, PLAZA_SITES.filter(p => p.x >= 400), true);
-  batch(near, inland.filter(p => p.z < -20), true);
-  batch(near, inland.filter(p => p.z >= -20), true);
+  // 앞뒤로 먼 부품을 양 끝에 두면 카메라가 향하는 쪽만 한 번에 그릴 수 있다.
+  batch(near, [...PLAZA_SITES].sort((a, b) => a.z - b.z), true);
   batch(far, [{ model: "Far", ...origin }], false);
   const wind = { uTime: ctx.core.windTimeUniform, uNight: night, uSnow: ctx.core.meadowSnowUniform };
   const water = createFountainWater(wind);
