@@ -215,6 +215,8 @@ const COMMANDER_PREFIX = "objective:";
 export const commanderKey = (objectiveId: string): string => `${COMMANDER_PREFIX}${objectiveId}`;
 export const commanderIdOf = (key: string | null): string | null => key?.startsWith(COMMANDER_PREFIX) ? key.slice(COMMANDER_PREFIX.length) : null;
 
+const NO_COMMANDERS: readonly CompanionCommander[] = [];
+
 const askText = ({ members, name }: CompanionPartner, text: Text): string => members ? text.asksRoom(name) : text.asks(name);
 
 /** 아바타에서 자라나는 목록. 열 때의 순서를 지켜, 고르는 사이 자리가 바뀌어 잘못 누르지 않게 한다. */
@@ -468,6 +470,12 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const backRef = useRef<HTMLButtonElement | null>(null);
   /** `closing`은 줄어드는 동안만 남는다. */
   const [list, setList] = useState<"open" | "closing" | null>(null);
+  /** 제독과 말하다 편 목록에는 지휘관을 두지 않는다. 고른 뒤 접히는 동안에도 편 때의 줄을 지킨다. */
+  const [fromAdmiral, setFromAdmiral] = useState(false);
+  const openList = (): void => {
+    setFromAdmiral(partnerId === null);
+    setList("open");
+  };
   const flight = usePartnerFlight(rowRef, avatarRef, backRef);
   const avatarWays = useChatWays(avatarRef, partnerId === null ? ways : null, language);
   const backWays = useChatWays(backRef, partnerId === null || backToFlow ? null : ways, language);
@@ -555,11 +563,11 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           aria-label={changeLabel}
           title={changeLabel}
           data-testid="companion-partner-avatar"
-          onClick={() => { if (list === "open") close(true); else setList("open"); }}
+          onClick={() => { if (list === "open") close(true); else openList(); }}
           onKeyDown={(event) => {
             if (event.key !== "ArrowDown" || list === "open") return;
             event.preventDefault();
-            setList("open");
+            openList();
           }}
           {...avatarWays.seatProps}
         >
@@ -598,7 +606,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               <i className={`companion-partner-mark is-${caller.state}`} aria-hidden="true">{caller.state === "ask" ? "?" : null}</i>
             </button>
             {callers.length > 1 ? (
-              <button type="button" className="companion-partner-more" aria-label={text.more(callers.length - 1)} title={text.more(callers.length - 1)} onClick={() => setList("open")}>+{callers.length - 1}</button>
+              <button type="button" className="companion-partner-more" aria-label={text.more(callers.length - 1)} title={text.more(callers.length - 1)} onClick={openList}>+{callers.length - 1}</button>
             ) : null}
           </div>
         ) : null}
@@ -608,7 +616,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           open={list === "open"}
           onGone={() => setList((current) => current === "closing" ? null : current)}
           partners={partners}
-          commanders={commanders}
+          commanders={fromAdmiral ? NO_COMMANDERS : commanders}
           partnerId={partnerId}
           admiralName={admiralName}
           admiralFace={admiralFace}
