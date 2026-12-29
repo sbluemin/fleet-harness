@@ -94,8 +94,11 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     rows: number,
     sample: (row: number, across: number, swell: number) => Vector3,
     fade: (row: number) => number,
+    splitRight: boolean,
   ): void => {
     for (const [center, radius, phase, cols] of [[0, 0.81, 0, 18], [-0.88, 0.12, 2, 6], [0.9, 0.105, 1, 6]] as const) {
+      // 다리에서는 오른쪽 잔줄기가 본류와 떨어져 보이므로 둥근 본류에서 끝낸다.
+      if (center > 0 && !splitRight) continue;
       let last: Vector3 | undefined;
       let distance = phase;
       for (let i = 0; i <= rows; i += 1) {
@@ -144,7 +147,7 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
     const arc = springHeight + (ALPINE_TARN.level - springHeight) * t + 3.5 * t * (1 - t);
     const y = Math.max(arc, ctx.groundHeight(x, z) + 0.16);
     return new Vector3(x + swell, y + swell * (1 - t), z);
-  }, (i) => Math.min(1, i / 3, rows - i));
+  }, (i) => Math.min(1, i / 3, rows - i), true);
   for (const side of [-2.55, -0.45, 1.55, 2.9]) {
     spray(new Vector3(endX, ALPINE_TARN.level, ALPINE_SPRING.z + side), 34);
   }
@@ -162,7 +165,7 @@ function buildWaterGeometry(ctx: RegionStageContext): BufferGeometry {
   cascade(8, (i, v, swell) => {
     const jump = Math.sin(i * Math.PI / 4) ** 2;
     return gully(i, v, (swell + jump * 0.49) * Math.min(1, (8 - i) / 1.5));
-  }, (i) => Math.min(1, i / 2, 8 - i));
+  }, (i) => Math.min(1, i / 2, 8 - i), false);
   let distance = 0;
   for (let i = 7; i <= 20; i += 1) {
     const drop = channel[i - 1]! - channel[i]!;
