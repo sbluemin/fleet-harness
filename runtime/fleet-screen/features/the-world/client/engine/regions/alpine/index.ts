@@ -18,8 +18,8 @@ import {
 
 const snowLight = new Color(SNOW);
 const snowBlue = new Color(SNOW_SHADE);
-const rockLight = new Color(0xa0b3ca);
-const rockDark = new Color(0x566d92);
+const rockLight = new Color(0xcdbba8);
+const rockDark = new Color(0x6f7a8c);
 const glacier = new Color(0x6fc8f2);
 /** 눈 녹은 물에 젖은 흙과 눌린 풀. */
 const thawed = new Color(0x7d7a56);

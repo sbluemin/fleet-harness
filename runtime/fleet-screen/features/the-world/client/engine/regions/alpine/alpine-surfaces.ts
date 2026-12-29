@@ -25,7 +25,7 @@ export function createAlpineSurfaceMaterial(surface: AlpineSurface, vertexColors
   if (surface === "rock") {
     const normal = tile(new URL("./rock-normal.webp", import.meta.url));
     material.normalMap = normal;
-    material.normalScale.set(0.65, -0.65);
+    material.normalScale.set(0.42, -0.42);
     material.addEventListener("dispose", () => normal.dispose());
   }
   // 지역이 사라질 때 재질과 함께 전용 텍스처도 해제한다.
