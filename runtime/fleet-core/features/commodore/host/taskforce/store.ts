@@ -39,7 +39,12 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/featu
  * taskforce/<TF UUID>/state.json      TF 상태 한 건(성원·주제·chain·readSeq·lastSeq)
  * taskforce/<TF UUID>/ledger.jsonl    원장(한 줄 한 항목, seq 단조 증가, 덧붙이기만)
  * taskforce/<TF UUID>/images/<seq>/   원장 항목의 이미지 사본
+ * taskforce/<TF UUID>/receipts.jsonl  다른 머신이 부탁한 말의 번호
+ * taskforce/fleet.json                머신: 함대 콘솔에 보낼 말과 넘긴 방 (`fleet-machine.ts`)
+ * taskforce/moved/<TF UUID>/          머신: 함대 콘솔로 옮긴 방의 보관본
+ * taskforce/incoming/<TF UUID>/       함대 콘솔: 머신에서 받는 중인 방 (`fleet-home.ts`)
  * ```
+ * 방은 번호 모양의 폴더만이다.
  *
  * Console이 유일한 쓰는 쪽이라 잠금도 감시도 없고, 상태 변경은 tmp→rename으로 쓰고
  * 원장은 덧붙인 뒤에야 캐시가 갈리고 마지막에 사건으로 방송한다. 보관 정책은 전부 보관 —

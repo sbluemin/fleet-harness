@@ -75,8 +75,8 @@ export const isFleetDirectory = (consoleDataDir: string): boolean => /[\\/]fleet
  */
 export function createRoomMachine(deps: RoomMachineDeps) {
   const { local } = deps;
-  const file = path.join(deps.consoleDataDir, "taskforce-fleet.json");
-  const archive = path.join(deps.consoleDataDir, "taskforce-moved");
+  const file = path.join(deps.consoleDataDir, "taskforce", "fleet.json");
+  const archive = path.join(deps.consoleDataDir, "taskforce", "moved");
   const moves = isFleetDirectory(deps.consoleDataDir);
   const rooms = new Map<string, Room>();
   const listeners = new Set<(event: TaskforceEvent) => void>();

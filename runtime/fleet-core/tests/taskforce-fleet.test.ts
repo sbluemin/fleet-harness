@@ -169,7 +169,7 @@ describe("a room with Commodores of two machines", () => {
     await settle();
     expect(texts(home, room)).toEqual(["How is the build?", "Green. Gull, ship it?", "Shipping."]);
     // 방은 함대 콘솔에만 있다.
-    expect(fs.readdirSync(path.join(machine.dir, "taskforce"))).toEqual([]);
+    expect(fs.readdirSync(path.join(machine.dir, "taskforce"))).toEqual(["fleet.json"]);
     expect([...home.failures, ...machine.failures]).toEqual([]);
   });
 
@@ -217,7 +217,7 @@ describe("a room with Commodores of two machines", () => {
       expect(home.local.read(room)!.lastSeq, at).toBe(home.local.readLedger(room).entries.at(-1)!.seq);
       // 이미 답한 말로 다시 깨지 않는다.
       expect(machine.sessions, at).toHaveLength(0);
-      expect(JSON.parse(fs.readFileSync(path.join(machineDir, "taskforce-fleet.json"), "utf8")).ops, at).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(path.join(machineDir, "taskforce", "fleet.json"), "utf8")).ops, at).toEqual([]);
       await home.stop();
       await machine.stop();
     }
@@ -295,7 +295,7 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
     expect(bytes(home.dir, id)).toBe(ledger);
     expect(facts(home.dir, id)).toEqual(state);
     expect(home.local.readImage(id, 2, image)!.bytes.equals(PNG)).toBe(true);
-    expect(fs.readFileSync(path.join(dir, "taskforce-moved", id, "ledger.jsonl"), "utf8")).toBe(ledger);
+    expect(fs.readFileSync(path.join(dir, "taskforce", "moved", id, "ledger.jsonl"), "utf8")).toBe(ledger);
     expect(machine.local.availableTaskforces()).toEqual([]);
     expect(await machine.route("post", { taskforceId: id, text: "Late" })).toMatchObject({ status: 409, value: { error: "taskforce_moved" } });
     expect(await machine.route("create", { name: "New", topic: "t", members: [one, two] })).toMatchObject({ status: 409, value: { error: "taskforce_at_fleet" } });
@@ -344,7 +344,7 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
         // 완전한 사본이 언제나 하나는 있고, 두 콘솔에 살아 있는 방은 많아야 하나다.
         const live = [dir, homeDir].filter((root) => fs.existsSync(path.join(root, "taskforce", id)));
         expect(live.length, String(at)).toBeLessThanOrEqual(1);
-        expect(live.length === 1 || fs.existsSync(path.join(dir, "taskforce-moved", id, "ledger.jsonl")), String(at)).toBe(true);
+        expect(live.length === 1 || fs.existsSync(path.join(dir, "taskforce", "moved", id, "ledger.jsonl")), String(at)).toBe(true);
         // 넘긴 방에 한 말은 새 방이 열릴 때까지 보관한다.
         if (!machine.local.read(id) && machine.machine.taskforces.isFar(id)) {
           expect(machine.machine.taskforces.append(id, { speaker: { kind: "commodore", commodoreId: one }, text: "While away" })).toMatchObject({ queued: true });
@@ -359,7 +359,7 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
       expect(texts(home, id), String(at)).toEqual(["Look", "Seen", ...said]);
       expect(home.local.readImage(id, 2, image)!.bytes.equals(PNG)).toBe(true);
       expect(machine.local.availableTaskforces(), String(at)).toEqual([]);
-      expect(JSON.parse(fs.readFileSync(path.join(dir, "taskforce-fleet.json"), "utf8")).sealed, String(at)).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(path.join(dir, "taskforce", "fleet.json"), "utf8")).sealed, String(at)).toEqual([]);
       await home.stop();
       await machine.stop();
       if (finished) break;
@@ -377,8 +377,13 @@ describe("moving a machine's rooms to the fleet's home Console", () => {
     const busy = machine.local.create({ name: "Busy", topic: "t", members: [one, two] }).state.id;
     machine.local.append(busy, { speaker: { kind: "person" }, text: "Think", mentions: [one] });
     await settle(TF_PERSON_QUIET_MS + 50);
+    // 받다 만 사본. 이어서 받을 일이 없으므로 치운다.
+    const stale = path.join(home.dir, "taskforce", "incoming", taken.id);
+    fs.mkdirSync(stale, { recursive: true });
+    fs.writeFileSync(path.join(stale, "ledger.jsonl"), "part");
     link(home, machine);
     await settle(1_000);
+    expect(fs.existsSync(stale)).toBe(false);
     expect(texts(home, taken.id)).toEqual(["Look", "Seen", "Another room"]);
     expect(texts(machine, taken.id)).toEqual(["Look", "Seen"]);
     expect(home.local.read(busy)).toBeNull();
