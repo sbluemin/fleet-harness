@@ -103,7 +103,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
         <div className="objectives-att-strip">
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
-              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentViewer(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
+              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentViewer(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null, { server: activeServer })}>
                 <img src={resolveAttachmentImageSrc(objective.id, attachment.id, activeServer)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>

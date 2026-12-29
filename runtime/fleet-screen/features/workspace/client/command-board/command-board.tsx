@@ -1,7 +1,7 @@
 import { getState as getConsoleState } from "../../../../core/client/src/integration/store.js";
 import { getT as getObjectiveT } from "../../../objectives/client/i18n/index.js";
 import { SwarmGlyph } from "../../../objectives/client/swarm-glyph.js";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId, type UsePopupDismissOptions } from "@fleet-console/ui/popup-layer";
@@ -17,6 +17,10 @@ import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { useFleetLead, getFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { standOn } from "../../../../core/client/src/integration/fleet-machines.js";
+import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
+import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-context.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../../core/client/src/chrome/pane/column-split-divider.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -34,7 +38,7 @@ import { isPhoneTouchEnterNewline } from "../../../execution/client/composer-pri
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { setExpandedObjective } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
-import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
+import { BoardCommodoreAvatar, FlowFleetScope, MachineMark, OffMachineNote } from "./command-board-machine.js";
 import { PanelFadeSwitch } from "../../../commodore/client/panel-fade.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
@@ -701,10 +705,15 @@ function useBoardPopupDismiss(
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
-export function CommandBoardStage({ navigation, visible = true }: { readonly navigation: FlowNavigation; readonly visible?: boolean }) {
+export function CommandBoardStage(props: ComponentProps<typeof FleetCommandBoardStage>) {
+  return <FlowFleetScope><FleetCommandBoardStage {...props} /></FlowFleetScope>;
+}
+
+function FleetCommandBoardStage({ navigation, visible = true }: { readonly navigation: FlowNavigation; readonly visible?: boolean }) {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
+  // 플로우는 함대에 하나다. 보던 자리와 조건은 대표에 두고, 말과 조작만 카드가 사는 머신으로 보낸다.
+  const boardServer = useFleetLead();
   const board = useCommandBoardData(true);
   const store = useCommandBoardState();
   const archive = useObjectiveArchive();
@@ -732,18 +741,18 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
   const [sheetFocusNonce, setSheetFocusNonce] = useState(0);
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
-  const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
+  const { beginDispatch, dispatchFor } = useCardDispatches(boardServer, store.moves);
   // 응답보다 열 변경이 먼저 도착한 경우에도 영수증을 바로 정리한다.
   useEffect(() => {
-    if (store.moves.size) reconcileCommandBoardMoves(board.items, activeServer);
-  }, [activeServer, board.items, store.moves]);
+    if (store.moves.size) reconcileCommandBoardMoves(board.items, boardServer);
+  }, [boardServer, board.items, store.moves]);
   // 대화에 다녀오는 동안 쓰던 새 목표는 쓰던 자리에서 잇는다.
   const [modal, setModal] = useState<ActiveModal | null>(() => {
-    const draft = navigation.newObjective ? null : readGoalDraft("create", activeServer);
+    const draft = navigation.newObjective ? null : readGoalDraft("create", boardServer);
     return draft && { kind: "create", defaultCommodoreId: draft.commodoreId };
   });
 
-  const [quickAddOpen, setQuickAddOpen] = useState(() => readGoalDraft("add", activeServer) !== null);
+  const [quickAddOpen, setQuickAddOpen] = useState(() => readGoalDraft("add", boardServer) !== null);
   const [quickAddCommodoreId, setQuickAddCommodoreId] = useState<string | null>(null);
   // 카드별 빠른 지시 트레이 — 보드 전체에서 한 번에 한 카드만 열린다. 닫힘 언마운트 횟수는 FLIP 서명에 반영한다.
   const [quickInstructCardId, setQuickInstructCardId] = useState<string | null>(null);
@@ -797,6 +806,13 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     navigation.openArchive();
   }, [navigation]);
 
+  // 보관함은 머신마다 따로다. 한 머신에 맡긴 것만 그 머신의 보관함으로 데려간다.
+  const archiveAction = (sent: readonly CommandBoardCardItem[]): Pick<ToastNotice, "action"> => {
+    const [server, ...others] = new Set(sent.map((item) => item.server));
+    if (others.length > 0) return {};
+    return { action: { label: t("commandBoard.batch.archive"), run: () => { standOn(server ?? null); openArchive(); } } };
+  };
+
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const beforeDetailLeft = useRef<number | null>(null);
   const colListFreshRef = useRef<HTMLDivElement | null>(null);
@@ -807,6 +823,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
   const triageScrollRef = useRef<HTMLDivElement | null>(null);
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
+  const serverOf = useCallback((commodoreId: string) => commodoreMap.get(commodoreId)?.server ?? null, [commodoreMap]);
+  // 이어지지 않은 머신의 사령관에게는 새 목표를 맡길 수 없다.
+  const reachable = useMemo(() => board.commodores.filter((comm) => !comm.off), [board.commodores]);
   const itemMap = useMemo(() => new Map(board.items.map((item) => [item.id, item])), [board.items]);
   const selectedCard = selectedCardId ? itemMap.get(selectedCardId) ?? null : null;
   const selectedCommodore = selectedCard ? commodoreMap.get(selectedCard.commodoreId) ?? null : null;
@@ -873,7 +892,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     if (reason === "escape") restoreCardTriggerFocus();
   });
   useBoardPopupDismiss(modal !== null, modalLayerRef, () => {
-    saveGoalDraft("create", null, activeServer);
+    saveGoalDraft("create", null, boardServer);
     setModal(null);
   });
   useBoardPopupDismiss(pendingMove !== null, moveBarRef, closeMove);
@@ -970,7 +989,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
       if (event.key === "Escape") {
         if (quickAddOpen) {
           event.stopPropagation();
-          saveGoalDraft("add", null, activeServer);
+          saveGoalDraft("add", null, boardServer);
           setQuickAddOpen(false);
         } else if (searchOpen || searchQuery) {
           event.stopPropagation();
@@ -991,22 +1010,22 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard, store.open, visible]);
+  }, [boardServer, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard, store.open, visible]);
 
   const inTriage = store.viewMode === "triage";
   // Grouped lanes still share the board unless filtered to one owner.
   const presenceOwner = store.selectedCommodores.size === 1 ? [...store.selectedCommodores][0] : undefined;
   const presence = useMemo(
-    () => createFlowPresence(activeServer, inTriage
+    () => createFlowPresence(boardServer, inTriage
       ? { kind: "review-queue", scopeId: presenceOwner ?? "all" }
       : { kind: "board", boardId: presenceOwner ?? "unified" }),
-    [activeServer, inTriage, presenceOwner],
+    [boardServer, inTriage, presenceOwner],
   );
   const listedCount = board.items.filter((item) => !item.objective.archived).length;
   const firstRequest = store.firstRequest;
   useEffect(() => {
-    if (firstRequest && listedCount) setFirstObjectiveRequest(null, activeServer);
-  }, [activeServer, firstRequest, listedCount]);
+    if (firstRequest && listedCount) setFirstObjectiveRequest(null, boardServer);
+  }, [boardServer, firstRequest, listedCount]);
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
   const boardOpenAsks = board.openAsks ?? [];
@@ -1090,8 +1109,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     [board.commodores, store.selectedCommodores],
   );
   const packetFilterKey = useMemo(
-    () => `${packetCommodoreIds.join(",")}|${searchQuery.trim()}|${onlyAttention ? 1 : 0}|${onlyDue ? 1 : 0}|${onlyOverdue ? 1 : 0}`,
-    [onlyAttention, onlyDue, onlyOverdue, packetCommodoreIds, searchQuery],
+    // 머신이 끊겨 빠진 항목은 처리한 것으로 세지 않는다.
+    () => `${packetCommodoreIds.join(",")}|${searchQuery.trim()}|${onlyAttention ? 1 : 0}|${onlyDue ? 1 : 0}|${onlyOverdue ? 1 : 0}|${board.offMachines.map(({ id }) => id).join(",")}`,
+    [board.offMachines, onlyAttention, onlyDue, onlyOverdue, packetCommodoreIds, searchQuery],
   );
   const packetCommodoreNames = useMemo(
     () => new Map(board.commodores.map((comm) => [comm.id, comm.name])),
@@ -1099,10 +1119,11 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
   );
   const triageItemIdSet = useMemo(() => new Set(triageItems.map((item) => item.id)), [triageItems]);
   useLayoutEffect(() => {
-    if (inTriage && triageMode === "list" && selectedCardId && !triageItemIdSet.has(selectedCardId)) {
-      setCommandBoardSelectedCardId(null, activeServer);
-    }
-  }, [activeServer, inTriage, selectedCardId, triageItemIdSet, triageMode]);
+    if (!inTriage || triageMode !== "list" || !selectedCardId || triageItemIdSet.has(selectedCardId)) return;
+    // 끊긴 머신의 카드는 다시 이어지면 돌아온다. 고른 것을 버리지 않는다.
+    if (board.offMachines.length > 0 && !itemMap.has(selectedCardId)) return;
+    setCommandBoardSelectedCardId(null, boardServer);
+  }, [board.offMachines, boardServer, inTriage, itemMap, selectedCardId, triageItemIdSet, triageMode]);
   const resetTriageScrollTop = useCallback(() => {
     if (triageScrollRef.current) triageScrollRef.current.scrollTop = 0;
   }, []);
@@ -1138,8 +1159,8 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     .filter((item) => selectedDoneKey === "unified" || item.commodoreId === selectedDoneKey)
     .findIndex((item) => item.id === selectedDone.id) >= DONE_PREVIEW_COUNT ? selectedDone.id : null;
   useLayoutEffect(() => {
-    if (selectedInTail && selectedDoneKey) setCommandBoardDoneExpanded(selectedDoneKey, true, activeServer);
-  }, [activeServer, selectedDoneKey, selectedInTail]);
+    if (selectedInTail && selectedDoneKey) setCommandBoardDoneExpanded(selectedDoneKey, true, boardServer);
+  }, [boardServer, selectedDoneKey, selectedInTail]);
 
   const showFilteredDockBadge = isFiltered && filteredTriageTotal !== unfilteredTriageTotal;
   const dockBadgeText = showFilteredDockBadge
@@ -1170,13 +1191,13 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     return `${store.viewMode}:${visibleItems.map((item) => `${item.id}@${item.column}`).join(",")}:${[...collapsedLanes].sort().join(",")}:${quickSignature}`;
   }, [collapsedLanes, packetMotion.mounted, quickInstructCardId, quickTrayExitNonce, store.viewMode, triageItems, visibleItems]);
   useCardFlipMotion(stageMainRef, store.viewMode, cardFlipSignature);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:canvas" : null, canvasScrollRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:fresh" : null, colListFreshRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:active" : null, colListActiveRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:review" : null, colListReviewRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:done" : null, colListDoneRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "commodore" ? "command-board:swim" : null, swimScrollRef, scrollReady, scrollSignature, scrollFilters);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, filteredTriageTotal);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "unified" ? "command-board:canvas" : null, canvasScrollRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:fresh" : null, colListFreshRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:active" : null, colListActiveRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:review" : null, colListReviewRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:done" : null, colListDoneRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "commodore" ? "command-board:swim" : null, swimScrollRef, scrollReady, scrollSignature, scrollFilters);
+  useCommandBoardScrollMemory(boardServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, filteredTriageTotal);
 
   // 네 열이 한꺼번에 서지 못하면 보던 열로 돌아온다. 처음에는 진행 중인 일부터, 없으면 목표가 있는 열부터 보인다.
   const [shownColumn, setShownColumn] = useState<CommandBoardColumnId | null>(null);
@@ -1185,7 +1206,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
   const narrowColsRef = useRef<HTMLElement | null>(null);
   // 검색 중 첫 자동 이동 전의 열을 보관하되, 직접 고른 열은 검색을 지워도 유지한다.
   const searchOrigin = useRef<CommandBoardColumnId | "manual" | null>(null);
-  useLayoutEffect(() => { searchOrigin.current = null; }, [activeServer]);
+  useLayoutEffect(() => { searchOrigin.current = null; }, [boardServer]);
   useLayoutEffect(() => {
     if (trimmedSearch) return;
     const origin = searchOrigin.current;
@@ -1193,9 +1214,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     if (!origin || origin === "manual") return;
     if (canvasScrollRef.current && !narrowColsRef.current?.offsetWidth) return;
     // 결과가 없어 캔버스가 사라졌다면 다시 마운트할 때도 원래 열에서 시작한다.
-    rememberCommandBoardColumn(origin, activeServer);
+    rememberCommandBoardColumn(origin, boardServer);
     alignBoardColumn(canvasScrollRef.current, origin);
-  }, [activeServer, trimmedSearch]);
+  }, [boardServer, trimmedSearch]);
 
   const revealSearchColumn = () => {
     if (!trimmedSearch || !shownColumn || !narrowColsRef.current?.offsetWidth || searchOrigin.current === "manual") return;
@@ -1220,9 +1241,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
       const id = current?.dataset.commandBoardCol as CommandBoardColumnId | undefined;
       if (!id) return;
       setShownColumn(id);
-      rememberCommandBoardColumn(id, activeServer);
+      rememberCommandBoardColumn(id, boardServer);
     };
-    const seen = readCommandBoardColumn(activeServer);
+    const seen = readCommandBoardColumn(boardServer);
     const filled = (id: CommandBoardColumnId): boolean => columns.some((column) => column.dataset.commandBoardCol === id && column.querySelector("[data-command-board-card]") !== null);
     const first = seen ?? (["active", "fresh", "review", "done"] as const).find(filled);
     const start = columns.find((column) => column.dataset.commandBoardCol === first);
@@ -1230,7 +1251,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     read();
     canvas.addEventListener("scroll", read, { passive: true });
     return () => canvas.removeEventListener("scroll", read);
-  }, [activeServer, boardReady]);
+  }, [boardServer, boardReady]);
 
   // 스크롤 기억을 먼저 복원한 뒤 이미 보이는 항목은 움직이지 않고 키보드 초점만 돌려준다.
   useLayoutEffect(() => {
@@ -1251,8 +1272,8 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    clearCommandBoardReview(activeServer);
-  }, [activeServer, scrollReady, store.resumeReview]);
+    clearCommandBoardReview(boardServer);
+  }, [boardServer, scrollReady, store.resumeReview]);
 
   const colListRefFor = (colId: CommandBoardColumnId): RefObject<HTMLDivElement | null> => {
     switch (colId) {
@@ -1264,6 +1285,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
   };
 
   const handleOpenCommodoreChat = useCallback((commodoreId: string, ask?: DecisionPacketAskEntry["ask"], packet?: DecisionPacketResume) => {
+    standOn(serverOf(commodoreId));
     setExpandedObjective(commodoreId, null);
     if (ask) setCommandBoardSelectedCardId(null);
     if (ask) {
@@ -1279,28 +1301,30 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
       leaveCommandBoardForReview({ ...review, mode: packet ? "packet" : "list", triage: inTriage, commodoreId, askId: ask.id });
     }
     navigation.openCommodore(commodoreId);
-  }, [commodoreItems, inTriage, navigation, personItems, triageAsks]);
+  }, [commodoreItems, inTriage, navigation, personItems, serverOf, triageAsks]);
 
   const handleOpenSentMessage = useCallback(({ commodoreId, receipt }: Pick<ToastNotice, "commodoreId" | "receipt">) => {
     if (!commodoreId) return;
+    standOn(serverOf(commodoreId));
     setExpandedObjective(commodoreId, null);
     navigation.openCommodore(commodoreId);
     if (receipt) revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
-  }, [navigation]);
+  }, [navigation, serverOf]);
 
   const handleOpenObjectiveChat = navigation.openObjective;
   const here = useContext(InPlaceNavigationContext);
 
   const defaultCreateCommodoreId = useCallback((preferred: string | null = null): string | null => {
-    if (preferred && commodoreMap.has(preferred)) return preferred;
+    const ready = (id: string) => commodoreMap.get(id)?.off === false;
+    if (preferred && ready(preferred)) return preferred;
     if (store.selectedCommodores.size === 1) {
       const [only] = store.selectedCommodores;
-      if (only && commodoreMap.has(only)) return only;
+      if (only && ready(only)) return only;
     }
     const current = navigation.currentCommodoreId;
-    if (current && commodoreMap.has(current)) return current;
-    return board.commodores[0]?.id ?? null;
-  }, [board.commodores, commodoreMap, navigation.currentCommodoreId, store.selectedCommodores]);
+    if (current && ready(current)) return current;
+    return reachable[0]?.id ?? null;
+  }, [commodoreMap, navigation.currentCommodoreId, reachable, store.selectedCommodores]);
 
   const openMoveConfirmBar = useCallback((item: CommandBoardCardItem, to: CommandBoardColumnId, label: string, prompt: string) => {
     setToast(null);
@@ -1360,22 +1384,22 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: commName }));
     setToast(null);
     try {
-      const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, prompt);
+      const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, prompt, item.server);
       finish(true, receipt);
-      if (activeServer !== getActiveServer()) return;
+      if (boardServer !== getFleetLead()) return;
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
     } catch (caught) {
       finish(false);
       throw caught;
     }
-  }, [activeServer, beginDispatch, commodoreMap, showToast, t]);
+  }, [boardServer, beginDispatch, commodoreMap, showToast, t]);
 
   const handleObjectiveSent = useCallback((commodoreId: string, receipt: CommodoreMessageReceipt | undefined, text: string) => {
-    if (activeServer !== getActiveServer()) return;
+    if (boardServer !== getFleetLead()) return;
     const name = commodoreMap.get(commodoreId)?.name ?? t("sidebar.commodore.fallback");
-    if (!listedCount) setFirstObjectiveRequest({ commodoreId, name, text, receipt }, activeServer);
+    if (!listedCount) setFirstObjectiveRequest({ commodoreId, name, text, receipt }, boardServer);
     showToast({ text: t("commandBoard.toast.sentNew", { name }), commodoreId, receipt });
-  }, [activeServer, commodoreMap, listedCount, showToast, t]);
+  }, [boardServer, commodoreMap, listedCount, showToast, t]);
 
   const startObjective = (commodoreId: string | null) => {
     if (navigation.newObjective && commodoreId !== null) navigation.newObjective(commodoreId);
@@ -1384,9 +1408,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
 
   // 대화의 입력창에서 보내고 돌아왔으면 여기서 보낸 것처럼 알린다.
   useEffect(() => {
-    const sent = takeSentGoal(activeServer);
+    const sent = takeSentGoal(boardServer);
     if (sent) handleObjectiveSent(sent.commodoreId, sent.receipt, sent.text);
-  }, [activeServer, handleObjectiveSent]);
+  }, [boardServer, handleObjectiveSent]);
 
   const triggerMoveIntent = useCallback((cardId: string, to: CommandBoardColumnId) => {
     const item = itemMap.get(cardId);
@@ -1490,10 +1514,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
     const movePending = pendingMove?.cardId === item.id || personHoldMove?.cardId === item.id || sending || !!pendingDispatch?.targetColumn;
     const draggable = options?.draggable === true && !sending;
     return (
-      <CommandBoardCard
+      <ServerScope key={item.id} server={item.server}><CommandBoardCard
         query={query}
         cardRef={options?.folded ? undefined : presence?.anchor}
-        key={item.id}
         item={item}
         commodore={commodore}
         tone={tone}
@@ -1551,7 +1574,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
           setDragOverLane(null);
           triggerCardSettle(item.id);
         }}
-      />
+      /></ServerScope>
     );
   };
 
@@ -1574,7 +1597,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
             open={expanded}
             onToggle={() => {
               if (expanded && !commodoreId) restoreDonePreview(colListDoneRef.current);
-              setCommandBoardDoneExpanded(key, !expanded, activeServer);
+              setCommandBoardDoneExpanded(key, !expanded, boardServer);
             }}
           >
             {remaining.map((item) => renderCard(item, { ...options, folded: !expanded }))}
@@ -1747,6 +1770,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
           {board.commodores.length > 0 ? (
             <span className="command-board-count">{headerCount}</span>
           ) : null}
+          <OffMachineNote servers={board.offMachines} />
         </div>
 
         {board.commodores.length > 0 ? (
@@ -1898,15 +1922,16 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                                   <button
                                     key={comm.id}
                                     type="button"
-                                    className={`command-board-popover-item${checked ? " is-active" : ""}`}
+                                    className={`command-board-popover-item${checked ? " is-active" : ""}${comm.off ? " is-off" : ""}`}
                                     aria-pressed={checked}
                                     onClick={() => toggleCommandBoardCommodoreFilter(comm.id)}
                                   >
                                     <span className={`command-board-checkbox${checked ? " is-checked" : ""}`} aria-hidden="true">
                                       {checked ? <CheckMarkGlyph /> : null}
                                     </span>
-                                    <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={18} label="" decorative />
+                                    <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={18} />
                                     <span className="command-board-popover-item-name">{comm.name}</span>
+                                    <MachineMark commodore={comm} />
                                     <span className="command-board-popover-item-count">{count}</span>
                                   </button>
                                 );
@@ -1974,8 +1999,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                         aria-label={t("commandBoard.filter.removeChipAria", { label: comm.name })}
                         onClick={() => toggleCommandBoardCommodoreFilter(cid)}
                       >
-                        <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={14} label="" decorative />
+                        <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={14} />
                         <span>{comm.name}</span>
+                        <MachineMark commodore={comm} />
                         <span className="command-board-active-chip-x" aria-hidden="true">×</span>
                       </button>
                     </span>
@@ -2191,10 +2217,10 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                                 <div className="command-board-col-quick-add">
                                   {quickAddOpen ? (
                                     <InlineQuickAddComposer
-                                      commodores={board.commodores}
+                                      commodores={reachable}
                                       initialCommodoreId={quickAddCommodoreId ?? defaultCreateCommodoreId() ?? board.commodores[0]!.id}
                                       place="add"
-                                      server={activeServer}
+                                      server={boardServer}
                                       onClose={() => setQuickAddOpen(false)}
                                       onSent={handleObjectiveSent}
                                     />
@@ -2234,7 +2260,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                           (comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id),
                         );
                         const populated = activeComms.filter((comm) => visibleItems.some((item) => item.commodoreId === comm.id));
-                        const empty = activeComms.filter((comm) => !visibleItems.some((item) => item.commodoreId === comm.id));
+                        const empty = activeComms.filter((comm) => !comm.off && !visibleItems.some((item) => item.commodoreId === comm.id));
                         return (
                           <>
                             {populated.map((comm) => {
@@ -2261,8 +2287,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                                       title={t("commandBoard.lane.openChat")}
                                       onClick={() => handleOpenCommodoreChat(comm.id)}
                                     >
-                                      <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={20} label="" decorative />
+                                      <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={20} />
                                       <span className="command-board-lane-name">{comm.name}</span>
+                                      <MachineMark commodore={comm} />
                                     </button>
                                     {comm.sectionName ? <span className="command-board-col-desc">{comm.sectionName}</span> : null}
                                     {comm.autonomous ? <span className="command-board-lane-badge">{t("commandBoard.lane.autonomous")}</span> : null}
@@ -2323,8 +2350,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                                   <span>{t("commandBoard.lane.emptyCommodores", { n: empty.length })}</span>
                                   {empty.map((comm) => (
                                     <span key={comm.id} className="command-board-empty-chip">
-                                      <CommodoreAvatar commodoreId={comm.id} state="idle" size={16} label="" decorative />
+                                      <BoardCommodoreAvatar commodore={comm} state="idle" size={16} />
                                       <span>{comm.name}</span>
+                                      <MachineMark commodore={comm} />
                                     </span>
                                   ))}
                                 </div>
@@ -2396,15 +2424,10 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                           renderCommodoreMark={(cid) => {
                             const comm = commodoreMap.get(cid);
                             return comm ? (
-                              <CommodoreAvatar
-                                commodoreId={comm.id}
-                                state={comm.running ? "running" : "idle"}
-                                size={16}
-                                label=""
-                                decorative
-                              />
+                              <><BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={16} /><MachineMark commodore={comm} /></>
                             ) : null;
                           }}
+                          serverOf={serverOf}
                           onOpenCardSheet={(objectiveId) => handleOpenCard(objectiveId, null)}
                           onOpenObjectiveChat={handleOpenObjectiveChat}
                           onOpenCommodoreChat={handleOpenCommodoreChat}
@@ -2419,7 +2442,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                             // 수동 이동과 검토 처리 뒤 자동 이동 모두 현재 패킷에 열린 상세만 따라간다.
                             if (!selectedCardId || triageMode !== "packet") return;
                             if (key?.startsWith("objective:")) handleOpenCard(key.slice("objective:".length), null);
-                            else setCommandBoardSelectedCardId(null, activeServer);
+                            else setCommandBoardSelectedCardId(null, boardServer);
                           }}
                         />
                       </div>
@@ -2439,14 +2462,9 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                                   <li key={`${ask.commodoreId}:${ask.id}`} className="command-board-triage-ask-row">
                                     <div className="command-board-triage-ask-main">
                                       <span className="command-board-triage-ask-who">
-                                        <CommodoreAvatar
-                                          commodoreId={ask.commodoreId}
-                                          state={comm?.running ? "running" : "awaiting"}
-                                          size={18}
-                                          label=""
-                                          decorative
-                                        />
+                                        {comm ? <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "awaiting"} size={18} /> : null}
                                         <span className="command-board-triage-ask-name">{boardMatch(ask.commodoreName, query)}</span>
+                                        <MachineMark commodore={comm} />
                                         {ask.objectiveTitle ? (
                                           <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
                                             <SwarmGlyph mode={ask.executionMode} />{boardMatch(ask.objectiveTitle, query)}
@@ -2543,7 +2561,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                         : undefined
                     }
                     onClick={() => {
-                      if (!inTriage) setCommandBoardSelectedCardId(null, activeServer);
+                      if (!inTriage) setCommandBoardSelectedCardId(null, boardServer);
                       setCommandBoardViewMode("triage");
                     }}
                   >
@@ -2574,16 +2592,11 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                 >
                   <div className="command-board-move-bar-head">
                     <div className="command-board-move-bar-who">
-                      <CommodoreAvatar
-                        commodoreId={pendingMoveCommodore.id}
-                        state={pendingMoveCommodore.running ? "running" : "idle"}
-                        size={18}
-                        label=""
-                        decorative
-                      />
+                      <BoardCommodoreAvatar commodore={pendingMoveCommodore} state={pendingMoveCommodore.running ? "running" : "idle"} size={18} />
                       <span className="command-board-move-bar-title">
                         {pendingMoveCommodore.name} · {presentedMove.label}
                       </span>
+                      <MachineMark commodore={pendingMoveCommodore} />
                       <span className="command-board-move-bar-route">
                         {t(COMMAND_BOARD_COLUMNS.find((c) => c.id === presentedMove.from)!.labelKey)} → {t(COMMAND_BOARD_COLUMNS.find((c) => c.id === presentedMove.to)!.labelKey)}
                       </span>
@@ -2672,7 +2685,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                 if (event.target === event.currentTarget) setPersonHoldMove(null);
               }}
             >
-              <PersonHoldMoveModal
+              <ServerScope server={personHoldMoveItem.server}><PersonHoldMoveModal
                 item={personHoldMoveItem}
                 commodore={personHoldMoveCommodore}
                 tone={toneOf(commodoreAvatarKey(personHoldMoveCommodore.id))}
@@ -2685,7 +2698,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                   handleOpenObjectiveChat(personHoldMoveItem.commodoreId, personHoldMoveItem.id);
                 }}
                 onClose={() => setPersonHoldMove(null)}
-              />
+              /></ServerScope>
             </div>
           ) : null}
         </>
@@ -2695,10 +2708,10 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
         <CreateObjectivePromptModal
           layerRef={modalLayerRef}
           motion={createMotion}
-          commodores={board.commodores}
-          initialCommodoreId={modal?.defaultCommodoreId ?? board.commodores[0]?.id ?? ""}
+          commodores={reachable}
+          initialCommodoreId={modal?.defaultCommodoreId ?? reachable[0]?.id ?? ""}
           place="create"
-          server={activeServer}
+          server={boardServer}
           onClose={() => setModal(null)}
           onSent={handleObjectiveSent}
         />
@@ -2715,7 +2728,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
             setModal(null);
             showToast({
               text: t("commandBoard.toast.sentBatch", { n: itemCount, count: commodoreCount }),
-              action: { label: t("commandBoard.batch.archive"), run: openArchive },
+              ...archiveAction(doneVisible),
             });
           }}
         />
@@ -2757,9 +2770,8 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
           <ColumnSplitDivider label={t("commandBoard.sheet.resize")} split={detailWidth} className="command-board-dock-divider" />
           <div className="command-board-dock-panel">
             <PanelFadeSwitch>
-              <CommandBoardCardSheet
+              <ServerScope key={desktopSheet.presented.card.id} server={desktopSheet.presented.card.server}><CommandBoardCardSheet
                 closing={desktopSheet.closing}
-                key={desktopSheet.presented.card.id}
                 item={desktopSheet.presented.card}
                 decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
                 conversationRequest={conversationRequest}
@@ -2809,7 +2821,7 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
                     )}
                   </>
                 )}
-              />
+              /></ServerScope>
             </PanelFadeSwitch>
           </div>
         </div>
@@ -2821,7 +2833,11 @@ export function CommandBoardStage({ navigation, visible = true }: { readonly nav
 }
 
 /** 모바일 지휘판(아바타 사령관 필터 + 움직이는 밑줄 상태 탭 + 좌우 슬라이드 심리스 목록 + 모바일 상세 시트). */
-export function MobileCommandBoard({
+export function MobileCommandBoard(props: ComponentProps<typeof FleetMobileCommandBoard>) {
+  return <FlowFleetScope><FleetMobileCommandBoard {...props} /></FlowFleetScope>;
+}
+
+function FleetMobileCommandBoard({
   initialCommodoreId = null,
   onOpenObjective,
 }: {
@@ -2830,7 +2846,7 @@ export function MobileCommandBoard({
 }) {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const activeServer = useOptionalActiveServerStore();
+  const boardServer = useFleetLead();
   const store = useCommandBoardState();
   const board = useCommandBoardData(true);
   const toneOf = useAvatarToneOf();
@@ -2852,7 +2868,7 @@ export function MobileCommandBoard({
   const pendingFilterChangeRef = useRef(false);
   const filterAnimsRef = useRef(new Set<Animation>());
   const tabFadeAnimRef = useRef<Animation | null>(null);
-  const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
+  const { beginDispatch, dispatchFor } = useCardDispatches(boardServer, store.moves);
   const [toast, setToast] = useState<string | null>(null);
   const [renderedToast, setRenderedToast] = useState<string | null>(null);
   const mobileToastMotion = usePresenceMotion(toast !== null);
@@ -3163,9 +3179,9 @@ export function MobileCommandBoard({
               onClick={() => selectCommodoreFilter(isActive ? null : comm.id)}
             >
               <span className="command-board-mobile-avatar-ring">
-                <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={34} label="" decorative />
+                <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={34} />
               </span>
-              <span className="command-board-mobile-pill-label">{comm.name}</span>
+              <span className="command-board-mobile-pill-label">{comm.name}<MachineMark commodore={comm} /></span>
             </button>
           );
         })}
@@ -3237,8 +3253,7 @@ export function MobileCommandBoard({
                   if (!comm) return null;
                   const pendingDispatch = dispatchFor(item);
                   return (
-                    <CommandBoardCard
-                      key={item.id}
+                    <ServerScope key={item.id} server={item.server}><CommandBoardCard
                       query=""
                       asks={[]}
                       item={item}
@@ -3256,7 +3271,7 @@ export function MobileCommandBoard({
                         setDecisionTarget(target === "criteria" || target === "review" || target === "followup" ? target : undefined);
                         setSelectedCardId(item.id);
                       }}
-                    />
+                    /></ServerScope>
                   );
                 }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
               </div>
@@ -3280,8 +3295,7 @@ export function MobileCommandBoard({
             className="command-board-sheet-panel"
             onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
           >
-            <CommandBoardCardSheet
-              key={mobileSheet.presented.card.id}
+            <ServerScope key={mobileSheet.presented.card.id} server={mobileSheet.presented.card.server}><CommandBoardCardSheet
               item={mobileSheet.presented.card}
               decisionTarget={decisionTarget}
               objectiveId={mobileSheet.presented.card.id}
@@ -3302,7 +3316,7 @@ export function MobileCommandBoard({
                 if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: targetCommodore.name }));
                 setToast(null);
                 try {
-                  const receipt = await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, value);
+                  const receipt = await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, value, targetCard.server);
                   finish(true, receipt);
                   const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
                   setRenderedToast(sentText);
@@ -3312,7 +3326,7 @@ export function MobileCommandBoard({
                   throw caught;
                 }
               }}
-            />
+            /></ServerScope>
           </div>
         </div>
       ) : null}
@@ -3921,9 +3935,10 @@ function CommandBoardCard({
           {showFooterLane ? (
             <span className="command-board-card-owner">
               <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
-                <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
+                <BoardCommodoreAvatar commodore={commodore} state={commodore.running ? "running" : "idle"} size={18} />
               </span>
               <span className="command-board-card-owner-name">{boardMatch(commodore.name, query)}</span>
+              <MachineMark commodore={commodore} />
             </span>
           ) : null}
 
@@ -4100,7 +4115,7 @@ function CommandBoardQuickTray({
     submitting.current = true;
     const tray = trayRef.current;
     const focusWasInside = tray?.contains(document.activeElement) === true;
-    const stillOpen = () => tray?.isConnected && tray.dataset.motionState === "open" && server === getActiveServer();
+    const stillOpen = () => tray?.isConnected && tray.dataset.motionState === "open" && isServerLive(server);
     setError(null);
     try {
       const unchanged = await draft.send(onDispatch, preset);
@@ -4280,7 +4295,7 @@ function useObjectivePrompt({ commodores, initialCommodoreId, place, server, onC
     setSending(true);
     setError(null);
     try {
-      const receipt = await messageCommodore(selected.id, prefix + text.trim());
+      const receipt = await messageCommodore(selected.id, prefix + text.trim(), undefined, undefined, selected.server ? { server: selected.server } : undefined);
       if (inputRef.current?.isConnected) close();
       else saveGoalDraft(place, null, server);
       onSent(selected.id, receipt, text.trim(), intent);
@@ -4366,8 +4381,9 @@ function GoalCommodorePicker({ commodores, selected, disabled, open, setOpen, on
       >
         {selected ? (
           <>
-            <CommodoreAvatar commodoreId={selected.id} state={selected.running ? "running" : "idle"} size={16} label="" decorative />
+            <BoardCommodoreAvatar commodore={selected} state={selected.running ? "running" : "idle"} size={16} />
             <span className="command-board-quick-add-comm-name">{selected.name}</span>
+            <MachineMark commodore={selected} />
           </>
         ) : t("commandBoard.create.commodoreLabel")}
         <ChevronGlyph direction="down" />
@@ -4386,8 +4402,9 @@ function GoalCommodorePicker({ commodores, selected, disabled, open, setOpen, on
                 onPick(comm.id);
               }}
             >
-              <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={16} label="" decorative />
+              <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={16} />
               <span className="command-board-popover-item-name">{comm.name}</span>
+              <MachineMark commodore={comm} />
             </button>
           ))}
         </div>
@@ -4461,14 +4478,15 @@ export function GoalComposer({ commodoreId, server, onClose }: {
   readonly onClose: () => void;
 }) {
   const t = useT();
-  const { commodores } = useCommandBoardData(true);
+  const board = useCommandBoardData(true);
+  const commodores = useMemo(() => board.commodores.filter((comm) => !comm.off), [board.commodores]);
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
     return () => { here.current = false; };
   }, []);
   return commodores.length === 0 ? null : (
-    <GoalComposerForm
+    <FlowFleetScope><GoalComposerForm
       place="create"
       commodores={commodores}
       initialCommodoreId={commodores.find((comm) => comm.id === commodoreId)?.id ?? commodores[0]!.id}
@@ -4477,7 +4495,7 @@ export function GoalComposer({ commodoreId, server, onClose }: {
       // 보내는 사이 그만두거나 창을 닫았으면 플로우를 띄우지 않는다.
       onSent={(id, receipt, text, intent) => { if (here.current) showSentGoal({ commodoreId: id, receipt, text, intent }, server); }}
       label={t("commandBoard.newObjectiveShort")}
-    />
+    /></FlowFleetScope>
   );
 }
 
@@ -4567,13 +4585,7 @@ function PersonHoldMoveModal({
       <div className="command-board-hold-head">
         <div className="command-board-hold-head-main">
           <div className="command-board-move-bar-who">
-            <CommodoreAvatar
-              commodoreId={commodore.id}
-              state={commodore.running ? "running" : "idle"}
-              size={18}
-              label=""
-              decorative
-            />
+            <BoardCommodoreAvatar commodore={commodore} state={commodore.running ? "running" : "idle"} size={18} />
             <span className="command-board-move-bar-title">{t("commandBoard.move.personHoldTitle")}</span>
             {fromCol && toCol ? (
               <span className="command-board-move-bar-route">
@@ -4685,8 +4697,9 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
                   style={{ "--cb-tone-ink": `var(--id-${tone})` } as CSSProperties}
                   onClick={() => setCommodoreId(comm.id)}
                 >
-                  <CommodoreAvatar commodoreId={comm.id} state={comm.running ? "running" : "idle"} size={16} label="" decorative />
+                  <BoardCommodoreAvatar commodore={comm} state={comm.running ? "running" : "idle"} size={16} />
                   <span>{comm.name}</span>
+                  <MachineMark commodore={comm} />
                 </button>
               );
             })}

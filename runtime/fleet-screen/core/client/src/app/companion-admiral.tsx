@@ -13,6 +13,7 @@ import { requestServerJump } from "../runtime/server-navigation.js";
 import { FleetLeadScope } from "../runtime/fleet-lead-scope.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { useFleetLead } from "../runtime/fleet-lead.js";
+import { standWithCommodore } from "../integration/fleet-machines.js";
 import { showLeadAdmiral } from "../integration/fleet-lead-view.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
@@ -215,7 +216,10 @@ function CompanionAdmiralStageContent({
     closeCommandBoard();
     if (!id) selectAdmiral();
     else if (partners.some((candidate) => candidate.id === id && candidate.members)) openTaskforce(id);
-    else openCommodoreConversation(id, { openSingleReview: fromQuestion });
+    else {
+      standWithCommodore(id);
+      openCommodoreConversation(id, { openSingleReview: fromQuestion });
+    }
     setNoticeFocus(null);
     cancelFocus.current = focusPartnerComposer(stage);
   }, [partners, stage]);
@@ -259,6 +263,12 @@ function CompanionAdmiralStageContent({
   const openCommander = useCallback((objectiveId: string, owner?: string | null): void => {
     afterComposition(() => {
       if (getActiveServer() !== server) return;
+      if (owner) standWithCommodore(owner);
+      if (getActiveServer() !== server) {
+        // 다른 머신의 지휘관이다. 그 머신의 대화창이 서면서 플로우를 비켜 두고 돌아올 자리를 적는다.
+        openCommanderConversation(owner ?? "", objectiveId);
+        return;
+      }
       if (isCommandBoardOpen()) {
         setFlowReturn({ objectiveId, direct: isCommandBoardDirect() });
         closeCommandBoard();

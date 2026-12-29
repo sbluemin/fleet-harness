@@ -190,7 +190,7 @@ export function loadPluginCatalog(force = false, targetServer?: ServerStore | nu
   bucket.inflight = pending;
   bucket.inflightSwitchEpoch = startedSwitchEpoch;
   setCatalogInBucket(bucket, server, { loading: true });
-  void postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {})
+  void postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {}, server)
     .then(
       (view) => {
         if (bucket.disposed || generation !== bucket.generation) return;
@@ -423,8 +423,7 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words[1]!)).toUpperCase();
 }
 
-export function resolvePluginMediaUrl(path: string): string {
-  const server = getActiveServer();
+export function resolvePluginMediaUrl(path: string, server: ServerStore | null = getActiveServer()): string {
   return server ? server.mediaUrl(path) : path;
 }
 

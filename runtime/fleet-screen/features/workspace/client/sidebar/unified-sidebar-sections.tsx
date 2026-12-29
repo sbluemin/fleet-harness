@@ -24,7 +24,7 @@ import { refreshServerAttentionRoster, useServerAttention } from "../../../../co
 import { isManagedTransitioningState, managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { useFleets } from "../../../../core/client/src/runtime/fleets.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { IDENTITY_TONES } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { MachineGlyph, machineTag, unifiedMachineTone } from "./machine-mark.js";
 import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -74,13 +74,6 @@ function parseUnifiedRowKey(key: string): UnifiedSidebarRef | null {
   const index = key.indexOf("\n");
   if (index <= 0 || index === key.length - 1) return null;
   return { consoleId: key.slice(0, index), commodoreId: key.slice(index + 1) };
-}
-
-/** 머신 칩의 색 — 같은 보는 컴퓨터에서는 같은 머신이 늘 같은 톤으로 선다. 테마를 아는 기존 토큰만 쓴다. */
-export function unifiedMachineTone(consoleId: string): string {
-  let hash = 0;
-  for (let index = 0; index < consoleId.length; index += 1) hash = (hash * 31 + consoleId.charCodeAt(index)) | 0;
-  return IDENTITY_TONES[Math.abs(hash) % IDENTITY_TONES.length]!;
 }
 
 interface UnifiedDragState {
@@ -580,10 +573,7 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
       onOpen(event.currentTarget);
     }}>
     {/* 접힌 상태에서도 머신 톤과 「어느 머신」이라는 신호만 남기는 화면 글리프. 접근 이름은 aria-label이 읽는다. */}
-    <svg className="unified-machine-chip-glyph" viewBox="0 0 12 12" aria-hidden="true">
-      <rect x="1.2" y="1.8" width="9.6" height="6.4" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M4 10.4h4M6 8.2v2.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
+    <MachineGlyph className="unified-machine-chip-glyph" />
     <span className="unified-machine-chip-label">{machine}</span>
   </button>;
 }
@@ -801,10 +791,4 @@ export function ConsoleManagementPopover({ store, anchor, opener, onClose }: {
   return <SectionMenu anchor={anchor} opener={opener} label={label} focusFirst={false} onClose={onClose} dialog>
     <ConsoleManagementSurface key={store.id} store={store} onClose={onClose} />
   </SectionMenu>;
-}
-
-/** 이 앱이 관리하는 콘솔에 닿는 길. 이 컴퓨터와 링크로 연결한 콘솔에는 표지가 없다. */
-function machineTag(store: ServerStore, t: ReturnType<typeof useT>): string | null {
-  const path = store.connection.accessPath;
-  return path === "wsl" ? t("chrome.consoles.wslTag") : path === "ssh" ? t("chrome.consoles.sshTag") : null;
 }

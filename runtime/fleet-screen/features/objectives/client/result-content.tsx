@@ -361,14 +361,14 @@ export function SharedFileTextContent({
             { signal: controller.signal },
             originStore,
           );
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
           if (!response.ok) {
             const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
             setError(code);
             return;
           }
           const chunk = (await response.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
           const decoder = new TextDecoder("utf-8", { fatal: false });
           decoderRef.current = decoder;
           setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
@@ -381,20 +381,20 @@ export function SharedFileTextContent({
           { signal: controller.signal },
           originStore,
         );
-        if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+        if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
         if (response.status === 413) {
           const chunkResp = await requestServer(
             sharedChunkUrl(objectiveId, entry.path, 0),
             { signal: controller.signal },
             originStore,
           );
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
           if (!chunkResp.ok) {
             setError(`http_${chunkResp.status}`);
             return;
           }
           const chunk = (await chunkResp.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+          if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
           const decoder = new TextDecoder("utf-8", { fatal: false });
           decoderRef.current = decoder;
           setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
@@ -408,10 +408,10 @@ export function SharedFileTextContent({
           return;
         }
         const body = await response.text();
-        if (controller.signal.aborted || loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+        if (controller.signal.aborted || loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
         setText(body);
       } catch (err: unknown) {
-        if (!controller.signal.aborted && loadGen === loadGenRef.current && originStore === getActiveServer() && !isConnectionSwitchedError(err) && !isNoActiveConnectionError(err)) {
+        if (!controller.signal.aborted && loadGen === loadGenRef.current && isServerLive(originStore) && !isConnectionSwitchedError(err) && !isNoActiveConnectionError(err)) {
           setError("network");
         }
       }
@@ -427,14 +427,14 @@ export function SharedFileTextContent({
     setLoadingMore(true);
     void requestServer(sharedChunkUrl(objectiveId, entry.path, nextOffset, version), undefined, originStore)
       .then(async (response) => {
-        if (loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+        if (loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code);
           return;
         }
         const chunk = (await response.json()) as SharedFileChunk;
-        if (loadGen !== loadGenRef.current || originStore !== getActiveServer()) return;
+        if (loadGen !== loadGenRef.current || !isServerLive(originStore)) return;
         const decoder = decoderRef.current ?? new TextDecoder("utf-8", { fatal: false });
         decoderRef.current = decoder;
         const decoded = decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null });

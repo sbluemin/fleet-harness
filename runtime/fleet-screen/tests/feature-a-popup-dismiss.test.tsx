@@ -87,6 +87,7 @@ vi.mock("../features/workspace/client/command-board/command-board-data.js", asyn
         },
       ],
       counts: { fresh: 1, active: 0, review: 0, done: 0, overdue: 0, totalOpen: 1 },
+      offMachines: [],
     }),
     useCommandBoardBadgeCounts: () => ({ fresh: 1, active: 0, review: 0, done: 0, overdue: 0, totalOpen: 1 }),
   };

@@ -22,6 +22,7 @@ import { useFeatureRegistry } from "../../../../core/client/src/integration/feat
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { CaptionTipHost, CaptionWorldGlyph } from "../components/caption-actions.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { standOn } from "../../../../core/client/src/integration/fleet-machines.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
@@ -76,13 +77,12 @@ import { MemberRoster } from "../../../objectives/client/member-roster.js";
 import { LinkText, useObjectiveBriefOpenLink } from "../../../objectives/client/link-text.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "../../../objectives/client/objective-avatar.js";
 import {
-  applyObjectiveResponse,
   findAnyObjective,
   loadObjective,
   objectivesApi,
-  post,
   subscribeObjectiveOrFinished,
   useObjectiveSummaries,
+  writeObjective,
 } from "../../../objectives/client/objectives-state.js";
 import {
   absolute,
@@ -352,16 +352,17 @@ export interface CommandBoardCardSheetProps {
 export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
   const { objectiveId, item, language, hideBack = false, headerAction, backLabel, onClose } = props;
   const t = useT();
-  const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const readLive = useCallback(() => findAnyObjective(objectiveId, server), [objectiveId, server]);
   const live = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
   const objective = live ?? item?.objective;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!objectivesApi()) return;
     let active = true;
-    void loadObjective(objectiveId).catch(() => { if (active) setFailed(true); });
+    void loadObjective(objectiveId, server).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [objectiveId]);
+  }, [objectiveId, server]);
   if (!objective || objective.removed) {
     return (
       <CommandBoardSheetFrame
@@ -632,11 +633,12 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
   const t = useT();
   const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
   const here = useContext(InPlaceNavigationContext);
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
   const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
     setStatus("loading");
     const opened = await openTaskforceRequest(
-      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here?.openTaskforce,
+      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here ? (id, at) => { standOn(server); here.openTaskforce(id, at); } : undefined, server,
     );
     setStatus(opened ? "idle" : "failed");
   };
@@ -960,47 +962,31 @@ function ObjectiveDetailBody({
       if (flow) flow.openObjective(target.commodoreId, target.id);
       else goToObjective(target.id, target.theaterId, Boolean(target.done));
     };
-    const cached = findAnyObjective(targetId);
+    const cached = findAnyObjective(targetId, activeServer ?? undefined);
     if (cached) {
       navigateTo(cached);
       return;
     }
-    void loadObjective(targetId).then(navigateTo).catch(() => undefined);
-  }, [flow, here, item, onClose, onSelectObjective]);
+    void loadObjective(targetId, activeServer ?? undefined).then(navigateTo).catch(() => undefined);
+  }, [activeServer, flow, here, item, onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
-    if (criteriaBusy) return;
-    const api = objectivesApi();
-    if (!api) return;
+    if (criteriaBusy || !objectivesApi()) return;
     setCriteriaBusy(true);
     setCriteriaError(null);
     try {
-      const result = await post<{ objective?: Objective }>(api, path, {
-        objectiveId: objective.id,
-        language,
-        ...body,
-      });
-      if (result?.objective) applyObjectiveResponse(result.objective);
+      await writeObjective(path, { objectiveId: objective.id, language, ...body }, activeServer ?? undefined);
     } catch (caught: unknown) {
       setCriteriaError(ot("objectives.band.failedAction", { reason: bandReason(ot, caught) }));
     } finally {
       setCriteriaBusy(false);
     }
-  }, [criteriaBusy, language, objective.id, ot]);
+  }, [activeServer, criteriaBusy, language, objective.id, ot]);
 
   const handleRetryFollowup = useCallback((batchId: string, candidateId: string) => {
-    const api = objectivesApi();
-    if (!api) return;
-    void post<{ objective?: Objective }>(api, "/followup/retry", {
-      objectiveId: objective.id,
-      batchId,
-      candidateId,
-      language,
-    }).then((result) => {
-      if (result?.objective) applyObjectiveResponse(result.objective);
-    }).catch(() => undefined);
-  }, [language, objective.id]);
+    void writeObjective("/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }, activeServer ?? undefined).catch(() => undefined);
+  }, [activeServer, language, objective.id]);
 
   const toggleMissionRecords = useCallback((missionId: string) => {
     setExpandedMissionRecords((prev) => {
@@ -1013,12 +999,9 @@ function ObjectiveDetailBody({
 
   const [memberError, setMemberError] = useState<string | null>(null);
   const requestMemberChange = async (path: string, body: Record<string, unknown>) => {
-    const api = objectivesApi();
-    if (!api) return null;
+    if (!objectivesApi()) return null;
     setMemberError(null);
-    const response = await post<{ objective?: Objective }>(api, path, { ...body, language });
-    if (response.objective) applyObjectiveResponse(response.objective);
-    return response;
+    return writeObjective<{ objective?: Objective }>(path, { ...body, language }, activeServer ?? undefined);
   };
 
   const activePreviewKey = inlinePreviewKey(inlinePreview);
@@ -1189,6 +1172,7 @@ function ObjectiveDetailBody({
     stopReveal();
     viewerOpenRef.current = true;
     return {
+      server: activeServer,
       ...(syncInline ? {
         onSelectResult: (id: string) => {
           latestKey = `result:${id}`;

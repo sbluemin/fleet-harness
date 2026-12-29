@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { GlobalPluginReach, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { useOtherServer, useOtherServerValue } from "../../../core/client/src/runtime/other-server.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { COMMODORE_CHANNEL, postCommodorePlugins } from "./commodore-state.js";
 
@@ -56,10 +58,13 @@ export function loadGlobalPlugins(): Promise<void> {
   inflight = pending;
   return pending;
 }
+const fetchGlobalPlugins = (server: ServerStore) => postCommodorePlugins<GlobalPluginsView>("/commodore/plugins/global/list", {}, server);
 export function useGlobalPlugins(): GlobalPluginsState {
+  const other = useOtherServer();
+  const theirs = useOtherServerValue(other, fetchGlobalPlugins);
   const snapshot = useSyncExternalStore(subscribe, () => state, () => state);
   useEffect(() => { void loadGlobalPlugins(); }, []);
-  return snapshot;
+  return other ? { view: theirs, error: null } : snapshot;
 }
 export async function setGlobalPlugin(pluginId: string, installed: boolean, trusted = false): Promise<void> {
   const gen = switchGeneration;

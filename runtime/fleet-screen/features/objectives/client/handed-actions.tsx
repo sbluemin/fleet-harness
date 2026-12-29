@@ -2,6 +2,7 @@ import { useContext, useSyncExternalStore, type ReactNode } from "react";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { MAX_RETURN_ANNOTATION, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import { CommodoreLinkNavigation } from "../../commodore/client/commodore-link-navigation.js";
 import type { getT } from "./i18n/index.js";
@@ -61,6 +62,7 @@ export function HandedActions({ objectiveId, target, busy, error, hint, t, onRun
   readonly onRun: (work: () => Promise<void>) => void;
   readonly children: ReactNode;
 }) {
+  const server = useOptionalActiveServerStore() ?? undefined;
   const drafts = returnDrafts.useActive();
   const key = drafts.keyOf(objectiveId, target);
   const read = () => drafts.read(key);
@@ -99,7 +101,7 @@ export function HandedActions({ objectiveId, target, busy, error, hint, t, onRun
           <>
             <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => setAnnotation(null)}>{t("objectives.link.cancel")}</button>
             <button type="button" className="group-card-send" disabled={busy} onClick={() => onRun(async () => {
-              await returnPersonHold(objectiveId, target, annotation);
+              await returnPersonHold(objectiveId, target, annotation, server);
               setAnnotation(null);
             })}>{mobile ? t("objectives.review.confirm") : label}</button>
           </>

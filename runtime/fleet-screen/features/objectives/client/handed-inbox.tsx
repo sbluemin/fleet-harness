@@ -9,6 +9,8 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, reviewSubKey, steeredEdits } from "./followups.js";
@@ -16,7 +18,7 @@ import { HandedActions } from "./handed-actions.js";
 import { getT } from "./i18n/index.js";
 import { ReviewSummary, reviewInfo } from "./swarm-review.js";
 import { LinkText } from "./link-text.js";
-import { applyObjectiveResponse, ENDED_HOLD_CODE, findAnyObjective, objectivesApi, personHoldEnded, post, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { ENDED_HOLD_CODE, findAnyObjective, personHoldEnded, subscribeObjectiveOrFinished, writeObjective } from "./objectives-state.js";
 
 export function HandedInboxDetail({ objectiveId, kind, language, onEnded, summaryShown = false }: {
   readonly summaryShown?: boolean;
@@ -26,7 +28,8 @@ export function HandedInboxDetail({ objectiveId, kind, language, onEnded, summar
   /** 다른 곳에서 먼저 끝난 항목을 처리했다 — 카드는 곧 걷히므로 부르는 표면이 말한다. */
   readonly onEnded?: (() => void) | undefined;
 }) {
-  const read = () => findAnyObjective(objectiveId);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const read = () => findAnyObjective(objectiveId, server);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   if (!objective || objective.removed || !livePersonHold(objective, kind)) return null;
   return kind === "criteria"
@@ -34,11 +37,8 @@ export function HandedInboxDetail({ objectiveId, kind, language, onEnded, summar
     : <ReviewDetail summaryShown={summaryShown} objective={objective} language={language} onEnded={onEnded} />;
 }
 
-async function holdPost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>): Promise<void> {
-  const api = objectivesApi();
-  if (!api) throw new Error("objectives_unavailable");
-  const result = await post<{ objective?: Objective; repeated?: boolean }>(api, path, { objectiveId, language, ...body });
-  if (result?.objective) applyObjectiveResponse(result.objective);
+async function holdPost(objectiveId: string, language: ConsoleLocale, path: string, body: Record<string, unknown>, server: ServerStore | undefined): Promise<void> {
+  const result = await writeObjective<{ objective?: Objective; repeated?: boolean }>(path, { objectiveId, language, ...body }, server);
   if (result?.repeated) throw new Error(ENDED_HOLD_CODE);
 }
 
@@ -53,7 +53,8 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
   readonly language: ConsoleLocale;
   readonly onFailed: (error: unknown) => void;
 }) {
-  const read = () => findAnyObjective(objectiveId);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const read = () => findAnyObjective(objectiveId, server);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const t = getT(language);
   const [busy, setBusy] = useState(false);
@@ -75,8 +76,8 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
   const run = () => {
     if (busy) return;
     setBusy(true);
-    void holdPost(objectiveId, language, path, body)
-      .catch(async (failure: unknown) => onFailed(await personHoldEnded(objectiveId, kind) ? new Error(ENDED_HOLD_CODE) : failure))
+    void holdPost(objectiveId, language, path, body, server)
+      .catch(async (failure: unknown) => onFailed(await personHoldEnded(objectiveId, kind, server) ? new Error(ENDED_HOLD_CODE) : failure))
       .finally(() => setBusy(false));
   };
   return (
@@ -89,11 +90,12 @@ export function HandedInboxQuick({ objectiveId, kind, language, onFailed }: {
 
 function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Exclude<PersonHoldTarget, "followup">, onEnded: (() => void) | undefined) {
   const t = getT(language);
+  const server = useOptionalActiveServerStore() ?? undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { setError(null); }, [objectiveId, target]);
   const run = async (path: string, body: Record<string, unknown>) => {
-    await holdPost(objectiveId, language, path, body);
+    await holdPost(objectiveId, language, path, body, server);
   };
   const guarded = (work: () => Promise<void>) => {
     if (busy) return;
@@ -101,7 +103,7 @@ function useHoldActions(objectiveId: string, language: ConsoleLocale, target: Ex
     setError(null);
     void work()
       .catch(async (failure: unknown) => {
-        if (onEnded && await personHoldEnded(objectiveId, target)) onEnded();
+        if (onEnded && await personHoldEnded(objectiveId, target, server)) onEnded();
         else setError(t("objectives.band.failedAction", { reason: bandReason(t, failure) }));
       })
       .finally(() => setBusy(false));

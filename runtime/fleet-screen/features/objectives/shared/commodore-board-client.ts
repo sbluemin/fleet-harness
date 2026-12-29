@@ -1,5 +1,6 @@
 import type { ExecutionMode, VoyageCriterionFields } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ConversationConsultReply } from "../../execution/shared/conversation/types.js";
 
 /** 사람에게 넘긴 대기 항목 — 목록 한 줄에 필요한 것만. 처리 UI는 `renderInboxDetail`이 그린다. */
@@ -68,12 +69,13 @@ export interface CommodoreBoardSnapshot {
 export interface CommodoreBoardClient {
   /** 사령관 요청이 인가된 서버에 닿았다 — 보드의 일시 조회 게이트도 같은 연결 증거를 받는다. */
   serverReached(): void;
-  read(commodoreId: string): CommodoreBoardSnapshot;
+  /** `server`를 주면 화면의 서버 대신 그 머신에서 읽는다. */
+  read(commodoreId: string, server?: ServerStore): CommodoreBoardSnapshot;
   subscribe(listener: () => void): () => void;
-  finished(commodoreId: string): readonly CommodoreBoardObjective[];
-  finishedLoaded(commodoreId: string): boolean;
-  findFinished(id: string): CommodoreBoardObjective | null;
-  loadFinished(commodoreId: string): void;
+  finished(commodoreId: string, server?: ServerStore): readonly CommodoreBoardObjective[];
+  finishedLoaded(commodoreId: string, server?: ServerStore): boolean;
+  findFinished(id: string, server?: ServerStore): CommodoreBoardObjective | null;
+  loadFinished(commodoreId: string, server?: ServerStore): void;
   subscribeFinished(listener: () => void): () => void;
   openObjective(objectiveId: string, theaterId: string, done?: boolean): void;
   openObjectiveFromCluster(theaterId?: string, objectiveId?: string): void;

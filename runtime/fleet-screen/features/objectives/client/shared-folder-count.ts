@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
-import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { sharedListUrl } from "./file-urls.js";
 
@@ -107,7 +108,7 @@ export function useSharedFolder(objective: Objective | null, open: boolean): { r
   useEffect(() => {
     if (!open || !objectiveId || !server) return;
     let disposed = false;
-    const isCurrent = () => !disposed && server === getActiveServer();
+    const isCurrent = () => !disposed && isServerLive(server);
     let displayed: SharedFolderList | null = null;
     let request: AbortController | null = null;
     let dirty = false;
@@ -139,11 +140,12 @@ export function useSharedFolder(objective: Objective | null, open: boolean): { r
       } while (dirty && isCurrent());
       request = null;
     };
-    const offUpdate = subscribeConsoleChannel(OBJECTIVE_CHANNEL, (payload) => {
+    const offUpdate = subscribeLiveConsoleChannel(OBJECTIVE_CHANNEL, (payload, origin) => {
+      if (origin !== server) return;
       const event = payload as ObjectiveEvent | null;
       if (event?.op === "upsert" && event.objectiveId === objectiveId) void refresh();
     });
-    const offReconnect = subscribeConsoleReconnect(refresh);
+    const offReconnect = subscribeLiveConsoleReconnect((origin) => { if (origin === server) void refresh(); });
     void refresh();
     return () => {
       disposed = true;

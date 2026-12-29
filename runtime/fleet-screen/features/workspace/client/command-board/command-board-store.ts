@@ -3,7 +3,8 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { type DeliveryDraft, DeliveryDismissed, DeliveryReturned, messageDelivery } from "../../../execution/client/composer-primitives/message-delivery.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { fleetLeadOf, getFleetLead, useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardColumnId, CommandBoardPendingDispatch } from "./command-board-data.js";
 import type { CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
@@ -17,7 +18,8 @@ import { setContextFlyout } from "../conversation/context-rail/store.js";
  * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
  * `bindFlowWindow`로 묶인 쪽이 맡는다.
  *
- * - `open`·`selectedCommodores`는 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
+ * - 플로우는 함대에 하나다. `open`·`selectedCommodores` 등은 어느 머신을 보고 있든 대표의 `ServerStore.retain("workspace:command-board")`에 보존한다.
+ * - 카드에 쓰던 글(`getQuickDraft`)만 그 사령관이 사는 머신에 둔다. 그 머신의 대화와 같은 초안이고, 거기로 보낸다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
  */
 
@@ -202,7 +204,7 @@ function createQuickDraft(key: string, server: ServerStore | null) {
 }
 
 export function getQuickDraft(key: string, server: ServerStore | null) {
-  const drafts = resolveBucket(server).quickDrafts;
+  const drafts = commandBoardBucket.current(server).quickDrafts;
   let draft = drafts.get(key);
   if (!draft) {
     draft = createQuickDraft(key, server);
@@ -276,7 +278,7 @@ export function showSentGoal(sent: SentGoal, server: ServerStore | null): void {
   const bucket = resolveBucket(server);
   bucket.sentGoal = sent;
   bucket.column = sent.intent === "run" ? "active" : "fresh";
-  if (server !== getActiveServer()) return;
+  if (bucket.server !== getFleetLead()) return;
   updateBucket(bucket, { selectedCardId: null, resumeReview: null });
   setCommandBoardViewMode("unified");
   openCommandBoard({ clearCommodoreFilter: bucket.selectedCommodores.size > 0 && !bucket.selectedCommodores.has(sent.commodoreId) });
@@ -395,8 +397,9 @@ const commandBoardBucket = createServerBucket<CommandBoardBucket>({
 });
 const listeners = new Set<() => void>();
 
+/** 어느 머신으로 물어도 그 함대의 보드 하나다. */
 function resolveBucket(target?: ServerStore | null): CommandBoardBucket {
-  return commandBoardBucket.current(target);
+  return commandBoardBucket.current(target ? fleetLeadOf(target) : target === null ? null : getFleetLead());
 }
 
 function readBucketSnapshot(bucket: CommandBoardBucket): CommandBoardStoreState {
@@ -433,12 +436,13 @@ function updateBucket(
   if (patch.expandedDone !== undefined) bucket.expandedDone = patch.expandedDone;
   if (patch.selectedCardId !== undefined) bucket.selectedCardId = patch.selectedCardId;
   bucket.snapshot = makeSnapshot(bucket);
-  if (bucket.server === getActiveServer()) emit();
+  if (bucket.server === getFleetLead()) emit();
 }
 
 commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
-  if (flowWindow && previousStore) closeCommandBoard(previousStore);
+  // 같은 함대의 머신으로 옮긴 것이면 플로우는 그대로다. 옮겨 간 대화를 앞에 둘지는 채팅창이 정한다.
+  if (flowWindow && previousStore && (!nextStore || fleetLeadOf(previousStore) !== fleetLeadOf(nextStore))) closeCommandBoard(previousStore);
   emit();
 });
 
@@ -485,7 +489,7 @@ export function subscribeCommandBoard(listener: () => void): () => void {
 }
 
 export function useCommandBoardState(): CommandBoardStoreState {
-  const bucket = commandBoardBucket.useActive();
+  const bucket = resolveBucket(useFleetLead());
   const getSnapshot = useCallback(
     () => readBucketSnapshot(bucket),
     [bucket],
@@ -498,7 +502,7 @@ export function isCommandBoardOpen(targetServer?: ServerStore | null): boolean {
 }
 
 export function useCommandBoardOpen(): boolean {
-  const bucket = commandBoardBucket.useActive();
+  const bucket = resolveBucket(useFleetLead());
   const getSnapshot = useCallback(
     () => bucket.open,
     [bucket],
@@ -516,16 +520,16 @@ export function openCommandBoard(
   options?: { readonly commodoreId?: string; readonly searchQuery?: string; readonly clearCommodoreFilter?: boolean; readonly direct?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
-  const server = targetServer === undefined ? getActiveServer() : targetServer;
-  const bucket = resolveBucket(server);
-  if (server === getActiveServer() && flowWindow?.canShow() === false) return false;
+  const bucket = resolveBucket(targetServer);
+  const inFront = bucket.server === getFleetLead();
+  if (inFront && flowWindow?.canShow() === false) return false;
   const showing = bucket.open && (flowWindow?.isShown() ?? true);
   // 월드나 질문에 답하던 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
   const returning = bucket.suspendedForWorld || bucket.resumeReview !== null;
   if (!bucket.open && !returning) bucket.unifiedOnEntry = false;
   bucket.suspendedForWorld = false;
-  setContextFlyout(null, server);
-  if (server === getActiveServer()) {
+  setContextFlyout(null);
+  if (inFront) {
     const direct = options?.direct ?? (flowWindow !== null && !flowWindow.isShown());
     if (!showing) bucket.direct = direct;
     flowWindow?.show();
@@ -658,10 +662,8 @@ export function suspendCommandBoardForWorld(targetServer?: ServerStore | null): 
 
 /** 더 월드에서 명시적 목적지 없이 콘솔로 나올 때, 직전에 보던 플로우가 있으면 복원한다. */
 export function restoreCommandBoardFromWorld(targetServer?: ServerStore | null): boolean {
-  const server = targetServer === undefined ? getActiveServer() : targetServer;
-  const bucket = resolveBucket(server);
-  if (!bucket.suspendedForWorld) return false;
-  return openCommandBoard(undefined, server);
+  if (!resolveBucket(targetServer).suspendedForWorld) return false;
+  return openCommandBoard(undefined, targetServer);
 }
 
 /** 더 월드 안에서 특정 콘솔 대화·상세·스테이지로 직접 이동할 때 대기 중인 플로우 복귀 표식을 비운다. */
@@ -671,14 +673,13 @@ export function clearCommandBoardWorldReturn(targetServer?: ServerStore | null):
 }
 
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
-  const server = targetServer === undefined ? getActiveServer() : targetServer;
-  const bucket = resolveBucket(server);
+  const bucket = resolveBucket(targetServer);
   if (flowWindow?.canShow() === false) return false;
   if (bucket.open && (flowWindow?.isShown() ?? true)) {
     leaveCommandBoard();
     return true;
   }
-  return openCommandBoard(undefined, server);
+  return openCommandBoard(undefined, targetServer);
 }
 
 export function setCommandBoardViewMode(viewMode: CommandBoardViewMode): void {

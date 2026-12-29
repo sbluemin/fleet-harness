@@ -13,7 +13,8 @@ import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { useExpandedSurfaceDescriptors, useFeatureRegistry } from "../../integration/feature-registry.js";
 import { useObjectiveArchive } from "../../integration/objective-archive.js";
-import { focusObjective, subscribe } from "../../integration/store.js";
+import { standOn } from "../../integration/fleet-machines.js";
+import { focusObjective, getState, subscribe } from "../../integration/store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import { getViewedCommodoreId, getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
@@ -83,7 +84,7 @@ function useMoreToolCards(language: "ko" | "en", includeSearch: boolean): {
   const registry = useFeatureRegistry();
   const attentionRows = useMobileAttentionRows();
   const archiveTotal = useObjectiveArchive().total;
-  const boardCounts = useCommandBoardCounts();
+  const boardCounts = useCommandBoardCounts(true);
   const allSettingsSections = collectPluginSettingsSections(registry.providers, language, t, "mobile");
   const settingsRows = allSettingsSections.filter((section) => section.mobile?.pluginRow !== undefined);
   const modelsSection = allSettingsSections.find((section) => section.id === MODELS_SETTINGS_SECTION_ID && section.mobile?.pluginRow === undefined);
@@ -453,7 +454,6 @@ function MobileToolsSplitPane({
 
 function EmbeddedCommandBoard() {
   const t = useT();
-  const state = useConsoleState();
   useClaimMobileBar({
     variant: "centered",
     title: t("commandBoard.title"),
@@ -464,8 +464,10 @@ function EmbeddedCommandBoard() {
     <MobileCommandBoard
       initialCommodoreId={null}
       onOpenObjective={(item) => {
+        // 돌아올 자리도 옮겨 간 머신의 화면에 적는다.
+        standOn(item.server);
         setMobileReturnDestination({ kind: "plugins" });
-        const record = state.objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
+        const record = getState().objectiveRecords.find((entry) => entry.id === item.id && entry.commodoreId === item.commodoreId);
         if (record) {
           setMobileDestination({ kind: "home" });
           focusObjective(record.id);

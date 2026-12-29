@@ -6,6 +6,7 @@ import {
   splitPluginId,
   type PluginCatalogEntry,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { pluginRefTone } from "../../execution/client/composer-primitives/inline-ref-icons.js";
 import type { ComposerRefTone } from "../../execution/client/composer-primitives/rich-editor-model.js";
 import { useGlobalPlugins } from "./global-plugins.js";
@@ -34,6 +35,7 @@ export function useInstalledComposerPlugins(
 ): readonly InstalledComposerPlugin[] {
   const global = useGlobalPlugins();
   const catalog = usePluginCatalog();
+  const server = useOptionalActiveServerStore() ?? undefined;
 
   const installedIds = useMemo((): readonly string[] => {
     const view = global.view;
@@ -46,8 +48,8 @@ export function useInstalledComposerPlugins(
   // `@` 덱이 열리고 설치된 플러그인이 있을 때만 카탈로그(표시명·설명·아이콘 여부)를 지연 로드한다.
   useEffect(() => {
     if (!active || installedIds.length === 0 || catalog.view !== null) return;
-    void loadPluginCatalog(false);
-  }, [active, installedIds.length, catalog.view]);
+    void loadPluginCatalog(false, server);
+  }, [active, installedIds.length, catalog.view, server]);
 
   return useMemo((): readonly InstalledComposerPlugin[] => {
     if (installedIds.length === 0) return [];
@@ -60,7 +62,7 @@ export function useInstalledComposerPlugins(
       const { plugin, marketplace } = splitPluginId(id);
       const label = entry?.displayName?.trim() || entry?.name?.trim() || plugin || id;
       const description = entry?.description?.trim() || marketplace || "";
-      const iconUrl = entry?.icon ? resolvePluginMediaUrl(pluginIconPath(id)) : undefined;
+      const iconUrl = entry?.icon ? resolvePluginMediaUrl(pluginIconPath(id), server) : undefined;
       return {
         id,
         label,
@@ -69,15 +71,16 @@ export function useInstalledComposerPlugins(
         tone: pluginRefTone(id),
       };
     });
-  }, [installedIds, catalog.view]);
+  }, [installedIds, catalog.view, server]);
 }
 
 /** 말풍선·정적 토큰 렌더링에서 플러그인 id 의 아이콘 URL 을 조회한다(카탈로그가 로드된 경우). */
 export function useComposerPluginIconUrl(pluginId: string | null): string | undefined {
   const catalog = usePluginCatalog();
+  const server = useOptionalActiveServerStore() ?? undefined;
   return useMemo(() => {
     if (!pluginId) return undefined;
     const entry = catalog.view?.plugins.find((candidate) => candidate.id === pluginId);
-    return entry?.icon ? resolvePluginMediaUrl(pluginIconPath(pluginId)) : undefined;
-  }, [pluginId, catalog.view]);
+    return entry?.icon ? resolvePluginMediaUrl(pluginIconPath(pluginId), server) : undefined;
+  }, [pluginId, catalog.view, server]);
 }

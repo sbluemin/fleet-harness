@@ -3,6 +3,8 @@ import { focusObjective, getState } from "../../../core/client/src/integration/s
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot } from "../../objectives/shared/commodore-board-client.js";
 
 let board: CommodoreBoardClient | null = null;
@@ -20,10 +22,11 @@ export function installCommodoreBoard(next: CommodoreBoardClient | null): () => 
   return () => { off?.(); offFinished?.(); if (board === next) { board = null; announce(); announceFinished(); } };
 }
 export const serverReached = () => board?.serverReached();
-export const readTheater = (commodoreId: string | null) => commodoreId ? board?.read(commodoreId) ?? EMPTY : EMPTY;
+export const readTheater = (commodoreId: string | null, server?: ServerStore) => commodoreId ? board?.read(commodoreId, server) ?? EMPTY : EMPTY;
 export const subscribeObjective = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export function useObjectiveTheater(commodoreId: string | null) {
-  return useSyncExternalStore(subscribeObjective, () => readTheater(commodoreId), () => readTheater(commodoreId));
+  const server = useOptionalActiveServerStore() ?? undefined;
+  return useSyncExternalStore(subscribeObjective, () => readTheater(commodoreId, server), () => readTheater(commodoreId, server));
 }
 /** 미완료 보관 목표도 들어 있는 서버별 보관함. 아직 확인할 수 없는 목록과 확인된 빈 목록을 구분한다. */
 export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyMap<string, string> | null {
@@ -41,11 +44,11 @@ export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyM
     return (commodoreId: string) => owners.get(commodoreId) ?? empty;
   }, [snapshot, revision, error]);
 }
-export const finishedObjectives = (commodoreId: string) => board?.finished(commodoreId) ?? NO_OBJECTIVES;
-export const finishedObjectivesLoaded = (commodoreId: string) => board?.finishedLoaded(commodoreId) ?? false;
-export const loadFinishedObjectives = (commodoreId: string) => board?.loadFinished(commodoreId);
+export const finishedObjectives = (commodoreId: string, server?: ServerStore) => board?.finished(commodoreId, server) ?? NO_OBJECTIVES;
+export const finishedObjectivesLoaded = (commodoreId: string, server?: ServerStore) => board?.finishedLoaded(commodoreId, server) ?? false;
+export const loadFinishedObjectives = (commodoreId: string, server?: ServerStore) => board?.loadFinished(commodoreId, server);
 export const subscribeFinishedObjectivesStore = (listener: () => void) => { finishedListeners.add(listener); return () => { finishedListeners.delete(listener); }; };
-export const findFinishedObjective = (id: string) => board?.findFinished(id) ?? null;
+export const findFinishedObjective = (id: string, server?: ServerStore) => board?.findFinished(id, server) ?? null;
 export const goToObjective = (id: string, theaterId: string, done?: boolean) => board?.openObjective(id, theaterId, done);
 export const openObjectiveFromCluster = (theaterId?: string, objectiveId?: string) => board?.openObjectiveFromCluster(theaterId, objectiveId);
 export const openObjectiveOnPhone = (objectiveId: string, theaterId?: string) => board?.openObjectiveOnPhone(objectiveId, theaterId);

@@ -568,16 +568,44 @@ const NOOP_RUN = (): void => undefined;
 const UNSUPPORTED_CREATE = (input: { readonly consoleId: string; readonly alias: string; readonly look?: UnifiedCommodoreLook }) =>
   Promise.resolve(unsupported(input.consoleId));
 
-export function useUnifiedSidebar(): UnifiedSidebarController {
+function useScreenUnifiedController(): ScreenUnifiedController | null {
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
   const { current, isHome } = useFleets();
   const screenManaged = runtime !== null && isScreenUnifiedSidebar(runtime.slots, serverStores.length)
     && (isHome || (current?.machines.length ?? 0) > 1);
   const homeStore = screenManaged ? current?.lead ?? null : null;
-  const controller = screenManaged && homeStore
+  return screenManaged && homeStore
     ? getOrCreateScreenUnifiedController(runtime, homeStore)
     : null;
+}
+
+export interface UnifiedSidebarOrder {
+  readonly layout: UnifiedSidebarLayout;
+  readonly commodoreIds: readonly string[];
+}
+
+const orders = new WeakMap<ScreenUnifiedController, UnifiedSidebarOrder>();
+
+/** 사이드바의 차례와 섹션만 읽는다. 줄의 상태가 바뀔 때마다 다시 그리지 않는다. */
+export function useUnifiedSidebarOrder(enabled: boolean): UnifiedSidebarOrder | null {
+  const own = useScreenUnifiedController();
+  const controller = enabled ? own : null;
+  const read = (): UnifiedSidebarOrder | null => {
+    const state = controller?.getSnapshot();
+    if (!controller || !state?.layout) return null;
+    const last = orders.get(controller);
+    if (last && last.layout === state.layout && last.commodoreIds.length === state.rows.length
+      && state.rows.every((row, index) => row.commodoreId === last.commodoreIds[index])) return last;
+    const next = { layout: state.layout, commodoreIds: state.rows.map((row) => row.commodoreId) };
+    orders.set(controller, next);
+    return next;
+  };
+  return useSyncExternalStore(controller ? controller.subscribe : NOOP_SUBSCRIBE, read, NULL_SNAPSHOT);
+}
+
+export function useUnifiedSidebar(): UnifiedSidebarController {
+  const controller = useScreenUnifiedController();
 
   const screenState = useSyncExternalStore(
     controller ? controller.subscribe : NOOP_SUBSCRIBE,
