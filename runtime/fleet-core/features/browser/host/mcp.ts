@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto";
 import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@fleet-console/agent-runtime/claude";
 import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
-import { z } from "zod";
 import type { AdmiralMcpSession } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { type DesktopRecordCommand, type DesktopRecordReply, DESKTOP_BROWSER_DEFAULT_SPACE_ID, commodoreBrowserSpaceId, commodoreOfBrowserSpace } from "@fleet-console/protocol/desktop";
 import { GLOBAL_BROWSER_OWNER_ID, type BrowserCaller, type BrowserService } from "./service.js";
-import { BROWSER_MCP_INSTRUCTIONS, browserMcpInstructions, createBrowserToolSpecs, describeArgumentIssue, normalizeBrowserToolArgs, type BrowserToolCtx, type BrowserToolDeps } from "./tools.js";
+import { BROWSER_MCP_INSTRUCTIONS, browserMcpInstructions, createBrowserToolSchemaCache, createBrowserToolSpecs, describeArgumentIssue, normalizeBrowserToolArgs, type BrowserToolCtx, type BrowserToolDeps } from "./tools.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
 
@@ -154,7 +153,8 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
     const commodoreId = commodoreOfBrowserSpace(scopeId);
     return commodoreId && deps.commodoreExists?.(commodoreId) !== false ? commodoreBrowserSpaceId(commodoreId) : null;
   };
-  const specs = createBrowserToolSpecs(deps);
+  const schemaFor = createBrowserToolSchemaCache();
+  const specs = createBrowserToolSpecs(deps, schemaFor);
   let disposed = false;
   const connectPluginSession = (options: BrowserPluginOptions, trustedAdmiral: boolean): BrowserPluginConnection => {
     if (disposed) throw new Error("Browser MCP host is disposed");
@@ -187,8 +187,8 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       ...deps,
       screenshotDelivery: "inline",
       ...(defaultSpaceUserTabCollaboration ? { defaultSpaceUserTabCollaboration: true } : {}),
-    }).map((spec) => {
-      const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+    }, schemaFor).map((spec) => {
+      const schema = schemaFor(spec);
       const run = async (args: unknown, context?: { readonly signal?: AbortSignal }) => {
         if (closed || controller.signal.aborted || context?.signal?.aborted || !options.enabled()) return refuse("caller_unresolved", null, language());
         const availability = deps.service.availability();
@@ -250,7 +250,7 @@ export function createBrowserMcpHost(deps: BrowserMcpDeps) {
       const registry = createMcpToolRegistry();
       const snapshotStore = createMcpToolSnapshotStore();
       for (const spec of specs) {
-        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
+        const schema = schemaFor(spec);
         registry.registerAgentTool({ ...spec, execute: (args, context) => {
           const normalized = normalizeBrowserToolArgs(spec.id, args);
           const parsed = schema.safeParse(normalized);

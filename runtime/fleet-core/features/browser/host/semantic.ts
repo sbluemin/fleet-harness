@@ -611,8 +611,9 @@ export async function readActionSnapshot(service: BrowserService, objectiveId: s
     const read = (root, selector, label) => {
       const el = one(root, selector, label);
       if (el.closest(controls) || el.querySelector(controls)) return null;
-      if (!el.checkVisibility({ visibilityProperty: true }) || typeof el.innerText !== 'string') throw new Error(label + ' selector "' + selector + '" is not visible');
-      const text = el.innerText.trim();
+      const innerText = el.checkVisibility({ visibilityProperty: true }) ? el.innerText : null;
+      if (typeof innerText !== 'string') throw new Error(label + ' selector "' + selector + '" is not visible');
+      const text = innerText.trim();
       remaining -= text.length;
       if (remaining < 0 || text.length > 1000) throw new Error(label + ' selector "' + selector + '" text exceeds size limit');
       return text;

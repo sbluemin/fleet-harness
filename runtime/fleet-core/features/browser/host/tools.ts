@@ -206,7 +206,20 @@ function selectorProperties() {
   };
 }
 
-export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
+/** 세션마다 도구 설명과 실행 권한은 달라도 입력 형식은 같다. 한 호스트 안에서 검증기만 공유한다. */
+export function createBrowserToolSchemaCache() {
+  const schemas = new Map<string, z.ZodObject>();
+  return (tool: AgentToolSpec) => {
+    let schema = schemas.get(tool.id);
+    if (!schema) {
+      schema = z.fromJSONSchema(tool.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+      schemas.set(tool.id, schema);
+    }
+    return schema;
+  };
+}
+
+export function createBrowserToolSpecs(deps: BrowserToolDeps, schemaFor = createBrowserToolSchemaCache()): AgentToolSpec[] {
   const { service } = deps;
   const spec = (id: string, description: string, parameters: Record<string, unknown>, access: Access | ((args: Record<string, any>) => Access), run: (args: Record<string, any>, objectiveId: string, signal: AbortSignal, caller: Caller) => Promise<ToolResult>): AgentToolSpec => ({
     id, tag: id, title: id, promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [], description, parameters,
@@ -783,8 +796,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
 
   const singles = [observe, act, waitFor, capture, navigate, computer, readPage, find, formInput, getPageText, consoleMessages, network, javascript, resizeWindow, tabsContextTool, tabsCreate, tabsClose, tabsSelect, compareTabs];
   // handoff 는 배치에 넣지 않는다 — 제어가 돌아온 뒤 페이지를 다시 읽지 않고 뒤 스텝이 이어지면 안 된다.
-  const byName = new Map(singles.map((tool) => [tool.id, tool]));
-  const schemaByName = new Map(singles.map((tool) => [tool.id, z.fromJSONSchema(tool.parameters as Parameters<typeof z.fromJSONSchema>[0])]));
+  const byName = new Map(singles.map((tool) => [tool.id, { tool, schema: schemaFor(tool) }]));
 
   const readBatchTabs = (objectiveId: string, caller: Caller) => {
     if (!objectiveId || typeof service.agentTabs !== "function") return null;
@@ -845,9 +857,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       let tabAddedAfterLastNav = false;
       for (const [index, action] of actions.entries()) {
         if (service.interruptSerial(objectiveId, participantId) !== serial) { content.push({ type: "text", text: `Step ${index + 1}: batch stopped — the user interrupted the browser. Do not retry automatically; read the page again if you continue.` }); return { content, isError: true }; }
-        const tool = byName.get(action.name);
-        const schema = schemaByName.get(action.name);
-        if (!tool || !schema || action.name === "browser_batch") { content.push({ type: "text", text: `Step ${index + 1}: unknown tool ${action.name}; batch stopped.` }); return { content, isError: true }; }
+        const step = byName.get(action.name);
+        if (!step || action.name === "browser_batch") { content.push({ type: "text", text: `Step ${index + 1}: unknown tool ${action.name}; batch stopped.` }); return { content, isError: true }; }
+        const { tool, schema } = step;
         const normalized = normalizeBrowserToolArgs(action.name, action.input ?? {});
         const parsed = schema.safeParse(normalized);
         if (!parsed.success) {
