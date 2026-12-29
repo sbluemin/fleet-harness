@@ -10,6 +10,7 @@
 | `slots/` | Slot definitions (`ScreenSlots`) and `MountScreen` signature for runtime-provided capabilities ([section 6](../../docs/arch-transition-contract.md#6-slots)) |
 | `connection/` | Shared connection behavior and transport seam across web and Desktop runtimes ([section 7.1](../../docs/arch-transition-contract.md#71-remote-attach-credentials-flow-and-signals)) |
 | `features/` | Vertical product owners (client): execution, Models, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, Quota |
+| `assets/` | Models and images: `character/` and `icons/` ship in the apps. `world/` is used only by the World scene and is downloaded, so read it with `worldAsset()` ([README](assets/world/README.md)) |
 | `foundation/` | Generic React UI helpers, Markdown, and Font Picker |
 | `tests/` | Screen and integration contracts |
 
