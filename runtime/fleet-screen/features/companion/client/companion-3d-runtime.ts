@@ -890,9 +890,10 @@ export function createCompanion3dRuntime(
 
   /** 방금 바로 그린 한 장에서 이어서 앞을 그려 두기 시작한다. */
   const startTape = (sampleMs: number): void => {
+    if (!rendererAdapter.tape || tape) return;
     const sim = simulation.capture();
     const pose = simulation.getPose();
-    if (!rendererAdapter.tape || !sim || !pose || tape) return;
+    if (!sim || !pose) return;
     rendererAdapter.tape.hold();
     const frame: TapeFrame = {
       at: sampleMs,
@@ -1392,8 +1393,10 @@ export function createCompanion3dRuntime(
     const updateHit = stepped || dirty;
     dirty = false;
     renderSingleFrame(sampleMs);
-    const drawnPose = simulation.getPose();
-    if (rendererAdapter.tape && drawnPose) remember({ at: sampleMs, elapsedSec, pose: drawnPose });
+    if (rendererAdapter.tape) {
+      const drawnPose = simulation.getPose();
+      if (drawnPose) remember({ at: sampleMs, elapsedSec, pose: drawnPose });
+    }
     if (owesStood && simulation.hasStood()) {
       owesStood = false;
       options.onStood?.();
