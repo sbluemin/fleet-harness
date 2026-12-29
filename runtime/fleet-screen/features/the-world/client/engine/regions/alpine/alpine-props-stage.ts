@@ -50,7 +50,7 @@ import {
 } from "./alpine-terrain.js";
 
 import { freeze, solidMesh } from "./alpine-mesh.js";
-import { createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
+import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { applyAlpineTimber } from "./alpine-timber.js";
 
 const TIMBER = 0x9a5f3a;
@@ -153,10 +153,19 @@ class PropBatch {
   constructor(private readonly model: Group) {}
 
   add(name: string, matrix: Matrix4): void {
-    this.parts.push(part(this.model, name).clone().applyMatrix4(matrix));
+    const geo = part(this.model, name).clone().applyMatrix4(matrix);
+    // 난간 길이와 기둥 배율이 달라도 눈 결은 산길과 같은 4m 간격으로 잇는다.
+    if (name === "RailSnow" || name === "RailPostSnow") {
+      const pos = geo.getAttribute("position");
+      const uv = geo.getAttribute("uv");
+      for (let i = 0; i < pos.count; i++) {
+        uv.setXY(i, pos.getX(i) / ALPINE_TILE_METRES.snow, (pos.getZ(i) + pos.getY(i) * 0.05) / ALPINE_TILE_METRES.snow);
+      }
+    }
+    this.parts.push(geo);
   }
 
-  span(name: "Rail" | "Rope", from: Vector3, to: Vector3, width = 1): void {
+  span(name: "Rail" | "Rope", from: Vector3, to: Vector3, width = 1, snow?: PropBatch): void {
     const geo = part(this.model, name).clone();
     if (name === "Rope") {
       const pos = geo.getAttribute("position");
@@ -170,6 +179,7 @@ class PropBatch {
     const matrix = new Matrix4().lookAt(to, from, new Vector3(0, 1, 0));
     matrix.scale(new Vector3(width, width, from.distanceTo(to))).setPosition(origin);
     this.parts.push(geo.applyMatrix4(matrix));
+    if (name === "Rail") snow?.add("RailSnow", matrix);
   }
 
   mesh(material: Material): Mesh {
@@ -245,8 +255,8 @@ function addFixtures(root: Group, ctx: RegionStageContext, model: Group, lines: 
     }
   }
   addRopes(trail, ctx);
-  addTrailStops(trail);
-  addOverlook(trail);
+  addTrailStops(trail, snow);
+  addOverlook(trail, snow);
 
   // 건물과 목제 소품은 같은 나뭇결·기와 그림을 쓴다.
   const timber = paintedLandmark(ctx);
@@ -257,6 +267,8 @@ function addFixtures(root: Group, ctx: RegionStageContext, model: Group, lines: 
   const belfry = solidMesh(part(model, "Belfry"), timber);
   belfry.name = "Belfry";
   belfry.matrix.makeTranslation(ALPINE_OVERLOOK.x, ALPINE_OVERLOOK.y, ALPINE_OVERLOOK.z);
+  snow.add("LodgeSnow", hut);
+  snow.add("BelfrySnow", belfry.matrix);
   root.add(lodge, belfry, trail.mesh(timber));
   root.add(stone.mesh(createAlpineSurfaceMaterial("rock")));
   root.add(snow.mesh(createAlpineSurfaceMaterial("snow")));
@@ -274,14 +286,16 @@ function hutTrailSide(): number {
   return (front.x - ALPINE_HUT.x) * Math.cos(ALPINE_HUT_YAW) - (front.z - ALPINE_HUT.z) * Math.sin(ALPINE_HUT_YAW) > 0 ? 1 : -1;
 }
 
-function addTrailStops(b: PropBatch): void {
+function addTrailStops(b: PropBatch, snow: PropBatch): void {
   // 나무다리: 널판, 휘어진 난간, 양 끝 기둥.
   const yaw = Math.atan2(ALPINE_BRIDGE.dirX, ALPINE_BRIDGE.dirZ);
   const deckY = (along: number): number => sampleAlpineTrail(ALPINE_BRIDGE_S + along).y + 0.06;
   for (let i = 0; i < 13; i += 1) {
     const along = (i - 6) * (ALPINE_BRIDGE_HALF_LENGTH / 6.2);
     const p = bridgeToRegion(along, 0);
-    b.add("Plank", transformOf(p.x, deckY(along), p.z, yaw, (ALPINE_BRIDGE_HALF_WIDTH * 2 + 0.3) / 3.9, 1, 1));
+    const plank = transformOf(p.x, deckY(along), p.z, yaw, (ALPINE_BRIDGE_HALF_WIDTH * 2 + 0.3) / 3.9, 1, 1);
+    b.add("Plank", plank);
+    snow.add("PlankSnow", plank);
   }
   for (const side of [-1, 1]) {
     let prev: Vector3 | null = null;
@@ -290,9 +304,11 @@ function addTrailStops(b: PropBatch): void {
       const p = bridgeToRegion(along, side * (ALPINE_BRIDGE_HALF_WIDTH + 0.05));
       const end = i === 0 || i === 6;
       const y = deckY(along);
-      b.add(end ? "Pier" : "RailPost", transformOf(p.x, y, p.z, yaw, end ? 1 : 0.72));
+      const post = transformOf(p.x, y, p.z, yaw, end ? 1 : 0.72);
+      b.add(end ? "Pier" : "RailPost", post);
+      snow.add(end ? "PierSnow" : "RailPostSnow", post);
       const top = new Vector3(p.x, y + 0.85, p.z);
-      if (prev) b.span("Rail", prev, top);
+      if (prev) b.span("Rail", prev, top, 1, snow);
       prev = top;
     }
     const a = bridgeToRegion(-ALPINE_BRIDGE_HALF_LENGTH - 0.4, side * 1.3);
@@ -306,7 +322,7 @@ function addTrailStops(b: PropBatch): void {
   b.add("Sign", transformOf(sign.x, sign.y, sign.z, sign.yaw));
 }
 
-function addOverlook(b: PropBatch): void {
+function addOverlook(b: PropBatch, snow: PropBatch): void {
   const { x, y, z } = ALPINE_OVERLOOK;
   // 골짜기 쪽 난간. 산길이 들어오는 남쪽은 비운다.
   let prev: Vector3 | null = null;
@@ -314,16 +330,20 @@ function addOverlook(b: PropBatch): void {
     const a = -2.05 + (i / 11) * 2.95;
     const px = x + Math.cos(a) * 6.5;
     const pz = z + Math.sin(a) * 6.5;
-    b.add("RailPost", transformOf(px, y, pz, -a));
+    const post = transformOf(px, y, pz, -a);
+    b.add("RailPost", post);
+    snow.add("RailPostSnow", post);
     const top = new Vector3(px, y + 1, pz);
     if (prev) {
-      b.span("Rail", prev, top);
-      b.span("Rail", prev.clone().setY(y + 0.5), top.clone().setY(y + 0.5), 0.67);
+      b.span("Rail", prev, top, 1, snow);
+      b.span("Rail", prev.clone().setY(y + 0.5), top.clone().setY(y + 0.5), 0.67, snow);
     }
     prev = top;
   }
   b.add("Scope", transformOf(x + 4.7, y, z + 1.2));
-  b.add("Mast", transformOf(ALPINE_MAST.x, y, ALPINE_MAST.z));
+  const mast = transformOf(ALPINE_MAST.x, y, ALPINE_MAST.z);
+  b.add("Mast", mast);
+  snow.add("MastSnow", mast);
 }
 
 function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
