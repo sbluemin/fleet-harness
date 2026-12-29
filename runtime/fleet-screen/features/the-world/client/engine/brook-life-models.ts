@@ -1,9 +1,9 @@
 /** 물가 생물과 낚시 도구. 파일 하나에 부위별로 담고 정점 색으로 칠한다. 원점은 관절에 둔다. */
 import { BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, type MeshStandardMaterialParameters } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import type { WorldFishId } from "../../shared/world-fish-catalog.js";
 import { markSharedGeometry } from "./instanced-buckets.js";
-import { loadNavalModel } from "./regions/naval-base/load-model.js";
 
 type SwimmingFish = Exclude<WorldFishId, "moon_jelly" | "star_shell" | "message_bottle">;
 
@@ -18,7 +18,7 @@ const urls = import.meta.glob<string>("../assets/models/brook/brook-life.glb", {
 let model: Promise<Map<string, BufferGeometry>> | null = null;
 
 function loadParts(): Promise<Map<string, BufferGeometry>> {
-  model ??= loadNavalModel(Object.values(urls)[0]!).then(({ scene }) => {
+  model ??= new GLTFLoader().loadAsync(Object.values(urls)[0]!).then(({ scene }) => {
     const parts = new Map<string, BufferGeometry>();
     scene.traverse((node) => {
       if (!(node instanceof Mesh)) return;

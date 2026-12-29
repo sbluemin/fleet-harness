@@ -1,7 +1,7 @@
 import { Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector4 } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
-import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { matchSceneOutput, propFragment, propVertex } from "../../props/prop-finish.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../../props/season-materials.js";
 import type { WorldActivityDefinition, WorldActivityQueryContext } from "../activity-contract.js";
@@ -9,6 +9,7 @@ import type { WorldActivityDefinition, WorldActivityQueryContext } from "../acti
 const models = import.meta.glob<string>("../../props/season-pickups/*.glb", {
   eager: true, query: "?url", import: "default",
 });
+const loader = new GLTFLoader();
 const regrowMs = 4_000;
 
 // The same finish as the accessories, without dyes or the level 3 shimmer.
@@ -84,7 +85,7 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
           if (!requested) {
             requested = true;
             const url = models[`../../props/season-pickups/${slug}.glb`]!;
-            void loadNavalModel(url).then(({ scene }) => {
+            void loader.loadAsync(url).then(({ scene }) => {
               if (disposed) return disposeObjectTree(scene);
               const material = pickupMaterial();
               scene.traverse(child => {

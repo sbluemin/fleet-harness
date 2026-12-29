@@ -25,7 +25,6 @@
     "src/**/*.tsx",
     "openui-devtools-stub.ts",
     "vite.config.ts",
-    "packed-glb-plugin.ts",
     "../fleet-screen/core/client/src/vite-env.d.ts"
   ]
 }

@@ -1,6 +1,6 @@
 import { Color, InstancedMesh, Mesh, Object3D, Scene, type BufferGeometry, type Group, type MeshStandardMaterial } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
-import { loadNavalModel } from "./naval-base/load-model.js";
 import type { RegionStageContext } from "./region-contract.js";
 
 type TreeId =
@@ -18,6 +18,7 @@ interface TreeParts {
 const urls = import.meta.glob<string>("../../assets/models/regions/region-tree-*.glb", {
   eager: true, query: "?url", import: "default",
 });
+const loader = new GLTFLoader();
 const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
 
 // Blender에서 원점과 변환을 적용한 단일 Trunk와 선택적 Crown만 내보낸다.
@@ -26,7 +27,7 @@ function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
   if (cached) return cached;
   const url = urls[`../../assets/models/regions/region-tree-${id}.glb`];
   if (!url) throw new Error(`Missing region tree: ${id}`);
-  const result = loadNavalModel(url).then(({ scene }) => {
+  const result = loader.loadAsync(url).then(({ scene }) => {
     const trunk = scene.getObjectByName("Trunk");
     const crown = scene.getObjectByName("Crown");
     if (!(trunk instanceof Mesh)) throw new Error(`Missing Trunk in ${id}`);

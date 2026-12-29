@@ -1,9 +1,9 @@
 import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "../../shared/prop-outfit.js";
 import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
-import { loadNavalModel } from "../engine/regions/naval-base/load-model.js";
 import type { PropSlot } from "./contract.js";
 import { getWorldProp, getWorldPropModelUrl } from "./index.js";
 
@@ -15,13 +15,14 @@ const anchors: Record<PropSlot, [number, number, number]> = {
 // The Quaker eye line is -.015 in the shader's head space, .08 above the body origin.
 const eyeLine: Partial<Record<PropBody, number>> = { admiral: .04, quaker: .065, mul: -.10, mandu: -.04 };
 
+const loader = new GLTFLoader();
 const models = new Map<string, { users: number; expiry?: ReturnType<typeof setTimeout>; scene: Promise<Group> }>();
 
 // Instances share geometry and materials until the last wearer leaves, even across async loads.
 export function retainModel(url: string) {
   let entry = models.get(url);
   if (!entry) {
-    entry = { users: 0, scene: loadNavalModel(url).then(gltf => gltf.scene) };
+    entry = { users: 0, scene: loader.loadAsync(url).then(gltf => gltf.scene) };
     models.set(url, entry);
   }
   clearTimeout(entry.expiry);

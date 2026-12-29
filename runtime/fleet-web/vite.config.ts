@@ -2,14 +2,12 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { defineConfig } from "vite";
 
-import { packGlbAssets } from "./packed-glb-plugin.js";
-
 // console 자체 HTTP 서버가 /console/ 경로에서 정적 산출물을 서빙하므로 base는 고정 계약이다.
 export default defineConfig({
   root: path.resolve(__dirname),
   base: "/console/",
   assetsInclude: ["**/*.glb", "**/*.gltf"],
-  plugins: [react(), packGlbAssets()],
+  plugins: [react()],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
