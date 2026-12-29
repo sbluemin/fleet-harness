@@ -266,6 +266,16 @@ describe("fleet console CLI", () => {
     expect(result.url).not.toContain("#");
   });
 
+  it("names the Desktop app instead of an address when Desktop runs the Console", async () => {
+    const lock: ConsoleLockPayload = { ...LOCK, owner: { kind: "desktop", id: "desktop-1", protocolVersion: 1 } };
+    const lifecycle = { ensureDaemon: async () => lock.endpoint, probe: async () => ({ healthy: true, lock, buildStale: false }) };
+
+    expect(await startFleetConsole({ lifecycle })).toEqual({ url: null });
+    const status = await runConsoleStatus({ lifecycle });
+    expect(status).toContain("Fleet Desktop app");
+    expect(status).not.toContain(lock.endpoint);
+  });
+
   // 실패 화법 계약: 사용자에게 도달하는 실패는 무슨 일 · 왜 · 지금 할 일 세 조각을 갖는다.
   // 기계 코드만 던지던 예전 문구로 되돌리면 아래 세 건이 모두 깨진다.
 

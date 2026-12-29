@@ -16,4 +16,4 @@ fleet console stop
 fleet update
 ```
 
-The server has no screen of its own: `/console/` answers 404. Its data lives in `~/.fleet/console`, the same place the full package uses, so you can switch between the two packages without losing anything. Uninstall one before installing the other, because both provide the `fleet` command.
+The server has no screen of its own: `/console/` answers 404, or asks you to open Fleet Desktop when the app runs it. Its data lives in `~/.fleet/console`, the same place the full package uses, so you can switch between the two packages without losing anything. Uninstall one before installing the other, because both provide the `fleet` command.

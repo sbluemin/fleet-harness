@@ -35,7 +35,7 @@ function serverOf(machine: AdmiralMachineRef): ServerStore | null {
     connection.machineId === machine.id || (lead !== null && id === machineConnectionId(lead.id, machine.id))) ?? null;
 }
 
-/** 이 기기에서 그 대상을 열 수 있는가. 웹 화면은 본체 하나만 보므로 다른 머신의 것은 열지 못한다. */
+/** 이 기기에서 그 대상을 열 수 있는가. 함대에서 뺀 머신의 목표는 위임 기록에 남아 있어도 갈 길이 없다. */
 export function canOpenHere(target: MachineJumpTarget): boolean {
   const { state } = readAdmiralSnapshot();
   const found = state && machineOf(target, state);

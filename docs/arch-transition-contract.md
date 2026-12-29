@@ -746,13 +746,13 @@ A compatible older Console without `console-update-v1` still takes the legacy ap
 | Published name `@dotobokuri/fleet-core`, the same server without `dist/client`; release assets `fleet-core.tgz`, `fleet-core-release.json` on the same release and version | core (packaging), integration (release scripts in CI) |
 | Bins `fleet`, `fleet-console`; `dist/cli.mjs serve` | core |
 | Exports `./desktop-protocol`, `./access-protocol`, `./cli`, with the exact export sets `verify-desktop-protocol-compatibility.mjs` pins | core |
-| `/console/` address serving a working document | core serves, screen-web builds |
+| `/console/` address serving a working document, except on a Console a packaged Desktop runs, which answers 403 and asks the person to open or update the app | core serves, screen-web builds |
 | Data directory `~/.fleet/console`, readable by the new core without a manual step | core |
 | A bundle the old shells' own Node can run: every Desktop from 0.1.0 to 0.49.2 embeds Node 22.23.1 on every platform, so the published `engines.node` stays satisfiable by 22.23.1 (today `>=20.19.0`, build target `node20`); raising it past 22.23.1 makes old shells reject the bundle. A check pins this. | core (packaging), integration (the check) |
 
 ### Retired legacy shell and REST compatibility
 
-Legacy shell-document compatibility (`fleet-web/src/compat/desktop-legacy/`, `fleet-web/src/compat/mobile-legacy/`) and legacy Desktop/Mobile compatibility REST relays (`/api/v1/console-sidebar/*`, `/api/v1/desktop/handoff`, `/api/v1/browser/attach`, `/api/v1/browser/shortcuts`, and legacy compatibility projections) are retired. The `/console/` document serves the standard `fleet-web` build without legacy shell detection or fallback slots.
+Legacy shell-document compatibility (`fleet-web/src/compat/desktop-legacy/`, `fleet-web/src/compat/mobile-legacy/`) and legacy Desktop/Mobile compatibility REST relays (`/api/v1/console-sidebar/*`, `/api/v1/desktop/handoff`, `/api/v1/browser/attach`, `/api/v1/browser/shortcuts`, and legacy compatibility projections) are retired. The `/console/` document serves the standard `fleet-web` build without legacy shell detection or fallback slots. A Console a packaged Desktop runs serves no screen from any package. Desktop through 0.49.2 and Mobile through 0.10.0 load that document into their own window, so they show the notice until the app is updated. Development runs of Desktop keep the screen in a browser.
 
 What remains in force for current shells and always-latest Console installs:
 
@@ -905,3 +905,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.63 | 2026-12-28 | Section 6.2: `managed.openAddManaged` and the `build-tools` failure are retired. WSL distributions are added through `managed.servers`, whose places carry `via` (`ssh` or `wsl`), as SSH servers are. |
 | v0.64 | 2026-12-28 | New section 7.3: a paired device reaches the SSH and WSL machines of the fleet through the home Console and its Desktop. Capability `machine-relay-v1`, paths under `/api/v1/machines`, and the optional `ServerConnection.fleetId`. |
 | v0.65 | 2026-12-29 | Section 7.3: the fleet's Admiral reaches the Commodores of its machines through the same tunnel. Capability `fleet-link-v1`, `/api/v1/desktop/fleet` on a machine. The device wire is unchanged. |
+| v0.66 | 2026-12-29 | Section 9: a Console a packaged Desktop runs answers `/console/` with a notice to open the Desktop app, whichever package it runs from. Consoles started by `fleet` are unchanged. |

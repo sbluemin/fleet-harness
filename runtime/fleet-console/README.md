@@ -11,7 +11,7 @@ npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/flee
 fleet console
 ```
 
-Open the printed `/console/` address in your browser. The launcher starts the server if needed. It prints a token-free URL without opening a browser. The transitional `fleet-console` alias still works.
+Open the printed `/console/` address in your browser. The launcher starts the server if needed. It prints a token-free URL without opening a browser. The transitional `fleet-console` alias still works. If Fleet Desktop already runs the Console, open it in the app. The browser and `fleet console` both say so.
 
 Open Models in the sidebar. Connect your account under Provider connections, then add a model to the routing pool. After upgrading, sign in again for each subscription.
 
