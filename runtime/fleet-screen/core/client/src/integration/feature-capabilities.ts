@@ -103,6 +103,11 @@ function revealRailPanel(entryId: string): void {
   openRailPanel(entryId);
 }
 
+/** 폰의 루트끼리 이동은 history를 늘리지 않는다(`mobile-history.ts`). 늘리면 뒤로가 같은 화면에 머문다. */
+function navigateMobileRoot(): void {
+  navigateConsoleRoute("/objectives", undefined, true);
+}
+
 function revealMobileConversationTab(binding: PaneTargetBinding | undefined, objectiveId: string | null): boolean {
   const pane = binding?.entry.mobile?.conversationPane;
   if (!binding || !pane || binding.entry.conversationTab !== true || getViewModeSnapshot().effective !== "mobile") return false;
@@ -114,7 +119,7 @@ function revealMobileConversationTab(binding: PaneTargetBinding | undefined, obj
   if (!state.objectiveRecords.some((objectiveRecord) => objectiveRecord.id === owner)) return false;
   if (pane.shown?.get(owner) === false) return false;
   const tab = conversationTabId(binding.entry.id);
-  navigateConsoleRoute("/objectives");
+  navigateMobileRoot();
   if (readMobileObjectiveId() === owner) {
     setMobileDestination({ kind: "info", tab });
     return true;
@@ -170,7 +175,7 @@ export function createHostPaneTargetPorts(bindings: readonly PaneTargetBinding[]
             setMobileTool(null);
             openRailPanel(owner.entry.id);
             setMobileDestination({ kind: "plugin", entryId: owner.entry.id, ...(target.params ? { params: target.params } : {}) });
-            navigateConsoleRoute("/objectives");
+            navigateMobileRoot();
           } else revealRailPanel(owner.entry.id);
           openPane({ paneId: target.paneId, params: target.params, mount: "rail" });
           return true;

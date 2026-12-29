@@ -317,8 +317,10 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
   const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
 
-  const railBindingsRef = useRef(railBindings);
-  railBindingsRef.current = railBindings;
+  // 폰에서는 폰에만 서는 엔트리(사령관·목표)도 연다. 데스크톱 목록에는 그것들이 없다.
+  const installBindings = mobileLayout ? paletteBindings : railBindings;
+  const railBindingsRef = useRef(installBindings);
+  railBindingsRef.current = installBindings;
   useEffect(() => {
     let cancelled = false;
     const cleanups: Array<() => void> = [];
