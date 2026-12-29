@@ -1028,15 +1028,17 @@ export function buildVillage(ctx: SceneContext, b: InstancedBucketBuilder, paren
         ctx.spatial.colliders.push({ x: lmx, z: lmz, r: 0.85 });
         addCameraOccluder(ctx, lmx, lmz, 0.72, 3.5, 0, "building");
       } else if (chosenLandmark === "campfire-lounge") {
+        // 화덕은 땅이 아니라 메달리온 돌판 위에 앉는다. 땅 높이에 두면 별 상감이 재 바닥을 뚫고 나온다.
+        const hearthY = lmy + 0.11;
         if (assetRegistry.hasCustomModel("campfire")) {
-          queueInstancedSlot(ctx, "campfire", { x: lmx, y: lmy, z: lmz, rotationY: gateFaceYaw, scale: 0.92 });
+          queueInstancedSlot(ctx, "campfire", { x: lmx, y: hearthY, z: lmz, rotationY: gateFaceYaw, scale: 0.92 });
         } else {
           for (let i = 0; i < 6; i += 1) {
             const a = (i / 6) * Math.PI * 2;
             b.addDodeca(matStone, [lmx + Math.cos(a) * 0.52, lmy + 0.08, lmz + Math.sin(a) * 0.52], [0.28, 0.16, 0.26], undefined, { flat: true });
           }
         }
-        registerFlame(ctx, lmx, lmy + 0.10, lmz, 0.74);
+        registerFlame(ctx, lmx, hearthY + 0.10, lmz, 0.74);
         streetlampAnchors.push(new Vector3(lmx, lmy + 1.0, lmz));
         ctx.spatial.colliders.push({ x: lmx, z: lmz, r: 0.78 });
         // 모닥불 양옆 아늑한 목재 벤치
