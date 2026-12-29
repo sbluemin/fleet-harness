@@ -882,12 +882,13 @@ describe("WSL console manager", () => {
         return { code: 0, stdout: `node=v22.0.0\n${installed ? "console=1\nconsole_version=1.2.3\n" : ""}`, stderr: "" };
       }),
     };
+    const { listDistros } = host;
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL, init?: RequestInit) => {
       if (init?.method === "POST") { fs.rmSync(lockFile, { force: true }); return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 }); }
       return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
     }));
     const makeManager = () => new WslConsoleManager({
-      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, bundle: async (file) => file, systemCa: true,
+      resumeListRetryDelayMs: 0, host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, bundle: async (file) => file, systemCa: true,
       packageName: "@dotobokuri/fleet-core", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }), consoleTarball: async () => "x.tgz",
       log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 1000,
       onChange: () => { for (const job of current?.listJobs() ?? []) steps.add(job.step); },
@@ -912,7 +913,16 @@ describe("WSL console manager", () => {
       expect(stored()).toMatchObject([{ distro: "Ubuntu", resume: true }]);
 
       await manager.stopAll();
+      // Listing that keeps failing leaves the wish for the next launch; one that recovers turns the Console on.
+      host.listDistros = async () => null;
       manager = makeManager();
+      await expect(manager.resume()).rejects.toThrow("wsl_list_failed");
+      host.listDistros = listDistros;
+      await manager.stopAll();
+      expect(stored()).toMatchObject([{ resume: true }]);
+      manager = makeManager();
+      let failures = 2;
+      host.listDistros = async () => failures-- > 0 ? null : listDistros();
       await manager.resume();
       expect(launches).toBe(2);
 
