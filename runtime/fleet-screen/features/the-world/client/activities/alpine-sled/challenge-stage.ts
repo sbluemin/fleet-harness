@@ -479,7 +479,7 @@ export function createChallengeStage(ctx: WorldActivityEngineContext, visual: Ch
   function buildCourse(next: ChallengeCourse): void {
     clearCourse();
     course = next;
-    const post = GATE_HALF_WIDTH + 0.42;
+    const post = GATE_HALF_WIDTH;
     batch("pole", "GatePole", next.gates.flatMap((g) => [onTrail(g.s, g.lateral - post), onTrail(g.s, g.lateral + post)]));
     // 깃발은 문 안쪽을 향해 뻗는다. 모델의 +X는 진행 방향의 왼쪽이다.
     batch("flag", "GateFlag", next.gates.flatMap((g) => [onTrail(g.s, g.lateral - post, 1, 1, 1, 0, Math.PI), onTrail(g.s, g.lateral + post)]));

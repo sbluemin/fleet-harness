@@ -18,7 +18,7 @@ import {
 import { SLED_SEAT_HEIGHT_OFFSET, sampleDownhillTrailPoint, sampleTrailCorridor, toWorldAlpine } from "./sled-courses.js";
 
 export type ChallengePhase = "countdown" | "running" | "failed" | "cleared";
-export type ChallengeFailReason = "hearts" | "time" | "avalanche";
+export type ChallengeFailReason = "missedGates" | "collision" | "time" | "avalanche";
 
 export interface ChallengeResult {
   readonly tier: SledTier;
@@ -29,7 +29,6 @@ export interface ChallengeResult {
   readonly hearts: number;
   readonly collected: number;
   readonly total: number;
-  readonly progress: number;
 }
 
 export interface ChallengeEvents {
@@ -150,13 +149,12 @@ export function createChallengeSimulation(tier: SledTier): ChallengeSimulation {
       perfect: cleared && state.hearts === course.hearts && collected === total,
       elapsedSec: state.elapsedSec,
       hearts: state.hearts,
-      progress: clamp((CHALLENGE_START_S - state.s) / (CHALLENGE_START_S - CHALLENGE_FINISH_S), 0, 1),
     };
   }
 
-  function loseHeart(): void {
+  function loseHeart(reason: "missedGates" | "collision"): void {
     state.hearts -= 1;
-    if (state.hearts <= 0) finish(false, "hearts");
+    if (state.hearts <= 0) finish(false, reason);
   }
 
   function hit(kind: HazardKind): void {
@@ -164,7 +162,7 @@ export function createChallengeSimulation(tier: SledTier): ChallengeSimulation {
     state.speed *= 0.42;
     state.spinSec = 0.7;
     state.graceSec = 1.3;
-    loseHeart();
+    loseHeart("collision");
   }
 
   function run(input: WorldRideInput, dt: number): void {
@@ -231,7 +229,7 @@ export function createChallengeSimulation(tier: SledTier): ChallengeSimulation {
       } else {
         events.gateMissed = i;
         state.speed *= 0.72;
-        if (state.phase === "running") loseHeart();
+        if (state.phase === "running") loseHeart("missedGates");
       }
     });
     if (state.phase !== "running") return;
