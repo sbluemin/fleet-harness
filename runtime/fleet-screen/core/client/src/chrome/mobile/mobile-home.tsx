@@ -180,13 +180,21 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
 
   // 사령관과 TF는 데스크톱 사이드바처럼 한 목록이다 — 서버가 내린 전체 순서로 섞고, 순위에 없는 행은 뒤에 붙는다.
   const faces = useMemo((): readonly HomeFace[] => {
-    const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
+    // 두 칸일 때는 왼쪽 MobileFoldList가 목록을 맡는다.
+    if (isSplit) return [];
+    const rank = new Map<string, number>();
+    order.forEach((id, index) => {
+      if (!rank.has(id)) rank.set(id, index);
+    });
     return [
       ...commodores.map((commodore): HomeFace => ({ kind: "commodore", id: commodore.commodoreId, commodore })),
       ...allTaskforces.map((taskforce): HomeFace => ({ kind: "taskforce", id: taskforce.id, taskforce })),
-    ].sort((left, right) => rank(left.id) - rank(right.id));
-  }, [commodores, allTaskforces, order]);
-  const buckets = commodoreSidebarBuckets(sections.layout, faces, (face) => face.id);
+    ].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length));
+  }, [isSplit, commodores, allTaskforces, order]);
+  const buckets = useMemo(
+    () => isSplit ? [] : commodoreSidebarBuckets(sections.layout, faces, (face) => face.id),
+    [isSplit, sections.layout, faces],
+  );
   const time = useConversationTime();
   // 사령관 얼굴은 몽글 아바타다 — 아직 모습이 없는 키를 한 번 묶음째 뽑아 저장한다.
   useAvatarClaims();
@@ -217,6 +225,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
   }, [chipsByCommodore, isSplit, selectedCommodore]);
 
   const recentActivity = useMemo(() => {
+    if (!isSplit) return [];
     const items: (
       | { readonly kind: "commodore"; readonly id: string; readonly at: number; readonly commodore: ConsoleCommodoreSummary }
       | { readonly kind: "taskforce"; readonly id: string; readonly at: number; readonly taskforce: TaskforceSummary }
@@ -230,7 +239,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     }
     items.sort((left, right) => right.at - left.at);
     return items.slice(0, SPLIT_HOME_RECENT_LIMIT);
-  }, [allTaskforces, commodores]);
+  }, [isSplit, allTaskforces, commodores]);
 
   // 머리는 목록 위에 떠 있다 — 목록이 그 높이(`--m-screen-head`)만큼 위를 비운다.
   const listRef = useRef<HTMLElement>(null);

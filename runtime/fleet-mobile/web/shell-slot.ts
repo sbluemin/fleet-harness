@@ -98,9 +98,11 @@ export interface MobileShellSlotsBundle {
 export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = {}): MobileShellSlotsBundle {
   const win = options.win ?? (typeof window !== "undefined" ? (window as unknown as MobileBridgeWindow) : undefined);
   const doc = options.doc !== undefined ? options.doc : (typeof document !== "undefined" ? document : null);
-  const send = options.postMessage ?? ((message: NativeAppearanceOutMessage) => {
-    postAppearanceMessage(win, message);
-  });
+  const send = (message: NativeAppearanceOutMessage): boolean => {
+    if (!options.postMessage) return postAppearanceMessage(win, message);
+    options.postMessage(message);
+    return true;
+  };
 
   const initialAppearance = normalizeAppearanceSnapshot(win?.__fleetMobileAppearance);
   const foldWindow = createSlotValue(initialAppearance.foldWindow);
@@ -122,11 +124,12 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     send({ v: 1, type: "ready" });
   };
 
+  let lastSentLocale: string | null = null;
   const setLocale = (locale: string): void => {
     if (typeof locale !== "string") return;
     const trimmed = locale.trim();
-    if (!LOCALE_TAG_RE.test(trimmed)) return;
-    send({ v: 1, type: "locale", locale: trimmed });
+    if (trimmed === lastSentLocale || !LOCALE_TAG_RE.test(trimmed)) return;
+    if (send({ v: 1, type: "locale", locale: trimmed })) lastSentLocale = trimmed;
   };
 
   const warnFn = options.warn ?? ((message: string) => console.warn(message));

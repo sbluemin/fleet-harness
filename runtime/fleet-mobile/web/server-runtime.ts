@@ -120,8 +120,8 @@ export function createMobileServerRuntime(
     (() => win?.location?.host ?? (typeof location !== "undefined" ? location.host : ""));
 
   const byId = new Map<string, InternalServerRecord>();
-  const recordsSlot = createSlotValue<readonly MobileServerRecord[]>([]);
-  const connectionsSlot = createSlotValue<readonly ServerConnection[]>([]);
+  const recordsSlot = createSlotValue<readonly MobileServerRecord[]>(Object.freeze([]));
+  const connectionsSlot = createSlotValue<readonly ServerConnection[]>(Object.freeze([]));
   const detailNull = readonlySlotValue(createSlotValue<null>(null));
 
   let disposed = false;
@@ -239,12 +239,10 @@ export function createMobileServerRuntime(
 
   const applySnapshot = (raw: unknown): string | null => {
     const snapshot = normalizeServersSnapshot(raw);
-    const nextIds = new Set<string>();
     const nextRecords: MobileServerRecord[] = [];
     const newlyPairedIds: string[] = [];
 
     for (const entry of snapshot.servers) {
-      nextIds.add(entry.id);
       let existing = byId.get(entry.id);
       if (!existing) {
         existing = makeRecord(entry);
@@ -252,9 +250,8 @@ export function createMobileServerRuntime(
       } else {
         const prevState = existing.nativeStateSlot.get();
         existing.labelSlot.set(entry.label);
-        const nextMark: ServerMark = { letters: entry.letters, tone: entry.tone };
-        if (!sameMark(existing.markSlot.get(), nextMark)) {
-          existing.markSlot.set(nextMark);
+        if (!sameMark(existing.markSlot.get(), entry)) {
+          existing.markSlot.set({ letters: entry.letters, tone: entry.tone });
         }
         existing.nativeStateSlot.set(entry.state);
         existing.transport.syncClosedFromNative(entry.state === "closed");
@@ -268,16 +265,20 @@ export function createMobileServerRuntime(
       nextRecords.push(existing.publicRecord);
     }
 
-    for (const [id, rec] of [...byId.entries()]) {
-      if (!nextIds.has(id)) {
-        byId.delete(id);
-        rec.machines.dispose();
-        rec.connection.dispose();
+    // Server fields have their own slots, and machine list changes publish independently.
+    const current = recordsSlot.get();
+    if (nextRecords.length !== current.length || nextRecords.some((record, i) => record !== current[i])) {
+      const nextIds = new Set(nextRecords.map(({ id }) => id));
+      for (const [id, rec] of [...byId.entries()]) {
+        if (!nextIds.has(id)) {
+          byId.delete(id);
+          rec.machines.dispose();
+          rec.connection.dispose();
+        }
       }
+      recordsSlot.set(Object.freeze(nextRecords));
+      publishConnections();
     }
-
-    recordsSlot.set(Object.freeze(nextRecords));
-    publishConnections();
 
     for (const id of newlyPairedIds) {
       notifyPaired(id);

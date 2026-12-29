@@ -471,6 +471,21 @@ function memberIds(objectives: readonly Objective[]): ReadonlySet<string> {
   return new Set(objectives.flatMap((objective) => objective.members.filter((member) => member.sessionName !== null).map((member) => member.id)));
 }
 
+function indexObjectiveRecords(records: readonly ConsoleObjectiveSummary[]) {
+  const titles = new Map<string, string>();
+  const rootsByOwner = new Map<string, ConsoleObjectiveSummary[]>();
+  for (const record of records) {
+    titles.set(record.id, record.title);
+    // 구성원은 제목과 목록에는 남지만 새 목표를 조회할 후보가 아니다.
+    if (record.type !== "agent" || record.parentObjectiveId) continue;
+    const { commodoreId } = record;
+    const roots = rootsByOwner.get(commodoreId);
+    if (roots) roots.push(record);
+    else rootsByOwner.set(commodoreId, [record]);
+  }
+  return { records, titles, rootsByOwner };
+}
+
 /**
  * Objective 목록과 목표를 맞춘다 — 읽어 둔 Theater 에 처음 보는 에이전트 Objective 이 있으면 그 목표를 받아 온다.
  * 기동 전 목표는 Objective이 없으므로 일반 목록의 부재만으로 빼지 않는다. 보관은 위치 DTO·archived 사건으로
@@ -482,25 +497,31 @@ function memberIds(objectives: readonly Objective[]): ReadonlySet<string> {
 function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: ServerStore | null): void {
   const store = resolveStore(targetStore);
   const bucket = getBucket(store);
-  const listed = new Set(bucket.objectiveRecordsSnapshot.map((objectiveRecord) => objectiveRecord.id));
+  if (bucket.boards.size === 0) return;
+  let index = indexObjectiveRecords(bucket.objectiveRecordsSnapshot);
+  const listedAtStart = index.titles;
+  // setBoard 가 구독자에게 알리는 동안 새 목록이 들어오면 그때만 다시 묶는다.
+  const currentIndex = () => {
+    if (index.records !== bucket.objectiveRecordsSnapshot) index = indexObjectiveRecords(bucket.objectiveRecordsSnapshot);
+    return index;
+  };
   // 세션이 일시 거절 중이거나 서버가 닫힌 상태면 목표를 묻지 않는다 — 게이트가 내려가거나 기한이 지난 뒤의 스냅숏·타이머가 다시 맞춘다.
   const holding = !isStoreAllowedToRequest(store) || (bucket.degraded !== null && Date.now() < bucket.degraded.until);
   for (const [commodoreId, state] of bucket.boards) {
     if (!state.loaded) continue;
-    if (state.objectives.some((objective) => objective.recorded === false && !listed.has(objective.id))) {
-      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => objective.recorded !== false || listed.has(objective.id)) }, store);
+    if (state.objectives.some((objective) => objective.recorded === false && !listedAtStart.has(objective.id))) {
+      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => objective.recorded !== false || listedAtStart.has(objective.id)) }, store);
     }
     // 제목은 Objective 의 것이다 — 자동 작명처럼 사건 없이 바뀐 제목도 Objective 목록에서 따라간다.
-    const titles = new Map(bucket.objectiveRecordsSnapshot.map((objectiveRecord) => [objectiveRecord.id, objectiveRecord.title]));
+    const { titles } = currentIndex();
     const stale = (bucket.boards.get(commodoreId) ?? state).objectives;
     if (stale.some((objective) => titles.has(objective.id) && titles.get(objective.id) !== objective.title)) {
       setBoard(commodoreId, { objectives: stale.map((objective) => (titles.has(objective.id) && titles.get(objective.id) !== objective.title ? { ...objective, title: titles.get(objective.id)! } : objective)) }, store);
     }
     const known = new Set((bucket.boards.get(commodoreId) ?? state).objectives.map((objective) => objective.id));
     const members = memberIds(state.objectives);
-    for (const objectiveRecord of bucket.objectiveRecordsSnapshot) {
-      // 부모 아래 선 Objective(구성원)은 목표가 아니다 — 코어가 구성원으로 기록한 것은 묻지도 않는다.
-      if (objectiveRecord.commodoreId !== commodoreId || objectiveRecord.type !== "agent" || objectiveRecord.parentObjectiveId || known.has(objectiveRecord.id) || members.has(objectiveRecord.id) || bucket.fetching.has(objectiveRecord.id) || bucket.unknownToServer.has(objectiveRecord.id)) continue;
+    for (const objectiveRecord of currentIndex().rootsByOwner.get(commodoreId) ?? []) {
+      if (known.has(objectiveRecord.id) || members.has(objectiveRecord.id) || bucket.fetching.has(objectiveRecord.id) || bucket.unknownToServer.has(objectiveRecord.id)) continue;
       if (holding) continue;
       const capturedGeneration = bucket.generation;
       bucket.fetching.add(objectiveRecord.id);

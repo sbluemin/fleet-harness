@@ -89,22 +89,20 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
         ...(recipient ? { recipient } : {}), ...(human?.copy ? { copied: true } : {}), ...(via ? { via } : {}) });
       break;
     }
-    case "text-delta": {
-      const existing = draftId ? entries.find((entry) => entry.id === draftId) : undefined;
-      if (existing?.kind === "message") entries = entries.map((entry) => entry === existing ? { ...existing, text: (existing.text + event.text).slice(0, TEXT_CAP) } : entry);
-      else {
-        draftId = id;
-        entries.push({ kind: "message", id, at, objectiveId, speaker, text: event.text.slice(0, TEXT_CAP), format: "markdown", streaming: true, turn: turnOf() });
-      }
-      break;
-    }
+    case "text-delta":
     case "text": {
-      // 완성 글이 델타를 대체한다. 같은 내용의 두 말풍선을 세우지 않는다. 초안이 있으면 그 자리(id·시각)를 그대로 쓴다 —
-      // 새 id·완료 시각으로 다시 넣으면 말풍선이 다시 그려지고, 병렬로 말하는 중이면 다른 발화자의 말 아래로 자리를 옮긴다.
-      const draft = draftId ? entries.find((entry) => entry.id === draftId) : undefined;
-      if (draft?.kind === "message") entries = entries.map((entry) => entry === draft ? { ...draft, text: event.text, streaming: false } : entry);
-      else entries.push({ kind: "message", id, at, objectiveId, speaker, text: event.text, format: "markdown", streaming: false, turn: turnOf() });
-      draftId = null;
+      const streaming = event.kind === "text-delta";
+      const draftIndex = draftId ? entries.findLastIndex((entry) => entry.id === draftId) : -1;
+      const draft = entries[draftIndex];
+      if (draft?.kind === "message") {
+        // 초안 뒤에 다른 말이 와도 원래 자리와 시각을 지킨다. id와 줄 수가 그대로라 중복 제거와 길이 제한을 다시 적용할 필요가 없다.
+        entries[draftIndex] = streaming
+          ? { ...draft, text: (draft.text + event.text).slice(0, TEXT_CAP) }
+          : { ...draft, text: event.text, streaming: false };
+        return { ...state, entries, draftId: streaming ? draftId : null };
+      }
+      draftId = streaming ? id : null;
+      entries.push({ kind: "message", id, at, objectiveId, speaker, text: streaming ? event.text.slice(0, TEXT_CAP) : event.text, format: "markdown", streaming, turn: turnOf() });
       break;
     }
     case "tool": {
