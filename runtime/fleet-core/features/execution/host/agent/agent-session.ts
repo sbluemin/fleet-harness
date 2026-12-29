@@ -2,10 +2,7 @@ import { capturedMedia, captureReadImage, type ReadImage } from "./read-image.js
 import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
 import { contextBreakdownOf, contextFrame, type ContextProvenance } from "./context-breakdown.js";
-import {
-  CLAUDE_AUTO_COMPACT_RESERVE,
-  type CompactCeiling,
-} from "@fleet-console/models";
+import { CLAUDE_AUTO_COMPACT_RESERVE } from "@fleet-console/models";
 import path from "node:path";
 import type { ClaudeExternalMcpServer, ClaudeLocalPlugin } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
@@ -140,9 +137,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const emit = (event: AgentEvent) => {
       // 건넨 말의 행방·백그라운드 작업 활성/생애주기·자동 턴 종료는 턴 중지 뒤에도 호출자에게 닿아야 한다.
       if (closed || (cancelled && event.kind !== "input-cancelled" && event.kind !== "input-started" && event.kind !== "background-tasks" && event.kind !== "task" && event.kind !== "turn-ended")) return;
-      // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 모델 설정을 읽지 않는다.
+      // 좌표를 바꾸는 것은 압축과 사용량을 실은 결과뿐이다 — 스트림 delta마다 다시 계산하지 않는다.
       const reframes = event.kind === "compacted" || (event.kind === "result" && event.usage !== undefined);
-      const framed = catalogWindow === undefined || !reframes ? event : inCatalogFrame(event, catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
+      const framed = catalogWindow === undefined || !reframes ? event : inCatalogFrame(event, catalogWindow, options.compactAt);
       options.onEvent?.(redact(framed) as typeof framed);
     };
     // 이 세션이 보낸 턴 — 그 턴 자신의 시작·취소는 호출자에게 건넨 말이 아니므로 싣지 않는다.
@@ -377,8 +374,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (!usage) return null;
           if (catalogWindow === null && usage.windowSource === "host") return null;
           if (catalogWindow == null) return contextBreakdownOf(usage, undefined, provenanceForContext());
-          // 호스트 좌표를 요청한 런타임에만 카탈로그 압축 정책을 적용한다.
-          const frame = contextFrame(catalogWindow, deps.compactCeiling?.() ?? null, options.compactAt);
+          // 호스트 좌표를 요청한 런타임에만 카탈로그 압축 지점을 적용한다.
+          const frame = contextFrame(catalogWindow, options.compactAt);
           return contextBreakdownOf(usage, frame, provenanceForContext());
         },
         steer(input: AgentInput, id: string) {
@@ -530,14 +527,14 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
 
 /**
  * 카탈로그 모델 세션의 결과에 실제 창과 압축 지점을 싣는다. 토큰은 다시 스케일하지 않는다.
- * 세션이 지점을 요청했으면 정책 지점과 요청 중 이른 쪽이 실제 지점이다. 창을 모르면 지점은 `null`이다.
+ * 세션이 지점을 요청했으면 기본 지점과 요청 중 이른 쪽이 실제 지점이다. 창을 모르면 지점은 `null`이다.
  */
-function inCatalogFrame(event: AgentEvent, window: number | null, ceiling: CompactCeiling | null, compactAt?: number): AgentEvent {
+function inCatalogFrame(event: AgentEvent, window: number | null, compactAt?: number): AgentEvent {
   if (window === null) {
     return event.kind === "result" && event.usage ? { ...event, usage: { ...event.usage, context: { window: null, compactAt: null } } } : event;
   }
   if (event.kind !== "result" || !event.usage) return event;
-  const frame = contextFrame(window, ceiling, compactAt);
+  const frame = contextFrame(window, compactAt);
   return { ...event, usage: { ...event.usage, context: { window, compactAt: frame.compactAt } } };
 }
 

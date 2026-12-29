@@ -9,7 +9,7 @@ export type ModelsPageSection = "pool" | "providers" | "runtimes";
 
 /** 데스크톱 대화 스테이지의 모델 화면 id. 사이드바 「모델」 진입과 같은 값이다. */
 export const MODELS_STAGE_ID = "models";
-/** 모델 페이지를 등록한 기능(사령관)의 id와 폰 설정 상세 id. 폰은 설정 › 모델 상세가 모델 화면이다. */
+/** 모델 페이지를 등록한 기능(사령관)의 id와 폰 모델 화면의 상세 주소 id. 설정 목록·검색에는 세우지 않는다. */
 export const MODELS_PLUGIN_ID = "commodore";
 export const MODELS_SECTION_ID = "models";
 export const MODELS_SETTINGS_SECTION_ID = pluginSettingsSectionId(MODELS_PLUGIN_ID, MODELS_SECTION_ID);

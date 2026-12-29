@@ -118,7 +118,6 @@ export async function startConsoleExecution(
     agentOptionsService: ctx.agentOptions,
     ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
     ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
-    compactCeiling: () => modelSettingsStore.read().compactCeiling ?? null,
     homes, recordAnthropicCost, modelSpeed,
     chatHistory: commodoreLaunch.chatHistory,
     pluginHomes: commodoreLaunch.pluginHomes,
@@ -148,7 +147,6 @@ export async function startConsoleExecution(
     /** 사령관 채팅이 답할 수 있는가 — 사령관이 쓰는 리졸버·자식 환경으로 읽기 전용 판정한다. */
     readCliStatus,
     homes, recordAnthropicCost, modelSpeed,
-    readModelCompactCeiling: () => modelSettingsStore.read().compactCeiling ?? null,
     /** 설치된 Claude Code가 별칭을 푸는 버전 조회. 플러그인 로스터 포트의 별칭 고정이 쓴다. */
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
     /** 플러그인 로스터가 실행 쪽과 같은 로그인 판정을 쓰도록 넘긴다. 캐시가 비면 미상(전체 노출)이다. */

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { RuntimeError, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import { createCodexRuntime, locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
 import {
-  compactThresholdTokens, findCatalogModel, runtimeNativeModel, type CompactCeiling, type ModelSpeedChoice,
+  compactThresholdTokens, findCatalogModel, runtimeNativeModel, type ModelSpeedChoice,
 } from "@fleet-console/models";
 
 import { buildAntigravityRuntimeInputs } from "../runtime-inputs/antigravity.js";
@@ -17,7 +17,6 @@ import {
 import { delegate, unavailableTransport } from "./runtime-session.js";
 
 export async function openCodex(host: StdioHost, home: string, request: AgentRuntimeRequest | ChatRuntimeRequest, options: {
-  readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   readonly pluginHomes?: RuntimeHosts["pluginHomes"];
   readonly mcpRelay?: RuntimeHosts["mcpRelay"];
@@ -31,7 +30,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
   const initial = findCatalogModel(request.model);
   if (initial?.provider !== "codex" || !initial.contextWindow) throw new RuntimeError("invalid-request", "Not a Codex model.");
   const contextWindow = initial.contextWindow;
-  const threshold = compactThresholdTokens(contextWindow, options.compactCeiling);
+  const threshold = compactThresholdTokens(contextWindow);
   const inputs = chat ? await request.inputs({ abortOnCallDisconnect: true }) : request.inputs;
   const groups = [
     ...inputs.embeddedToolGroups ?? [],

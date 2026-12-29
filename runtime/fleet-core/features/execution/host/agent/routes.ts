@@ -19,7 +19,7 @@ import type { AgentChatTransport } from "./chat-transport.js";
 import { createDefaultAgentCliDetector, type AgentCliDetector } from "./agent-cli-detect.js";
 import { buildAgentCliLaunchKinds, combineAgentCliLaunchMetadata, type AgentCliLaunchMetadata } from "./agent-cli-launch-kinds.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "./agent-cli-paths.js";
-import { findCatalogModel, visibleCatalogModels, type CompactCeiling, type ProviderStatusMap } from "@fleet-console/models";
+import { findCatalogModel, visibleCatalogModels, type ProviderStatusMap } from "@fleet-console/models";
 import { deriveObjectiveLabel } from "./auto-name.js";
 import { isLaunchEffortAllowed, prepareChatClaudeSession, resolveChatLaunchEffort } from "./launch.js";
 import { composeLaunchPromptWithAttachments, createLaunchAttachmentStore, LaunchAttachmentError, readLaunchAttachmentBody } from "./launch-attachments.js";
@@ -70,8 +70,6 @@ interface AgentRouteDeps {
   readonly mcpRelay?: RuntimeHosts["mcpRelay"];
   readonly recordAnthropicCost?: RuntimeHosts["recordAnthropicCost"];
   readonly modelSpeed?: RuntimeHosts["modelSpeed"];
-  /** 사람이 고른 자동 압축 지점 정책. 세션이 열릴 때 한 번 읽는다. */
-  readonly compactCeiling?: () => CompactCeiling | null;
   /** Objective 대화 기록(Fleet 저널 + 이관 전 전사록). 없으면 지난 대화 없이 열고 남기지 않는다. */
   readonly chatHistory?: ChatHistoryStore;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
@@ -1431,9 +1429,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     // 카탈로그가 이 좌표의 실제 창을 아는 유일한 자리다. 게이트웨이가 usage를 투영할 때 읽는
     // 것과 같은 조회이므로 두 쪽이 같은 수를 쓴다.
     const resolvedWindow = catalogContextWindow(model);
-    // 채팅 중 게이트웨이 모델로 바꿀 수 있으므로 압축 정책은 네이티브로 연 세션에도 함께 싣는다.
-    // 창이 없는 좌표에서는 쓰이지 않는다(되돌릴 창이 없으면 정책도 읽지 않는다).
-    const compactCeiling = deps.compactCeiling ? deps.compactCeiling() : undefined;
     const additionalDirectories = ctx.host.paths.resolveObjectiveAdditionalDirectories?.(node.id);
     const chatDisableAutoMemory = node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? true : readAgentSession(node)?.disableAutoMemory;
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
@@ -1462,10 +1457,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         },
         model: launchModel,
         // 자식은 창이 500k인 모델도 자기 200k 좌표로 재고, 그 좌표를 물어보는 모든 표면에 그대로
-        // 말한다. 실제 창과 투영에 쓰인 압축 정책을 함께 실어야 세션이 그것을 되돌릴 수 있다.
-        // 네이티브 Claude 모델은 카탈로그에 없으므로 두 값 없이 지나가고 오늘의 숫자를 유지한다.
+        // 말한다. 실제 창을 함께 실어야 세션이 그것을 되돌릴 수 있다.
+        // 네이티브 Claude 모델은 카탈로그에 없으므로 이 값 없이 지나가고 오늘의 숫자를 유지한다.
         ...(resolvedWindow === undefined ? {} : { contextWindow: resolvedWindow }),
-        ...(compactCeiling === undefined ? {} : { compactCeiling: compactCeiling }),
         ...(launchEffort ? { effort: launchEffort.effort } : {}),
         resolveContextWindow: catalogContextWindow,
         // 채팅 중 바꾼 좌표는 재개·터미널이 읽는 그 자리에 남는다. 세션 이름·태생 좌표는 그대로 둔다.

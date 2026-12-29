@@ -7,7 +7,7 @@ import { installModelsPageNav, MODELS_SECTION_ID, MODELS_STAGE_ID } from "./mode
 
 /**
  * 모델 기능의 기여 묶음 — 사이드바 「플러그인」 바로 위 진입(placement last, 플러그인보다 먼저 등록), 데스크톱 스테이지 화면,
- * 폰의 설정 › 모델(폰 전용 상세, 목록 행은 「플러그인」 행 옆의 MobileModelsRow가 맡는다). 등록은 사령관 기능 서술자가 한다.
+ * 폰의 모델 화면(설정 상세 주소를 빌려 쓰지만 설정 목록·검색에는 서지 않는다 — 「더보기」의 모델 카드와 `openModelsPage`가 연다). 등록은 사령관 기능 서술자가 한다.
  */
 export const modelsSidebarEntry: SidebarTopEntryDescriptor = { id: "models", placement: "last", render: () => <ModelsSidebarEntry /> };
 export const modelsStageView: StageViewDescriptor = { id: MODELS_STAGE_ID, render: () => <ModelsStage /> };

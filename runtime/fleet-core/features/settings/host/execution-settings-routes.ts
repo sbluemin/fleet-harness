@@ -14,13 +14,11 @@ import type http from "node:http";
 
 import {
   buildModelCatalog,
-  normalizeCompactCeiling,
   parseModelPoolUpdate,
   type ModelCatalog,
   type ModelSettingsStore,
   type StoredModelSettings,
   type ModelPoolUpdateValue,
-  type CompactCeiling,
   type ProviderStatusMap,
 } from "@fleet-console/models";
 
@@ -41,7 +39,7 @@ interface TerminalSettingsBody {
 
 type TerminalSettingsUpdate =
   | { readonly modelPool: ModelPoolUpdateValue | undefined }
-  | { readonly compactCeiling: CompactCeiling | undefined };
+  | { readonly retiredCompactCeiling: true };
 
 export interface TerminalSettingsState {
   readonly modelPool: ModelPoolUpdateValue | null;
@@ -51,7 +49,11 @@ export interface TerminalSettingsState {
    * PUT 입력으로는 거절한다.
    */
   readonly wireLogEnabled: false;
-  readonly compactCeiling: CompactCeiling | null;
+  /**
+   * @deprecated 압축 시점 설정은 없어졌고 늘 자동이다. 옛 화면이 필수 필드로 검사하므로 `null`(자동)만 고정 반환한다.
+   * PUT은 다른 설정까지 오류로 물들이지 않게 받아 주되 저장하지 않는다.
+   */
+  readonly compactCeiling: null;
   /**
    * @deprecated 출시된 Desktop/Mobile 2.x 구 파서가 필수 필드로 검사하므로 호환용 과거 기본값만 고정 반환한다.
    * 저장값을 읽지 않으며, PUT 입력으로는 계속 거절한다.
@@ -108,10 +110,9 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
         ));
         return true;
       }
-      if ("compactCeiling" in update) {
-        const stored = deps.modelSettingsStore.writeCompactCeiling(update.compactCeiling);
+      if ("retiredCompactCeiling" in update) {
         ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.readProviderStatuses,
+          deps.modelSettingsStore.read(), deps.readProviderStatuses,
         ));
         return true;
       }
@@ -144,7 +145,7 @@ function toTerminalSettingsState(
       : null,
     modelCatalog: buildModelCatalog(),
     wireLogEnabled: false,
-    compactCeiling: modelPool.compactCeiling ?? null,
+    compactCeiling: null,
     // 출시된 Desktop/Mobile 2.x 구 파서 호환용 고정 기본값 — 저장값은 읽지 않는다.
     xaiEndpoint: "cli-proxy",
     modelLogin: modelLogin(readProviderStatuses),
@@ -171,11 +172,7 @@ function parseTerminalSettingsBody(value: unknown): TerminalSettingsUpdate | nul
     const parsed = parseModelPoolUpdate(body.modelPool);
     return parsed.ok ? { modelPool: parsed.value } : null;
   }
-  if (keys[0] === "compactCeiling") {
-    if (body.compactCeiling === null) return { compactCeiling: undefined };
-    const ceiling = normalizeCompactCeiling(body.compactCeiling);
-    return ceiling === undefined ? null : { compactCeiling: ceiling };
-  }
+  if (keys[0] === "compactCeiling") return { retiredCompactCeiling: true };
   return null;
 }
 

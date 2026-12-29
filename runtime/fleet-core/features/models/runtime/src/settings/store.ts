@@ -2,7 +2,6 @@ import * as path from "node:path";
 
 import { createDurableJsonStore, createStoreCarryOver, jsonFileExists } from "@fleet-console/infra";
 
-import type { CompactCeiling } from "../context.js";
 import { defaultEffortSelection } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import { findCatalogModel } from "../models.js";
 import {
@@ -30,8 +29,6 @@ export interface ModelSettingsStore {
   readonly read: () => StoredModelSettings;
   /** 모델 선별만 교체하고 나머지 설정은 보존한다. */
   readonly write: (value: ModelPoolUpdateValue | undefined) => StoredModelSettings;
-  /** `undefined`는 Auto(키 제거). models 선별은 보존한다. */
-  readonly writeCompactCeiling: (ceiling: CompactCeiling | undefined) => StoredModelSettings;
   /**
    * 모델 로스터 일회 이행 — `rosterSeedVersion` 표식이 {@link ROSTER_SEED_VERSION}에 닿지 않은 설치에서 한 번만 돈다. 표식이
    * 가리키는 판보다 뒤의 단계만 돈다.
@@ -157,7 +154,6 @@ export function createModelSettingsStore(
       // 우선순위는 이 update 계약이 나르지 않는 별도 표면의 설정이다. 이월하지 않으면
       // 무관한 모델 노출 저장 한 번이 사용자의 소진 순서를 지운다.
       ...(current.providerPriority ? { providerPriority: current.providerPriority } : {}),
-      ...(current.compactCeiling !== undefined ? { compactCeiling: current.compactCeiling } : {}),
       // 새 강도 선택의 의미만 표시한다. 로스터 표식은 그대로 이월하여 아직 끝내지 않은 이행을 건너뛰지 않는다.
       effortSelectionVersion: 1,
       ...(current.rosterSeedVersion !== undefined ? { rosterSeedVersion: current.rosterSeedVersion } : {}),
@@ -215,16 +211,6 @@ export function createModelSettingsStore(
       });
       return seeded;
     },
-    writeCompactCeiling: (ceiling) => update((current) => {
-      const next = normalizeModelPoolSettings({
-        ...current,
-        ...(ceiling === undefined ? {} : { compactCeiling: ceiling }),
-      });
-      if (ceiling !== undefined) return next;
-      const withoutCeiling = { ...next } as { compactCeiling?: CompactCeiling };
-      delete withoutCeiling.compactCeiling;
-      return withoutCeiling as StoredModelSettings;
-    }),
   };
 }
 
@@ -236,6 +222,5 @@ function rosterRulesChange(models: readonly LegacyRosterModel[], effortSelection
 
 function hasStoredValue(settings: StoredModelSettings): boolean {
   return settings.models !== undefined
-    || settings.providerPriority !== undefined
-    || settings.compactCeiling !== undefined;
+    || settings.providerPriority !== undefined;
 }

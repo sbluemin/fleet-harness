@@ -689,7 +689,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   let runtimeHomes: Awaited<ReturnType<typeof startConsoleExecution>>["homes"] | undefined;
   let ensureClaudeNativeModels: (() => Promise<void>) | undefined;
   let resolveClaudeExecutable: (() => Promise<string | undefined>) | undefined;
-  let readModelCompactCeiling: Awaited<ReturnType<typeof startConsoleExecution>>["readModelCompactCeiling"] | undefined;
   let readCatalogProviderStatuses: Awaited<ReturnType<typeof startConsoleExecution>>["readProviderStatuses"] | undefined;
   let attachmentsForPlugin: Awaited<ReturnType<typeof startConsoleExecution>>["attachmentsForPlugin"] | undefined;
   const executionCleanupCallbacks = new Set<() => void | Promise<void>>();
@@ -3862,7 +3861,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       attachmentsForPlugin = execution.attachmentsForPlugin;
       ensureClaudeNativeModels = execution.ensureClaudeNativeModels;
       resolveClaudeExecutable = execution.resolveClaudeExecutable;
-      readModelCompactCeiling = execution.readModelCompactCeiling;
       readCatalogProviderStatuses = execution.readProviderStatuses;
       stopForArchive = execution.stopForArchive;
       purgeCoreObjective = execution.purgeObjective;
@@ -4081,7 +4079,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             if (!executable) throw new Error("agent_cli_unavailable");
             return executable;
           },
-          compactCeiling: () => readModelCompactCeiling?.(),
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
           runtimes: consoleRuntimeHosts({ mcpRelay: () => commodore?.mcpRelay, pluginHomes: () => commodore?.pluginHomes, homes: execution.homes, recordAnthropicCost: execution.recordAnthropicCost, modelSpeed: execution.modelSpeed, dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure, { hideMcpCredentials: localKeyRequired }), host: { mcpTransport: mcpHttp.transport } }),
         },
@@ -4248,7 +4245,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             if (!executable) throw new Error("agent_cli_unavailable");
             return executable;
           },
-          compactCeiling: () => readModelCompactCeiling?.(),
           runtimes: consoleRuntimeHosts({
             mcpRelay: () => commodore?.mcpRelay,
             pluginHomes: () => commodore?.pluginHomes,

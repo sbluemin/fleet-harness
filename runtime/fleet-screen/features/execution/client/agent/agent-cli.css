@@ -678,141 +678,6 @@
   }
 }
 
-.compact-timing-track-wrap {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.compact-timing-track {
-  position: relative;
-  height: 28px;
-}
-
-/* 막대는 양끝 4px 안쪽에 선다 — 공유 손잡이의 흰 면이 끝값에서 막대 끝에 닿는 자리다. */
-.compact-timing-bar {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  top: 11px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--ink-rim) 55%, transparent);
-  pointer-events: none;
-}
-
-.compact-timing-fill {
-  width: 0;
-  height: 100%;
-  background: var(--gauge-fill-neutral);
-}
-
-.compact-timing-track.is-warn .compact-timing-fill {
-  background: var(--gauge-fill-warn);
-}
-
-/* 손잡이·포커스 링은 공유 `.fleet-slider`의 것이고, 이 카드는 그 트랙을 비워 아래 막대를 드러낸다.
-   Doctrine: 압축 시점의 채움은 중립 잉크와 경고(is-warn)를 싣는 계기라 공유 슬라이더의 brass 채움을
-   덮어쓴다 — 여기서 brass는 위치(손잡이 포커스 링)만 말한다. */
-.compact-timing-range {
-  position: relative;
-  display: block;
-  width: 100%;
-}
-
-.compact-timing-track .compact-timing-range::-webkit-slider-runnable-track {
-  background: transparent;
-}
-
-.compact-timing-track .compact-timing-range::-moz-range-track {
-  background: transparent;
-}
-
-.compact-timing-track .compact-timing-range::-moz-range-progress {
-  background: transparent;
-}
-
-.compact-timing-track.is-live .compact-timing-range {
-  cursor: ew-resize;
-}
-
-/* Custom이 아닐 때 손잡이는 지금 정책이 압축하는 자리를 보여 줄 뿐 쥘 수 없다 — 흐리게 남긴다. */
-.compact-timing-track .compact-timing-range:disabled {
-  cursor: default;
-  opacity: var(--control-disabled-opacity);
-}
-
-.compact-timing-ticks {
-  display: flex;
-  justify-content: space-between;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.compact-timing-readout {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-@container console-area (max-width: 767px) {
-  .compact-timing-readout {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 설정이 레일 페인으로 이사하며 섹션은 데스크톱 뷰포트의 좁은 컨테이너에서도 선다 —
-   뷰포트 미디어는 거기서 침묵하므로 같은 스택을 컨테이너 기준으로 겹쳐 쓴다. */
-@container (max-width: 640px) {
-  .compact-timing-readout {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 압축 수치 — 같은 묶음 면 안의 세 칸이다. 칸마다 테두리 상자를 두르면 면 위에 면이 겹치고, 대문자 라벨은
-   다른 설정 행과 말투가 갈린다. 라벨은 보조 줄 글자, 값은 한 단 큰 숫자다. */
-.compact-timing-stat {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  padding: 4px 0;
-}
-
-.compact-timing-stat strong {
-  display: block;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-lg);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-}
-
-.compact-timing-stat span {
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-}
-
-/* 트랙·수치·안내를 실은 행 — 설정 행 하나라 묶음 면을 잇고, 안의 세 층은 틈으로만 가른다. */
-.compact-timing-body {
-  gap: var(--space-3);
-}
-
-.compact-timing-note {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in oklab, var(--warn) 48%, var(--surface-rim));
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--warn) 10%, transparent);
-  color: var(--warn-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  line-height: 1.5;
-}
-
-
 /* 고대비(forced-colors) — 워시·밑줄이 걷히는 환경에서는 켜짐을 시스템 선택색으로 말한다. */
 @media (forced-colors: active) {
   .models-variant.is-on,
@@ -849,8 +714,7 @@
 .session-watch-bubble.is-reveal { color: var(--text-primary); }
 
 /* Model catalog 설정 화면 안만 — 채운 면, 테두리 없음. 공유 컨트롤의 전역 규칙은 바꾸지 않는다. */
-.models-models,
-.models-field-trigger {
+.models-models {
   --agw-fill: var(--control-rest-hover);
   --agw-fill-hover: color-mix(in oklab, var(--text-primary) 14%, transparent);
   --agw-fill-on: color-mix(in oklab, var(--text-primary) 20%, transparent);
@@ -871,24 +735,8 @@ button.models-login { border: 0; padding: 0; background: transparent; font: inhe
 button.models-login:hover { color: var(--text-primary); }
 .models-login.is-needed { color: var(--warn, var(--text-secondary)); }
 .models-login.is-unknown { color: var(--text-tertiary); }
-/* 라우팅 풀 안내 행 — [겹친 글리프] 제목·설명 … 대화에서 열기. */
+/* 라우팅 풀 행의 바탕 배치. */
 .models-pool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; min-height: 56px; padding: 10px 2px; }
-.models-pool-text { flex: 1 1 180px; display: grid; gap: 2px; min-width: 0; }
-.models-pool-title { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-base); font-weight: var(--weight-medium); }
-.models-pool-help { margin: 0; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.45; }
-.models-pool-row .models-add-button { margin-left: auto; }
-/* 풀의 공급자 겹침 — 3개까지 -5px씩 겹치고, 넘은 몫은 +N 하나로 말한다. 비면 ＋ 하나가 칸을 지킨다. */
-.models-pool-stack { display: inline-flex; align-items: center; flex: none; }
-.models-pool-stack > span + span { margin-left: -5px; }
-.models-pool-stack > .models-pool-more { margin-left: 3px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
-.models-pool-empty { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--text-tertiary); font-size: var(--t-sm); }
-.models-field-trigger.fc-coord-trigger.is-field {
-  border: 0; border-radius: 10px; background: var(--agw-fill);
-  margin: 0 0 0 auto; padding: 6px 28px 6px 12px; gap: 8px;
-  transition: background 120ms ease, color 120ms ease;
-}
-.models-field-trigger.fc-coord-trigger.is-field:hover,
-.models-field-trigger.fc-coord-trigger.is-field[aria-expanded="true"] { background: var(--agw-fill-hover); color: var(--text-primary); }
 .models-models .models-key-input { border: 0; border-radius: 10px; background: var(--agw-fill); transition: background 120ms ease; }
 .models-models .models-key-input:hover:not(:disabled),
 .models-models .models-key-input:focus-visible { border: 0; background: var(--agw-fill-hover); }
@@ -904,7 +752,6 @@ button.models-login:hover { color: var(--text-primary); }
 .models-models .models-signout:focus-visible,
 .models-models .models-key-input:focus-visible { box-shadow: var(--focus-face); }
 @media (forced-colors: active) {
-  .models-field-trigger.fc-coord-trigger.is-field,
   .models-models .models-key-input,
   .models-models .models-add-button,
   .models-models .models-signout { border: 1px solid ButtonBorder; }

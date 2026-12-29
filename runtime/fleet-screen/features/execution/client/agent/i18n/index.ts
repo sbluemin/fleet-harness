@@ -6,7 +6,6 @@ import { createTranslator } from "@fleet-console/i18n/translate";
 import * as React from "react";
 import { LOCALE_STORAGE_KEY, type SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../../../core/client/src/runtime/screen-runtime.js";
-import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 
 export const terminalEn = {
@@ -40,8 +39,6 @@ export const terminalEn = {
   "terminal.fileLink.ambiguous": "Couldn’t identify a single available Theater for this file.",
   "terminal.fileLink.unsupported": "Opening this file isn’t supported here.",
   "terminal.fileLink.failed": "Couldn’t open the file",
-  "terminal.settings.agentCli": "Models",
-  "terminal.settings.helpTipAria": "Help — {title}",
   "terminal.notifications.agentInputWaiting": "Agent input waiting",
   "terminal.notifications.agentInputWaitingBody": "Agent is waiting for input",
   "terminal.notifications.agentTurnEnded": "Agent turn ended",
@@ -315,32 +312,10 @@ export const terminalEn = {
   "terminal.settings.loading": "Loading settings.",
   "terminal.settings.unavailable": "Settings unavailable.",
   "terminal.settings.saveRejected": "These settings could not be saved.",
-  "terminal.settings.compactTiming": "Compact timing",
-  "terminal.settings.compactTimingHelp": "Auto-compaction threshold: Auto reserves 16k tokens; other modes use a percentage of each model’s context window.",
-  "terminal.settings.compactTimingAuto": "Auto",
-  "terminal.settings.compactTimingEarly": "Early",
-  "terminal.settings.compactTimingLate": "Late",
-  "terminal.settings.compactTimingCustom": "Custom",
-  "terminal.settings.compactTimingPreview": "Preview model",
-  "terminal.settings.compactTimingPreviewHelp": "Preview the global policy for a model without changing it.",
-  "terminal.settings.compactTimingCustomAria": "Custom compact percent",
-  "terminal.settings.compactTimingWindow": "window",
-  "terminal.settings.compactTimingAt": "Compact at",
-  "terminal.settings.compactTimingOfWindow": "Of this window",
-  "terminal.settings.compactTimingCatalog": "Catalog window",
-  "terminal.settings.compactTimingCrowd": "Crowding this window. Translated providers may 413 before Claude Code compacts.",
-  "terminal.settings.compactTimingLateBeforeAuto": "Late is 97% of the window: {late}. Auto would wait until {auto} on this model.",
   "terminal.settings.modelProviders": "Provider sign-in",
   "terminal.settings.modelPoolSignedIn": "Signed in",
   "terminal.settings.modelPoolNeedsLogin": "Sign-in needed",
   "terminal.settings.modelLoginChecking": "Checking sign-in",
-  "terminal.settings.models.auto": "Auto",
-  "terminal.settings.models.loading": "Loading models…",
-  "terminal.settings.models.empty": "No models are on yet — add some to the roster above.",
-  "terminal.settings.models.off": "Off",
-  "terminal.settings.models.providerRemoved": "Removed",
-  "terminal.settings.models.chooseAnotherModel": "Choose another model",
-  "terminal.settings.models.fallback": "Fallback",
   "terminal.settings.modelProviderCodex": "Codex",
   "terminal.settings.modelProviderAntigravity": "Antigravity",
   "terminal.settings.modelProviderAnthropic": "Anthropic",
@@ -393,8 +368,6 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.fileLink.ambiguous": "이 파일을 열 작전 구역을 하나로 특정할 수 없어요.",
   "terminal.fileLink.unsupported": "여기서는 이 파일 열기를 지원하지 않아요.",
   "terminal.fileLink.failed": "파일을 열지 못했어요",
-  "terminal.settings.agentCli": "모델",
-  "terminal.settings.helpTipAria": "{title} 도움말",
   "terminal.notifications.agentInputWaiting": "Agent 입력 대기",
   "terminal.notifications.agentInputWaitingBody": "Agent가 입력을 기다리고 있어요",
   "terminal.notifications.agentTurnEnded": "Agent 턴 종료",
@@ -659,32 +632,10 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.settings.loading": "설정을 불러오는 중이에요.",
   "terminal.settings.unavailable": "설정을 쓸 수 없어요.",
   "terminal.settings.saveRejected": "설정을 저장하지 못했어요.",
-  "terminal.settings.compactTiming": "압축 시점",
-  "terminal.settings.compactTimingHelp": "자동 압축 시점이에요. Auto는 16k 토큰을 남기고, 나머지는 모델별 컨텍스트 창의 비율을 써요.",
-  "terminal.settings.compactTimingAuto": "Auto",
-  "terminal.settings.compactTimingEarly": "Early",
-  "terminal.settings.compactTimingLate": "Late",
-  "terminal.settings.compactTimingCustom": "Custom",
-  "terminal.settings.compactTimingPreview": "미리보기 모델",
-  "terminal.settings.compactTimingPreviewHelp": "설정을 바꾸지 않고 모델별 압축 시점을 미리 볼 수 있어요.",
-  "terminal.settings.compactTimingCustomAria": "사용자 지정 압축 백분율",
-  "terminal.settings.compactTimingWindow": "창",
-  "terminal.settings.compactTimingAt": "압축 시점",
-  "terminal.settings.compactTimingOfWindow": "이 창 대비",
-  "terminal.settings.compactTimingCatalog": "카탈로그 창",
-  "terminal.settings.compactTimingCrowd": "이 창에 거의 찼어요. 번역 경로 공급자는 Claude Code가 압축하기 전에 413을 낼 수 있어요.",
-  "terminal.settings.compactTimingLateBeforeAuto": "Late는 창의 97%({late})에서 압축해요. Auto는 이 모델에서 {auto}까지 기다려요.",
   "terminal.settings.modelProviders": "공급자 로그인",
   "terminal.settings.modelPoolSignedIn": "로그인됨",
   "terminal.settings.modelPoolNeedsLogin": "로그인 필요",
   "terminal.settings.modelLoginChecking": "확인 중",
-  "terminal.settings.models.auto": "자동",
-  "terminal.settings.models.loading": "모델을 읽는 중…",
-  "terminal.settings.models.empty": "켜진 모델이 아직 없어요. 위 로스터에 모델을 추가해 주세요.",
-  "terminal.settings.models.off": "꺼짐",
-  "terminal.settings.models.providerRemoved": "공급자 제거됨",
-  "terminal.settings.models.chooseAnotherModel": "다른 모델을 고르세요",
-  "terminal.settings.models.fallback": "폴백",
   "terminal.settings.modelProviderCodex": "Codex",
   "terminal.settings.modelProviderAntigravity": "Antigravity",
   "terminal.settings.modelProviderAnthropic": "Anthropic",
@@ -712,17 +663,8 @@ const translators: Record<ConsoleLocale, Translate<TerminalMessageKey>> = {
   ko: createTranslator(TERMINAL_MESSAGES, "ko"),
 };
 
-const mobileMessages = {
-  en: { ...terminalEn, ...MOBILE_MESSAGES.en },
-  ko: { ...terminalKo, ...MOBILE_MESSAGES.ko },
-};
-const mobileTranslators: Record<ConsoleLocale, Translate<TerminalMessageKey>> = {
-  en: createTranslator(mobileMessages, "en"),
-  ko: createTranslator(mobileMessages, "ko"),
-};
-
-export function getT(locale: ConsoleLocale | undefined, mobile = false): Translate<TerminalMessageKey> {
-  return (mobile ? mobileTranslators : translators)[locale ?? "en"];
+export function getT(locale: ConsoleLocale | undefined): Translate<TerminalMessageKey> {
+  return translators[locale ?? "en"];
 }
 
 /** core `resolveConsoleLanguage` 와 동일 규칙 — auto 는 navigator 언어를 따른다. */

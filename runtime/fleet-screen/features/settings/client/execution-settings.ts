@@ -24,9 +24,6 @@ export interface ModelPoolSettings {
 
 export type ModelProviderId = ProviderId;
 
-/** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
-export type CompactCeiling = "early" | "late" | number;
-
 export interface ModelCatalogModel {
   readonly id: string;
   readonly name: string;
@@ -55,14 +52,11 @@ export interface ModelCatalog {
 export interface SystemPromptSettingsState {
   readonly modelPool: ModelPoolSettings | null;
   readonly modelCatalog: ModelCatalog;
-  readonly compactCeiling: CompactCeiling | null;
   /** 공급자 로그인 상태. null·부재는 아직 모름이라 로그인 필요로 보지 않는다. */
   readonly modelLogin: Readonly<Partial<Record<ModelProviderId, string | null>>>;
 }
 
-export type SystemPromptSettingsUpdate =
-  | { readonly modelPool: ModelPoolSettings | null }
-  | { readonly compactCeiling: CompactCeiling | null };
+export type SystemPromptSettingsUpdate = { readonly modelPool: ModelPoolSettings | null };
 
 class TerminalSettingsApiError extends Error {
   readonly status: number;
@@ -98,7 +92,7 @@ export async function saveSystemPromptSettings(
   }, originServer);
   await assertOk(response);
   const state = assertSystemPromptSettingsState(await response.json(), response.status);
-  if ("modelPool" in settings && (originServer === null || getActiveServer() === originServer)) {
+  if (originServer === null || getActiveServer() === originServer) {
     window.dispatchEvent(new Event(OBJECTIVE_CATALOG_CHANGED_EVENT));
   }
   return state;
@@ -118,11 +112,7 @@ async function assertOk(response: Response): Promise<void> {
 
 function assertSystemPromptSettingsState(value: unknown, status: number): SystemPromptSettingsState {
   const payload = value as Partial<SystemPromptSettingsState>;
-  if (
-    !payload
-    || !isModelCatalog(payload.modelCatalog)
-    || !isCompactCeiling(payload.compactCeiling)
-  ) {
+  if (!payload || !isModelCatalog(payload.modelCatalog)) {
     throw new TerminalSettingsApiError(status, "Invalid Terminal settings response");
   }
   return {
@@ -132,7 +122,6 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
       ...payload.modelCatalog,
       providers: payload.modelCatalog.providers.filter((provider) => isProviderId(provider.id)),
     },
-    compactCeiling: payload.compactCeiling,
     modelLogin: isModelPoolLogin(payload.modelLogin) ? payload.modelLogin : {},
   };
 }
@@ -149,17 +138,11 @@ function isModelCatalog(value: unknown): value is ModelCatalog {
     provider && typeof provider.id === "string" && Array.isArray(provider.models));
 }
 
-function isCompactCeiling(value: unknown): value is CompactCeiling | null {
-  if (value === null) return true;
-  if (value === "early" || value === "late") return true;
-  return typeof value === "number" && Number.isInteger(value) && value >= 70 && value <= 99;
-}
-
 import * as React from "react";
 
 
 // modelCatalog는 서버 소유 읽기 전용 투영이라 저장 필드에서 제외한다.
-export type SystemPromptSettingsField = "modelPool" | "compactCeiling";
+export type SystemPromptSettingsField = "modelPool";
 
 interface SystemPromptSettingsStoreState {
   readonly loading: boolean;
@@ -367,9 +350,6 @@ export async function setSystemPromptSettingsField<Field extends SystemPromptSet
 
 function toSettingsUpdate(field: SystemPromptSettingsField, state: SystemPromptSettingsState): SystemPromptSettingsUpdate {
   if (field === "modelPool") return { modelPool: state.modelPool };
-  if (field === "compactCeiling") {
-    return { compactCeiling: state.compactCeiling };
-  }
   // 후미에 아무 필드나 저장하는 폴백을 두면, 분기를 빠뜨린 새 필드가 조용히 **다른 설정**을
   // 저장한다. 필드를 더하고 분기를 빠뜨리면 이 줄이 컴파일에서 막는다.
   const unhandled: never = field;
