@@ -2348,6 +2348,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   if (deps.taskforce) cleanups.push(deps.taskforce.subscribe((event) => {
     if (disposed) return;
     const taskforce = deps.taskforce!;
+    // 함대 콘솔로 옮긴 방의 판단은 새 방으로 이어진다.
+    if (event.op === "taskforce-removed" && event.moved) return;
     if (event.op === "taskforce-removed") { tfJudging.delete(event.taskforceId); tfOutcomes.delete(event.taskforceId); return; }
     if (event.op === "taskforce-state") { pruneTfJudging(event.taskforceId, event.state.members); return; }
     if (event.op !== "taskforce-ledger") return;
