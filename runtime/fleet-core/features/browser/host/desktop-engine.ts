@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { DESKTOP_BROWSER_SHELL_VIEW, type DesktopBrowserChrome, type DesktopBrowserCommandsDelta, type DesktopBrowserHello, type DesktopBrowserPageDialog, type DesktopBrowserCommand, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopBrowserSurface, type DesktopBrowserView, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
 import { CdpError, type CdpClient, type CdpEvent, type CdpListener } from "./cdp.js";
 
@@ -271,6 +272,8 @@ export class DesktopEngine implements CdpClient {
 
   /** 크롬이 그릴 브라우저 상태. 표면이 닫혀 있으면 스냅샷에 싣지 않는다. */
   setChrome(chrome: DesktopBrowserChrome | null): void {
+    // 콘솔 오류 수처럼 셸에 싣지 않는 값만 바뀌기도 한다. 포인터의 seq 등 투영 전체가 같을 때만 건너뛴다.
+    if (this.surface && isDeepStrictEqual(this.chrome, chrome)) return;
     this.chrome = chrome;
     if (this.surface) this.publish();
   }
@@ -405,7 +408,16 @@ export class DesktopEngine implements CdpClient {
       case "Target.closeTarget": { this.dropView(String(params.targetId ?? "")); this.publish(); return { success: true } as T; }
       case "Target.activateTarget": {
         const target = this.views.get(String(params.targetId ?? ""));
-        if (target) { for (const view of this.views.values()) if (view.objectiveId === target.objectiveId) view.active = view.id === target.id; this.publish(); }
+        if (!target) return {} as T;
+        let changed = false;
+        for (const view of this.views.values()) {
+          if (view.objectiveId !== target.objectiveId) continue;
+          const active = view === target;
+          if (view.active === active) continue;
+          view.active = active;
+          changed = true;
+        }
+        if (changed) this.publish();
         return {} as T;
       }
       case "Browser.getWindowForTarget": {
@@ -465,17 +477,12 @@ export class DesktopEngine implements CdpClient {
 
   /** 이 뷰를 보는 시청 티켓 하나. 돌려준 함수는 그 시청이 끝날 때 한 번 부른다. */
   acquireWatch(viewId: string, options: { readonly quality?: ViewerCaptureQuality | null; readonly remote?: boolean } = {}): (lease: boolean) => void {
-    const quality = options.quality ?? null;
-    if (quality !== null && quality !== this.viewerCapture) {
-      this.viewerCapture = quality;
-      this.publish();
-    }
     const ticket: WatchTicket = { live: true, remote: options.remote !== false };
     let tickets = this.watchTickets.get(viewId);
     if (!tickets) { tickets = new Set(); this.watchTickets.set(viewId, tickets); }
     tickets.add(ticket);
     this.cancelLease(viewId);
-    this.syncWatched(viewId);
+    this.syncWatched(viewId, options.quality);
     return (lease) => {
       if (!ticket.live) return;
       ticket.live = false;
@@ -601,7 +608,10 @@ export class DesktopEngine implements CdpClient {
 
   // ---------- 내부 ----------
 
-  private syncWatched(viewId: string): void {
+  private syncWatched(viewId: string, quality?: ViewerCaptureQuality | null): void {
+    // 화질과 시청 대상을 한 스냅샷에 싣는다. 이미 시청 중인 뷰의 화질만 바뀐 경우도 알린다.
+    const qualityChanged = quality != null && quality !== this.viewerCapture;
+    if (qualityChanged) this.viewerCapture = quality;
     const tickets = this.watchTickets.get(viewId);
     const lease = this.watchLeases.get(viewId);
     const active = (tickets?.size ?? 0) > 0 || lease !== undefined;
@@ -615,7 +625,7 @@ export class DesktopEngine implements CdpClient {
     }
     if (remoteActive) this.remoteWatched.add(viewId);
     else this.remoteWatched.delete(viewId);
-    if (active !== had || remoteActive !== hadRemote) this.publish();
+    if (qualityChanged || active !== had || remoteActive !== hadRemote) this.publish();
   }
 
   private startLease(viewId: string, remote: boolean): void {
