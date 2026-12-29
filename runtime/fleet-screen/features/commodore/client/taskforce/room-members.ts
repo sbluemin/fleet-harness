@@ -57,7 +57,7 @@ export function subscribeRoomCommodores(listener: () => void): () => void {
         const own = [subscribeCommodoreList(notify, server)];
         if (lead && server !== lead) {
           own.push(startServerAttention(server), startServerAttention(lead));
-          for (const store of [server, lead]) { own.push(subscribeServerAttention(store, notify), store.subscribeStatus(notify)); void loadAvatarBookOf(store); }
+          for (const store of [server, lead]) { own.push(subscribeServerAttention(store, notify), store.subscribeStatus(notify)); }
         }
         return () => { for (const off of own) off(); };
       }),
@@ -75,6 +75,13 @@ export function useRoomCommodores(): readonly RoomCommodore[] {
   return useSyncExternalStore(subscribeRoomCommodores, readRoomCommodores, readRoomCommodores);
 }
 
+/** 고르는 자리에는 다른 머신의 얼굴도 선다. */
+export function useOtherFaces(open: boolean): void {
+  useEffect(() => {
+    if (open) for (const server of getFleetMachines()) if (server !== getActiveServer()) void loadAvatarBookOf(server);
+  }, [open]);
+}
+
 /** 화면의 서버가 아닌 머신에 사는 사령관이면 그 머신. */
 export function otherServerOf(commodoreId: string): ServerStore | undefined {
   const server = readRoomCommodores().find((row) => row.commodoreId === commodoreId)?.server;
@@ -89,6 +96,6 @@ export function useFollowMembers(commodoreIds: readonly string[]): void {
   useEffect(() => {
     const offs = servers.map((server) => followMachine(server, { attention: notify, status: notify, label: notify, list: notify }));
     return () => { for (const off of offs) off(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 머신이 바뀔 때만 다시 잇는다.
+    // 머신이 바뀔 때만 다시 잇는다.
   }, [key]);
 }

@@ -22,7 +22,7 @@ import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjecti
 import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel } from "../commodore-list.js";
-import { canJoinRoomOn, otherServerOf, readRoomCommodores, type RoomCommodore, subscribeRoomCommodores, taskforceCreateServer, useFollowMembers, useRoomCommodores } from "./room-members.js";
+import { canJoinRoomOn, otherServerOf, readRoomCommodores, type RoomCommodore, subscribeRoomCommodores, taskforceCreateServer, useFollowMembers, useOtherFaces, useRoomCommodores } from "./room-members.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { readConversationDraft, saveConversationDraft } from "../conversation-draft.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
@@ -305,6 +305,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   const language = useConsoleLocale(); const t = taskforceT(language);
   const fleetCommodores = useRoomCommodores();
   // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
+  useOtherFaces(!adapter);
   const [host] = useState(() => adapter ? null : taskforceCreateServer());
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
@@ -1274,7 +1275,7 @@ export interface TaskforceDetailsProps {
 }
 export function TaskforceDetails({ id, tab, language, onOpenCommodore }: TaskforceDetailsProps) {
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
-  const commodores = useRoomCommodores(); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const commodores = useRoomCommodores(); useOtherFaces(true); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (tab === "settings") { setAdding(false); setRemoving(null); }
