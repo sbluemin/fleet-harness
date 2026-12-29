@@ -3,6 +3,7 @@ import {
   Color, ConeGeometry, DoubleSide, Group, InstancedMesh, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, TorusGeometry, Vector3,
   type BufferGeometry,
 } from "three";
+import { applyStorybookAtlas } from "../../engine/storybook.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { WorldActivityEngineContext, WorldActivityEngineFrame, WorldActivityEngineStage } from "../activity-contract.js";
 import { GLIDE_COURSES, NEEDLES, PERCH, TOWER, type GlideCourse, type GlideStageId } from "./glide-courses.js";
@@ -119,6 +120,7 @@ export function createGlideStage(ctx: WorldActivityEngineContext, flight: GlideF
       else parts.set(child.name as Part, child.geometry as BufferGeometry);
     });
     if (disposed) return;
+    applyStorybookAtlas(paint);
     for (const name of PARTS) if (!parts.has(name)) console.warn(`[the-world] Missing glide mesh: ${name}`);
 
     const tower = new Group();
