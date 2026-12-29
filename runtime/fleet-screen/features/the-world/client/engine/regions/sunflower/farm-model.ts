@@ -25,7 +25,7 @@ const NOISE = /* glsl */ `
   }
 `;
 
-// Barn and BarnFar use the atlas in [0, 1]. Other farm meshes keep negative
+// The barn, mill and lamp use the atlas in [0, 1]. Other surfaces keep negative
 // glTF V for metre-based grain, with each 100 m band selecting a surface.
 const paint = new WeakMap<RegionStageContext, MeshStandardMaterial>();
 
