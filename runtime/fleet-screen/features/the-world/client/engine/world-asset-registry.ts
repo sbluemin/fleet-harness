@@ -1225,6 +1225,17 @@ export function createWorldAssetRegistry(
     snowStrength: 0.74,
   });
   markSharedMaterial(mergedMatteMaterial);
+
+  // 원래 바람·눈 표현은 그대로 두고, UV가 있는 자연물만 공용 그림을 쓴다.
+  function paintedVariant(source: MeshStandardMaterial): MeshStandardMaterial {
+    const painted = markSharedMaterial(source.clone());
+    painted.userData["storybook"] = true;
+    painted.onBeforeCompile = source.onBeforeCompile;
+    painted.customProgramCacheKey = source.customProgramCacheKey;
+    return painted;
+  }
+  const paintedOrganic = paintedVariant(mergedOrganicPropMaterial);
+  const paintedStone = paintedVariant(mergedMatteMaterial);
   const mergedDeckMatteMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1606,7 +1617,7 @@ export function createWorldAssetRegistry(
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
     const colors = new Float32Array(totalVerts * 3);
-    const uvs = targetMaterial === paintedBuilding ? new Uint16Array(totalVerts * 2) : null;
+    const uvs = targetMaterial.userData["storybook"] ? new Uint16Array(totalVerts * 2) : null;
     const surface = surfaces ? new Float32Array(totalVerts * 2) : null;
     const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
 
@@ -1742,10 +1753,12 @@ export function createWorldAssetRegistry(
     const result: TemplateSubMesh[] = [];
     const surfaces = matteMaterial === mergedBuildingMaterial && slot ? bakeBuildingSurface(raw, slot) : undefined;
     if (matte.length >= 2 || (surfaces && matte.length === 1)) {
-      const painted = surfaces && matte.every(({ geometry }) =>
+      const atlasMaterial = surfaces ? paintedBuilding : matteMaterial === mergedMatteMaterial ? paintedStone : null;
+      const painted = atlasMaterial && matte.every(({ geometry }) =>
         geometry.userData["storybook"] && geometry.hasAttribute("uv"));
-      if (painted && !paintedBuilding.map) applyStorybookAtlas(paintedBuilding);
-      result.push(mergeVertexColorBucket(matte, painted ? paintedBuilding : matteMaterial, surfaces));
+      const material = painted ? atlasMaterial : matteMaterial;
+      if (painted && !material.map) applyStorybookAtlas(material);
+      result.push(mergeVertexColorBucket(matte, material, surfaces));
     } else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
@@ -1798,7 +1811,9 @@ export function createWorldAssetRegistry(
         root.remove(ch);
         disposeFullTemplate(ch);
       }
-      const smoothMesh = new Mesh(paintedGeo, mergedOrganicPropMaterial);
+      const useAtlas = paintedGeo.userData["storybook"] && paintedGeo.hasAttribute("uv");
+      if (useAtlas && !paintedOrganic.map) applyStorybookAtlas(paintedOrganic);
+      const smoothMesh = new Mesh(paintedGeo, useAtlas ? paintedOrganic : mergedOrganicPropMaterial);
       smoothMesh.name = `${slot}_painterly`;
       root.add(smoothMesh);
       return;
@@ -2015,7 +2030,7 @@ export function createWorldAssetRegistry(
       for (const mat of mats) {
         if (!mat) continue;
         markSharedMaterial(mat);
-        if (mat === mergedOrganicPropMaterial) continue;
+        if (mat === mergedOrganicPropMaterial || mat === paintedOrganic) continue;
         if (mat instanceof MeshStandardMaterial) {
           if (mat.userData["storybook"] === true && !mat.map) applyStorybookAtlas(mat);
           if (isWindowGlowMaterial(mat)) {
@@ -2877,6 +2892,8 @@ export function createWorldAssetRegistry(
       }
       mergedGeometries.length = 0;
       mergedOrganicPropMaterial.dispose();
+      paintedOrganic.dispose();
+      paintedStone.dispose();
       mergedMatteMaterial.dispose();
       mergedDeckMatteMaterial.dispose();
       mergedAquaticFloraMaterial.dispose();
