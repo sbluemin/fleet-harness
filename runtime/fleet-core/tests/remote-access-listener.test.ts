@@ -20,6 +20,7 @@ import WebSocket from "ws";
 import { readConsoleLockFile } from "@fleet-console/lifecycle";
 import { PAIRED_DEVICE_LIMIT } from "../features/remote-access/host/paired-devices.js";
 import * as remoteAuth from "../features/remote-access/host/auth.js";
+import * as objectivesHost from "../features/objectives/host/index.js";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH, EVENTS_WS_PATH, parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER } from "@fleet-console/protocol/foundation/presence/contract";
@@ -1156,22 +1157,30 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
   });
 
   it("ships the sidebar's own sections on the roster without widening who may read it", async () => {
+    const objectives = vi.spyOn(objectivesHost, "createObjectivesFeature");
     const fixture = await startFixture({ remote: true });
     const origin = fixture.loopbackEndpoint.replace(/\/$/u, "");
-    const created = await fetch(`${origin}/api/v1/commodore/create`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ alias: "섹션 사령관" }) });
-    expect(created.status).toBe(200);
-    const { commodoreId } = await created.json() as { commodoreId: string };
+    const create = async (alias: string) => {
+      const created = await fetch(`${origin}/api/v1/commodore/create`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ alias }) });
+      expect(created.status).toBe(200);
+      return (await created.json() as { commodoreId: string }).commodoreId;
+    };
+    const commodoreId = await create("섹션 사령관");
+    const unsectionedId = await create("기본 사령관");
     const placed = await fetch(`${origin}/api/v1/commodore/sidebar`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ op: "create", name: "플릿", rowId: commodoreId }) });
     expect(placed.status).toBe(200);
     const { createdSectionId } = await placed.json() as { createdSectionId: string };
     expect((await fetch(`${origin}/api/v1/commodore/sidebar`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ op: "collapse", sectionId: createdSectionId, collapsed: true }) })).status).toBe(200);
     expect((await fetch(`${origin}/api/v1/commodore/sidebar`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ op: "collapse", sectionId: null, collapsed: true }) })).status).toBe(200);
+    const listAll = vi.spyOn(objectives.mock.results[0]!.value as objectivesHost.ObjectivesFeature, "listAll");
     const response = await fetch(`${origin}${CONSOLE_ROSTER_PATH}`, { headers: { Origin: origin } });
     expect(response.status).toBe(200);
     const body = await response.json() as { sections?: { id: string; name: string; collapsed?: true }[]; unsectionedCollapsed?: true; commodores: { id: string; section?: string }[] };
     expect(isConsoleRosterSummary(body)).toBe(true);
     expect(body.sections).toEqual([{ id: createdSectionId, name: "플릿", collapsed: true }]);
     expect(body.unsectionedCollapsed).toBe(true);
+    expect(body.commodores.map((row) => row.id)).toEqual([commodoreId, unsectionedId]);
+    expect(listAll).toHaveBeenCalledTimes(1);
     expect(body.commodores.find((row) => row.id === commodoreId)?.section).toBe(createdSectionId);
     expect((await fetch(`${origin}${CONSOLE_ROSTER_PATH}`, { headers: { Origin: "http://other.invalid" } })).status).toBe(401);
     expect((await remoteRequest(fixture, "GET", CONSOLE_ROSTER_PATH)).status).toBe(401);
