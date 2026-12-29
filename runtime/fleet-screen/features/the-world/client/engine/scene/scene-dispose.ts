@@ -32,8 +32,7 @@ export function disposeScene(ctx: SceneContext): void {
     pondLifeGeos, pondRippleGeo, pondWaterGeo, pondWaterMat,
   } = ctx.pond;
   const {
-    flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonCanopyGeo,
-    horizonCanopyInst, horizonConiferGeo, horizonConiferInst, horizonTrunkGeo, horizonTrunkInst,
+    flowerTiles, flowerHeadGeo, flowerMat, grassBladeGeo, grassTiles, grassMat, horizonForest,
   } = ctx.vegetation;
   const {
     flowerbedBlossomSakuraGeo, flowerbedBlossomStdGeo, flowerbedCurbGeo, flowerbedFoliageGeo, flowerbedPlacements,
@@ -169,12 +168,7 @@ export function disposeScene(ctx: SceneContext): void {
   biomeParticleInst.dispose();
   biomeParticleGeo.dispose();
   disposeCanvasTexture(biomePetalTex);
-  horizonTrunkInst.dispose();
-  horizonTrunkGeo.dispose();
-  horizonCanopyInst.dispose();
-  horizonCanopyGeo.dispose();
-  horizonConiferInst.dispose();
-  horizonConiferGeo.dispose();
+  for (const trees of horizonForest) trees.dispose();
   lighthouseBeamGeo.dispose();
   matLighthouseBeam.dispose();
   pondWaterGeo.dispose();

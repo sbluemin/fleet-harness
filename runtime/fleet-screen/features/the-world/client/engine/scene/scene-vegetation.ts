@@ -5,7 +5,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  CylinderGeometry,
   DoubleSide,
   type Group,
   InstancedMesh,
@@ -16,6 +15,8 @@ import {
 
 import tuft from "../../assets/models/grass/meadow.json";
 import { rimLeafPalette } from "../horizon/rim-hills.js";
+import { createRimTreeGeometry } from "../horizon/rim-trees.js";
+import { createTreeLevels, type PlantedTrees, type TreeLevels } from "../horizon/tree-levels.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "../brook-geometry.js";
 import type { InstancedBucketBuilder } from "../instanced-buckets.js";
 import { queueMeadowTree } from "../meadow-tree-models.js";
@@ -102,20 +103,15 @@ export interface VegetationState {
   /** 화면의 구획이 마지막으로 모두 맞춰진 때의 심는 조건. */
   settledFoliageInputs: RebuildInputs;
   forestAudioAnchors: { readonly x: number; readonly z: number }[];
-  horizonTrunkGeo: CylinderGeometry;
-  horizonCanopyGeo: BufferGeometry;
-  horizonConiferGeo: BufferGeometry;
   horizonTrunkDayTint: Color;
   horizonTrunkNightTint: Color;
   horizonCanopyDayTint: Color;
   horizonCanopyRainTint: Color;
   horizonCanopySnowTint: Color;
   horizonCanopyNightTint: Color;
-  horizonTrunkMat: MeshStandardMaterial;
+  horizonTrunkColor: Color;
   horizonCanopyMat: MeshStandardMaterial;
-  horizonTrunkInst: InstancedMesh<CylinderGeometry, MeshStandardMaterial>;
-  horizonCanopyInst: InstancedMesh<BufferGeometry, MeshStandardMaterial>;
-  horizonConiferInst: InstancedMesh<BufferGeometry, MeshStandardMaterial>;
+  horizonForest: readonly TreeLevels[];
   matGladeRock: MeshStandardMaterial;
 }
 
@@ -142,6 +138,8 @@ const FLOWER_COLORS = [
 const HORIZON_FRONT_COUNT = WORLD_HORIZON_FRONT_COUNT;
 const HORIZON_BACK_COUNT = WORLD_HORIZON_BACK_COUNT;
 const HORIZON_TREE_COUNT = HORIZON_FRONT_COUNT + HORIZON_BACK_COUNT;
+/** 외곽 숲에서 자세한 나무를 그리는 거리. */
+const HORIZON_NEAR_DISTANCE = 78;
 
 /** 만드는 순서에 묶이지 않는 값의 초기값을 채운다. */
 export function initVegetationState(ctx: SceneContext): void {
@@ -427,112 +425,23 @@ function createWildflowerGeometry(): BufferGeometry {
   return geo;
 }
 
-// 외곽 지평선 원경 수목 띠 (r = 182..248m, 앞층 132·뒤층 104 = 최대 236그루, 충돌체 0, 공유 InstancedMesh 3 draw calls, 0-GC)
-/** 원경 침엽수: 아래로 벌어진 네 단의 치마. 둥근 수관과 같은 크기 틀(높이 약 2.5, 반경 약 1.1)을 쓴다. */
-function createHorizonConiferGeometry(): BufferGeometry {
-  // 톱니가 한 칸씩 번갈아 나오므로 짝수여야 둘레의 처음과 끝이 맞는다.
-  const segs = 12;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const tiers = [[0.0, 1.05, 1.03], [0.48, 1.54, 0.86], [0.98, 2.05, 0.71], [1.52, 2.54, 0.48]] as const;
-  for (let t = 0; t < tiers.length; t += 1) {
-    const [y0, y1, r] = tiers[t]!;
-    const skirt = positions.length / 3;
-    // 옆면: 톱니 진 밑단에서 꼭대기로 모인다.
-    for (let i = 0; i <= segs; i += 1) {
-      const a = (i / segs) * Math.PI * 2 + t * 0.35;
-      const rim = r * (i % 2 === 0 ? 1.0 : 0.84);
-      const rimY = y0 + (i % 2 === 0 ? -0.07 : 0.05);
-      positions.push(Math.cos(a) * rim, rimY, Math.sin(a) * rim, Math.cos(a) * 0.04, y1, Math.sin(a) * 0.04);
-      normals.push(Math.cos(a) * 0.88, 0.49, Math.sin(a) * 0.88, Math.cos(a) * 0.80, 0.60, Math.sin(a) * 0.80);
-    }
-    for (let i = 0; i < segs; i += 1) {
-      const a = skirt + i * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    // 밑면: 아래 단 위로 그늘이 진다.
-    const hub = positions.length / 3;
-    positions.push(0, y0 + 0.16, 0);
-    normals.push(0, -1, 0);
-    for (let i = 0; i <= segs; i += 1) {
-      const src = (skirt + i * 2) * 3;
-      positions.push(positions[src]!, positions[src + 1]!, positions[src + 2]!);
-      normals.push(0, -1, 0);
-    }
-    for (let i = 0; i < segs; i += 1) indices.push(hub, hub + 1 + i, hub + 2 + i);
-  }
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-function createHorizonCanopyGeometry(): BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  let vertCursor = 0;
-
-  // 바깥쪽 네 가지에 잎 뭉치를 붙이고 가운데 왕관은 한쪽으로 기울인다.
-  for (let k = 0; k < 5; k += 1) {
-    const angle = k * 2.4;
-    const ox = k === 4 ? -0.12 : Math.cos(angle) * 0.54;
-    const oz = k === 4 ? 0.1 : Math.sin(angle) * 0.54;
-    const cy = k === 4 ? 1.54 : 0.73 + k * 0.12;
-    const radius = k === 4 ? 0.88 : 0.72;
-    const start = vertCursor;
-    for (const [y, r] of [[-1, 0], [-0.38, 0.96], [0.42, 0.89], [1, 0]] as const) {
-      for (let i = 0; i < (r ? 7 : 1); i += 1) {
-        const a = angle + i * Math.PI * 2 / 7;
-        const x = r * Math.cos(a);
-        const z = r * Math.sin(a);
-        positions.push(ox + x * radius, cy + radius * y, oz + z * radius);
-        normals.push(x, y, z);
-        vertCursor += 1;
-      }
-    }
-    for (let i = 0; i < 7; i += 1) {
-      const u = start + 1 + i;
-      const v = start + 1 + (i + 1) % 7;
-      indices.push(start, u, v, u, u + 7, v, v, u + 7, v + 7, v + 7, u + 7, start + 15);
-    }
-  }
-
-  const geo = new BufferGeometry();
-  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
-  geo.setIndex(indices);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/** 원경 수목 띠 메쉬를 만든다. */
+/** 원경 수목 띠 재질을 만든다. */
 export function setupHorizonForest(ctx: SceneContext): void {
   const { meadowAtmoColorUniform, meadowNightUniform, meadowSnowUniform } = ctx.core;
   const { horizonCanopyDayTint, horizonTrunkDayTint } = ctx.vegetation;
-  const horizonTrunkGeo = (ctx.vegetation.horizonTrunkGeo = new CylinderGeometry(0.22, 0.42, 1.0, 5));
-  horizonTrunkGeo.translate(0, 0.5, 0);
-  const horizonCanopyGeo = (ctx.vegetation.horizonCanopyGeo = createHorizonCanopyGeometry());
-  const horizonConiferGeo = (ctx.vegetation.horizonConiferGeo = createHorizonConiferGeometry());
-
-  const horizonTrunkMat = (ctx.vegetation.horizonTrunkMat = ownMat(ctx, new MeshStandardMaterial({
-    color: horizonTrunkDayTint.clone(),
-    roughness: 0.94,
-    metalness: 0.0,
-  })));
+  const horizonTrunkColor = (ctx.vegetation.horizonTrunkColor = horizonTrunkDayTint.clone());
   const horizonCanopyMat = (ctx.vegetation.horizonCanopyMat = ownMat(ctx, new MeshStandardMaterial({
     color: horizonCanopyDayTint.clone(),
+    vertexColors: true,
     roughness: 0.92,
     metalness: 0.0,
   })));
-  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v5";
+  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v6";
   horizonCanopyMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
+    shader.uniforms["uTrunkColor"] = { value: horizonTrunkColor };
     shader.vertexShader = `varying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
@@ -548,8 +457,10 @@ export function setupHorizonForest(ctx: SceneContext): void {
         vHorizonWorldPos = hwPos.xyz;
         vHorizonNormalY = hwNorm.y;
         `,
-      );
-    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform vec3 uAtmoColor;\nvarying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n
+      )
+      // 인스턴스의 잎 색은 줄기(alpha 0)에 물들지 않는다.
+      .replace("#include <color_vertex>", "#include <color_vertex>\nvColor.rgb = mix(color.rgb, vColor.rgb, color.a);");
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform vec3 uAtmoColor;\nuniform vec3 uTrunkColor;\nvarying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n
       // 잎 뭉치 크기의 명암(-1..1). 텍스처 없이 월드 좌표로 만들고 멀어지면 화면 미분으로 잦아든다.
       float horizonLeaf(vec3 p) {
         float w = sin(p.x * 3.1 + sin(p.y * 2.3) * 1.7) * sin(p.y * 3.7 + sin(p.z * 2.9) * 1.5) * sin(p.z * 3.3 + p.x * 1.1);
@@ -558,10 +469,10 @@ export function setupHorizonForest(ctx: SceneContext): void {
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
-        #include <color_fragment>
         float hLeaf = horizonLeaf(vHorizonWorldPos);
-        diffuseColor.rgb *= mix(0.78, 1.20, smoothstep(-0.45, 0.90, vHorizonNormalY)) * (1.0 + hLeaf * 0.17);
-        if (uSnow > 0.005) {
+        float hLight = mix(0.78, 1.20, smoothstep(-0.45, 0.90, vHorizonNormalY)) * (1.0 + hLeaf * 0.17);
+        diffuseColor.rgb = mix(uTrunkColor, diffuseColor.rgb * hLight, vColor.a) * vColor.rgb * 2.0;
+        if (uSnow > 0.005 && vColor.a > 0.5) {
           float hLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 frostedCanopy = mix(
             diffuseColor.rgb,
@@ -588,24 +499,17 @@ export function setupHorizonForest(ctx: SceneContext): void {
       );
   };
 
-  const horizonTrunkInst = (ctx.vegetation.horizonTrunkInst = new InstancedMesh(horizonTrunkGeo, horizonTrunkMat, HORIZON_TREE_COUNT));
-  const horizonCanopyInst = (ctx.vegetation.horizonCanopyInst = new InstancedMesh(horizonCanopyGeo, horizonCanopyMat, HORIZON_TREE_COUNT));
-  horizonTrunkInst.frustumCulled = true;
-  horizonCanopyInst.frustumCulled = true;
-  const horizonConiferInst = (ctx.vegetation.horizonConiferInst = new InstancedMesh(horizonConiferGeo, horizonCanopyMat, HORIZON_TREE_COUNT));
-  horizonConiferInst.frustumCulled = true;
 }
 
 /** 원경 수목 띠를 심는다. */
 export function plantHorizonForest(ctx: SceneContext): void {
   const { root } = ctx.core;
   const { horizonColorScratch } = ctx.pond;
-  const { horizonCanopyInst, horizonConiferInst, horizonTrunkInst } = ctx.vegetation;
+  const { horizonCanopyMat } = ctx.vegetation;
+  const broad: PlantedTrees = { matrices: [], colors: [] };
+  const conifer: PlantedTrees = { matrices: [], colors: [] };
   const horizonDummy = new Object3D();
-  // 기존 예산(240그루 이하 · 3 draw calls) 안에서 앞층(산기슭 132) · 뒤층(능선 104)으로 크기·간격·명암 분리
-  let horizonPlanted = 0;
-  let broadPlanted = 0;
-  let coniferPlanted = 0;
+  // 앞층(산기슭)과 뒤층(능선)을 크기·간격·명암으로 나눈다.
   for (let i = 0; i < HORIZON_TREE_COUNT; i += 1) {
     const isBackLayer = i >= HORIZON_FRONT_COUNT;
     const layerIdx = isBackLayer ? i - HORIZON_FRONT_COUNT : i;
@@ -645,16 +549,9 @@ export function plantHorizonForest(ctx: SceneContext): void {
     const widthJitter = 0.88 + hash2(i * 9.41, 4.73) * 0.24;
     const heightJitter = 0.88 + hash2(i * 6.83, 1.97) * 0.24;
     const trunkH = (isBroad ? 1.15 : isSlenderSpire ? 1.65 : 1.40) * sizeBoost;
-    const trunkR = (isBroad ? 0.42 : 0.30) * sizeBoost;
     const yaw = hash2(tx * 0.3, tz * 0.3) * Math.PI * 2;
     const tiltX = (hash2(i * 5.1, 1.3) - 0.5) * 0.09;
     const tiltZ = (hash2(i * 2.7, 9.1) - 0.5) * 0.09;
-
-    horizonDummy.position.set(tx, groundY - 0.52, tz);
-    horizonDummy.rotation.set(tiltX, yaw, tiltZ);
-    horizonDummy.scale.set(trunkR, trunkH, trunkR);
-    horizonDummy.updateMatrix();
-    horizonTrunkInst.setMatrixAt(horizonPlanted, horizonDummy.matrix);
 
     const baseW = isBroad ? 2.06 : isSlenderSpire ? 1.22 : 1.64;
     const baseH = isBroad ? 1.97 : isSlenderSpire ? 2.68 : 2.35;
@@ -665,9 +562,8 @@ export function plantHorizonForest(ctx: SceneContext): void {
     horizonDummy.rotation.set(tiltX, yaw, tiltZ);
     horizonDummy.scale.set(canopyW, canopyH, canopyDepth);
     horizonDummy.updateMatrix();
-    const crownInst = isBroad ? horizonCanopyInst : horizonConiferInst;
-    const crownIdx = isBroad ? broadPlanted : coniferPlanted;
-    crownInst.setMatrixAt(crownIdx, horizonDummy.matrix);
+    const trees = isBroad ? broad : conifer;
+    trees.matrices.push(...horizonDummy.matrix.elements);
 
     horizonColorScratch.setHex(leaves[Math.floor(hash2(i * 8.17, 5.29) * leaves.length) % leaves.length]!);
     // 앞층(짙고 선명) · 뒤층(밝고 서늘) 명암 대비가 섞이지 않도록 절제된 미세 변주 적용
@@ -676,25 +572,14 @@ export function plantHorizonForest(ctx: SceneContext): void {
       (hash2(i * 3.81, 2.47) - 0.5) * 0.05,
       (hash2(i * 6.13, 7.09) - 0.5) * 0.035,
     );
-    crownInst.setColorAt(crownIdx, horizonColorScratch);
-    if (isBroad) broadPlanted += 1;
-    else coniferPlanted += 1;
-    horizonPlanted += 1;
+    trees.colors.push(horizonColorScratch.r, horizonColorScratch.g, horizonColorScratch.b);
   }
-  horizonTrunkInst.count = horizonPlanted;
-  horizonTrunkInst.instanceMatrix.needsUpdate = true;
-  horizonTrunkInst.computeBoundingSphere();
-  horizonTrunkInst.matrixAutoUpdate = false;
-  horizonTrunkInst.updateMatrix();
-  for (const [inst, planted] of [[horizonCanopyInst, broadPlanted], [horizonConiferInst, coniferPlanted]] as const) {
-    inst.count = planted;
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    inst.matrixAutoUpdate = false;
-    inst.updateMatrix();
-  }
-  root.add(horizonTrunkInst, horizonCanopyInst, horizonConiferInst);
+  ctx.vegetation.horizonForest = ([["broad", broad], ["conifer", conifer]] as const).map(([kind, trees]) => {
+    const geometry = { near: createRimTreeGeometry(kind, "Near"), far: createRimTreeGeometry(kind, "Far") };
+    const levels = createTreeLevels(geometry, horizonCanopyMat, [trees], HORIZON_NEAR_DISTANCE);
+    root.add(...levels.far, levels.near);
+    return levels;
+  });
 }
 
 /** 단순 모델로 바뀔 때 윤곽과 색이 튀지 않도록 `addTree`가 만드는 수관의 높이와 가운데 색에 맞춘다. */
@@ -1547,19 +1432,20 @@ export function getNearestForestDist(ctx: SceneContext, x: number, z: number): n
   return Math.max(0, Math.sqrt(minDist2) - 4.5);
 }
 
-/** 원경 수목 띠 색을 시간대·날씨에 맞춘다. */
+/** 외곽 숲의 색을 시간대·날씨에 맞추고, 카메라가 움직이면 가까운 나무를 다시 고른다. */
 export function updateHorizonTint(ctx: SceneContext, frame: SceneFrame): void {
   const {
     horizonCanopyDayTint, horizonCanopyMat, horizonCanopyNightTint, horizonCanopyRainTint, horizonCanopySnowTint,
-    horizonTrunkDayTint, horizonTrunkMat, horizonTrunkNightTint,
+    horizonTrunkColor, horizonTrunkDayTint, horizonTrunkNightTint,
   } = ctx.vegetation;
-  const { nightFactor } = frame;
+  const { cameraPos, nightFactor } = frame;
+  if (cameraPos) for (const trees of ctx.vegetation.horizonForest) trees.update(cameraPos.x, cameraPos.z);
   horizonCanopyMat.color
     .copy(horizonCanopyDayTint)
     .lerp(horizonCanopyRainTint, ctx.core.rainStrength * 0.65)
     .lerp(horizonCanopySnowTint, ctx.core.snowStrength * 0.72)
     .lerp(horizonCanopyNightTint, nightFactor * 0.78);
-  horizonTrunkMat.color.copy(horizonTrunkDayTint).lerp(horizonTrunkNightTint, nightFactor * 0.78);
+  horizonTrunkColor.copy(horizonTrunkDayTint).lerp(horizonTrunkNightTint, nightFactor * 0.78);
 }
 
 export function setFoliageSightFade(ctx: SceneContext, cam: Vector4, targetA: Vector4, targetB: Vector4): void {

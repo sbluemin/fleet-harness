@@ -1549,6 +1549,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       // 노을·밤 모닥불 & 가로등 아래 따뜻한 호박빛 지면 후광 (정적 매트릭스 1회 업로드 + 부드러운 opacity 맥동)
       const showWarmHalos = lampStrength > 0.03;
       const haloViewer = cameraPos ?? playerPos;
+      rimWoods?.update(haloViewer.x, haloViewer.z);
       if (showWarmHalos && haloViewer) {
         campfireHalos.follow(haloViewer.x, haloViewer.z);
         lampHalos.follow(haloViewer.x, haloViewer.z);
