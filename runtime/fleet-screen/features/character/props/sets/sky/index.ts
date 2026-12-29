@@ -1,5 +1,4 @@
-import { NAVAL_BASE_ENABLED } from "../../../../the-world/client/engine/regions/naval-base/layout.js";
-import type { WorldPropSet } from "../../../../the-world/client/props/contract.js";
+import type { OutfitSet } from "../../contract.js";
 
 export default {
   id: "sky",
@@ -9,100 +8,69 @@ export default {
       id: "sky-cloud-pack", slot: "back", rarity: "common", model: "cloud-pack.glb",
       name: { ko: "소나기 구름 배낭", en: "Raincloud Pack" },
       description: { ko: "번개 모양 잠금쇠 아래로 빗방울 두 알이 달랑여요.", en: "Two raindrops hang beneath a lightning-bolt clasp." },
-      hint: { ko: "비 오는 날 연잎 우산을 펼쳐 보세요.", en: "Open your leaf umbrella in the rain." },
-      unlock: { kind: "record", source: "stamp", id: "rain_umbrella_walk" },
     },
     {
       id: "sky-rainbow-scarf", slot: "neck", rarity: "common", model: "rainbow-scarf.glb",
       name: { ko: "무지개 목도리", en: "Rainbow Scarf" },
       description: { ko: "무지개 끝에서 한 줄씩 떠 온 다섯 빛깔 목도리예요.", en: "Five bands of color knitted from the end of a rainbow." },
-      hint: { ko: "비가 그치면 무지개 끝을 찾아가세요.", en: "Find the rainbow’s end after the rain." },
-      unlock: { kind: "record", id: "rainbow_end:found" },
     },
     {
       id: "sky-snow-pendant", slot: "neck", rarity: "common", model: "snow-pendant.glb",
       name: { ko: "첫눈 목걸이", en: "First Snow Pendant" },
       description: { ko: "체온에도 녹지 않는 첫눈 한 송이를 꿰었어요.", en: "A single snowflake that stays frozen against your heart." },
-      hint: { ko: NAVAL_BASE_ENABLED ? "눈 오는 날 해군기지 뜰에서 눈사람을 완성하세요." : "눈 오는 날 광장에서 눈사람을 완성하세요.", en: NAVAL_BASE_ENABLED ? "Build a snowman in the naval base courtyard." : "Build a snowman in the snowy plaza." },
-      unlock: { kind: "record", id: "snowman:built" },
     },
     {
       id: "sky-moon-pin", slot: "head", rarity: "common", model: "moon-pin.glb",
       name: { ko: "초승달 머리핀", en: "Crescent Pin" },
       description: { ko: "초승달이 금빛 별과 분홍 별을 나란히 품었어요.", en: "A crescent cradles a golden star and a pink one." },
-      hint: { ko: "단풍 천문대의 망원경 곁을 살펴보세요.", en: "Look beside the telescope at Maple Observatory." },
-      unlock: { kind: "discover", x: 282.8, z: -299.8, radius: 4 },
     },
     {
       id: "sky-star-specs", slot: "face", rarity: "rare", model: "star-specs.glb",
       name: { ko: "별 안경", en: "Star Specs" },
       description: { ko: "두 눈에 작은 별자리가 생기는 금빛 안경이에요.", en: "Golden frames turn your eyes into twin stars." },
-      hint: { ko: "천문대의 겨울 하늘에 첫 별자리를 새기세요.", en: "Chart the first constellation in the winter sky." },
       scale: 0.94,
-      unlock: { kind: "record", id: "constellation:winter-1" },
     },
     {
       id: "sky-petal-fan", slot: "hand", rarity: "rare", model: "petal-fan.glb",
       name: { ko: "벚꽃 부채", en: "Cherry Blossom Fan" },
       description: { ko: "활짝 펼치면 부챗살마다 벚꽃 한 잎이 피어요.", en: "A cherry blossom petal opens along each rib." },
-      hint: { ko: "온천의 벚꽃 입욕제로 가리비를 물들여 보세요.", en: "Dye a fan scallop with sakura bath salt from the springs." },
       scale: 0.9,
-      unlock: { kind: "craft", costs: [{ id: "bath_salt:sakura", count: 1 }, { id: "shell:scallop", count: 1 }] },
     },
     {
       id: "sky-star-lamp", slot: "hand", rarity: "rare", model: "star-lamp.glb",
       name: { ko: "별빛 랜턴", en: "Starlight Lantern" },
       description: { ko: "밤길에 앞장서는 작은 별 하나를 담았어요.", en: "A single star lights the path home at night." },
-      hint: { ko: "항구의 바다 유리조각에 달빛을 담으세요.", en: "Catch moonlight in sea glass from the harbor." },
       scale: 0.85,
-      unlock: { kind: "craft", costs: [{ id: "drift:sea_glass", count: 1 }, { id: "bath_salt:moon_mineral", count: 1 }] },
     },
     {
       id: "sky-telescope", slot: "hand", rarity: "rare", model: "telescope.glb",
       name: { ko: "길잡이 망원경", en: "Navigator’s Telescope" },
       description: { ko: "푸른 렌즈에 낮에도 보이는 별 하나가 맺혀요.", en: "A daytime star glints in the blue lens." },
-      hint: { ko: "항해 수첩에 도장 네 개를 모으세요.", en: "Earn four stamps in the voyage log." },
-      unlock: { kind: "record", source: "stamp", id: "total", min: 4 },
     },
     {
       id: "sky-wizard-hat", slot: "head", rarity: "epic", model: "wizard-hat.glb",
       name: { ko: "밤하늘 고깔", en: "Midnight Wizard Hat" },
       description: { ko: "고개를 숙이면 고깔 끝의 별도 인사해요.", en: "When you bow, the star on the tip bows with you." },
-      hint: { ko: "노을 불가사리와 보랏빛 입욕제로 고깔을 꾸며 보세요.", en: "Trim your hat with a sunset starfish and lavender salts." },
-      unlock: { kind: "craft", costs: [{ id: "shell:starfish", count: 1 }, { id: "bath_salt:lavender", count: 2 }] },
     },
     {
       id: "sky-aurora-wings", slot: "back", rarity: "epic", model: "aurora-wings.glb",
       name: { ko: "오로라 날개", en: "Aurora Wings" },
       description: { ko: "오로라 두 줄기를 나비 날개처럼 접었어요.", en: "Twin ribbons of northern light folded into butterfly wings." },
-      hint: { ko: "황금 하늘 고리를 세 번 연속 통과하세요.", en: "Fly through three golden sky rings in a row." },
-      unlock: { kind: "record", source: "stamp", id: "sky_ring_combo" },
     },
     {
       id: "sky-diadem", slot: "head", rarity: "legendary", model: "diadem.glb",
       name: { ko: "사계절 별자리 관", en: "Four Skies Diadem" },
       description: { ko: "네 계절에 그린 별자리를 금실로 이었어요.", en: "Gold thread joins the constellations of four seasons." },
-      hint: { ko: "네 계절의 하늘마다 첫 별자리를 하나씩 남기세요.", en: "Chart the first constellation in each of the four seasons." },
-      unlock: { kind: "all", conditions: [
-        { kind: "record", id: "constellation:spring-1" },
-        { kind: "record", id: "constellation:summer-1" },
-        { kind: "record", id: "constellation:autumn-1" },
-        { kind: "record", id: "constellation:winter-1" },
-      ] },
     },
     {
       id: "sky-comet", slot: "buddy", rarity: "legendary", model: "comet.glb",
       name: { ko: "꼬마 유성", en: "Little Comet" },
       description: { ko: "세 빛깔 꼬리를 끌며 곁을 지키는 유성이에요.", en: "A smiling companion with a three-color tail." },
-      hint: { ko: "무지개 끝을 세 번 찾아가세요.", en: "Find the rainbow’s end three times." },
-      unlock: { kind: "record", id: "rainbow_end:found", min: 3 },
     },
     {
       id: "sky-galaxy", slot: "halo", rarity: "legendary", model: "galaxy.glb",
       name: { ko: "은하수 후광", en: "Milky Way Halo" },
       description: { ko: "두 별길이 만나고 작은 행성이 그 곁을 돌아요.", en: "Two star paths cross beside a tiny ringed planet." },
-      hint: { ko: "밤하늘과 날씨 소품 열두 개를 모두 모으세요.", en: "Collect all twelve Night Sky & Weather pieces." },
-      unlock: { kind: "complete" },
     },
   ],
-} satisfies WorldPropSet;
+} satisfies OutfitSet;

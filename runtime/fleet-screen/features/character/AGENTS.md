@@ -6,7 +6,7 @@ Every Mongle, Quaker and Admiral is drawn from here: chat, sidebar, phone, deskt
 |---|---|
 | `look/` | Bodies, coats, colors, hats and capes. `surface-values.ts` lists, side by side, the values the small avatar and the walking body deliberately do not share |
 | `motion/` | Poses, expressions, and which one takes precedence |
-| `props/` | How an outfit is worn |
+| `props/` | Every outfit and how it is worn. How one is earned stays with the game in `features/the-world/client/props/unlocks/`, one rule per outfit |
 | `portrait/` | The small avatar: chat, sidebar, phone |
 | `actor/` | The walking 3D body: The World and the desktop |
 

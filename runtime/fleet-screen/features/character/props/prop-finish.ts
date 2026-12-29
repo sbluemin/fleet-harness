@@ -1,8 +1,9 @@
 import { ACESFilmicToneMapping, Color, DoubleSide, LinearSRGBColorSpace, Mesh, type Object3D, ShaderMaterial, Vector4 } from "three";
 import type { PropFinish } from "./prop-outfit.js";
-import type { WorldProp, WorldPropLevel } from "../../the-world/client/props/contract.js";
+import type { OutfitProp } from "./contract.js";
+import type { WorldPropLevel } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import { propPalette } from "./prop-palette.js";
-import { getWorldProp } from "../../the-world/client/props/index.js";
+import { getOutfitProp } from "./catalog.js";
 
 // Masks protect defining details that overlap the main pigment in hue.
 const accent = { radio: 1, beacon: 2, squirrel: 3, keepGold: 4, ink: 5, duck: 6, gull: 7, comet: 8 };
@@ -263,7 +264,7 @@ vec3 sceneColor(vec3 display) {
   return scene / max(1., luminance(scene));
 }`;
 
-export function propMaterial(prop: WorldProp, style: PropFinish) {
+export function propMaterial(prop: OutfitProp, style: PropFinish) {
   const palette = propPalette(prop.id);
   const dye = style.color === 1 ? palette.first : style.color === 2 ? palette.second : null;
   const effect = effects[prop.slot];
@@ -296,7 +297,7 @@ export function propPhase(time: number, loop: number, period: number) {
 
 // The caller owns the clone and its original shared resources, including in the gallery.
 export function applyPropFinish(model: Object3D, id: string, level: WorldPropLevel, color: number) {
-  const prop = getWorldProp(id);
+  const prop = getOutfitProp(id);
   if (!prop) return { update(_time: number, _reduced: boolean, _loop?: number, _night?: number) {}, dispose() {} };
   const material = propMaterial(prop, { level, color });
   const paint: Vector4 = material.uniforms.finish!.value;

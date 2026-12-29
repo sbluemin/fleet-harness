@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { WorldProp, WorldPropLevel } from "../props/contract.js";
-import { getWorldPropModelUrl, WORLD_PROP_SETS } from "../props/index.js";
+import { getWorldPropModelUrl } from "../../../character/props/catalog.js";
+import { WORLD_PROP_SETS } from "../props/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
 const images = import.meta.glob<string>("../../../../assets/character/*/*.webp", {

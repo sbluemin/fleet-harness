@@ -2,35 +2,34 @@ import {
   isValidWorldActivityId,
   MAX_ACTIVITY_ITEM_STACK,
   MAX_ACTIVITY_MUTATION_OPS,
-  WORLD_PROP_ID,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { WorldVillageSpec } from "../../shared/world-types.js";
-import type { PropRecord, WorldProp, WorldPropSet, WorldWardrobe } from "./contract.js";
+import { OUTFIT_SETS } from "../../../character/props/catalog.js";
+import type { PropRecord, PropUnlocks, WorldProp, WorldPropSet, WorldWardrobe } from "./contract.js";
 
-const sets = import.meta.glob<WorldPropSet>("../../../character/props/sets/*/index.ts", { eager: true, import: "default" });
-const models = import.meta.glob<string>("../../../../assets/character/*/*.glb", { eager: true, query: "?url", import: "default" });
-export const WORLD_PROP_SETS: readonly WorldPropSet[] = Object.values(sets);
-export const WORLD_PROPS: readonly WorldProp[] = WORLD_PROP_SETS.flatMap((set) => set.props);
+const unlocks = import.meta.glob<PropUnlocks>("./unlocks/*.ts", { eager: true, import: "default" });
 const byId = new Map<string, WorldProp>();
-const urls = new Map<string, string>();
-for (const [path, set] of Object.entries(sets)) {
-  if (!WORLD_PROP_ID.test(set.id) || path !== `../../../character/props/sets/${set.id}/index.ts`) throw new Error(path);
-  for (const prop of set.props) {
-    const url = models[`../../../../assets/character/${set.id}/${prop.model}`];
-    if (!WORLD_PROP_ID.test(prop.id) || byId.has(prop.id)) throw new Error(`Invalid prop: ${prop.id}`);
-    if (prop.unlock.kind === "craft") {
-      const costs = prop.unlock.costs;
+export const WORLD_PROP_SETS: readonly WorldPropSet[] = OUTFIT_SETS.map((set) => {
+  const rules = unlocks[`./unlocks/${set.id}.ts`];
+  if (!rules || Object.keys(rules).length !== set.props.length) throw new Error(`Unlock rules do not match the outfits: ${set.id}`);
+  const props = set.props.map((outfit): WorldProp => {
+    const rule = rules[outfit.id];
+    if (!rule) throw new Error(`No unlock rule: ${outfit.id}`);
+    if (rule.unlock.kind === "craft") {
+      const costs = rule.unlock.costs;
       if (!costs.length || costs.length > MAX_ACTIVITY_MUTATION_OPS || new Set(costs.map(c => c.id)).size !== costs.length
         || costs.some(c => !isValidWorldActivityId(c.id) || !Number.isInteger(c.count) || c.count < 1 || c.count > MAX_ACTIVITY_ITEM_STACK)) {
-        throw new Error(`Invalid recipe: ${prop.id}`);
+        throw new Error(`Invalid recipe: ${outfit.id}`);
       }
     }
+    const prop = { ...outfit, ...rule };
     byId.set(prop.id, prop);
-    if (url) urls.set(prop.id, url);
-  }
-}
+    return prop;
+  });
+  return { ...set, props };
+});
+export const WORLD_PROPS: readonly WorldProp[] = WORLD_PROP_SETS.flatMap((set) => set.props);
 
-export const getWorldPropModelUrl = (id: string) => urls.get(id);
 export const getWorldProp = (id: string) => byId.get(id);
 
 type Counts = Readonly<Record<string, number>>;

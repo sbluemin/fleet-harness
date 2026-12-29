@@ -1,5 +1,5 @@
 import { CylinderGeometry, Group, Mesh, PlaneGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 /** 발밑에 피었다 지는 얼음꽃과 머리 위에서 관처럼 도는 오로라 두 겹. 얼굴은 가리지 않는다. */
 const signature: PropSignature = (kit) => {

@@ -1,5 +1,5 @@
 import { Mesh, PlaneGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 /** 날개 뒤에서 네 갈래 별 여섯 개가 고리를 따라 돈다. */
 const signature: PropSignature = (kit) => {

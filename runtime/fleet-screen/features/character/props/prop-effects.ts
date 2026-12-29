@@ -1,7 +1,7 @@
 import {
   Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3, Vector4,
 } from "three";
-import type { PropEffect, PropSignature, PropSignatureKit, WorldProp } from "../../the-world/client/props/contract.js";
+import type { PropEffect, PropSignature, PropSignatureKit, OutfitProp } from "./contract.js";
 import { matchSceneOutput, propPhase } from "./prop-finish.js";
 
 const motions = { orbit: 0, rise: 1, fall: 2, drift: 3, burst: 4, stream: 5 } as const satisfies Record<PropEffect["motion"], number>;
@@ -11,7 +11,7 @@ const shapes = {
 
 // The rarity alone decides how much is drawn. Epic has sparks. Legendary adds flashes and a soft glow.
 // Mythic turns that glow into turning rays with a ring, and may add a signature.
-const tiers: Partial<Record<WorldProp["rarity"], { sparks: number; size: number; radius: number; glints: number; aura: number }>> = {
+const tiers: Partial<Record<OutfitProp["rarity"], { sparks: number; size: number; radius: number; glints: number; aura: number }>> = {
   epic: { sparks: 8, size: .074, radius: .2, glints: 0, aura: 0 },
   legendary: { sparks: 15, size: .096, radius: .3, glints: 4, aura: .5 },
   mythic: { sparks: 26, size: .112, radius: .38, glints: 7, aura: 1 },
@@ -177,14 +177,14 @@ export function isPropEffect(material: unknown): material is ShaderMaterial {
   return material instanceof ShaderMaterial && material.userData.propEffect === true;
 }
 
-export function loadPropSignature(prop: WorldProp): Promise<PropSignature | undefined> {
+export function loadPropSignature(prop: OutfitProp): Promise<PropSignature | undefined> {
   if (prop.rarity !== "mythic" || !prop.effect?.signature) return Promise.resolve(undefined);
   // The shared layers still play when a signature is unavailable.
   return prop.effect.signature().then(module => module.default, () => undefined);
 }
 
 /** `model` must be posed but not yet animated. Add `node` beside it so finishes cannot repaint the effect. */
-export function createPropEffect(prop: WorldProp, model: Box3, signature?: PropSignature) {
+export function createPropEffect(prop: OutfitProp, model: Box3, signature?: PropSignature) {
   const { effect } = prop;
   const tier = tiers[prop.rarity];
   if (!effect || !tier || model.isEmpty()) return null;

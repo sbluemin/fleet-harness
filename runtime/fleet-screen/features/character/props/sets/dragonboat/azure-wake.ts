@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, PlaneGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 // 청룡이 지나온 자리에 남는 물빛 꼬리. 모델과 같은 나선을 따라 돌며, 발밑에는 물결이 퍼진다.
 const TURN = Math.PI * 2;

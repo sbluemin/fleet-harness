@@ -1,5 +1,5 @@
 import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Mesh } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 const TAILS = 9;
 const SEGMENTS = 12;

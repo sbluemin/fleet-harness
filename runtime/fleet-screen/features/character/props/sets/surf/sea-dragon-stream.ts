@@ -1,5 +1,5 @@
 import { CatmullRomCurve3, Group, Mesh, OctahedronGeometry, TubeGeometry, Vector3 } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 /** 용의 몸을 따라 거꾸로 도는 두 물줄기와 물방울. 얼굴 앞은 비우고 발치와 머리 위로 감긴다. */
 const seaDragonStream: PropSignature = (kit) => {

@@ -1,7 +1,7 @@
 import { Box3, Group, Mesh, type Object3D, OrthographicCamera, Scene, Vector3, WebGLRenderer } from "three";
 import { releaseModel, retainModel } from "./attachments.js";
-import type { WorldProp } from "../../the-world/client/props/contract.js";
-import { getWorldPropModelUrl } from "../../the-world/client/props/index.js";
+import type { OutfitProp } from "./contract.js";
+import { getWorldPropModelUrl } from "./catalog.js";
 import type { PropFinish } from "./prop-outfit.js";
 import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propMaterial } from "./prop-finish.js";
@@ -33,7 +33,7 @@ export function holdWorkshopPreview(signal: AbortSignal) {
   }, { once: true });
 }
 
-function brushFor(prop: WorldProp, color: number, model: Object3D, scene: Scene, camera: OrthographicCamera) {
+function brushFor(prop: OutfitProp, color: number, model: Object3D, scene: Scene, camera: OrthographicCamera) {
   if (!preview) {
     const brush = new WebGLRenderer({ alpha: true, antialias: true });
     const material = propMaterial(prop, { level: 2, color });
@@ -45,7 +45,7 @@ function brushFor(prop: WorldProp, color: number, model: Object3D, scene: Scene,
 }
 
 // Shows a challenge reward with its light while its page is open. Other accessories stay still pictures.
-export async function playPropEffect(prop: WorldProp, style: PropFinish, canvas: HTMLCanvasElement, signal: AbortSignal, reduced: boolean) {
+export async function playPropEffect(prop: OutfitProp, style: PropFinish, canvas: HTMLCanvasElement, signal: AbortSignal, reduced: boolean) {
   const url = getWorldPropModelUrl(prop.id);
   if (!url || signal.aborted) return;
   holdWorkshopPreview(signal);
@@ -104,12 +104,12 @@ export async function playPropEffect(prop: WorldProp, style: PropFinish, canvas:
 
 // Returning to a recent accessory should not start a renderer just for its three controls.
 const palettes = new Map<string, HTMLCanvasElement[]>();
-export function paintPropThumbnail(prop: WorldProp, color: number, canvas: HTMLCanvasElement, signal: AbortSignal) {
+export function paintPropThumbnail(prop: OutfitProp, color: number, canvas: HTMLCanvasElement, signal: AbortSignal) {
   return paintChoices(prop, [canvas], signal, color);
 }
 
 export async function paintChoices(
-  prop: WorldProp, targets: NodeListOf<HTMLCanvasElement> | HTMLCanvasElement[], signal: AbortSignal, selected?: number,
+  prop: OutfitProp, targets: NodeListOf<HTMLCanvasElement> | HTMLCanvasElement[], signal: AbortSignal, selected?: number,
 ) {
   const url = getWorldPropModelUrl(prop.id);
   if (!url || signal.aborted || !targets[0]) return;

@@ -1,6 +1,6 @@
 /** 천둥새의 날개 사이로 튀는 번개와, 등 뒤에서 도는 전기 고리. */
 import { Group, Mesh, PlaneGeometry, type BufferGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 const BOLT = `
 float jag(float x, float seed) {

@@ -1,5 +1,5 @@
 import { CylinderGeometry, Group, IcosahedronGeometry, Mesh, RingGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 /** 태양 고리의 고유 연출: 고리를 감아 오르는 불꽃과, 둘레를 도는 작은 해. */
 

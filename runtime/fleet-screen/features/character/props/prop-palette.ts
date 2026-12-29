@@ -1,4 +1,4 @@
-import { getWorldProp } from "../../the-world/client/props/index.js";
+import { getOutfitProp } from "./catalog.js";
 
 // Each dye targets the main hue of the original vertex paint (red = 0, green = 2, blue = 4).
 const dyes = {
@@ -132,6 +132,6 @@ const palettes: Record<string, readonly [hue: number, first: PropDye, second: Pr
 };
 
 export function propPalette(id: string) {
-  const [hue, first, second] = palettes[id] ?? getWorldProp(id)?.palette ?? [0, "sky", "rose"];
+  const [hue, first, second] = palettes[id] ?? getOutfitProp(id)?.palette ?? [0, "sky", "rose"];
   return { hue, first: dyes[first], second: dyes[second] };
 }

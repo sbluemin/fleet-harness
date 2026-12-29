@@ -4,8 +4,8 @@ import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/sha
 import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "./prop-outfit.js";
 import { createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
-import type { PropSlot } from "../../the-world/client/props/contract.js";
-import { getWorldProp, getWorldPropModelUrl } from "../../the-world/client/props/index.js";
+import type { PropSlot } from "./contract.js";
+import { getOutfitProp, getWorldPropModelUrl } from "./catalog.js";
 
 const anchors: Record<PropSlot, [number, number, number]> = {
   head: [0, .45, 0], face: [0, 0, .50], neck: [0, -.30, .43], back: [0, -.08, -.46],
@@ -106,7 +106,7 @@ export class PropAttachments {
     for (const slot of WORLD_PROP_SLOTS) {
       const id = outfit[slot];
       if (!id || this.slots.has(slot)) continue;
-      const prop = getWorldProp(id);
+      const prop = getOutfitProp(id);
       const url = getWorldPropModelUrl(id);
       if (prop?.slot !== slot || !url) continue;
       const node = new Group();
@@ -175,7 +175,7 @@ export class PropAttachments {
     }
     const buddy = this.slots.get("buddy");
     if (buddy) buddy.node.position.y = buddy.y + (reduced ? 0 : .06 * Math.sin(propPhase(time, loop, 2 * Math.PI / 3)));
-    const circle = buddy && getWorldProp(buddy.id)?.effect?.circle;
+    const circle = buddy && getOutfitProp(buddy.id)?.effect?.circle;
     if (buddy && circle && !reduced) {
       const angle = propPhase(time, loop, Math.max(6, circle.period));
       buddy.node.position.x = buddy.x * Math.cos(angle) + .1 * Math.sin(angle);

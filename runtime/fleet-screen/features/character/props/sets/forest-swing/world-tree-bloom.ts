@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, CylinderGeometry, Group, Mesh, RingGeometry } from "three";
-import type { PropSignature } from "../../../../the-world/client/props/contract.js";
+import type { PropSignature } from "../../contract.js";
 
 const LEAVES = 20;
 const PERIOD = 9;
