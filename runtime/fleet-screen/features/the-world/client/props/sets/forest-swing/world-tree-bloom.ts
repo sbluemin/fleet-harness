@@ -42,7 +42,8 @@ const bloom: PropSignature = (kit) => {
     fragment: `vec4 effect(vec2 uv, vec3 p, float clock) {
       float turn = uv.x * 6.2831853;
       float rays = .5 + .5 * sin(turn * 7. + clock) * sin(turn * 4. - clock * 2.);
-      float rise = pow(1. - uv.y, 1.6);
+      // Multisampling can push uv.y past 1 at the rim. A negative base gives NaN, which night bloom spreads over the whole screen.
+      float rise = pow(max(0., 1. - uv.y), 1.6);
       vec3 tint = mix(vec3(.5, .97, .82), vec3(1., .93, .66), rays);
       return vec4(tint, rise * (.1 + .42 * rays * rays));
     }`,
