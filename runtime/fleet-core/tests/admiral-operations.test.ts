@@ -1912,6 +1912,28 @@ describe("Commodore delegation recall", () => {
     await deck.supervisor.dispose();
   });
 
+  it("tells the session about recalled work whose turn had ended, but not about finished or undelivered work", async () => {
+    const deck = quarterdeck();
+    const [waiting, finished] = [deck.delegate("d1"), deck.delegate("d2")];
+    await deck.tick();
+    // 턴은 끝났지만 위임은 끝나지 않았다(동료의 답이나 백그라운드 작업을 기다린다).
+    deck.turns[0]!.finish();
+    await deck.tick();
+    await deck.use("admiral_report", { status: "completed", summary: "Done" });
+    const unsent = deck.delegate("d3");
+    // 다른 일로 도는 턴 중에 거둔다. 그 턴은 이 말을 듣지 못했으므로 성공해도 지우지 않는다.
+    expect(deck.supervisor.recallDelegation("gull", "d1", waiting)).toBe("none");
+    expect(deck.supervisor.recallDelegation("gull", "d3", unsent)).toBe("queued");
+    deck.turns[1]!.finish();
+    await deck.tick();
+    expect(deck.supervisor.recallDelegation("gull", "d2", finished)).toBe("none");
+    deck.say("from the person");
+    await deck.tick();
+    expect(deck.turns).toHaveLength(3);
+    expect(deck.turns[2]!.prompt.match(/canceled "order d\d"/g)).toEqual(['canceled "order d1"']);
+    await deck.supervisor.dispose();
+  });
+
   it("runs work once when it is handed over again while the Commodore waits to retry it", async () => {
     const bays: Harbor[] = [];
     const deck = quarterdeck(undefined, (event) => bays[0]?.events.publish(COMMODORE_CHANNEL, event));
