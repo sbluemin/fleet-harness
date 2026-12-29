@@ -18,7 +18,7 @@ import { getWorldT } from "../i18n/index.js";
 import { destinations } from "../props/collection-destinations.js";
 import type { PropRecord, WorldProp, WorldCollection as CollectionState } from "../props/contract.js";
 import {
-  getPropRecordProgress, getWorldCollectionCost, getWorldPropLevel, getWorldPropStatus,
+  getPropRecordProgress, getPropRiddle, getWorldCollectionCost, getWorldPropLevel, getWorldPropStatus,
   getWorldSetProgress, getWorldWorkshopRank, WORLD_PROPS, WORLD_PROP_SETS, WORLD_WORKSHOP,
 } from "../props/index.js";
 import { craftWorldBlueprint, craftWorldPropResult, useWorldStore } from "../world-store.js";
@@ -146,7 +146,8 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
   const prop = (workshop ? pieces : set.props).find(p => p.id === selected) ?? firstPiece(pieces);
   const rewards = set.props.filter(p => p.unlock.kind === "complete");
   const { unlock } = prop;
-  const conditions = unlock.kind === "all" ? unlock.conditions : unlock.kind === "record" ? [unlock] : [];
+  const riddle = getPropRiddle(prop, state.activityRecords);
+  const conditions = riddle ? [] : unlock.kind === "all" ? unlock.conditions : unlock.kind === "record" ? [unlock] : [];
   const collected = status(prop) === "owned";
   const cost = blueprint(prop);
   const seasonal = cost?.fragments === 0;
@@ -156,7 +157,7 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
   const dust = en ? "Stardust" : "별가루";
   const fragmentLabel = en ? "Blueprint pieces" : "설계도 조각";
   const name = pickActivityText(prop.name, locale);
-  const places = !collected && (!workshop || !cost) ? destinations(prop) : [];
+  const places = !collected && !riddle && (!workshop || !cost) ? destinations(prop) : [];
   const guide = conditions.some(rule => rule.source === "fish") ? "fish"
     : conditions.some(rule => rule.source === "stamp") ? "stamps" : null;
   const choose = (item: WorldProp) => {
@@ -276,8 +277,8 @@ function CollectionBook({ locale, page, changePage, villages, onWear, onVisit, i
           {t(`theWorld.collection.${prop.rarity}`)} · {t(`theWorld.collection.${prop.slot}`)}
         </span>
         <h3>{name}</h3>
-        {!workshop && <p>{pickActivityText(collected ? prop.description : prop.hint, locale)}</p>}
-        {!collected && <WorldCollectionClue prop={prop} locale={locale} />}
+        {!workshop && <p>{pickActivityText(collected ? prop.description : riddle ?? prop.hint, locale)}</p>}
+        {!collected && !riddle && <WorldCollectionClue prop={prop} locale={locale} />}
         {!workshop && conditions.length > 0 && !collected && <div className="the-world-prop-conditions">
           {conditions.map((rule, index) => {
             const { value, min, max, met } = getPropRecordProgress(rule, state, villages);
