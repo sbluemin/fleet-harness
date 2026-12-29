@@ -37,7 +37,7 @@ import { worldAssets } from "../world-assets.js";
 /**
  * Blender `.glb` 드롭인 3D 에셋 레지스트리 (인스탠싱 · 지붕 틴팅 · 야간 창문 발광 · 지오메트리 추출).
  *
- * `features/the-world/client/assets/models/<slot>.glb` 경로에 파일을 넣어두면
+ * `fleet-screen/assets/world/common/<slot>.glb` 경로에 파일을 넣어두면
  * Vite가 빌드/서빙 시 자동으로 URL을 매핑하고, `GLTFLoader`로 1회 로드한 뒤
  * 각 구조물·나무·잔디·구역 건물의 프로시저럴 폴백을 자동으로 대체한다.
  *
