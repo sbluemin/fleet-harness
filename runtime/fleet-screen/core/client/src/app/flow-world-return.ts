@@ -1,7 +1,7 @@
 import { enterTheWorld, getWorldStoreSnapshot, subscribeWorldStore, suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
-import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { getConversationSurface, isConversationStageEmpty, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { getActiveStageViewId, subscribeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
+import { getConversationSurface, isConversationStageEmpty, subscribeConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { getActiveStageViewId, subscribeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "../integration/store.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 

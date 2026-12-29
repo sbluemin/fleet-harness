@@ -21,7 +21,7 @@ import { MachineStage, readFleetCommodores, sendToWorldCommodore } from "../core
 import { isServerWatched } from "../core/client/src/runtime/server-watch.js";
 import { stopCommodore } from "../features/commodore/client/commodore-state.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -30,8 +30,8 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
-import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/workspace/client/command-board/command-board-data.js";
-import { isCommandBoardOpen, openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/flow/client/command-board-data.js";
+import { isCommandBoardOpen, openWholeCommandBoard } from "../features/flow/client/command-board-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -564,14 +564,14 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     // 2. Collapse "플릿" and reorder "플릿 메타" up -> both persist via home POST in serial order.
     const savesBeforeCollapse = homeServer.savedLayouts.length;
-    const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workspace-commodore-section-head');
+    const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head');
     expect(fleetHead).not.toBeNull();
     act(() => { fleetHead!.click(); });
     await flushUi(200);
     expect(homeServer.savedLayouts.length).toBeGreaterThan(savesBeforeCollapse);
     expect(homeServer.savedLayouts.at(-1)!.sections.find((s) => s.id === "sec-fleet")?.collapsed).toBe(true);
 
-    const metaHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-meta"] .workspace-commodore-section-head');
+    const metaHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-meta"] .workbench-sidebar-section-head');
     expect(metaHead).not.toBeNull();
     act(() => { metaHead!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
     await flushUi(100);
@@ -582,7 +582,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(200);
     expect(homeServer.savedLayouts.at(-1)!.sections.map((s) => s.id)).toEqual(["sec-meta", "sec-fleet"]);
     // Re-expand "플릿" so home row is clickable below.
-    act(() => { root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workspace-commodore-section-head')!.click(); });
+    act(() => { root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head')!.click(); });
     await flushUi(200);
 
     // 3. Create a new commodore on the remote machine -> remote create + home POST unified-sidebar.
@@ -999,7 +999,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(150);
 
     // Also collapse "플릿" while home is still closed so multiple offline edits coalesce into one POST of the latest layout.
-    const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workspace-commodore-section-head');
+    const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workbench-sidebar-section-head');
     expect(fleetHead).not.toBeNull();
     act(() => { fleetHead!.click(); });
     await flushUi(150);
@@ -1343,8 +1343,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
       // Root App shell and sidebar stay active and non-inert!
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
-      expect(root.querySelector(".screen-workspace-app")?.hasAttribute("inert")).toBe(false);
-      expect(root.querySelector(".screen-workspace-app")?.getAttribute("aria-hidden")).toBeNull();
+      expect(root.querySelector(".screen-workbench-app")?.hasAttribute("inert")).toBe(false);
+      expect(root.querySelector(".screen-workbench-app")?.getAttribute("aria-hidden")).toBeNull();
       expect(root.querySelector("aside.objective-records-side-bar")).not.toBeNull();
 
       // Stage isolates failure with scoped card and hides conversation body & right rail.

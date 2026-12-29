@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { z } from "zod";
 import type { TaskforceEvent, TaskforceLedgerEntry, TaskforceState, TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TaskforceStoreError } from "../errors.js";
@@ -75,8 +76,8 @@ export const isFleetDirectory = (consoleDataDir: string): boolean => /[\\/]fleet
  */
 export function createRoomMachine(deps: RoomMachineDeps) {
   const { local } = deps;
-  const file = path.join(deps.consoleDataDir, "taskforce", "fleet.json");
-  const archive = path.join(deps.consoleDataDir, "taskforce", "moved");
+  const file = path.join(deps.consoleDataDir, CONSOLE_DATA_FILES.taskforceFleet);
+  const archive = path.join(deps.consoleDataDir, CONSOLE_DATA_DIRECTORIES.taskforceMoved);
   const moves = isFleetDirectory(deps.consoleDataDir);
   const rooms = new Map<string, Room>();
   const listeners = new Set<(event: TaskforceEvent) => void>();
@@ -225,7 +226,7 @@ export function createRoomMachine(deps: RoomMachineDeps) {
       return { ok: true };
     }
     if (!sealed && !movable().includes(taskforceId)) return { gone: true };
-    const dir = sealed ? sealedDir(taskforceId) : path.join(deps.consoleDataDir, "taskforce", taskforceId);
+    const dir = sealed ? sealedDir(taskforceId) : path.join(deps.consoleDataDir, CONSOLE_DATA_DIRECTORIES.taskforce, taskforceId);
     if (message.act === "open") return { size: ledgerOf(dir).byteLength, files: filesOf(dir) };
     if (message.act === "file") {
       if ((message.path !== MOVE_LEDGER && !MOVE_IMAGE.test(message.path)) || !isContained(dir, message.path)) throw new Error("invalid_request");

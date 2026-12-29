@@ -1,4 +1,4 @@
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { CompanionWorkArea } from "@fleet-console/screen/companion";
 
 interface ActorHit {

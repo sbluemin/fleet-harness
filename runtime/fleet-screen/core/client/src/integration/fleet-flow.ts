@@ -1,5 +1,5 @@
 import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
-import { openWholeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { openWholeCommandBoard } from "../../../../features/flow/client/command-board-store.js";
 import { setMobileDestination } from "../chrome/mobile/mobile-store.js";
 import { closeObjectiveSearch } from "./store.js";
 import { getViewModeSnapshot } from "./view-mode-store.js";

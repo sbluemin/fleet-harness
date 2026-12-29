@@ -1,4 +1,4 @@
-import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 
 import {
@@ -32,7 +32,7 @@ import type { RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
 import fs from "node:fs";
 import path from "node:path";
-import { isChatDocument } from "@fleet-console/protocol/features/workspace/shared/chat-file";
+import { isChatDocument } from "@fleet-console/protocol/features/execution/shared/chat-file";
 import { HOME_CONNECTION_ID, type ConnectionProjection, type ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
 import type { ConnectionSocketRelay } from "./connection-socket-relay.js";

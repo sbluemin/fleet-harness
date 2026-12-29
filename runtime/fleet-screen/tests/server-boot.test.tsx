@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
@@ -542,10 +542,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => { connA.status.set("unauthorized"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
 
-      const workspaceBody = root.querySelector<HTMLElement>(".screen-workspace-body");
+      const workbenchBody = root.querySelector<HTMLElement>(".screen-workbench-body");
       const overlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
-      const appLayer = root.querySelector<HTMLElement>(".screen-workspace-app");
-      expect(workspaceBody?.getAttribute("data-stop-overlay-open")).toBe("true");
+      const appLayer = root.querySelector<HTMLElement>(".screen-workbench-app");
+      expect(workbenchBody?.getAttribute("data-stop-overlay-open")).toBe("true");
       expect(overlay).not.toBeNull();
       expect(overlay?.getAttribute("data-screen-state")).toBe("unauthorized");
       expect(overlay?.getAttribute("data-opaque")).toBe("true");

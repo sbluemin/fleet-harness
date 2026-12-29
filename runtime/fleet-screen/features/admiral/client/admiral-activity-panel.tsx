@@ -14,7 +14,7 @@ import {
   type AdmiralTask,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { linkAdmiralReport } from "./admiral-report-reply.js";
 import { useLiveObjectiveRows } from "../../commodore/client/use-live-objective-rows.js";
@@ -25,9 +25,9 @@ import {
   subscribeFinishedObjectivesStore,
   useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
-import { KeyedAvatar } from "../../workspace/client/avatars.js";
-import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
-import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
+import { KeyedAvatar } from "../../commodore/client/avatars/avatars.js";
+import { InPlaceNavigationContext } from "../../workbench/client/conversation/in-place-navigation.js";
+import { getContextRailState, setContextFlyout } from "../../workbench/client/conversation/context-rail/store.js";
 import { ActivityObjectiveRow } from "../../commodore/client/activity-objective-row.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";

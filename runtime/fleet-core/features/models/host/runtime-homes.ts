@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -52,7 +53,7 @@ export type RuntimeHomes = ReturnType<typeof createRuntimeHomes>;
 export function createRuntimeHomes(deps: HomeDeps) {
   mkdirSync(deps.dataDir, { recursive: true, mode: 0o700 });
   const base = realpathSync.native(deps.dataDir);
-  const root = (...parts: string[]) => directory(base, "agent-runtime", ...parts);
+  const root = (...parts: string[]) => directory(base, CONSOLE_DATA_DIRECTORIES.agentRuntime, ...parts);
   const accountHome = (provider: AccountProvider, row: RuntimeAccount) => root(provider, "accounts", row.id);
   const accounts = createRuntimeAccountStore(deps.authService);
   const revisions = { claude: 0, anthropic: 0, codex: 0, antigravity: 0 };
@@ -356,7 +357,7 @@ export function createRuntimeHomes(deps: HomeDeps) {
     },
     peek() {
       if (!currentClaude || currentClaude.needsLogin) return signedOut;
-      return claudeControllers.get(path.join(base, "agent-runtime", "claude", "accounts", currentClaude.id))?.peek();
+      return claudeControllers.get(path.join(base, CONSOLE_DATA_DIRECTORIES.agentRuntime, "claude", "accounts", currentClaude.id))?.peek();
     },
   };
   const codex = controller("codex");

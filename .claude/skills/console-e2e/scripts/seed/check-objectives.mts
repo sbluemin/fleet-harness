@@ -2,13 +2,11 @@
 import { cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { createConsoleDataPaths } from "../../../../../runtime/fleet-core/core/host/bootstrap/paths.ts";
 import { createCommodoreOwnership } from "../../../../../runtime/fleet-core/features/commodore/host/ownership.ts";
 import { createObjectiveStorage } from "../../../../../runtime/fleet-core/features/objectives/host/storage.ts";
 import { createObjectiveStore } from "../../../../../runtime/fleet-core/features/objectives/host/store.ts";
 import { artifactTarget, storedResultsSchema } from "../../../../../runtime/fleet-core/features/objectives/host/schemas/results.ts";
-import { createConsoleDurableStateStore } from "../../../../../runtime/fleet-core/features/workspace/host/durable-state.ts";
-import { workspaceHash } from "../../../../../runtime/fleet-core/features/workspace/host/theaters/theater-domain.ts";
+import { workspaceHash } from "../../../../../runtime/fleet-core/features/commodore/host/theaters/theater-domain.ts";
 
 const source = process.env.FLEET_CONSOLE_DATA_DIR;
 if (!source || !existsSync(join(source, "commodore"))) throw new Error("Expected a seeded isolated Console");
@@ -41,9 +39,8 @@ try {
   });
   if (!files.length) throw new Error("No seeded objective.json files found");
 
-  const paths = createConsoleDataPaths({ env: { FLEET_CONSOLE_DATA_DIR: dir } });
   const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as Parameters<typeof createCommodoreOwnership>[0]);
-  const archive = createObjectiveStorage({ directory: dir, stateStore: createConsoleDurableStateStore({ paths }), owners: ownership.objectives });
+  const archive = createObjectiveStorage({ directory: dir, owners: ownership.objectives });
   archive.load();
   const board = createObjectiveStore({
     storage: archive.board, dirOf: archive.board.directory, commodoreIds: ownership.entities.ids,

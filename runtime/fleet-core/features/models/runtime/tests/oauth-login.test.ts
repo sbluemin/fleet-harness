@@ -20,7 +20,7 @@ it("retires legacy subscriptions and their selection atomically without adopting
         accounts: { other: { key: "secret-b", refreshToken: "refresh-b", accountId: "team-b", shortTag: "EFGH", display: { email: "person@example.test" } } },
       },
     }));
-    const open = () => createRuntimeAccountStore(createProviderAuthService({ dataDir }));
+    const open = () => createRuntimeAccountStore(createProviderAuthService({ authPath: path.join(dataDir, "auth.json") }));
     const accounts = open();
     const [codex, claude] = await Promise.all([accounts.list("codex"), accounts.list("claude")]);
     expect(claude.rows).toHaveLength(0);
@@ -50,7 +50,7 @@ it.each(["retired", "active"])("cleans a mixed v2 Codex roster once with the %s 
       [`${primary}:accounts`]: { key: "", type: "cli-accounts", version: 2, ...before },
       "Claude CLI:accounts": { key: "", type: "cli-accounts", version: 2, ...claude },
     }));
-    const open = () => createRuntimeAccountStore(createProviderAuthService({ dataDir }));
+    const open = () => createRuntimeAccountStore(createProviderAuthService({ authPath: path.join(dataDir, "auth.json") }));
     const accounts = open();
     const clean = await accounts.list("codex");
     expect(clean.rows).toEqual([active]);

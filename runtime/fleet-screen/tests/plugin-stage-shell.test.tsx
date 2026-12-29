@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DESKTOP_BROWSER_OPEN_PATH } from "@fleet-console/protocol/desktop/browser-surface";
-import { BrowserDesktopEntryPanel } from "../features/workspace/client/conversation/context-rail/browser-chip.js";
+import { BrowserDesktopEntryPanel } from "../features/workbench/client/conversation/context-rail/browser-chip.js";
 
 import { MemoryRouter } from "react-router-dom";
 import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-search.js";
@@ -24,7 +24,7 @@ import { installCommodoreState } from "../features/commodore/client/commodore-st
 import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
 import { installGlobalPlugins } from "../features/commodore/client/global-plugins.js";
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
-import { openCommanderConversation } from "../features/workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderConversation } from "../features/objectives/client/commanders/commander-navigation.js";
 import {
   __resetCommandBoardStoreForTests,
   clearCommandBoardWorldReturn,
@@ -35,15 +35,15 @@ import {
   restoreCommandBoardFromWorld,
   setCommandBoardSelectedCardId,
   suspendCommandBoardForWorld,
-} from "../features/workspace/client/command-board/command-board-store.js";
-import { __resetConversationComposerFocusForTests, focusComposerDomElement, useRegisterStageComposer } from "../features/workspace/client/conversation/conversation-composer-focus.js";
-import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
-import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
-import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
-import { getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+} from "../features/flow/client/command-board-store.js";
+import { __resetConversationComposerFocusForTests, focusComposerDomElement, useRegisterStageComposer } from "../features/workbench/client/conversation/conversation-composer-focus.js";
+import { registerContextRailProvider } from "../features/workbench/client/conversation/context-rail/registry.js";
+import { getContextRailState } from "../features/workbench/client/conversation/context-rail/store.js";
+import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workbench/client/conversation/conversation-shell.js";
+import { getConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
-import { __resetStageViewStoreForTests, closeStageView, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
-import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
+import { __resetStageViewStoreForTests, closeStageView, isStageViewOpen, openStageView } from "../features/workbench/client/conversation/stage-view-store.js";
+import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workbench/client/sidebar/sidebar-context-navigator.js";
 import {
   enterTheWorld,
   getWorldStoreSnapshot,
@@ -52,8 +52,8 @@ import {
   suspendTheWorld,
   unloadTheWorld,
 } from "../features/the-world/client/world-store.js";
-import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import type { ConversationSurfaceDescriptor } from "../features/workspace/shared/conversation-surfaces.js";
+import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workbench/client/conversation/workbench/workbench-store.js";
+import type { ConversationSurfaceDescriptor } from "../features/workbench/shared/conversation-surfaces.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 if (typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect !== "function") {

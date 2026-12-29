@@ -1,7 +1,7 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
-import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
-import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
+import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
+import type { ClientConsoleStateCapability } from "../../workbench/shared/console-state.js";
+import type { ClientConversationCapability } from "../../workbench/shared/conversation-surfaces.js";
 import type { ClientExperimentsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import type { ClientNotificationsCapability } from "../shared/notification-ports.js";

@@ -5,7 +5,7 @@ import { useOptionalSlotValue } from "../../../core/client/src/runtime/screen-co
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { getScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
+import { useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
 import { GLOBAL_PLUGINS_STAGE_ID, isCommitVersion, openInstalledPlugins, refreshPluginMarketplace, usePluginCatalog } from "./commodore-plugins.js";
 import { useGlobalPlugins } from "./global-plugins.js";
 

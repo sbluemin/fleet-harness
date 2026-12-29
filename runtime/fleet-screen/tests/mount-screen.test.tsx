@@ -11,8 +11,8 @@ const appMock = vi.hoisted(() => ({
   registry: null as import("../core/client/src/runtime/server-store.js").ServerStoreRegistry | null,
 }));
 
-vi.mock("../features/workspace/client/objective-records.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../features/workspace/client/objective-records.js")>();
+vi.mock("../features/workbench/client/workbench.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/workbench/client/workbench.js")>();
   const { ConsoleHelpMenu } = await import("../core/client/src/chrome/components/command-band-system-cluster.js");
   return {
     ...actual,
@@ -121,11 +121,11 @@ import {
   isScreenStorageNotBoundError,
 } from "../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
-import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workspace/client/conversation/stage-view-store.js";
+import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workbench/client/conversation/stage-view-store.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
-import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/flow/client/command-board-store.js";
 import { bindAdmiralChat } from "../features/admiral/client/admiral-state.js";
-import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { connectTaskforceConversation } from "../features/commodore/client/taskforce/nav.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
@@ -1257,7 +1257,7 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('.screen-stop-overlay[data-screen-state="closed"]')).not.toBeNull();
-    expect(root.querySelector(".screen-workspace-app")?.hasAttribute("inert")).toBe(true);
+    expect(root.querySelector(".screen-workbench-app")?.hasAttribute("inert")).toBe(true);
 
     act(() => { storeA.reopenByUser(); });
     await flushUi();

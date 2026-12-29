@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
-import { NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra";
+import { ensureSafeDirectory, NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra";
 import { CLIENT_SEND_HEADER, type SendReceipt, type SendReceiptQuery } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import { z } from "zod";
 
@@ -30,12 +30,11 @@ export class ReceiptConflict extends Error {
  * any await (including reference resolution and image claims). A crash between
  * delivery and confirmation leaves a pending claim, never permission to resend.
  */
-export function createSendReceipts(dir: string, feature: "admiral" | "commodore" | "objectives") {
+export function createSendReceipts(file: string, feature: "admiral" | "commodore" | "objectives") {
   const processing = new Set<string>();
   const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-  const file = () => path.join(dir, feature + "-send-receipts.json");
   function read(): Row[] {
-    const name = file();
+    const name = file;
     const stat = fs.lstatSync(name, { throwIfNoEntry: false });
     if (!stat) return [];
     if (!stat.isFile() || stat.nlink !== 1) throw new Error("unsafe_send_receipts");
@@ -59,7 +58,8 @@ export function createSendReceipts(dir: string, feature: "admiral" | "commodore"
     const pending = recent.filter(other => other.status === "pending");
     if (pending.length >= maxRecords) throw new Error("send_receipts_full");
     const settled = recent.filter(other => other.status !== "pending").slice(0, maxRecords - 1 - pending.length);
-    writeAtomicSync(file(), JSON.stringify([row, ...pending, ...settled]));
+    ensureSafeDirectory(path.dirname(file));
+    writeAtomicSync(file, JSON.stringify([row, ...pending, ...settled]));
   }
   function query({ clientSendId: id, receiptKey, prepare }: SendReceiptQuery): SendReceipt {
     const rows = read();

@@ -32,8 +32,8 @@ import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.j
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
-import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workspace/client/sidebar/commodore-sidebar-sections.js";
-import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workspace/client/sidebar/group-context-menu.js";
+import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workbench/client/sidebar/commodore-sidebar-sections.js";
+import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workbench/client/sidebar/group-context-menu.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1385,7 +1385,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
           if (popupDocForHarness) docs.add(popupDocForHarness);
           const onDocPointerDown = (event: PointerEvent) => {
             const target = event.target as { closest?: (selector: string) => Element | null } | null;
-            if (target?.closest?.(".workspace-commodore-section-menu")) return;
+            if (target?.closest?.(".workbench-sidebar-section-menu")) return;
             flushSync(() => { setRenderTick((n) => n + 1); });
             flushSync(() => { setActiveSelection(null); });
           };
@@ -1426,36 +1426,36 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       const opener = harness.screenContainer.querySelector<HTMLButtonElement>("[data-testid='section-menu-opener']")!;
       opener.focus();
       act(() => { opener.click(); });
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
 
       // Open portal-less CommodoreSectionMoveMenu -> 1st Escape closes submenu only, returning focus to trigger.
-      const moveTrigger = popupRoot.querySelector<HTMLButtonElement>(".workspace-commodore-section-move > button")!;
+      const moveTrigger = popupRoot.querySelector<HTMLButtonElement>(".workbench-sidebar-section-move > button")!;
       act(() => { moveTrigger.click(); });
-      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).not.toBeNull();
 
       // Clicking inside submenu keeps both submenu and parent SectionMenu open.
-      const submenuItem = popupRoot.querySelector<HTMLElement>(".workspace-commodore-section-submenu button")!;
+      const submenuItem = popupRoot.querySelector<HTMLElement>(".workbench-sidebar-section-submenu button")!;
       firePointerDown(submenuItem);
-      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
 
       fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
       expect(popupDoc.activeElement).toBe(moveTrigger);
 
       // Reopen submenu and click outside (overlay backdrop) -> closes BOTH submenu and parent SectionMenu.
       act(() => { moveTrigger.click(); });
-      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).not.toBeNull();
       const overlay = popupRoot.querySelector<HTMLElement>(".group-context-menu-overlay")!;
       firePointerDown(overlay);
-      expect(popupRoot.querySelector(".workspace-commodore-section-submenu")).toBeNull();
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-submenu")).toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).toBeNull();
 
       // Reopen SectionMenu for nested DatePicker assertions.
       opener.focus();
       act(() => { opener.click(); });
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
 
       // Open nested DatePicker portal inside SectionMenu -> focuses card container.
       const dueTrigger = popupRoot.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
@@ -1467,16 +1467,16 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       // Clicking inside DatePicker keeps both DatePicker and SectionMenu open.
       firePointerDown(calendar!.querySelector<HTMLElement>(".objectives-cal-month")!);
       expect(popupRoot.querySelector(".objectives-cal")).not.toBeNull();
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
 
       // 1st Escape closes DatePicker only (restoring focus to dueTrigger); 2nd Escape closes SectionMenu (restoring opener).
       fireKey(popupDoc, "Escape");
       expect(popupRoot.querySelector(".objectives-cal")).toBeNull();
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).not.toBeNull();
       expect(popupDoc.activeElement).toBe(dueTrigger);
 
       fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".workspace-commodore-section-menu")).toBeNull();
+      expect(popupRoot.querySelector(".workbench-sidebar-section-menu")).toBeNull();
       expect(document.activeElement).toBe(opener);
       expect(patched).toHaveLength(0);
     });

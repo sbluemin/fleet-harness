@@ -12,13 +12,13 @@ import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, t
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
   bindFlowWindow, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, setCommandBoardSearchQuery, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
-} from "../features/workspace/client/command-board/command-board-store.js";
+} from "../features/flow/client/command-board-store.js";
 import { leaveWorldForFlow, returnToWorldFromFlow } from "../core/client/src/app/flow-world-return.js";
 import { enterTheWorld, getWorldStoreSnapshot, resolveWorldForegroundContext } from "../features/the-world/client/world-store.js";
 import { setActiveObjective } from "../core/client/src/integration/store.js";
 import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
-import { publishConversationSubject } from "../features/workspace/client/conversation/conversation-slots.js";
-import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { publishConversationSubject } from "../features/workbench/client/conversation/conversation-slots.js";
+import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

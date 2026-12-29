@@ -2,8 +2,8 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { ConsoleState } from "../../../core/client/src/integration/types.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
-import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
-import type { SideBarEntry, SideBarRowItem } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { commanderObjectiveId, useClusterIndex } from "../../objectives/client/objective-clusters.js";
+import type { SideBarEntry, SideBarRowItem } from "../../workbench/client/sidebar/side-bar-cluster-row.js";
 
 /** 제독과 태스크포스 활동 패널에 표시할 지휘관 행을 목표별로 찾는다. */
 export function useLiveObjectiveRows(consoleState: ConsoleState) {

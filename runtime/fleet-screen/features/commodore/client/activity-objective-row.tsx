@@ -8,8 +8,8 @@ import {
   CompactObjectiveStatusChip,
   SideBarClusterRow,
   type SideBarRowItem,
-} from "../../workspace/client/sidebar/side-bar-cluster-row.js";
-import { SidebarToolUseTitle } from "../../workspace/client/sidebar/tool-use-title.js";
+} from "../../workbench/client/sidebar/side-bar-cluster-row.js";
+import { SidebarToolUseTitle } from "../../workbench/client/sidebar/tool-use-title.js";
 
 /** 작전·단체방에서 실시간 행이 없는 완료·보관·과거 목표도 같은 형식으로 표시한다. */
 export function ActivityObjectiveRow({

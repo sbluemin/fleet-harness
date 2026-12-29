@@ -1124,9 +1124,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const read = await fetch(`${origin}${UNIFIED_SIDEBAR_PATH}`, { headers: { Origin: origin } });
     expect(read.status).toBe(200);
     expect(await read.json()).toEqual({ v: 1, layout });
-    const settings = JSON.parse(fs.readFileSync(path.join(fixture.dir, "fleet-home", "console", "settings.json"), "utf8")) as { commodoreSidebar?: unknown; unifiedSidebar?: unknown };
-    expect(settings.unifiedSidebar).toEqual(layout);
-    expect(settings.commodoreSidebar).toBeUndefined();
+    const settings = JSON.parse(fs.readFileSync(path.join(fixture.dir, "fleet-home", "console", "workbench.json"), "utf8")) as { sidebar: unknown; fleetSidebar?: unknown };
+    expect(settings.fleetSidebar).toEqual(layout);
+    expect(settings.sidebar).toEqual({ order: [], sections: [], membership: {}, unsectionedCollapsed: false });
     const full = await joinAs(fixture, "full", "unified-device");
     expect((await remoteRequest(fixture, "GET", UNIFIED_SIDEBAR_PATH, undefined, full)).status).toBe(404);
     expect((await remoteRequest(fixture, "POST", UNIFIED_SIDEBAR_PATH, JSON.stringify({ layout }), full)).status).toBe(404);

@@ -46,14 +46,14 @@ const TERMINAL_CHAT_CSS_PATH = new URL("../features/execution/client/agent/chat/
 const QUOTA_CSS_PATH = new URL("../features/quota/client/quota.css", import.meta.url);
 const QUOTA_PANEL_PATH = new URL("../features/quota/client/quota-panel.tsx", import.meta.url);
 const FONT_PICKER_CSS_PATH = new URL("../foundation/font-picker/styles.css", import.meta.url);
-const SDK_RAIL_TYPES_PATH = new URL("../features/workspace/shared/rail.ts", import.meta.url);
-const SDK_CAPTION_ACTIONS_PATH = new URL("../features/workspace/client/components/caption-actions.tsx", import.meta.url);
+const SDK_RAIL_TYPES_PATH = new URL("../features/workbench/shared/rail.ts", import.meta.url);
+const SDK_CAPTION_ACTIONS_PATH = new URL("../foundation/ui/caption-actions.tsx", import.meta.url);
 const OWNED_SOURCES = [
   "app/app.tsx",
-  "../../../features/workspace/client/objective-records.tsx",
+  "../../../features/workbench/client/workbench.tsx",
   "chrome/components/command-band-system-cluster.tsx",
-  "../../../features/workspace/client/sidebar/objective-records-side-bar.tsx",
-  "../../../features/workspace/client/sidebar/theater-section-header.tsx",
+  "../../../features/workbench/client/sidebar/objective-records-side-bar.tsx",
+  "../../../features/commodore/client/theaters/theater-section-header.tsx",
   "styles/theme.css",
   "styles/components.css",
   "styles/layout.css",
@@ -527,7 +527,7 @@ describe("Console core design contract", () => {
     // 입력 셸의 위 칸(데스크톱 결정 칸·목표 동작 줄)은 캡슐과 한 몸이라 캡슐 자신의 면 하나만 쓴다 — 그 밖의 바탕이나 그라데이션을 깔지 않는다.
     const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
     const rules = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(^[^{}\n@][^{}]*)\{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector.trim(), body] as const);
-    const rail = [read("../features/workspace/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-drawer-console.css")].join("\n");
+    const rail = [read("../features/workbench/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-drawer-console.css")].join("\n");
     const railBoxes = rules(rail).filter(([selector]) => /\.context-rail-(?:overlay|stack|quota)\b(?![-\w])(?:\[[^\]]*\]|::?[\w-]+|\.[\w-]+)*\s*(?:,|$)/.test(selector));
     expect(railBoxes.length).toBeGreaterThan(0);
     for (const [selector, body] of railBoxes) expect(body, selector).not.toMatch(/(?:^|[;\s])background(?:-image)?\s*:\s*(?!none\b)/);
@@ -611,7 +611,7 @@ describe("Console core design contract", () => {
     expect(focus).not.toContain("border-color");
     expect(focus).not.toContain("outline:");
 
-    const conversation = new URL("features/workspace/client/conversation/", CONSOLE_ROOT);
+    const conversation = new URL("features/workbench/client/conversation/", CONSOLE_ROOT);
     const shell = externalSource(new URL("conversation-shell.tsx", conversation));
     expect(shell).toContain('className="fleet-caption-action conversation-avatar-profile-btn"');
     expect(shell).toContain('className="fleet-caption-action conversation-world-quest-btn"');
@@ -946,7 +946,7 @@ describe("Console core design contract", () => {
   });
 
   it("does not paint a user accent on the commander row title ink", () => {
-    const row = source("../../../features/workspace/client/sidebar/side-bar-cluster-row.tsx");
+    const row = source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx");
     const components = source("styles/components.css");
     // 목표 액센트 제거 — 지휘관 줄 제목 잉크 주입도 함께 떠났다.
     expect(row).not.toContain("--user-accent");
@@ -987,7 +987,7 @@ describe("Console core design contract", () => {
     // 행 시작의 셀렉터만 잡는다 — 퇴역 사실을 기록한 독트린 주석이 클래스 이름을 언급해도 무방하다.
     expect(css).not.toMatch(/(^|\n)\.objective-provider-mark/);
     // 목록 표면은 공급자를 세지 않는다 — 그 자리는 활동 상태가 소유한다.
-    expect(source("../../../features/workspace/client/sidebar/side-bar-cluster-row.tsx")).not.toContain("objective-provider-mark");
+    expect(source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx")).not.toContain("objective-provider-mark");
     expect(source("chrome/components/objective-search.tsx")).not.toContain("objective-provider-mark");
     // 팔레트 행은 사이드바 칩과 같은 마크 하나로 상태를 말한다 — 별도 활동
     // 뱃지를 되살리면 같은 사실이 한 행에서 두 번 발화된다.
@@ -1180,10 +1180,10 @@ describe("Console core design contract", () => {
 
   it("pins the commodore header controls and the activity-mark grammar of commander rows", () => {
     const app = source("app/app.tsx");
-    const sidebar = source("../../../features/workspace/client/sidebar/objective-records-side-bar.tsx");
-    const sidebarHeader = source("../../../features/workspace/client/sidebar/theater-section-header.tsx");
-    const sideBarStore = source("../../../features/workspace/client/sidebar/objective-records-side-bar-store.ts");
-    const row = source("../../../features/workspace/client/sidebar/side-bar-cluster-row.tsx");
+    const sidebar = source("../../../features/workbench/client/sidebar/objective-records-side-bar.tsx");
+    const sidebarHeader = source("../../../features/commodore/client/theaters/theater-section-header.tsx");
+    const sideBarStore = source("../../../features/workbench/client/sidebar/objective-records-side-bar-store.ts");
+    const row = source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx");
     const idleArrival = source("../../../features/execution/client/objective-marks.ts");
     const components = source("styles/components.css");
     const activity = source("../../../features/execution/client/objective-activity.ts");
@@ -1411,7 +1411,7 @@ describe("Console core design contract", () => {
       [source("styles/components.css"), ".theater-menu"],
       [source("styles/components.css"), ".command-band-system-menu"],
       [source("styles/components.css"), ".fc-composer-menu"],
-      [source("../../../features/workspace/client/conversation/conversation-dock.css"), ".sidebar-emblem-menu"],
+      [source("../../../features/workbench/client/conversation/conversation-dock.css"), ".sidebar-emblem-menu"],
     ];
     for (const [css, selector] of surfaces) {
       const block = rule(css, selector);
@@ -1476,7 +1476,7 @@ describe("Console core design contract", () => {
     // 좌·우 사이드바 모두 접기가 없다 — 접기 컨트롤·엣지 독·픽·⌘B 단축키가 함께 퇴역했다.
     const railPanelSource = source("chrome/rail/right-rail.tsx");
     expect(railPanelSource).not.toContain("right-rail-collapse");
-    const sidebar = source("../../../features/workspace/client/sidebar/objective-records-side-bar.tsx");
+    const sidebar = source("../../../features/workbench/client/sidebar/objective-records-side-bar.tsx");
     expect(sidebar).not.toContain("side-bar-formation-group");
     expect(sidebar).not.toContain("side-bar-theater-add-btn");
     // 사령관은 맨 위 줄 「+」가 만든다 — 목록 끝의 유령 행은 이전(캔버스) 배치와 함께 퇴역했다.
@@ -2087,7 +2087,7 @@ describe("Console core design contract", () => {
 
   it("keeps the v4 navigation, Theater, map, CLI, and rail visual producers", () => {
     const systemCluster = source("chrome/components/command-band-system-cluster.tsx");
-    const row = source("../../../features/workspace/client/sidebar/side-bar-cluster-row.tsx");
+    const row = source("../../../features/workbench/client/sidebar/side-bar-cluster-row.tsx");
     const statusIcon = source("../../../features/execution/client/components/objective-status-icon.tsx");
     const nameMark = source("../../../features/execution/client/components/objective-name-mark.tsx");
     const components = source("styles/components.css");
@@ -2104,15 +2104,15 @@ describe("Console core design contract", () => {
 
     // 이름 왼쪽 칸의 조형 선택은 한 모듈이 소유한다 — 표면마다 분기를 다시 적으면 같은 사실이 표면 수만큼의
     // 조형으로 갈라진다. 지휘관 줄과 목록 래퍼는 같은 몽글 아바타 모듈(역할·배정·상태 해석)을 지난다.
-    expect(row).toContain('import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js"');
+    expect(row).toContain('import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js"');
     expect(nameMark).toContain('return <ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={status}');
     // 목록 래퍼의 얼굴은 지휘관 줄과 같은 경로(표식 → 묶음 사실)로 고른다 — 종류 분기는 그 위층의 다른 질문이다.
-    expect(statusIcon).toContain('import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../workspace/client/avatars.js";');
+    expect(statusIcon).toContain('import { ObjectiveAvatar, clusterFaceFacts, mongleStateOfMark } from "../../../commodore/client/avatars/avatars.js";');
     expect(statusIcon).toContain("mongleStateOfMark(status, clusterFaceFacts(clusters, objectiveRecord.id))");
     // Shell이 Objective을 떠난 뒤로 이 칸에는 활동 비콘만 선다 — 종류 분기가 사라졌다.
     expect(row).not.toContain("is-attention");
 
-    expect(source("../../../features/workspace/client/objective-records.tsx")).toContain("setConversationObjectiveRename(handleRename)");
+    expect(source("../../../features/workbench/client/workbench.tsx")).toContain("setConversationObjectiveRename(handleRename)");
     expect(components).not.toContain("border-color: inherit;");
     expect(components).not.toContain("border: 1px solid inherit;");
     expect(components).not.toContain("--uw-tint");
@@ -2524,7 +2524,7 @@ describe("Effort track interaction grammar", () => {
   });
 
   it("pins flow-surface avatar accent tokens, light-theme ink contrast, and preserved status signals", () => {
-    const conversation = externalSource(new URL("features/workspace/client/conversation/conversation.css", CONSOLE_ROOT));
+    const conversation = externalSource(new URL("features/workbench/client/conversation/conversation.css", CONSOLE_ROOT));
     const dispatchFlow = externalSource(new URL("features/execution/client/agent/chat/group/dispatch-flow.css", CONSOLE_ROOT));
     const commanderFlow = externalSource(new URL("features/execution/client/agent/chat/group/commander-flow.css", CONSOLE_ROOT));
     const missionDock = externalSource(new URL("features/objectives/client/mission-dock-graph.css", CONSOLE_ROOT));

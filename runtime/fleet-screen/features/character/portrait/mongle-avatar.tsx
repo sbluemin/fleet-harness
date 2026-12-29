@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "../look/mongle-palette.js";
 import { mountMongle3DCanvas, updateMongle3DCanvas, type Mongle3DSpec, type MonglePlacement } from "./mongle-renderer.js";
 

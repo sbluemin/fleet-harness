@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import type { FloatingWidgetArrival as WidgetObjective, FloatingWidgetAwaiting, FloatingWidgetComposerCapability, FloatingWidgetContext, FloatingWidgetDescriptor, FloatingWidgetFleetSignals, FloatingWidgetKeepOutCapability, FloatingWidgetObjectiveRecordsCapability, FloatingWidgetRect, FloatingWidgetSignalsCapability } from "../../../../features/workspace/shared/floating.js";
+import type { FloatingWidgetArrival as WidgetObjective, FloatingWidgetAwaiting, FloatingWidgetComposerCapability, FloatingWidgetContext, FloatingWidgetDescriptor, FloatingWidgetFleetSignals, FloatingWidgetKeepOutCapability, FloatingWidgetObjectiveRecordsCapability, FloatingWidgetRect, FloatingWidgetSignalsCapability } from "../../../../features/workbench/shared/floating.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 

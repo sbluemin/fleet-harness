@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
@@ -95,7 +96,7 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
   const ownObjectives = { listObjectives: () => objectives };
   const start = (finishInitialPause?: () => void) => createAdmiralFeature({
     ...(finishInitialPause ? { finishInitialPause } : {}),
-    consoleDataDir: dir, events,
+    consoleDataDir: dir, sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts), events,
     ...(links ? createAdmiralFleet({ dataDir: path.join(dir, "admiral"), machines: links, commodores, objectives: ownObjectives }) : { commodores, objectives: ownObjectives }),
     http: { writeJson: (_res, status, value) => { writes.push({ status, body: value }); }, readJsonBody: async <T>() => body as T, securityHeaders: () => ({}) },
     security: { validateHost: () => true, isTerminalAuthorized: () => true, isLockAuthorized: () => true, isWriteAdmitted: () => true, expectedOrigin: () => "http://127.0.0.1" },

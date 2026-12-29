@@ -6,16 +6,14 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/workspace/host/deferred-deletion.js";
-import { createCommodoreAgentSettings } from "../features/settings/host/agent-options.js";
-import type { AgentOptionsData } from "@fleet-console/infra";
-import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/workspace/host/durable-state.js";
+import { createDeferredDeletionCoordinator, DeferredDeletionError } from "../features/objectives/host/records/deferred-deletion.js";
+import { STATE_VERSION, type DurableConsoleState, type DurableDeletionTombstone } from "../features/objectives/host/records/durable-state.js";
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
-import { type ArchivedObjective, type ArchiveLifecycleEvent } from "../features/workspace/host/objective-archive-storage.js";
-import { createObjectiveArchiveCoordinator } from "../features/workspace/host/objective-archive.js";
-import { createObjectiveArchiveRouter } from "../features/workspace/host/objective-archive-routes.js";
+import { type ArchivedObjective, type ArchiveLifecycleEvent } from "../features/objectives/host/archive/objective-archive-storage.js";
+import { createObjectiveArchiveCoordinator } from "../features/objectives/host/archive/objective-archive.js";
+import { createObjectiveArchiveRouter } from "../features/objectives/host/archive/objective-archive-routes.js";
 import { createSanitizedOpDto, createObjectiveRecordsStore, type ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
-import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
+import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
 
 const THEATER: TheaterRegistration = {
   id: "theater",
@@ -52,24 +50,6 @@ describe("deferred deletion coordinator", () => {
     expect(restored).toEqual({ ok: true, kind: "theater", targetId: THEATER.id });
     expect(harness.objectiveRecords.listByTheater(THEATER.id).map((objectiveRecord) => objectiveRecord.id)).toEqual(["op-a", "op-b"]);
     expect(harness.events.filter((event) => event.channel === "objective:restored")).toHaveLength(2);
-  });
-
-  it("purges retired Theater settings without deleting the owning Commodore settings", async () => {
-    const harness = createHarness();
-    let data: AgentOptionsData = { claudeCodeTheaterSystemPrompts: { [THEATER.id]: { mode: "off", body: "private instructions" } } };
-    const prompts = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = mutate(data)) });
-    prompts.migrate([{ commodoreId: "c1", theaterIds: [THEATER.id] }]);
-    harness.beforePurge.value = (_nodes, tombstone) => { if (tombstone.kind === "theater") prompts.purge(tombstone.targetId); };
-    const deletion = legacyTheaterTombstone();
-    harness.coordinator.load([deletion]);
-    expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual({ mode: "off", body: "private instructions" });
-    await harness.coordinator.restore(deletion.deletionId);
-    const again = legacyTheaterTombstone();
-    harness.coordinator.load([again]);
-    harness.clock.value = again.expiresAt;
-    harness.coordinator.sweepExpired();
-    expect(data.claudeCodeTheaterSystemPrompts).toBeUndefined();
-    expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual({ mode: "off", body: "private instructions" });
   });
 
   it("rolls memory back when the durable save fails", () => {
@@ -160,7 +140,7 @@ describe("Objective archive persistence and deletion", () => {
       expect(h.objectiveRecords.get("11111111-1111-4111-8111-111111111111")).toBeNull();
       expect(h.events.map((event) => event.channel)).toEqual(["objective:archived"]);
       expect(() => h.objectiveRecords.create(makeObjective("11111111-1111-4111-8111-111111111111"))).toThrow("objectiveRecord_exists");
-      expect(JSON.parse(fs.readFileSync(path.join(directory, "state.json"), "utf8")).objectiveRecords).toBeUndefined();
+      expect(fs.existsSync(path.join(directory, "state.json"))).toBe(false);
       const saved = JSON.parse(fs.readFileSync(path.join(directory, "commodore/owner/objectives/archive.json"), "utf8"));
       expect(saved.entries).toEqual([{ objectiveId: "parent", archiveId: receipt.archiveId, archivedAt: receipt.archivedAt }]);
       const objectiveFile = path.join(directory, "commodore/owner/objectives/parent/objective.json");
@@ -240,7 +220,7 @@ describe("Objective archive persistence and deletion", () => {
       h.objectiveRecords.createChild({ parentObjectiveId: "a", childSessionId: "11111111-1111-4111-8111-111111111111", ...({ session: { harness: "claude-code", id: "secret", sessionName: "구성원 이름" } }) });
       h.save();
       await h.archive.archive("a"); await h.archive.archive("b");
-      const files = ["state.json", "commodore/owner/objectives/archive.json"].map((name) => path.join(directory, name));
+      const files = ["commodore/owner/objectives/a/objective.json", "commodore/owner/objectives/archive.json"].map((name) => path.join(directory, name));
       const before = files.map((file) => fs.readFileSync(file, "utf8"));
       const stale = h.archive.previewBatch(["a", "b"]);
       await expect(h.archive.purge({ ...stale, objectiveIds: ["a", "a"] })).rejects.toThrow("invalid_archive_request");
@@ -292,8 +272,8 @@ describe("Objective archive persistence and deletion", () => {
     await withArchiveDirectory(async (directory) => {
       const h = createArchiveHarness(directory);
       h.objectiveRecords.create(makeObjective("op")); h.save();
-      h.fault.state = true;
-      await expect(h.archive.archive("op")).rejects.toThrow("state_write_failed");
+      h.fault.apply = true;
+      await expect(h.archive.archive("op")).rejects.toThrow("document_write_failed");
       expect(() => h.save()).toThrow("archive_recovery_required");
       expect(h.events).toEqual([]);
       const recovered = createArchiveHarness(directory);
@@ -317,6 +297,9 @@ describe("Objective archive persistence and deletion", () => {
       const archived = h.storage.entries();
       const theaterDeletion = { ...legacyTheaterTombstone(archived.map((entry) => entry.objectiveRecord)), archived: Object.fromEntries(archived.map((entry) => [entry.objectiveRecord.id, { archiveId: entry.archiveId, archivedAt: entry.archivedAt }])) };
       h.save([theaterDeletion], []); h.deletion.load([theaterDeletion]);
+      // 프로젝트를 지운 기록은 옛 버전만 만든다. 그 등록 정보는 옛 `state.json`에만 있어 되돌릴 때까지 남아야 한다.
+      const { objectiveRecords: _records, ...registration } = theaterDeletion;
+      fs.writeFileSync(path.join(directory, "state.json"), JSON.stringify({ version: STATE_VERSION, deletionTombstones: [registration] }));
       const objectiveFile = path.join(directory, "commodore/owner/objectives/parent/objective.json");
       expect(fs.existsSync(objectiveFile)).toBe(true);
       h.storage.board.save("c1", { ...h.storage.board.list("c1")[0]!, note: "grace preserved" });
@@ -328,7 +311,7 @@ describe("Objective archive persistence and deletion", () => {
       expect(JSON.parse(fs.readFileSync(objectiveFile, "utf8")).cwd).toBe(THEATER.path);
       expect(() => h.storage.board.forget("c1", "parent")).toThrow("archive_recovery_required");
       h = createArchiveHarness(directory, true);
-      expect(JSON.parse(fs.readFileSync(path.join(directory, "state.json"), "utf8"))).not.toHaveProperty("theaters");
+      expect(fs.existsSync(path.join(directory, "state.json"))).toBe(true);
       expect(h.deletion.list()).toHaveLength(1);
       await h.deletion.restore(theaterDeletion.deletionId);
       expect(h.storage.board.list("c1")[0]?.note).toBe("grace preserved");
@@ -406,14 +389,13 @@ describe("Objective archive persistence and deletion", () => {
       fs.writeFileSync(path.join(otherDir, "groups.json"), JSON.stringify({ groups: [] }));
       fs.writeFileSync(path.join(otherDir, "archive.json"), JSON.stringify({ revision: 0, entries: [], deletions: [], events: [] }));
       fs.writeFileSync(path.join(otherDir, "kept", "objective.json"), JSON.stringify({ id: "kept", cwd: directory, title: "Kept", rank: 1, note: "", missions: [], ts: { createdAt: 1, updatedAt: 1 }, session: { harness: "claude-code", id: "kept-session" } }));
-      const pairedStore = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: (value) => value as DurableConsoleState });
       const openHeld = fs.openSync.bind(fs);
       const blockHeld = vi.spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof fs.openSync>) => {
         if (String(args[0]) === archiveFile) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
         return openHeld(...args);
       });
       try {
-        const paired = createObjectiveStorage({ directory, stateStore: pairedStore, owners: () => [
+        const paired = createObjectiveStorage({ directory, owners: () => [
           { directory: path.dirname(archiveFile), commodoreId: "c1", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id },
           { directory: otherDir, commodoreId: "c2", legacyTheaterId: "t2", legacyCwd: directory, theaterIdOf: () => THEATER.id },
         ] });
@@ -429,7 +411,7 @@ describe("Objective archive persistence and deletion", () => {
       } finally { blockHeld.mockRestore(); }
       const lateFile = path.join(path.dirname(archiveFile), "added", "objective.json");
       const lateBytes = fs.readFileSync(lateFile);
-      const late = createObjectiveStorage({ directory, stateStore: pairedStore, owners: () => [
+      const late = createObjectiveStorage({ directory, owners: () => [
         { directory: path.dirname(archiveFile), commodoreId: "c1", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id },
         { directory: otherDir, commodoreId: "c2", legacyTheaterId: "t2", legacyCwd: directory, theaterIdOf: () => THEATER.id },
       ] });
@@ -449,10 +431,10 @@ describe("Objective archive persistence and deletion", () => {
       fs.writeFileSync(path.join(cutDir, "archive.json"), JSON.stringify({ revision: 0, entries: [], deletions: [], events: [] }));
       fs.writeFileSync(path.join(cutDir, "doomed", "objective.json"), JSON.stringify({ id: "doomed", cwd: directory, title: "Doomed", rank: 1, note: "", missions: [], ts: { createdAt: 1, updatedAt: 1 }, session: { harness: "claude-code", id: "doomed-session" } }));
       const cutOwner = () => [{ directory: cutDir, commodoreId: "c3", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }];
-      const cut = createObjectiveStorage({ directory, stateStore: pairedStore, owners: cutOwner });
+      const cut = createObjectiveStorage({ directory, owners: cutOwner });
       const cutLoaded = cut.load();
       cut.save({ ...cutLoaded, objectiveRecords: cutLoaded.objectiveRecords.filter((node) => node.id !== "doomed") });
-      const cutRestart = createObjectiveStorage({ directory, stateStore: pairedStore, owners: cutOwner }).load();
+      const cutRestart = createObjectiveStorage({ directory, owners: cutOwner }).load();
       expect(cutRestart.objectiveRecords.map((node) => node.id)).not.toContain("doomed");
       expect(fs.existsSync(path.join(cutDir, "doomed", "objective.json"))).toBe(false);
     });
@@ -740,13 +722,11 @@ async function withArchiveDirectory(run: (directory: string) => Promise<void>): 
 }
 
 function createArchiveHarness(directory: string, crossOwner = false) {
-  const fault = { state: false, finalize: false };
+  const fault = { apply: false, finalize: false };
   const clock = { value: 1_000 };
-  const diskState = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: (value) => value as DurableConsoleState });
-  const stateStore: DurableJsonStore<DurableConsoleState> = { ...diskState, save: (state) => { if (fault.state) throw new Error("state_write_failed"); diskState.save(state); } };
-  const storage = createObjectiveStorage({ directory, stateStore, now: () => clock.value, owners: () => [{ directory: path.join(directory, "commodore/owner/objectives"), commodoreId: "c1", legacyTheaterId: crossOwner ? "owner-home" : THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }, ...(crossOwner ? [{ directory: path.join(directory, "commodore/location-owner/objectives"), commodoreId: "c2", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }] : [])], createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
+  const storage = createObjectiveStorage({ directory, now: () => clock.value, owners: () => [{ directory: path.join(directory, "commodore/owner/objectives"), commodoreId: "c1", legacyTheaterId: crossOwner ? "owner-home" : THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }, ...(crossOwner ? [{ directory: path.join(directory, "commodore/location-owner/objectives"), commodoreId: "c2", legacyTheaterId: THEATER.id, legacyCwd: directory, theaterIdOf: () => THEATER.id }] : [])], createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
     const store = createDurableJsonStore(deps);
-    return { ...store, save: (value: unknown) => { if (fault.finalize && deps.filePath.endsWith("archive.json") && !(value as { transaction?: unknown }).transaction) throw new Error("archive_finalize_failed"); store.save(value); } };
+    return { ...store, save: (value: unknown) => { if (fault.apply && String(deps.filePath).endsWith("objective.json")) throw new Error("document_write_failed"); if (fault.finalize && String(deps.filePath).endsWith("archive.json") && !(value as { transaction?: unknown }).transaction) throw new Error("archive_finalize_failed"); store.save(value); } };
   }) as typeof createDurableJsonStore });
   const state = storage.load();
   const objectiveRecords = createObjectiveRecordsStore({ now: () => clock.value, isReserved: (id) => storage.entries().some((entry) => entry.objectiveRecord.id === id || entry.objectiveRecord.sessions?.some((child) => child.id === id)) });

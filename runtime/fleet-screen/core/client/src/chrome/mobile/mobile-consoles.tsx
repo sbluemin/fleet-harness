@@ -5,8 +5,8 @@ import { openCommanderOnPhone } from "../../../../../features/commodore/client/b
 import { commodoreListLoaded, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { MongleAvatar } from "../../../../../features/character/portrait/mongle-avatar.js";
-import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey, fallbackMongleBase, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { isIdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import {
@@ -17,7 +17,7 @@ import {
   useSlotValue,
 } from "../../runtime/screen-context.js";
 import { announceDesktopReady } from "../../integration/desktop-ready.js";
-import { MachineIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
+import { MachineIcon } from "../../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
 import { ServerAdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { openConsoleSwitcher } from "../../integration/mobile-appearance-store.js";
 import { useFleetName, useFleets, useOtherFleetsWaiting } from "../../runtime/fleets.js";

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY, type AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("@fleet-console/screen/companion", async (original) => ({

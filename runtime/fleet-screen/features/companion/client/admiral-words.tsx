@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Translate } from "@fleet-console/i18n";
-import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkWords } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   ADMIRAL_QUICK_WIDTH,
   computeAdmiralQuickBounds,
   type CompanionBounds,
   type CompanionPlacementAnchor,
-} from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { splitConclusion } from "../../admiral/client/admiral-answers.js";
 import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";

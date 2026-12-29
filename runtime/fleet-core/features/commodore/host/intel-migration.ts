@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -119,7 +120,7 @@ export function migrateCommodoreIntel(dataDir: string): CommodoreIntelMigrationR
     if (!rootStat) return { migratedCommodores, migratedEntries, unresolved };
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("intel_migration_unsafe_root");
     const root = fs.realpathSync.native(dataDir);
-    const entitiesRoot = path.join(root, "commodore");
+    const entitiesRoot = path.join(root, CONSOLE_DATA_DIRECTORIES.commodore);
     const entitiesStat = lstatOrNull(entitiesRoot);
     if (!entitiesStat) return { migratedCommodores, migratedEntries, unresolved };
     ensureExistingContainedDirectory(root, entitiesRoot);

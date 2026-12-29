@@ -1,4 +1,4 @@
-import type { ClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
+import type { ClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import type { useT } from "../../i18n/index.js";
 import type { ObjectiveRecord } from "../../integration/types.js";
 

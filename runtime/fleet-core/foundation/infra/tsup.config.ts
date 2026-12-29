@@ -10,7 +10,6 @@ export default defineConfig({
 
     "data-dir/paths": "src/data-dir/paths.ts",
     "fs-store": "src/fs-store/index.ts",
-    "workspace-dir/workspace-dir": "src/workspace-dir/workspace-dir.ts",
   },
   format: ["esm", "cjs"],
   dts: false,

@@ -3,7 +3,7 @@ import { getServerConsoleState } from "../../../core/client/src/integration/stor
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
-import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
+import type { ClientConsoleStateCapability } from "../../workbench/shared/console-state.js";
 
 import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./agent/api.js";
 

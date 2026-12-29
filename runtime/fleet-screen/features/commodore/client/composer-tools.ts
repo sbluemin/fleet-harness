@@ -6,7 +6,7 @@ import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { useCommodoreBrowserTabs, type CommodoreBrowserTab } from "../../browser/client/browser-surface.js";
 import { openFleetChromeSettings, readFleetChromeAvailability, type FleetChromeAvailability } from "../../browser/client/fleet-chrome-recovery.js";
 import { composerT } from "../../execution/client/composer-primitives/messages.js";
-import { ConversationStageComposerContext } from "../../workspace/client/conversation/conversation-composer-focus.js";
+import { ConversationStageComposerContext } from "../../workbench/client/conversation/conversation-composer-focus.js";
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
 import { computerUseNotice, useComputerUseStatus, type ComputerUseReadStatus } from "../../computer-use/client/use-computer-use-status.js";
 

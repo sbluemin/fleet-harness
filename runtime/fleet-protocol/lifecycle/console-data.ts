@@ -1,0 +1,56 @@
+/**
+ * Where a Console keeps its data, relative to its data directory. This table is the only place that decides it: core turns
+ * it into paths and Desktop reads it when it moves a Console to its fleet's directory.
+ *
+ * Data with one owner lives in that owner's directory. Data several owners share stays at the top.
+ */
+export const CONSOLE_DATA_DIRECTORIES = {
+  admiral: "admiral",
+  agentRuntime: "agent-runtime",
+  commodore: "commodore",
+  commodorePlugins: "commodore-plugins",
+  fleetChrome: "fleet-chrome",
+  logs: "logs",
+  mcpVault: "mcp-vault",
+  models: "models",
+  remote: "remote",
+  taskforce: "taskforce",
+  /** Rooms this machine handed to the fleet's home Console, and rooms that Console is still receiving. */
+  taskforceMoved: "taskforce/moved",
+  taskforceIncoming: "taskforce/incoming",
+  theWorld: "the-world",
+} as const;
+
+export const CONSOLE_DATA_FILES = {
+  admiralSendReceipts: "admiral/send-receipts.json",
+  cliPaths: "agent-runtime/cli-paths.json",
+  approvals: "commodore/approvals.json",
+  avatars: "commodore/avatars.json",
+  commodoreSendReceipts: "commodore/send-receipts.json",
+  objectivesSendReceipts: "commodore/objectives-send-receipts.json",
+  taskforceFleet: "taskforce/fleet.json",
+  failureLog: "logs/errors.jsonl",
+  modelSettings: "models/settings.json",
+  modelAuth: "models/auth.json",
+  quotaLastGood: "models/quota/last-good.json",
+  anthropicSpend: "models/quota/anthropic-spend.json",
+  antigravityQuota: "models/quota/antigravity.json",
+  settings: "settings.json",
+  workbench: "workbench.json",
+  lock: "console.lock",
+  /** Names the fleet, so it is not a setting. */
+  serverId: "server-id",
+  updateOperation: "update-operation.json",
+  updateProgress: "update-progress.json",
+} as const;
+
+export type ConsoleDataDirectory = keyof typeof CONSOLE_DATA_DIRECTORIES;
+export type ConsoleDataFile = keyof typeof CONSOLE_DATA_FILES;
+
+/** What a fleet has once. It stays on the computer that manages the fleet when another machine's Console moves. */
+export const CONSOLE_FLEET_HOME_DIRECTORIES: readonly string[] = [
+  CONSOLE_DATA_DIRECTORIES.admiral,
+  CONSOLE_DATA_DIRECTORIES.theWorld,
+  CONSOLE_DATA_DIRECTORIES.remote,
+  CONSOLE_DATA_DIRECTORIES.fleetChrome,
+];

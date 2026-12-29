@@ -1,6 +1,6 @@
 import { isExecutionMode, type ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { compareSidebarRows } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
-import { mongleStateOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { mongleStateOf } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { CONSOLE_ROSTER_MAX_BOARD_ROWS, CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_MAX_SECTIONS, CONSOLE_ROSTER_PREVIEW_MAX, type ConsoleRosterBoard, type ConsoleRosterCommander, type ConsoleRosterCommodore, type ConsoleRosterLook, type ConsoleRosterRow, type ConsoleRosterRun, type ConsoleRosterSection, type ConsoleRosterSummary, type ConsoleRosterTaskforce } from "@fleet-console/protocol/desktop/console-section";
 
 const CONTROL = /[\u0000-\u001f\u007f]/u;

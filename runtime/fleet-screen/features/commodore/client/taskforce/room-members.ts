@@ -6,7 +6,7 @@ import { fleetLeadOf, getFleetLead, getFleetMachines } from "../../../../core/cl
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../../../../core/client/src/runtime/server-attention.js";
 import { getActiveServer, subscribeActiveServer, subscribeServers } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { avatarBookOf, loadAvatarBookOf } from "../../../workspace/client/avatar-events.js";
+import { avatarBookOf, loadAvatarBookOf } from "../avatars/avatar-events.js";
 import { readCommodoreList, subscribeCommodoreList } from "../commodore-list.js";
 import { readFarNames, subscribeTaskforces } from "./state.js";
 

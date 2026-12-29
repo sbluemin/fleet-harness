@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import type { Translate } from "@fleet-console/i18n";
 import { MAX_ROLE, type Objective, type ObjectiveMember, type ObjectiveSubagents } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
-import { ObjectiveOpensMark } from "../../workspace/client/conversation/in-place-navigation.js";
+import { ObjectiveOpensMark } from "../../workbench/client/conversation/in-place-navigation.js";
 import { LinkText } from "./link-text.js";
 import { ToolbarTipLayer } from "../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";

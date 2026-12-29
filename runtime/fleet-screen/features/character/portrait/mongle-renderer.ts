@@ -8,8 +8,8 @@ import {
   type MongleShape,
   type MongleState,
   type QuakerMorph,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
   MONGLE_ACTIVITY_CODE as ACTIVITY_CODE,
   MONGLE_ROLE_CODE as ROLE_CODE,

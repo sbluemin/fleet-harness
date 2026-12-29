@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -63,7 +64,7 @@ function neededFiles(list: WorldAssetList): NeededFile[] {
 }
 
 export function createWorldAssetStore(options: WorldAssetStoreOptions) {
-  const worldDir = path.join(options.consoleDataDir, "the-world");
+  const worldDir = path.join(options.consoleDataDir, CONSOLE_DATA_DIRECTORIES.theWorld);
   const root = path.join(worldDir, "assets");
   const filesDir = path.join(root, "files");
   const downloadingDir = path.join(root, "downloading");

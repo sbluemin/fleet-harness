@@ -3,14 +3,14 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
   type CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import {
   type AdmiralTalk,
   type AdmiralTalkEvent,
   type AdmiralTalkForm,
-} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+} from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { CompanionBounds, CompanionPlacementAnchor } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import "./companion-overlay.css";
 import {

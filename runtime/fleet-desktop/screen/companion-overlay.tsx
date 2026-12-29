@@ -1,14 +1,14 @@
 import "@fleet-console/screen/theme.css";
 import "./companion-overlay.css";
-import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { readAdmiralTalk, type AdmiralTalk, type AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import { watchOverlayShape } from "./companion-overlay-shape.js";
 import { isAdmiralOnDeck, showsAdmiral, type CompanionPointerInput } from "../bridge/companion.js";
 
 import {
   isCompanionAppearanceInvalidationKind,
   type CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   mountCompanionOverlay,
   type Companion3dRuntimeHandle,

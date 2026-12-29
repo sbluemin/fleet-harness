@@ -1,3 +1,5 @@
+import { createWorkbench } from "../features/workbench/host/index.js";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -59,7 +61,7 @@ import {
 import type { InternalAgentSession } from "../features/execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../features/execution/shared/agent.js";
 import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence, CommodoreBoardMemorySummaryItem } from "../features/objectives/shared/commodore-board.js";
-import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -839,19 +841,21 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const dir = makeTempDir("fleet-commodore-route-consolidate-");
     let body: unknown;
     let resPayload: { status: number; value: unknown } | undefined;
+    const events = { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: () => {} };
     const feature = createCommodoreFeature({
+      workbench: createWorkbench({ file: () => path.join(dir, "workbench.json"), events }),
       paths: {
         fleetDataDir: dir,
         consoleDataDir: dir,
+        consoleFile: (name) => path.join(dir, CONSOLE_DATA_FILES[name]),
         resolveCommodoreTheaterPath: () => null,
         resolveObjectiveOwner: () => null,
         listCommodoreTheaters: () => [],
         workspaceHash,
         canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
-        ensureWorkspaceDirectory: () => { throw new Error("unexpected"); },
         withDirectoryLock: (_lock, run) => run(),
       },
-      events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: () => {} },
+      events,
       http: {
         readJsonBody: async () => body,
         writeJson: (_res: unknown, status: number, value: unknown) => { resPayload = { status, value }; },

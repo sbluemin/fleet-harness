@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import type { ReadImage } from "../read-image.js";
 import { readImage, saveImage } from "./images.js";
 import { promises as fs } from "node:fs";
@@ -122,7 +123,7 @@ export function createChatHistoryStore(opts: StoreOptions): ChatHistoryStore {
     const owner = record?.commodoreId;
     const parent = record?.parentObjectiveId ?? id;
     if (!owner || !segment(owner) || !segment(parent)) return null;
-    return path.join(opts.consoleDataDir, "commodore", owner, "objectives", parent, `chat-${id}.jsonl`);
+    return path.join(opts.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodore, owner, "objectives", parent, `chat-${id}.jsonl`);
   }
   function enqueue(file: string, line: string) {
     const current = writers.get(file);

@@ -5,9 +5,9 @@ import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
-import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
-import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";

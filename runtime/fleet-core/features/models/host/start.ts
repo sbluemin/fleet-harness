@@ -7,7 +7,7 @@ import type { ProviderDto } from "@fleet-console/protocol/features/models/shared
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import path from "node:path";
@@ -57,7 +57,7 @@ interface ModelHostContext {
   readonly basePath: string;
   readonly dataDir: string;
   readonly host: {
-    readonly paths: Pick<WorkspacePaths, "consoleDataDir" | "fleetDataDir">;
+    readonly paths: Pick<ConsolePathPort, "consoleDataDir" | "consoleFile">;
     readonly lifecycle: Pick<CleanupPort, "registerCleanup">;
     readonly http: Pick<HttpPort, "readJsonBody" | "writeJson">;
     readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;
@@ -88,23 +88,20 @@ function judgeProvider(model: string): CatalogProvider {
 }
 
 export function startModelPool(ctx: ModelHostContext) {
-  // 선별과 자격증명은 이 Console 인스턴스의 슬롯에 산다. 호스트는 자리와 옛 자리만 알려 주고,
-  // 저장 형태·검증·승계 판단은 core-models가 소유한다.
+  // 선별과 자격증명은 이 Console 인스턴스의 슬롯에 산다. 호스트는 자리만 알려 주고,
+  // 저장 형태와 검증은 core-models가 소유한다.
   const authService = createProviderAuthService({
-    dataDir: ctx.host.paths.consoleDataDir,
-    legacyDirs: [ctx.host.paths.fleetDataDir],
+    authPath: ctx.host.paths.consoleFile("modelAuth"),
   });
   const modelSettingsStore = createModelSettingsStore({
-    dataDir: ctx.host.paths.consoleDataDir,
-    // 바로 앞 자리인 Fleet 루트에서만 한 번 승계한다.
-    legacyDirs: [ctx.host.paths.fleetDataDir],
+    filePath: ctx.host.paths.consoleFile("modelSettings"),
   });
   // 모델 로스터 일회 이행(표식으로 멱등) — 키 부재면 Claude 항목을 써 넣고, Claude 없는 비어 있지 않은 목록에는 더한다.
-  // 빈 배열·Claude가 이미 있는 목록은 그대로 둔다. 승계(legacyDirs)를 먼저 마친 뒤 판단한다.
+  // 빈 배열·Claude가 이미 있는 목록은 그대로 둔다.
   try {
     modelSettingsStore.seedModels(DEFAULT_ROSTER_SEED_MODEL_IDS);
   } catch {
-    // 잠금 경합·승계 미결은 결론이 아니다 — 이번 기동은 빈 로스터(sonnet 폴백)로 서고 다음 기동이 다시 시도한다.
+    // 잠금 경합은 결론이 아니다 — 이번 기동은 빈 로스터(sonnet 폴백)로 서고 다음 기동이 다시 시도한다.
   }
   ctx.host.lifecycle.registerCleanup(() => releaseAllRoutingSessions());
   /**
@@ -163,7 +160,7 @@ export function startModelPool(ctx: ModelHostContext) {
   // 값이 바뀌면 사용량 캐시를 만료시켜 다음 조회가 새 값을 읽는다.
   let expireAnthropicQuota: (() => void) | undefined;
   const anthropicLedger = createAnthropicSpendLedger({
-    filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "anthropic-spend.json"),
+    filePath: ctx.host.paths.consoleFile("anthropicSpend"),
     onChange: () => expireAnthropicQuota?.(),
   });
   const recordAnthropicCost = (costUsd: number): void => anthropicLedger.recordCostUsd(costUsd);
@@ -174,7 +171,7 @@ export function startModelPool(ctx: ModelHostContext) {
     },
     // 마지막 성공 사용량. Console 슬롯(격리 실행이면 격리 루트) 아래. 키·토큰은 넣지 않는다.
     lastGoodStore: createQuotaLastGoodStore({
-      filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "quota-last-good.json"),
+      filePath: ctx.host.paths.consoleFile("quotaLastGood"),
     }),
     // Anthropic은 크레딧 잔액을 읽을 API가 없다(2026-11-18 실측: 워크스페이스 키 401, 조직 범위 키 403). 키가
     // 저장돼 있는지만 보고, 지출·예산·거절은 원장이 답한다 — 키가 없으면 미로그인(signed_out)이라

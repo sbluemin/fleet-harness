@@ -2,13 +2,13 @@ import { objectiveProgress } from "@fleet-console/protocol/features/objectives/s
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
-import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
-import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
-import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
-import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "./avatars/avatar-accent.js";
+import { openCommandBoard } from "../../flow/client/command-board-store.js";
+import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
+import { openCommanderConversation } from "../../objectives/client/commanders/commander-navigation.js";
+import { registerContextRailProvider, type ContextRailProvider } from "../../workbench/client/conversation/context-rail/registry.js";
+import type { ContextRailExtraItem, ContextRailSession } from "../../workbench/shared/context-rail.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { commodoreContextSession } from "./commodore-context.js";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -174,7 +174,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       panelSubtitle: name,
       panelFlush: true,
       render: (close) => (
-        <div className="commodore-edge-panel commodore-edge-panel--goals workspace-avatar-panel" style={accent ?? undefined}>
+        <div className="commodore-edge-panel commodore-edge-panel--goals workbench-avatar-panel" style={accent ?? undefined}>
           {hasGoalsOrLoading || alwaysRenderTasksList ? (
             <tasks.List
               commodoreId={commodoreId}
@@ -232,7 +232,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     panelTitle: t("commodore.tasks.routines"),
     panelSubtitle: name,
     render: () => (
-      <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
+      <div className="commodore-edge-panel workbench-avatar-panel" style={accent ?? undefined}>
         <CommodoreRoutines commodoreId={commodoreId} language={language} />
       </div>
     ),

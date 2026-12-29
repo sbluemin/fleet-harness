@@ -3,12 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describeRefusedConsoleLock } from "@fleet-console/protocol/lifecycle";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 
 import { bootSessionsDiffer, currentConsoleBootSession } from "./boot-session.js";
 import { isLockAuthorReplaced, isPidAlive } from "./process.js";
 import { currentUid, observeConsoleLockFile, type ConsoleLockFilePayload, type ConsoleLockTrustOptions } from "./lock-file.js";
 
-const UPDATE_PROGRESS_FILE = "update-progress.json";
 const UPDATE_RUNNING_PHASES = new Set(["starting", "preflight-ok", "stopping-console", "installing", "starting-daemon"]);
 /** Same bound as the update progress reader: a running record with no live worker pid this old is not an active update. */
 const UPDATE_PROGRESS_STALE_MS = 10 * 60 * 1000;
@@ -215,7 +215,7 @@ function removeBackupQuietly(backup: string): void {
 function activeUpdateReason(dataDir: string, pidAlive: (pid: number) => boolean, now: number): string | null {
   let raw: string;
   try {
-    raw = fs.readFileSync(path.join(dataDir, UPDATE_PROGRESS_FILE), "utf8");
+    raw = fs.readFileSync(path.join(dataDir, CONSOLE_DATA_FILES.updateProgress), "utf8");
   } catch {
     return null;
   }

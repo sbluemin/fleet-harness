@@ -1,7 +1,8 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import path from "node:path";
-import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import { workspaceDirectoryNames } from "../../objectives/host/legacy-import.js";
+import type { ConsolePathPort } from "./theaters/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
 import { migrateCommodoreIntel } from "./intel-migration.js";
 import { migrateCommodoreData } from "./migrate.js";
@@ -10,11 +11,11 @@ import { CommodoreStoreError } from "./errors.js";
 import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 /** 실행 복원보다 먼저 UUID 소유와 현재 작업 범위를 분리해 준비한다. */
-export function createCommodoreOwnership(paths: WorkspacePaths) {
+export function createCommodoreOwnership(paths: ConsolePathPort) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
   migrateCommodoreIntel(paths.consoleDataDir);
   migrateCommodorePlugins(paths.consoleDataDir);
-  const entities = createCommodoreEntities(path.join(paths.consoleDataDir, "commodore"), paths.workspaceHash);
+  const entities = createCommodoreEntities(path.join(paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodore), paths.workspaceHash);
   const deleting = new Set<string>();
   const assertWritable = (id: string) => {
     if (deleting.has(id)) throw new CommodoreStoreError("commodore_deleting");

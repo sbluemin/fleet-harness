@@ -16,7 +16,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
-import { InPlaceNavigationContext } from "../../workspace/client/conversation/in-place-navigation.js";
+import { InPlaceNavigationContext } from "../../workbench/client/conversation/in-place-navigation.js";
 import { readAllObjectives } from "../../objectives/client/objectives-state.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";

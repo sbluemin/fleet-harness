@@ -23,8 +23,8 @@ import {
   Vector4,
 } from "three";
 
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
   ACTOR_FRAGMENT,
   ACTOR_VERTEX,

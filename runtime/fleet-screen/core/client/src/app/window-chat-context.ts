@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { AdmiralTalk } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { ScreenWindowHost } from "../../../../slots/index.js";
 
 export const WindowChatContext = createContext<{

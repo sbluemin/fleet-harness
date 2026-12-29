@@ -3,10 +3,7 @@ import { issueTheaterFolderGrant } from "../../../core/client/src/integration/ap
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreDeletePreview, CommodoreDeleteResult } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
-import type { CommodoreSidebarCommand } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
-import type { CommodoreSidebarResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-export const updateCommodoreSidebar = (input: CommodoreSidebarCommand, targetStore?: ServerStore | null): Promise<CommodoreSidebarResponse> => post("/api/v1/commodore/sidebar", input, undefined, targetStore);
-import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreOrderInput, type CommodoreOrderResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse, type CommodoreWorldInput, type CommodoreWorldResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse, type CommodoreWorldInput, type CommodoreWorldResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 async function post<T>(route: string, body: unknown, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<T> {
   const response = await requestServer(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }, targetStore);
@@ -25,7 +22,6 @@ export async function addCommodoreTheaterFromPath(commodoreId: string, path: str
   return (await addCommodoreTheater({ commodoreId, folderGrantId, claudeTrustConsent: true }, undefined, originStore)).theaterId;
 }
 export const removeCommodoreTheater = (input: CommodoreTheaterInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreTheaterResponse> => post(COMMODORE_ROUTES.removeTheater, input, signal, targetStore);
-export const saveCommodoreOrder = (input: CommodoreOrderInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreOrderResponse> => post(COMMODORE_ROUTES.order, input, signal, targetStore);
 export const saveCommodoreWorld = (input: CommodoreWorldInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<CommodoreWorldResponse> => post(COMMODORE_ROUTES.world, input, signal, targetStore);
 
 export function fetchReplyPage(commodoreId: string, before: number | undefined, signal: AbortSignal, server: ServerStore | null) {

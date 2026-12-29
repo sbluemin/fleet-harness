@@ -1,8 +1,8 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
-import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
+import { useLongPress } from "@fleet-console/ui/long-press";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
-import { activityOf, groupObjectiveCardRows } from "../../../../../features/workspace/client/commander-tab/commander-sort.js";
-import { ClusterRowAvatar, ClusterRowProgress, clusterRowSummary, useClusterRowActivity, type SideBarRowItem } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { activityOf, groupObjectiveCardRows } from "../../../../../features/objectives/client/commanders/commander-sort.js";
+import { ClusterRowAvatar, ClusterRowProgress, clusterRowSummary, useClusterRowActivity, type SideBarRowItem } from "../../../../../features/workbench/client/sidebar/side-bar-cluster-row.js";
 import { theaterLabelOrNull } from "../../../../../features/commodore/client/theater-owner.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";

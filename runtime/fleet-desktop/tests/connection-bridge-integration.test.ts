@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 
-import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

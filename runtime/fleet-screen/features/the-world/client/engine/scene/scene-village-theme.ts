@@ -1,6 +1,6 @@
 /** 마을 테마 판정과 정체성 톤 팔레트. */
 
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type { WorldDistrictSpec, WorldVillageBiome, WorldVillageSpec } from "../../../shared/world-types.js";
 

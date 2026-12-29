@@ -5,8 +5,8 @@ import type {
   WorldActivityMutationResult,
   WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import type { MongleRole, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
+import type { MongleRole, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ComponentType } from "react";
 import type { Group } from "three";
 

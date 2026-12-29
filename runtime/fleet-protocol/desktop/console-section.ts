@@ -1,6 +1,6 @@
 import { isExecutionMode, type ExecutionMode } from "../features/objectives/shared/execution-mode.js";
 import type { ObjectiveRowNoteKind } from "../features/objectives/shared/board-state.js";
-import { MONGLE_ACTIVITIES, type MongleActivity } from "../features/workspace/shared/avatars.js";
+import { MONGLE_ACTIVITIES, type MongleActivity } from "../features/commodore/shared/avatars.js";
 
 /**
  * Console roster summary contract and unified sidebar re-exports.
@@ -255,7 +255,7 @@ export {
   seedUnifiedFromSnapshots,
   seedUnifiedSidebar,
   withoutUnifiedConsole,
-} from "./unified-sidebar.js";
+} from "../features/workbench/shared/fleet-sidebar.js";
 export type {
   ConsoleCommodoreCreateResult,
   UnifiedCreateReason,
@@ -271,4 +271,4 @@ export type {
   UnifiedCommodoreLook,
   UnifiedMachineSnapshot,
   UnifiedSidebarState,
-} from "./unified-sidebar.js";
+} from "../features/workbench/shared/fleet-sidebar.js";

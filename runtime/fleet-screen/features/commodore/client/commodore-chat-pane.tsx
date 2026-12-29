@@ -6,7 +6,7 @@ import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commod
 import { CommodoreLinkChoiceContext, createChatLinkInterceptor } from "../../execution/client/agent/link-open.js";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
-import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { useConversationDockHeight } from "../../workbench/client/conversation/conversation-dock-height.js";
 
 import { useObjectiveTheater } from "./board.js";
 import { useCommodoreMongleActivity } from "./commodore-avatar.js";

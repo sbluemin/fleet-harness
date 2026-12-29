@@ -1,5 +1,5 @@
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
-import type { SidebarTopEntryDescriptor, StageViewDescriptor } from "../../workspace/shared/surface-contracts.js";
+import type { SidebarTopEntryDescriptor, StageViewDescriptor } from "../../workbench/shared/surface-contracts.js";
 
 import { getModelsT } from "./i18n.js";
 import { MobileModelsScreen, ModelsSidebarEntry, ModelsStage } from "./models-page.js";

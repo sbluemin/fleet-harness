@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { adoptSidebar, useSidebarOrder } from "../features/workbench/client/sidebar/sidebar-state.js";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,10 +113,8 @@ import {
   readCommodoreList,
   readZoneCommodore,
   replaceCommodoreList,
-  replaceSidebarOrder,
   setZoneCommodore,
   useCommodoreList,
-  useSidebarOrder,
 } from "../features/commodore/client/commodore-list.js";
 import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "../features/commodore/client/commodore-delete-events.js";
@@ -231,7 +230,6 @@ function makeGlobalSettings(overrides: Partial<GlobalSettingsState> = {}): Globa
     consoleStaticPort: null,
     seenFeatureTours: [],
     theme: "dark",
-    sideBarDoubleClickOpen: false,
     lightMotion: false,
     avatarFuzz: 1.05,
     sidebarCommanderAvatar: true,
@@ -955,7 +953,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     act(() => {
       bindActiveServerForTest(storeA);
       replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
-      replaceSidebarOrder(["comm-a2", "comm-a1"]);
+      adoptSidebar({ order: ["comm-a2", "comm-a1"] });
       setZoneCommodore("comm-a2");
     });
     expect(probe.current().list.map((c) => c.commodoreId)).toEqual(["comm-a1", "comm-a2"]);
@@ -973,7 +971,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     // Populate Server B with its own list
     act(() => {
       replaceCommodoreList([makeCommodore("comm-b1", "Beta One")]);
-      replaceSidebarOrder(["comm-b1"]);
+      adoptSidebar({ order: ["comm-b1"] });
       setZoneCommodore("comm-b1");
     });
 

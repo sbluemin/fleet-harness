@@ -31,7 +31,7 @@ export function inputIssues(issues: readonly ArgumentIssue[]): { path: readonly 
   }]);
 }
 
-export type { ConsoleCaller, ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "@fleet-console/protocol/features/execution/shared/control";
+export type { ConsoleCaller, ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "@fleet-console/protocol/features/execution/shared/control";
 
 /** 어느 화면 자리에 제스처가 닿는가. 내용(전사·diff·파일 본문)은 싣지 않는다 — 원격 세션도 받는 채널이다. */
 export type ConsoleUseCallTarget =

@@ -60,7 +60,7 @@ export interface ApprovalType {
 
 export interface ApprovalCoreOptions {
   /** 디스크 기록을 쓰는 JSON 파일. 없으면 빈 장부에서 시작한다. */
-  readonly filePath: string;
+  readonly filePath: () => string;
   readonly now?: () => number;
   /** 스냅숏이 바뀔 때마다. 메모리 만료도 포함한다. */
   readonly onChange?: (snapshot: ApprovalSnapshot) => void;
@@ -99,7 +99,9 @@ export interface ApprovalCore {
 export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
   const now = options.now ?? Date.now;
   const types = new Map<string, ApprovalType>();
-  let records = load(options.filePath);
+  let loaded: Map<string, StoredRequest> | undefined;
+  /** 처음 쓸 때 읽는다. 장부의 자리는 만들 때가 아니라 기동 중에 정해진다. */
+  const all = (): Map<string, StoredRequest> => loaded ??= load(options.filePath());
   const settled = new Set<(record: ApprovalRequestView) => void>();
   let quiet = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -117,7 +119,7 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
   });
 
   const snapshot = (): ApprovalSnapshot => ({
-    requests: [...records.values()].map(view).sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)),
+    requests: [...all().values()].map(view).sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)),
   });
 
   const publish = () => { options.onChange?.(snapshot()); };
@@ -128,7 +130,7 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
     if (disposed) return;
     const at = now();
     let next: number | undefined;
-    for (const record of records.values()) {
+    for (const record of all().values()) {
       if (record.status === "pending" && record.expiresAt !== undefined && record.expiresAt > at) {
         next = next === undefined ? record.expiresAt : Math.min(next, record.expiresAt);
       }
@@ -139,14 +141,14 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
   };
 
   const commit = (next: Map<string, StoredRequest>, persist: boolean) => {
-    if (persist) write(options.filePath, [...next.values()].filter((record) => record.retention === "disk"));
-    records = next;
+    if (persist) write(options.filePath(), [...next.values()].filter((record) => record.retention === "disk"));
+    loaded = next;
     publish();
     arm();
   };
 
   const end = (record: StoredRequest, status: Exclude<ApprovalStatus, "pending">, reason?: ApprovalEndReason): ApprovalRequestView => {
-    const next = new Map(records);
+    const next = new Map(all());
     next.delete(record.id);
     commit(next, record.retention === "disk");
     const viewed: ApprovalRequestView = { ...view({ ...record, status, updatedAt: now() }), ...(reason ? { reason } : {}) };
@@ -155,21 +157,19 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
   };
 
   const requirePending = (id: string): StoredRequest => {
-    const record = records.get(id);
+    const record = all().get(id);
     if (!record || record.status !== "pending") throw new ApprovalError("unknown_request");
     return record;
   };
 
   function sweep(): void {
     const at = now();
-    const due = [...records.values()].filter((record) => record.status === "pending" && record.expiresAt !== undefined && record.expiresAt <= at);
+    const due = [...all().values()].filter((record) => record.status === "pending" && record.expiresAt !== undefined && record.expiresAt <= at);
     for (const record of due) {
-      const current = records.get(record.id);
+      const current = all().get(record.id);
       if (current?.status === "pending") end(current, "expired");
     }
   }
-
-  arm();
 
   return {
     register(type) {
@@ -195,7 +195,7 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
         payload: parsed,
         ...(type.retention === "memory" ? { expiresAt: createdAt + type.ttlMs! } : {}),
       };
-      const next = new Map(records);
+      const next = new Map(all());
       next.set(record.id, record);
       commit(next, type.retention === "disk");
       return view(record);
@@ -205,7 +205,7 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
       const type = types.get(record.type);
       if (!type) throw new ApprovalError("unknown_type");
       const updated: StoredRequest = { ...record, payload: type.parse(payload), updatedAt: now() };
-      const next = new Map(records);
+      const next = new Map(all());
       next.set(id, updated);
       commit(next, record.retention === "disk");
       return view(updated);
@@ -218,7 +218,7 @@ export function createApprovalCore(options: ApprovalCoreOptions): ApprovalCore {
       if (DECLINING.has(decision)) return end(record, "rejected");
       if (!APPLYING.has(decision)) throw new ApprovalError("invalid_request");
       const outcome = type.onApprove?.(view(record)) ?? "approved";
-      const current = records.get(id);
+      const current = all().get(id);
       if (!current || current.status !== "pending") throw new ApprovalError("unknown_request");
       if (outcome === "missing") { end(current, "withdrawn", "missing"); throw new ApprovalError("approval_failed"); }
       if (outcome !== "approved") throw new ApprovalError("invalid_request");

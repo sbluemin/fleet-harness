@@ -1,5 +1,5 @@
 import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL, EMPTY_ADMIRAL_RUN_TOTALS, type AdmiralRunStatus, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { DEFAULT_AVATAR_FUZZ, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { DEFAULT_AVATAR_FUZZ, type WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import type { CompanionHostTransport } from "@fleet-console/screen/companion";

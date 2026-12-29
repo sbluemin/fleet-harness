@@ -2,7 +2,7 @@ import { closeMobileSheets } from "../../../core/client/src/chrome/mobile/mobile
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
 import { closeSettingsModal, openSettingsSurface } from "../../settings/client/settings-door.js";
-import { openStageView } from "../../workspace/client/conversation/stage-view-store.js";
+import { openStageView } from "../../workbench/client/conversation/stage-view-store.js";
 
 /** 모델 페이지의 세 구역. */
 export type ModelsPageSection = "pool" | "providers" | "runtimes";

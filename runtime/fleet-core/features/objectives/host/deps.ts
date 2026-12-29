@@ -5,7 +5,7 @@ import type { ConsoleControlHost } from "../../execution/shared/control-port.js"
 import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ObjectiveRecordsHost } from "./records/ports.js";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreFeature } from "../../commodore/host/index.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
@@ -33,7 +33,7 @@ export interface ObjectivesFeatureDeps {
   /** 그 사령관의 등록 Theater id. 없으면 add는 넘긴 id를 검증하지 않는다(테스트 대역). */
   readonly ownedTheaterIds?: (commodoreId: string) => readonly string[];
   readonly storage?: import("./storage.js").ObjectiveBoardStorage;
-  readonly paths: WorkspacePaths;
+  readonly paths: ConsolePathPort;
   readonly events: EventPort;
   readonly objectiveRecords: ObjectiveRecordsHost;
   readonly consoleControl?: (ConsoleControlHost | undefined);

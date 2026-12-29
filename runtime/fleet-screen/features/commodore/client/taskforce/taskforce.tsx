@@ -1,21 +1,22 @@
+import { useCommodoreSpeakerSection } from "../../../workbench/client/sidebar/sidebar-commands.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
-import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
-import type { ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
+import type { ContextRailExtraItem } from "../../../workbench/shared/context-rail.js";
+import type { ConversationSurfaceDescriptor } from "../../../workbench/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_TEXT, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceCreateInput, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useAvatarBook, resolveMongleLook, withOtherBooks } from "../../../workspace/client/avatar-events.js";
-import { useConversationSurface } from "../../../workspace/client/conversation/conversation-surface-store.js";
-import { CaptionTipHost } from "../../../workspace/client/components/caption-actions.js";
-import { GroupContextMenu } from "../../../workspace/client/sidebar/group-context-menu.js";
-import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
-import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
-import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { mongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { useAvatarBook, resolveMongleLook, withOtherBooks } from "../avatars/avatar-events.js";
+import { useConversationSurface } from "../../../workbench/client/conversation/conversation-surface-store.js";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
+import { GroupContextMenu } from "../../../workbench/client/sidebar/group-context-menu.js";
+import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workbench/client/sidebar/commodore-sidebar-sections.js";
+import { TrashIcon } from "../../../workbench/client/sidebar/sidebar-menu-icons.js";
+import { useContextMenuKeyboard } from "@fleet-console/ui/context-menu-keyboard";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
@@ -28,8 +29,8 @@ import { readConversationDraft, saveConversationDraft } from "../conversation-dr
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile, type CommodoreOutgoingReference } from "../commodore-state.js";
-import { getConversationSurface, setTaskforceOrigin } from "../../../workspace/client/conversation/conversation-surface-store.js";
-import { getSideBarState } from "../../../workspace/client/sidebar/objective-records-side-bar-store.js";
+import { getConversationSurface, setTaskforceOrigin } from "../../../workbench/client/conversation/conversation-surface-store.js";
+import { getSideBarState } from "../../../workbench/client/sidebar/objective-records-side-bar-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -46,7 +47,7 @@ import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
-import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
+import { MobileContextRail } from "../../../workbench/client/conversation/context-rail/mobile.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -74,7 +75,6 @@ import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceStack } from "./taskforce-stack.js";
 import { TaskforceActivityPanel } from "./taskforce-activity-panel.js";
 import { isTaskforceActivityPanelDockedOpen, subscribeTaskforceActivityPanel } from "./taskforce-activity-panel-store.js";
-import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
 const SURFACE = TASKFORCE_SURFACE_ID;
@@ -1284,7 +1284,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
     catch { setFailed(true); } finally { setBusy(false); }
   };
   if (!state) return <p>{t("taskforce.loading")}</p>;
-  return <div className="taskforce-details workspace-avatar-panel" style={taskforceAccent}>
+  return <div className="taskforce-details workbench-avatar-panel" style={taskforceAccent}>
     <div className="taskforce-overview">
       {tab === "members" && editingTopic ? <span className="taskforce-editing-topic">{t("taskforce.editingTopic")}</span> : null}
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}

@@ -3,11 +3,11 @@ import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { COMMODORE_ROUTES, type ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getObjectiveArchiveState } from "../core/client/src/integration/objective-archive.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import { getServerConsoleState, getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
@@ -21,7 +21,7 @@ import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtim
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { readCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { getComposerDraft } from "../features/execution/client/objective-view-state.js";
-import { ensureCommanderExpanded, readCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
+import { ensureCommanderExpanded, readCommanderExpanded } from "../features/workbench/client/sidebar/commander-expansion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

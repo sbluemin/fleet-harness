@@ -1,5 +1,5 @@
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import type { projectWorldAdmiralActor } from "../../admiral/shared/admiral-actor.js";
 
 import type { SocketLike } from "../../../slots/index.js";

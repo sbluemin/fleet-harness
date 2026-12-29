@@ -1,6 +1,6 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
-import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
+import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 
 import { quotaSettingsSection } from "./mobile-settings.js";
 import { disposeLogins } from "./provider-login.js";

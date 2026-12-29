@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import http from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -81,7 +82,7 @@ async function createHarness() {
     stop: async () => {},
   };
   const agentOptionsStub: AgentOptionsService = { load: () => ({}), update: (mutate) => mutate({}) };
-  const control = createConsoleControl({ directory: path.join(fleetDataDir, "console-control"), objectiveRecords: () => objectiveRecords, theaters: () => [{ id: "theater-1", name: "Project" }], pluginAvailable: () => true });
+  const control = createConsoleControl({ objectiveRecords: () => objectiveRecords, theaters: () => [{ id: "theater-1", name: "Project" }], pluginAvailable: () => true });
   const ctx = {
     dataDir: fleetDataDir,
     consoleControl: control,
@@ -138,12 +139,12 @@ ts: { createdAt, updatedAt: createdAt }};
       paths: {
         fleetDataDir,
         consoleDataDir: fleetDataDir,
+        consoleFile: (name) => path.join(fleetDataDir, CONSOLE_DATA_FILES[name]),
         resolveObjectiveOwner: () => "owner-1",
         listCommodoreTheaters: () => [{ id: "theater-1", label: "Project" }],
         resolveCommodoreTheaterPath: (_commodoreId: string, theaterId: string) => theaterId === "theater-1" ? path.join(fleetDataDir, "theater") : null,
         canonicalizeTheaterPath: (cwd: string) => cwd,
         workspaceHash: () => "theater-1",
-        ensureWorkspaceDirectory: (cwd: string) => ({ path: `/tmp/ws/${cwd.replace(/\W+/g, "-")}`, id: "ws" }),
         withDirectoryLock: <T,>(_lockDir: string, objectiveRecord: () => T): T => objectiveRecord(),
       },
       http: {

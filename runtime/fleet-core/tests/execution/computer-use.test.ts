@@ -838,7 +838,7 @@ describe("Fleet Computer Use", () => {
 
   it("ends one computer-use request whether the panel or the approval route answers first", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fleet-computer-approval-"));
-    const approvals = createApprovalCore({ filePath: path.join(dir, "approvals.json") });
+    const approvals = createApprovalCore({ filePath: () => path.join(dir, "approvals.json") });
     const objectives: { id: string; computerUse?: { enabled: boolean; language: "en" | "ko" } }[] = [{ id: "op-a" }];
     let experiment = true;
     let ledger: ComputerUseLedger | null = null;

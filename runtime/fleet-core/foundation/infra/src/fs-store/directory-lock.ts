@@ -139,14 +139,13 @@ function readLockOwner(lockDir: string, ownerFileName: string): DirectoryLockOwn
   }
 }
 
-function isRecoverableOwner(owner: DirectoryLockOwner, now: () => number, staleLockMs: number): boolean {
-  if (owner.hostname !== os.hostname()) return false;
-  if (now() - owner.startedAt < staleLockMs) return false;
-  return !isProcessAlive(owner.pid);
+/** 이 기계에서 주인이 사라진 락은 나이와 상관없이 회수한다. 쓰다가 강제로 끝난 프로세스 때문에 다음 기동이 막히지 않는다. */
+function isRecoverableOwner(owner: DirectoryLockOwner): boolean {
+  return owner.hostname === os.hostname() && !isProcessAlive(owner.pid);
 }
 
 function isRecoverableSnapshot(snapshot: LockSnapshot, now: () => number, staleLockMs: number): boolean {
-  if (snapshot.owner) return isRecoverableOwner(snapshot.owner, now, staleLockMs);
+  if (snapshot.owner) return isRecoverableOwner(snapshot.owner);
   return now() - snapshot.mtimeMs >= staleLockMs;
 }
 

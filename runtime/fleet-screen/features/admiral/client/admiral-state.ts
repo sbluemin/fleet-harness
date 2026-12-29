@@ -34,7 +34,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { isAdmiralDrawerLayout } from "./admiral-panel-layout.js";

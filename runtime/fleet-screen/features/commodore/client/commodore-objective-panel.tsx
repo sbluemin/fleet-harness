@@ -1,26 +1,26 @@
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../workspace/client/command-board/command-board-card-sheet.js";
-import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
-import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
+import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../flow/client/command-board-card-sheet.js";
+import { openCommandBoard } from "../../flow/client/command-board-store.js";
+import { CommandBoardGlyph } from "../../flow/client/command-board-glyph.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
 import { movePanelTitle, PanelFadeSwitch, panelSheetTitle, usePanelListBody } from "./panel-fade.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
-import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
-import { useCommanderRows } from "../../workspace/client/commander-tab/commander-rows.js";
-import { groupObjectiveCardRows } from "../../workspace/client/commander-tab/commander-sort.js";
-import { commanderObjectiveId } from "../../workspace/client/objective-clusters.js";
+import { useAvatarAccent } from "./avatars/avatar-accent.js";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { openCommanderConversation } from "../../objectives/client/commanders/commander-navigation.js";
+import { useCommanderRows } from "../../objectives/client/commanders/commander-rows.js";
+import { groupObjectiveCardRows } from "../../objectives/client/commanders/commander-sort.js";
+import { commanderObjectiveId } from "../../objectives/client/objective-clusters.js";
 import { CommodorePanelHostContext } from "./commodore-panel-host.js";
-import { openCommanderRowMenu } from "../../workspace/client/sidebar/commander-row-menu-store.js";
+import { openCommanderRowMenu } from "../../workbench/client/sidebar/commander-row-menu-store.js";
 import {
   isSideBarRailCompact,
   setSideBarMotionWidth,
   useSideBarState,
-} from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
-import { SideBarClusterRow, type SideBarRowItem } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+} from "../../workbench/client/sidebar/objective-records-side-bar-store.js";
+import { SideBarClusterRow, type SideBarRowItem } from "../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../objectives/client/objectives-state.js";
 import { useObjectiveTheater } from "./board.js";
 import { commodoreConsultationCutoff } from "./commodore-chat.js";
@@ -857,7 +857,7 @@ export function ObjectivePanelShell({
         id={goalsPanelId}
         role="tabpanel"
         aria-labelledby={goalsTabId}
-        className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
+        className={`commodore-objective-panel workbench-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
         data-objective-panel=""
         data-testid={testId}
         data-drawer={isDrawerViewport ? "true" : undefined}

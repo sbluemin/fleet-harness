@@ -4,8 +4,8 @@ import { getConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import type { AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
-import { CommandBoardStage } from "../../../../features/workspace/client/command-board/command-board.js";
-import type { FlowNavigation } from "../../../../features/workspace/client/command-board/flow-navigation.js";
+import { CommandBoardStage } from "../../../../features/flow/client/command-board.js";
+import type { FlowNavigation } from "../../../../features/flow/client/flow-navigation.js";
 
 import { flowMotionReduced, gatherFlowScene, openFlowMotion, startFlowMotion, type FlowGathered, type FlowMotion, type FlowMotionParts, type FlowScene } from "./companion-flow-motion.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";

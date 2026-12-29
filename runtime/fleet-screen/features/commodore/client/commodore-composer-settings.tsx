@@ -20,7 +20,7 @@ import {
   subscribeCommodoreComposerSettingsRequest,
   type CommodoreComposerSettingsSection,
 } from "./commodore-conversation-nav.js";
-import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../workspace/client/theater-inbox/store.js";
+import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "./theaters/theater-inbox/store.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs.js";
 import { ProviderMark, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";

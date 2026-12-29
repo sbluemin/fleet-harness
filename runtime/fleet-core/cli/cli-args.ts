@@ -50,7 +50,7 @@ export function buildFleetHelpText(options: BuildFleetHelpTextOptions = {}): str
     `  ${dim("Run `fleet <command> --help` for what each one does and the options it takes.", colorEnabled)}`,
     "",
     section("SETTINGS", colorEnabled),
-    optionRow("~/.fleet/settings.json", "Console-wide settings — port, remote access, theme, language.", colorEnabled, SETTINGS_COLUMN),
+    optionRow("~/.fleet/console/settings.json", "Console-wide settings — port, remote access, theme, language.", colorEnabled, SETTINGS_COLUMN),
     optionRow("FLEET_DATA_DIR", "Relocate the Fleet data root.", colorEnabled, SETTINGS_COLUMN),
     optionRow("NO_COLOR", "Disable colored output.", colorEnabled, SETTINGS_COLUMN),
     "",

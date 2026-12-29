@@ -319,7 +319,7 @@ export function createConsoleDaemonLifecycle(deps: ConsoleDaemonLifecycleDeps = 
     let recordFailure: (kind: string, error: unknown) => void = (kind, error) => {
       try { process.stderr.write(`${JSON.stringify({ ts: new Date().toISOString(), kind, message: String(error), stack: null })}\n`); } catch { /* No diagnostic channel remains. */ }
     };
-    try { recordFailure = createConsoleFailureLog(createConsoleDataPaths({ env }).dir); }
+    try { const data = createConsoleDataPaths({ env }); recordFailure = createConsoleFailureLog(() => data.file("failureLog")); }
     catch { /* Diagnostics setup cannot prevent Console startup. */ }
     // One state owner for this instance (docs/console-lifecycle-contract.md §2). A signal, an accepted update, and the
     // server API all make the same stop request: the first arms the one deadline below, the shutdown runs once, and it
@@ -1031,9 +1031,9 @@ function describeUncleanStop(result: ConsoleStopResult): string | null {
         + (result.killed > 0 ? `, killing ${result.killed} leftover process(es) it had started.` : ".")
         + " Temporary files it started may remain.";
     case "crash":
-      return `Fleet Console crashed on an unexpected error instead of shutting down cleanly; the Console failure log (errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
+      return `Fleet Console crashed on an unexpected error instead of shutting down cleanly; the Console failure log (logs/errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
     case "failed":
-      return `Fleet Console failed while starting or shutting down and ended with an error; the Console failure log (errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
+      return `Fleet Console failed while starting or shutting down and ended with an error; the Console failure log (logs/errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
     case "unknown":
       return `Fleet Console ended in a way this fleet version does not recognize, so it is not reported as cleanly stopped. ${LEFTOVER_ADVICE}`;
     case "external":
@@ -1067,7 +1067,7 @@ export async function main(): Promise<void> {
       // the text also goes to the bounded failure log, where an update reads it. Only the file gets the JSON record:
       // stderr keeps the one human-readable message a supervising Desktop shows.
       try {
-        createConsoleFailureLog(createConsoleDataPaths({ env: process.env }).dir, { echo: false })("lock_held", error);
+        createConsoleFailureLog(() => createConsoleDataPaths({ env: process.env }).file("failureLog"), { echo: false })("lock_held", error);
       } catch {
         // A missing record must not hide the failure itself.
       }

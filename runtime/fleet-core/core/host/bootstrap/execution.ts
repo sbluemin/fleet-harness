@@ -39,7 +39,7 @@ export async function startConsoleExecution(
   },
 ) {
   const { commodorePluginDirs, commodorePluginEnv } = commodoreLaunch;
-  const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
+  const agentCliPaths = createAgentCliPathStore(ctx.host.paths.consoleFile("cliPaths"));
   const readUserPaths = async () => (await agentCliPaths.read()).paths;
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
   const resolveClaudeExecutable = async (): Promise<string | undefined> => {

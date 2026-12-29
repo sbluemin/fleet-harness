@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { delegationHeadline } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { AdmiralTalkWords } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import type { AdmiralTalkWords } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 
 import { useAdmiralLines } from "../../../../features/admiral/client/admiral-lines.js";
 import { useAdmiralNavigation } from "../../../../features/admiral/client/admiral-nav-context.js";

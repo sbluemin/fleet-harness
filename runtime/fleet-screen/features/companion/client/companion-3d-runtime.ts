@@ -15,7 +15,7 @@ import { areAdmiralStylesEqual } from "@fleet-console/protocol/features/admiral/
 import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { ADMIRAL_TONE_CURVE_GLSL } from "../../character/look/admiral-glsl.js";
 import {

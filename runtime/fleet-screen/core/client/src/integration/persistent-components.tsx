@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 
-import type { PersistentComponentContext } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { PersistentComponentContext } from "../../../../features/workbench/shared/surface-contracts.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";

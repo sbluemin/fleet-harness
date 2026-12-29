@@ -4,10 +4,10 @@ import { createCommodoreClient } from "../../../../features/commodore/client/ind
 import { createAdmiralClient } from "../../../../features/admiral/client/index.js";
 import { consoleExecution, installConsoleExecution } from "./execution.js";
 import { useMemo } from "react";
-import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
-import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
-import type { PaneDescriptor } from "../../../../features/workspace/shared/pane.js";
-import type { TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { ExpandedSurfaceDescriptor } from "../../../../features/workbench/shared/expanded-surface.js";
+import type { ClientFeatureDescriptor } from "../../../../features/workbench/shared/feature-surfaces.js";
+import type { PaneDescriptor } from "../../../../features/workbench/shared/pane.js";
+import type { TheaterContribution } from "../../../../features/workbench/shared/surface-contracts.js";
 import {
   FeatureRegistryProvider,
   combineClusterSources,
@@ -19,8 +19,8 @@ import {
   type ResolvedRailEntry,
 } from "./feature-registry-context.js";
 import { quotaClient, installQuotaClient } from "../../../../features/quota/client/index.js";
-import { TasksCommanderList } from "../../../../features/workspace/client/commander-tab/commander-tasks-list.js";
-import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { TasksCommanderList } from "../../../../features/objectives/client/commanders/commander-tasks-list.js";
+import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
 import { currentAvatarFuzz } from "../../../../features/character/portrait/mongle-renderer.js";
 import { serverOfCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
@@ -33,10 +33,10 @@ import {
   clearCommandBoardWorldReturn,
   restoreCommandBoardFromWorld,
   suspendCommandBoardForWorld,
-} from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+} from "../../../../features/flow/client/command-board-store.js";
+import { getConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
+import { getConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { followFleetLead, getFleetLead } from "../runtime/fleet-lead.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getActiveServer, getBoundActiveServerAccess } from "../runtime/server-bucket.js";

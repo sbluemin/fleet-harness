@@ -32,12 +32,10 @@ const OVERRIDE_ENV_BY_COMMAND: Readonly<Record<string, string>> = {
   codex: "CODEX_BIN",
 };
 
-/** Console 슬롯의 실행 파일 설정. 구 위치 승계는 기동 시 durable writer가 먼저 마친다. */
-export function createAgentCliPathStore(dataDir: string) {
-  const filePath = path.join(dataDir, "agent-cli-paths.json");
+/** Console 슬롯의 실행 파일 설정. 바꾸는 화면은 없어졌지만 저장된 경로는 계속 실행에 쓴다. */
+export function createAgentCliPathStore(filePath: string) {
   const store = createDurableJsonStore<AgentCliPathsData>({
     filePath,
-    lockDir: `${filePath}.lock`,
     sensitivity: "sensitive",
     sanitize: normalizeAgentCliPaths,
   });

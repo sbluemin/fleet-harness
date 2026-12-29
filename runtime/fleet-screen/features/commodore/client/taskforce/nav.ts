@@ -1,5 +1,5 @@
 import { jumpToMachine } from "../../../../core/client/src/runtime/machine-jump.js";
-import type { ClientConversationCapability } from "../../../workspace/shared/conversation-surfaces.js";
+import type { ClientConversationCapability } from "../../../workbench/shared/conversation-surfaces.js";
 import { getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { fleetLeadOf } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { getServerAttentionSnapshot } from "../../../../core/client/src/runtime/server-attention.js";

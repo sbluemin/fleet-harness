@@ -1,9 +1,9 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useSyncExternalStore } from "react";
-import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
-import { useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
-import { CommandBoardGlyph } from "../../../../../features/workspace/client/command-board/command-board.js";
-import { isNotStartedRow, useCommanderRows } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
+import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
+import { useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { CommandBoardGlyph } from "../../../../../features/flow/client/command-board.js";
+import { isNotStartedRow, useCommanderRows } from "../../../../../features/objectives/client/commanders/commander-rows.js";
 import { readCommodoreList, refreshCommodoreList, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { useConsoleState } from "../../hooks/use-store.js";

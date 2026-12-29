@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AdmiralAnswer, AdmiralAnswerFix } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { CommodoreAvatar } from "../../commodore/client/commodore-avatar.js";
-import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
+import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
 import type { AdmiralAskLine } from "./admiral-answers.js";
 import { ADMIRAL_CONNECTION_CHANGED, retryAdmiralQuestion, setAdmiralError } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";

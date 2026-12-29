@@ -1,3 +1,5 @@
+import { useSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { commodoreSectionName } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { usePaletteResults } from "../../integration/use-palette-results.js";
 import "./palette-search.css";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
@@ -9,9 +11,9 @@ import {
   type PopupDismissReason,
 } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { closeConversationSurface } from "../../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { openTheaterInbox } from "../../../../../features/workspace/client/theater-inbox/store.js";
-import { resolveTheaterInboxLanding } from "../../../../../features/workspace/client/theater-contributions.js";
+import { closeConversationSurface } from "../../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { openTheaterInbox } from "../../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import { resolveTheaterInboxLanding } from "../../../../../features/commodore/client/theaters/theater-contributions.js";
 import { useFeatureRegistry } from "../../integration/feature-registry.js";
 import { getViewedTheaterId, useViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
@@ -23,21 +25,20 @@ import { openCommodoreConversation } from "../../../../../features/commodore/cli
 import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
 import { highlightIndices } from "../../integration/highlight-indices.js";
 import { bestPaletteMatch, fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
-import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
-import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
+import { useCommodoreList, setZoneCommodore, useZoneCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import type { ClientFeatureDescriptor } from "../../../../../features/workspace/shared/feature-surfaces.js";
-import type { PaneSearchResult, PaneTarget } from "../../../../../features/workspace/shared/pane.js";
+import type { ClientFeatureDescriptor } from "../../../../../features/workbench/shared/feature-surfaces.js";
+import type { PaneSearchResult, PaneTarget } from "../../../../../features/workbench/shared/pane.js";
 import { openExpandedSurface } from "../expanded-surface/store.js";
 import { useDesktopRailEntries } from "../pane/pane-registry.js";
-import type { TheaterInboxSectionDescriptor } from "../../../../../features/workspace/shared/theater-inbox.js";
+import type { TheaterInboxSectionDescriptor } from "../../../../../features/commodore/shared/theater-inbox.js";
 
 import { ObjectiveNameMark } from "../../../../../features/execution/client/components/objective-name-mark.js";
-import { ObjectiveAvatar } from "../../../../../features/workspace/client/avatars.js";
+import { ObjectiveAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { CommodoreAvatar } from "../../../../../features/commodore/client/commodore-avatar.js";
 import { setGlobalSettingsField } from "../../../../../features/settings/client/global-settings-store.js";
 import {
@@ -55,19 +56,19 @@ import {
 import { noteCommandRun, readRecentCommandIds, recentObjectiveRank } from "../../integration/palette-recent.js";
 import { PaletteActionGlyph, PaletteCommandGlyph, PaletteRailIcon } from "./palette-glyphs.js";
 import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
-import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
-import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
+import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workbench/client/sidebar/side-bar-cluster-row.js";
 import { useAllObjectives } from "../../../../../features/objectives/client/objectives-state.js";
-import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderConversation } from "../../../../../features/objectives/client/commanders/commander-navigation.js";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
-import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
+import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workbench/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
-import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { openCommandBoard } from "../../../../../features/flow/client/command-board-store.js";
 import { AdmiralAvatar, openAdmiralConversation } from "../../../../../features/admiral/client/index.js";
 import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
-import { noteStageComposerReturnFromElement } from "../../../../../features/workspace/client/conversation/conversation-composer-focus.js";
+import { noteStageComposerReturnFromElement } from "../../../../../features/workbench/client/conversation/conversation-composer-focus.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import {
   buildPaletteCommands,
@@ -85,7 +86,7 @@ import { chordKeyLabels, resolveShortcutChords, shortcutCommandLabel, useShortcu
 import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
 import { presentRailPanel } from "../rail/rail-store.js";
 import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
-import { createSidebarContextNavigator } from "../../../../../features/workspace/client/sidebar/sidebar-context-navigator.js";
+import { createSidebarContextNavigator } from "../../../../../features/workbench/client/sidebar/sidebar-context-navigator.js";
 import { fetchObjectiveRecords, renameObjective } from "../../integration/api.js";
 import { useInlineRename } from "../../integration/use-inline-rename.js";
 import {
@@ -102,8 +103,8 @@ import {
 } from "../../integration/store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
-import { resolveMongleLook, useAvatarBook } from "../../../../../features/workspace/client/avatar-events.js";
-import { commodoreAvatarKey, mongleBase, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { resolveMongleLook, useAvatarBook } from "../../../../../features/commodore/client/avatars/avatar-events.js";
+import { commodoreAvatarKey, mongleBase, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 interface ObjectiveSearchProps {
   readonly state: ConsoleState;
@@ -222,7 +223,7 @@ export function ObjectiveSearch({
     }
     return { kind: "admiral", label: admiralLabel, key: "admiral" };
   }, [admiralLabel, admiralOtherLabel, text]);
-  const sidebarLayout = useCommodoreSidebarLayout();
+  const sidebarLayout = useSidebarLayout();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
   const zoneCommodoreId = useZoneCommodore();

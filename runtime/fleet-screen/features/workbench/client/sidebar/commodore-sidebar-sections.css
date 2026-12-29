@@ -1,0 +1,76 @@
+.workbench-sidebar-section { list-style: none; margin-top: 10px; min-width: 0; }
+.workbench-sidebar-section:first-child { margin-top: 4px; }
+.workbench-sidebar-section-rows { display: flex; flex-direction: column; gap: 2px; list-style: none; padding: 0; margin: 0; }
+.objective-records-side-bar.is-compact .workbench-sidebar-section-rows { gap: calc(12px / var(--compact-layout-zoom, 1)); }
+/* 좁은 열 — 섹션은 이름 없이 가는 구분선으로만 갈리고, 그 선이 곧 접기 단추다. 빈 섹션은 안내 문구 대신 끌어 놓을 얇은 자리만 남긴다.
+   첫 섹션 위에는 선을 긋지 않고, 호버·포커스·접힘일 때만 드러낸다. 접힌 섹션은 선 가운데 행 수만 남는다. */
+.objective-records-side-bar.is-compact .workbench-sidebar-section { position: relative; }
+.objective-records-side-bar.is-compact .workbench-sidebar-section + .workbench-sidebar-section { margin-top: 0; padding-top: 12px; }
+.workbench-sidebar-section-rule {
+  position: absolute; top: -6px; right: 8px; left: 8px; z-index: 1;
+  display: flex; align-items: center; height: 12px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-tertiary); cursor: pointer;
+}
+/* 첫 섹션은 머리 위 빈자리에 선을 두어 첫 행을 덮지 않는다. */
+.workbench-sidebar-section:first-child > .workbench-sidebar-section-rule { top: -14px; }
+.workbench-sidebar-section-rule::before,
+.workbench-sidebar-section-rule::after { content: ""; flex: 1; border-top: 1px solid var(--surface-rim); }
+.workbench-sidebar-section:first-child > .workbench-sidebar-section-rule[aria-expanded="true"]:not(:hover, :focus-visible)::before,
+.workbench-sidebar-section:first-child > .workbench-sidebar-section-rule[aria-expanded="true"]:not(:hover, :focus-visible)::after { border-top-color: transparent; }
+.workbench-sidebar-section-rule-mark { display: flex; align-items: center; }
+.workbench-sidebar-section-rule .workbench-sidebar-section-count { padding: 0 4px; line-height: 12px; }
+.workbench-sidebar-section-rule .workbench-sidebar-section-chevron { width: 12px; height: 12px; margin: 0 2px; }
+.workbench-sidebar-section-rule:hover,
+.workbench-sidebar-section-rule:focus-visible,
+.workbench-sidebar-section.is-drop-target > .workbench-sidebar-section-rule { background: var(--wash-hover); color: var(--text-primary); outline: none; }
+.workbench-sidebar-section-rule:hover .workbench-sidebar-section-chevron,
+.workbench-sidebar-section-rule:focus-visible .workbench-sidebar-section-chevron { display: block; }
+.workbench-sidebar-section-rule:hover .workbench-sidebar-section-count,
+.workbench-sidebar-section-rule:focus-visible .workbench-sidebar-section-count { display: none; }
+.objective-records-side-bar.is-compact .workbench-sidebar-section-empty { height: 12px; margin: 0; padding: 0; border-radius: var(--radius-xs); }
+.workbench-sidebar-section-head {
+  display: flex; align-items: center; gap: 6px; width: calc(100% - 8px); height: 28px;
+  margin: 0 4px; padding: 0 8px 0 10px; border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--text-secondary); text-align: left;
+  font: var(--weight-medium) var(--t-sm)/1.4 var(--font-ui); cursor: pointer;
+}
+.workbench-sidebar-section-head:hover,
+.workbench-sidebar-section-head:focus-visible,
+.workbench-sidebar-section-head.is-menu-target,
+.workbench-sidebar-section.is-drop-target > .workbench-sidebar-section-head { background: var(--wash-hover); color: var(--text-primary); }
+.workbench-sidebar-section-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench-sidebar-section-count { font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
+.workbench-sidebar-section-chevron { display: none; width: 14px; height: 14px; }
+.workbench-sidebar-section-head:hover .workbench-sidebar-section-chevron,
+.workbench-sidebar-section-head:focus-visible .workbench-sidebar-section-chevron { display: block; }
+.workbench-sidebar-section-head:hover .workbench-sidebar-section-count,
+.workbench-sidebar-section-head:focus-visible .workbench-sidebar-section-count { display: none; }
+.workbench-sidebar-section-empty {
+  margin: 2px 4px; padding: 8px 10px; border-radius: var(--radius-md);
+  color: var(--text-tertiary); font-size: var(--t-xs);
+}
+.workbench-sidebar-section.is-drop-target .workbench-sidebar-section-empty { background: var(--wash-selected); }
+.workbench-sidebar-section-name {
+  width: calc(100% - 16px); min-width: 0; height: 28px; margin: 0 8px; padding: 0 6px;
+  border: 1px solid var(--surface-rim); border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-primary); font: var(--weight-medium) var(--t-sm)/1.4 var(--font-ui);
+}
+.workbench-sidebar-section-name:focus { border-color: var(--text-tertiary); outline: none; }
+.workbench-sidebar-section-menu.theater-menu,
+.workbench-sidebar-section-submenu.theater-menu {
+  right: auto; width: var(--popover-width); max-width: calc(100 * var(--console-vw) - 16px);
+  max-height: calc(100vh - 16px); overflow-y: auto;
+}
+.workbench-sidebar-section-submenu.theater-menu { z-index: 1; }
+.workbench-sidebar-section-menu .theater-menu-item:disabled { color: var(--text-tertiary); background: transparent; cursor: default; }
+.workbench-sidebar-section-move > .theater-menu-item > .theater-menu-label { flex: 1; }
+@media (forced-colors: active) {
+  .workbench-sidebar-section-head:focus-visible,
+  .workbench-sidebar-section-rule:focus-visible,
+  .workbench-sidebar-section-name:focus { outline: 2px solid Highlight; }
+}
+
+.workbench-sidebar-section-menu.theater-menu[role="dialog"] { width: 300px; }
+.unified-machine-chip[data-update="attention"] .unified-machine-chip-glyph { color: var(--warn-ink); }
+.unified-machine-chip[data-update="running"] .unified-machine-chip-glyph { color: var(--aurora-ink); }

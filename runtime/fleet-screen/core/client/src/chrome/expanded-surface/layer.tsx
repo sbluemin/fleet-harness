@@ -1,9 +1,9 @@
 import { useDetailOverlayLeft } from "../rail/rail-store.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import type { ExpandedSurfaceContext, ExpandedSurfaceDescriptor } from "../../../../../features/workspace/shared/expanded-surface.js";
+import type { ExpandedSurfaceContext, ExpandedSurfaceDescriptor } from "../../../../../features/workbench/shared/expanded-surface.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConversationToolScope } from "../../../../../features/workspace/shared/pane.js";
+import type { ConversationToolScope } from "../../../../../features/workbench/shared/pane.js";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { openOtherSurfaceLink } from "../../../../../features/browser/client/global-link.js";
@@ -28,7 +28,7 @@ const FLOAT_BLOCK_GUTTER_PX = 4;
 
 /*
  * 데스크톱의 가운데 덮개(ExpandedSurfaceLayer)는 퇴역했다 — 데스크톱 대화 화면에서 표면은 대화별 도구 작업대의 칸으로 선다
- * (features/workspace/client/conversation/workbench). 이 모듈에는 폰 배치(도구 시트·목적지 화면)가 쓰는 페인 껍데기와,
+ * (features/workbench/client/conversation/workbench). 이 모듈에는 폰 배치(도구 시트·목적지 화면)가 쓰는 페인 껍데기와,
  * 두 자리가 함께 쓰는 표면 문맥 구성만 남는다.
  */
 

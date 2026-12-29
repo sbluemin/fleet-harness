@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
-import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import { AdmiralAvatar, type AdmiralAvatarProps } from "../../../../features/admiral/client/admiral-avatar.js";
 import { takeAdmiralWelcomeAvatarRect } from "../../../../features/admiral/client/admiral-welcome.js";
@@ -9,8 +9,8 @@ import { useCommodoreMongleState } from "../../../../features/commodore/client/c
 import { taskforceAccent } from "../../../../features/commodore/client/taskforce/taskforce-accent.js";
 import { TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce-stack.js";
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
-import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
-import type { ContextRailSession } from "../../../../features/workspace/shared/context-rail.js";
+import { AvatarContextPill } from "../../../../features/workbench/client/conversation/context-rail/avatar-context-pill.js";
+import type { ContextRailSession } from "../../../../features/workbench/shared/context-rail.js";
 import { CommanderFace, type CompanionCommander } from "./companion-commander.js";
 import { useChatWays, type ChatAdmiralWays } from "./companion-chat-ways.js";
 import { matchesPartnerText, orderPartners, partnersWithDrafts, type CompanionPartner } from "./companion-partners.js";

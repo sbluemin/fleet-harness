@@ -1,5 +1,5 @@
 import type { Translate } from "@fleet-console/i18n";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import type { TheWorldMessageKey } from "../client/i18n/index.js";
 import type { WorldMailboxItem } from "../client/surfaces/world-mailbox.js";

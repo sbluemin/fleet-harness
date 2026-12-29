@@ -305,7 +305,7 @@ import type http from "node:http";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
-import type { DeferredDeletionReceipt } from "../../../workspace/host/deferred-deletion.js";
+import type { DeferredDeletionReceipt } from "./deferred-deletion.js";
 
 
 export interface ObjectiveRecordsRouterDeps {

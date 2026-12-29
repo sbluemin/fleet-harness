@@ -16,7 +16,7 @@ import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
   type CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";

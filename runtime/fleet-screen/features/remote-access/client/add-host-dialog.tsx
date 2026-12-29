@@ -7,7 +7,7 @@ import { describeServerAddResult } from "../../../core/client/src/runtime/server
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { useFleets } from "../../../core/client/src/runtime/fleets.js";
 import { requestCommodoreCreate } from "../../commodore/client/commodore-create-modal.js";
-import { resolveStoreMachineId } from "../../workspace/client/sidebar/unified-sidebar.js";
+import { resolveStoreMachineId } from "../../workbench/client/sidebar/unified-sidebar.js";
 import { addRemoteHost } from "./remote-hosts.js";
 import { awaitsDataChoice, SetupDataActions, SetupDataChoice, SetupMoveProgress, useOpenForDataChoice } from "./setup-data-choice.js";
 import "./add-host-dialog.css";

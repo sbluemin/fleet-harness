@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
@@ -115,7 +116,7 @@ describe("Admiral feature contract", () => {
       const openAsks: { id: string; admiralDelegationId: string; reason: string; questions: [] }[] = [];
       const entries: Extract<CommodoreTranscriptEntry, { kind: "tool" | "result" | "wake" | "undelivered" | "requeued" | "error" }>[] = [];
       const start = () => createAdmiralFeature({
-        consoleDataDir: dir, events, http: harness.http, security: harness.security,
+        consoleDataDir: dir, sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts), events, http: harness.http, security: harness.security,
         agentHost: { createSession: async () => { throw new Error("unexpected turn"); } },
         objectives: { listObjectives: () => [objective] },
         commodores: {
@@ -265,7 +266,7 @@ describe("Admiral feature contract", () => {
 
     const commodoreRoutes = createCommodoreRoutes(
       {
-        consoleDataDir: dir,
+        sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.commodoreSendReceipts),
         host: {
           experiments: {
             read: () => experiments,
@@ -281,6 +282,7 @@ describe("Admiral feature contract", () => {
 
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -463,6 +465,7 @@ describe("Admiral feature contract", () => {
 
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -535,6 +538,7 @@ describe("Admiral feature contract", () => {
     // Restart persistence: fresh feature instance on same consoleDataDir restores coordinates, transcript, delegations, and activity.
     const restarted = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events: createEventBus(),
       http: harness.http,
       security: harness.security,
@@ -563,7 +567,7 @@ describe("Admiral feature contract", () => {
     const prompts: string[] = [];
     let tools: readonly ConsoleMcpTool[] = [];
     const host = createAdmiralFeature({
-      consoleDataDir: makeTempDir(), events, http: harness.http, security: harness.security,
+      consoleDataDir: makeTempDir(), sendReceiptsFile: path.join(makeTempDir(), "send-receipts.json"), events, http: harness.http, security: harness.security,
       agentHost: {
         createSession: async (options) => {
           tools = options.tools!.custom![0]!.tools;
@@ -664,7 +668,7 @@ describe("Admiral feature contract", () => {
       results: [{ kind: "pr", label: "PR", url: "https://github.com/fleet/" + id }],
     }));
     const start = () => createAdmiralFeature({
-      consoleDataDir: dir, events, agentHost, http: harness.http, security: harness.security,
+      consoleDataDir: dir, sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts), events, agentHost, http: harness.http, security: harness.security,
       objectives: { listObjectives: () => objectives },
       commodores: {
         listCommodores: () => [{ commodoreId, label: "Alpha", phase: "idle", acceptsMessage: true, openAsks: asks, theaters: [] }],
@@ -957,7 +961,7 @@ describe("Admiral feature contract", () => {
     const inputs: AgentInput[] = [];
     let release: (() => void) | undefined;
     const host = createAdmiralFeature({
-      consoleDataDir: makeTempDir(), events: createEventBus(), http: harness.http, security: harness.security,
+      consoleDataDir: makeTempDir(), sendReceiptsFile: path.join(makeTempDir(), "send-receipts.json"), events: createEventBus(), http: harness.http, security: harness.security,
       objectives: { listObjectives: () => [] },
       commodores: {
         listCommodores: () => [], readCommodore: () => null,
@@ -1072,7 +1076,7 @@ describe("Admiral feature contract", () => {
     const dispatched: { target: string; images: readonly { id: string; bytes: Uint8Array }[] }[] = [];
     let duringTurn: ((tools: readonly ConsoleMcpTool[]) => Promise<void>) | undefined;
     const admiral = createAdmiralFeature({
-      consoleDataDir: dir, events: createEventBus(), http: harness.http, security: harness.security,
+      consoleDataDir: dir, sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts), events: createEventBus(), http: harness.http, security: harness.security,
       attachments: uploads.forPlugin("admiral"),
       commodores: {
         globalPlugins: {
@@ -1253,6 +1257,7 @@ describe("Admiral feature contract", () => {
 
     const startHost = () => createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -1546,6 +1551,7 @@ describe("Admiral feature contract", () => {
 
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -1661,6 +1667,7 @@ describe("Admiral feature contract", () => {
     // 5. Console restart on the same consoleDataDir restores compact startup context and tool lookups.
     const restarted = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events: createEventBus(),
       http: harness.http,
       security: harness.security,
@@ -1781,6 +1788,7 @@ describe("Admiral feature contract", () => {
     const wirePromptsA: string[] = [];
     const admiralA = createAdmiralFeature({
       consoleDataDir: dirA,
+      sendReceiptsFile: path.join(dirA, CONSOLE_DATA_FILES.admiralSendReceipts),
       events: createEventBus(),
       http: harness.http,
       security: harness.security,
@@ -1806,6 +1814,7 @@ describe("Admiral feature contract", () => {
     // Separate user/console data dir B has its own secret message.
     const admiralB = createAdmiralFeature({
       consoleDataDir: dirB,
+      sendReceiptsFile: path.join(dirB, CONSOLE_DATA_FILES.admiralSendReceipts),
       events: createEventBus(),
       http: harness.http,
       security: harness.security,
@@ -1965,6 +1974,7 @@ describe("Admiral feature contract", () => {
 
     const createInstance = () => createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -2113,6 +2123,7 @@ describe("Admiral feature contract", () => {
     const reportPrompts: string[] = [];
     const admiral = createAdmiralFeature({
       consoleDataDir: dir,
+      sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts),
       events,
       http: harness.http,
       security: harness.security,
@@ -2423,7 +2434,7 @@ describe("Admiral feature contract", () => {
     let asked: { queryId?: string; status?: string } = {};
     let failNextAnswer = true;
     const admiral = createAdmiralFeature({
-      consoleDataDir: dir, events, http: harness.http, security: harness.security,
+      consoleDataDir: dir, sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.admiralSendReceipts), events, http: harness.http, security: harness.security,
       objectives: { listObjectives: () => [] },
       commodores: {
         listCommodores: () => [{ commodoreId, alias: "Keeper", label: "Keeper", description: "Owns task retention", phase: "turn", step: null, acceptsMessage: true, openAsks: [], theaters: [] }],

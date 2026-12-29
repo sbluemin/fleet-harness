@@ -1,11 +1,11 @@
-import type { ClientConversationCapability } from "../../../../features/workspace/shared/conversation-surfaces.js";
+import type { ClientConversationCapability } from "../../../../features/workbench/shared/conversation-surfaces.js";
 import type { ClientModelsCapability } from "../../../../features/models/shared/model-ports.js";
 import type { ClientExperimentsCapability } from "../../../../features/settings/shared/client-ports.js";
-import type { ClientConsoleEventsCapability } from "../../../../features/workspace/shared/navigation-ports.js";
-import type { ClientRailCapability } from "../../../../features/workspace/shared/navigation-ports.js";
-import type { ClientNavigationCapability } from "../../../../features/workspace/shared/navigation-ports.js";
-import type { ClientConsoleStateCapability } from "../../../../features/workspace/shared/console-state.js";
-import type { ClientExpandedSurfacesCapability } from "../../../../features/workspace/shared/navigation-ports.js";
+import type { ClientConsoleEventsCapability } from "../../../../features/workbench/shared/navigation-ports.js";
+import type { ClientRailCapability } from "../../../../features/workbench/shared/navigation-ports.js";
+import type { ClientNavigationCapability } from "../../../../features/workbench/shared/navigation-ports.js";
+import type { ClientConsoleStateCapability } from "../../../../features/workbench/shared/console-state.js";
+import type { ClientExpandedSurfacesCapability } from "../../../../features/workbench/shared/navigation-ports.js";
 import type { ClientComposerCapability } from "../../../../features/execution/shared/composer-ports.js";
 import type { ClientObjectiveStatusDetailCapability } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientObjectiveRuntimeCapability } from "../../../../features/execution/shared/client-contract.js";
@@ -14,8 +14,8 @@ import type { ClientObjectiveRecordsCapability } from "../../../../features/exec
 import type { ClientNotificationsCapability } from "../../../../features/execution/shared/notification-ports.js";
 import type { ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientNavigateCapability } from "../../../../features/workspace/shared/navigation.js";
-import type { ClientTheaterInboxCapability } from "../../../../features/workspace/shared/theater-inbox.js";
+import type { ClientNavigateCapability } from "../../../../features/workbench/shared/navigation.js";
+import type { ClientTheaterInboxCapability } from "../../../../features/commodore/shared/theater-inbox.js";
 import type { ClientAgentChatCapability } from "../../../../features/execution/shared/chat-renderer.js";
 import type { ActiveServerAccess } from "../runtime/server-bucket.js";
 export interface ConsoleClientCapabilities {

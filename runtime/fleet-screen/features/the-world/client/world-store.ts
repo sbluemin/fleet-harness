@@ -80,7 +80,7 @@ import {
   type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { PropSlot, PropTarget, WorldCollection, WorldCollectionAction, WorldWardrobe } from "./props/contract.js";
-import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { type IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import {
   subscribeServerConsoleChannel,
   subscribeServerConsoleReconnect,
@@ -92,7 +92,7 @@ import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runt
 import { getFleetLead, getFleetMachines, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { subscribeActiveServer, subscribeServers } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
+import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import {
   readAdmiralStyle,
   subscribeAdmiral,

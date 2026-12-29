@@ -36,11 +36,11 @@ import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/u
 import { resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { openResultViewer, resetEvidenceViewer } from "../features/objectives/client/evidence-viewer.js";
-import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
+import { SidebarEmblemMenu } from "../features/workbench/client/conversation/conversation-dock.js";
 import type { GroupTimelineSnapshot } from "../features/execution/shared/conversation/types.js";
 
-vi.mock("../features/workspace/client/command-board/command-board-data.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../features/workspace/client/command-board/command-board-data.js")>();
+vi.mock("../features/flow/client/command-board-data.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/flow/client/command-board-data.js")>();
   return {
     ...actual,
     useCommandBoardData: () => ({
@@ -93,7 +93,7 @@ vi.mock("../features/workspace/client/command-board/command-board-data.js", asyn
   };
 });
 
-import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
+import { CommandBoardStage } from "../features/flow/client/command-board.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

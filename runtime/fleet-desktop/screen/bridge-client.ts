@@ -8,7 +8,7 @@
  * - Rejection errors use the unified `bridge_rejected:<reason>` convention.
  * - Zero Node or Electron imports (Contract R4).
  */
-import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+import { ADMIRAL_TALK_AWAY } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";

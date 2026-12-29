@@ -1,4 +1,4 @@
-import { ObjectiveOpensGlyph } from "../../workspace/client/conversation/in-place-navigation.js";
+import { ObjectiveOpensGlyph } from "../../workbench/client/conversation/in-place-navigation.js";
 import { VoyageCriterionDetail, VoyageReturnedReason, voyageStateLabel } from "./voyage-criteria.js";
 import { SwarmGlyph } from "./swarm-glyph.js";
 /**

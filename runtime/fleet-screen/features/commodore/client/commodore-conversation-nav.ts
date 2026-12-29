@@ -1,13 +1,13 @@
-import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderConversation } from "../../objectives/client/commanders/commander-navigation.js";
 import { setAdmiralRailOpen } from "../../admiral/client/admiral-state.js";
 import { useSyncExternalStore } from "react";
 
-import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
-import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
+import type { ClientConversationCapability } from "../../workbench/shared/conversation-surfaces.js";
+import type { ClientTheaterInboxCapability } from "../shared/theater-inbox.js";
 
 import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { clearTheaterInboxReturnCallback } from "../../workspace/client/theater-inbox/store.js";
+import { clearTheaterInboxReturnCallback } from "./theaters/theater-inbox/store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
 import {
   clearObjectiveDetailReturn,
@@ -17,8 +17,8 @@ import {
 } from "./commodore-objective-panel-store.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
-import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { getConversationSubject } from "../../workspace/client/conversation/conversation-slots.js";
+import { getConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
+import { getConversationSubject } from "../../workbench/client/conversation/conversation-slots.js";
 import { getState } from "../../../core/client/src/integration/store.js";
 import { readCommodoreList } from "./commodore-list.js";
 

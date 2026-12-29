@@ -7,7 +7,7 @@ import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 
-vi.mock("../../workspace/client/sidebar/unified-sidebar.js", () => ({
+vi.mock("../../workbench/client/sidebar/unified-sidebar.js", () => ({
   useUnifiedSidebar: () => ({
     active: true,
     layout: null,
@@ -25,7 +25,7 @@ import { CommodoreCreateDialog } from "./commodore-create-modal.js";
 import { CommodoreDeleteDialog } from "./commodore-delete-modal.js";
 import type { CommodoreDeleteFrame } from "./commodore-delete-body.js";
 import { GlobalPluginsEntry } from "./commodore-plugins.js";
-import { __resetStageViewStoreForTests, isStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
+import { __resetStageViewStoreForTests, isStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { installCommodoreState, loadCommodore } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";

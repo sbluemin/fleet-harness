@@ -19,7 +19,7 @@ import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
@@ -172,7 +172,7 @@ import {
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { openFreshConversation } from "../../../../features/objectives/client/fresh-conversation.js";
-import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
+import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
 import type {
@@ -236,24 +236,24 @@ import {
   subscribeTaskforces,
   wasTaskforceRemoved,
 } from "../../../../features/commodore/client/taskforce/state.js";
-import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
-import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
+import { CommandBoardCardSheet } from "../../../../features/flow/client/command-board-card-sheet.js";
+import { useCommandBoardCounts } from "../../../../features/flow/client/command-board-data.js";
 import {
   clearCommandBoardWorldReturn,
   openCommandBoard,
-} from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
-import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
-import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
-import { resolveTheaterInboxAddress } from "../../../../features/workspace/client/theater-contributions.js";
+} from "../../../../features/flow/client/command-board-store.js";
+import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
+import { ContextRailHost } from "../../../../features/workbench/client/conversation/context-rail/rail.js";
+import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workbench/client/conversation/context-rail/store.js";
+import { ConversationDockHost } from "../../../../features/workbench/client/conversation/conversation-dock-height.js";
+import { resolveTheaterInboxAddress } from "../../../../features/commodore/client/theaters/theater-contributions.js";
 import {
   clearTheaterInboxReturnCallback,
   openTheaterInbox,
   setTheaterInboxReturnCallback,
-} from "../../../../features/workspace/client/theater-inbox/store.js";
-import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
-import type { TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
+} from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import type { ContextRailScope } from "../../../../features/workbench/shared/context-rail.js";
+import type { TheaterContribution } from "../../../../features/workbench/shared/surface-contracts.js";
 
 /**
  * 코어 조립 계층에서 `features/the-world`로 넘기는 실시간 대화·시스템 로그·인월드 패널 브리지.

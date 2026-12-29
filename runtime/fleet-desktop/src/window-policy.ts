@@ -1,5 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import { COMPANION_CHAT_MIN_HEIGHT, COMPANION_CHAT_MIN_WIDTH } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import { COMPANION_CHAT_MIN_HEIGHT, COMPANION_CHAT_MIN_WIDTH } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, View, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";

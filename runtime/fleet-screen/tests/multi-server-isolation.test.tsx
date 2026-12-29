@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
-import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workbench/client/workbench.js";
 import { getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
@@ -12,7 +12,7 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { requestServerJump } from "../core/client/src/runtime/server-navigation.js";
-import { getConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { FRESH_SURFACE_ID } from "../features/objectives/client/surface-ids.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
@@ -26,7 +26,7 @@ import {
   readGroupComposerDraftText,
 } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { getComposerDraft } from "../features/execution/client/objective-view-state.js";
-import { ensureCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
+import { ensureCommanderExpanded } from "../features/workbench/client/sidebar/commander-expansion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

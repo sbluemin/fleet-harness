@@ -1,4 +1,4 @@
-import type { CompanionBounds } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { CompanionBounds } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 /** 카드의 그림자와 금줄이 번지는 자리. */
 const MARGIN = { top: 22, right: 28, bottom: 40, left: 28 };

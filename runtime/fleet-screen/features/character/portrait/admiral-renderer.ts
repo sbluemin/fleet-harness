@@ -1,7 +1,7 @@
 import type { WorldOutfit } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { createPropPainter } from "./admiral-prop-painter.js";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { MAX_GL_SIZE, type MongleRgb } from "../look/mongle-palette.js";
 import {
   currentAvatarFuzz,

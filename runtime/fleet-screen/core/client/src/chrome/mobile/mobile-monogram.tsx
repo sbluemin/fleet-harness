@@ -1,4 +1,4 @@
-import { theaterInitials } from "../../../../../features/workspace/client/sidebar/theater-initials.js";
+import { theaterInitials } from "../../../../../features/commodore/client/theaters/theater-initials.js";
 
 const TONES = ["crimson", "amber", "moss", "teal", "cerulean", "indigo", "plum", "rose"] as const;
 

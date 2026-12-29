@@ -18,10 +18,10 @@ import {
   subscribeObjective,
   useAllObjectives,
 } from "../../../objectives/client/objectives-state.js";
-import { classifyObjectiveColumn, type CommandBoardColumnId } from "../../../workspace/client/command-board/command-board-data.js";
-import { openCommanderConversation } from "../../../workspace/client/commander-tab/commander-navigation.js";
+import { classifyObjectiveColumn, type CommandBoardColumnId } from "../../../flow/client/command-board-data.js";
+import { openCommanderConversation } from "../../../objectives/client/commanders/commander-navigation.js";
 import { ActivityObjectiveRow } from "../activity-objective-row.js";
-import type { SideBarRowItem } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
+import type { SideBarRowItem } from "../../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { objectiveChipTone, type CompactObjectiveTone } from "../../../objectives/client/objective-status-chip.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
@@ -436,13 +436,13 @@ export function TaskforceActivityFlyout({
 
   if (summary.branches.length === 0) {
     return (
-      <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
+      <div className="taskforce-activity-flyout workbench-avatar-panel" style={taskforceAccent}>
         <p className="commodore-objective-panel-empty">{t("taskforce.activity.emptyMembers")}</p>
       </div>
     );
   }
   return (
-    <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
+    <div className="taskforce-activity-flyout workbench-avatar-panel" style={taskforceAccent}>
       <ul className="taskforce-activity-tree" aria-label={t("taskforce.activity.treeAria")}>
         {summary.branches.map((branch) => {
           const hasBranchContent = branch.openObjectives.length > 0 || branch.completedObjectives.length > 0;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { tabReferenceSchema, toolReferenceSchema } from "../../../execution/host/composer-tools.js";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
-import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   MAX_COMMODORE_WORLD_DISTRICTS,
   MAX_DISTRICT_NOTE_LEN,

@@ -3,7 +3,7 @@ import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS, type ModelGuideRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
+import { useStageViewOpen } from "../../workbench/client/conversation/stage-view-store.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type ModelCatalogModel, type ModelCatalogProvider, type ModelProviderId } from "../../settings/client/execution-settings.js";
 import { Select } from "../../settings/client/select.js";
 import { getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";

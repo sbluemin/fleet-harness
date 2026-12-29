@@ -5,9 +5,9 @@ import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { getMobileDestination, getMobileListTheater, subscribeMobileState } from "../chrome/mobile/mobile-store.js";
 import { readMobileObjectiveId } from "../chrome/mobile/mobile-objective-url.js";
 import { readCommodoreList, readMobileCommodoreId, readZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
-import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workbench/client/conversation/conversation-slots.js";
+import { getConversationSurface, subscribeConversationSurface } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { readTheaterInboxState, subscribeTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 
 /**
  * 목표의 극장 문맥은 그 사령관의 사용 가능한 폴더 목록에서만 고른다. Theater 에서 주인 사령관을 찾지 않는다.

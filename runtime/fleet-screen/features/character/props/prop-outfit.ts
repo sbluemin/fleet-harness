@@ -1,4 +1,4 @@
-import type { MongleShape } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleShape } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { WORLD_PROP_SLOTS, type WorldOutfit, type WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { getWorldPropLevel, type WorldCollection, type WorldPropLevel } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 

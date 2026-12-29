@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import {
   isWorldDistrictStyleVariant,
   isWorldVillageBiome,

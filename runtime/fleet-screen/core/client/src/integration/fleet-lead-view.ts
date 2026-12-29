@@ -2,8 +2,8 @@ import { goToFleetLead } from "../runtime/fleet-lead.js";
 import { bindMachineJump } from "../runtime/machine-jump.js";
 import { jumpToAdmiralTarget } from "../../../../features/admiral/client/machines.js";
 import { getWorldStoreSnapshot, isWorldForegroundLifecycle, suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
-import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
-import { selectAdmiral } from "../../../../features/workspace/client/conversation/show-console-chat.js";
+import { closeCommandBoard } from "../../../../features/flow/client/command-board-store.js";
+import { selectAdmiral } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 
 bindMachineJump(jumpToAdmiralTarget);
 

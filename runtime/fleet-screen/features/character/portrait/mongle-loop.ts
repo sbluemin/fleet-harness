@@ -1,4 +1,4 @@
-import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 /**
  * 몽글의 몸짓을 정해진 시간에 한 바퀴 돌게 만든다. 여러 박자가 겹친 움직임은 그대로 두면 되풀이되지 않아 시트로 옮길 수 없다.

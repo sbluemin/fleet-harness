@@ -1,4 +1,4 @@
-import type { MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import {
   WORLD_ADMIRAL_IDLE_TRICKS,

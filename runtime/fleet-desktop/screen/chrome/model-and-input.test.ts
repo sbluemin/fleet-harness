@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStableTabNumberRegistry } from "@fleet-console/protocol/desktop/browser-chrome";
-import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { ChromeSnapshot } from "../../bridge/chrome.js";
 import { createChromeTranslator } from "./messages.js";
 import {

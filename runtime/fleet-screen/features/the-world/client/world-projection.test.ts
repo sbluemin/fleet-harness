@@ -9,7 +9,7 @@ import {
   commodoreAvatarKey,
   type AvatarBook,
   type WorldCommodoreGifts,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { distanceToBrookEdge } from "./engine/brook-geometry.js";

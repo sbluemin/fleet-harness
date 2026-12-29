@@ -5,11 +5,11 @@ import type {
   WorldAdmiralCape,
   WorldAdmiralTrail,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { RoutineSchedule } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type {
   WorldDevelopmentTier,
   WorldDevelopmentTierCode,

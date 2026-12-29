@@ -1,4 +1,4 @@
-import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/execution/shared/context-origin";
 import type { ModelSpeedChoice } from "@fleet-console/models";
 import type { ConsoleMcpTool } from "./tools.js";
 

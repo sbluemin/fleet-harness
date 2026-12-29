@@ -40,7 +40,7 @@ export interface AdmiralRoute {
 
 export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
   readonly worldStampCount?: (() => number) | undefined;
-  readonly consoleDataDir: string;
+  readonly sendReceiptsFile: string;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
   readonly http: HttpPort;
@@ -119,7 +119,7 @@ function routeErrorStatus(code: string): number {
 }
 
 export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRoute[] {
-  const receipts = createSendReceipts(deps.consoleDataDir, "admiral");
+  const receipts = createSendReceipts(deps.sendReceiptsFile, "admiral");
   const post = <S extends z.ZodTypeAny>(
     routePath: string,
     summary: string,

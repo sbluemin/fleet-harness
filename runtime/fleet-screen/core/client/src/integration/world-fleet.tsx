@@ -9,7 +9,7 @@ import { messageAgentSession } from "../../../../features/execution/client/agent
 import type { WorldFleetPort, WorldMessageResult } from "../../../../features/the-world/client/deps.js";
 import { getWorldStoreSnapshot, isWorldForegroundLifecycle, subscribeWorldStore, useWorldForeground } from "../../../../features/the-world/client/world-store.js";
 import type { WorldCommodoreRow, WorldMachineRef } from "../../../../features/the-world/shared/world-types.js";
-import { AvatarBookScope } from "../../../../features/workspace/client/avatar-events.js";
+import { AvatarBookScope } from "../../../../features/commodore/client/avatars/avatar-events.js";
 import { StoppedConnectionCard } from "../app/connection-status-card.js";
 import { FleetLeadScope } from "../runtime/fleet-lead-scope.js";
 import { getFleetLead, getFleetMachines, goToFleetLead, subscribeFleetLead } from "../runtime/fleet-lead.js";

@@ -107,7 +107,6 @@ export interface GlobalSettingsState {
   readonly seenFeatureTours: readonly string[];
   readonly theme: ThemeId;
   /** 사이드바에서 Objective 을 더블클릭해야 여는지 — 켜면 한 번 클릭은 선택만 한다. 기본은 꺼짐. */
-  readonly sideBarDoubleClickOpen: boolean;
   /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 구서버 응답에는 이전 두 옵션만 있어 둘 중 하나라도 켜졌으면 켠다. */
   readonly lightMotion: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 구서버 응답에는 없고, 그때는 기본값(1.05)이다. */

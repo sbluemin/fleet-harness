@@ -2,9 +2,9 @@ import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyp
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { RailEntryFinishedItem } from "../../../../../features/workspace/shared/rail.js";
-import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { RailEntryFinishedItem } from "../../../../../features/workbench/shared/rail.js";
+import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 import { entryIconOf } from "./mobile-destinations.js";

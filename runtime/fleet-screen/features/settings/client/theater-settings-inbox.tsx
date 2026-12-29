@@ -1,4 +1,4 @@
-import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../workspace/shared/theater-inbox.js";
+import type { TheaterInboxBodyContext, TheaterInboxSectionDescriptor, TheaterInboxSectionState } from "../../commodore/shared/theater-inbox.js";
 
 import { CommodoreTheaters } from "../../commodore/client/commodore-theater-tab.js";
 import { getT } from "../../../core/client/src/i18n/index.js";

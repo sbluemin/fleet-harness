@@ -1,21 +1,21 @@
+import { useSidebarOrder } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
+import { sectionedRows, useSidebarCommands } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { createContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 import {
   commodoreListLoaded,
   commodoreSectionLabel,
   useCommodoreList,
-  useSidebarOrder,
 } from "../../../../../features/commodore/client/commodore-list.js";
-import { commodoreSidebarBuckets, useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
-import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
+import { KeyedAvatar, useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { useLongPress } from "@fleet-console/ui/long-press";
 import { useT } from "../../i18n/index.js";
 import { useMobileAttentionRows } from "./mobile-attention.js";
 import { MobileConsoleHomeList, MobileFleetPill } from "./mobile-consoles.js";
@@ -69,7 +69,7 @@ export function MobileFoldList({
   const commodores = useCommodoreList();
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
-  const sections = useCommodoreSidebarCommands();
+  const sections = useSidebarCommands();
   const attentionRows = useMobileAttentionRows();
   const time = useConversationTime();
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -110,7 +110,7 @@ export function MobileFoldList({
   }, [faces, fallbackName, trimmedQuery]);
 
   const buckets = useMemo(
-    () => commodoreSidebarBuckets(sections.layout, faces, (face) => face.id),
+    () => sectionedRows(sections.layout, faces, (face) => face.id),
     [faces, sections.layout],
   );
 

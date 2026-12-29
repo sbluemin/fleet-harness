@@ -26,11 +26,11 @@ import { findAnyObjective } from "../../../../features/objectives/client/objecti
 import { AddHostDialog, ServerSetupNotice } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
-import { notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
-import { preloadObjectiveRecordsDesktop } from "../../../../features/workspace/client/objective-records.js";
-import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
+import { notifyConversationSurfaceActiveServerChanged } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
+import { preloadObjectiveRecordsDesktop } from "../../../../features/workbench/client/workbench.js";
+import { closeCommanderRowMenu } from "../../../../features/workbench/client/sidebar/commander-row-menu-store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
-import { closeTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { closeTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 
 import { notifyExpandedSurfacesActiveServerChanged } from "../chrome/expanded-surface/store.js";
 import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
@@ -55,7 +55,7 @@ import { openAdmiralConversation } from "../../../../features/admiral/client/adm
 import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
 import { openTaskforceInConsole, syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
 import { suspendTheWorld, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
-import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { closeStageView } from "../../../../features/workbench/client/conversation/stage-view-store.js";
 import { openBrowserWindow, selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
@@ -384,7 +384,7 @@ function StoppedConnectionScreen({
 }
 
 /**
- * 작업 영역(`.screen-workspace-body`) 안 멈춤 오버레이(`design.md` 2.2·2.3절).
+ * 작업 영역(`.screen-workbench-body`) 안 멈춤 오버레이(`design.md` 2.2·2.3절).
  * 팝업 층(`slots.popups`)을 점유하지 않아 서버 스위처가 언제든 클릭된다.
  * `unauthorized` 및 미개봉 서버에서는 `opaque` 불투명 스크림으로 배경 화면 노출을 차단한다.
  */
@@ -606,10 +606,10 @@ function ActiveServerAppHost({
   }
 
   return (
-    <div className="screen-workspace-body" data-stop-overlay-open={showStopOverlay ? "true" : undefined}>
+    <div className="screen-workbench-body" data-stop-overlay-open={showStopOverlay ? "true" : undefined}>
       <div
         ref={appLayerRef}
-        className="screen-workspace-app"
+        className="screen-workbench-app"
         aria-hidden={showStopOverlay ? "true" : undefined}
       >
         {access === "monitoring" ? (

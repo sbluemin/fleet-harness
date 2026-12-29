@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import type { TheaterInboxAddress } from "../../../../features/workspace/shared/theater-inbox.js";
+import type { TheaterInboxAddress } from "../../../../features/commodore/shared/theater-inbox.js";
 
 import { useConsoleLocale } from "../i18n/index.js";
 import { useTheaterLabel } from "../hooks/use-store.js";
@@ -7,10 +7,10 @@ import { useFeatureRegistry } from "./feature-registry.js";
 import { createTheaterSettingsInboxSection, THEATER_MEMBERSHIP_PAGE_ID, THEATER_SETTINGS_SECTION_ID } from "../../../../features/settings/client/theater-settings-inbox.js";
 import { useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { useCommodoreEnabled } from "../../../../features/commodore/client/commodore-state.js";
-import { selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { TheaterInboxPanel } from "../../../../features/workspace/client/theater-inbox/theater-inbox-panel.js";
-import { TheaterGlyph } from "../../../../features/workspace/client/components/theater-glyph.js";
-import type { ResolvedTheaterInboxSection } from "../../../../features/workspace/client/theater-inbox/section-states.js";
+import { selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import { TheaterInboxPanel } from "../../../../features/commodore/client/theaters/theater-inbox/theater-inbox-panel.js";
+import { TheaterGlyph } from "../../../../features/commodore/client/theaters/theater-glyph.js";
+import type { ResolvedTheaterInboxSection } from "../../../../features/commodore/client/theaters/theater-inbox/section-states.js";
 
 /** 호스트의 「Theater 설정」 — 정준 id 는 `console:settings`. 플러그인 섹션은 그 뒤에 등록 순서로 선다. */
 // 「Theater 설정」의 표식은 Theater 표식이다 — settings feature 가 workspace 를 가져오지 않게 여기서 넘긴다.

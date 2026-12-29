@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { nextCommodoreChatWidth, type CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 
 import { isSavingGlobalSettingsField, setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
-import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
 import type { getT } from "./i18n/index.js";
 
 /**

@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -149,7 +150,7 @@ function unseal(key: Buffer, id: string, bytes: Buffer): string {
 
 export function createMcpVault(root: string) {
   const base = path.resolve(root);
-  const dir = path.join(base, "mcp-vault");
+  const dir = path.join(base, CONSOLE_DATA_DIRECTORIES.mcpVault);
   // One Console owns this slot. Serialize first use and rotations, but never cache an unlocked key.
   let pending = Promise.resolve();
   function access<T>(id: string, operation: (file: string) => Promise<T>): Promise<T> {
@@ -157,7 +158,7 @@ export function createMcpVault(root: string) {
       try {
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         const stat = fs.lstatSync(dir);
-        if (!stat.isDirectory() || fs.realpathSync(dir) !== path.join(fs.realpathSync(base), "mcp-vault")) throw new VaultError();
+        if (!stat.isDirectory() || fs.realpathSync(dir) !== path.join(fs.realpathSync(base), CONSOLE_DATA_DIRECTORIES.mcpVault)) throw new VaultError();
         checkPrivate(stat, 0o700);
         return await operation(path.join(dir, digest(id) + ".sealed"));
       } catch (error) {

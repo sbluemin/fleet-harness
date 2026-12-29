@@ -1,0 +1,259 @@
+/* 고스트 목록과 폰 시트는 사이드바의 지휘관 행 스타일을 공유한다. */
+.commander-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.commander-tab-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+}
+
+/* 사이드바만 상·하단을 조인다. 채팅 레일·폰 시트의 .commander-tab 여백(10px 10px 16px)은 그대로다.
+   높이 상한과 안쪽 스크롤은 없다 — 줄은 사이드바 목록(objective-records-side-bar-chips)이 스크롤한다. */
+.side-bar-commander-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0 var(--space-1);
+}
+.side-bar-commander-list .commander-tab { min-height: 0; padding: 0 10px 0; gap: 2px; }
+.side-bar-commander-list .commander-tab-groups { min-height: 0; }
+
+/* 목록 막대 앞의 섹션 머리 — 정보·설정 탭의 섹션 제목과 같은 모양이다. */
+.commander-tab-heading {
+  margin: 0 auto 0 0;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.commander-tab--card .commander-tab-bar { min-width: 0; }
+
+/* 작업 탭 목표 카드 — 루틴 목록과 같은 테두리 카드 안에 행이 선다. 카드 자체에는 여백을 두지 않아
+   루틴 카드와 가장자리가 맞고, 첫 섹션 간격도 정보·설정 탭과 같은 리듬이 된다. 뒤의 .commander-tab
+   규칙과 동률이므로 밀리지 않게 두 계급으로 적는다. */
+.commander-tab.commander-tab--card { padding: 0; }
+.commander-tab.commander-tab--card .commander-tab-bar { padding-block: 0; }
+.commander-tab--card .commander-tab-groups {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  overflow: clip;
+}
+.commander-tab--card .commander-tab-groups .commander-tab-list { gap: 0; }
+.commander-tab-settled-rule { height: 1px; margin: 6px 12px; background: var(--hairline); }
+.commander-tab-completed-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 4px 6px;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.commander-tab-completed-divider > span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.commander-tab-completed-divider::before,
+.commander-tab-completed-divider::after {
+  content: "";
+  height: 1px;
+  background: var(--hairline);
+}
+.commander-tab-completed-divider::before { flex: 0 0 10px; }
+.commander-tab-completed-divider::after { flex: 1 1 auto; }
+/* 작업 탭 카드 — 행 펼침은 없다. 카드 안 행은 같은 배경 위에 hairline으로만 나뉜다. 카드 밖 시작 전·완료에는 적용하지 않는다. */
+.commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { margin: 0; border: 0; border-radius: 0; }
+.commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 1px solid var(--hairline); }
+
+/* 플라이아웃 단층 목록 — 카드 행 문법(임무 게이지·호버 글리프)은 유지하고 이중 테두리·내부 배경만 벗긴다. */
+.commander-tab--card.commander-tab--flat .commander-tab-groups {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list { gap: var(--popover-list-gap); }
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { border-radius: var(--popover-row-radius); }
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 0; }
+
+/* 상태 줄은 줄바꿈하지 않고 상태 문구는 말줄임한다 — 게이지·분수는 기존 @container 규칙을 그대로 따른다. */
+.commander-tab--card .side-bar-cluster-row-line,
+.side-bar-commander-list .side-bar-cluster-row-line { flex-wrap: nowrap; white-space: nowrap; }
+.commander-tab--card .side-bar-cluster-row-preview,
+.side-bar-commander-list .side-bar-cluster-row-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.commander-tab--card .workbench-cluster-row-body,
+.side-bar-commander-list .workbench-cluster-row-body {
+  display: grid;
+  grid-column: 2;
+  grid-row: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  min-width: 0;
+}
+.commander-tab--card .workbench-cluster-row-body > .side-bar-cluster-row-main,
+.side-bar-commander-list .workbench-cluster-row-body > .side-bar-cluster-row-main {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+}
+.commander-tab--card .workbench-cluster-row-body > .side-bar-cluster-row-line,
+.side-bar-commander-list .workbench-cluster-row-body > .side-bar-cluster-row-line {
+  grid-column: 1;
+  grid-row: 2;
+  position: relative;
+  pointer-events: none;
+}
+.side-bar-cluster-row-progress {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px -4px;
+  pointer-events: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+}
+.commander-tab--card .side-bar-cluster-row { grid-template-columns: 30px minmax(0, 1fr) auto; }
+.commander-tab--card .side-bar-cluster-row:has(.side-bar-cluster-row-mark-toggle) { padding-right: 10px; }
+/* 위임 토글을 행 끝으로 — 행 전체 세로 가운데. 좌측 목록의 제목 줄 중심 규칙보다 구체성을 올려 카드에서만 덮는다. */
+.commander-tab--card .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-aside,
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-aside { grid-row: 1; align-self: center; height: auto; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle { width: 30px; height: 30px; margin: 0; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark { width: 18px; height: 18px; border-radius: 5px; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph { border-radius: 4px; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph.is-hollow { border-width: 2px; }
+
+.commander-tab { padding: 10px 10px 16px; }
+.commander-tab-list.side-bar-group-chips { gap: 2px; }
+.commander-list-rule { flex: none; height: 1px; margin: 0 10px; background: var(--hairline); }
+
+/* 좌측 사이드바 비컴팩트 지휘관 행(원격·명부·사령관 질문 등) 글자 위계(시안 3) — 선이나 묶음 배경 없이 굵기와 대비로 사령관 행과 구분한다.
+   평소에는 한 단 낮춘 잉크(다크·라이트 모두 본문 AA 4.5:1 이상)로 물러서고, 가리키기·키보드 초점·선택에서
+   대비를 회복한다(라이트는 더 짙은 잉크로 회복). 진입은 --duration-base, 이탈 복귀는 --duration-slow로 부드럽게 잇는다. */
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) {
+  transition: background var(--duration-slow) var(--ease-soft), border-color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective).side-bar-cluster-row--active:hover {
+  background: var(--wash-selected);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-title {
+  font-weight: var(--weight-regular);
+  color: color-mix(in oklch, var(--text-secondary) 65%, var(--text-tertiary));
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-fraction {
+  color: color-mix(in oklch, var(--text-secondary) 45%, var(--text-tertiary));
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview {
+  transition: color var(--duration-slow) var(--ease-soft), opacity var(--duration-fast) ease;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-idle {
+  color: color-mix(in oklch, var(--text-secondary) 45%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+  color: color-mix(in oklch, var(--aurora-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-done {
+  color: color-mix(in oklch, var(--positive-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview.is-review {
+  color: color-mix(in oklch, var(--apex-ink) 62%, var(--text-tertiary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) {
+  color: color-mix(in oklch, var(--brass-ink) 40%, var(--text-secondary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-glyph {
+  opacity: 0.76;
+  transition: opacity var(--duration-slow) var(--ease-soft), background var(--duration-fast) var(--ease-soft);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-gauge {
+  opacity: 0.78;
+  transition: opacity var(--duration-slow) var(--ease-soft);
+}
+
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible)) {
+  transition-duration: var(--duration-base);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible)) :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-gauge) {
+  transition-duration: var(--duration-base);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible)) .side-bar-cluster-row-preview {
+  transition-duration: var(--duration-base), var(--duration-fast);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible)) .side-bar-cluster-row-glyph {
+  transition-duration: var(--duration-base), var(--duration-fast);
+}
+
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-title {
+  color: var(--text-primary);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-fraction,
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-idle {
+  color: color-mix(in oklch, var(--text-primary) 25%, var(--text-secondary));
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective) .side-bar-cluster-row-progress:hover .side-bar-cluster-row-fraction {
+  color: var(--text-primary);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview:is(.is-running, .side-console-run) {
+  color: var(--aurora-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-done {
+  color: var(--positive-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview.is-review {
+  color: var(--apex-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) {
+  color: var(--brass-ink);
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(.side-bar-cluster-row--compact-objective):is(:hover, :has(:focus-visible), .side-bar-cluster-row--active) :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+  opacity: 1;
+}
+
+/* 아바타가 없으면 제목과 진행 링을 한 열씩 함께 당긴다. 일반 행은 끝에 빈 열을 남겨 제목 폭을 유지한다. */
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto 30px;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > :is(.side-bar-cluster-row-main, .workbench-cluster-row-body) {
+  grid-column: 1;
+}
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-aside {
+  grid-column: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation,
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-title, .side-bar-cluster-row-fraction, .side-bar-cluster-row-preview, .side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation :is(.side-bar-cluster-row-glyph, .side-bar-cluster-row-gauge) {
+    opacity: 1;
+  }
+}

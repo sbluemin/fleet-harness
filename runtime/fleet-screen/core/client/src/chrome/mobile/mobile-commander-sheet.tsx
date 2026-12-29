@@ -1,7 +1,7 @@
 import { useT } from "../../i18n/index.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { focusObjective } from "../../integration/store.js";
-import { CommanderListOwner, CommodoreCommanderList } from "../../../../../features/workspace/client/commander-tab/commander-list.js";
+import { CommanderListOwner, CommodoreCommanderList } from "../../../../../features/objectives/client/commanders/commander-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { MobileSheet } from "./mobile-sheet.js";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";

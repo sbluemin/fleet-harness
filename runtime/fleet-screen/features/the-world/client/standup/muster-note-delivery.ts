@@ -1,5 +1,5 @@
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import { worldCommodoreActorId } from "../../shared/world-actor-identity.js";
 import type { WorldActorSpec } from "../../shared/world-types.js";

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
-import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
-import type { AdmiralWaysPlacement } from "@fleet-console/protocol/features/workspace/shared/companion-chat-placement";
+import type { AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import type { AdmiralWaysPlacement } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { focusAdmiralComposer } from "../../../../features/admiral/client/admiral-state.js";
 import { AdmiralWaysBox } from "../../../../features/companion/client/admiral-ways.js";

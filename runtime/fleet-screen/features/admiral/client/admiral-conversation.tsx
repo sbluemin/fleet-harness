@@ -11,18 +11,18 @@ import {
   type AdmiralTaskforceSummary,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
-import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
-import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
-import { ConversationDockHost, useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
-import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../workbench/client/conversation/conversation-composer-focus.js";
+import { ConversationDockHost, useConversationDockHeight } from "../../workbench/client/conversation/conversation-dock-height.js";
+import { useAvatarToneOf } from "../../commodore/client/avatars/avatar-accent.js";
 import { continuesAnswer, readAnswerFlow, strikeFixes } from "./admiral-answers.js";
 import { AdmiralAnswerFixes, AdmiralAnswerQuotes, AdmiralAskLines, AdmiralRetryButton, useEarlierReplies } from "./admiral-ask-lines.js";
 import { AdmiralReportReplyButton } from "./admiral-report-reply.js";
@@ -36,7 +36,7 @@ import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
-import { openCommandBoard, setCommandBoardSelectedCardId } from "../../workspace/client/command-board/command-board-store.js";
+import { openCommandBoard, setCommandBoardSelectedCardId } from "../../flow/client/command-board-store.js";
 import { findAnyObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";

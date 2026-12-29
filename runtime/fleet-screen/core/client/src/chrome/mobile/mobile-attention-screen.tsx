@@ -6,7 +6,7 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 
 import { ObjectiveStatusIcon } from "../../../../../features/execution/client/components/objective-status-icon.js";
-import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
+import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";

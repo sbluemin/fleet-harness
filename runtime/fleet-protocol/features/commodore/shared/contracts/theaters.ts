@@ -1,6 +1,6 @@
 import type { CommodoreRunStatus, CommodoreStateView, CommodoreWorldState } from "./types.js";
-import type { CommodoreSidebarLayout } from "./sidebar-layout.js";
-import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
+import type { SidebarLayout } from "../../../workbench/shared/sidebar.js";
+import type { WorldAdmiralHat } from "../avatars.js";
 import type {
   WorldDistrictStyleVariant,
   WorldVillageBiome,
@@ -44,12 +44,8 @@ export interface CommodoreListResponse {
   readonly commodores: readonly ConsoleCommodoreSummary[];
   /** 좌측 목록 한 줄의 전체 순서 — 사령관과 TF id를 함께 든다. 두 목록을 이 순서로 섞어 그린다. */
   readonly order: readonly string[];
-  readonly sidebarLayout?: CommodoreSidebarLayout;
+  readonly sidebarLayout?: SidebarLayout;
 }
-export interface CommodoreSidebarResponse extends CommodoreListResponse { readonly createdSectionId?: string }
-/** 좌측 목록 한 줄 전체의 저장 순서 — 사령관과 TF id를 함께 든다. 키 이름은 기존 저장과 호환을 위해 둔다. */
-export interface CommodoreOrderInput { readonly commodoreIds: readonly string[] }
-export type CommodoreOrderResponse = CommodoreListResponse;
 export interface CommodoreCreateInput { readonly alias: string }
 export interface CommodoreCreateResponse { readonly commodoreId: string; readonly commodore: ConsoleCommodoreSummary }
 export interface CommodoreTheaterInput { readonly commodoreId: string; readonly theaterId: string }
@@ -72,7 +68,6 @@ export interface CommodoreWorldInput {
 export type CommodoreWorldResponse = CommodoreStateView & { readonly changed: boolean };
 export const COMMODORE_ROUTES = {
   list: "/api/v1/commodore/list",
-  order: "/api/v1/commodore/order",
   create: "/api/v1/commodore/create",
   addTheater: "/api/v1/commodore/theaters/add",
   removeTheater: "/api/v1/commodore/theaters/remove",

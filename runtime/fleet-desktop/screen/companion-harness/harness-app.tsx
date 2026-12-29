@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { WORLD_ADMIRAL_HATS, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { WORLD_ADMIRAL_HATS, type WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type {
   Companion3dRuntimeHandle,
   CompanionRenderPerfStats,

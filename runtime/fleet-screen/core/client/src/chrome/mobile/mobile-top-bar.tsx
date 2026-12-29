@@ -8,8 +8,8 @@ import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileDestination, useMobileBar, type MobileBarState } from "./mobile-store.js";
-import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
-import { ConversationPill } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
+import { useAvatarAccent } from "../../../../../features/commodore/client/avatars/avatar-accent.js";
+import { ConversationPill } from "../../../../../features/workbench/client/conversation/pill-takeover.js";
 
 const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "back" };
 

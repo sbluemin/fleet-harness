@@ -1,4 +1,4 @@
-import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
+import type { MobileBarMenuItem } from "../../../../../features/workbench/shared/pane.js";
 
 import type { useT } from "../../i18n/index.js";
 import type { ObjectiveRecord } from "../../integration/types.js";

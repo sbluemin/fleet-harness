@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -74,7 +75,7 @@ export function migrateCommodoreData(dataDir: string): CommodoreMigrationResult 
       if (canonical(marker.path) !== marker.path) throw new Error("invalid_marker_path");
       return marker;
     };
-    const entitiesRoot = path.join(root, "commodore");
+    const entitiesRoot = path.join(root, CONSOLE_DATA_DIRECTORIES.commodore);
     directory(root);
     if (!stat(entitiesRoot)) fs.mkdirSync(entitiesRoot, { mode: 0o700 });
     directory(entitiesRoot);

@@ -4,7 +4,7 @@ import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopu
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { requestCommodoreCreate } from "../commodore-create-modal.js";
-import { CommodoreIcon, TaskforceIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
+import { CommodoreIcon, TaskforceIcon } from "../../../workbench/client/sidebar/sidebar-menu-icons.js";
 import { requestTaskforceCreate } from "./taskforce.js";
 import { taskforceT } from "./i18n.js";
 

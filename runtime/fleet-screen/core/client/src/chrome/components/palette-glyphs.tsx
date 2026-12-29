@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 
-import { ArchiveGlyph } from "../../../../../features/workspace/client/components/archive-glyph.js";
+import { ArchiveGlyph } from "../../../../../features/objectives/client/archive/archive-glyph.js";
 import { TheWorldGlyph } from "../../../../../features/the-world/client/index.js";
 import type { PaletteCommandEntry, PaletteGlyphId } from "../../integration/palette-commands.js";
-import { CommandBoardGlyph } from "../../../../../features/workspace/client/components/command-board-glyph.js";
-import { TheaterGlyph } from "../../../../../features/workspace/client/components/theater-glyph.js";
-import { TaskforceIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
+import { CommandBoardGlyph } from "../../../../../features/flow/client/command-board-glyph.js";
+import { TheaterGlyph } from "../../../../../features/commodore/client/theaters/theater-glyph.js";
+import { TaskforceIcon } from "../../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
 
 /**
  * 팔레트 행·구역 글리프 한 벌. 16px 상자, 1.5px 선, 둥근 끝 — 시작 화면·상태 아이콘과 같은 굵기다.

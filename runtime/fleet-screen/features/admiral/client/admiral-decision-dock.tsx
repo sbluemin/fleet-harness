@@ -327,7 +327,7 @@ function AdmiralAskDecisionCard({
   return (
     <div
       ref={ref}
-      className="commodore-decision-card workspace-avatar-panel"
+      className="commodore-decision-card workbench-avatar-panel"
       tabIndex={-1}
       data-testid="admiral-decision-card"
       data-admiral-ask-id={item.ask.id}

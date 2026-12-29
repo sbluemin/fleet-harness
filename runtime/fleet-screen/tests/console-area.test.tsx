@@ -65,7 +65,7 @@ import {
   getSideBarState,
   setSideBarWidth,
   subscribeSideBarState,
-} from "../features/workspace/client/sidebar/objective-records-side-bar-store.js";
+} from "../features/workbench/client/sidebar/objective-records-side-bar-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1050,7 +1050,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const themeCss = readCss("core/client/src/styles/theme.css");
     const layoutCss = readCss("core/client/src/styles/layout.css");
     const componentsCss = readCss("core/client/src/styles/components.css");
-    const dockCss = readCss("features/workspace/client/conversation/conversation-dock.css");
+    const dockCss = readCss("features/workbench/client/conversation/conversation-dock.css");
     const tokens = collectCssTokens(themeCss, layoutCss);
 
     const popupRootProps = extractRuleProps(layoutCss, ".console-area-popup-root");

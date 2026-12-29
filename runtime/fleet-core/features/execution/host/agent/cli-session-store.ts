@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
@@ -284,9 +285,9 @@ export function createCliSessionStore(options: CliSessionStoreOptions): CliSessi
     : MAX_OWNED_ARTIFACTS;
   const runtimeRoot = (): string => {
     try {
-      return path.join(realpathSync.native(options.consoleDataDir), "agent-runtime");
+      return path.join(realpathSync.native(options.consoleDataDir), CONSOLE_DATA_DIRECTORIES.agentRuntime);
     } catch {
-      return path.resolve(options.consoleDataDir, "agent-runtime");
+      return path.resolve(options.consoleDataDir, CONSOLE_DATA_DIRECTORIES.agentRuntime);
     }
   };
   const storeDir = (): string => path.join(runtimeRoot(), "chat-sessions");

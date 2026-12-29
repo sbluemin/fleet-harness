@@ -121,7 +121,6 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
         seenFeatureTours: [],
         theme: "dark",
         language: "en",
-        sideBarDoubleClickOpen: false,
         lightMotion: false,
         avatarFuzz: 0.5,
         sidebarCommanderAvatar: true,
@@ -237,7 +236,7 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
       __resetConversationComposerFocusForTests,
       focusComposerDomElement,
       useRegisterStageComposer,
-    } = await import("../../workspace/client/conversation/conversation-composer-focus.js");
+    } = await import("../../workbench/client/conversation/conversation-composer-focus.js");
     const { FleetChromeRecoveryNote } = await import("../../browser/client/fleet-chrome-recovery-note.js");
     const { loadFleetChromeStatus } = await import("../../browser/client/fleet-chrome-card.js");
 
@@ -245,7 +244,7 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
     cleanups.push(() => testStorage.unbind());
     const settings = {
       consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: [], theme: "dark", language: "en",
-      sideBarDoubleClickOpen: false, lightMotion: false, avatarFuzz: 0.5, sidebarCommanderAvatar: true, sidebarHideCommanders: false,
+      lightMotion: false, avatarFuzz: 0.5, sidebarCommanderAvatar: true, sidebarHideCommanders: false,
       commodoreChatWidth: "full", lowerUnfocusedFrameRate: true, taskforceBubbleColor: false, uiFont: null,
       remoteAccess: { enabled: false },
     } as unknown as GlobalSettingsState;

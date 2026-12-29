@@ -8,7 +8,7 @@ import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, LOCAL_KEY_HEADER } from "@fleet
 import {
   COMPANION_APPEARANCE_INVALIDATED_HEADER,
   type CompanionAppearanceInvalidationKind,
-} from "@fleet-console/protocol/features/workspace/shared/avatars";
+} from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";

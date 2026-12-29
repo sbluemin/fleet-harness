@@ -1,6 +1,6 @@
 import { pluginRuntimeState } from "../../../../../features/execution/client/objective-activity.js";
-import { publishConversationClusters, publishConversationSubject } from "../../../../../features/workspace/client/conversation/conversation-slots.js";
-import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
+import { publishConversationClusters, publishConversationSubject } from "../../../../../features/workbench/client/conversation/conversation-slots.js";
+import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -13,7 +13,7 @@ import { standOn } from "../../integration/fleet-machines.js";
 import { selectNestedBody, focusObjective, getState } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
-import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
+import { MobileCommandBoard } from "../../../../../features/flow/client/command-board.js";
 import { openCommanderOnPhone } from "../../../../../features/commodore/client/board.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";

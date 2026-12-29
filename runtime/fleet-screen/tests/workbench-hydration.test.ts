@@ -7,8 +7,8 @@ import {
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import * as workbench from "../features/workspace/client/conversation/workbench/workbench-store.js";
-import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import * as workbench from "../features/workbench/client/conversation/workbench/workbench-store.js";
+import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workbench/shared/conversation";
 
 const key = "session:commodore:commodore:owner";
 const stored: WorkbenchLayout = {

@@ -3,7 +3,7 @@ import { isFleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrom
 
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
-import { ConversationStageComposerContext } from "../../workspace/client/conversation/conversation-composer-focus.js";
+import { ConversationStageComposerContext } from "../../workbench/client/conversation/conversation-composer-focus.js";
 
 /**
  * 플릿 크롬이 끊긴 자리에서 설정 → 브라우저로 가는 한 길.

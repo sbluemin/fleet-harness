@@ -5,8 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
-import type { MobileBarMenuItem, PaneContext } from "../../workspace/shared/pane.js";
-import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workspace/shared/rail.js";
+import type { MobileBarMenuItem, PaneContext } from "../../workbench/shared/pane.js";
+import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workbench/shared/rail.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 

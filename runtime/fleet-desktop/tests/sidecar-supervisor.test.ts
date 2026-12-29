@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -565,7 +566,7 @@ afterEach(async () => {
     expect(fs.existsSync(stalled), "the injected stall must hold the shutdown with the lock held").toBe(true);
     const failureEntries = (() => {
       try {
-        return fs.readFileSync(path.join(slot, "errors.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line) as { kind?: unknown; ts?: unknown }; } catch { return { kind: "unreadable" }; } });
+        return fs.readFileSync(path.join(slot, CONSOLE_DATA_FILES.failureLog), "utf8").split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line) as { kind?: unknown; ts?: unknown }; } catch { return { kind: "unreadable" }; } });
       } catch {
         return [];
       }

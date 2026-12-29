@@ -11,8 +11,8 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AgentEffort, ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
-import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
+import { registerContextRailProvider, type ContextRailProvider } from "../../workbench/client/conversation/context-rail/registry.js";
+import type { ContextRailExtraItem, ContextRailSession } from "../../workbench/shared/context-rail.js";
 import { measureOf } from "../../commodore/client/commodore-context.js";
 import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-composer-settings.js";
 import { useAdmiralDrawerMode } from "./admiral-panel-layout.js";
@@ -62,7 +62,7 @@ function ReportLevelPanel({ language }: { readonly language: AdmiralLanguage }) 
     }
   };
   return (
-    <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent}>
+    <div className="commodore-edge-panel workbench-avatar-panel" style={admiralAccent}>
       <div role="radiogroup" aria-label={t("admiral.reports.title")} aria-busy={saving}>
         {ADMIRAL_REPORT_LEVELS.map((level) => (
           <label key={level} className="admiral-report-option">
@@ -249,7 +249,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       panelTitle: ct("commodore.tasks.routines"),
       panelSubtitle: name,
       render: () => (
-        <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
+        <div className="commodore-edge-panel workbench-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
           {routines.some((routine) => routine.pausedOnPromotion) && (
             <p className="commodore-routines-hint">{t("admiral.routines.paused")}</p>
           )}

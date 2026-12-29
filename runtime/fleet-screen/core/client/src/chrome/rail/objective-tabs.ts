@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { RailPanelDescriptor } from "../../../../../features/workspace/shared/rail.js";
+import type { RailPanelDescriptor } from "../../../../../features/workbench/shared/rail.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 
 /**

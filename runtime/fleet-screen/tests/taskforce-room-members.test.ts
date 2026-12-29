@@ -16,7 +16,7 @@ vi.mock("../core/client/src/integration/fleet-machines.js", async () => {
 });
 vi.mock("../features/commodore/client/commodore-list.js", () => ({ readCommodoreList: (server: unknown = world.machines[0]) => world.lists.get(server) ?? world.lists.get(null), subscribeCommodoreList: () => () => undefined }));
 vi.mock("../features/commodore/client/taskforce/state.js", () => ({ readFarNames: () => world.farNames, subscribeTaskforces: () => () => undefined }));
-vi.mock("../features/workspace/client/avatar-events.js", () => ({ avatarBookOf: () => null, loadAvatarBookOf: async () => undefined }));
+vi.mock("../features/commodore/client/avatars/avatar-events.js", () => ({ avatarBookOf: () => null, loadAvatarBookOf: async () => undefined }));
 
 import { canJoinRoomOn, readRoomCommodores } from "../features/commodore/client/taskforce/room-members.js";
 

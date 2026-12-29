@@ -1,7 +1,7 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { createContext, useContext } from "react";
 
-import type { SideBarRowItem } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import type { SideBarRowItem } from "../../../../../features/workbench/client/sidebar/side-bar-cluster-row.js";
 import { useT } from "../../i18n/index.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { mobileObjectiveActions } from "./mobile-objective-menu.js";

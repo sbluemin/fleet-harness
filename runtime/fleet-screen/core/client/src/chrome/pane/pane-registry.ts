@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 
-import type { ClientExpandedSurfacesCapability } from "../../../../../features/workspace/shared/navigation-ports.js";
+import type { ClientExpandedSurfacesCapability } from "../../../../../features/workbench/shared/navigation-ports.js";
 import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { PaneContext, PaneDescriptor } from "../../../../../features/workspace/shared/pane.js";
-import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../../features/workspace/shared/rail.js";
+import type { PaneContext, PaneDescriptor } from "../../../../../features/workbench/shared/pane.js";
+import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../../features/workbench/shared/rail.js";
 
 import { useFeatureRegistry, type ResolvedRailEntry } from "../../integration/feature-registry-context.js";
 import { useConversationObjectiveTabPanels } from "../rail/objective-tabs.js";

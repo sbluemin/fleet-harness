@@ -2,10 +2,10 @@ import * as React from "react";
 import type { OpenUIEntityAvatarRenderer, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 import { openInDefaultOsBrowser } from "@fleet-console/link/core";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { LinkOpenCard, type LinkOpenAt } from "../../../browser/client/link-open-card.js";
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
-import { KeyedAvatar } from "../../../workspace/client/avatars.js";
+import { KeyedAvatar } from "../../../commodore/client/avatars/avatars.js";
 
 /** 콘솔 공용 사령관 아바타 렌더러 — OpenUI EntityCard("commodore:<uuid>") 및 승격 단추에 실제 사령관 아바타를 그린다. */
 export function renderOpenUIEntityAvatar(

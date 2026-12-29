@@ -1,7 +1,7 @@
 import { modeLabel, SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
+import type { ClientMobileObjectiveCapability } from "../../../../../features/workbench/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
@@ -22,8 +22,8 @@ import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { closeTopBackLayer } from "./mobile-back.js";
 import { pushMobileSheet, setMobileDestination, setMobileObjectiveMenu, useMobileObjectiveMenu } from "./mobile-store.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../pane/objective-body-pool.js";
-import { ConversationPillContext, useConversationPillHost } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
-import { useMobileContextRailScope } from "../../../../../features/workspace/client/conversation/context-rail/mobile.js";
+import { ConversationPillContext, useConversationPillHost } from "../../../../../features/workbench/client/conversation/pill-takeover.js";
+import { useMobileContextRailScope } from "../../../../../features/workbench/client/conversation/context-rail/mobile.js";
 import { openMobileCommanderSheet } from "./mobile-commander-sheet.js";
 import "./mobile-conversation.css";
 

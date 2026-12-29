@@ -1,7 +1,7 @@
 import type { RenderMarkdownOptions } from "@fleet-console/markdown/core";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
 import type { MarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
-import type { ClientNavigateCapability, FilePreview } from "../../../workspace/shared/navigation.js";
+import type { ClientNavigateCapability, FilePreview } from "../../../workbench/shared/navigation.js";
 
 import type { CommodoreFileTarget } from "../../shared/chat-renderer.js";
 

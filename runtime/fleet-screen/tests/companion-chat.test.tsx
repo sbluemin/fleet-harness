@@ -16,14 +16,14 @@ import {
   ADMIRAL_TALK_AWAY,
   stepAdmiralTalk,
   type AdmiralTalkEvent,
-} from "@fleet-console/protocol/features/workspace/shared/admiral-talk";
+} from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { findAnyObjective, subscribeObjective } from "../features/objectives/client/objectives-state.js";
-import { getConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
-import { isCommandBoardOpen } from "../features/workspace/client/command-board/command-board-store.js";
+import { isCommandBoardOpen } from "../features/flow/client/command-board-store.js";
 import { openUnifiedViewer, resetUnifiedViewer } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { mountScreen } from "../index.js";
 import type { CompanionChatHandle, CompanionChatTarget, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
@@ -176,7 +176,7 @@ beforeAll(async () => {
   await Promise.all([
     loadFeatureRegistry(),
     import("../core/client/src/app/screen-window-frame.js"),
-    import("../features/workspace/client/objective-records.js").then(({ preloadObjectiveRecordsDesktop }) => preloadObjectiveRecordsDesktop()),
+    import("../features/workbench/client/workbench.js").then(({ preloadObjectiveRecordsDesktop }) => preloadObjectiveRecordsDesktop()),
   ]);
 });
 
@@ -2085,7 +2085,6 @@ function makeGlobalSettingsState(
     consoleStaticPort: null,
     seenFeatureTours: ["commissioning", ...FEATURE_CARDS.map((card) => card.seenKey)],
     theme: "dark",
-    sideBarDoubleClickOpen: false,
     lightMotion: false,
     avatarFuzz: 1.05,
     sidebarCommanderAvatar: true,

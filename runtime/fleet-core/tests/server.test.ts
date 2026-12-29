@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -19,18 +20,17 @@ import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, 
 import { DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_LOCAL_KEY_ENV, DESKTOP_LOCAL_KEY_REQUIRED, DESKTOP_RESOURCE_ROOT_MARKER, DESKTOP_WINDOW_COMMAND_PATH, LOCAL_KEY_HEADER, formatDesktopResourceRootMarker } from "@fleet-console/protocol/desktop";
 import { deriveObjectiveLabel } from "../features/execution/host/agent/auto-name.js";
 import { createConsoleObservabilityStore } from "../features/execution/host/agent/observability-store.js";
-import { retireConsoleData } from "../core/host/bootstrap/retired-data.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import type { ObjectiveRecord } from "../features/objectives/host/records/objective-records-domain.js";
-import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/workspace/host/durable-state.js";
+import { STATE_VERSION, sanitizeDurableConsoleState, type DurableConsoleState } from "../features/objectives/host/records/durable-state.js";
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
-import { CONSOLE_SERVER_ID_FILE, ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
+import { ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
-import { canonicalizeTheaterPathSync, workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
-import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
+import { canonicalizeTheaterPathSync, workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
+import type { TheaterRegistration } from "../features/commodore/host/theaters/theater-domain.js";
 import { createChatUpgradeHandler } from "../features/execution/host/agent/chat-transport.js";
 import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
 
@@ -164,7 +164,7 @@ describe("console agent observability", () => {
       expect(denied.headers.get("allow")).toBe("GET, HEAD");
     }
 
-    const serverIdFile = path.join(fixture.fleetDataDir, "console", CONSOLE_SERVER_ID_FILE);
+    const serverIdFile = path.join(fixture.fleetDataDir, "console", CONSOLE_DATA_FILES.serverId);
     expect(fs.readFileSync(serverIdFile, "utf8").trim()).toBe(first.server.id);
     if (process.platform !== "win32") {
       expect(fs.statSync(serverIdFile).mode & 0o777).toBe(0o600);
@@ -200,17 +200,17 @@ describe("console agent observability", () => {
       beforeCreateServer: ({ fleetDataDir }) => {
         const consoleDir = path.join(fleetDataDir, "console");
         fs.mkdirSync(consoleDir, { recursive: true, mode: 0o700 });
-        fs.writeFileSync(path.join(consoleDir, CONSOLE_SERVER_ID_FILE), "", { mode: 0o600 });
+        fs.writeFileSync(path.join(consoleDir, CONSOLE_DATA_FILES.serverId), "", { mode: 0o600 });
       },
     });
     const recoveredContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), recovered.endpoint))).json() as { server: { id: string } };
     expect(recoveredContract.server.id).toMatch(uuidPattern);
-    const recoveredFile = path.join(recovered.fleetDataDir, "console", CONSOLE_SERVER_ID_FILE);
+    const recoveredFile = path.join(recovered.fleetDataDir, "console", CONSOLE_DATA_FILES.serverId);
     expect(fs.readFileSync(recoveredFile, "utf8").trim()).toBe(recoveredContract.server.id);
 
     const corruptDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-server-id-"));
     tempDirs.push(corruptDir);
-    const corruptFile = path.join(corruptDir, CONSOLE_SERVER_ID_FILE);
+    const corruptFile = path.join(corruptDir, CONSOLE_DATA_FILES.serverId);
     fs.writeFileSync(corruptFile, "not-a-uuid\n", { mode: 0o600 });
     const repaired = ensureConsoleServerId(corruptDir);
     expect(repaired).toMatch(uuidPattern);
@@ -224,7 +224,7 @@ describe("console agent observability", () => {
     // 배타 생성(wx) 경합(EEXIST)에서는 먼저 기록된 정상 UUID를 그대로 읽고 덮어쓰지 않는다.
     const raceDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-server-id-race-"));
     tempDirs.push(raceDir);
-    const raceFile = path.join(raceDir, CONSOLE_SERVER_ID_FILE);
+    const raceFile = path.join(raceDir, CONSOLE_DATA_FILES.serverId);
     const winnerId = "11111111-2222-4333-8444-555555555555";
     const originalWrite = fs.writeFileSync;
     const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
@@ -475,8 +475,7 @@ describe("console agent observability", () => {
         const objectivesDir = path.join(entities.dirOf(ownerId)!, "objectives");
         fs.mkdirSync(objectivesDir, { recursive: true });
         const cwd = fs.realpathSync.native(objectivesDir);
-        const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
-        const storage = createObjectiveStorage({ directory, stateStore, owners: () => [{ directory: objectivesDir, commodoreId: ownerId, legacyTheaterId: workspaceHash(cwd), legacyCwd: cwd, theaterIdOf: (value: string) => workspaceHash(value) }] });
+        const storage = createObjectiveStorage({ directory, owners: () => [{ directory: objectivesDir, commodoreId: ownerId, legacyTheaterId: workspaceHash(cwd), legacyCwd: cwd, theaterIdOf: (value: string) => workspaceHash(value) }] });
         storage.load();
         storage.save({ version: STATE_VERSION, objectiveRecords: [] });
         storage.board.save(ownerId, { id: "11111111-1111-4111-8111-111111111111", cwd, commodoreId: ownerId, theaterId: workspaceHash(cwd), pending: true, title: "Owned objective", rank: 0, note: "", enlisted: true, missions: [], session: { sessionName: "owned-1-cmdr" }, ts: { createdAt: 1, updatedAt: 1 } });
@@ -531,8 +530,7 @@ describe("console agent observability", () => {
         write(stateFile, { ...JSON.parse(fs.readFileSync(stateFile, "utf8")), alias: "Delete exactly" });
         const records = (id: string, commodoreId = owner): ObjectiveRecord => ({ id, commodoreId, theaterId: workspaceHash(theater), cwd: theater, title: id, ts: { createdAt: 1, updatedAt: 1 }, restoredDormant: true, session: { harness: "claude-code" } });
         const active = { ...records(activeId), sessions: [{ id: childId, ts: { createdAt: 1, updatedAt: 1 }, restoredDormant: true, session: { harness: "claude-code" } }] };
-        const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
-        const storage = createObjectiveStorage({ directory, stateStore, owners: () => [owner, keptOwner].map((id) => ({ commodoreId: id, directory: path.join(entities.dirOf(id)!, "objectives"), legacyCwd: theater, legacyTheaterId: workspaceHash(theater), theaterIdOf: workspaceHash })) });
+        const storage = createObjectiveStorage({ directory, owners: () => [owner, keptOwner].map((id) => ({ commodoreId: id, directory: path.join(entities.dirOf(id)!, "objectives"), legacyCwd: theater, legacyTheaterId: workspaceHash(theater), theaterIdOf: workspaceHash })) });
         storage.load();
         storage.save({ version: STATE_VERSION, objectiveRecords: [active, records(keptId, keptOwner)],
           deletionTombstones: [{ deletionId: "closed-tombstone", kind: "objectiveRecord", targetId: closedId, objectiveRecord: records(closedId), deletedAt: Date.now(), expiresAt: Date.now() + 60_000 }],
@@ -571,12 +569,11 @@ describe("console agent observability", () => {
       expect(fs.existsSync(ownerDirectory)).toBe(false);
       expect(fs.readFileSync(path.join(theater, ".fleet", "worktrees", "kept", "marker"), "utf8")).toBe(JSON.stringify("keep worktree"));
       expect(fs.readFileSync(keptFile, "utf8")).toBe(keptBefore);
-      const settings = JSON.parse(fs.readFileSync(path.join(directory, "settings.json"), "utf8"));
-      expect(settings.commodoreOrder).toEqual([keptOwner]);
-      expect(settings.commodoreSidebar).toEqual({ sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
-      const avatars = JSON.parse(fs.readFileSync(path.join(directory, "avatars.json"), "utf8")).avatars;
+      const workbench = JSON.parse(fs.readFileSync(path.join(directory, "workbench.json"), "utf8"));
+      expect(workbench.sidebar).toEqual({ order: [keptOwner], sections: [{ id: activeId, name: "Kept section", collapsed: true }], membership: { [keptOwner]: activeId }, unsectionedCollapsed: false });
+      const avatars = JSON.parse(fs.readFileSync(path.join(directory, "commodore", "avatars.json"), "utf8")).avatars;
       expect(Object.keys(avatars).sort()).toEqual([`objective:${keptId}`, `theater:commodore:${keptOwner}`].sort());
-      expect(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, "conversation-workbench.json"), "utf8")).layouts)).toEqual([`session:commodore:commodore:${keptOwner}`]);
+      expect(Object.keys(workbench.conversations)).toEqual([`session:commodore:commodore:${keptOwner}`]);
       const put = (route: string, body: unknown) => fetch(new URL(`api/v1/${route}`, fixture.endpoint), { method: "PUT", headers: { Origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const lateAvatar = await put("avatars", { mode: "claim", entries: [{ key: `theater:commodore:${owner}`, base: 1 }, { key: `objective:${activeId}`, base: 1 }] });
       expect((await lateAvatar.json() as { avatars: unknown }).avatars).toEqual(avatars);
@@ -645,7 +642,7 @@ describe("console agent observability", () => {
     const release = createDeferred<void>();
     fleetAdmiralMock.startupGate = async () => { entered.resolve(); await release.promise; };
     const deps = { port: 0, dataDir: fleetDataDir, release: { channel: "local" as const, version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } };
-    // 바로 앞 위치의 사용자 설정을 먼저 옮기고 옛 트리 전체를 걷는다. 사용자 스킬은 경계 밖이다.
+    // 옛 설정 모양은 기능보다 먼저 바꾼다. 맨 위 `plugins/`와 사용자 스킬은 건드리지 않는다.
     const retiredData = path.join(consoleDir, "plugins");
     const retiredFile = path.join(retiredData, "skills", "cli", "node_modules", "skills", "package.json");
     const siblingFile = path.join(consoleDir, "plugins", "retired-feature", "workspace", "keep.txt");
@@ -663,8 +660,8 @@ describe("console agent observability", () => {
     void starting.catch(() => {});
     try {
       await entered.promise;
-      expect(fs.existsSync(retiredData)).toBe(false);
-      expect(fs.existsSync(siblingFile)).toBe(false);
+      expect(fs.existsSync(retiredFile)).toBe(true);
+      expect(fs.existsSync(siblingFile)).toBe(true);
       const migratedSettings = JSON.parse(fs.readFileSync(path.join(consoleDir, "settings.json"), "utf8"));
       expect(migratedSettings).toMatchObject({ quota: { toolbarProviders: ["claude"] } });
       expect(migratedSettings).not.toHaveProperty("plugins");
@@ -714,26 +711,6 @@ describe("console agent observability", () => {
       await starting.catch(() => {});
       fleetAdmiralMock.startupGate = null;
     }
-  });
-
-  it("never follows retired-data symlinks during reclamation", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-retire-links-"));
-    tempDirs.push(dir);
-    const outside = path.join(dir, "outside");
-    const data = path.join(dir, "console");
-    const old = path.join(data, "plugins");
-    fs.mkdirSync(outside);
-    fs.mkdirSync(data);
-    fs.writeFileSync(path.join(outside, "settings.json"), "keep");
-    fs.symlinkSync(outside, old, "dir");
-    retireConsoleData(data);
-    expect(fs.lstatSync(old).isSymbolicLink()).toBe(true);
-    fs.unlinkSync(old);
-    fs.mkdirSync(old);
-    fs.symlinkSync(outside, path.join(old, "retired"), "dir");
-    retireConsoleData(data);
-    expect(fs.existsSync(old)).toBe(false);
-    expect(fs.readFileSync(path.join(outside, "settings.json"), "utf8")).toBe("keep");
   });
 
   it("starts on a fresh dynamic port when the update resume port is already taken", async () => {
@@ -1349,7 +1326,7 @@ describe("console static and terminal ticket boundary", () => {
     const listing = await post<{ commodores: unknown[] }>("commodore/list", {});
     expect(listing.commodores).toEqual(expect.arrayContaining([expect.objectContaining({ commodoreId: freshId, theaters: [] })]));
     expect(JSON.stringify(listing)).not.toContain(realpath);
-    expect(JSON.parse(fs.readFileSync(path.join(fixture.fleetDataDir, "console", "state.json"), "utf8"))).not.toHaveProperty("objectiveRecords");
+    expect(fs.existsSync(path.join(fixture.fleetDataDir, "console", "state.json"))).toBe(false);
   });
 
   it("adds a granted Theater without changing terminal trust even for clients sending legacy consent", async () => {
@@ -1582,8 +1559,7 @@ function seedDurableObjectives(fleetDataDir: string, theater: TheaterRegistratio
   const ownerFile = path.join(entities.dirOf(ownerId)!, "state.json");
   const ownerState = JSON.parse(fs.readFileSync(ownerFile, "utf8"));
   fs.writeFileSync(ownerFile, JSON.stringify({ ...ownerState, theaters: [theater, ...additionalTheaters].map((row) => ({ path: row.realpath })) }));
-  const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: path.join(directory, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
-  const storage = createObjectiveStorage({ directory, stateStore, owners: () => [{ directory: path.join(entities.dirOf(ownerId)!, "objectives"), commodoreId: ownerId, legacyTheaterId: theater.id, legacyCwd: theater.realpath, theaterIdOf: (cwd: string) => workspaceHash(cwd) }] });
+  const storage = createObjectiveStorage({ directory, owners: () => [{ directory: path.join(entities.dirOf(ownerId)!, "objectives"), commodoreId: ownerId, legacyTheaterId: theater.id, legacyCwd: theater.realpath, theaterIdOf: (cwd: string) => workspaceHash(cwd) }] });
   storage.load();
   storage.save({ version: STATE_VERSION, objectiveRecords: objectiveRecords.map((node) => ({ ...node, ...(typeof node.cwd === "string" ? { cwd: fs.realpathSync.native(node.cwd) } : {}), commodoreId: ownerId })) });
   return storage;
@@ -1652,7 +1628,7 @@ async function seedClaudeAccount(dir: string, consoleDataDir: string): Promise<s
     "",
   ].join("\n"), { mode: 0o755 });
   vi.stubEnv("CLAUDE_BIN", fakeClaude);
-  const accounts = createRuntimeAccountStore(createProviderAuthService({ dataDir: consoleDataDir }));
+  const accounts = createRuntimeAccountStore(createProviderAuthService({ authPath: path.join(consoleDataDir, CONSOLE_DATA_FILES.modelAuth) }));
   const email = "agent@fixture.invalid";
   const row = { ...newRuntimeAccount(true), email, identity: accountIdentity(email) };
   await accounts.save("claude", await accounts.list("claude"), [row], row.id);

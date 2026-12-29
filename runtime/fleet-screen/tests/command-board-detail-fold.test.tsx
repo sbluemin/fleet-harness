@@ -12,14 +12,14 @@ import {
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
-import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
-import { CommandBoardCardSheet } from "../features/workspace/client/command-board/command-board-card-sheet.js";
-import type { CommandBoardCardItem } from "../features/workspace/client/command-board/command-board-data.js";
+import { CommandBoardStage } from "../features/flow/client/command-board.js";
+import { CommandBoardCardSheet } from "../features/flow/client/command-board-card-sheet.js";
+import type { CommandBoardCardItem } from "../features/flow/client/command-board-data.js";
 import {
   OBJECTIVE_DETAIL_FOLD_KEY,
   foldEntryKey,
   readFoldOverrides,
-} from "../features/workspace/client/command-board/command-board-detail-fold.js";
+} from "../features/flow/client/command-board-detail-fold.js";
 
 const COMMODORE = "cmd-fold";
 

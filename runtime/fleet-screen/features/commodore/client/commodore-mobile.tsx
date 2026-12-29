@@ -1,6 +1,8 @@
+import { useSidebarLayout } from "../../workbench/client/sidebar/sidebar-state.js";
+import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-conversation.js";
 import { ShareStackHost } from "../../../foundation/share-card/index.js";
-import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
+import { useMobileContextRailScope } from "../../workbench/client/conversation/context-rail/mobile.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { openCommanderOnPhone, openOwnedObjectiveOnPhone } from "./board.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
@@ -9,14 +11,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { Translate } from "@fleet-console/i18n";
-import type { ClientMobileBarCapability, PaneContext } from "../../workspace/shared/pane.js";
-import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } from "../../workspace/shared/rail.js";
+import type { ClientMobileBarCapability, PaneContext } from "../../workbench/shared/pane.js";
+import type { RailEntryDestinationTrailing, RailEntryDestinationTrailingValue } from "../../workbench/shared/rail.js";
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreMobileSessions } from "./deps.js";
 import { actionFailureWord, errorWord } from "./commodore-chat.js";
@@ -31,8 +33,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-pane
 import { CommodoreMapGlyph } from "./commodore-map/map-toggle.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { clockTime, nextRoutineWord, useCommodoreMongleState } from "./commodore-header.js";
-import { useCommodoreList, useCommodoreSidebarLayout, useMobileCommodoreSelection } from "./commodore-list.js";
-import { commodoreSectionName } from "./sidebar-sections.js";
+import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
@@ -247,7 +248,7 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
   const [failure, setFailure] = useState<string | null>(null);
   const shownFailure = failure ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
   const mongle = useCommodoreMongleState(commodoreId ?? "");
-  const sidebarLayout = useCommodoreSidebarLayout();
+  const sidebarLayout = useSidebarLayout();
   const commodoreSection = commodoreId ? commodoreSectionName(sidebarLayout, commodoreId) : null;
   const mapMode = useCommodoreMapMode(commodoreId);
   // 사령관 대화 화면(세부가 아닌 동안)의 대화 머리에 컨텍스트 칩이 선다.

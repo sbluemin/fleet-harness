@@ -1,5 +1,5 @@
-import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useMongleLook } from "../../workspace/client/avatar-events.js";
+import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { useMongleLook } from "../../commodore/client/avatars/avatar-events.js";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";

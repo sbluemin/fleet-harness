@@ -2,15 +2,15 @@ import { objectiveProgress } from "@fleet-console/protocol/features/objectives/s
 import { SwarmGlyph } from "../../../../../objectives/client/swarm-glyph.js";
 import * as React from "react";
 
-import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../../../../../core/client/src/i18n/index.js";
-import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
-import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
-import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
-import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
-import type { ContextRailExtraItem, ContextRailMeasure, ContextRailSession } from "../../../../../workspace/shared/context-rail.js";
+import { useAvatarAccent } from "../../../../../commodore/client/avatars/avatar-accent.js";
+import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../commodore/client/avatars/avatars.js";
+import { useConversationClusters } from "../../../../../workbench/client/conversation/conversation-slots.js";
+import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workbench/client/conversation/context-rail/registry.js";
+import { contextSources } from "@fleet-console/protocol/features/execution/shared/context-origin";
+import type { ContextRailExtraItem, ContextRailMeasure, ContextRailSession } from "../../../../../workbench/shared/context-rail.js";
 import {
   isCommanderObjectivePanelVisible,
   toggleCommanderObjectivePanel,
@@ -19,7 +19,7 @@ import {
 } from "../../../../../commodore/client/commodore-objective-panel-store.js";
 import { CommodorePanelHostContext } from "../../../../../commodore/client/commodore-panel-host.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
-import { InPlaceNavigationContext } from "../../../../../workspace/client/conversation/in-place-navigation.js";
+import { InPlaceNavigationContext } from "../../../../../workbench/client/conversation/in-place-navigation.js";
 import { livePersonHolds } from "../../../../../objectives/client/board-commodore.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../../../objectives/client/unified-detail-nav.js";

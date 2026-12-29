@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -35,8 +36,7 @@ import { createCommodoreOwnership } from "../features/commodore/host/ownership.j
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { createConsoleDurableStateStore } from "../features/workspace/host/durable-state.js";
-import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { workspaceHash } from "../features/commodore/host/theaters/theater-domain.js";
 
 interface RecordedFrame {
   readonly event: string;
@@ -766,17 +766,16 @@ describe("presence real WebSocket boundary", () => {
     const ownership = createCommodoreOwnership({
       fleetDataDir: dataRoot,
       consoleDataDir,
+      consoleFile: (name) => path.join(consoleDataDir, CONSOLE_DATA_FILES[name]),
       resolveCommodoreTheaterPath: () => null,
       listCommodoreTheaters: () => [],
       resolveObjectiveOwner: () => null,
       canonicalizeTheaterPath: (cwd) => cwd,
       workspaceHash,
-      ensureWorkspaceDirectory: (cwd) => ({ path: cwd, id: workspaceHash(cwd) }),
       withDirectoryLock: (_lockDir, run) => run(),
     });
     const archive = createObjectiveStorage({
       directory: consoleDataDir,
-      stateStore: createConsoleDurableStateStore({ paths }),
       owners: ownership.objectives,
     });
     archive.load();

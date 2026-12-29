@@ -48,6 +48,10 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     write(`${old}/server-id`, "server\n");
     write(`${old}/settings.json`, JSON.stringify({ general: { remoteAccess: { enabled: true, listenPort: { mode: "auto" } } } }, null, 2));
     for (const file of STAYS) write(`${old}/${file}`, `{"at":"${old}"}`);
+    // One Console may hold files of the old layout and of the current one.
+    write(`${old}/auth.json`, JSON.stringify({ home: `${old}/agent-runtime` }));
+    write(`${old}/models/auth.json`, JSON.stringify({ home: `${old}/agent-runtime` }));
+    write(`${old}/commodore/approvals.json`, JSON.stringify({ requests: [{ payload: { cwd: work } }] }));
     write(`${old}/taskforce/room/ledger.jsonl`, `{"text":"${work}"}\n`);
     write(`${work}/goal/objective.json`, JSON.stringify({ cwd: work, theaterId: digest(work).slice(0, 12), note: `see ${work}/goal/shared/a.md, not ${old}-other/x` }, null, 2));
     write(`${work}/goal/chat-goal.jsonl`, `${JSON.stringify({ at: 1, event: { kind: "text", text: `[a](${work}/goal/shared/a.md)` } })}\n{"at":2,"cut`);
@@ -75,7 +79,9 @@ describe.skipIf(process.platform === "win32")("fleet relocation", () => {
     const workNow = `${now}/commodore/one/objectives`;
     const account = `${now}/agent-runtime/claude/accounts/a`;
     const goal = JSON.parse(fs.readFileSync(`${workNow}/goal/objective.json`, "utf8")) as Record<string, string>;
-    expect(fs.readdirSync(now).sort()).toEqual(["agent-runtime", "commodore", "server-id", "settings.json", "taskforce"]);
+    expect(fs.readdirSync(now).sort()).toEqual(["agent-runtime", "auth.json", "commodore", "models", "server-id", "settings.json", "taskforce"]);
+    for (const file of ["auth.json", "models/auth.json"]) expect(JSON.parse(fs.readFileSync(`${now}/${file}`, "utf8"))).toEqual({ home: `${now}/agent-runtime` });
+    expect(JSON.parse(fs.readFileSync(`${now}/commodore/approvals.json`, "utf8"))).toEqual({ requests: [{ payload: { cwd: workNow } }] });
     // Its remote access was known under an identity that stayed behind.
     expect(JSON.parse(fs.readFileSync(`${now}/settings.json`, "utf8"))).toMatchObject({ general: { remoteAccess: { enabled: false } } });
     expect(goal).toEqual({ cwd: workNow, theaterId: digest(workNow).slice(0, 12), note: `see ${workNow}/goal/shared/a.md, not ${old}-other/x` });

@@ -7,7 +7,7 @@ import {
   sanitizeCommodoreDistrictNotes,
   sanitizeCommodoreDistrictStyles,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { isWorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isWorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
 /** 손상되거나 잘못된 `world` 필드는 필드별로 안전 폴백해 기존 사령관 상태와 다른 정상 필드를 보존한다. 산타모자는 절대 허용하지 않는다. */
 function sanitizeCommodoreWorld(raw: unknown): CommodoreWorldState | undefined {

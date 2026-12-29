@@ -1,7 +1,7 @@
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties } from "react";
 
-import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
+import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
 import type { WorldForegroundContext } from "../shared/world-types.js";
 import type { TheWorldBootstrapDeps, TheWorldClientDeps } from "./deps.js";
 import "./portal-entry.css";

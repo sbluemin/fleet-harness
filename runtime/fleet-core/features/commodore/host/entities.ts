@@ -36,6 +36,7 @@ export type CommodoreTheaterLink = z.infer<typeof commodoreTheatersSchema>[numbe
 export function createCommodoreEntities(root: string, theaterIdOf: (canonicalPath: string) => string) {
   const links = new Map<string, readonly CommodoreTheaterLink[]>();
   const reverse = new Map<string, Set<string>>();
+  let unreadable = false;
   const bind = (theaterId: string, id: string): void => {
     const ids = reverse.get(theaterId) ?? new Set<string>();
     ids.add(id); reverse.set(theaterId, ids);
@@ -49,6 +50,7 @@ export function createCommodoreEntities(root: string, theaterIdOf: (canonicalPat
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(root).isSymbolicLink()) throw new Error("commodore_root_invalid");
   const base = fs.realpathSync.native(root);
+  // 같은 폴더에 사령관 전체가 함께 쓰는 파일도 산다. 사령관은 폴더만이다.
   const warn = (id: string, code: string) => console.warn(`[commodore] entity ${id}: ${code}`);
   const dirOf = (id: string): string | null => {
     if (!COMMODORE_ID.test(id) || !links.has(id)) return null;
@@ -68,6 +70,7 @@ export function createCommodoreEntities(root: string, theaterIdOf: (canonicalPat
       else warn(entry.name, "invalid_staging_directory");
       continue;
     }
+    if (entry.isFile()) continue;
     if (!COMMODORE_ID.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) { warn(entry.name, "invalid_directory"); continue; }
     const dir = path.join(base, entry.name);
     try {
@@ -77,7 +80,7 @@ export function createCommodoreEntities(root: string, theaterIdOf: (canonicalPat
       const state = commodoreEntitySchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
       // 저장 좌표는 보존한다. 사라졌거나 symlink로 교체된 폴더는 조회/실행 경계에서 unavailable이며 사령관 자체를 숨기지 않는다.
       replaceTheatersInIndex(entry.name, state.theaters);
-    } catch { warn(entry.name, "unreadable_state"); }
+    } catch { unreadable = true; warn(entry.name, "unreadable_state"); }
   }
   const canonical = (theater: string) => fs.realpathSync.native(theater);
   const nativeOf = (theater: string): string | null => { try { return fs.realpathSync.native(theater); } catch { return null; } };
@@ -102,6 +105,8 @@ export function createCommodoreEntities(root: string, theaterIdOf: (canonicalPat
       return staging;
     },
     ids: () => [...links.keys()],
+    /** 상태를 읽지 못해 목록에서 빠진 사령관이 있는가. */
+    hasUnreadable: () => unreadable,
     locateAll,
     locate: (candidate: string) => unique(locateAll(candidate)),
     bind,

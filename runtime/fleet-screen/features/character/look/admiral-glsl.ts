@@ -1,5 +1,5 @@
 import type { AdmiralStarState, WorldAdmiralCape, WorldAdmiralHat } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 
 import {
   ADMIRAL_COAT_GLSL,

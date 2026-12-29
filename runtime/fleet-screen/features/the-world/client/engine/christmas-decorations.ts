@@ -22,7 +22,7 @@ import {
   type WorldVillageSpec,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { BROOK_BRIDGES, distanceToBrookEdge } from "./brook-geometry.js";
 import { WORLD_BOUND_RADIUS } from "./world-scale.js";
 import {

@@ -1,9 +1,9 @@
-import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { getScreenStorage, hasScreenStorage } from "../runtime/screen-runtime.js";
-import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
+import { COMMISSIONING_SEEN_KEY, rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
@@ -44,8 +44,7 @@ const THEME_HINT_STORAGE_KEY = "fleet-console.theme-hint";
 const RETIRED_LAST_DARK_THEME_STORAGE_KEY = "fleet-console.last-dark-theme";
 // 서버 seenFeatureTours로 일방향 승격하기 위한 legacy migration 읽기·삭제 전용 키다. 새 값은 쓰지 않는다.
 const COMMISSIONING_SEEN_STORAGE_KEY = "fleet-console.commissioningSeen";
-// 최초 설정 가이드의 시청 키 — 닫힐 때 seenFeatureTours에 쌓여 다음 실행에 다시 서지 않는다.
-export const COMMISSIONING_SEEN_KEY = "commissioning";
+export { COMMISSIONING_SEEN_KEY };
 
 const NOTIFICATION_PREFERENCES_STORAGE_KEY = "fleet-console.notificationPreferences";
 const NOTIFICATION_PREFERENCES_VERSION = 1;

@@ -3,8 +3,8 @@ import type { ServerStore } from "../runtime/server-store.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { createObjectivesClient } from "../../../../features/objectives/client/index.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
-import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
-import type { FloatingWidgetDescriptor } from "../../../../features/workspace/shared/floating.js";
+import type { ExpandedSurfaceDescriptor } from "../../../../features/workbench/shared/expanded-surface.js";
+import type { FloatingWidgetDescriptor } from "../../../../features/workbench/shared/floating.js";
 import type { NotificationKindDescriptor } from "../../../../features/execution/shared/notifications.js";
 import type { ArchiveSectionDescriptor } from "../../../../features/execution/shared/archive-surfaces.js";
 import type {
@@ -16,15 +16,15 @@ import type {
   SidebarTopEntryDescriptor,
   StageViewDescriptor,
   PersistentComponentDescriptor,
-} from "../../../../features/workspace/shared/surface-contracts.js";
+} from "../../../../features/workbench/shared/surface-contracts.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ObjectiveKindDescriptor } from "../../../../features/execution/shared/client-contract.js";
-import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
-import type { ConversationSurfaceDescriptor } from "../../../../features/workspace/shared/conversation-surfaces.js";
-import type { PaneDescriptor } from "../../../../features/workspace/shared/pane.js";
-import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../features/workspace/shared/rail.js";
+import type { ClientFeatureDescriptor } from "../../../../features/workbench/shared/feature-surfaces.js";
+import type { ConversationSurfaceDescriptor } from "../../../../features/workbench/shared/conversation-surfaces.js";
+import type { PaneDescriptor } from "../../../../features/workbench/shared/pane.js";
+import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../features/workbench/shared/rail.js";
 import type { SettingsSectionDescriptor } from "../../../../features/settings/shared/types.js";
-import type { TheaterInboxSectionDescriptor } from "../../../../features/workspace/shared/theater-inbox.js";
+import type { TheaterInboxSectionDescriptor } from "../../../../features/commodore/shared/theater-inbox.js";
 import type { TheWorldClient } from "../../../../features/the-world/client/index.js";
 
 /** 레지스트리가 읽은 플러그인 대화 — 그 대화를 낸 플러그인 id 를 함께 쥔다. */

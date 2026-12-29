@@ -10,12 +10,12 @@ import {
   type AdmiralStateView,
   type AdmiralTask,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { ChatGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
 import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
-import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
-import { KeyedAvatar } from "../../workspace/client/avatars.js";
+import { useAvatarToneOf } from "../../commodore/client/avatars/avatar-accent.js";
+import { KeyedAvatar } from "../../commodore/client/avatars/avatars.js";
 import { TaskforceStack } from "../../commodore/client/taskforce/taskforce-stack.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";

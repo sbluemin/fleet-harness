@@ -19,7 +19,7 @@ import type { PrStatusService } from "./pr-status.js";
 import { encodeSharedFilename, inspectShared, isSharedText, isUnsafeSharedPath, listSharedFolder, openSharedFile, sameSharedFile, SHARED_HEAD_BYTES, UnknownSharedFile } from "./shared-folder.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
-import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
+import { ObjectiveArchiveError } from "./archive/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, MAX_RETURN_ANNOTATION, OBJECTIVE_MODES_LIMIT, PERSON_HOLD_TARGETS, type ExecutionMode, type Objective, type ObjectiveModesResponse } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
@@ -63,7 +63,7 @@ const composerContextReferenceSchema = z.discriminatedUnion("kind", [
 const contextReferencesSchema = z.array(composerContextReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional();
 
 export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store), prStatus?: PrStatusService): readonly ObjectiveRoute[] {
-  const receipts = createSendReceipts(ctx.paths.consoleDataDir, "objectives");
+  const receipts = createSendReceipts(ctx.paths.consoleFile("objectivesSendReceipts"), "objectives");
   const actions = createObjectiveActions(ctx, store, launch, "human");
   const checkComputer = (req: http.IncomingMessage) => () => computerReferenceAllowed(ctx.composerTools, req);
   const { unlessBusy, steerable, edited } = actions;

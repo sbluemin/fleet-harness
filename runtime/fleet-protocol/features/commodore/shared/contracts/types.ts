@@ -2,14 +2,14 @@ import type { ExecutionMode } from "../../../objectives/shared/execution-mode.js
 import type { ComposerToolReference } from "../../../execution/shared/conversation/references.js";
 import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
-import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
+import type { WorldAdmiralHat } from "../avatars.js";
 import type {
   WorldDistrictStyleVariant,
   WorldVillageBiome,
   WorldVillageEmblem,
   WorldVillageLandmark,
 } from "../../../the-world/shared/world-state-contract.js";
-import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
+import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "../../../execution/shared/context-origin.js";
 
 /**
  * 사령관(Commodore) — UUID마다 하나, Console feature가 소유하는 자율 운영 상태의 브라우저 투영.

@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ensureSafeDirectory, NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra";
-
-export const CONSOLE_SERVER_ID_FILE = "server-id";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 
 const SERVER_ID_MODE = 0o600;
 const MAX_SERVER_ID_BYTES = 128;
@@ -23,7 +22,7 @@ type ExistingServerId =
  * - 빈 파일·깨진 파일은 기동을 막지 않고 새 UUID로 원자 교체(`writeAtomicSync`, 0600)한다.
  */
 export function ensureConsoleServerId(consoleDataDir: string): string {
-  const filePath = path.join(consoleDataDir, CONSOLE_SERVER_ID_FILE);
+  const filePath = path.join(consoleDataDir, CONSOLE_DATA_FILES.serverId);
 
   const existing = readExistingServerId(filePath);
   if (existing.kind === "valid") return existing.id;
