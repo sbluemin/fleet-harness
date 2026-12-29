@@ -885,6 +885,19 @@ function applyBuildingShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
         `#include <common>\nuniform float uNight;\nuniform float uSnow;\nvarying vec2 vSurface;\nvarying float vBuildingBaseY;\n${GLB_WORLD_NOISE_GLSL}`,
       )
       .replace(
+        "#include <map_fragment>",
+        /* glsl */ `
+        #ifdef USE_MAP
+          // 줄눈이 있는 큰 석재는 그림의 균열과 얼룩을 옅게 남긴다.
+          vec3 unpainted = diffuseColor.rgb;
+          #include <map_fragment>
+          if (vSurface.x > 1.5 && vSurface.x < 2.5) {
+            diffuseColor.rgb = mix(unpainted, diffuseColor.rgb, 0.24);
+          }
+        #endif
+        `,
+      )
+      .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
