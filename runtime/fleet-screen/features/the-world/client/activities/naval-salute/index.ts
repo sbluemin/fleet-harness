@@ -4,7 +4,7 @@ import {
   pickActivityText, type WorldActivityActionContext, type WorldActivityDefinition,
   type WorldChallengeProgress, type WorldRideHandle,
 } from "../activity-contract.js";
-import { SaluteRound } from "./range.js";
+import { DUEL_SHELLS, SaluteRound } from "./range.js";
 import { createSaluteStage, SALUTE_FOV } from "./stage.js";
 
 const { pier } = NAVAL_BASE_LAYOUT;
@@ -40,9 +40,15 @@ function progress(s: SaluteRound): WorldChallengeProgress {
     };
   }
   const seconds = Math.ceil(s.counter);
+  const left = s.limit - s.fired;
+  const danger = s.incoming ? { ko: "유령선이 쐈어요!", en: "Incoming!" }
+    : { ko: `반격까지 ${seconds}초`, en: `Counter in ${seconds}s` };
+  const status = s.reload > 0 ? { ko: "장전 중", en: "Reloading" } : { ko: "명중하면 저지", en: "Hit to interrupt" };
   return {
-    goal: s.incoming ? { ko: "유령선이 쐈어요!", en: "Incoming fire!" }
-      : { ko: `반격까지 ${seconds}초 · 명중하면 저지`, en: `Counter in ${seconds}s · Hit to interrupt` },
+    goal: {
+      ko: `${danger.ko} · ${status.ko} · 포탄 ${left}발`,
+      en: `${danger.en} · ${status.en} · Shells ${left}`,
+    },
     count, lives: { left: s.hearts, max: 3 }, elapsed: s.time,
   };
 }
@@ -74,6 +80,7 @@ function start(tier: WorldChallengeTier, ctx: WorldActivityActionContext) {
               ...(reason ? [{ label: { ko: "실패 이유", en: "Reason" }, value: pickActivityText(reason, ctx.locale) }] : []),
               { label: hits, value: `${s.hits}/${s.goal}` },
               { label: { ko: "발사", en: "Shots" }, value: String(s.fired) },
+              ...(success && tier === 3 ? [{ label: { ko: "시간", en: "Time" }, value: `${s.time.toFixed(1)}s` }] : []),
             ],
           });
         }
@@ -103,7 +110,10 @@ export const navalSaluteActivity: WorldActivityDefinition = {
         atmosphere: { time: "day", weather: "clear" } },
       { goal: { ko: "8발 안에 움직이는 부표 5개 맞히기", en: "Hit 5 moving buoys in 8 shots" }, perfect,
         atmosphere: { time: "sunset", weather: "clear" } },
-      { goal: { ko: "반격에 3번 맞기 전에 유령선 5번 맞히기", en: "Hit the ghost ship 5 times before it hits you 3 times" },
+      { goal: {
+        ko: `포탄 ${DUEL_SHELLS}발로 유령선 5번 맞히기 · 반격 3번에 패배`,
+        en: `Land 5 of ${DUEL_SHELLS} shots on the ghost ship before it hits you 3 times`,
+      },
         atmosphere: { time: "night", weather: "clear" } },
     ],
     start, stop: () => stage?.end(),

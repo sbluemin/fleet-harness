@@ -51,8 +51,8 @@ function createSight(parent: Group) {
   return (s: SaluteRound) => {
     ring.visible = dots.visible = !s.outcome;
     ring.position.set(s.aim.x, sea + 0.24, -s.aim.range);
-    ring.scale.x = s.tier === 3 ? 1.75 : 1;
-    ring.material.color.setHex(s.shot ? 0xbbd9fa : 0xffdf2a);
+    ring.scale.x = s.tier === 3 ? 1.83 : 1;
+    ring.material.color.setHex(s.shot || s.reload > 0 ? 0xbbd9fa : 0xffdf2a);
     dots.count = s.tier === 1 ? 24 : 11;
     for (let i = 0; i < dots.count; i++) {
       const u = (i + 1) / dots.count;
@@ -105,7 +105,6 @@ export function createSaluteStage(ctx: WorldActivityEngineContext) {
   let disposed = false;
   let loadRequested = false;
   let fired = 0;
-  let hitAge = 1;
   let celebrated = false;
 
   function end() {
@@ -153,7 +152,6 @@ export function createSaluteStage(ctx: WorldActivityEngineContext) {
   function impact(kind: Impact, aim: Aim) {
     const { x: offset, range } = aim;
     ctx.playSfx(kind === "hit" ? "chime" : kind === "damage" ? "drum" : "splash");
-    if (kind === "hit") hitAge = 0;
     if (ctx.isReducedMotion()) return;
     if (kind === "damage") fx.launch("muzzle", 0, pivot + 0.6, -1);
     else {
@@ -167,7 +165,6 @@ export function createSaluteStage(ctx: WorldActivityEngineContext) {
     const { turret, barrel, targets, ship } = models;
     const calm = ctx.isReducedMotion();
     const { aim, shot, incoming } = s;
-    hitAge += dt;
     const firing = shot && shot.age < 0.16 ? shot : aim;
     turret.rotation.y = -Math.atan2(firing.x, firing.range);
     barrel.rotation.x = Math.atan(0.672 + (sea + 0.2 - pivot) / Math.hypot(firing.x, firing.range));
@@ -195,11 +192,14 @@ export function createSaluteStage(ctx: WorldActivityEngineContext) {
     if (s.tier === 3) {
       const target = s.targets[0]!;
       const cleared = s.outcome === "clear";
-      const sink = cleared && !calm ? 7 * s.sinceEnd ** 2 : 0;
+      const diving = !cleared && s.sinceHit < 0.7;
+      const depth = diving ? Math.max(0, 1 - Math.abs(s.sinceHit - 0.32) / 0.32) : 0;
+      const sink = calm ? 0 : cleared ? 7 * s.sinceEnd ** 2 : 12 * depth ** 2;
+      ship.visible = sink < 9;
       ship.position.set(target.x, sea - sink, -target.range);
       ship.rotation.z = calm ? 0 : Math.sin(s.time * 2) * 0.035 - Math.min(0.4, sink * 0.06);
       const paint = ship.material as MeshBasicMaterial;
-      if (!calm && hitAge < 0.22) paint.color.setRGB(2.2, 2.2, 2.2);
+      if (!calm && s.sinceHit < 0.22) paint.color.setRGB(2.2, 2.2, 2.2);
       else if (!cleared && s.counter <= 2) paint.color.setRGB(3.6, 0.48, 0.85);
       else paint.color.setRGB(1, 1.25, 1.6);
       if (incoming) trajectory(curse.position, incoming, 1 - incoming.age / incoming.duration, true);
@@ -225,7 +225,6 @@ export function createSaluteStage(ctx: WorldActivityEngineContext) {
     },
     begin() {
       fired = 0;
-      hitAge = 1;
       celebrated = false;
       game.visible = true;
       ctx.setCameraOverride(camera);

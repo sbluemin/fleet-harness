@@ -1,7 +1,7 @@
 import type { WorldChallengeTier } from "../../../shared/world-challenge.js";
 import type { WorldRideInput } from "../activity-contract.js";
 
-/** 포대 기준 좌우와 북쪽 거리(m). 부두와 북쪽 항모 사이, 외항 파도타기 도착선 서쪽이다. */
+/** 포대 기준 좌우와 전방 거리(m). 부두와 북쪽 항모 사이, 외항 파도타기 도착선 서쪽이다. */
 export interface Aim {
   x: number;
   range: number;
@@ -18,12 +18,23 @@ export interface Shot extends Aim {
 }
 
 export type Impact = "hit" | "miss" | "damage";
-export const COUNTER_TIME = 5;
-export const INCOMING_TIME = 0.95;
+const COUNTER_TIME = 5;
+const INCOMING_TIME = 0.95;
+const RELOAD_TIME = 1.2;
+export const DUEL_SHELLS = 10;
+
+// 명중할 때마다 물길을 바꾼다. 첫 항로는 기본 사거리 밖이고 끝 두 항로는 서로 반대편이다.
+const routes = [
+  { side: 5, range: 28, span: 3 },
+  { side: -5, range: 23, span: 3 },
+  { side: 0, range: 30, span: 7.6 },
+  { side: -5, range: 26, span: 3.5 },
+  { side: 5, range: 21, span: 3 },
+] as const;
 const layouts = {
   1: [[-7, 18], [0, 23], [8, 29]],
   2: [[-6, 18], [5, 18], [-10, 30], [0, 27], [10, 30]],
-  3: [[0, 25]],
+  3: [[routes[0].side, routes[0].range]],
 } as const;
 
 export class SaluteRound {
@@ -38,14 +49,16 @@ export class SaluteRound {
   shot: Shot | null = null;
   incoming: Shot | null = null;
   counter = COUNTER_TIME;
+  reload = 0;
+  sinceHit = Infinity;
   outcome: "clear" | "empty" | "sunk" | null = null;
   sinceEnd = 0;
   private released = false;
 
   constructor(readonly tier: WorldChallengeTier) {
     this.targets = layouts[tier].map(([x, range]) => ({ x, range, home: x, down: false }));
-    this.goal = tier === 3 ? 5 : this.targets.length;
-    this.limit = tier === 1 ? 5 : tier === 2 ? 8 : Infinity;
+    this.goal = tier === 3 ? routes.length : this.targets.length;
+    this.limit = tier === 1 ? 5 : tier === 2 ? 8 : DUEL_SHELLS;
   }
 
   get perfect() {
@@ -54,13 +67,17 @@ export class SaluteRound {
 
   private moveTargets() {
     if (this.tier === 1) return;
+    if (this.tier === 3) {
+      // 피격 장면을 잠시 유지한 뒤 새 항로로 옮긴다.
+      if (this.sinceHit < 0.32) return;
+      const route = routes[this.hits]!;
+      const ship = this.targets[0]!;
+      ship.x = route.side + route.span * Math.sin(this.time * 0.98);
+      ship.range = route.range + 1.9 * Math.sin(this.time * 1.16);
+      return;
+    }
     this.targets.forEach((target, i) => {
-      if (this.tier === 3) {
-        target.x = 8 * Math.sin(this.time * 0.62);
-        target.range = 26 + 3 * Math.sin(this.time * 0.83);
-      } else {
-        target.x = target.home + 2.9 * Math.sin(this.time * (0.77 + 0.08 * i) + i * 1.7);
-      }
+      target.x = target.home + 2.9 * Math.sin(this.time * (0.77 + 0.08 * i) + i * 1.7);
     });
   }
 
@@ -68,9 +85,10 @@ export class SaluteRound {
   private resolve(shot: Shot): Impact {
     const ship = this.tier === 3;
     const hit = this.targets.find(t => !t.down &&
-      ((t.x - shot.x) / (ship ? 4.8 : 2.15)) ** 2 + ((t.range - shot.range) / (ship ? 2.6 : 2.15)) ** 2 <= 1);
+      ((t.x - shot.x) / (ship ? 3.95 : 2.15)) ** 2 + ((t.range - shot.range) / (ship ? 2.2 : 2.15)) ** 2 <= 1);
     if (hit) {
       this.hits++;
+      this.sinceHit = 0;
       hit.down = !ship;
       if (ship && !this.incoming) this.counter = COUNTER_TIME;
     }
@@ -81,6 +99,7 @@ export class SaluteRound {
 
   step(input: WorldRideInput, impact: (kind: Impact, aim: Aim) => void) {
     const { dt, turn, forward, action, actionEdge } = input;
+    this.sinceHit += dt;
     if (this.outcome) {
       this.sinceEnd += dt;
       return;
@@ -92,7 +111,9 @@ export class SaluteRound {
     const span = 0.43 * (8 + this.aim.range);
     this.aim.x = Math.max(-span, Math.min(span * 0.88, this.aim.x + turn * dt * 13));
     if (!action) this.released = true;
-    if (!this.shot && actionEdge && this.released) {
+    this.reload = Math.max(0, this.reload - dt);
+    if (!this.shot && this.reload === 0 && actionEdge && this.released) {
+      if (this.tier === 3) this.reload = RELOAD_TIME;
       this.fired++;
       this.shot = { ...this.aim, duration: 0.36 + Math.hypot(this.aim.range, this.aim.x) * 0.011, age: 0 };
     }
