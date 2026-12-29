@@ -5,7 +5,6 @@ import type { EntryPageSnapshot, EntryPageWebContents, EntryPalette, EntryTone, 
 import type { HomeContractCheckResult } from "./home-contract.js";
 
 export type RuntimeEntryState =
-  | "wsl"
   | "compatibility"
   | "checking"
   | "node"
@@ -71,8 +70,6 @@ export interface LaunchControllerDependencies {
   }) => Promise<string | null>;
   /** 진입 화면의 "다시 시도" 단추 클릭을 기다린다. `false`면 창 닫힘·종료로 보고 화면을 싣지 않는다. */
   readonly waitForUpdateRetry?: () => Promise<boolean>;
-  /** 이 컴퓨터 Console이 준비된 뒤, 화면과 컴패니언이 볼 서버를 정하기 전에 할 일. */
-  readonly beforeHandoff?: () => Promise<void>;
   readonly onWindowReady?: (push: (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>) => void;
 }
 
@@ -190,8 +187,6 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       if (window.isDestroyed?.()) return window;
       const origin = new URL(consoleUrl).origin;
       const targetUrl = dependencies.screenUrl ?? consoleUrl;
-      await dependencies.beforeHandoff?.();
-      if (window.isDestroyed?.()) return window;
       dependencies.handoffOrigin(origin);
       await dependencies.synchronizeTheme?.(origin);
       try {
@@ -277,7 +272,6 @@ const COPY = {
   ko: {
     tagline: "에이전트 작업을 한 화면에서",
     checking: "업데이트 확인 중",
-    wsl: "WSL Console 시작 중",
     compatibility: "이 컴퓨터의 Console을 업데이트해야 합니다",
     compatibilityDetail: "현재 Desktop과 호환되는 버전을 확인하고 있어요.",
     node: "실행 환경을 받는 중",
@@ -305,7 +299,6 @@ const COPY = {
   en: {
     tagline: "Agent work, on one screen",
     checking: "Checking for updates",
-    wsl: "Starting WSL Console",
     compatibility: "This computer’s Console needs an update",
     compatibilityDetail: "Checking for a version compatible with this Desktop.",
     node: "Downloading the runtime",
@@ -353,7 +346,6 @@ function lineFor(copy: (typeof COPY)[EntryLanguage], state: RuntimeEntryState, d
   // 조달 경로는 진행률을 0으로만 알린다 — 0은 "얼마나 남았는지 모른다"로 읽고 흐르는 막대를 쓴다.
   const bar = typeof progress === "number" && progress > 0 ? progress : "indeterminate";
   switch (state) {
-    case "wsl": return { tone: "busy", title: copy.wsl, detail, progress: "indeterminate" };
     case "compatibility": return { tone: "busy", title: copy.compatibility, detail: copy.compatibilityDetail, progress: "indeterminate" };
     case "dev": return { tone: "busy", title: copy.starting, detail: copy.devDetail, progress: "indeterminate" };
     case "node": return { tone: "busy", title: copy.node, detail: copy.nodeDetail, progress: bar };

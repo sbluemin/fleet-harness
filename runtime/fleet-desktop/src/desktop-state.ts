@@ -86,8 +86,6 @@ export interface DesktopState {
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
-  /** 시작 Console을 고르던 때의 값. 업데이트 뒤 첫 실행이 한 번 가져가면 없어진다. */
-  readonly takeStartupConsole: () => string | null;
   readonly companion: CompanionStateStore;
 }
 
@@ -101,7 +99,6 @@ interface PersistedDesktopState {
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
-  startupConsole?: string | undefined;
   companion?: CompanionPrefs;
 }
 
@@ -122,9 +119,6 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
       if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
         state.locale = record.locale;
-      }
-      if (typeof record.startupConsole === "string" && /^(?:home|[0-9a-f-]{36})$/u.test(record.startupConsole)) {
-        state.startupConsole = record.startupConsole;
       }
       const companion = parseCompanionPrefs(record.companion);
       if (companion) state.companion = companion;
@@ -156,11 +150,6 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     browserViewer: {
       load: () => read().viewerQuality ?? "balanced",
       save: (quality) => write({ viewerQuality: quality }),
-    },
-    takeStartupConsole: () => {
-      const key = read().startupConsole ?? null;
-      if (key !== null) write({ startupConsole: undefined });
-      return key;
     },
     locale: {
       load: () => read().locale ?? null,

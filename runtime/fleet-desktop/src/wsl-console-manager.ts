@@ -156,6 +156,7 @@ export interface WslConsoleManagerOptions {
   readonly moveUnansweredMs?: number;
   /** Delay between `wsl.exe` listing retries during Quit. */
   readonly quitListRetryDelayMs?: number;
+  readonly resumeListRetryDelayMs?: number;
 }
 
 type ConsoleTarget = Awaited<ReturnType<NonNullable<WslConsoleManagerOptions["consoleTarget"]>>>;
@@ -198,6 +199,8 @@ const MINIMUM_FREE_KIB = 1_000_000;
 const TRANSFER_TIMEOUT_MS = 5 * 60_000;
 const RELOCATION_POLL_MS = 500;
 const RELOCATION_UNANSWERED_MS = 10 * 60_000;
+const RESUME_LIST_ATTEMPTS = 12;
+const RESUME_LIST_RETRY_DELAY_MS = 5_000;
 const QUIT_LIST_ATTEMPTS = 3;
 const QUIT_LIST_RETRY_DELAY_MS = 250;
 const QUIT_LIST_BUDGET_MS = 10_000;
@@ -237,6 +240,8 @@ export class WslConsoleManager {
   /** The transition each Console is in, so Quit can wait for it instead of skipping a Console that is busy. */
   protected readonly inFlight = new Map<string, Promise<unknown>>();
   protected quitting = false;
+  /** Consoles left on have not been turned back on yet, so finding them stopped at Quit says nothing about the person's wish. */
+  private resumePending = false;
   private watching: ReturnType<typeof setInterval> | null = null;
   private lastSeen = "";
   /** Distributions seen Running in the most recent successful `listDistros()` call; fallback on Quit if listing keeps failing. */
@@ -309,20 +314,27 @@ export class WslConsoleManager {
   protected find(address: string): WslConsoleRecord | undefined { return this.records.find((record) => record.distro === address); }
 
   /**
-   * Turns on what was on when Desktop last ended, and answers with each start under way. A registration the person
+   * Turns on what was on when Desktop last ended, and settles when every start has. A registration the person
    * stopped, or one whose distribution is gone, is left alone. A failure stays in that Console's own state.
    */
-  async resume(): Promise<ReadonlyMap<string, Promise<unknown>>> {
-    const wanted = this.records.filter((record) => record.resume);
-    if (wanted.length === 0) return new Map();
-    const listed = new Set((await this.readDistros()).map((distro) => distro.name));
-    return new Map(wanted.filter((record) => listed.has(record.distro)).map((record) => {
-      const start = this.start(record.id);
-      start.catch((error: unknown) => this.options.log.error(`wsl resume ${record.distro}: ${String(error)}`));
-      return [record.id, start] as const;
-    }));
+  async resume(): Promise<void> {
+    if (!this.records.some((record) => record.resume)) return;
+    this.resumePending = true;
+    // Right after the window opens this computer is busy, and `wsl.exe` can fail to list the distributions for a while.
+    let listed: readonly WslDistro[] | null = null;
+    for (let attempt = 1; listed === null; attempt++) {
+      try { listed = await this.readDistros(); }
+      catch (error) {
+        if (attempt >= RESUME_LIST_ATTEMPTS) throw error;
+        await sleep(this.options.resumeListRetryDelayMs ?? RESUME_LIST_RETRY_DELAY_MS);
+      }
+      if (this.quitting) return;
+    }
+    this.resumePending = false;
+    const names = new Set(listed.map((distro) => distro.name));
+    await Promise.all(this.records.filter((record) => record.resume && names.has(record.distro)).map((record) => this.start(record.id)
+      .catch((error: unknown) => this.options.log.error(`wsl resume ${record.distro}: ${String(error)}`))));
   }
-  isInstalling(key: string): boolean { return this.busy.get(key)?.phase === "installing"; }
   resumes(key: string): boolean { return this.records.some((record) => record.id === key && record.resume === true); }
   setResume(key: string, resume: boolean): void {
     if (this.accessPath !== "wsl" || !this.has(key) || this.resumes(key) === resume) return;
@@ -1196,7 +1208,7 @@ echo installed
     const listed = await this.listRunningForQuit();
     const running = listed ?? this.lastRunningDistros;
     // Ended outside Desktop, so the next launch does not wake it. One that failed to start is tried again.
-    const ended = (record: WslConsoleRecord) => { if (!this.failures.has(record.id) && !this.records.some((entry) => entry.id === record.id && entry.moving)) this.setResume(record.id, false); };
+    const ended = (record: WslConsoleRecord) => { if (!this.resumePending && !this.failures.has(record.id) && !this.records.some((entry) => entry.id === record.id && entry.moving)) this.setResume(record.id, false); };
     if (listed) for (const record of this.records) if (!listed.has(record.distro)) ended(record);
     await Promise.all(this.records.filter((record) => running.has(record.distro)).map(async (record) => {
       try {
