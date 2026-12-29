@@ -1,11 +1,13 @@
-import { Box3, Group, Matrix4, Mesh, type Vector3, type Vector4 } from "three";
+import { Box3, Group, Matrix4, Mesh, type Object3D, type Quaternion, type Vector3, type Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_PROP_SLOTS } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { propFit, type PropBody, type PropFinish, type RenderOutfit } from "./prop-outfit.js";
-import { createPropEffect, loadPropSignature } from "./prop-effects.js";
+import { createOutfitEffect, createPropEffect, loadPropSignature } from "./prop-effects.js";
 import { applyPropFinish, propPhase } from "./prop-finish.js";
-import type { PropSlot } from "./contract.js";
-import { getOutfitProp, getWorldPropModelUrl } from "./catalog.js";
+import type { OutfitSet, PropSlot } from "./contract.js";
+import { getOutfitProp, getWorldPropModelUrl, OUTFIT_SETS } from "./catalog.js";
+
+const effectSets = OUTFIT_SETS.filter(set => set.wornEffect && set.props.length);
 
 const anchors: Record<PropSlot, [number, number, number]> = {
   head: [0, .45, 0], face: [0, 0, .50], neck: [0, -.30, .43], back: [0, -.08, -.46],
@@ -64,6 +66,7 @@ export class PropAttachments {
   private readonly root = new Group();
   private readonly pose = new Group();
   private readonly slots = new Map<PropSlot, Attachment>();
+  private worn: { set: OutfitSet; effect: ReturnType<typeof createOutfitEffect> } | undefined;
   private steps: { node: Group; time: number }[] = [];
   private cursor = 0;
   private lastFoot: { x: number; y: number } | null = null;
@@ -86,6 +89,10 @@ export class PropAttachments {
   }
 
   set(outfit: RenderOutfit) {
+    if (this.worn && !this.worn.set.props.every(p => outfit[p.slot] === p.id)) {
+      this.worn.effect.dispose();
+      this.worn = undefined;
+    }
     const styles = outfit.finishes ?? {};
     const pending: Promise<void>[] = [];
     for (const [slot, prev] of this.slots) {
@@ -155,11 +162,28 @@ export class PropAttachments {
         item.ready = true;
       }, () => { /* Keep the original appearance when the model is unavailable. */ }));
     }
-    return Promise.all(pending);
+    return Promise.all(pending).then(() => this.attachSet());
+  }
+
+  private async attachSet() {
+    if (this.worn) return;
+    const ready = (set: OutfitSet) => set.props.every(({ slot, id }) => {
+      const item = this.slots.get(slot);
+      return item?.id === id && item.ready;
+    });
+    const set = effectSets.find(ready);
+    if (!set?.wornEffect) return;
+    const create = await set.wornEffect().then(module => module.default, () => undefined);
+    // Another outfit can finish loading, or the rig can be disposed, during the import.
+    if (!create || this.worn || !ready(set)) return;
+    const effect = createOutfitEffect(create);
+    this.root.add(effect.node);
+    this.worn = { set, effect };
   }
 
   update(center: Vector3, yaw: number, offset: Vector4, stretch: Vector4, pitch: number, bounce: number,
-    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number, loop = 0, reduced = false, night = 0) {
+    time: number, ground: number, lift: number, umbrella: boolean, footX?: number, footY?: number, loop = 0, reduced = false, night = 0,
+    groundRotation?: Quaternion) {
     this.root.position.copy(center);
     this.root.rotation.y = yaw;
     // Invert the shader's toLocal transform (yaw, roll, pitch, then stretch).
@@ -186,10 +210,11 @@ export class PropAttachments {
       item.finish?.update(time, reduced, loop, night);
       item.effect?.update(time, reduced, loop);
     }
-    if (!this.steps.length) return;
     const size = this.root.scale.x;
-    // In the overlay the canvas follows the feet. Keep old steps fixed on the desktop.
     const desktop = footX !== undefined && footY !== undefined;
+    this.worn?.effect.update(time, loop, reduced, desktop, lift / size, yaw, groundRotation);
+    if (!this.steps.length) return;
+    // In the overlay the canvas follows the feet. Keep old steps fixed on the desktop.
     if (desktop) {
       if (this.lastFoot) {
         for (const step of this.steps) {
@@ -222,11 +247,16 @@ export class PropAttachments {
   private readonly projected = new Box3();
   private readonly clip = new Matrix4();
   projectBounds(viewProj: Matrix4, add: (box: Box3) => void) {
-    const project = (node: Group, bounds: Box3) => {
+    const project = (node: Object3D, bounds: Box3) => {
       if (!node.visible || bounds.isEmpty()) return;
       node.updateWorldMatrix(true, false);
       add(this.projected.copy(bounds).applyMatrix4(this.clip.multiplyMatrices(viewProj, node.matrixWorld)));
     };
+    this.worn?.effect.node.traverseVisible(child => {
+      if (!(child instanceof Mesh)) return;
+      if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+      project(child, child.geometry.boundingBox);
+    });
     for (const [slot, item] of this.slots) {
       if (!item.ready) continue;
       if (slot === "trail") {
