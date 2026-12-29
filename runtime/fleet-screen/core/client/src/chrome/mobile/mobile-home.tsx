@@ -127,6 +127,18 @@ function HomeObjectiveMark({ mode, tone, summary = false }: {
   );
 }
 
+function openObjectiveChip(chip: HomeObjectiveChip) {
+  const ownerId = chip.cluster.commodoreId ?? null;
+  if (ownerId) selectMobileCommodore(ownerId);
+  setMobileReturnDestination(ownerId ? { kind: "plugin", entryId: "commodore", params: { commodoreId: ownerId } } : null);
+  if (chip.cluster.root) {
+    setMobileDestination({ kind: "home" });
+    focusObjective(chip.cluster.root);
+    return;
+  }
+  chip.cluster.open?.();
+}
+
 function attentionRowTitle(row: MobileAttentionRow): string {
   if (row.kind === "objectiveRecord") return row.objectiveRecord.title;
   if (row.kind === "approval") return row.title;
@@ -266,18 +278,6 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     row.item.open();
   };
 
-  const openObjectiveChip = (chip: HomeObjectiveChip, returnToCommodore: boolean) => {
-    const ownerId = chip.cluster.commodoreId ?? null;
-    if (ownerId) selectMobileCommodore(ownerId);
-    setMobileReturnDestination(returnToCommodore && ownerId ? { kind: "plugin", entryId: "commodore", params: { commodoreId: ownerId } } : null);
-    if (chip.cluster.root) {
-      setMobileDestination({ kind: "home" });
-      focusObjective(chip.cluster.root);
-      return;
-    }
-    chip.cluster.open?.();
-  };
-
   const openAddTheaterForCommodore = (commodoreId: string) => {
     pushMobileSheet({
       kind: "custom",
@@ -347,7 +347,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
     const subParts = [ownerLabel, topActiveChip.progress].filter(Boolean).join(" · ");
     summaryCard = (
       <div className={`mobile-home-summary-wrap${allActiveChips.length > 1 ? " has-stack" : ""}`}>
-        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openObjectiveChip(topActiveChip, true)}>
+        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openObjectiveChip(topActiveChip)}>
           <HomeObjectiveMark mode={topActiveChip.cluster.executionMode} tone={topActiveChip.tone} summary />
           <span className="mobile-home-summary-copy">
             <span className="mobile-home-summary-title">{topActiveChip.cluster.title}</span>
@@ -486,7 +486,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
                       type="button"
                       data-press="r1"
                       className="mobile-home-split-row"
-                      onClick={() => openObjectiveChip(chip, true)}
+                      onClick={() => openObjectiveChip(chip)}
                     >
                       <HomeObjectiveMark mode={chip.cluster.executionMode} tone={chip.tone} />
                       <span className="mobile-home-split-copy">
@@ -662,19 +662,18 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
             <MobileAdmiralRosterRow />
             {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? <p className="mobile-conv-empty-note">{t("mobile.home.noCommodore")}</p> : null}
             {buckets.map((bucket) => {
-              const rows = bucket.rows.map((face) => face.kind === "commodore"
+              const renderRows = () => bucket.rows.map((face) => face.kind === "commodore"
                 ? <HomeCommodoreRow
                     key={face.id}
                     commodore={face.commodore}
                     name={commodoreSectionLabel(face.commodore, fallbackName)}
                     selected={selectedCommodoreId === face.id}
-                    chips={(chipsByCommodore.get(face.id) ?? []).slice(0, HOME_OBJECTIVE_CHIP_LIMIT)}
+                    chips={chipsByCommodore.get(face.id)}
+                    askCount={openAsks(face.id).length}
                     time={time}
-                    onOpen={() => open(face.commodore)}
-                    onOpenObjective={(chip) => openObjectiveChip(chip, true)}
                   />
-                : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} onOpen={() => openTaskforce(face.id)} />);
-              if (bucket.id === undefined) return rows;
+                : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} />);
+              if (bucket.id === undefined) return renderRows();
               const sectionId = bucket.id;
               const section = sections.layout.sections.find((item) => item.id === sectionId);
               const name = section?.name ?? t("sidebar.commodoreSection.none");
@@ -686,7 +685,7 @@ export const MobileHome = memo(function MobileHome({ state }: { readonly state: 
                     <span className="mobile-home-section-name">{name}</span><MobileIcon name={collapsed ? "right" : "down"} size={14} />
                   </button>
                 </h2>
-                {!collapsed ? rows.length ? rows : <p className="mobile-home-section-empty">{t("mobile.home.sectionEmpty")}</p> : null}
+                {!collapsed ? bucket.rows.length ? renderRows() : <p className="mobile-home-section-empty">{t("mobile.home.sectionEmpty")}</p> : null}
               </section>;
             })}
           </>} />
@@ -701,14 +700,13 @@ type HomeFace =
   | { readonly kind: "taskforce"; readonly id: string; readonly taskforce: TaskforceSummary };
 
 /** TaskForce 한 줄 — 누르면 그 TF의 대화 화면이 홈 위에 선다. 사령관 줄과 같은 모양이다. */
-function HomeTaskforceRow({ taskforce, time, onOpen }: {
+const HomeTaskforceRow = memo(function HomeTaskforceRow({ taskforce, time }: {
   readonly taskforce: TaskforceSummary;
   readonly time: (timestamp: number) => string;
-  readonly onOpen: () => void;
 }) {
   const t = useT();
   return (
-    <button type="button" data-press="r1" className="mobile-conv-row is-taskforce" data-taskforce-id={taskforce.id} onClick={onOpen}>
+    <button type="button" data-press="r1" className="mobile-conv-row is-taskforce" data-taskforce-id={taskforce.id} onClick={() => openTaskforce(taskforce.id)}>
       <span className="mobile-conv-row-av"><TaskforceStack members={taskforce.members} /></span>
       <span className="mobile-conv-row-copy">
         <span className="mobile-conv-row-top">
@@ -719,32 +717,30 @@ function HomeTaskforceRow({ taskforce, time, onOpen }: {
       </span>
     </button>
   );
-}
+});
 
 /**
  * 사령관 카드 — 실시간 상태 아바타, 누르면 그 사령관의 대화.
  * 아래에 진행·대기 목표 칩을 두어 사령관 → 목표/복귀 동선을 잇는다.
  * 길게 누르면(터치·펜) 그 사령관의 동작 시트(설정 · 이름과 모양 · 섹션 이동 · 삭제)를 연다.
  */
-function HomeCommodoreRow({
+const HomeCommodoreRow = memo(function HomeCommodoreRow({
   commodore,
   name,
   selected,
-  chips,
+  chips: allChips,
+  askCount,
   time,
-  onOpen,
-  onOpenObjective,
 }: {
   readonly commodore: ConsoleCommodoreSummary;
   readonly name: string;
   readonly selected: boolean;
-  readonly chips: readonly HomeObjectiveChip[];
+  readonly chips: readonly HomeObjectiveChip[] | undefined;
+  readonly askCount: number;
   readonly time: (timestamp: number) => string;
-  readonly onOpen: () => void;
-  readonly onOpenObjective: (chip: HomeObjectiveChip) => void;
 }) {
   const t = useT();
-  const askCount = openAsks(commodore.commodoreId).length;
+  const chips = allChips?.slice(0, HOME_OBJECTIVE_CHIP_LIMIT) ?? [];
   const avatarState = askCount > 0 ? "awaiting" : liveCommodoreState(chips);
   const openActions = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreRowActions commodoreId={commodore.commodoreId} label={name} alias={commodore.alias ?? ""} onClose={dismiss} /> });
   const longPress = useLongPress<HTMLButtonElement>(openActions);
@@ -764,7 +760,7 @@ function HomeCommodoreRow({
           if (longPress.claimContextMenu(event)) return;
           openActions();
         }}
-        onClick={onOpen}
+        onClick={() => openMobileHomeCommodore(commodore)}
       >
         <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state={avatarState} size={48} label="" decorative /></span>
         <span className="mobile-conv-row-copy">
@@ -779,7 +775,7 @@ function HomeCommodoreRow({
       {chips.length > 0 ? (
         <div className="mobile-home-objectives">
           {chips.map((chip) => (
-            <button key={chip.cluster.id} type="button" data-press="r1" className="mobile-home-objective-chip" onClick={() => onOpenObjective(chip)}>
+            <button key={chip.cluster.id} type="button" data-press="r1" className="mobile-home-objective-chip" onClick={() => openObjectiveChip(chip)}>
               <HomeObjectiveMark mode={chip.cluster.executionMode} tone={chip.tone} />
               <span className="mobile-home-objective-title">{chip.cluster.title}</span>
               {chip.progress ? <span className="mobile-home-objective-progress">{chip.progress}</span> : null}
@@ -790,4 +786,4 @@ function HomeCommodoreRow({
       ) : null}
     </article>
   );
-}
+});
