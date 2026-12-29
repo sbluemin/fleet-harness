@@ -58,6 +58,25 @@
 }
 .the-world-supply-art[data-open=true] { background-position: right center; }
 .the-world-supply-hero strong { font-size: var(--t-lg); }
+.the-world-supply-totals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 6px 14px;
+  width: min(100%, 196px);
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--world-read-divider, var(--surface-rim));
+  text-align: start;
+}
+.the-world-supply-totals dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-bold);
+  color: var(--world-ink-teal, var(--positive));
+}
+.the-world-supply-totals dd:last-child { color: var(--world-ink-amber, var(--warn)); }
 .the-world-supply-hero span, .the-world-supply small,
 .the-world-supply p { color: var(--world-hud-ink-muted, var(--text-secondary)); font-size: var(--t-sm); }
 .the-world-supply-list {
@@ -122,10 +141,14 @@
   }
 }
 .the-world-root .the-world-supply[data-reduced=true] { animation: none; }
+@container supply (width > 610px) {
+  .the-world-supply-list { overflow-y: auto; }
+}
 @container supply (max-width: 610px) {
   .the-world-supply-body { display: block; }
   .the-world-supply-hero { flex-flow: row wrap; gap: 10px; padding: 8px; }
   .the-world-supply-hero .the-world-supply-art { width: 86px; margin: 0; }
+  .the-world-supply-totals { margin: 0; padding: 0; border: 0; }
   .the-world-supply-list { padding: 14px; }
   .the-world-supply footer button { padding: 8px 14px; }
 }

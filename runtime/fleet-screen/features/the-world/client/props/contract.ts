@@ -97,5 +97,5 @@ export interface WorldPropSet {
 }
 
 export type {
-  WorldBoxDrop, WorldCollection, WorldCollectionAction, WorldCollectionCost, WorldCollectionSnapshot, WorldPropLevel,
+  WorldBoxDrop, WorldBoxReceipt, WorldCollection, WorldCollectionAction, WorldCollectionCost, WorldCollectionSnapshot, WorldPropLevel,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";

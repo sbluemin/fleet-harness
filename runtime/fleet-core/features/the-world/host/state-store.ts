@@ -412,7 +412,11 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
             nextState.wardrobe = outcome.wardrobe;
             nextPersistedFields.add("wardrobe");
           }
-          activityMutationResult = { applied: true, ...(outcome.drops ? { drops: outcome.drops } : {}) };
+          activityMutationResult = {
+            applied: true,
+            ...(outcome.drops ? { drops: outcome.drops } : {}),
+            ...(outcome.receipt ? { receipt: outcome.receipt } : {}),
+          };
           changed = true;
         }
       } else if (patch.activityMutation) {

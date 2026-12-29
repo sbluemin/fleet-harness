@@ -2835,7 +2835,8 @@ async function mutateCollection(
   return result;
 }
 
-export const openWorldBoxes = (count = 1) => mutateCollection(({ opened }) => ({ kind: "open", count, opened }));
+export const openWorldBoxes = (action: Extract<WorldCollectionAction, { kind: "open" | "openAll" }>) =>
+  mutateCollection(() => action);
 export const craftWorldBlueprint = (id: string) => mutateCollection(() => ({ kind: "craft", id }));
 export const upgradeWorldProp = (id: string) => mutateCollection(({ levels }) => ({ kind: "upgrade", id, level: levels[id] ?? 1 }));
 export const setWorldPropColor = (id: string, color: number) => mutateCollection(() => ({ kind: "color", id, color }));

@@ -2,9 +2,9 @@ import { randomInt } from "node:crypto";
 import { z } from "zod";
 
 import {
-  getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel,
+  getWorldBlueprintPool, getWorldCollectionCost, getWorldPropLevel, summarizeWorldBoxes,
   WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_WORKSHOP,
-  type WorldBoxDrop, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
+  type WorldBoxDrop, type WorldBoxReceipt, type WorldCollection, type WorldCollectionAction, type WorldCollectionSnapshot,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
 import {
   applyWorldActivityMutation, isValidWorldActivityId, worldBasicProp, MAX_ACTIVITY_ITEM_STACK, MAX_ACTIVITY_ITEM_TYPES,
@@ -21,6 +21,7 @@ const exhibits = z.array(prop).max(8).refine(ids => new Set(ids).size === ids.le
 
 export const collectionActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), count: count.min(1).max(WORLD_BOX_BATCH), opened: count }).strict(),
+  z.object({ kind: z.literal("openAll"), count: count.min(1), opened: count }).strict(),
   z.object({ kind: z.literal("craft"), id: prop }).strict(),
   z.object({ kind: z.literal("upgrade"), id: prop, level }).strict(),
   z.object({ kind: z.literal("color"), id: prop, color }).strict(),
@@ -45,8 +46,9 @@ function savedMap<T>(key: z.ZodType<string>, value: z.ZodType<T>) {
   }).default({});
 }
 
+const material = z.string().refine(isValidWorldActivityId);
 const savedDrops = z.array(z.object({
-  materialId: z.string().refine(isValidWorldActivityId),
+  materialId: material,
   propIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
   dustPropIds: z.array(prop).max(MAX_ACTIVITY_MUTATION_OPS),
   dust: count, materialOverflow: z.boolean(),
@@ -56,6 +58,11 @@ export const collectionSchema = z.object({
   boxes: count.catch(0).default(0), opened: count.catch(0).default(0), dust: count.catch(0).default(0),
   crafted: count.catch(0).default(0), collected: count.catch(0).default(0),
   lastDrops: savedDrops.catch([]).default([]),
+  lastBulkReceipt: z.object({
+    count: count.min(1), dust: count,
+    materials: z.record(material, count), overflow: z.record(material, count),
+    fragments: z.record(prop, count), duplicates: z.record(prop, count),
+  }).nullable().catch(null).default(null),
   fragments: savedMap(prop, count.max(MAX_ACTIVITY_ITEM_STACK)),
   levels: savedMap(prop, level), colors: savedMap(prop, color), exhibits: exhibits.catch([]).default([]),
   reactions: savedMap(owner, prop),
@@ -64,7 +71,7 @@ export const collectionSchema = z.object({
 
 export function initialCollection(collected: number, boxes = 3): WorldCollection {
   return {
-    boxes, opened: 0, lastDrops: [], dust: 0, fragments: {}, levels: {}, colors: {},
+    boxes, opened: 0, lastDrops: [], lastBulkReceipt: null, dust: 0, fragments: {}, levels: {}, colors: {},
     crafted: 0, collected, exhibits: [], reactions: {}, tastes: {},
   };
 }
@@ -74,17 +81,16 @@ type Change = {
   items?: Readonly<Record<string, number>>;
   wardrobe?: WorldWardrobe;
   drops?: readonly WorldBoxDrop[];
+  receipt?: WorldBoxReceipt;
 } | { reason: WorldActivityMutationRejectionReason };
 
 type Snapshot = WorldCollectionSnapshot & { collection: WorldCollection };
 
-function openBoxes({ wardrobe, activityItems, collection }: Snapshot, amount: number): Change {
+function* drawBoxes(
+  wardrobe: WorldWardrobe, items: Record<string, number>, fragments: Record<string, number>, amount: number,
+): Generator<WorldBoxDrop> {
   const pool = getWorldBlueprintPool(wardrobe.owned);
   const owned = new Set(wardrobe.owned);
-  const items = { ...activityItems };
-  const fragments = { ...collection.fragments };
-  const drops: WorldBoxDrop[] = [];
-  let dust = collection.dust;
   for (let i = 0; i < amount; i++) {
     const materialId = WORLD_BOX_MATERIALS[randomInt(WORLD_BOX_MATERIALS.length)]!;
     const quantity = items[materialId] ?? 0;
@@ -99,14 +105,21 @@ function openBoxes({ wardrobe, activityItems, collection }: Snapshot, amount: nu
       else fragments[id] = held + 1;
     }
     const converted = dustPropIds.length + Number(materialOverflow);
-    dust += converted;
-    drops.push({ materialId, materialOverflow, propIds, dustPropIds, dust: converted });
+    yield { materialId, materialOverflow, propIds, dustPropIds, dust: converted };
   }
+}
+
+function openBoxes({ wardrobe, activityItems, collection }: Snapshot, amount: number, all: boolean): Change {
+  const items = { ...activityItems };
+  const fragments = { ...collection.fragments };
+  const draws = drawBoxes(wardrobe, items, fragments, amount);
+  const drops = all ? undefined : Array.from(draws);
+  const receipt = summarizeWorldBoxes(drops ?? draws);
   return {
-    items, drops,
+    items, ...(drops ? { drops } : { receipt }),
     collection: {
       ...collection, boxes: collection.boxes - amount, opened: collection.opened + amount,
-      lastDrops: drops, fragments, dust,
+      lastDrops: drops ?? [], lastBulkReceipt: all ? receipt : null, fragments, dust: collection.dust + receipt.dust,
     },
   };
 }
@@ -137,10 +150,12 @@ export function afterWardrobeChange(
 export function changeCollection(state: Snapshot, action: WorldCollectionAction): Change {
   const { wardrobe, activityItems, collection } = state;
   switch (action.kind) {
+    case "openAll":
     case "open":
       if (action.opened !== collection.opened) return { reason: "stale_collection" };
+      if (action.kind === "openAll" && action.count !== collection.boxes) return { reason: "stale_collection" };
       if (action.count > collection.boxes) return { reason: "insufficient_items" };
-      return openBoxes(state, action.count);
+      return openBoxes(state, action.count, action.kind === "openAll");
     case "exhibit":
       if (action.ids.some(id => !wardrobe.owned.includes(id))) return { reason: "not_owned" };
       return { collection: { ...collection, exhibits: action.ids } };

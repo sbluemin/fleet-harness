@@ -103,6 +103,6 @@ export function earnedWorldProps(state: PropState, villages: readonly WorldVilla
 }
 
 export {
-  getWorldBlueprintPool, getWorldCollectionCost, getWorldOpenSets, getWorldPropLevel, getWorldWorkshopRank,
+  getWorldBlueprintPool, getWorldCollectionCost, getWorldOpenSets, getWorldPropLevel, getWorldWorkshopRank, summarizeWorldBoxes,
   WORLD_BOX_BATCH, WORLD_BOX_FRAGMENTS, WORLD_BOX_MATERIALS, WORLD_SEASON_RECIPES, WORLD_WORKSHOP,
 } from "@fleet-console/protocol/features/the-world/shared/world-collection";
