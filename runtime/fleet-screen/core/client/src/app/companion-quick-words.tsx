@@ -15,7 +15,7 @@ import { StreamedMarkdown } from "../../../../features/execution/client/agent/st
 import { QuickAdmiralBubbleStack, type QuickBubbleReply } from "../../../../features/companion/client/quick-admiral-bubbles.js";
 import {
   QUICK_ADMIRAL_BUBBLE_MAX,
-  selectQuickAdmiralMessages,
+  prepareQuickAdmiralMessages,
 } from "../../../../features/companion/client/quick-admiral-bubbles-model.js";
 import { useConsoleState } from "../hooks/use-store.js";
 
@@ -60,15 +60,16 @@ export function CompanionQuickBubbles({
   const lines = useAdmiralLines(state);
   const consoleTheme = useConsoleState().activeTheme;
   const tone: "dark" | "light" = (theme ?? consoleTheme) === "light" ? "light" : "dark";
-  const selection = useMemo(
-    () => selectQuickAdmiralMessages(transcript, live, {
+  const selectMessages = useMemo(
+    () => prepareQuickAdmiralMessages(transcript, {
       maxCount: QUICK_ADMIRAL_BUBBLE_MAX,
       excludeReportId: reportId,
       keepId: expandedId,
       lines,
     }),
-    [expandedId, lines, live, reportId, transcript],
+    [expandedId, lines, reportId, transcript],
   );
+  const selection = useMemo(() => selectMessages(live), [live, selectMessages]);
   if (selection.items.length === 0) return null;
   return (
     <QuickCards language={language}>

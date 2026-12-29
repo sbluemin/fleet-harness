@@ -94,6 +94,13 @@ function readLines(entry: Extract<AdmiralTranscriptEntry, { readonly kind: "text
   return { text: entry.report.rows.flatMap((row) => row.body ?? []).join("\n\n"), lines: lines.sort((a, b) => byUrgency(a.state, b.state)) };
 }
 
+interface QuickAdmiralMessageOptions {
+  readonly maxCount?: number;
+  readonly excludeReportId?: string | null;
+  readonly keepId?: string | null;
+  readonly lines?: AdmiralLineLookup;
+}
+
 /**
  * 제독의 최근 말만 추려 퀵 입력 위 말풍선 목록을 만든다.
  * - 작전 입안 대화(`planId`)와 빈 글은 제외한다.
@@ -105,21 +112,27 @@ function readLines(entry: Extract<AdmiralTranscriptEntry, { readonly kind: "text
 export function selectQuickAdmiralMessages(
   transcript: readonly AdmiralTranscriptEntry[],
   live: AdmiralLiveStream,
-  options: {
-    readonly maxCount?: number;
-    readonly excludeReportId?: string | null;
-    readonly keepId?: string | null;
-    readonly lines?: AdmiralLineLookup;
-  } = {},
+  options: QuickAdmiralMessageOptions = {},
 ): QuickAdmiralBubbleSelection {
+  return prepareQuickAdmiralMessages(transcript, options)(live);
+}
+
+/** 글이 흘러나오는 동안에는 확정된 말을 다시 풀지 않는다. 최근 말과 펼쳐 둔 말만 남긴다. */
+export function prepareQuickAdmiralMessages(
+  transcript: readonly AdmiralTranscriptEntry[],
+  options: QuickAdmiralMessageOptions,
+): (live: AdmiralLiveStream) => QuickAdmiralBubbleSelection {
   const maxCount = Math.max(1, options.maxCount ?? QUICK_ADMIRAL_BUBBLE_MAX);
   const excludeReportId = options.excludeReportId ?? null;
   const stale = staleAnswerSeqs(transcript);
   const turnCounts = new Map<string, number>();
+  const reportTurns = new Set<string>();
   const all: QuickAdmiralBubbleMessage[] = [];
 
   for (const entry of transcript) {
-    if (entry.kind !== "text" || entry.planId) continue;
+    if (entry.kind !== "text") continue;
+    if (entry.turnId && entry.reportDelegationIds?.length) reportTurns.add(entry.turnId);
+    if (entry.planId) continue;
     const turnCount = entry.turnId ? (turnCounts.get(entry.turnId) ?? 0) : 0;
     if (entry.turnId) turnCounts.set(entry.turnId, turnCount + 1);
     if (stale.has(entry.seq)) continue;
@@ -137,34 +150,29 @@ export function selectQuickAdmiralMessages(
     });
   }
 
-  const recordedReport = Boolean(
-    live.reportDelegationIds?.length
-    && live.turnId
-    && transcript.some((row) => row.kind === "text" && row.reportDelegationIds?.length && row.turnId === live.turnId),
-  );
-  const excludedLiveReport = Boolean(excludeReportId && live.reportDelegationIds?.includes(excludeReportId));
-  if (live.text && !live.planId && !recordedReport && !excludedLiveReport) {
-    const parsed = admiralReplyText(live.text);
-    if (parsed.text.trim() || parsed.hasCard) {
-      const liveIndex = live.turnId ? (turnCounts.get(live.turnId) ?? 0) : 0;
-      all.push({
-        id: live.turnId ? `turn:${live.turnId}:${liveIndex}` : "admiral:live",
-        text: parsed.text,
-        hasCard: parsed.hasCard,
-        source: live.text,
-        streaming: true,
-      });
-    }
-  }
+  const keepId = options.keepId;
+  const recent = (items: readonly QuickAdmiralBubbleMessage[]): QuickAdmiralBubbleSelection => {
+    if (items.length <= maxCount) return { items, hasOlder: false };
+    const start = items.length - maxCount;
+    const kept = keepId ? items.slice(0, start).find((item) => item.id === keepId) : undefined;
+    const tail = items.slice(start);
+    return { items: kept ? [kept, ...tail] : tail, hasOlder: true };
+  };
 
-  if (all.length <= maxCount) {
-    return { items: all, hasOlder: false };
-  }
-  const recent = all.slice(all.length - maxCount);
-  const kept = options.keepId ? all.slice(0, all.length - maxCount).find((item) => item.id === options.keepId) : undefined;
-  return {
-    items: kept ? [kept, ...recent] : recent,
-    hasOlder: true,
+  const history = recent(all);
+  return (live) => {
+    if (!live.text || live.planId) return history;
+    if (live.reportDelegationIds?.length && live.turnId && reportTurns.has(live.turnId)) return history;
+    if (excludeReportId && live.reportDelegationIds?.includes(excludeReportId)) return history;
+    const parsed = admiralReplyText(live.text);
+    if (!parsed.text.trim() && !parsed.hasCard) return history;
+    return recent([...history.items, {
+      id: live.turnId ? `turn:${live.turnId}:${turnCounts.get(live.turnId) ?? 0}` : "admiral:live",
+      text: parsed.text,
+      hasCard: parsed.hasCard,
+      source: live.text,
+      streaming: true,
+    }]);
   };
 }
 
