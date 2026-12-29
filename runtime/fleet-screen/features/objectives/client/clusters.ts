@@ -1,3 +1,5 @@
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { followupGate, isFollowupSelectable, requestFollowupFocus, setFollowupOpen } from "./followups.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
@@ -224,9 +226,9 @@ const sameInputs = (a: readonly unknown[], b: readonly unknown[]) => a.length ==
 // 목표 DTO는 불변이다. 그 밖에서 읽는 값만 따로 견준다. 보드 동작은 describe를 뺀 목록에서
 // 지휘관 자신의 활동과 구성원의 공개 활동을 읽으므로 줄의 activity와 구분한다.
 const projections = new WeakMap<Objective, { inputs: readonly unknown[]; cluster: ObjectiveCluster | null }>();
-function projectObjective(objective: Objective, listed: ReadonlyMap<string, ConsoleObjectiveSummary>, inputs: unknown[], build: () => ObjectiveCluster | null) {
+function projectObjective(objective: Objective, listed: ReadonlyMap<string, ConsoleObjectiveSummary>, inputs: unknown[], build: () => ObjectiveCluster | null, server: ServerStore | null) {
   const commander = listed.get(objective.id);
-  inputs.push(commodoreAliasOf(objective.commodoreId), readBoard(objective.commodoreId).launchAvailable, commander?.ownActivity ?? commander?.activity);
+  inputs.push(commodoreAliasOf(objective.commodoreId, server), readBoard(objective.commodoreId, server).launchAvailable, commander?.ownActivity ?? commander?.activity);
   for (const member of objective.members) inputs.push(listed.get(member.id)?.activity);
   const previous = projections.get(objective);
   if (previous && sameInputs(previous.inputs, inputs)) return previous.cluster;
@@ -235,7 +237,7 @@ function projectObjective(objective: Objective, listed: ReadonlyMap<string, Cons
   return cluster;
 }
 
-export function clustersOf(objectives: readonly Objective[], activity: Map<string, string>, selectedOf: (objective: Objective) => boolean = () => false, boardOf: (theaterId: string) => CommodoreBoard = () => NO_COMMODORE, observe: BoardObserver = () => null, now = Date.now(), listed?: ReadonlyMap<string, ConsoleObjectiveSummary>): ObjectiveCluster[] {
+export function clustersOf(objectives: readonly Objective[], activity: Map<string, string>, selectedOf: (objective: Objective) => boolean = () => false, boardOf: (theaterId: string) => CommodoreBoard = () => NO_COMMODORE, observe: BoardObserver = () => null, now = Date.now(), listed?: ReadonlyMap<string, ConsoleObjectiveSummary>, server: ServerStore | null = getActiveServer()): ObjectiveCluster[] {
   const out: ObjectiveCluster[] = [];
   const stalled = new Set(stalledObjectives(objectives, observe, now));
   const orderIn = new Map<string, number>();
@@ -248,7 +250,7 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
     const origin = originTitleOf(objective, byId);
     const board = boardOf(objective.commodoreId);
     const isStalled = stalled.has(objective.id);
-    const build = () => clusterOf(objective, activity, order, selected, origin, board, isStalled, now);
+    const build = () => clusterOf(objective, activity, order, selected, origin, board, isStalled, now, server);
     if (!listed) {
       const cluster = build();
       if (cluster) out.push(cluster);
@@ -264,27 +266,28 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
     ];
     for (const member of objective.members) inputs.push(activity.get(member.id));
     for (const mission of objective.missions) inputs.push(mission.objectiveId ? activity.get(mission.objectiveId) : undefined);
-    const cluster = projectObjective(objective, listed, inputs, build);
+    const cluster = projectObjective(objective, listed, inputs, build, server);
     if (cluster) out.push(cluster);
   }
   return out;
 }
 
-function clusterOf(objective: Objective, activity: Map<string, string>, order: number, selected: boolean, origin: string | null | undefined, board: CommodoreBoard, stalled: boolean, now: number): ObjectiveCluster | null {
+function clusterOf(objective: Objective, activity: Map<string, string>, order: number, selected: boolean, origin: string | null | undefined, board: CommodoreBoard, stalled: boolean, now: number, server: ServerStore | null): ObjectiveCluster | null {
+  const alias = commodoreAliasOf(objective.commodoreId, server);
   const commander = objective.id;
   const live = (objectiveId: string | null | undefined): string | null => (objectiveId && objectiveId !== commander && activity.has(objectiveId) ? objectiveId : null);
   const liveMembers = objective.members.flatMap((member) => { const objectiveId = live(member.id); return objectiveId ? [{ member, objectiveId }] : []; });
   const fold = [...new Set([...(activity.has(commander) ? [commander] : []), ...liveMembers.map((entry) => entry.objectiveId), ...objective.missions.flatMap((mission) => { const objectiveId = live(mission.objectiveId); return objectiveId ? [objectiveId] : []; })])];
   const commanderActivity = activity.get(commander) as ObjectiveStartActivity;
   const started = isObjectiveStarted(objective, commanderActivity);
-  const row = objectiveSidebarRow(objective, order, fold, commanderActivity, selected, origin, board, stalled, now);
+  const row = objectiveSidebarRow(objective, order, fold, commanderActivity, selected, origin, board, stalled, now, alias);
   // 임무나 떠 있는 구성원이 있는 목표의 지휘관 Objective 이 살아 있으면 묶음이 선다.
   const openDetail = () => {
     openObjectiveFromCluster(objective.theaterId, objective.id);
     // 대화 중심 화면 — 시작 전 목표는 가운데 칸에 시작 화면으로 선다(활성 Objective 이 비고 세 영역이 이 목표를 가리킨다).
     if (row?.glyph === "fresh") openFreshConversation(objective.id);
   };
-  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective));
+  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), alias);
   const structured = (objective.missions.length > 0 || liveMembers.length > 0) && activity.has(commander) && started;
   if (!structured) {
     // 완료한 목표도 줄이 있다 — 보관하기 전까지 줄에서 대화(지휘관과의 메시지·범위 넓히기)를 다시 연다. 보관된 완료 목표는 아래 doneStandInCluster 가 맡는다.
@@ -391,24 +394,27 @@ const observationOf = (summary: ConsoleObjectiveSummary): BoardObservation => {
 /** 정체의 30분 경계는 보드 사건 없이 지나가므로 시계로 다시 센다 — 감독자의 정체 점검과 같은 5분 간격. */
 const STALL_TICK_MS = 5 * 60_000;
 
-let cached: readonly ObjectiveCluster[] = [];
-/** 마지막 계산의 입력 — 호스트는 렌더마다(끌기·캔버스 이동의 매 프레임) 스냅숏을 읽으므로, 입력이 같으면 다시 셈하지 않는다. */
-let cachedInputs: readonly unknown[] = [];
+/** 마지막 계산과 그 입력 — 호스트는 렌더마다(끌기·캔버스 이동의 매 프레임) 스냅숏을 읽으므로, 입력이 같으면 다시 셈하지 않는다. */
+interface ClusterMemo { cached: readonly ObjectiveCluster[]; inputs: readonly unknown[] }
+const createMemo = (): ClusterMemo => ({ cached: [], inputs: [] });
+const activeMemo = createMemo();
+/** 더 월드가 읽는 보고 있지 않은 머신의 것. */
+const serverMemos = new WeakMap<ServerStore, ClusterMemo>();
 
 /**
  * 보관된 완료 목표의 대화 서술자 — 줄·뿌리 없이 대화(명부·보드 동작)만 싣는다. 지휘관 Objective 이 보관돼 활동이 없으므로 명부는 모두 닫힌
  * 것으로 센다. 가운데 칸의 완료 화면 입력창이 이 서술자의 보드 동작(지휘관에게만 가는 메시지·범위 넓히기 칩)을 읽는다.
  */
-function doneStandInCluster(objective: Objective): ObjectiveCluster {
-  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective));
+function doneStandInCluster(objective: Objective, server: ServerStore | null): ObjectiveCluster {
+  const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective, server), commodoreAliasOf(objective.commodoreId, server));
   return { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, executionMode: objective.executionMode, title: objective.title, avatarObjectiveId: objective.id, members: [], conversation };
 }
 
 export const objectivesClusterSource: ObjectiveClusterSource = {
-  subscribe: (listener) => {
+  subscribe: (listener, server) => {
     const offObjective = subscribeObjective(listener);
     const offView = subscribeObjectiveView(listener);
-    const offCommodore = subscribeCommodore(listener);
+    const offCommodore = subscribeCommodore(listener, server);
     const offFresh = subscribeFreshConversation(listener);
     // 가운데 칸의 완료 화면이 보는 보관된 목표 — 끝난 목표를 읽어 오면 그 입력창의 대화를 세운다.
     const offFinished = subscribeFinishedObjectivesStore(listener);
@@ -416,37 +422,43 @@ export const objectivesClusterSource: ObjectiveClusterSource = {
     const stallTick = setInterval(listener, STALL_TICK_MS);
     return () => { offObjective(); offView(); offCommodore(); offFresh(); offFinished(); offToday(); clearInterval(stallTick); };
   },
-  get: () => {
-    const summaries = objectiveRecordSummaries();
-    const theaterStates = readAllTheaters();
-    const commodoreId = viewedCommodoreId();
-    const selected = freshConversationObjectiveId();
+  get: (target) => {
+    const server = target ?? getActiveServer();
+    // 화면의 서버를 이름으로 물어도 화면이 읽는 것과 같은 결과를 준다.
+    const own = !target || target === getActiveServer();
+    let memo = own ? activeMemo : serverMemos.get(target!);
+    if (!memo) serverMemos.set(target!, memo = createMemo());
+    const { cached } = memo;
+    const summaries = objectiveRecordSummaries(server);
+    const theaterStates = readAllTheaters(server);
+    const commodoreId = own ? viewedCommodoreId() : null;
+    const selected = own ? freshConversationObjectiveId() : null;
     // 기한 지남은 날짜로, 정체는 시간으로 판정하므로 날·정체 점검 간격이 바뀌면 다시 셈한다.
     const now = Date.now();
     // 런타임 축이 수화되기 전(pending)과 끊긴 동안(degraded)의 요약 활동은 관측이 아니라 폴백(ended·idle)이다 — 「모름」을
     // 휴면·유휴로 접어 정체를 세우지 않도록, 축을 신뢰할 수 있을 때만 보드가 직접 센다. 전이는 호스트 상태 통지로 깨어난다.
-    const runtimeReady = runtimeHydration() === "ready";
-    const inputs = [summaries, commodoreId, selected, localTodayIso(now), Math.floor(now / STALL_TICK_MS), runtimeReady, commodoreRevision(), finishedObjectivesRevision(), ...theaterStates];
-    if (sameInputs(inputs, cachedInputs)) return cached;
+    const runtimeReady = runtimeHydration(server) === "ready";
+    const inputs = [server, summaries, commodoreId, selected, localTodayIso(now), Math.floor(now / STALL_TICK_MS), runtimeReady, commodoreRevision(server), finishedObjectivesRevision(server), ...theaterStates];
+    if (sameInputs(inputs, memo.inputs)) return cached;
     const activity = new Map(summaries.map((summary) => [summary.id, summary.activity]));
     // 보관(describe) 요약은 화면에선 휴면으로 서지만 관측이 아니다 — 서버처럼 관측 없음(null)으로 두어 정체로 세지 않는다.
-    const listed = new Map(listedObjectiveSummaries().map((summary) => [summary.id, summary]));
+    const listed = new Map(listedObjectiveSummaries(server).map((summary) => [summary.id, summary]));
     const observe: BoardObserver = (id) => {
       const summary = listed.get(id);
       return runtimeReady && summary ? observationOf(summary) : null;
     };
     const live = theaterStates.flatMap((state) => state.objectives);
     // 보관된 완료 목표는 살아 있는 목록에 없다 — 완료 화면이 보는 동안만 읽어 둔 보관·끝난 목표로 그 입력창의 대화(지휘관과의 메시지·범위 넓히기)를 세운다.
-    const archivedShown = selected && !live.some((objective) => objective.id === selected) ? findAnyObjective(selected) : null;
-    const next = clustersOf(live, activity, (objective) => objective.commodoreId === commodoreId && selected === objective.id, commodoreBoardOf, observe, now, listed);
+    const archivedShown = selected && !live.some((objective) => objective.id === selected) ? findAnyObjective(selected, server) : null;
+    const next = clustersOf(live, activity, (objective) => objective.commodoreId === commodoreId && selected === objective.id, (id) => commodoreBoardOf(id, server), observe, now, listed, server);
     if (archivedShown?.done) {
-      const archived = projectObjective(archivedShown, listed, ["archived"], () => doneStandInCluster(archivedShown));
+      const archived = projectObjective(archivedShown, listed, ["archived"], () => doneStandInCluster(archivedShown, server), server);
       if (archived) next.push(archived);
     }
     // activityAt 등 서명 밖의 값은 혼자서는 발행을 일으키지 않지만, 다른 항목이 바뀔 때는 최신 값으로 함께 나가야 한다.
     const changed = next.length !== cached.length || next.some((cluster, i) => cluster !== cached[i] && signatureOf(cluster) !== signatureOf(cached[i]!));
-    cachedInputs = inputs;
-    if (changed) cached = next;
-    return cached;
+    memo.inputs = inputs;
+    if (changed) memo.cached = next;
+    return memo.cached;
   },
 };

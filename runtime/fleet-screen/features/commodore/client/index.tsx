@@ -14,7 +14,7 @@ import { installModels, modelsSettingsSection, modelsSidebarEntry, modelsStageVi
 import { commodoreTheaterContribution } from "./commodore-header.js";
 import { commodoreMentionTargets, messageCommodoreMention } from "./commodore-mention.js";
 import { installCommodoreList, readCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
-import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreMentions, type CommodoreMobileTab } from "./commodore-state.js";
+import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreLive, subscribeCommodoreMentions, type CommodoreMobileTab } from "./commodore-state.js";
 import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { getT } from "./i18n/index.js";
 import { registerCommodoreContextRail } from "./commodore-context-rail.js";
@@ -55,27 +55,26 @@ export const commodoreEntry: RailEntryDescriptor = {
 };
 
 export function createCommodoreClient(board: CommodoreBoardClient | null) {
-  const snapshots = new Map<string, { readonly serverId: string | null; readonly revision: number; readonly value: CommodoreClientSnapshot }>();
-  let lastSnapshotServerId: string | null = null;
+  const snapshots = new Map<string, CommodoreClientSnapshot>();
   let lastSnapshotRevision = -1;
   const host: CommodoreClientHost = {
-    read(commodoreId) {
-      const serverId = getActiveServer()?.id ?? null;
+    read(commodoreId, server = getActiveServer()) {
       const revision = commodoreRevision();
-      if (serverId !== lastSnapshotServerId || revision !== lastSnapshotRevision) {
+      if (revision !== lastSnapshotRevision) {
         snapshots.clear();
-        lastSnapshotServerId = serverId;
         lastSnapshotRevision = revision;
       }
-      const hit = snapshots.get(commodoreId); if (hit?.revision === revision && hit.serverId === serverId) return hit.value;
-      const value = { commodoreId: readCommodore(commodoreId).view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId), view: readCommodore(commodoreId).view, asks: openAsks(commodoreId) };
-      snapshots.set(commodoreId, { serverId, revision, value }); return value;
+      const key = `${server?.id ?? ""}\0${commodoreId}`;
+      const hit = snapshots.get(key); if (hit) return hit;
+      const { view } = readCommodore(commodoreId, server);
+      const value = { commodoreId: view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId, server), view, asks: openAsks(commodoreId, server) };
+      snapshots.set(key, value); return value;
     },
-    subscribe: (listener) => { const offState = subscribeCommodore(listener); const offList = subscribeCommodoreList(listener); return () => { offState(); offList(); }; },
-    ids: () => readCommodoreList().map((row) => row.commodoreId),
-    waitForListRefresh: () => waitForInflightCommodoreListRefresh(),
+    subscribe: (listener, server) => { const offState = server ? subscribeCommodoreLive(listener, server) : subscribeCommodore(listener); const offList = subscribeCommodoreList(listener, server); return () => { offState(); offList(); }; },
+    ids: (server) => readCommodoreList(server).map((row) => row.commodoreId),
+    waitForListRefresh: (server) => waitForInflightCommodoreListRefresh(server),
     revision: commodoreRevision,
-    load: (commodoreId) => loadCommodore(commodoreId),
+    load: (commodoreId, server) => loadCommodore(commodoreId, false, server),
     open(commodoreId, options) {
       const theaterId = commodoreHomeTheater(commodoreId) ?? null;
       if (options?.mobile) { openCommodoreMobile(mobileTabForOpen(options.tab), commodoreId, options.tab !== undefined && options.tab !== "log"); return true; }
@@ -93,7 +92,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     subscribeConversation: (listener) => subscribeCommodoreConversationActive(listener),
   };
   const install = (ctx: CommodoreClientDeps): (() => void) => {
-      const offRemoved = subscribeCommodoreLifecycle((event) => { if (event.op === "removed") snapshots.delete(event.commodoreId); });
+      const offRemoved = subscribeCommodoreLifecycle((event) => { if (event.op === "removed") snapshots.clear(); });
       const offBoard = installCommodoreBoard(board);
       const offList = installCommodoreList(ctx.consoleEvents);
       const offState = installCommodoreState(ctx);

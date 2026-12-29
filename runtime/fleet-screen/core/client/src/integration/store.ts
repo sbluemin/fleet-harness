@@ -717,12 +717,12 @@ export function selectObjective(objectiveId: string | null): void {
   applyPatchToBucket(bucket, { selectedObjectiveId: next });
 }
 
-export function ownObjectiveRuntime(): Readonly<Record<string, ObjectiveRuntimeState>> {
-  return getBucket().rawObjectiveRuntime;
+export function ownObjectiveRuntime(targetStore?: ServerStore | null): Readonly<Record<string, ObjectiveRuntimeState>> {
+  return getBucket(targetStore).rawObjectiveRuntime;
 }
 
-export function setObjectiveRuntime(objectiveId: string, next: ObjectiveRuntimeState): void {
-  const bucket = getBucket();
+export function setObjectiveRuntime(objectiveId: string, next: ObjectiveRuntimeState, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   if (sameRuntimeState(bucket.rawObjectiveRuntime[objectiveId], next)) return;
   bucket.rawObjectiveRuntime = { ...bucket.rawObjectiveRuntime, [objectiveId]: next };
   applyPatchToBucket(bucket, runtimePatch(bucket));
@@ -743,8 +743,8 @@ export function clearObjectiveRuntime(objectiveId: string): void {
   applyPatchToBucket(bucket, runtimePatch(bucket));
 }
 
-export function setObjectiveUseRequestIds(ids: readonly string[]): void {
-  const bucket = getBucket();
+export function setObjectiveUseRequestIds(ids: readonly string[], targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   const next = new Set(ids);
   if (next.size === bucket.pendingUseRequestIds.size && [...next].every((id) => bucket.pendingUseRequestIds.has(id))) return;
   bucket.pendingUseRequestIds = next;
@@ -783,8 +783,8 @@ function deriveNestedRuntime(
   return result;
 }
 
-export function setObjectiveRuntimeHydration(next: ObjectiveRuntimeHydration, error?: string): void {
-  const bucket = getBucket();
+export function setObjectiveRuntimeHydration(next: ObjectiveRuntimeHydration, error?: string, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   const nextError = next === "degraded" ? error ?? null : null;
   if (bucket.serverState.objectiveRecordRuntimeHydration === next && bucket.serverState.objectiveRecordRuntimeError === nextError) return;
   applyPatchToBucket(bucket, { objectiveRecordRuntimeHydration: next, objectiveRecordRuntimeError: nextError });

@@ -1,10 +1,17 @@
 import type { ExpandedSurfaceOpenRequest } from "./expanded-surface.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+
+export interface ConsoleEventsOptions {
+  /** 보고 있지 않아도 지켜보는 머신의 사건까지 받는다. 받는 쪽은 함께 온 서버의 상태에만 쓴다. 서버가 없으면 화면의 서버다. */
+  readonly watched?: boolean;
+}
+
 export interface ClientConsoleEventsCapability {
   /**
    * 콘솔 공용 스트림에서 이 채널의 프레임을 받는다. 서버 쪽 `registerSseChannel`의 짝이며,
    * 올린 채널만 브라우저까지 온다. 받는 쪽이 없으면 프레임은 조용히 버려진다.
    */
-  subscribe(channel: string, onEvent: (payload: unknown) => void): () => void;
+  subscribe(channel: string, onEvent: (payload: unknown, server?: ServerStore) => void, options?: ConsoleEventsOptions): () => void;
   /**
    * 스트림이 끊겼다 다시 열릴 때마다 울린다. 첫 연결에서는 울리지 않는다.
    *
@@ -13,7 +20,7 @@ export interface ClientConsoleEventsCapability {
    * Theater)은 이 신호 전에 이미 다시 읽혀 있다. 구버전 호스트에는 없을 수 있다(apiVersion 은 같다) — 없으면 재연결을
    * 알 길이 없는 것으로 다룬다.
    */
-  onReconnect?(listener: () => void): () => void;
+  onReconnect?(listener: (server?: ServerStore) => void, options?: ConsoleEventsOptions): () => void;
 }
 
 

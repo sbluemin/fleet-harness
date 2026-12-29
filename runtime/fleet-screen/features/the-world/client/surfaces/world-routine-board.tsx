@@ -17,6 +17,7 @@ import type {
   WorldSnapshot,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
+import { rawTheaterId } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -471,7 +472,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
             commodoreId: formCommodoreId,
             commodoreName: targetName,
             districtLabel: selectedDist?.label ?? null,
-            theaterId: selectedDist?.theaterId ?? null,
+            theaterId: selectedDist ? rawTheaterId(selectedDist.theaterId) : null,
             name: trimmedName,
             task: trimmedTask,
             schedule,

@@ -5,8 +5,10 @@ import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSum
 import type { CommodoreEvent, CommodoreStateChange } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getFleetMachines } from "../../../core/client/src/runtime/fleet-lead.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { commodoreReads } from "./commodore-reads.js";
 import { fetchCommodores } from "./theaters-api.js";
 import { wasCommodoreRemoved } from "./commodore-delete-events.js";
@@ -206,14 +208,21 @@ export function readCommodoreList(targetServer?: ServerStore | null): readonly C
   return resolveBucket(targetServer).bucket.commodores;
 }
 
+/** 그 사령관이 사는 머신. 지금 보는 함대에서만 찾고, 없으면 `null`이다. */
+export function serverOfCommodore(commodoreId: string): ServerStore | null {
+  return getFleetMachines().find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId)) ?? null;
+}
+
 export function commodoreListLoaded(targetServer?: ServerStore | null): boolean {
   return resolveBucket(targetServer).bucket.loaded;
 }
 
-export function subscribeCommodoreList(listener: () => void): () => void {
+/** `targetServer`를 주면 화면의 서버가 무엇이든 그 서버의 목록이 바뀔 때 부른다. */
+export function subscribeCommodoreList(listener: () => void, targetServer?: ServerStore): () => void {
   ensureActiveServerWatcher();
-  activeListeners.add(listener);
-  return () => { activeListeners.delete(listener); };
+  const target = targetServer ? resolveBucket(targetServer).bucket.listeners : activeListeners;
+  target.add(listener);
+  return () => { target.delete(listener); };
 }
 
 export function useCommodoreList(): readonly ConsoleCommodoreSummary[] {
@@ -312,13 +321,13 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
   void (async (): Promise<void> => {
     do {
       bucket.refreshAgain = false;
-      if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
+      if (bucket.disposed || !isServerLive(server)) return;
       const attemptSwitchEpoch = listSwitchEpoch;
       bucket.inflightSwitchEpoch = attemptSwitchEpoch;
       let switchedAway = false;
       try {
         const result = await fetchCommodores(undefined, server);
-        if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
+        if (bucket.disposed || !isServerLive(server)) return;
         bucket.commodores = result.commodores.filter((row) => !wasCommodoreRemoved(row.commodoreId));
         commodoreReads.current(server).list(bucket.commodores);
         bucket.sidebarLayout = result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT;
@@ -387,8 +396,8 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
   const offSwitch = subscribeActiveServer((_store, reason) => {
     if (reason === "switch") listSwitchEpoch += 1;
   }, { immediate: false });
-  const off = events.subscribe(COMMODORE_CHANNEL, (payload) => {
-    const { bucket, server } = resolveBucket();
+  const off = events.subscribe(COMMODORE_CHANNEL, (payload, origin) => {
+    const { bucket, server } = resolveBucket(origin);
     if (bucket.disposed) return;
     const event = payload as CommodoreEvent | null;
     if (event?.op === "removed") {
@@ -424,10 +433,11 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
       if (isCountableCommodoreReply(event.entry)) commodoreReads.current(server).record(event.commodoreId, event.entry.seq);
       noteLastMessage(bucket, server, event.commodoreId, commodoreLastMessage(event.entry));
     }
-  });
-  const offReconnect = events.onReconnect?.(() => {
-    const { bucket, server } = resolveBucket();
+  }, { watched: true });
+  const offReconnect = events.onReconnect?.((origin) => {
+    const { bucket, server } = resolveBucket(origin);
     if (bucket.disposed || (server !== null && server.connection.status.get() !== "open")) return;
+    if (server !== getActiveServer()) { void refreshCommodoreList(server); return; }
     const alreadyFreshInThisSwitch = listSwitchEpoch > 0
       && bucket.reconnectedSwitchEpoch !== listSwitchEpoch
       && (
@@ -437,13 +447,13 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     bucket.reconnectedSwitchEpoch = listSwitchEpoch;
     if (alreadyFreshInThisSwitch) return;
     void refreshCommodoreList(server);
-  });
-  const offSidebar = events.subscribe(COMMODORE_SIDEBAR_CHANNEL, () => {
-    const { bucket, server } = resolveBucket();
+  }, { watched: true });
+  const offSidebar = events.subscribe(COMMODORE_SIDEBAR_CHANNEL, (_payload, origin) => {
+    const { bucket, server } = resolveBucket(origin);
     if (!bucket.disposed && (server === null || server.connection.status.get() === "open")) {
       void refreshCommodoreList(server);
     }
-  });
+  }, { watched: true });
   return () => { offSwitch(); off(); offSidebar(); offReconnect?.(); };
 }
 

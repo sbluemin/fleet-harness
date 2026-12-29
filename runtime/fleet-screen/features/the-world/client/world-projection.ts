@@ -31,6 +31,7 @@ import {
   resolveWorldActorAppearance,
   type WorldCommodoreGifts,
 } from "../shared/world-actor-identity.js";
+import { worldTheaterId } from "../shared/world-types.js";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,
@@ -569,9 +570,12 @@ export function buildWorldSnapshot(
 
   // 1. 사령관별 마을(Village) + Theater 구역(District) + 사령관 NPC 투영
   commodores.forEach((row, idx) => {
-    const snap = deps.commodore.read(row.commodoreId);
+    const offline = row.machine?.offline === true;
+    const read = deps.commodore.read(row.commodoreId);
+    // 끊긴 머신의 마지막 상태를 지금 상태처럼 남기지 않는다.
+    const snap = offline ? { ...read, asks: [], live: [] } : read;
     const view = snap.view;
-    const run = view?.run ?? row.run;
+    const run = offline ? row.run : view?.run ?? row.run;
     const delegatedAsksCount = admiralOpenAsksByCommodoreId[row.commodoreId] ?? 0;
     // 제독 위임 질문은 이미 사령관 열린 질문(snap.asks)에 포함되므로 합산 대신 최댓값으로 중복 집계를 막는다.
     const openAsksCount = Math.max(snap.asks.length, delegatedAsksCount);
@@ -663,7 +667,8 @@ export function buildWorldSnapshot(
     const usedStyleMaskByTier = new Map<number, number>();
     const districts: WorldDistrictSpec[] = visibleTheaters.map((theater, tIdx) => {
       const place = placements[tIdx]!;
-      const metric = metricsByTheaterId[theater.theaterId];
+      const theaterId = worldTheaterId(theater.theaterId, row.machine);
+      const metric = metricsByTheaterId[theaterId];
       const metricsLoaded = metric !== undefined;
       const status: WorldTheaterStatus = metric?.status ?? (theater.status === "missing" ? "missing" : "available");
       const fileCount = status === "available" ? (metric?.fileCount ?? 0) : 0;
@@ -746,7 +751,7 @@ export function buildWorldSnapshot(
         villageId,
         commodoreId: row.commodoreId,
         commodoreName,
-        theaterId: theater.theaterId,
+        theaterId,
         label: theater.label,
         status,
         x: roundCoord(place.x),
@@ -780,6 +785,7 @@ export function buildWorldSnapshot(
     const emblem: WorldVillageEmblem = villageEmblems[row.commodoreId] ?? "star";
     const village: WorldVillageSpec = {
       id: villageId,
+      ...(offline ? { offlineMachine: row.machine!.label } : {}),
       commodoreId: row.commodoreId,
       label: commodoreName,
       tone: sharedCommodore.tone,
@@ -841,7 +847,7 @@ export function buildWorldSnapshot(
     const npcZ = roundCoord(village.z + Math.sin(gateAngle) * npcOffset);
 
     const roleCommodore = t("theWorld.role.commodore");
-    const statusLabel = formatCommodoreStatusLabel(status, locale);
+    const statusLabel = offline ? t("theWorld.machine.offline") : formatCommodoreStatusLabel(status, locale);
     const statusText = status.kind === "decision" && snap.asks.length > 0
       ? `${statusLabel} (${snap.asks.length})`
       : statusLabel;
@@ -851,6 +857,7 @@ export function buildWorldSnapshot(
     actors.push({
       ...sharedCommodore,
       onDuty: hasRunningTeam,
+      ...(offline ? { offlineMachine: row.machine!.label } : {}),
       isRetrying,
       workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
@@ -1196,6 +1203,7 @@ export function useWorldSnapshot(
     for (let i = 0; i < list.length; i += 1) {
       const row = list[i]!;
       const id = row.commodoreId;
+      if (row.machine?.offline) { key += `${id}:off|`; continue; }
       const snap = deps.commodore.read(id);
       const view = snap.view;
       const run = view?.run ?? row.run;
@@ -1278,7 +1286,7 @@ export function useWorldSnapshot(
 
   // 더 월드가 열려 있을 때만 Theater 파일·폴더 지표를 서버에서 온디맨드 조회한다.
   const theaterSetKey = useMemo(
-    () => commodores.map((c) => `${c.commodoreId}:${c.theaters.map((t) => `${t.theaterId}:${t.status}`).join(",")}`).join("|"),
+    () => commodores.map((c) => `${c.commodoreId}:${c.machine?.offline ? "off" : ""}:${c.theaters.map((t) => `${t.theaterId}:${t.status}`).join(",")}`).join("|"),
     [commodores],
   );
 
@@ -1286,7 +1294,7 @@ export function useWorldSnapshot(
     if (!isWorldActive) return;
     const hasExisting = Object.keys(theaterMetrics).length > 0;
     const hasNewTheater = hasExisting && commodores.some((c) =>
-      c.theaters.some((t) => t.status === "available" && theaterMetrics[t.theaterId] === undefined),
+      c.theaters.some((t) => t.status === "available" && theaterMetrics[worldTheaterId(t.theaterId, c.machine)] === undefined),
     );
     void deps.ensureTheaterMetrics(hasNewTheater ? { refresh: true } : undefined);
     // theaterMetrics 자체 변경으로 재요청 루프가 돌지 않도록 isWorldActive와 theaterSetKey만 의존한다.

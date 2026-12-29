@@ -2991,6 +2991,8 @@ export const WorldLabelsOverlay = memo(
       return null;
     }
 
+    const offlineCommodores = new Set(villages.flatMap((village) => (village.offlineMachine ? [village.commodoreId] : [])));
+
     return (
       <div ref={labelsRootRef} className="the-world-labels">
         {showPlayerOverlay ? (
@@ -3056,7 +3058,7 @@ export const WorldLabelsOverlay = memo(
             if (overviewMode) {
               const pinStatus = resolveVillageSkyPinStatus(village);
               const auraState = pinStatus.auraState;
-              const pinStateLabel =
+              const pinStateLabel = village.offlineMachine ? t("theWorld.machine.offline") :
                 pinStatus.kind === "running" && pinStatus.workSource === "team"
                   ? t("theWorld.fastTravel.statusTeamWorking")
                   : formatCommodoreStatusLabel(
@@ -3072,7 +3074,7 @@ export const WorldLabelsOverlay = memo(
                 >
                   <button
                     type="button"
-                    className={`the-world-sky-pin${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
+                    className={`the-world-sky-pin${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
                     data-village-id={village.id}
                     data-aura-state={auraState}
                     aria-label={t("theWorld.skyPin.aria", {
@@ -3109,7 +3111,7 @@ export const WorldLabelsOverlay = memo(
                     />
                     <span className="the-world-sky-pin-name">{village.label}</span>
                     <span className="the-world-sky-pin-tier">
-                      {t("theWorld.skyPin.tierShort", { tier: village.overallTier })}
+                      {village.offlineMachine ? t("theWorld.machine.offline") : t("theWorld.skyPin.tierShort", { tier: village.overallTier })}
                     </span>
                     {delegatedAskCount > 0 ? (
                       <span
@@ -3135,7 +3137,7 @@ export const WorldLabelsOverlay = memo(
               >
                 <button
                   type="button"
-                  className={`the-world-village-sign${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
+                  className={`the-world-village-sign${village.offlineMachine ? " is-machine-off" : ""}${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
                   data-village-id={village.id}
                   aria-label={t("theWorld.village.warpAria", { name: village.label })}
                   onPointerDown={(e) => onVillageSignPointerDown(village, e)}
@@ -3144,7 +3146,9 @@ export const WorldLabelsOverlay = memo(
                   <span className="the-world-tone-dot" data-tone={village.tone} />
                   <span>{village.label}</span>
                   <span className="the-world-village-sign-tier">
-                    {village.districts.length === 1
+                    {village.offlineMachine
+                      ? t("theWorld.machine.offline")
+                      : village.districts.length === 1
                       ? t("theWorld.village.signSubtitleOne", {
                         tier: village.overallTier,
                       })
@@ -3339,6 +3343,7 @@ export const WorldLabelsOverlay = memo(
           const isBackground = interactionMode === "radial" && !lbl.isSelected;
           if (hideForRadial) return null;
           const actorInteractAria = formatActorInteractAria(locale, lbl.name);
+          const machineOff = lbl.role === "commodore" && offlineCommodores.has(lbl.commodoreId ?? "");
           const showActorEPrompt =
             !suppressInteractPrompts
             && (activeInteractTarget === undefined || activeInteractTarget === "actor")
@@ -3429,7 +3434,7 @@ export const WorldLabelsOverlay = memo(
               })()}
               <button
                 type="button"
-                className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}${showActorEPrompt ? " has-interact-key" : ""}`}
+                className={`the-world-nametag${machineOff ? " is-machine-off" : ""}${lbl.isSelected ? " is-selected" : ""}${showActorEPrompt ? " has-interact-key" : ""}`}
                 data-interact-prompt={showActorEPrompt ? "true" : undefined}
                 aria-label={showActorEPrompt ? t("theWorld.labels.interactShortcutAria", { name: lbl.name }) : actorInteractAria}
                 onClick={() => onInteractActor(lbl.actorId)}
@@ -3449,6 +3454,7 @@ export const WorldLabelsOverlay = memo(
                   tone={lbl.quaker ? "moss" : lbl.role === "commodore" ? "amber" : lbl.role === "commander" ? "cerulean" : "inherit"}
                 />
                 <span>{lbl.name}</span>
+                {machineOff ? <span className="the-world-machine-off-note">{t("theWorld.machine.offline")}</span> : null}
                 {showActorEPrompt ? (
                   <span className="the-world-nametag-interact" aria-hidden="true">
                     <kbd className="the-world-keycap">E</kbd>

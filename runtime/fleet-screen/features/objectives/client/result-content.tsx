@@ -7,6 +7,7 @@ import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/fea
 import type { SharedFileChunk, SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { sharedChunkUrl, sharedFileUrl } from "./file-urls.js";
@@ -271,19 +272,19 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
     setLoaded(null);
     requestServer(src, { signal: controller.signal }, originStore)
       .then(async (response) => {
-        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        if (controller.signal.aborted || !isServerLive(originStore)) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          if (controller.signal.aborted || originStore !== getActiveServer()) return;
+          if (controller.signal.aborted || !isServerLive(originStore)) return;
           setLoaded({ error: code });
           return;
         }
         const text = await response.text();
-        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        if (controller.signal.aborted || !isServerLive(originStore)) return;
         setLoaded({ text });
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+        if (!controller.signal.aborted && isServerLive(originStore) && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
           setLoaded({ error: "network" });
         }
       });

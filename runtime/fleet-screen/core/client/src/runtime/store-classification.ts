@@ -36,6 +36,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
   "core/client/src/app/companion-chat-target.ts": "제독 대화창 대상 스토어 팩토리(인스턴스는 별도 창과 콘솔 호스트가 소유)",
   "core/client/src/runtime/fake-slots.ts": "단위 시험용 가짜 자리 팩토리",
   "core/client/src/runtime/conversation-resume.ts": "ServerStore가 소유하는 탭별 대화 복원 팩토리(모듈 상태 없음)",
+  "core/client/src/runtime/server-bucket.ts": "활성 서버와 서버별 버킷의 접근자(서버 자료 없음, 머신 목록 변화만 전달)",
   "core/client/src/runtime/request-gate.ts": "ServerStoreRegistry가 소유하는 HTTP 요청 문 인스턴스 팩토리",
   "features/commodore/client/commodore-map/webgl/map-webgl-renderer.ts": "지도 WebGL 렌더러 클래스(모듈 전역 스토어 아님)",
   "features/execution/client/agent/chat/chat-store.ts": "모듈 가변 상태 없는 채팅 소켓 훅·세션 팩토리",

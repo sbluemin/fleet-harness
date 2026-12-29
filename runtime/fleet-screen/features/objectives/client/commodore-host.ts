@@ -1,4 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
 
 let host: CommodoreClientHost | undefined;
@@ -27,18 +29,22 @@ export function installCommodoreHost(next: CommodoreClientHost | undefined): () 
   return () => { off?.(); offConversation?.(); if (host === next) { host = undefined; boards.clear(); } changed(); conversationChanged(); };
 }
 
-export const subscribeCommodore = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-export const commodoreRevision = () => revision;
+export const subscribeCommodore = (listener: () => void, server?: ServerStore) => {
+  // 보고 있지 않은 머신의 사령관은 호스트에서 바로 듣는다.
+  if (server && server !== getActiveServer()) return host?.subscribe(listener, server) ?? (() => undefined);
+  listeners.add(listener); return () => { listeners.delete(listener); };
+};
+export const commodoreRevision = (server?: ServerStore | null) => server && server !== getActiveServer() ? host?.revision() ?? 0 : revision;
 const EMPTY = { commodoreId: "", active: false, stalled: [] as readonly string[], enabled: false, peek: false, view: null, asks: [] };
-export const commodoreBoardOf = (commodoreId: string) => host?.read(commodoreId) ?? EMPTY;
+export const commodoreBoardOf = (commodoreId: string, server?: ServerStore | null) => host?.read(commodoreId, server) ?? EMPTY;
 export const readCommodore = commodoreBoardOf;
 
 /**
  * 줄이 읽는 사령관 별칭 — 호스트가 준 스냅샷의 사령관 UUID 속성이다. 없거나 아직 읽지 않았으면 null.
  * 사이드바 줄·전환 목록과 말풍선 머리가 이 하나로 별칭을 읽는다.
  */
-export function commodoreAliasOf(commodoreId: string): string | null {
-  return commodoreBoardOf(commodoreId).view?.state.alias ?? null;
+export function commodoreAliasOf(commodoreId: string, server?: ServerStore | null): string | null {
+  return commodoreBoardOf(commodoreId, server).view?.state.alias ?? null;
 }
 
 export const openAsks = (commodoreId: string | null) => commodoreId ? host?.read(commodoreId).asks ?? EMPTY.asks : EMPTY.asks;

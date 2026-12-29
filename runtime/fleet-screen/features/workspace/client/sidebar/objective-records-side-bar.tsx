@@ -30,6 +30,7 @@ import { useSearchShortcutLabel } from "../../../../core/client/src/integration/
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
@@ -225,16 +226,17 @@ export function ObjectiveRecordsSideBar({
       if (!snapshot.loaded && !snapshot.error && row.preview && (!row.preview.text.trim() || row.preview.speaker.kind === "system" && row.preview.speaker.code !== "created")) void loadTaskforce(row.id);
     }
   }, [tfSummaries]);
-  // 서버별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용) — 서버 전환 뒤에도 보던 자리를 복원한다.
+  // 함대별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용). 목록은 함대의 것이라 같은 함대의 다른 머신으로 옮길 때는 그대로 두고,
+  // 다른 함대에서 돌아올 때 보던 자리를 복원한다.
+  const fleetLead = useFleetLead();
   const sidebarScrollBindingRef = useRef<string | null>(null);
   const pendingSidebarScrollRef = useRef<ScrollSnapshot | null>(null);
   const sidebarReady = commodoresLoaded && objectiveRecordsHydrated;
   useLayoutEffect(() => {
     const list = listRef.current;
-    const bindingId = activeServerStore ? `${activeServerStore.id}\0sidebar:wide` : null;
-    if (sidebarScrollBindingRef.current !== bindingId) {
-      sidebarScrollBindingRef.current = bindingId;
-      const saved = activeServerStore ? getServerScrollMemory(activeServerStore).read("sidebar:wide") : null;
+    if (fleetLead && sidebarScrollBindingRef.current !== fleetLead.id) {
+      sidebarScrollBindingRef.current = fleetLead.id;
+      const saved = getServerScrollMemory(fleetLead).read("sidebar:wide");
       pendingSidebarScrollRef.current = saved;
       if (!saved && list) {
         list.scrollTop = 0;
@@ -247,11 +249,11 @@ export function ObjectiveRecordsSideBar({
     if (maxScroll >= pending.scrollTop || pending.scrollTop === 0) {
       pendingSidebarScrollRef.current = null;
     }
-  }, [activeServerStore, sidebarReady, commodoreSections.length, tfSummaries.length, expandedCommanders]);
+  }, [fleetLead, sidebarReady, commodoreSections.length, tfSummaries.length, expandedCommanders]);
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !activeServerStore) return;
-    const memory = getServerScrollMemory(activeServerStore);
+    if (!list || !fleetLead) return;
+    const memory = getServerScrollMemory(fleetLead);
     const cancelPending = () => { pendingSidebarScrollRef.current = null; };
     const onScroll = () => {
       if (pendingSidebarScrollRef.current !== null || list.clientHeight === 0) return;
@@ -269,7 +271,7 @@ export function ObjectiveRecordsSideBar({
       list.removeEventListener("pointerdown", cancelPending);
       list.removeEventListener("scroll", onScroll);
     };
-  }, [activeServerStore]);
+  }, [fleetLead]);
   const faces = useMemo((): readonly SideBarFace[] => {
     const order = pendingOrder ?? sidebarOrder;
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
@@ -603,7 +605,8 @@ export function ObjectiveRecordsSideBar({
     const consumed = consumePendingServerJump(activeServerStore.id);
     if (!consumed) return;
     clearCommandBoardWorldReturn(activeServerStore);
-    registry.theWorld.unload();
+    // 건너간 자리의 대화를 콘솔에서 보인다. 월드는 함대에 하나라 내리기만 하고 재우지 않는다.
+    registry.theWorld.suspend();
     if (stageOverlayOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);

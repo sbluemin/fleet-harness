@@ -8,8 +8,7 @@ import { localized } from "./launch-control.js";
 /**
  * 명부 표식과 보드 행위·결정을 그룹 대화 계약으로 엮는다. 소유 사령관의 설정은 렌더 슬롯으로 제공한다.
  */
-export function objectiveConversation(objective: Objective, toneAt: (index: number) => string, openRecord?: (at: number) => void, actions?: GroupConversationActions): ObjectiveClusterConversation {
-  const alias = commodoreAliasOf(objective.commodoreId);
+export function objectiveConversation(objective: Objective, toneAt: (index: number) => string, openRecord?: (at: number) => void, actions?: GroupConversationActions, alias = commodoreAliasOf(objective.commodoreId)): ObjectiveClusterConversation {
   const members: ConversationMember[] = objective.members.map((member, index) => ({ kind: "member", objectiveId: member.id, name: member.role, mark: { number: index + 1, tone: toneAt(index) } }));
   const events: GroupTimelineEntry[] = (objective.memberHistory ?? []).map((entry) => ({
     kind: entry.kind === "joined" ? "member-joined" : "member-left", id: `membership:${objective.id}:${entry.id}`, at: entry.at,

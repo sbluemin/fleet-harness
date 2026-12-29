@@ -185,6 +185,26 @@ function subscribe(listener: () => void): () => void {
 
 const getBook = () => book;
 
+/** 그 서버에서 마지막으로 받은 책. 화면이 옮겨 가는 사이에도 비지 않는다. */
+export const avatarBookOf = (server: ServerStore): AvatarBook | null => lastBooks.get(server) ?? null;
+export const subscribeAvatarBooks = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+/** 보고 있지 않은 머신의 책을 한 번 읽어 둔다. 화면의 책은 바꾸지 않는다. */
+export async function loadAvatarBookOf(server: ServerStore): Promise<void> {
+  if (server === getActiveServer() || !isServerBootAuthorized(server)) return;
+  try {
+    const next = await readBook(await server.request(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
+    if (!next || server === getActiveServer()) return;
+    lastBooks.set(server, next);
+    for (const listener of listeners) listener();
+  } catch {
+    // 읽지 못하면 명부의 얼굴로 그린다.
+  }
+}
+
 /** 다른 머신의 줄이 그 머신의 얼굴로 서게 한다. 없으면 화면의 서버의 책을 읽는다. */
 export const AvatarBookScope = createContext<AvatarBook | null>(null);
 

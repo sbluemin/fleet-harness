@@ -21,7 +21,7 @@ import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/clie
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeLiveConsoleReconnect, subscribeServerConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import {
   BROWSER_DEFAULT_SURFACE_ID,
   createBrowserPageSurface,
@@ -533,7 +533,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   };
 
   const receive = (payload: unknown) => {
-    if (disposed || getActiveServer()?.id !== server.id) return;
+    if (disposed) return;
     const frame = payload as BrowserMetaFrame | null;
     if (!frame || frame.browserId !== BROWSER_GLOBAL_ID) return;
     fetchGeneration += 1;
@@ -618,7 +618,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     ensureStarted() {
       if (started || disposed) return;
       started = true;
-      unsubscribeSse = subscribeConsoleChannel(BROWSER_STATE_EVENT, receive);
+      unsubscribeSse = subscribeServerConsoleChannel(server, BROWSER_STATE_EVENT, receive);
       const invalidateTabs = () => {
         fetchGeneration += 1;
         if (!tabsReady) return;
@@ -632,8 +632,8 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
         if (active !== server) invalidateTabs();
       }, { immediate: false });
       // 비활성 중 놓친 브라우저 상태를 재연결·전환 단일 신호로 다시 읽는다.
-      unsubscribeReconnect = subscribeConsoleReconnect(() => {
-        if (disposed || getActiveServer()?.id !== server.id) return;
+      unsubscribeReconnect = subscribeLiveConsoleReconnect((store) => {
+        if (disposed || store !== server) return;
         refreshState(false);
       });
       refreshState(true);
@@ -803,6 +803,16 @@ export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
   return useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS);
 }
 
+/** 보고 있지 않은 머신에서 사람을 기다리는 핸드오프. 더 월드가 모든 머신의 것을 함께 보인다. */
+export const browserHandoffsOf = (server: ServerStore): readonly BrowserHandoffItem[] => surfaceBuckets.forServer(server)?.handoffs ?? EMPTY_HANDOFFS;
+export function subscribeBrowserHandoffsOf(server: ServerStore, listener: () => void): () => void {
+  const store = surfaceBuckets.forServer(server);
+  if (!store) return NOOP_UNSUBSCRIBE;
+  store.ensureStarted();
+  store.listeners.add(listener);
+  return () => { store.listeners.delete(listener); };
+}
+
 /** C1: 특정 사령관 스페이스에 대기 중인 브라우저 핸드오프 1건. */
 export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserHandoffItem | null {
   const handoffs = useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS, commodoreId !== null);
@@ -876,8 +886,7 @@ export async function executeBrowserHandoffReturn(): Promise<void> {
 }
 
 /** C1: 핸드오프 대기 시간을 연장한다(기본 2분 = 120000ms). */
-export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000): Promise<boolean> {
-  const server = getActiveServer();
+export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000, server: ServerStore | null = getActiveServer()): Promise<boolean> {
   if (server === null) return false;
   try {
     const response = await server.request(`${endpoint}/control`, {
@@ -893,8 +902,7 @@ export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000):
 }
 
 /** C1/C2: 사람 조치를 마치고 에이전트에게 제어권을 돌려준다. */
-export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBrowserHandoffOutcome): Promise<boolean> {
-  const server = getActiveServer();
+export async function returnBrowserHandoff(spaceId: string, outcome?: DesktopBrowserHandoffOutcome, server: ServerStore | null = getActiveServer()): Promise<boolean> {
   if (server === null) return false;
   try {
     const response = await server.request(`${endpoint}/control`, {

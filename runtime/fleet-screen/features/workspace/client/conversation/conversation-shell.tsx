@@ -31,6 +31,7 @@ import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/tool
 import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../../core/client/src/runtime/screen-context.js";
 import { useServerBootState } from "../../../../core/client/src/runtime/server-boot.js";
+import { useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { StoppedConnectionCard } from "../../../../core/client/src/app/connection-status-card.js";
 import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
@@ -836,6 +837,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(surfaceDescriptor.id),
   } : null;
   if (stageConnectionStopped && activeServer !== null) {
+    // 월드가 앞에 있으면 그 안의 대화 자리가 같은 안내를 보인다.
+    if (worldActive) return null;
     const opaque = activeServerStatus === "unauthorized" || !activeServerBoot.everOpened;
     return (
       <section
@@ -965,14 +968,12 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInsets }) {
   const { theWorld } = useFeatureRegistry();
   const slots = useOptionalScreenSlots();
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
-  const activeServerBoot = useServerBootState(activeServer);
-  const server = useManagedServer(activeServer);
-  const stageConnectionStopped = activeServer !== null
-    && isNonHomeScopedRecoveryMode(slots, activeServer)
-    && isServerConnectionStoppedForStage(activeServerStatus, activeServerBoot, server.lifecycle);
-  if (stageConnectionStopped) return null;
+  // 월드는 함대 대표의 것이다. 끊긴 머신의 사령관을 보는 동안에도 그대로 서 있다.
+  const lead = useFleetLead();
+  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, "open");
+  const leadBoot = useServerBootState(lead);
+  const { lifecycle } = useManagedServer(lead);
+  if (lead !== null && isNonHomeScopedRecoveryMode(slots, lead) && isServerConnectionStoppedForStage(leadStatus, leadBoot, lifecycle)) return null;
   const worldSidebarInset = insets.left > 0 ? insets.left : 0;
   return (
     <div
@@ -1759,11 +1760,11 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const { theWorld } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
-    (listener: () => void) => (theWorld?.subscribeEnabledHere ? theWorld.subscribeEnabledHere(listener) : () => {}),
+    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
     [theWorld],
   );
   const readWorldEnabled = useCallback(
-    () => (theWorld?.isEnabledHere ? theWorld.isEnabledHere() : false),
+    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
     [theWorld],
   );
   const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);

@@ -606,9 +606,9 @@ function consumePendingCommodoreDraftFocus(theaterId: string, server?: ServerSto
 export function fillCommodoreComposerDraft(
   theaterId: string,
   text: string,
-  options?: { readonly preserveExisting?: boolean | undefined },
+  options?: { readonly preserveExisting?: boolean | undefined; readonly server?: ServerStore | undefined },
 ): void {
-  const bucket = resolveDraftsBucket();
+  const bucket = resolveDraftsBucket(options?.server);
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(bucket.server, theaterId); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();

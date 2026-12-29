@@ -284,7 +284,7 @@ describe("global settings routes", () => {
     expect(invalid.updateCalls).toBe(0);
   });
 
-  it("keeps The World experiment off by default, preserves opt-in across partial saves, and gates its metrics route", async () => {
+  it("keeps The World experiment off by default, preserves opt-in across partial saves, and still answers the fleet lead's World with this Console's folder sizes", async () => {
     expect(DEFAULT_EXPERIMENT_SETTINGS.theWorld).toBe(false);
     expect(sanitizeConsoleSettingsData({ version: 1, general: {} }).general?.experiments).toBeUndefined();
 
@@ -318,8 +318,8 @@ describe("global settings routes", () => {
     const metricsRoute = worldFeature.routes[0]!;
 
     await metricsRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_METRICS_PATH });
-    expect(worldWrites[0]).toEqual({ status: 403, body: { error: "the_world_disabled" } });
-    expect(listedCount).toBe(0);
+    expect(worldWrites[0]?.status).toBe(200);
+    expect(listedCount).toBe(1);
 
     await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(settings.writes[1]?.status).toBe(200);
@@ -330,11 +330,6 @@ describe("global settings routes", () => {
     await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(settings.writes[2]?.status).toBe(200);
     expect(settings.currentGeneral()?.experiments?.theWorld).toBe(true);
-
-    await metricsRoute.handler({ req: jsonReq("GET"), res: res(), pathname: THE_WORLD_METRICS_PATH });
-    expect(worldWrites[1]?.status).toBe(200);
-    expect(worldWrites[1]?.body).toMatchObject({ metrics: {} });
-    expect(listedCount).toBe(1);
 
     const invalidWorld = createRouterHarness({ body: { experiments: { theWorld: "yes" } } });
     await invalidWorld.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });

@@ -5,7 +5,9 @@ import { type ConversationParticipant, type ConversationPreview, type Conversati
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { isObjectiveBoardSettled, subscribeObjective } from "../../../../objectives/client/objectives-state.js";
 import type { ObjectiveRecord } from "../../../../../core/client/src/integration/types.js";
-import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
+import { subscribeLiveConsoleReconnect } from "../../../../../core/client/src/integration/objective-records-sse.js";
+import { isServerLive, isServerWatched, liveServers } from "../../../../../core/client/src/runtime/server-watch.js";
+import { getServerConsoleState, getState, ownObjectiveRuntime, subscribe as subscribeConsole, subscribeServerConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
@@ -102,6 +104,8 @@ export function showsMobileGroupConversation(objectiveId: string): boolean {
  * 그 스냅숏이 통째로 갈아 끼운다. `trimmed`는 비활성 유예 만료로 꼬리만 남긴 상태이며 재진입 시 전체 원장을 다시 채운다.
  */
 type Held = {
+  /** 이 대화가 사는 머신. */
+  server: ServerStore | null;
   root: string;
   generation: string | undefined;
   journal: ConversationJournal;
@@ -221,13 +225,19 @@ function releaseGroupTimelineRoot(rootId: string): void {
  * `subscribeActiveServer`가 현재 보이는 루트를 다시 demand할 수 있게 한다.
  */
 function resetGroupTimelineForConnectionSwitch(): void {
-  clearAllTimers();
-  for (const record of held.values()) {
+  // 지켜보는 머신의 대화는 화면이 옮겨 가도 이어진다.
+  const kept = new Set<string>();
+  for (const [id, record] of held) {
+    if (record.server && isServerWatched(record.server)) { kept.add(record.root); continue; }
     record.socket?.dispose();
     stopHistory(record);
+    held.delete(id);
   }
-  held.clear();
-  demanded.clear();
+  for (const rootId of new Set([...demanded, ...idleTimers.keys(), ...leaseTimers.keys()])) {
+    if (kept.has(rootId)) continue;
+    demanded.delete(rootId);
+    clearRootTimers(rootId);
+  }
   notify();
 }
 
@@ -285,28 +295,28 @@ export function installGroupTimeline(ctx: {
   let disposed = false;
   const sync = () => {
     if (disposed) return;
-    const originStore = getActiveServer();
-    const state = getState();
-    const all = [...state.objectiveRecords, ...state.nestedObjectiveRecords];
-    const roots = new Set(state.objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
-    const ids = new Set(all.map((objectiveRecord) => objectiveRecord.id));
+    const live = liveServers().map((server) => {
+      const state = server && server !== getActiveServer() ? getServerConsoleState(server) : getState();
+      return { server, state, sessions: getAgentState(server).sessions, runtime: ownObjectiveRuntime(server) };
+    });
+    const all = live.flatMap(({ server, state, sessions, runtime }) =>
+      [...state.objectiveRecords, ...state.nestedObjectiveRecords].map((objectiveRecord) => ({ objectiveRecord, server, session: sessions[objectiveRecord.id], runtime: runtime[objectiveRecord.id] })));
+    const roots = new Set(live.flatMap(({ state }) => state.objectiveRecords.map((objectiveRecord) => objectiveRecord.id)));
+    const sessions = new Map(all.map(({ objectiveRecord, session }) => [objectiveRecord.id, session]));
     const layout = ctx.conversation ? ctx.conversation.isActive() : true;
     const subject = layout ? null : ctx.conversation?.subjectObjectiveId?.() ?? null;
     const mobileRoot = subject !== null && showsMobileGroupConversation(subject) ? subject : null;
     const enabledFor = (rootId: string) => layout || rootId === mobileRoot;
-    const sessions = getAgentState().sessions;
-    const runtime = ownObjectiveRuntime();
     for (const [id, record] of held) {
       if (!roots.has(record.root)) { record.socket?.dispose(); stopHistory(record); held.delete(id); continue; }
       const enabled = enabledFor(record.root) && demanded.has(record.root);
-      if (!ids.has(id) || !enabled) stopHistory(record);
-      if (!ids.has(id) || !enabled || sessions[id]?.chatActive !== true) {
+      if (!sessions.has(id) || !enabled) stopHistory(record);
+      if (!enabled || sessions.get(id)?.chatActive !== true) {
         record.socket?.dispose(); record.socket = undefined; record.available = false;
         if (record.history !== "loading") record.loading = false;
       }
     }
-    for (const objectiveRecord of all) {
-      const session = sessions[objectiveRecord.id];
+    for (const { objectiveRecord, server: originStore, session, runtime } of all) {
       let record = held.get(objectiveRecord.id);
       const root = objectiveRecord.parentObjectiveId ?? objectiveRecord.id;
       // 휴면에서 읽은 지난 대화는 새 세대의 live 스냅숏이 닿을 때까지 그대로 보인다(재개 순간 빈 화면으로 깜빡이지 않게).
@@ -317,14 +327,15 @@ export function installGroupTimeline(ctx: {
         held.delete(objectiveRecord.id); record = undefined;
       }
       if (!record) {
-        record = { root, generation: session?.generation, journal: carried ?? EMPTY_CONVERSATION_JOURNAL, staging: EMPTY_CONVERSATION_JOURNAL, loading: false, available: false, history: "idle" };
+        record = { server: originStore, root, generation: session?.generation, journal: carried ?? EMPTY_CONVERSATION_JOURNAL, staging: EMPTY_CONVERSATION_JOURNAL, loading: false, available: false, history: "idle" };
         held.set(objectiveRecord.id, record);
       }
       record.root = root;
+      record.server = originStore;
       const enabled = enabledFor(root);
       // 휴면 참여자: 저장된 트랜스크립트를 한 번 읽는다. ticket·재개·소켓 없이 파일 읽기 라우트만 부른다.
       // 이 페이지에서 이미 live로 읽은 온전한 원장이 있으면 보존하고, 비활성 정리로 꼬리만 남은 상태(`trimmed`)면 다시 채운다.
-      if (enabled && demanded.has(root) && runtime[objectiveRecord.id]?.lifecycle === "dormant" && !record.socket && record.history === "idle" && (record.journal.entries.length === 0 || record.trimmed === true)) {
+      if (enabled && demanded.has(root) && runtime?.lifecycle === "dormant" && !record.socket && record.history === "idle" && (record.journal.entries.length === 0 || record.trimmed === true)) {
         const pending = record;
         const abort = new AbortController();
         pending.history = "loading"; pending.historyAbort = abort; pending.loading = true;
@@ -333,7 +344,7 @@ export function installGroupTimeline(ctx: {
           (error: unknown) => ({ kind: isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? "switched" as const : "error" as const, journal: null }),
         ).then((outcome) => {
           // 그새 live 소켓이 섰거나 대화 화면을 떠났거나 서버가 바뀌었다면 이 응답을 버린다 — 늦은 이력이 live 스냅숏이나 새 서버를 덮지 않는다.
-          if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort || originStore !== getActiveServer()) return;
+          if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort || !isServerLive(originStore)) return;
           pending.historyAbort = undefined; pending.loading = false;
           if (outcome.kind === "switched") { pending.history = "idle"; notify(); return; }
           if (outcome.journal) { pending.journal = outcome.journal; pending.trimmed = false; pending.history = "done"; } else pending.history = "failed";
@@ -392,7 +403,12 @@ export function installGroupTimeline(ctx: {
     }
     sync();
   }, { immediate: false });
-  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offActiveServer];
+  const followed = new Map<ServerStore, () => void>();
+  const offLive = subscribeLiveConsoleReconnect((store) => {
+    if (!followed.has(store)) followed.set(store, subscribeServerConsoleState(store, () => { if (store !== getActiveServer() && isServerWatched(store)) sync(); }));
+    if (store !== getActiveServer()) sync();
+  });
+  const cleanups = [offLive, () => { for (const off of followed.values()) off(); }, subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offActiveServer];
   resync = sync;
   sync();
   return () => {
@@ -412,10 +428,11 @@ export function installGroupTimeline(ctx: {
 }
 
 function snapshot(rootObjectiveId: string | null, board: ObjectiveClusterConversation | undefined, commanderName: string): GroupTimelineSnapshot {
-  const state = getState();
+  const server = (rootObjectiveId !== null && held.get(rootObjectiveId)?.server) || getActiveServer();
+  const state = server && server !== getActiveServer() ? getServerConsoleState(server) : getState();
   const objectiveRecords = [...state.objectiveRecords, ...state.nestedObjectiveRecords];
   const root = objectiveRecords.find((objectiveRecord) => objectiveRecord.id === rootObjectiveId);
-  const runtime = ownObjectiveRuntime();
+  const runtime = ownObjectiveRuntime(server);
   const roster = (board?.members ?? []).map((speaker): Pick<ConversationParticipant, "speaker"> => ({ speaker }));
   const byMember = new Map(roster.flatMap((member) => member.speaker.objectiveId ? [[member.speaker.objectiveId, member] as const] : []));
   const current = objectiveRecords.filter((objectiveRecord) => objectiveRecord.id === rootObjectiveId || objectiveRecord.parentObjectiveId === rootObjectiveId);

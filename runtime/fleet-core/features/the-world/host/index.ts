@@ -81,7 +81,7 @@ export const THE_WORLD_STATE_API_CATALOG: readonly ApiCatalogEntry[] = [
 ];
 
 export interface TheWorldFeatureDeps {
-  /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 지표 조회·상태 변경을 403으로 차단한다. */
+  /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 상태 변경을 403으로 차단한다. */
   readonly isEnabled?: () => boolean;
   /** Console 데이터 디렉터리(`<consoleDataDir>/the-world/state.json` 영속화용). */
   readonly consoleDataDir?: string;
@@ -263,11 +263,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       deps.http.writeJson(res, 401, { error: "unauthorized" });
       return true;
     }
-    if (deps.isEnabled && !deps.isEnabled()) {
-      deps.http.writeJson(res, 403, { error: "the_world_disabled" });
-      return true;
-    }
-
+    // 월드를 켜고 끄는 것은 함대 대표의 설정이다. 이 콘솔에서 꺼져 있어도 대표의 월드가 이 머신의 마을 크기를 묻는다.
     const url = new URL(req.url ?? THE_WORLD_METRICS_PATH, "http://localhost");
     const rawParams = Object.fromEntries(url.searchParams.entries());
     const parsed = metricsQuerySchema.safeParse(rawParams);

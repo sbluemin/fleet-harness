@@ -662,11 +662,11 @@ function ObjectiveDetailBody({
   const activeServer = useOptionalActiveServerStore();
   const { theWorld, conversationSurfaces } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
-    (listener: () => void) => (theWorld?.subscribeEnabledHere ? theWorld.subscribeEnabledHere(listener) : () => {}),
+    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
     [theWorld],
   );
   const readWorldEnabled = useCallback(
-    () => (theWorld?.isEnabledHere ? theWorld.isEnabledHere() : false),
+    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
     [theWorld],
   );
   const subscribeWorldActive = useCallback(

@@ -6,7 +6,14 @@ import { useConsoleState } from "../hooks/use-store.js";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
 import { createServerBucket, getActiveServer, requestServer } from "../runtime/server-bucket.js";
+import { getFleetLead, useFleetLead } from "../runtime/fleet-lead.js";
+import { ServerScope } from "../runtime/server-scope.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import { isServerLive } from "../runtime/server-watch.js";
+import {
+  MachineStage, readFleetCommodores, readFleetObjectiveRecords, reachableMachines, serverOfObjective, standOn,
+  subscribeEveryMachine, subscribeFleetCommodores, subscribeWorldMachines, worldMachines,
+} from "./world-fleet.js";
 import type { ObjectiveRecord } from "./types.js";
 
 import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -59,7 +66,7 @@ import { selectBrowserSpaceForCommodore } from "../../../../features/browser/cli
 import { PanelFadeSwitch, usePanelFadeLeaving } from "../../../../features/commodore/client/panel-fade.js";
 import { clearObjectiveDetailReturn } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
-import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { readCommodoreList, serverOfCommodore, setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import {
   CommodoreDescription,
@@ -84,15 +91,14 @@ import {
   loadTranscript,
   openAsks,
   readCommodore,
+  readCommodoreMemory,
   removeCommodoreRoutine,
   retryCommodore,
   skipCommodoreFailed,
   stopCommodore,
-  subscribeCommodore,
   subscribeCommodoreLive,
   toggleCommodoreRoutine,
   transcriptNeeded,
-  useAllCommodoreMemories,
   useCommodore,
   useCommodoreOnline,
 } from "../../../../features/commodore/client/commodore-state.js";
@@ -114,7 +120,7 @@ import {
 } from "../../../../features/the-world/shared/world-admiral-actor.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
-import { useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
+import { browserHandoffsOf, subscribeBrowserHandoffsOf, useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
 import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
@@ -139,7 +145,7 @@ import {
   subscribeApprovals,
   toggleApprovalList,
 } from "../../../../features/execution/client/approval/store.js";
-import { getState as getConsoleState } from "./store.js";
+import { getServerConsoleState, getState as getConsoleState, subscribeServerConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -162,7 +168,6 @@ import {
   post,
   readAllObjectives,
   subscribeFinishedObjectivesStore,
-  subscribeObjective,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { openFreshConversation } from "../../../../features/objectives/client/fresh-conversation.js";
@@ -213,6 +218,7 @@ import {
   WorldTrophyObjectiveItem,
   WorldTrophyVillageRollup,
 } from "../../../../features/the-world/shared/world-types.js";
+import { worldTheaterId } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT } from "../../../../features/the-world/client/i18n/index.js";
 import {
   openTaskforce,
@@ -223,8 +229,9 @@ import {
 } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import {
   loadTaskforce,
-  useTaskforce,
-  useTaskforces,
+  readTaskforce,
+  readTaskforces,
+  subscribeTaskforces,
   wasTaskforceRemoved,
 } from "../../../../features/commodore/client/taskforce/state.js";
 import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
@@ -675,13 +682,23 @@ function projectGroupEntries(
   return out;
 }
 
+/** 그 사령관이 사는 머신. 모르면 화면의 서버를 쓴다. */
+const homeOf = (commodoreId: string): ServerStore | undefined => serverOfCommodore(commodoreId) ?? undefined;
+const objectiveHome = (objectiveId: string): ServerStore | undefined => serverOfObjective(objectiveId) ?? undefined;
+/** 함대가 없는 단독 시험에서는 화면의 서버 하나로 읽는다. */
+const machinesToRead = (): readonly (ServerStore | undefined)[] => {
+  const machines = reachableMachines();
+  return machines.length > 0 ? machines : [undefined];
+};
+
 export function ensureCommodoreTranscript(commodoreId: string): void {
   if (!commodoreId) return;
-  if (readCommodore(commodoreId).view === null) {
-    void loadCommodore(commodoreId);
+  const server = homeOf(commodoreId);
+  if (readCommodore(commodoreId, server).view === null) {
+    void loadCommodore(commodoreId, false, server);
   }
-  if (transcriptNeeded(commodoreId)) {
-    void loadTranscript(commodoreId);
+  if (transcriptNeeded(commodoreId, server)) {
+    void loadTranscript(commodoreId, { server });
   }
 }
 
@@ -753,25 +770,43 @@ function sameTheaterMetrics(
   return true;
 }
 
+let fleetMetrics: { readonly maps: readonly unknown[]; readonly value: Readonly<Record<string, WorldTheaterMetrics>> } = { maps: [], value: {} };
+
+/** 서버를 주지 않으면 월드에 선 머신 전부의 것이다. 폴더 이름은 머신끼리 겹치지 않게 `worldTheaterId`로 바꾼다. */
 export function readTheaterMetrics(targetStore?: ServerStore | null): Readonly<Record<string, WorldTheaterMetrics>> {
-  return getWorldMetricsBucket(targetStore).map;
+  const machines = targetStore === undefined ? worldMachines() : [];
+  if (machines.length <= 1) return getWorldMetricsBucket(targetStore ?? machines[0]).map;
+  const maps = machines.flatMap((server) => [server, getWorldMetricsBucket(server).map]);
+  if (maps.length !== fleetMetrics.maps.length || maps.some((map, index) => map !== fleetMetrics.maps[index])) {
+    fleetMetrics = {
+      maps,
+      value: Object.fromEntries(machines.flatMap((server, index) => Object.entries(getWorldMetricsBucket(server).map)
+        .map(([id, metrics]) => [worldTheaterId(id, index === 0 ? undefined : { id: server.id, label: "", offline: false }), metrics]))),
+    };
+  }
+  return fleetMetrics.value;
 }
 
 export function isTheaterMetricsLoading(targetStore?: ServerStore | null): boolean {
-  return getWorldMetricsBucket(targetStore).loading;
+  return targetStore === undefined ? machinesToRead().some((server) => getWorldMetricsBucket(server).loading) : getWorldMetricsBucket(targetStore).loading;
 }
 
 export function subscribeTheaterMetrics(listener: () => void): () => void {
   theaterMetricsListeners.add(listener);
   const offSwitch = subscribeServerRouteSwitch(listener);
+  const offMachines = subscribeWorldMachines(listener);
   return () => {
     theaterMetricsListeners.delete(listener);
     offSwitch();
+    offMachines();
   };
 }
 
-export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): Promise<void> {
-  const originStore = worldMetricsBuckets.activeServer();
+/** 서버를 주지 않으면 월드에 선 머신 전부를 읽는다. */
+export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }, targetStore?: ServerStore): Promise<void> {
+  const machines = targetStore ? [] : reachableMachines();
+  if (machines.length > 1) return Promise.all(machines.map((server) => ensureTheaterMetrics(options, server))).then(() => undefined);
+  const originStore = targetStore ?? machines[0] ?? worldMetricsBuckets.activeServer();
   const bucket = getWorldMetricsBucket(originStore);
   const refresh = options?.refresh === true;
   if (!refresh && bucket.fetchedAt > 0 && Date.now() - bucket.fetchedAt < CLIENT_METRICS_TTL_MS) {
@@ -780,7 +815,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   if (bucket.inFlight) return bucket.inFlight;
 
   bucket.loading = true;
-  if (originStore === worldMetricsBuckets.activeServer()) emitTheaterMetrics();
+  if (isServerLive(originStore)) emitTheaterMetrics();
 
   const url = refresh ? `${THE_WORLD_METRICS_PATH}?refresh=1` : THE_WORLD_METRICS_PATH;
   const run = async (): Promise<void> => {
@@ -800,7 +835,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
     } finally {
       bucket.loading = false;
       bucket.inFlight = null;
-      if (originStore === worldMetricsBuckets.activeServer()) emitTheaterMetrics();
+      if (isServerLive(originStore)) emitTheaterMetrics();
     }
   };
   bucket.inFlight = run();
@@ -950,6 +985,12 @@ function projectAdmiralEntries(
   return out;
 }
 
+function subscribeFleetCommodoresLive(listener: () => void): () => void {
+  const offActive = subscribeCommodoreLive(listener);
+  const off = subscribeEveryMachine((server) => subscribeCommodoreLive(listener, server), listener);
+  return () => { offActive(); off(); };
+}
+
 interface CommodoreFeedCacheEntry {
   readonly actor: WorldActorSpec;
   readonly entries: readonly CommodoreTranscriptEntry[];
@@ -974,8 +1015,9 @@ interface AdmiralFeedCacheEntry {
 }
 
 export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
+  // 월드 안의 서버는 언제나 대표다. 함대가 바뀔 때만 비운다.
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  const commodoreRev = useSyncExternalStore(subscribeCommodoreLive, commodoreLiveRevision, commodoreLiveRevision);
+  const commodoreRev = useSyncExternalStore(subscribeFleetCommodoresLive, commodoreLiveRevision, commodoreLiveRevision);
   const admiralSnap = useAdmiralSnapshot();
   const admiralEnabled = admiralSnap.installed;
   const locale = activeLocale();
@@ -1032,7 +1074,7 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     const nextSignatures: Array<readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]]> = [];
     for (const actor of actors) {
       if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      const snap = readCommodore(actor.commodoreId);
+      const snap = readCommodore(actor.commodoreId, homeOf(actor.commodoreId));
       nextSignatures.push([actor.commodoreId, snap.entries, snap.live]);
     }
 
@@ -1069,7 +1111,7 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     for (const actor of actors) {
       if (actor.role !== "commodore" || !actor.commodoreId) continue;
       activeCommIds.add(actor.commodoreId);
-      const snap = readCommodore(actor.commodoreId);
+      const snap = readCommodore(actor.commodoreId, homeOf(actor.commodoreId));
       const cached = commCache.get(actor.commodoreId);
       if (
         cached
@@ -1174,28 +1216,29 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
 
 type OriginBoundaryProps = { readonly id: string; readonly language: ConsoleLocale; readonly children: ReactNode };
 
-function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProps, "id"> & { readonly port?: OpenUIOpenPort | undefined }) {
+function WorldLinkBoundary({ port, server, language, children }: Omit<OriginBoundaryProps, "id"> & { readonly port?: OpenUIOpenPort | undefined; readonly server?: ServerStore | undefined }) {
   const navigation = useMemo<OpenUIOpenPort | undefined>(() => port && ({
     ...port,
     open: (target, at) => {
       if (!port.accepts(target)) return;
       clearCommandBoardWorldReturn();
+      standOn(server ?? null);
       port.open(target, at);
       suspendTheWorld();
     },
-  }), [port]);
+  }), [port, server]);
   return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
 }
 
 function CommodoreFeedBoundary({ id, ...props }: OriginBoundaryProps) {
   const port = useCommodoreOpenUIPort(id, undefined, openCommodoreConversation);
-  return <WorldLinkBoundary {...props} port={port} />;
+  return <WorldLinkBoundary {...props} port={port} server={homeOf(id)} />;
 }
 
 function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
   const clusters = useGroupClusters();
   const port = clusters.find((cluster) => cluster.conversation?.objectiveId === id)?.conversation?.openUIOpen;
-  return <WorldLinkBoundary {...props} port={port} />;
+  return <WorldLinkBoundary {...props} port={port} server={objectiveHome(id)} />;
 }
 
 function AdmiralFeedBoundary({ id: _id, language, children }: OriginBoundaryProps) {
@@ -1535,7 +1578,7 @@ function WorldCommodoreConversationHost({
 }
 
 function stopObjectiveParticipant(speaker: ConversationSpeaker): Promise<void> {
-  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
+  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, objectiveHome(speaker.objectiveId) ?? getActiveServer()) : Promise.resolve();
 }
 
 function useWorldGroupUseRequests(rootObjectiveId: string): readonly ObjectiveUseRequest[] {
@@ -1816,28 +1859,40 @@ function WorldObjectiveConversationHost({
 
 export function useObjectiveSummaryInWorld(objectiveId: string | null) {
   const consoleState = useConsoleState();
+  const server = objectiveId ? objectiveHome(objectiveId) : undefined;
   const boardObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
-    () => (objectiveId ? findAnyObjective(objectiveId) : null),
+    () => (objectiveId ? findAnyObjective(objectiveId, server) : null),
     () => null,
   );
   if (!objectiveId) return null;
   return boardObjective
+    ?? (server ? getServerConsoleState(server).objectiveRecords.find((record) => record.id === objectiveId) : undefined)
     ?? consoleState.objectiveRecords.find((record) => record.id === objectiveId)
     ?? consoleState.nestedObjectiveRecords.find((record) => record.id === objectiveId)
     ?? null;
 }
 
 export function resolveObjectiveCommodoreIdInWorld(objectiveId: string): string | null {
-  const boardObjective = findAnyObjective(objectiveId);
+  const server = objectiveHome(objectiveId);
+  const boardObjective = findAnyObjective(objectiveId, server);
   if (boardObjective?.commodoreId) return boardObjective.commodoreId;
-  const state = getConsoleState();
+  const state = server ? getServerConsoleState(server) : getConsoleState();
   return state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
     ?? state.nestedObjectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
     ?? null;
 }
 
-export function renderActorConversation(props: {
+type ActorConversationProps = Parameters<typeof renderActorBody>[0];
+
+/** 대화는 그 사령관이 사는 머신에서 연다. 화면의 서버만 옮겨 가고 월드는 그대로다. */
+export function renderActorConversation(props: ActorConversationProps): ReactNode {
+  const objectiveId = props.inspectedObjectiveId ?? props.actor.rootObjectiveId ?? props.actor.objectiveId ?? null;
+  const server = (props.actor.commodoreId ? serverOfCommodore(props.actor.commodoreId) : null) ?? (objectiveId ? serverOfObjective(objectiveId) : null);
+  return <MachineStage key={server?.id ?? ""} server={server}>{renderActorBody(props)}</MachineStage>;
+}
+
+function renderActorBody(props: {
   readonly actor: WorldActorSpec;
   readonly inspectedObjectiveId?: string | null | undefined;
   readonly initialIntent?: WorldConversationInitialIntent | undefined;
@@ -1905,20 +1960,38 @@ export function renderCommodoreAsks(
   askId?: string,
   onAnswered?: (askId: string) => void,
 ): ReactNode {
-  return <WorldCommodoreAsksView commodoreId={commodoreId} askId={askId} onAnswered={onAnswered} />;
+  return (
+    <ServerScope server={serverOfCommodore(commodoreId)}>
+      <WorldCommodoreAsksView commodoreId={commodoreId} askId={askId} onAnswered={onAnswered} />
+    </ServerScope>
+  );
+}
+
+/** 머신마다 읽은 배열을 하나로 잇는다. 어느 머신의 것도 바뀌지 않았으면 같은 배열을 돌려준다. */
+function joinMachines<T>(read: (server: ServerStore | undefined) => readonly T[]): () => readonly T[] {
+  let parts: readonly (readonly T[])[] = [];
+  let joined: readonly T[] = [];
+  return () => {
+    const next = machinesToRead().map(read);
+    if (next.length === 1) return next[0]!;
+    if (next.length !== parts.length || next.some((part, index) => part !== parts[index])) {
+      parts = next;
+      joined = next.flat();
+    }
+    return joined;
+  };
+}
+const readFleetObjectives = joinMachines((server) => readAllObjectives(server));
+const readFleetSummaries = joinMachines((server) => listedObjectiveSummaries(server));
+function subscribeFleetObjectives(listener: () => void): () => void {
+  const off = subscribeObjectiveOrFinished(listener);
+  const offMachines = subscribeWorldMachines(listener);
+  return () => { off(); offMachines(); };
 }
 
 export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjectiveLiveSummary>> {
-  const objectives = useSyncExternalStore(
-    subscribeObjectiveOrFinished,
-    () => readAllObjectives(),
-    () => readAllObjectives(),
-  );
-  const summaries = useSyncExternalStore(
-    subscribeObjective,
-    listedObjectiveSummaries,
-    listedObjectiveSummaries,
-  );
+  const objectives = useSyncExternalStore(subscribeFleetObjectives, readFleetObjectives, readFleetObjectives);
+  const summaries = useSyncExternalStore(subscribeFleetObjectives, readFleetSummaries, readFleetSummaries);
   return useMemo(() => {
     const byId = new Map(summaries.map((item) => [item.id, item]));
     const out: Record<string, WorldObjectiveLiveSummary> = {};
@@ -1972,11 +2045,13 @@ export function getSessionWorkStep(sessionId: string): {
   readonly step: string | null;
   readonly detail: string | null;
 } {
-  const session = getAgentState().sessions[sessionId];
+  const machines = machinesToRead();
+  const server = machines.find((candidate) => getAgentState(candidate).sessions[sessionId] !== undefined) ?? machines[0];
+  const session = getAgentState(server).sessions[sessionId];
   return {
     working: session?.modelActivity === "working",
-    step: getSessionStep(sessionId) ?? null,
-    detail: getSessionStepDetail(sessionId) ?? null,
+    step: getSessionStep(sessionId, server) ?? null,
+    detail: getSessionStepDetail(sessionId, server) ?? null,
   };
 }
 
@@ -1989,8 +2064,16 @@ export function subscribeSessionWorkSteps(listener: () => void): () => void {
   };
 }
 
+/** 그 승인을 청한 머신. */
+function approvalHome(approvalId: string): ServerStore | undefined {
+  const spaceId = approvalId.startsWith("browser:") ? approvalId.slice("browser:".length) : null;
+  return reachableMachines().find((server) => spaceId !== null
+    ? browserHandoffsOf(server).some((handoff) => handoff.spaceId === spaceId)
+    : approvalItems(server).some((item) => item.id === approvalId));
+}
+
 export function answerApprovalInWorld(id: string, decision: WorldApprovalDecision): Promise<void> {
-  return answerApproval(id, decision);
+  return answerApproval(id, decision, approvalHome(id));
 }
 
 function WorldSharedBrowserHandoffCard({
@@ -2035,7 +2118,9 @@ function WorldSharedRegularApprovalCard({
   readonly actions?: ReactNode | undefined;
   readonly onAnswered?: (() => void) | undefined;
 }) {
-  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
+  const server = useOptionalActiveServerStore() ?? undefined;
+  const readItems = useCallback(() => approvalItems(server), [server]);
+  const items = useSyncExternalStore(subscribeApprovals, readItems, readItems);
   const item = items.find((candidate) => candidate.id === approvalId) ?? null;
   if (!item) return null;
   return <ApprovalCard item={item} actions={actions} {...(onAnswered ? { onAnswered } : {})} />;
@@ -2080,12 +2165,14 @@ export function renderApprovalCardInWorld(props: {
   readonly onAnswered?: (() => void) | undefined;
 }): ReactNode {
   return (
-    <WorldSharedApprovalCard
-      approvalId={props.approvalId}
-      actions={props.actions}
-      onOpenBrowserTab={props.onOpenBrowserTab}
-      onAnswered={props.onAnswered}
-    />
+    <ServerScope server={approvalHome(props.approvalId) ?? null}>
+      <WorldSharedApprovalCard
+        approvalId={props.approvalId}
+        actions={props.actions}
+        onOpenBrowserTab={props.onOpenBrowserTab}
+        onAnswered={props.onAnswered}
+      />
+    </ServerScope>
   );
 }
 
@@ -2114,8 +2201,18 @@ export function renderApprovalLifeRing(props: {
   return <LifeRing seconds={props.seconds} total={props.total} />;
 }
 
+const readFleetTaskforces = joinMachines((server) => readTaskforces(server));
+function subscribeFleetTaskforces(listener: () => void): () => void {
+  const offActive = subscribeTaskforces(listener);
+  const off = subscribeEveryMachine((server) => subscribeTaskforces(listener, server), listener);
+  return () => { offActive(); off(); };
+}
+/** 원탁은 한 머신에 산다. 구성원도 그 머신의 사령관이다. */
+const taskforceHome = (taskforceId: string): ServerStore | undefined =>
+  worldMachines().find((server) => readTaskforces(server).some((row) => row.id === taskforceId));
+
 export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
-  const list = useTaskforces();
+  const list = useSyncExternalStore(subscribeFleetTaskforces, readFleetTaskforces, readFleetTaskforces);
   return useMemo<readonly WorldTaskforceSummary[]>(
     () =>
       list.map((tf) => ({
@@ -2133,17 +2230,19 @@ export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
 
 export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforceLiveSnapshot | null {
   const id = taskforceId ?? "";
-  const snapshot = useTaskforce(id);
-  const summaries = useTaskforces();
+  const server = id ? taskforceHome(id) : undefined;
+  const readSnapshot = useCallback(() => readTaskforce(id, server), [id, server]);
+  const snapshot = useSyncExternalStore(subscribeFleetTaskforces, readSnapshot, readSnapshot);
+  const summaries = useSyncExternalStore(subscribeFleetTaskforces, readFleetTaskforces, readFleetTaskforces);
 
   useEffect(() => {
-    if (id) void loadTaskforce(id);
-  }, [id]);
+    if (id) void loadTaskforce(id, false, server);
+  }, [id, server]);
 
   return useMemo<WorldTaskforceLiveSnapshot | null>(() => {
     if (!id) return null;
     const summary = summaries.find((row) => row.id === id) ?? null;
-    const removed = wasTaskforceRemoved(id);
+    const removed = wasTaskforceRemoved(id, server);
     const recentEntries: readonly WorldTaskforceLedgerEvent[] = snapshot.entries.slice(-16).map((entry) => ({
       seq: entry.seq,
       at: entry.at,
@@ -2172,7 +2271,7 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
       latestEntry: recentEntries.at(-1) ?? null,
       recentEntries,
     };
-  }, [id, snapshot, summaries]);
+  }, [id, server, snapshot, summaries]);
 }
 
 function WorldTaskforceConversationHost({
@@ -2223,17 +2322,21 @@ export function renderTaskforceConversation(props: {
   readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
+  const server = taskforceHome(props.taskforceId) ?? null;
   return (
-    <WorldTaskforceConversationHost
-      key={props.taskforceId}
-      taskforceId={props.taskforceId}
-      onOpenCommodore={props.onOpenCommodore}
-      onOpenObjective={props.onOpenObjective}
-    />
+    <MachineStage key={server?.id ?? ""} server={server}>
+      <WorldTaskforceConversationHost
+        key={props.taskforceId}
+        taskforceId={props.taskforceId}
+        onOpenCommodore={props.onOpenCommodore}
+        onOpenObjective={props.onOpenObjective}
+      />
+    </MachineStage>
   );
 }
 
 export function deleteTaskforceInConsole(taskforceId: string): void {
+  standOn(taskforceHome(taskforceId) ?? null);
   requestTaskforceDelete(taskforceId);
 }
 
@@ -2684,6 +2787,7 @@ export function openAdmiralInConsole(): void {
 
 export function openTaskforceInConsole(taskforceId: string): void {
   clearCommandBoardWorldReturn();
+  standOn(taskforceHome(taskforceId) ?? null);
   openTaskforce(taskforceId);
 }
 
@@ -2700,25 +2804,34 @@ export function openCreateTaskforce(options?: {
   readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((taskforceId: string) => void) | undefined;
 }): void {
+  // 원탁은 한 머신의 사령관끼리만 선다. 고른 사령관의 머신에서 만들고, 다른 머신의 묶음은 권하지 않는다.
+  const server = options?.preselectedMembers?.[0] ? serverOfCommodore(options.preselectedMembers[0]) : getActiveServer();
+  standOn(server);
+  const here = (commodoreId: string) => serverOfCommodore(commodoreId) === server;
   requestTaskforceCreate({
     ...options,
+    ...(options?.preselectedMembers ? { preselectedMembers: options.preselectedMembers.filter(here) } : {}),
+    ...(options?.memberGroups ? { memberGroups: options.memberGroups.filter((group) => group.memberIds.every(here)) } : {}),
     appearance: "world-light",
   });
 }
 
 export function syncSelectedCommodoreInConsole(commodoreId: string, askId?: string): void {
   if (!commodoreId) return;
+  standOn(serverOfCommodore(commodoreId));
   setZoneCommodore(commodoreId);
   openCommodoreConversation(commodoreId, askId ? { askId } : {});
 }
 
 export function syncSelectedTaskforceInConsole(taskforceId: string): void {
   if (!taskforceId) return;
+  standOn(taskforceHome(taskforceId) ?? null);
   openTaskforce(taskforceId, { focusComposer: false });
 }
 
 export function syncSelectedObjectiveInWorld(commodoreId: string, objectiveId: string): void {
   if (!objectiveId) return;
+  standOn(serverOfObjective(objectiveId) ?? serverOfCommodore(commodoreId));
   if (commodoreId) setZoneCommodore(commodoreId);
   openCommanderConversation(commodoreId, objectiveId);
 }
@@ -2750,7 +2863,7 @@ export function syncSelectedObjectiveInConsole(commodoreId: string | null, objec
 const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
 
 export function useObjectiveReadWatermarks(): ReadonlyMap<string, number> {
-  const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
+  const commodoreList = useSyncExternalStore(subscribeFleetCommodores, readFleetCommodores, readFleetCommodores);
   const readWatermarkKey = useCallback((): string => {
     const merged = new Map<string, number>();
     for (const row of commodoreList) {
@@ -2804,11 +2917,13 @@ export function useWorldCommandBoardCounts(): WorldCommandBoardSummary {
 }
 
 export function openCommandBoardInConsole(commodoreId?: string): void {
+  if (commodoreId) standOn(serverOfCommodore(commodoreId));
   openCommandBoard(commodoreId ? { commodoreId } : undefined);
 }
 
 export function openObjectiveDetailInConsole(request: WorldOpenObjectiveDetailRequest): void {
   clearCommandBoardWorldReturn();
+  standOn(serverOfObjective(request.objectiveId) ?? (request.commodoreId ? serverOfCommodore(request.commodoreId) : null));
   closeStageView();
   const live = findAnyObjective(request.objectiveId);
   const commodoreId = request.commodoreId ?? live?.commodoreId ?? undefined;
@@ -2862,6 +2977,7 @@ export function createOpenCommodoreInboxInConsole(
 ): (request: WorldOpenCommodoreInboxRequest) => void {
   return (request) => {
     clearCommandBoardWorldReturn();
+    standOn(serverOfCommodore(request.commodoreId));
     closeStageView();
     const address = resolveTheaterInboxAddress(getTheaterContributions(), request.commodoreId, request.pageId);
     setZoneCommodore(request.commodoreId);
@@ -2909,8 +3025,12 @@ export function clearCommodoreAskFocusInWorld(): void {
   clearCommodoreAskFocus("world");
 }
 
+/** 월드는 대표에 묶여 있으므로 대표의 연결을 본다. 끊긴 머신의 사령관은 따로 표시한다. */
 export function useCommodoreOnlineInWorld(): boolean {
-  return useCommodoreOnline();
+  const lead = useFleetLead();
+  const online = useCommodoreOnline();
+  const readLead = () => (lead ? getServerConsoleState(lead).connection === "live" : null);
+  return useSyncExternalStore((listener) => (lead ? subscribeServerConsoleState(lead, listener) : () => undefined), readLead, readLead) ?? online;
 }
 
 export function toggleCommodoreRoutineInWorld(
@@ -2918,34 +3038,50 @@ export function toggleCommodoreRoutineInWorld(
   routineId: string,
   enabled: boolean,
 ): Promise<void> {
-  return toggleCommodoreRoutine(commodoreId, routineId, enabled);
+  return toggleCommodoreRoutine(commodoreId, routineId, enabled, homeOf(commodoreId));
 }
 
 export function removeCommodoreRoutineInWorld(
   commodoreId: string,
   routineId: string,
 ): Promise<void> {
-  return removeCommodoreRoutine(commodoreId, routineId);
+  return removeCommodoreRoutine(commodoreId, routineId, homeOf(commodoreId));
 }
 
 export function useAllCommodoreMemoriesInWorld(
   commodoreIds: readonly string[],
   options?: { readonly enabled?: boolean },
 ): Readonly<Record<string, WorldCommodoreMemoryState>> {
-  return useAllCommodoreMemories(commodoreIds, options?.enabled ?? true);
+  const enabled = options?.enabled ?? true;
+  const idsKey = commodoreIds.join("\0");
+  const machines = useSyncExternalStore(subscribeFleetCommodores, readFleetCommodores, readFleetCommodores);
+  useEffect(() => {
+    if (!enabled) return;
+    for (const id of commodoreIds) if (id && !readCommodoreMemory(id, homeOf(id)).loaded) void loadCommodoreMemory(id, homeOf(id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey가 commodoreIds를, machines가 사는 머신을 대표한다.
+  }, [enabled, idsKey, machines]);
+  const last = useRef<Readonly<Record<string, WorldCommodoreMemoryState>>>({});
+  const read = () => {
+    const ids = commodoreIds.filter(Boolean);
+    if (Object.keys(last.current).length !== ids.length || ids.some((id) => last.current[id] !== readCommodoreMemory(id, homeOf(id)))) {
+      last.current = Object.fromEntries(ids.map((id) => [id, readCommodoreMemory(id, homeOf(id))]));
+    }
+    return last.current;
+  };
+  return useSyncExternalStore(subscribeFleetCommodoresLive, read, read);
 }
 
 export async function refreshCommodoreMemoriesInWorld(
   commodoreIds: readonly string[],
 ): Promise<void> {
   const uniqueIds = [...new Set(commodoreIds.filter((id) => id.length > 0))];
-  await Promise.allSettled(uniqueIds.map((id) => loadCommodoreMemory(id)));
+  await Promise.allSettled(uniqueIds.map((id) => loadCommodoreMemory(id, homeOf(id))));
 }
 
 export function consolidateCommodoreMemoryInWorld(
   commodoreId: string,
 ): Promise<WorldMemoryConsolidationResult> {
-  return consolidateCommodoreMemory(commodoreId);
+  return consolidateCommodoreMemory(commodoreId, homeOf(commodoreId));
 }
 
 export function fillCommodoreChatDraftInWorld(
@@ -2956,12 +3092,13 @@ export function fillCommodoreChatDraftInWorld(
   if (!commodoreId || !text) return;
   fillCommodoreComposerDraft(commodoreId, text, {
     preserveExisting: options?.preserveExisting ?? true,
+    server: homeOf(commodoreId),
   });
 }
 
 export function hasCommodoreChatDraftInWorld(commodoreId: string): boolean {
   if (!commodoreId) return false;
-  return hasCommodoreComposerDraft(commodoreId);
+  return hasCommodoreComposerDraft(commodoreId, homeOf(commodoreId));
 }
 
 export function subscribeCommodoreChatDraftInWorld(
@@ -2969,7 +3106,7 @@ export function subscribeCommodoreChatDraftInWorld(
   listener: () => void,
 ): () => void {
   if (!commodoreId) return () => undefined;
-  return subscribeCommodoreComposerDraft(commodoreId, listener);
+  return subscribeCommodoreComposerDraft(commodoreId, listener, homeOf(commodoreId));
 }
 
 /**
@@ -2977,7 +3114,7 @@ export function subscribeCommodoreChatDraftInWorld(
  * 네트워크 요청을 발생시키지 않으며, 기록이 아직 없거나 루틴 깨움 이력이 없으면 `null`을 돌려준다.
  */
 export function getCommodoreRoutineSignal(commodoreId: string): WorldRoutineTranscriptSignal | null {
-  const entries = readCommodore(commodoreId).entries;
+  const entries = readCommodore(commodoreId, homeOf(commodoreId)).entries;
   if (!entries || entries.length === 0) return null;
   let inRoutineTurn = false;
   let lastRoutineWakeAt: number | null = null;
@@ -3020,12 +3157,12 @@ export function getCommodoreRoutineSignal(commodoreId: string): WorldRoutineTran
  */
 export function ensureFinishedObjectivesForCommodores(commodoreIds: readonly string[]): void {
   for (const id of commodoreIds) {
-    if (id) ensureFinishedObjectives(id);
+    if (id) ensureFinishedObjectives(id, homeOf(id));
   }
 }
 
 export function subscribeTrophyObjectives(listener: () => void): () => void {
-  return subscribeObjectiveOrFinished(listener);
+  return subscribeFleetObjectives(listener);
 }
 
 interface MutableRollupCounts {
@@ -3071,8 +3208,7 @@ function createTrophyRollupCacheEntry(): TrophyRollupCacheEntry {
 const trophyRollupCacheByServer = new WeakMap<ServerStore, TrophyRollupCacheEntry>();
 const defaultTrophyRollupCache = createTrophyRollupCacheEntry();
 
-function getTrophyRollupCacheEntry(): TrophyRollupCacheEntry {
-  const server = getActiveServer();
+function getTrophyRollupCacheEntry(server: ServerStore | null): TrophyRollupCacheEntry {
   if (!server) return defaultTrophyRollupCache;
   let entry = trophyRollupCacheByServer.get(server);
   if (!entry) {
@@ -3108,11 +3244,17 @@ function accumulateRollupCounts(counts: Map<string, MutableRollupCounts>, obj: O
   entry.openFollowupCount += openFollowups(obj).length;
 }
 
+/** 끊긴 머신의 마을도 이미 세운 기념비를 지킨다. */
 export function readTrophyVillageRollups(): Readonly<Record<string, WorldTrophyVillageRollup>> {
-  const cache = getTrophyRollupCacheEntry();
-  const liveObjectives = readAllObjectives();
-  const commodoreList = readCommodoreList();
-  const finishedRev = finishedObjectivesRevision();
+  const machines = worldMachines();
+  return machines.length > 1 ? Object.assign({}, ...machines.map(readMachineRollups)) : readMachineRollups(machines[0] ?? getActiveServer());
+}
+
+function readMachineRollups(server: ServerStore | null): Readonly<Record<string, WorldTrophyVillageRollup>> {
+  const cache = getTrophyRollupCacheEntry(server);
+  const liveObjectives = readAllObjectives(server);
+  const commodoreList = readCommodoreList(server);
+  const finishedRev = finishedObjectivesRevision(server);
 
   if (
     cache.finishedRev === finishedRev
@@ -3127,7 +3269,7 @@ export function readTrophyVillageRollups(): Readonly<Record<string, WorldTrophyV
     const finishedById = new Map<string, Objective>();
     for (const row of commodoreList) {
       if (!row.commodoreId) continue;
-      for (const obj of finishedObjectives(row.commodoreId)) {
+      for (const obj of finishedObjectives(row.commodoreId, server)) {
         if (!obj.removed) finishedById.set(obj.id, obj);
       }
     }
@@ -3174,8 +3316,8 @@ export async function adoptObjectiveFollowupInWorld(
   rev: number,
   language: ConsoleLocale,
 ): Promise<WorldFollowupAdoptResult> {
-  const originatingStore = getActiveServer();
-  const api = objectivesApi();
+  const originatingStore = objectiveHome(objectiveId) ?? getActiveServer();
+  const api = objectivesApi(originatingStore);
   if (!api) return { ok: false, error: "objectives_unavailable" };
   try {
     const batchId = newBatchId();
@@ -3184,14 +3326,14 @@ export async function adoptObjectiveFollowupInWorld(
       language,
       batchId,
       followups: [{ id: candidateId, rev }],
-    });
+    }, undefined, originatingStore);
     let createdObjectiveId: string | null = null;
     if (result?.objective) {
       applyObjectiveResponse(result.objective, originatingStore);
       const batch = result.objective.followupBatches.find((b) => b.id === batchId);
       const item = batch?.items.find((i) => i.candidateId === candidateId);
       createdObjectiveId = item?.objectiveId ?? null;
-    } else if (getActiveServer() === originatingStore) {
+    } else if (isServerLive(originatingStore)) {
       void loadObjective(objectiveId, originatingStore).catch(() => undefined);
     }
     return { ok: true, createdObjectiveId };
@@ -3205,17 +3347,17 @@ export async function discardObjectiveFollowupInWorld(
   candidateId: string,
   language: ConsoleLocale,
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const originatingStore = getActiveServer();
-  const api = objectivesApi();
+  const originatingStore = objectiveHome(objectiveId) ?? getActiveServer();
+  const api = objectivesApi(originatingStore);
   if (!api) return { ok: false, error: "objectives_unavailable" };
   try {
     const result = await post<{ objective?: Objective }>(api, "/followup/discard", {
       objectiveId,
       candidateId,
       language,
-    });
+    }, undefined, originatingStore);
     if (result?.objective) applyObjectiveResponse(result.objective, originatingStore);
-    else if (getActiveServer() === originatingStore) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
+    else if (isServerLive(originatingStore)) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
     return { ok: true };
   } catch (failure: unknown) {
     return { ok: false, error: bandReason(getObjectivesT(language), failure) };
@@ -3228,8 +3370,8 @@ export async function retryObjectiveFollowupInWorld(
   candidateId: string,
   language: ConsoleLocale,
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const originatingStore = getActiveServer();
-  const api = objectivesApi();
+  const originatingStore = objectiveHome(objectiveId) ?? getActiveServer();
+  const api = objectivesApi(originatingStore);
   if (!api) return { ok: false, error: "objectives_unavailable" };
   try {
     const result = await post<{ objective?: Objective }>(api, "/followup/retry", {
@@ -3237,9 +3379,9 @@ export async function retryObjectiveFollowupInWorld(
       batchId,
       candidateId,
       language,
-    });
+    }, undefined, originatingStore);
     if (result?.objective) applyObjectiveResponse(result.objective, originatingStore);
-    else if (getActiveServer() === originatingStore) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
+    else if (isServerLive(originatingStore)) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
     return { ok: true };
   } catch (failure: unknown) {
     return { ok: false, error: bandReason(getObjectivesT(language), failure) };
@@ -3281,7 +3423,7 @@ function WorldObjectiveFollowupBatches({
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly getOpenTargetOpenerKey?: ((targetObjectiveId: string) => string | undefined) | undefined;
 }) {
-  const read = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const read = useCallback(() => findAnyObjective(objectiveId, objectiveHome(objectiveId)), [objectiveId]);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
   const batches = useMemo(() => (objective ? readBatches(objective) : []), [objective]);
   const history = useMemo(() => (objective ? readHistory(objective) : null), [objective]);
@@ -3328,13 +3470,15 @@ export function renderEvidencePreviewInWorld(props: {
   readonly plain?: boolean | undefined;
 }): ReactNode {
   return (
-    <EvidenceTextContent
-      key={`${props.objectiveId}:${props.resultId}:${props.evidenceId}:${props.plain ? "plain" : "fmt"}`}
-      t={getObjectivesT(props.language)}
-      src={resultFileUrl(props.objectiveId, { id: props.resultId, evidenceId: props.evidenceId })}
-      name={props.fileName}
-      plain={props.plain}
-    />
+    <ServerScope server={serverOfObjective(props.objectiveId)}>
+      <EvidenceTextContent
+        key={`${props.objectiveId}:${props.resultId}:${props.evidenceId}:${props.plain ? "plain" : "fmt"}`}
+        t={getObjectivesT(props.language)}
+        src={resultFileUrl(props.objectiveId, { id: props.resultId, evidenceId: props.evidenceId })}
+        name={props.fileName}
+        plain={props.plain}
+      />
+    </ServerScope>
   );
 }
 
@@ -3342,7 +3486,9 @@ interface QuestBoardCommodoreMeta {
   readonly commodoreActorById: ReadonlyMap<string, WorldActorSpec>;
   readonly commodoreNameById: ReadonlyMap<string, string>;
   readonly theaterLabelById: ReadonlyMap<string, string>;
-  readonly resolveMediaUrl: (path: string) => string;
+  /** 월드 안의 폴더 이름. */
+  readonly theaterIdOf: (commodoreId: string, theaterId: string) => string;
+  readonly resolveMediaUrl: (path: string, commodoreId: string) => string;
 }
 
 interface CompiledTrophyCollection {
@@ -3386,7 +3532,8 @@ function compileTrophyObjectives(
     const ownerActor = meta.commodoreActorById.get(obj.commodoreId);
     const commodoreName = resolveCommodoreMetaName(meta, obj.commodoreId);
     const commodoreTone = ownerActor?.tone ?? "moss";
-    const theaterLabel = meta.theaterLabelById.get(obj.theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
+    const theaterId = obj.theaterId && meta.theaterIdOf(obj.commodoreId, obj.theaterId);
+    const theaterLabel = meta.theaterLabelById.get(theaterId) ?? (obj.theaterId ? obj.theaterId.slice(0, 8) : "");
 
     const objectiveMeta = {
       objectiveId: obj.id,
@@ -3396,7 +3543,7 @@ function compileTrophyObjectives(
       commodoreActorId: ownerActor?.id ?? null,
       commodoreName,
       commodoreTone,
-      theaterId: obj.theaterId,
+      theaterId,
       theaterLabel,
     };
     const prs: WorldDeliverablePrItem[] = [];
@@ -3450,7 +3597,7 @@ function compileTrophyObjectives(
           height: res.height,
           capturedAt: res.capturedAt,
           addedAt: res.createdAt,
-          mediaUrl: meta.resolveMediaUrl(resultFileUrl(obj.id, res)),
+          mediaUrl: meta.resolveMediaUrl(resultFileUrl(obj.id, res), obj.commodoreId),
         };
         evidences.push(evItem);
         allEvidences.push(evItem);
@@ -3484,7 +3631,7 @@ function compileTrophyObjectives(
       commodoreActorId: ownerActor?.id ?? null,
       commodoreName,
       commodoreTone,
-      theaterId: obj.theaterId,
+      theaterId,
       theaterLabel,
       title: fu.title,
       summary: fu.summary,
@@ -3531,7 +3678,7 @@ function compileTrophyObjectives(
     }
 
     deliverableStats.set(obj.id, {
-      theaterId: obj.theaterId,
+      theaterId,
       theaterLabel,
       prCount: prs.length,
       mergedPrCount,
@@ -3565,9 +3712,9 @@ function compileTrophyObjectives(
     for (const video of obj.executionMode === "voyage" ? obj.criteria.flatMap((criterion) => criterion.seal?.videos ?? []) : []) {
       const item: WorldDeliverableEvidenceItem = {
         id: video.id, evidenceId: video.id, objectiveId: obj.id, executionMode: obj.executionMode, objectiveTitle: obj.title,
-        commodoreId: obj.commodoreId, commodoreActorId: ownerActor?.id ?? null, commodoreName, commodoreTone, theaterId: obj.theaterId, theaterLabel,
+        commodoreId: obj.commodoreId, commodoreActorId: ownerActor?.id ?? null, commodoreName, commodoreTone, theaterId, theaterLabel,
         name: video.name, label: video.label ?? null, note: null, mediaType: video.mediaType, isImage: false, isMarkdown: false,
-        bytes: video.bytes, capturedAt: video.capturedAt, addedAt: video.capturedAt, mediaUrl: meta.resolveMediaUrl(sealedVideoUrl(obj.id, video.id)),
+        bytes: video.bytes, capturedAt: video.capturedAt, addedAt: video.capturedAt, mediaUrl: meta.resolveMediaUrl(sealedVideoUrl(obj.id, video.id), obj.commodoreId),
       };
       evidences.push(item);
       allEvidences.push(item);
@@ -3583,7 +3730,7 @@ function compileTrophyObjectives(
         commodoreActorId: ownerActor?.id ?? null,
         commodoreName,
         commodoreTone,
-        theaterId: obj.theaterId,
+        theaterId,
         theaterLabel,
         doneAt: obj.done?.at ?? null,
         activityAt: obj.done?.at ?? obj.boardUpdatedAt ?? obj.createdAt,
@@ -3697,18 +3844,21 @@ function toRollupRecord(
  * - 보관 완료 목표(`/finished`) 집계와 실시간 상태(질문·승인·클러스터·라이브 목표)의 메모 경계를 분리해,
  *   스트리밍·승인·진행 중 목표 갱신마다 수백 건의 완료 목표가 재순회·재정렬되지 않도록 한다.
  */
+const readFleetApprovals = joinMachines((server) => approvalItems(server));
+const readFleetHandoffs = joinMachines((server) => (server ? browserHandoffsOf(server) : []));
+const subscribeFleetHandoffs = (listener: () => void): (() => void) => subscribeEveryMachine((server) => subscribeBrowserHandoffsOf(server, listener), listener);
+
 export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource) {
   return function useWorldQuestBoard(
     actors: readonly WorldActorSpec[],
     _missions?: readonly WorldMissionItem[],
   ): WorldQuestBoardData {
-    const activeServer = useOptionalActiveServerStore();
     const readAsksKey = useCallback((): string => {
       let key = "";
       for (let i = 0; i < actors.length; i += 1) {
         const actor = actors[i]!;
         if (actor.role !== "commodore" || !actor.commodoreId) continue;
-        const asks = openAsks(actor.commodoreId);
+        const asks = actor.offlineMachine ? [] : openAsks(actor.commodoreId, homeOf(actor.commodoreId));
         if (asks.length === 0) continue;
         key += `${actor.commodoreId}:`;
         for (let j = 0; j < asks.length; j += 1) {
@@ -3719,20 +3869,20 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       return key;
     }, [actors]);
 
-    const asksKey = useSyncExternalStore(subscribeCommodore, readAsksKey, readAsksKey);
+    const asksKey = useSyncExternalStore(subscribeFleetCommodoresLive, readAsksKey, readAsksKey);
     const approvalVer = useSyncExternalStore(subscribeApprovals, approvalTick, approvalTick);
-    const browserHandoffs = useBrowserHandoffs();
-    const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
+    const browserHandoffs = useSyncExternalStore(subscribeFleetHandoffs, readFleetHandoffs, readFleetHandoffs);
+    const commodoreList = useSyncExternalStore(subscribeFleetCommodores, readFleetCommodores, readFleetCommodores);
     const clusters = useSyncExternalStore(clustersSource.subscribe, clustersSource.get, clustersSource.get);
-    const liveObjectives = useSyncExternalStore(subscribeObjective, readAllObjectives, readAllObjectives);
+    const liveObjectives = useSyncExternalStore(subscribeFleetObjectives, readFleetObjectives, readFleetObjectives);
     const readFinishedSnapshotKey = useCallback((): string => {
       let loadingCount = 0;
       for (const row of commodoreList) {
-        if (row.commodoreId && finishedObjectivesLoading(row.commodoreId)) {
+        if (row.commodoreId && finishedObjectivesLoading(row.commodoreId, homeOf(row.commodoreId))) {
           loadingCount += 1;
         }
       }
-      return `${finishedObjectivesRevision()}:${loadingCount}`;
+      return `${machinesToRead().map((server) => finishedObjectivesRevision(server)).join(",")}:${loadingCount}`;
     }, [commodoreList]);
     const finishedKey = useSyncExternalStore(
       subscribeFinishedObjectivesStore,
@@ -3742,37 +3892,39 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
     // `commodore.description` 승인 대기 시 대상 사령관의 현재 설명을 Diff에 채우기 위해 온디맨드 로드한다.
     const readApprovalDescKey = useCallback((): string => {
-      const items = approvalItems();
+      const items = readFleetApprovals();
       let key = "";
       for (const item of items) {
         if (item.type !== "commodore.description") continue;
         const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
         if (!targetId) continue;
-        const text = readCommodore(targetId).view?.state.description.text ?? "";
+        const text = readCommodore(targetId, homeOf(targetId)).view?.state.description.text ?? "";
         key += `${targetId}:${text.length}:${text.slice(0, 24)}|`;
       }
       return key;
     }, []);
-    const approvalDescKey = useSyncExternalStore(subscribeCommodore, readApprovalDescKey, readApprovalDescKey);
+    const approvalDescKey = useSyncExternalStore(subscribeFleetCommodoresLive, readApprovalDescKey, readApprovalDescKey);
 
     useEffect(() => {
       for (const row of commodoreList) {
-        if (row.commodoreId && readCommodore(row.commodoreId).view === null) {
-          void loadCommodore(row.commodoreId);
+        if (row.machine?.offline) continue;
+        const server = homeOf(row.commodoreId);
+        if (row.commodoreId && readCommodore(row.commodoreId, server).view === null) {
+          void loadCommodore(row.commodoreId, false, server);
         }
         if (row.commodoreId) {
-          ensureFinishedObjectives(row.commodoreId);
+          ensureFinishedObjectives(row.commodoreId, server);
         }
       }
     }, [commodoreList]);
 
     useEffect(() => {
-      const items = approvalItems();
+      const items = readFleetApprovals();
       for (const item of items) {
         if (item.type !== "commodore.description") continue;
         const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
-        if (targetId && readCommodore(targetId).view === null) {
-          void loadCommodore(targetId);
+        if (targetId && readCommodore(targetId, homeOf(targetId)).view === null) {
+          void loadCommodore(targetId, false, homeOf(targetId));
         }
       }
     }, [approvalVer]);
@@ -3786,7 +3938,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
     }
     for (let i = 0; i < commodoreList.length; i += 1) {
       const row = commodoreList[i]!;
-      metaSig += `c:${row.commodoreId}:${row.alias ?? ""}:${row.label ?? ""}:`;
+      metaSig += `c:${row.machine?.id ?? ""}:${row.commodoreId}:${row.alias ?? ""}:${row.label ?? ""}:`;
       for (let j = 0; j < row.theaters.length; j += 1) {
         const th = row.theaters[j]!;
         metaSig += `${th.theaterId}=${th.label ?? ""},`;
@@ -3808,21 +3960,24 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           if (name) commodoreNameById.set(row.commodoreId, name);
         }
         for (const th of row.theaters) {
-          if (th.theaterId && th.label && !theaterLabelById.has(th.theaterId)) {
-            theaterLabelById.set(th.theaterId, th.label);
+          const theaterId = th.theaterId && worldTheaterId(th.theaterId, row.machine);
+          if (theaterId && th.label && !theaterLabelById.has(theaterId)) {
+            theaterLabelById.set(theaterId, th.label);
           }
         }
       }
-      const resolveMediaUrl = (path: string): string =>
-        (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
+      const machineById = new Map(commodoreList.map((row) => [row.commodoreId, row.machine]));
+      const resolveMediaUrl = (path: string, commodoreId: string): string =>
+        (homeOf(commodoreId) ?? getFleetLead())?.mediaUrl(path) ?? path;
       return {
         commodoreActorById,
         commodoreNameById,
         theaterLabelById,
+        theaterIdOf: (commodoreId, theaterId) => worldTheaterId(theaterId, machineById.get(commodoreId)),
         resolveMediaUrl,
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps -- metaSig가 actors·commodoreList의 정체성 필드 변화만 추적한다.
-    }, [metaSig, activeServer]);
+    }, [metaSig]);
 
     // 2. 보관된 완료 목표(`/finished`) 인덱스 — finishedKey·정체성 메타 변경 시에만 재계산
     const finishedIndex = useMemo<{
@@ -3834,8 +3989,8 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       let anyFinishedLoading = false;
       for (const row of commodoreList) {
         if (!row.commodoreId) continue;
-        if (finishedObjectivesLoading(row.commodoreId)) anyFinishedLoading = true;
-        for (const obj of finishedObjectives(row.commodoreId)) {
+        if (finishedObjectivesLoading(row.commodoreId, homeOf(row.commodoreId))) anyFinishedLoading = true;
+        for (const obj of finishedObjectives(row.commodoreId, homeOf(row.commodoreId))) {
           if (!obj.removed) finishedById.set(obj.id, obj);
         }
       }
@@ -3962,7 +4117,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       const list: WorldQuestAskSummary[] = [];
       for (const actor of stableMeta.commodoreActorById.values()) {
         if (!actor.commodoreId) continue;
-        for (const ask of openAsks(actor.commodoreId)) {
+        for (const ask of actor.offlineMachine ? [] : openAsks(actor.commodoreId, homeOf(actor.commodoreId))) {
           list.push({
             id: `${actor.commodoreId}:${ask.id}`,
             askId: ask.id,
@@ -3985,8 +4140,8 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
     // 5. 승인 + 브라우저 인계 통합 대기 목록 메모 (콘솔 ApprovalList·ApprovalSidebarEntry와 동일 큐·정렬)
     const pendingApprovals = useMemo<readonly WorldQuestApprovalSummary[]>(() => {
-      const objectiveRecords = getConsoleState().objectiveRecords;
-      const rawApprovals = approvalItems();
+      const objectiveRecords = readFleetObjectiveRecords();
+      const rawApprovals = readFleetApprovals();
 
       const handoffSummaries: WorldQuestApprovalSummary[] = browserHandoffs.map((handoff) => {
         const matchedActor = handoff.commodoreId
@@ -4044,7 +4199,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           const proposerId = typeof item.payload.proposerId === "string" ? item.payload.proposerId : null;
           const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : null;
           const proposedText = typeof item.payload.text === "string" ? item.payload.text : null;
-          const currentText = targetId ? (readCommodore(targetId).view?.state.description.text ?? null) : null;
+          const currentText = targetId ? (readCommodore(targetId, homeOf(targetId)).view?.state.description.text ?? null) : null;
           const proposerName = proposerId ? resolveCommodoreMetaName(stableMeta, proposerId) : null;
           const targetName = targetId ? resolveCommodoreMetaName(stableMeta, targetId) : null;
           const matchedActor =
