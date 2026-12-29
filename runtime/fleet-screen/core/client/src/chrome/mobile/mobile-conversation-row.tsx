@@ -1,7 +1,7 @@
 import { mobileObjectiveMode } from "./mobile-objective-label.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ObjectiveClusterRowMark } from "../../../../../features/objectives/shared/objective-clusters.js";
@@ -127,14 +127,15 @@ function timeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.D
 export function useConversationTime(): (timestamp: number) => string {
   const locale = useConsoleLocale() === "ko" ? "ko-KR" : "en-US";
   const t = useT();
-  return (timestamp) => {
+  // 한 목록은 같은 날짜를 기준으로 표시한다. 날짜나 언어가 바뀌면 그대로인 행도 다시 그린다.
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return useCallback((timestamp: number) => {
     const date = new Date(timestamp);
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     if (timestamp >= startOfToday) return timeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
     if (timestamp >= startOfToday - 86_400_000) return t("mobile.list.yesterday");
     return timeFormat(locale, { month: "short", day: "numeric" }).format(date);
-  };
+  }, [locale, startOfToday, t]);
 }
 
 /** 대화 행 한 줄 — 아바타 · 제목 · (시각 또는 종류 라벨) · 둘째 줄. 둘째 줄은 호출부가 정한다. */

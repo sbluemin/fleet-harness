@@ -120,6 +120,7 @@ interface ObjectiveSearchProps {
   readonly onUndoLastClose?: () => void;
 }
 
+const EMPTY_RESULTS = [] as const;
 const LISTBOX_ID = "objective-search-listbox";
 const SCRIM_SETTLED_ATTRIBUTE = "data-objective-search-scrim-settled";
 const SCRIM_SETTLE_ANIMATION_NAME = "whatsnew-fade-in";
@@ -168,8 +169,10 @@ export function ObjectiveSearch({
   const searchGenerationRef = useRef(0);
   // 사이드바·커맨드 밴드와 같은 마크 축 — 안 본 채 끝난 Objective이 팔레트에서만 침묵하지 않게 한다.
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  // 보관한 목표는 복원 동작이 있는 보관함 결과로 따로 표시한다.
-  const entries = useMemo(() => objectiveRecordSearchEntries(state), [state]);
+  const open = state.objectiveRecordSearchOpen;
+  // 목표가 있으면 닫힌 동안에도 첫 선택 위치를 맞춰 둔다. 목표가 없으면 기본 위치는 항상 첫 행이다.
+  const prepareRows = open || state.objectiveRecords.length > 0;
+  const entries = useMemo(() => prepareRows ? objectiveRecordSearchEntries(state) : EMPTY_RESULTS, [prepareRows, state]);
   // 팔레트가 포인터 아래에 그려지거나 스크롤돼도, 포인터가 실제로 움직이기 전의 좌표는 선택을 옮기지 않는다.
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   // 섹션 상태(실험 기능이 뒤늦게 알려지거나 scope가 바뀌는 일)를 팔레트가 열려 있는 동안 다시 읽는다.
@@ -177,14 +180,14 @@ export function ObjectiveSearch({
   const commodores = useCommodoreList();
   // 지휘관 기록이 없는 시작 전 목표는 플로우와 같은 보드에서 읽는다. 현재 Theater나 비동기 패널 검색을 기다리지 않는다.
   const objectives = useAllObjectives();
-  const extra = usePaletteResults(state.objectiveRecordSearchOpen ? text : "", getAdmiralT(language)("admiral.name"));
+  const extra = usePaletteResults(open ? text : "", getAdmiralT(language)("admiral.name"));
   const preview = extra.preview;
   const back = () => {
     extra.back();
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   const railSearchGroups = useMemo<readonly RailSearchGroup[]>(() => {
-    if (!state.objectiveRecordSearchOpen) return providerSearchGroups;
+    if (!open) return providerSearchGroups;
     const query = text.trim();
     const listed = new Set(entries.map((entry) => entry.objectiveId));
     const owners = new Map(commodores.map((row) => [row.commodoreId, row.alias || row.label]));
@@ -204,7 +207,7 @@ export function ObjectiveSearch({
     const groups = [...extra.groups, ...providerSearchGroups];
     if (!results.length) return groups;
     return [{ panelId: "objectives", panelTitle: t("commandBoard.col.fresh"), results }, ...groups];
-  }, [state.objectiveRecordSearchOpen, entries, commodores, objectives, text, t, providerSearchGroups, extra.groups]);
+  }, [open, entries, commodores, objectives, text, t, providerSearchGroups, extra.groups]);
   const admiralSnapshot = useAdmiralSettled();
   const admiralT = useMemo(() => getAdmiralT(language), [language]);
   const admiralLabel = admiralT("admiral.name");
@@ -254,7 +257,7 @@ export function ObjectiveSearch({
     return names;
   }, [clusters]);
   const commodoreGroups = useMemo<readonly CommodorePaletteGroup[]>(
-    () => groupCommodorePaletteEntries({
+    () => prepareRows ? groupCommodorePaletteEntries({
         entries,
         members: state.nestedObjectiveRecords,
         memberNames,
@@ -267,21 +270,21 @@ export function ObjectiveSearch({
         viewedCommodoreId: viewedCommodoreId ?? zoneCommodoreId,
         recentRank: recentObjectiveRank,
         unknownLabel: t("chrome.objectiveRecordSearch.sectionFormer"),
-      }),
-    [entries, state.nestedObjectiveRecords, memberNames, text, commodores, viewedCommodoreId, zoneCommodoreId, t],
+      }) : EMPTY_RESULTS,
+    [prepareRows, entries, state.nestedObjectiveRecords, memberNames, text, commodores, viewedCommodoreId, zoneCommodoreId, t],
   );
   const ownedTheaters = useMemo(() => (commodore?.theaters ?? []).filter((row) => row.status === "available").map((row) => ({ id: row.theaterId, label: row.label })), [commodore]);
   useEffect(() => {
-    if (!state.objectiveRecordSearchOpen) return;
+    if (!open) return;
     const bump = () => setSectionVersion((version) => version + 1);
     const stops = theaterSections.map((section) => {
       try { return section.subscribe(bump); } catch { return () => {}; }
     });
     return () => { for (const stop of stops) stop(); };
-  }, [theaterSections, state.objectiveRecordSearchOpen]);
+  }, [theaterSections, open]);
   const sectionEntries = useMemo(
-    () => state.objectiveRecordSearchOpen ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : [],
-    [state.objectiveRecordSearchOpen, ownedTheaters, theaterSections, language, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => open ? buildTheaterSectionSearchEntries(ownedTheaters, theaterSections, language) : EMPTY_RESULTS,
+    [open, ownedTheaters, theaterSections, language, sectionVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const taskforces = useTaskforces();
   const taskforceRows = useMemo(() => taskforces
@@ -305,26 +308,27 @@ export function ObjectiveSearch({
     [admiralRow, commodoreGroups, taskforceRows],
   );
   const primaryIndexByKey = useMemo(() => new Map(primaryRows.map((row, index) => [row.key, index])), [primaryRows]);
-  const undoAvailable = useMemo(() => canUndoLastClose?.() === true, [state.objectiveRecordSearchOpen, canUndoLastClose]);
-  const undoKind = useMemo(() => lastUndoKind?.() ?? null, [state.objectiveRecordSearchOpen, lastUndoKind]);
+  const undoAvailable = useMemo(() => canUndoLastClose?.() === true, [open, canUndoLastClose]);
+  const undoKind = useMemo(() => lastUndoKind?.() ?? null, [open, lastUndoKind]);
   const canRenameObjective = (objectiveId: string): boolean => {
     const clusterRow = clusterRowById.get(objectiveId);
     return clusterRow === undefined || typeof clusterRow.rename === "function";
   };
   const canRenameActiveObjective = state.activeObjectiveId === null || canRenameObjective(state.activeObjectiveId);
   const commands = useMemo(
-    () => buildPaletteCommands(state, railPanels, t, {
+    () => open ? buildPaletteCommands(state, railPanels, t, {
       canUndoLastClose: undoAvailable,
       commodore,
       undoKind,
       theWorldEnabled,
       canRenameActiveObjective,
       theaterSections: sectionEntries.map((section) => ({ theaterId: section.theaterId, sectionId: section.sectionId, pageId: section.pageId, titles: section.titles, icon: section.icon })),
-    }),
-    [state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective],
+    }) : EMPTY_RESULTS,
+    [open, state, railPanels, t, undoAvailable, undoKind, sectionEntries, commodore, theWorldEnabled, canRenameActiveObjective],
   );
-  const recentCommandIds = useMemo(() => readRecentCommandIds(), [state.objectiveRecordSearchOpen]);
+  const recentCommandIds = useMemo(() => open ? readRecentCommandIds() : EMPTY_RESULTS, [open]);
   const commandSections = useMemo<readonly { readonly id: "recent" | PaletteCommandGroup | "matches"; readonly commands: readonly ScoredPaletteCommand[] }[]>(() => {
+    if (!open) return EMPTY_RESULTS;
     if (searchTokens(text).length === 0) {
       return groupPaletteCommands(commands, recentCommandIds).map((section) => ({
         id: section.id,
@@ -332,7 +336,7 @@ export function ObjectiveSearch({
       }));
     }
     return [{ id: "matches", commands: matchPaletteCommands(commands, text) }];
-  }, [commands, recentCommandIds, text]);
+  }, [open, commands, recentCommandIds, text]);
   // 같은 명령이 최근 구역과 자기 구역에 함께 설 수 있다 — 선택·스크롤 키는 구역까지 담아 둘을 가른다.
   const commandRows = useMemo(
     () => commandSections.flatMap((section) => section.commands.map((scored) => ({ scored, key: commandResultKey(scored.command.commandId) + (section.id === "recent" ? ":recent" : "") }))),
@@ -378,7 +382,7 @@ export function ObjectiveSearch({
     const generation = ++searchGenerationRef.current;
     setRailSearchGroups([]);
     const theaterId = getViewedTheaterId();
-    if (!state.objectiveRecordSearchOpen || text.trim() === "" || !theaterId) return;
+    if (!open || text.trim() === "" || !theaterId) return;
 
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
@@ -392,9 +396,7 @@ export function ObjectiveSearch({
       window.clearTimeout(timer);
       abort.abort();
     };
-  }, [text, railPanels, getViewedTheaterId(), state.objectiveRecordSearchOpen, t]);
-
-  const open = state.objectiveRecordSearchOpen;
+  }, [text, railPanels, getViewedTheaterId(), open, t]);
 
   // `usePopupFocus`보다 먼저 실행해 초점이 입력칸으로 가기 전의 opener를 포착한다.
   useLayoutEffect(() => {
@@ -497,7 +499,7 @@ export function ObjectiveSearch({
 
   // seed는 번호가 바뀔 때마다 반영한다 — 초기 질의만 싣고, 모드는 이제 하나뿐이다.
   useEffect(() => {
-    if (!state.objectiveRecordSearchOpen) {
+    if (!open) {
       appliedSeedNonceRef.current = 0;
       setText("");
       setSelectedIndex(0);
@@ -513,12 +515,12 @@ export function ObjectiveSearch({
     setActionsFor(null);
     setRenameTarget(null);
     inputRef.current?.focus();
-  }, [state.objectiveRecordSearchOpen, state.objectiveRecordSearchSeed, state.objectiveRecordSearchSeedNonce]);
+  }, [open, state.objectiveRecordSearchSeed, state.objectiveRecordSearchSeedNonce]);
 
   // 모드는 전역 단축키의 열림 표시로만 남는다 — ⌘K·⌘P가 같은 한 목록을 여닫는다.
   useEffect(() => {
-    setObjectiveSearchMode(state.objectiveRecordSearchOpen ? "objectiveRecords" : null);
-  }, [state.objectiveRecordSearchOpen]);
+    setObjectiveSearchMode(open ? "objectiveRecords" : null);
+  }, [open]);
 
   // 첫 선택은 가장 잘 맞은 행이다 — 맥락 행(흐린 이름)은 건너뛴다. 빈 질의에서는 보고 있는
   // 사령관의 가장 최근 지휘관이다.
@@ -535,14 +537,14 @@ export function ObjectiveSearch({
   useEffect(() => {
     setSelectedIndex(exactCount > 0 ? 0 : defaultPrimaryIndex);
     setActionsFor(null);
-  }, [state.objectiveRecordSearchOpen, text, defaultPrimaryIndex, exactCount]);
+  }, [open, text, defaultPrimaryIndex, exactCount]);
 
   useEffect(() => {
-    if (!state.objectiveRecordSearchOpen || selectedResultKey === undefined) return;
+    if (!open || selectedResultKey === undefined) return;
     resultRefs.current.get(selectedResultKey)?.scrollIntoView({ block: "nearest" });
-  }, [selectedResultKey, state.objectiveRecordSearchOpen]);
+  }, [selectedResultKey, open]);
 
-  if (!state.objectiveRecordSearchOpen) return null;
+  if (!open) return null;
 
   // 사령관·지휘관·구성원·TF 이동은 좌측 사이드바와 같은 화면 문맥 디스패처("console" | "world")를 거친다.
   const contextNav = createSidebarContextNavigator({

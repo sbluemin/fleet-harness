@@ -626,6 +626,7 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     key: string | null,
     log: HTMLElement | null,
     followingOverride?: boolean,
+    measuredAnchor?: VisualAnchor | null,
   ) => {
     if (!server || !key || !log) return;
     if (log.closest("[inert]") || log.clientHeight === 0) return;
@@ -634,7 +635,8 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
     if (maxScroll === 0 && log.scrollTop === 0) return;
     const captured = captureElementScrollSnapshot(log, 60);
     const effectiveFollowing = followingOverride === undefined ? captured.following : followingOverride;
-    const anchor = effectiveFollowing ? null : (readCurrentVisualAnchor(log) ?? lastAnchorRef.current);
+    // 같은 스크롤 사건에서 이미 찾은 행은 다시 재지 않는다. 화면을 떠날 때는 그 시점의 행을 새로 읽는다.
+    const anchor = effectiveFollowing ? null : (measuredAnchor ?? readCurrentVisualAnchor(log) ?? lastAnchorRef.current);
     const position = {
       ...captured,
       following: effectiveFollowing,
@@ -1474,12 +1476,13 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
           // 견줘 바닥으로 오인하지 않는다. 찾기 전체 DOM 확장 중에는 사람 입력 없는 클램프 scroll 로 따라가기를 다시 켜지 않는다.
           const nextFollowing = (!findExpandedRef.current || gesture) && (height - log.scrollTop - log.clientHeight < 60);
-          lastAnchorRef.current = nextFollowing || findExpandedRef.current ? null : readCurrentVisualAnchor(log);
+          const anchor = nextFollowing || findExpandedRef.current ? null : readCurrentVisualAnchor(log);
+          lastAnchorRef.current = anchor;
           setFollowing(log, nextFollowing);
           if (nextFollowing && gesture) {
             exitFindExpanded(log);
           }
-          saveScrollSnapshot(activeServer, scrollKey, log, nextFollowing);
+          saveScrollSnapshot(activeServer, scrollKey, log, nextFollowing, anchor);
           syncWindowForScroll(log, nextFollowing);
         }}
       >
