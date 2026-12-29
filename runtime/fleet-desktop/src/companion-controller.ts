@@ -1722,6 +1722,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     const created = deps.createOverlayWindow(workArea);
     const createdContents = created.webContents;
+    // macOS는 창이 완전히 가려지면 그리기를 멈추도록 표시 전에 한 번만 설정한다.
+    if (platform === "darwin") createdContents.setBackgroundThrottling?.(true);
     overlayWindow = created;
     overlayHasShape = false;
     overlayShape = null;
