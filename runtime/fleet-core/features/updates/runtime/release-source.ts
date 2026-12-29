@@ -14,7 +14,7 @@ import {
   type ConsoleReleaseManifest,
 } from "@fleet-console/protocol/release";
 
-export type ConsoleReleaseFetch = (url: string, init: { readonly redirect: "manual"; readonly signal: AbortSignal }) => Promise<Response>;
+export type ConsoleReleaseFetch = (url: string, init: { readonly redirect: "manual"; readonly signal: AbortSignal; readonly headers?: Readonly<Record<string, string>> }) => Promise<Response>;
 
 /**
  * Why a release could not be read. `not_found` is a published release without a manifest (or no
@@ -56,7 +56,7 @@ const TARBALL_TIMEOUT_MS = 5 * 60_000;
 const STAGING_DIR_PREFIX = ".staging-";
 const TARBALL_FILE_PATTERN = /^(fleet-(?:console|core)-).+\.tgz$/;
 
-class ReleaseRequestError extends Error {
+export class ReleaseRequestError extends Error {
   constructor(readonly status: number | null) {
     super(status === null ? "release request failed" : `release request failed with status ${status}`);
   }
@@ -144,11 +144,11 @@ export function retainOnlyConsoleReleaseTarball(releasesDir: string, installedTa
  * Follows redirects by hand so every hop is checked against the release host allowlist before a
  * request is sent there. The sha256 in the manifest is still the trust anchor for the bytes.
  */
-async function fetchReleaseAsset(url: string, fetchImpl: ConsoleReleaseFetch, signal: AbortSignal): Promise<Response> {
+export async function fetchReleaseAsset(url: string, fetchImpl: ConsoleReleaseFetch, signal: AbortSignal, headers?: Readonly<Record<string, string>>): Promise<Response> {
   let current = url;
   for (let hop = 0; hop <= MAX_CONSOLE_RELEASE_REDIRECTS; hop += 1) {
     if (!isAllowedConsoleReleaseDownloadUrl(current)) throw new ReleaseRequestError(null);
-    const response = await fetchImpl(current, { redirect: "manual", signal });
+    const response = await fetchImpl(current, { redirect: "manual", signal, ...(headers ? { headers } : {}) });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});

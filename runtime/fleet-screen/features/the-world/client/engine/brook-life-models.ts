@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import type { WorldFishId } from "../../shared/world-fish-catalog.js";
 import { markSharedGeometry } from "./instanced-buckets.js";
+import { worldAsset } from "../world-assets.js";
 
 type SwimmingFish = Exclude<WorldFishId, "moon_jelly" | "star_shell" | "message_bottle">;
 
@@ -14,11 +15,10 @@ export type BrookLifePart =
   | "rod-grip" | "rod-lower" | "rod-mid" | "rod-top" | "rod-mini" | "rod-eye" | "bobber" | "bobber-pin"
   | "ice-water" | "ice-rim";
 
-const urls = import.meta.glob<string>("../assets/models/brook/brook-life.glb", { eager: true, query: "?url", import: "default" });
 let model: Promise<Map<string, BufferGeometry>> | null = null;
 
 function loadParts(): Promise<Map<string, BufferGeometry>> {
-  model ??= new GLTFLoader().loadAsync(Object.values(urls)[0]!).then(({ scene }) => {
+  model ??= new GLTFLoader().loadAsync(worldAsset("common/brook/brook-life.glb")).then(({ scene }) => {
     const parts = new Map<string, BufferGeometry>();
     scene.traverse((node) => {
       if (!(node instanceof Mesh)) return;

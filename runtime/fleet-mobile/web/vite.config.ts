@@ -4,6 +4,8 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
+import { worldAssets } from "../../../scripts/world-assets.mjs";
+
 const webRoot = path.resolve(__dirname);
 const packageRoot = path.resolve(webRoot, "..");
 const repoRoot = path.resolve(packageRoot, "../..");
@@ -130,7 +132,8 @@ export default defineConfig({
   esbuild: {
     jsx: "automatic",
   },
-  plugins: [fleetMobileManifestPlugin()],
+  // 휴대폰에는 월드로 들어가는 길이 없어 월드 파일을 넣지 않는다.
+  plugins: [worldAssets({ bundle: false }), fleetMobileManifestPlugin()],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {

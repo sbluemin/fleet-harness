@@ -13,6 +13,7 @@ import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { avenue, barracks, curtain, fixtures, furniture, westBounds } from "./west-layout.js";
+import { worldAsset } from "../../../world-assets.js";
 
 const { gate, plazaY, windmill, campfire } = base;
 
@@ -134,7 +135,7 @@ export const west: NavalBaseStructure = {
     }
     let disposed = false;
     async function mount() {
-      const url = new URL("../../../assets/models/naval-base/west.glb.gz", import.meta.url);
+      const url = worldAsset("regions/naval-base/west.glb.gz");
       const { scene } = await loadNavalModel(url);
       try {
         if (disposed) return;

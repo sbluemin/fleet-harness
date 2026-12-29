@@ -116,7 +116,7 @@ export type KeepsakeModels = ReadonlyMap<string, BufferGeometry>;
  * 가까이 갔을 때만 모델을 받는다. 반환된 `request`는 매 프레임 불러도 한 번만 요청한다.
  * 받은 모양은 `dispose`가 해제한다.
  */
-export function createKeepsakeModels(url: URL, label: string, onReady: (models: KeepsakeModels) => void) {
+export function createKeepsakeModels(url: string, label: string, onReady: (models: KeepsakeModels) => void) {
   const models = new Map<string, BufferGeometry>();
   let requested = false;
   let disposed = false;

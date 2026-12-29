@@ -7,6 +7,7 @@ import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { batchHorizon } from "./horizon.js";
 import { works, watch } from "./index.js";
+import { worldAsset } from "../../../../world-assets.js";
 
 // 마감석 윗면은 보행 판정보다 18mm 높다.
 const finishOffset = 0.018;
@@ -76,26 +77,26 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
   let disposed = false;
   // 콘솔에서 내장 이미지를 blob URL로 읽지 않도록 별도 시트를 쓴다.
   const loader = new TextureLoader();
-  const decal = (url: URL) => {
-    const texture = loader.load(url.href);
+  const decal = (url: string) => {
+    const texture = loader.load(url);
     texture.flipY = false;
     texture.colorSpace = SRGBColorSpace;
     return texture;
   };
   const decals = {
-    marks: decal(new URL("./marks.webp", import.meta.url)),
-    tide: decal(new URL("./stain.webp", import.meta.url)),
-    wet: decal(new URL("./pools.webp", import.meta.url)),
+    marks: decal(worldAsset("regions/naval-base/port/marks.webp")),
+    tide: decal(worldAsset("regions/naval-base/port/stain.webp")),
+    wet: decal(worldAsset("regions/naval-base/port/pools.webp")),
   };
-  const southern = { ...decals, marks: decal(new URL("./southern.webp", import.meta.url)) };
-  const contact = loader.load(new URL("./contact.webp", import.meta.url).href);
+  const southern = { ...decals, marks: decal(worldAsset("regions/naval-base/port/southern.webp")) };
+  const contact = loader.load(worldAsset("regions/naval-base/port/contact.webp"));
   contact.colorSpace = SRGBColorSpace;
   const { meadowNightUniform: night, windTimeUniform: time } = ctx.core;
   const detail = new Group();
   detail.name = "port-detail";
   parent.add(detail);
   const pending: Promise<void>[] = [];
-  function mount(url: URL, name: string, x: number, y: number, z: number, distance: number) {
+  function mount(url: string, name: string, x: number, y: number, z: number, distance: number) {
     const task = loadNavalModel(url).then(({ scene }) => {
       if (disposed) {
         disposeObjectTree(scene);
@@ -135,23 +136,23 @@ export const mountPort: (ctx: SceneContext, parent: Group) => () => void = (ctx,
     });
     pending.push(task);
   }
-  mount(new URL("./quay.glb.gz", import.meta.url), "shipyard-crane", yard.x, layout.quays.shipyard.y + finishOffset, yard.z, 105);
-  mount(new URL("./signal.glb.gz", import.meta.url), "signal-fort", tower.x, tower.y, tower.z, 165);
-  mount(new URL("./slipway.glb.gz", import.meta.url), "salvage", ramp.x, ramp.lowY + finishOffset, ramp.z, 125);
+  mount(worldAsset("regions/naval-base/port/quay.glb.gz"), "shipyard-crane", yard.x, layout.quays.shipyard.y + finishOffset, yard.z, 105);
+  mount(worldAsset("regions/naval-base/port/signal.glb.gz"), "signal-fort", tower.x, tower.y, tower.z, 165);
+  mount(worldAsset("regions/naval-base/port/slipway.glb.gz"), "salvage", ramp.x, ramp.lowY + finishOffset, ramp.z, 125);
 
-  mount(new URL("./works.glb.gz", import.meta.url), "shipyard", works.x, layout.quays.shipyard.y + finishOffset, works.z, 132);
-  mount(new URL("./dock.glb.gz", import.meta.url), "dry-dock", dock.x, layout.quays.recovery.y, dock.z, 120);
-  mount(new URL("./supply.glb.gz", import.meta.url), "supply", depot.x, layout.quays.service.y + finishOffset, depot.z, 156);
-  mount(new URL("./submarine.glb.gz", import.meta.url), "submarine-pier", pen.x, layout.quays.service.y + finishOffset, pen.z, 137);
-  mount(new URL("./watch.glb.gz", import.meta.url), "radar-watch", watch.x, layout.quays.shipyard.y, watch.z, 143);
-  mount(new URL("./north-apron.glb.gz", import.meta.url), "yard-apron", yard.x, layout.quays.shipyard.y + finishOffset, yard.z, 202);
-  mount(new URL("./south-apron.glb.gz", import.meta.url), "depot-apron", depot.x, layout.quays.service.y + finishOffset, depot.z, 173);
-  mount(new URL("./service-apron.glb.gz", import.meta.url), "repair-apron", ramp.x, layout.quays.service.y + finishOffset, ramp.z, 152);
+  mount(worldAsset("regions/naval-base/port/works.glb.gz"), "shipyard", works.x, layout.quays.shipyard.y + finishOffset, works.z, 132);
+  mount(worldAsset("regions/naval-base/port/dock.glb.gz"), "dry-dock", dock.x, layout.quays.recovery.y, dock.z, 120);
+  mount(worldAsset("regions/naval-base/port/supply.glb.gz"), "supply", depot.x, layout.quays.service.y + finishOffset, depot.z, 156);
+  mount(worldAsset("regions/naval-base/port/submarine.glb.gz"), "submarine-pier", pen.x, layout.quays.service.y + finishOffset, pen.z, 137);
+  mount(worldAsset("regions/naval-base/port/watch.glb.gz"), "radar-watch", watch.x, layout.quays.shipyard.y, watch.z, 143);
+  mount(worldAsset("regions/naval-base/port/north-apron.glb.gz"), "yard-apron", yard.x, layout.quays.shipyard.y + finishOffset, yard.z, 202);
+  mount(worldAsset("regions/naval-base/port/south-apron.glb.gz"), "depot-apron", depot.x, layout.quays.service.y + finishOffset, depot.z, 173);
+  mount(worldAsset("regions/naval-base/port/service-apron.glb.gz"), "repair-apron", ramp.x, layout.quays.service.y + finishOffset, ramp.z, 152);
   const north = layout.breakwaters[0];
   const outerX = pen.x - 22;
-  mount(new URL("./north-cables.glb.gz", import.meta.url), "cable-shop", outerX, layout.quays.shipyard.y, north.z - 10, 150);
-  mount(new URL("./south-pump.glb.gz", import.meta.url), "transfer-station", outerX, layout.quays.service.y, layout.breakwaters[1].z + 10, 150);
-  mount(new URL("./mole.glb.gz", import.meta.url), "outer-mole", north.x, 6, north.z, 195);
+  mount(worldAsset("regions/naval-base/port/north-cables.glb.gz"), "cable-shop", outerX, layout.quays.shipyard.y, north.z - 10, 150);
+  mount(worldAsset("regions/naval-base/port/south-pump.glb.gz"), "transfer-station", outerX, layout.quays.service.y, layout.breakwaters[1].z + 10, 150);
+  mount(worldAsset("regions/naval-base/port/mole.glb.gz"), "outer-mole", north.x, 6, north.z, 195);
 
   void Promise.all(pending).then(() => {
     if (!disposed) batchHorizon(detail, night);

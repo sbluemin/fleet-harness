@@ -16,9 +16,10 @@ import { rangeSpanFor } from "./scene/scene-instance-range.js";
 import { ownMat } from "./scene/scene-materials.js";
 import { createTreeSilhouetteGeometry } from "./tree-silhouettes.js";
 import type { InstancedSlotTransform } from "./world-asset-registry.js";
+import { worldAssets } from "../world-assets.js";
 
 type TreeKind = "oak" | "pine" | "blossom" | "autumn" | "snow-pine" | "birch" | "cypress" | "willow" | "christmas";
-const urls = import.meta.glob<string>("../assets/models/tree-*.glb", { eager: true, query: "?url", import: "default" });
+const urls = worldAssets("common/tree-");
 const models = new Map<TreeKind, Promise<BufferGeometry>>();
 const loader = new GLTFLoader();
 
@@ -26,7 +27,7 @@ const loader = new GLTFLoader();
 function loadTree(kind: TreeKind): Promise<BufferGeometry> {
   const cached = models.get(kind);
   if (cached) return cached;
-  const url = urls[`../assets/models/tree-${kind === "autumn" ? "maple" : kind}.glb`]!;
+  const url = urls[`${kind === "autumn" ? "maple" : kind}.glb`]!;
   const model = loader.loadAsync(url).then(({ scene }) => {
     const tree = scene.children[0];
     if (!(tree instanceof Mesh) || !tree.geometry.hasAttribute("color")) throw new Error("Missing vertex colors");

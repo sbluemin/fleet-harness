@@ -16,6 +16,7 @@ import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { plantings } from "./west-layout.js";
+import { worldAsset } from "../../../world-assets.js";
 
 export type NavalTreeKind = "Pear" | "Linden" | "Fir";
 export interface NavalTreeSite {
@@ -129,7 +130,7 @@ function createLeafMaterial(ctx: SceneContext): MeshStandardMaterial {
 type Models = ReadonlyMap<string, BufferGeometry>;
 
 async function loadModels(): Promise<{ models: Models; dispose: () => void }> {
-  const { scene } = await loadNavalModel(new URL("./greens.glb.gz", import.meta.url));
+  const { scene } = await loadNavalModel(worldAsset("regions/naval-base/greens.glb.gz"));
   const models = new Map<string, BufferGeometry>();
   scene.traverse(part => {
     if (part instanceof Mesh) models.set(part.name, part.geometry as BufferGeometry);

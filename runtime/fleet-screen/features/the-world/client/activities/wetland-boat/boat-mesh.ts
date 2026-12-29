@@ -22,6 +22,7 @@ import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import { BOAT_WATER_Y } from "./boat-navigation.js";
 import type { WetlandBoatState } from "./boat-physics.js";
+import { worldAsset } from "../../world-assets.js";
 
 /**
  * 습지 나룻배 모델 & 수면 잔물결 & 초롱불 반딧불 이펙트.
@@ -172,7 +173,7 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   });
 
   let disposed = false;
-  void loadNavalModel(new URL("./boat.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/wetland-boat/boat.glb.gz")).then(({ scene }) => {
     if (disposed) return disposeObjectTree(scene);
     const pick = (name: string): Mesh => {
       const mesh = scene.getObjectByName(name);

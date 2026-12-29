@@ -12,6 +12,7 @@ import { FINISH_X, HARBOR_SURF_RIDE_ID, LANE_Z, SHACK, smooth, surfHeight, tunne
 import { barrelAt, COUNTDOWN_SEC, type SurfEvent, type SurfState } from "./surf-ride.js";
 import { SURF_CALLS, surfTrick } from "./surf-copy.js";
 import { createSurfWater } from "./surf-water.js";
+import { worldAsset } from "../../world-assets.js";
 
 const MAX_GATES = 10;
 const MAX_BARRELS = 13;
@@ -53,7 +54,7 @@ export function createSurfStage(ctx: WorldActivityEngineContext): SurfStage3D {
   let disposed = false;
   function load(): void {
     requested = true;
-    void loadNavalModel(new URL("./surf.glb.gz", import.meta.url)).then(({ scene }) => {
+    void loadNavalModel(worldAsset("activities/harbor-surf/surf.glb.gz")).then(({ scene }) => {
       if (disposed) return;
       const take = (name: string, material = name.endsWith("Lamp") ? lamp : paint): Mesh => {
         const part = scene.getObjectByName(name) as Mesh;

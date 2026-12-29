@@ -3,8 +3,9 @@ import { paintedLandmark, pendingLandmarkMounts } from "../../engine/regions/lan
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { RegionStageContext } from "../../engine/regions/region-contract.js";
 import { COURT, COURT_YAW } from "./court-layout.js";
+import { worldAsset } from "../../world-assets.js";
 
-const modelUrl = new URL("./court.glb.gz", import.meta.url).href;
+const modelUrl = worldAsset("activities/maple-seesaw/court.glb.gz");
 
 /** 마당 바닥은 땅과 거의 같은 높이다. 겹쳐 깜빡이지 않을 만큼만 띄운다. */
 const FLOOR_IN_MODEL = 0.085;

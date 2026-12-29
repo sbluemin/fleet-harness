@@ -8,6 +8,7 @@ import type { FarSkyUniforms } from "./far-sky-uniforms.js";
 import { WORLD_OUTER_GAZEBO_POS, WORLD_OUTER_LIGHTHOUSE_POS, WORLD_PLAY_RADIUS } from "../world-scale.js";
 import { rimLandAt, rimWoodCover } from "./rim-hills.js";
 import { createTreeLevels, type PlantedTrees, type TreeLevels } from "./tree-levels.js";
+import { worldAsset } from "../../world-assets.js";
 
 /** 앞 능선을 덮는 숲. 나무 여러 그루를 한 무리로 묶은 Blender 모델을 방위별로 나눠 보이는 쪽만 그린다. */
 const SECTORS = 10;
@@ -127,7 +128,7 @@ export function plantRimWoods(root: Group, sky: FarSkyUniforms, groundY: (x: num
   let disposed = false;
 
   async function mount(): Promise<void> {
-    const { scene } = await loadNavalModel(new URL("./woods.glb.gz", import.meta.url));
+    const { scene } = await loadNavalModel(worldAsset("scene/horizon/woods.glb.gz"));
     if (disposed) {
       disposeObjectTree(scene);
       return;

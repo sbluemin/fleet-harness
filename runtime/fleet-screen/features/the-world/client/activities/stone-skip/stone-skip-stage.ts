@@ -29,6 +29,7 @@ import {
   type StoneSampleOut,
   type StoneThrowPlan,
 } from "./stone-skip-physics.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface StoneSkipThrowCommand {
   readonly gaugePos: number;
@@ -93,7 +94,7 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
     for (const [id, mesh] of flyingShapes) mesh.visible = id === flyingPreset;
   }
 
-  const loader = createKeepsakeModels(new URL("./shore.glb.gz", import.meta.url), "the skipping stones", (models) => {
+  const loader = createKeepsakeModels(worldAsset("activities/stone-skip/shore.glb.gz"), "the skipping stones", (models) => {
     const shore = models.get("Shore");
     if (shore) {
       const mesh = new Mesh(shore, shoreMat);

@@ -1,4 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, UnsignedByteType } from "three";
+import { worldAsset } from "../world-assets.js";
 
 /**
  * 땅과 길의 가까운 무늬. Blender에서 풀잎·흙알·자갈을 심어 위에서 내려다본 그림이라 밝기와 높이가 서로 맞는다.
@@ -6,9 +7,9 @@ import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, Repe
  * r, g = x, z 방향 기울기(0.5가 평평), b = 밝기(0.5가 평균), a = 높이.
  */
 const TILES = {
-  turf: { url: new URL("../assets/ground/turf.webp", import.meta.url).href, relief: 0.105, meters: 4 },
-  earth: { url: new URL("../assets/ground/earth.webp", import.meta.url).href, relief: 0.06, meters: 2.6 },
-  gravel: { url: new URL("../assets/ground/gravel.webp", import.meta.url).href, relief: 0.067, meters: 4 },
+  turf: { file: "scene/ground/turf.webp", relief: 0.105, meters: 4 },
+  earth: { file: "scene/ground/earth.webp", relief: 0.06, meters: 2.6 },
+  gravel: { file: "scene/ground/gravel.webp", relief: 0.067, meters: 4 },
 } as const;
 
 /** 셰이더가 기울기를 되돌릴 때 곱하는 값. */
@@ -30,9 +31,9 @@ export function createGroundTile(kind: keyof typeof TILES): DataTexture {
   let disposed = false;
   const markDisposed = (): void => { disposed = true; };
   texture.addEventListener("dispose", markDisposed);
-  const { url, relief, meters } = TILES[kind];
+  const { file, relief, meters } = TILES[kind];
   const image = new Image();
-  image.src = url;
+  image.src = worldAsset(file);
   image.decode().then(() => {
     if (disposed) return;
     const size = image.height;

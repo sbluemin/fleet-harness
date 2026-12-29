@@ -5,13 +5,14 @@ import { createPaintMaterial, type Fx, type PaintKit, type Vec3 } from "../harbo
 import type { RegionStageContext } from "../region-contract.js";
 import { REGION_PLACEMENTS } from "../region-layout.js";
 import { treeMaterials } from "../region-tree-loader.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /** Marks weathered timber in the paint kit. The harbor glow channel is never negative. */
 export const TIMBER: Fx = [-1, 0, 0];
 
 /** The three hanging fronds fill the left three quarters of the atlas, root at the top. */
 export function leafAtlas() {
-  const atlas = new TextureLoader().load(new URL("./marsh-leaves.webp", import.meta.url).href);
+  const atlas = new TextureLoader().load(worldAsset("regions/wetland/marsh-leaves.webp"));
   atlas.colorSpace = SRGBColorSpace;
   atlas.flipY = false;
   atlas.anisotropy = 4;

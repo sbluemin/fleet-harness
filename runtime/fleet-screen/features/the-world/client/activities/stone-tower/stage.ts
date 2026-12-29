@@ -31,6 +31,7 @@ import {
   STONE_TOWER_SLOTS,
   type StoneTowerSlot,
 } from "./data.js";
+import { worldAsset } from "../../world-assets.js";
 
 const SNOW_CAP_HEX = 0xf4f9ff;
 const STONE_NIGHT_TINT = new Color(0x7c96c2);
@@ -152,7 +153,7 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
     }
   }
 
-  const loader = createKeepsakeModels(new URL("./stones.glb.gz", import.meta.url), "the alpine stones", (models) => {
+  const loader = createKeepsakeModels(worldAsset("activities/stone-tower/stones.glb.gz"), "the alpine stones", (models) => {
     const color = new Color();
     for (let shape = 0; shape < STONE_SHAPES; shape += 1) {
       const geometry = models.get(`Stone${shape}`);

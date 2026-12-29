@@ -3,14 +3,14 @@ import type { WorldProp, WorldPropLevel } from "../props/contract.js";
 import { getWorldPropModelUrl, WORLD_PROP_SETS } from "../props/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
-const images = import.meta.glob<string>("../props/sets/*/*.webp", {
+const images = import.meta.glob<string>("../../../../assets/character/*/*.webp", {
   eager: true, query: "?url", import: "default",
 });
 const thumbnails = new Map<string, string>();
 for (const set of WORLD_PROP_SETS) {
   for (const prop of set.props) {
     const file = prop.model.replace(/\.glb$/, ".webp");
-    const url = images[`../props/sets/${set.id}/${file}`];
+    const url = images[`../../../../assets/character/${set.id}/${file}`];
     if (url) thumbnails.set(prop.id, url);
   }
 }

@@ -1,5 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
+import type { WorldAssetsProblem } from "./world-assets.js";
+
 /**
  * 더 월드 진입점(사이드바 버튼 · 지연 로드/오류 베일) 전용 경량 다국어 사전.
  *
@@ -20,10 +22,13 @@ export type TheWorldPortalKey =
   | "portal.continueInVillage"
   | "stage.loadingTitle"
   | "stage.loadingLong"
+  | "stage.downloading"
   | "stage.returnConsole"
   | "stage.errorTitle"
   | "stage.errorSub"
-  | "stage.retry";
+  | "stage.retry"
+  | "assets.errorTitle"
+  | `assets.${WorldAssetsProblem}`;
 
 const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.label": "The World",
@@ -39,10 +44,17 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.continueInVillage": "Continue chat in this village",
   "stage.loadingTitle": "Heading to Starlight Meadow",
   "stage.loadingLong": "Taking a little longer",
+  "stage.downloading": "Downloading The World",
   "stage.returnConsole": "Return to Console",
   "stage.errorTitle": "Could not open The World",
   "stage.errorSub": "The 3D graphics context encountered an issue. You can retry or return safely to Console.",
   "stage.retry": "Retry",
+  "assets.errorTitle": "Could not download The World",
+  "assets.offline": "Check your internet connection and retry. Chat and Flow keep working.",
+  "assets.storage": "This computer could not save the files. Check its free space and retry.",
+  "assets.release": "The files are not available right now. Retry in a little while.",
+  "assets.outdated": "Update the Console on this computer to enter The World.",
+  "assets.unknown": "The Console did not answer. Retry in a little while.",
 };
 
 const KO: Readonly<Record<TheWorldPortalKey, string>> = {
@@ -59,10 +71,17 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.continueInVillage": "이 마을에서 대화 이어가기",
   "stage.loadingTitle": "별빛 초원으로 가고 있어요",
   "stage.loadingLong": "조금 더 걸리고 있어요",
+  "stage.downloading": "더 월드를 내려받고 있어요",
   "stage.returnConsole": "콘솔로 돌아가기",
   "stage.errorTitle": "더 월드를 열지 못했어요",
   "stage.errorSub": "3D 그래픽 컨텍스트를 불러오는 중 문제가 발생했어요. 다시 시도하거나 콘솔로 돌아갈 수 있습니다.",
   "stage.retry": "다시 시도",
+  "assets.errorTitle": "더 월드를 내려받지 못했어요",
+  "assets.offline": "인터넷 연결을 확인하고 다시 시도해 주세요. 채팅과 플로우는 그대로 쓸 수 있어요.",
+  "assets.storage": "이 컴퓨터에 파일을 저장하지 못했어요. 남은 공간을 확인하고 다시 시도해 주세요.",
+  "assets.release": "지금은 파일을 받을 수 없어요. 잠시 뒤 다시 시도해 주세요.",
+  "assets.outdated": "이 컴퓨터의 콘솔을 업데이트하면 들어갈 수 있어요.",
+  "assets.unknown": "콘솔이 응답하지 않았어요. 잠시 뒤 다시 시도해 주세요.",
 };
 
 export function getPortalT(locale: ConsoleLocale | undefined): (key: TheWorldPortalKey) => string {

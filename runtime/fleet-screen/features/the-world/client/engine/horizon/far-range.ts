@@ -13,6 +13,7 @@ import { disposeObjectTree } from "../instanced-buckets.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
 import { loadNavalModel } from "../regions/naval-base/load-model.js";
 import type { FarSkyUniforms } from "./far-sky-uniforms.js";
+import { worldAsset } from "../../world-assets.js";
 
 /**
  * 걸어서 닿지 않는 먼 산맥. Blender에서 침식한 지형 한 장이 원점에서 690~1330m를 두르고,
@@ -130,8 +131,8 @@ export function createFarRange(sky: FarSkyUniforms): FarRange {
 
   async function mount(): Promise<void> {
     const [model, canopy] = await Promise.all([
-      loadNavalModel(new URL("./range.glb.gz", import.meta.url)),
-      new TextureLoader().loadAsync(new URL("./canopy.webp", import.meta.url).href),
+      loadNavalModel(worldAsset("scene/horizon/range.glb.gz")),
+      new TextureLoader().loadAsync(worldAsset("scene/horizon/canopy.webp")),
     ]);
     if (disposed) {
       disposeObjectTree(model.scene);

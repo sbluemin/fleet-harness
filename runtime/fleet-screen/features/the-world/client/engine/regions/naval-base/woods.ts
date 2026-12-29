@@ -14,6 +14,7 @@ import { loadNavalModel } from "./load-model.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { MONUMENT, PAVILION, WOODS_LANTERNS, WOODS_PLANTS, WOODS_TRAIL, woodsBounds } from "./woods-layout.js";
+import { worldAsset } from "../../../world-assets.js";
 
 const HIDE_DISTANCE = 230;
 // 이보다 멀면 솔잎과 꽃잎이 한두 픽셀이라 잎 수를 줄인 나무로 바꾼다.
@@ -237,7 +238,7 @@ export const woods: NavalBaseStructure = {
 
     let disposed = false;
     async function mount() {
-      const { scene } = await loadNavalModel(new URL("./woods.glb.gz", import.meta.url));
+      const { scene } = await loadNavalModel(worldAsset("regions/naval-base/woods.glb.gz"));
       try {
         if (disposed) return;
         const root = assemble(ctx, scene, materials);

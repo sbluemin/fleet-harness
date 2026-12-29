@@ -2,7 +2,7 @@
 
 import { BufferAttribute, BufferGeometry } from "three";
 
-import shapes from "../../assets/models/horizon-trees.json";
+import shapes from "./horizon-trees.json";
 
 /** 원점은 수관 밑, +Y가 위다. `color`의 rgb는 명암의 절반 값, a는 잎 1 · 줄기 0이다. */
 export function createRimTreeGeometry(kind: "broad" | "conifer", level: "Near" | "Far"): BufferGeometry {

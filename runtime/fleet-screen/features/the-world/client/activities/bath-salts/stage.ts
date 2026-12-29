@@ -27,6 +27,7 @@ import {
   type BathSaltSlug,
   type MixedBathColor,
 } from "./catalog.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface BathSaltsStageHostContext {
   getGroundHeight(x: number, z: number): number;
@@ -112,7 +113,7 @@ function createSaltRacks(
   isDisposed: () => boolean,
 ): Group {
   const group = new Group();
-  void loadNavalModel(new URL("./salt-rack.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/bath-salts/salt-rack.glb.gz")).then(({ scene }) => {
     const rack = scene.getObjectByName("Rack");
     if (isDisposed() || !(rack instanceof Mesh)) return disposeObjectTree(scene);
     (rack.material as MeshStandardMaterial).dispose();

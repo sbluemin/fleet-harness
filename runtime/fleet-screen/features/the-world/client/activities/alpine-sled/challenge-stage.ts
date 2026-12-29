@@ -36,6 +36,7 @@ import type { WorldActivityEngineContext, WorldActivityEngineFrame, WorldRidePos
 import { CHALLENGE_FINISH_S, CHALLENGE_MONUMENT, GATE_HALF_WIDTH, type ChallengeCourse, type HazardKind } from "./challenge-course.js";
 import { CORNICE_FALL_SEC, snowballProgress, type ChallengeSimulation } from "./challenge-sim.js";
 import { sampleDownhillTrailPoint } from "./sled-courses.js";
+import { worldAsset } from "../../world-assets.js";
 
 /** 주행 코드가 쓰고 무대가 읽는다. */
 export interface ChallengeVisual {
@@ -381,7 +382,7 @@ export function createChallengeStage(ctx: WorldActivityEngineContext, visual: Ch
   const monument = new Group();
   local.add(monument);
   let disposed = false;
-  void loadNavalModel(new URL("./challenge-kit.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/alpine-sled/challenge-kit.glb.gz")).then(({ scene }) => {
     for (const name of PART_NAMES) {
       const node = scene.getObjectByName(name);
       if (!node) throw new Error(`challenge kit is missing ${name}`);

@@ -53,7 +53,7 @@
   aspect-ratio: 1;
   position: relative;
   margin: -18px 0 16px;
-  background: url("../assets/supply-crate.webp") no-repeat left center / 1100% 100%;
+  background: url("../../../../assets/icons/supply-crate.webp") no-repeat left center / 1100% 100%;
   filter: drop-shadow(0 10px 6px rgb(0 0 0 / 16%));
 }
 .the-world-supply-art[data-open=true] { background-position: right center; }

@@ -5,10 +5,9 @@ import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { matchSceneOutput, propFragment, propVertex } from "../../props/prop-finish.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../../props/season-materials.js";
 import type { WorldActivityDefinition, WorldActivityQueryContext } from "../activity-contract.js";
+import { worldAssets } from "../../world-assets.js";
 
-const models = import.meta.glob<string>("../../props/season-pickups/*.glb", {
-  eager: true, query: "?url", import: "default",
-});
+const models = worldAssets("pickups/season/");
 const loader = new GLTFLoader();
 const regrowMs = 4_000;
 
@@ -84,7 +83,7 @@ function gatheringSpot({ id, name, x, z, condition }: SeasonMaterial): WorldActi
           if (!pickup.visible) return;
           if (!requested) {
             requested = true;
-            const url = models[`../../props/season-pickups/${slug}.glb`]!;
+            const url = models[`${slug}.glb`]!;
             void loader.loadAsync(url).then(({ scene }) => {
               if (disposed) return disposeObjectTree(scene);
               const material = pickupMaterial();

@@ -6,6 +6,7 @@ import type { NavalBaseStructure } from "../../engine/regions/naval-base/structu
 import { createWindowRooms } from "../../engine/regions/naval-base/window-rooms.js";
 import type { WorldAssetRegistry } from "../../engine/world-asset-registry.js";
 import { GALLERY_BOUNDS, GALLERY_SITE } from "./site.js";
+import { worldAsset } from "../../world-assets.js";
 
 interface GalleryBuilding {
   materials: NavalMaterials;
@@ -104,9 +105,9 @@ export const exhibition: NavalBaseStructure = {
   ],
   build(ctx, _buckets, parent) {
     const urls = [
-      new URL("./gallery.glb.gz", import.meta.url),
-      new URL("./gallery-mid.glb.gz", import.meta.url),
-      new URL("./gallery-far.glb.gz", import.meta.url),
+      worldAsset("activities/gallery/gallery.glb.gz"),
+      worldAsset("activities/gallery/gallery-mid.glb.gz"),
+      worldAsset("activities/gallery/gallery-far.glb.gz"),
     ] as const;
     const key = ctx.core.assetRegistry;
     const { materials, release } = acquireNavalMaterials();

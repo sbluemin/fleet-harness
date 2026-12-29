@@ -2,6 +2,7 @@ import { Color, InstancedMesh, Mesh, Object3D, Scene, type BufferGeometry, type 
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { markSharedGeometry } from "../instanced-buckets.js";
 import type { RegionStageContext } from "./region-contract.js";
+import { worldAssets } from "../../world-assets.js";
 
 type TreeId =
   | `forest-${"broad" | "conifer"}-${"giant" | "young" | "far"}`
@@ -16,9 +17,7 @@ interface TreeParts {
   readonly alpineBroadCrown?: BufferGeometry | undefined;
 }
 
-const urls = import.meta.glob<string>("../../assets/models/regions/region-tree-*.glb", {
-  eager: true, query: "?url", import: "default",
-});
+const urls = worldAssets("regions/trees/region-tree-");
 const loader = new GLTFLoader();
 const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
 
@@ -26,7 +25,7 @@ const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
 function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
   const cached = cache.get(id);
   if (cached) return cached;
-  const url = urls[`../../assets/models/regions/region-tree-${id}.glb`];
+  const url = urls[`${id}.glb`];
   if (!url) throw new Error(`Missing region tree: ${id}`);
   const result = loader.loadAsync(url).then(({ scene }) => {
     const trunk = scene.getObjectByName("Trunk");

@@ -1,8 +1,14 @@
+import { pipeline } from "node:stream/promises";
+
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { z } from "zod";
 
+import {
+  parseWorldAssetList,
+  THE_WORLD_ASSETS_PATH,
+} from "@fleet-console/protocol/features/the-world/shared/world-assets";
 import {
   THE_WORLD_METRICS_PATH,
   type WorldMetricsResponse,
@@ -41,6 +47,7 @@ import {
   type TheaterMetricsScannerOptions,
   type TheaterScanTarget,
 } from "./theater-metrics.js";
+import { createWorldAssetStore, type WorldAssetStoreOptions } from "./world-assets.js";
 
 /**
  * 「더 월드 (The World)」 호스트 피처.
@@ -80,6 +87,25 @@ export const THE_WORLD_STATE_API_CATALOG: readonly ApiCatalogEntry[] = [
   },
 ];
 
+export const THE_WORLD_ASSETS_API_CATALOG: readonly ApiCatalogEntry[] = [
+  {
+    method: "POST",
+    path: THE_WORLD_ASSETS_PATH,
+    summary: "Download the World models and textures a screen's list names into the-world/assets, or report the progress.",
+    category: "The World",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "GET",
+    path: `${THE_WORLD_ASSETS_PATH}/:file`,
+    summary: "Read one downloaded World model or texture by its content hash.",
+    category: "The World",
+    gate: "origin-strict",
+    transport: "http",
+  },
+];
+
 export interface TheWorldFeatureDeps {
   /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 상태 변경을 403으로 차단한다. */
   readonly isEnabled?: () => boolean;
@@ -93,6 +119,8 @@ export interface TheWorldFeatureDeps {
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly scanner?: TheaterMetricsScannerOptions;
+  /** 월드 릴리스를 읽는 fetch. 생략하면 GitHub에서 받는다. */
+  readonly assetFetch?: WorldAssetStoreOptions["fetch"];
 }
 
 const metricsQuerySchema = z.object({
@@ -216,6 +244,9 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
         ...(deps.now ? { now: deps.now } : {}),
       })
     : null;
+  const assetStore = deps.consoleDataDir
+    ? createWorldAssetStore({ consoleDataDir: deps.consoleDataDir, ...(deps.assetFetch ? { fetch: deps.assetFetch } : {}) })
+    : null;
   const releaseChannel = stateStore && deps.events
     ? deps.events.registerSseChannel(THE_WORLD_CHANNEL)
     : null;
@@ -330,6 +361,51 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     return true;
   };
 
+  // 다른 함대의 월드도 이 컴퓨터의 콘솔이 받아 두므로 이 콘솔의 experiments.theWorld를 따르지 않는다.
+  const handleAssets: RouteHandler = async ({ req, res, pathname }) => {
+    if (!assetStore) return false;
+    if (!deps.security.isTerminalAuthorized(req)) {
+      deps.http.writeJson(res, 401, { error: "unauthorized" });
+      return true;
+    }
+    if (pathname === THE_WORLD_ASSETS_PATH) {
+      if (req.method !== "POST") {
+        deps.http.writeJson(res, 405, { error: "method_not_allowed" });
+        return true;
+      }
+      const body = await deps.http.readJsonBody<{ readonly list?: unknown; readonly retry?: unknown }>(req);
+      const list = parseWorldAssetList(body?.list, { released: true });
+      if (!list) {
+        deps.http.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      deps.http.writeJson(res, 200, assetStore.ensure(list, body?.retry === true));
+      return true;
+    }
+    if (req.method !== "GET") {
+      deps.http.writeJson(res, 405, { error: "method_not_allowed" });
+      return true;
+    }
+    const name = pathname.slice(THE_WORLD_ASSETS_PATH.length + 1);
+    const file = await assetStore.open(name);
+    if (!file) {
+      deps.http.writeJson(res, 404, { error: "unknown_world_asset" });
+      return true;
+    }
+    res.writeHead(200, {
+      "Content-Type": name.endsWith(".webp") ? "image/webp" : name.endsWith(".jpg") ? "image/jpeg" : "application/octet-stream",
+      "Content-Length": file.size,
+      // 이름이 내용의 해시라 바뀌지 않는다.
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "Content-Security-Policy": "default-src 'none'",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+    });
+    // 월드를 나가면 화면이 받던 것을 끊는다. 오류가 아니다.
+    await pipeline(file.handle.createReadStream({ autoClose: true }), res).catch(() => res.destroy());
+    return true;
+  };
+
   const routes: {
     readonly path: string;
     readonly handler: RouteHandler;
@@ -348,6 +424,9 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       catalog: THE_WORLD_STATE_API_CATALOG,
     });
   }
+  if (assetStore) {
+    routes.push({ path: THE_WORLD_ASSETS_PATH, handler: handleAssets, catalog: THE_WORLD_ASSETS_API_CATALOG });
+  }
 
   return {
     routes,
@@ -360,6 +439,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     invalidatePath: scanner.invalidatePath,
     dispose() {
       releaseChannel?.();
+      assetStore?.dispose();
       scanner.dispose();
     },
   };

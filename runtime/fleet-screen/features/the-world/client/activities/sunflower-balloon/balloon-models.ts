@@ -1,6 +1,8 @@
 import { BufferGeometry, Mesh, MeshStandardMaterial } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import modelUrl from "./models/balloon.glb?url";
+import { worldAsset } from "../../world-assets.js";
+
+const modelUrl = worldAsset("activities/sunflower-balloon/balloon.glb");
 
 /** 열기구 한 벌(`models/balloon.glb`)의 부품 이름. 모두 정점 색으로 칠한 한 덩이 메쉬다. */
 const PARTS = [

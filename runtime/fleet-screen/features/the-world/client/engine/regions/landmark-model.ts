@@ -1,10 +1,9 @@
 import { Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, type Matrix4, type Object3D } from "three";
 import { loadNavalModel } from "./naval-base/load-model.js";
 import type { RegionStageContext } from "./region-contract.js";
+import { worldAssets } from "../../world-assets.js";
 
-const urls = import.meta.glob<string>("../../assets/models/landmarks/*.glb", {
-  eager: true, query: "?url", import: "default",
-});
+const urls = worldAssets("landmarks/");
 const models = new WeakMap<RegionStageContext, Group | Promise<Group>>();
 
 // Near-stage compilation must include the instanced and illuminated variants.
@@ -19,7 +18,7 @@ function load(ctx: RegionStageContext): Group | Promise<Group> {
   const cached = models.get(ctx);
   if (cached) return cached;
   const id = ctx.placement.id;
-  const url = urls[`../../assets/models/landmarks/${id}.glb`];
+  const url = urls[`${id}.glb`];
   if (!url) return Promise.reject(new Error(`Missing landmark file for ${id}`));
   const pending = loadNavalModel(url).then(({ scene }) => {
     models.set(ctx, scene);

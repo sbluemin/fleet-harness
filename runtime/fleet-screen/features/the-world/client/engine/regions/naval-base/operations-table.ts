@@ -5,6 +5,7 @@ import { loadNavalModel } from "./load-model.js";
 import { NAVAL_BASE_LAYOUT as layout } from "./layout.js";
 import { acquireNavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
+import { worldAsset } from "../../../world-assets.js";
 
 const { operations, plazaY } = layout;
 const charts = new WeakMap<Scene, (count: number, night: number, visible: boolean) => void>();
@@ -139,7 +140,7 @@ export const operationsTable: NavalBaseStructure = {
       pool.material.opacity = night * 0.56;
       chart.material.color.setScalar(count ? 1.25 + night * 0.3 : 0.75 - night * 0.45);
     });
-    void loadNavalModel(new URL("./chart.glb.gz", import.meta.url)).then(({ scene: model }) => {
+    void loadNavalModel(worldAsset("regions/naval-base/chart.glb.gz")).then(({ scene: model }) => {
       model.traverse(node => {
         if (!(node instanceof Mesh)) return;
         const name = node.material.name;

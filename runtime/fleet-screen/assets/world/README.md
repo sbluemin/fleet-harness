@@ -1,8 +1,22 @@
-# The World — Blender `.glb` 에셋 드롭인 폴더
+# The World 전용 모델과 그림
 
-이 폴더(`features/the-world/client/assets/models/`)에 아래 슬롯 이름과 일치하는 **`.glb` (glTF 2.0 Binary)** 파일을 넣어두고 콘솔을 다시 빌드하면, 「더 월드」가 기존 프로시저럴 도형 대신 해당 Blender 모델을 자동으로 로드해 배치합니다.
+더 월드 장면에서만 쓰는 파일입니다. 배포한 앱에는 들어가지 않고, 월드에 들어갈 때 이 컴퓨터의 콘솔이 월드 릴리스(`world-vN`)에서 `<콘솔 데이터>/the-world/assets/`로 내려받습니다. 의상·소품은 `../character/`, 메뉴에 뜨는 작은 그림은 `../icons/`에 두며 둘은 앱에 들어갑니다.
 
-## 지원 슬롯 파일명
+- 코드에서는 `worldAsset("regions/maple/flora.glb.gz")`나 `worldAssets("landmarks/")`로 주소를 얻습니다(`features/the-world/client/world-assets.ts`). `new URL(…, import.meta.url)`이나 `import.meta.glob`으로 묶으면 앱에 들어갑니다.
+- 이름은 소문자로 쓰고 `.glb`, `.glb.gz`, `.webp`, `.jpg`만 둡니다. 코드가 직접 읽는 모양 데이터(`.json`)는 쓰는 코드 옆에 둡니다.
+- 개발 실행에서는 내려받지 않고 이 폴더의 파일을 바로 읽습니다.
+- 다음 main 릴리스가 바뀐 파일만 새 월드 릴리스로 올립니다(`scripts/world-release.mjs`).
+
+| 폴더 | 내용 |
+|---|---|
+| `regions/` | 지역 모델과 표면 그림. 지역별 나무는 `regions/trees/` |
+| `landmarks/` | 지역 상징물. 지역마다 한 파일 |
+| `common/` | 여러 곳에 서는 건물·나무·소품. 파일 이름이 `world-asset-registry.ts`의 슬롯 이름 |
+| `scene/` | 땅·지평선·하늘과 떠다니는 것 |
+| `activities/` | 놀이별 모델 |
+| `pickups/` | 줍는 것과 보급 상자 |
+
+## `common/` 슬롯
 
 | 파일명 | 대상 | 권장 높이(기준 스케일) | 선택 Empty 앵커 |
 |---|---|---|---|

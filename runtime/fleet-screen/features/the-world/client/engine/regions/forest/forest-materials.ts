@@ -1,10 +1,11 @@
 import { DoubleSide, MeshStandardMaterial, RepeatWrapping, TextureLoader, type Texture } from "three";
 import type { RegionStageContext } from "../region-contract.js";
+import { worldAssets } from "../../../world-assets.js";
 
-const urls = import.meta.glob<string>("./surfaces/*.webp", { eager: true, query: "?url", import: "default" });
+const urls = worldAssets("regions/forest/surfaces/");
 
 function tile(name: string): Texture {
-  const url = urls[`./surfaces/${name}.webp`];
+  const url = urls[`${name}.webp`];
   if (!url) throw new Error(`Missing forest texture: ${name}`);
   const texture = new TextureLoader().load(url);
   texture.flipY = false;

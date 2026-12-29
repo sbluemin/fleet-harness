@@ -76,6 +76,15 @@ jobs:
         with:
           path: .native-cache
           key: desktop-native-macos26-arm64-xcode26.3-${{ hashFiles('runtime/fleet-desktop/native/computer-use/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs') }}
+      # 앱에는 월드 파일 대신 목록만 넣는다. 월드 릴리스가 생기기 전의 ref에는 스크립트가 없다.
+      - name: Read the World list this build ships
+        if: ${{ hashFiles('scripts/world-release.mjs') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          node scripts/world-release.mjs list --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/world-list.json"
+          echo "FLEET_WORLD_LIST=$RUNNER_TEMP/world-list.json" >> "$GITHUB_ENV"
       # 데스크톱이 번들에 담는 패키지만 설치하고 헬퍼·화면·메인을 함께 빌드한다(scripts/build.mjs).
       - name: Install and build desktop shell
         env:
@@ -153,6 +162,15 @@ jobs:
         with:
           path: .native-cache
           key: desktop-native-windows-x64-${{ steps.toolchain.outputs.id }}-${{ hashFiles('runtime/fleet-desktop/native/computer-use-windows/**', 'runtime/fleet-desktop/native/companion-windows/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs', 'runtime/fleet-desktop/scripts/build-windows-overlay.mjs') }}
+      # 앱에는 월드 파일 대신 목록만 넣는다. 월드 릴리스가 생기기 전의 ref에는 스크립트가 없다.
+      - name: Read the World list this build ships
+        if: ${{ hashFiles('scripts/world-release.mjs') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          node scripts/world-release.mjs list --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/world-list.json"
+          echo "FLEET_WORLD_LIST=$RUNNER_TEMP/world-list.json" >> "$GITHUB_ENV"
       - name: Install and build desktop shell
         env:
           FLEET_DESKTOP_NATIVE_CACHE: ${{ github.workspace }}\.native-cache

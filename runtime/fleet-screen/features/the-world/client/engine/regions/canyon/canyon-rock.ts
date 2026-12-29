@@ -20,6 +20,7 @@ import {
   tierRadius,
   trailInner,
 } from "./canyon-shape.js";
+import { worldAsset } from "../../../world-assets.js";
 
 type GroundHeight = (x: number, z: number) => number;
 interface Point {
@@ -526,7 +527,7 @@ export interface CanyonRockMaterial {
 /** 붉은 층리 바위. 층은 월드 높이로 정해 절벽·암봉·돌문이 같은 결로 이어지고, 금과 결은 Blender에서 만든 사암 타일을 세 방향에서 입힌다. */
 export function createRockMaterial(uniforms: RegionSharedUniforms): CanyonRockMaterial {
   const bands = strataTexture();
-  const relief = new TextureLoader().load(new URL("./sandstone.webp", import.meta.url).href);
+  const relief = new TextureLoader().load(worldAsset("regions/canyon/sandstone.webp"));
   relief.wrapS = relief.wrapT = RepeatWrapping;
   relief.anisotropy = 4;
   const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92, metalness: 0 });
