@@ -1475,9 +1475,14 @@ export function createWorldAssetRegistry(
 
   /** 같은 변형은 한 번만 컴파일한다. */
   async function compileVariants(meshes: readonly Mesh[]): Promise<void> {
-    const distinct = new Map(meshes.map((mesh) => [variantKey(mesh), mesh]));
-    await Promise.all([...distinct.values()].map(enqueueCompileObject));
-    markCompiled(meshes);
+    // 새 슬롯에도 앞서 준비한 공용 재질과 새 재질이 섞여 있다.
+    const missing = new Map<string, Mesh>();
+    for (const mesh of meshes) {
+      const key = variantKey(mesh);
+      if (!compiledVariants.has(key)) missing.set(key, mesh);
+    }
+    await Promise.all([...missing.values()].map(enqueueCompileObject));
+    for (const key of missing.keys()) compiledVariants.add(key);
   }
 
   function disposeInstances(meshes: readonly Mesh[]): void {
