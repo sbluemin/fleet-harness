@@ -1,7 +1,7 @@
 /**
  * 고산 눈썰매 3D 스테이지(출발대 2곳 · 대피소 갈림길 표지 · 서쪽 나무 활강로 · 도착 아치 · 주행용 썰매).
  *
- * - 정적 코스 구조물 전체를 `PaintedMeshBuilder` 1개의 메쉬(드로우콜 1회)로 병합해 프레임 부담을 없앤다.
+ * - 산장의 나뭇결을 쓰는 출발문 외의 정적 구조물은 `PaintedMeshBuilder`로 한 메쉬에 모은다.
  * - 주행용 썰매는 탑승 중에만 보이며, 매 프레임 할당(0-GC) 없이 위치·기울기를 동기화한다.
  */
 
@@ -18,6 +18,7 @@ import {
   Vector3,
 } from "three";
 
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import {
   PaintedMeshBuilder,
   SNOW,
@@ -27,6 +28,9 @@ import {
 import { createAlpineSolidMaterial } from "../../engine/regions/alpine/alpine-materials.js";
 import { besideTrail } from "../../engine/regions/alpine/alpine-layout.js";
 import { alpineGroundHeight } from "../../engine/regions/alpine/alpine-terrain.js";
+import { applyAlpineTimber } from "../../engine/regions/alpine/alpine-timber.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { worldAsset } from "../../world-assets.js";
 import type {
   WorldActivityEngineContext,
   WorldActivityEngineFrame,
@@ -356,13 +360,10 @@ export function buildAlpineSledCourseGeometry(groundAt: (lx: number, lz: number)
   const summitRight = besideTrail(SLED_SUMMIT_START_S, 2.6);
   addBannerArch(b, summitLeft, summitRight, 3.2, groundAt, FLAG_BLUE, CREAM);
 
-  // 2) 대피소 출발대 + 갈림길 표지 + 하단 산길 파란 진입 아치(s = 260, 기둥 ±2.6m)
+  // 2) 대피소 출발대 + 갈림길 표지
   const shelterStart = sampleDownhillTrailPoint(SLED_FORK_S + 5, 0);
   addSledDock(b, SLED_SHELTER_DOCK.x, SLED_SHELTER_DOCK.z, shelterStart.yaw + 0.45, groundAt, FLAG_RED);
   addForkSignpost(b, groundAt);
-  const mainBranchLeft = besideTrail(260, -2.6);
-  const mainBranchRight = besideTrail(260, 2.6);
-  addBannerArch(b, mainBranchLeft, mainBranchRight, 3.1, groundAt, FLAG_BLUE, GOLD);
 
   // 3) 서쪽 나무 활강로 + 서쪽 들판 도착 아치
   addWestTimberChute(b, groundAt);
@@ -401,6 +402,28 @@ export function createAlpineSledStage(
   courseMesh.matrixAutoUpdate = false;
   courseMesh.updateMatrix();
   root.add(courseMesh);
+
+  // 대피소 아래 산길 출발문. 두 기둥의 중심은 원래 자리인 산길 260m 지점의 양옆 2.6m다.
+  const gate = besideTrail(260, 0);
+  const gateRoot = new Group();
+  gateRoot.position.set(alpine.x + gate.x, groundAt(gate.x, gate.z), alpine.z + gate.z);
+  gateRoot.rotation.y = gate.yaw;
+  root.add(gateRoot);
+  let disposed = false;
+  void loadNavalModel(worldAsset("activities/alpine-sled/start-gate.glb.gz")).then(({ scene }) => {
+    if (disposed) {
+      disposeObjectTree(scene);
+      return;
+    }
+    scene.traverse((part) => {
+      if (!(part instanceof Mesh)) return;
+      part.material.dispose();
+      part.material = createAlpineSolidMaterial();
+      applyAlpineTimber(part.material);
+      part.castShadow = part.receiveShadow = true;
+    });
+    gateRoot.add(scene);
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load sled gate", error));
 
   // 주행용 썰매 메쉬 (탑승 시에만 표시, 0-GC)
   const sledGeo = buildActiveSledGeometry();
@@ -450,6 +473,8 @@ export function createAlpineSledStage(
       }
     },
     dispose() {
+      disposed = true;
+      disposeObjectTree(gateRoot);
       courseGeo.dispose();
       sledGeo.dispose();
       solidMat.dispose();
