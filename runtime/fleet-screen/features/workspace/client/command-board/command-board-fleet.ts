@@ -47,6 +47,7 @@ export interface FlowRoster {
 const NO_OBJECTIVES: readonly Objective[] = [];
 const NO_CLUSTERS: readonly ObjectiveCluster[] = [];
 const watching = createListenerSet();
+const OTHER_MACHINE_SETTLE_MS = 80;
 
 /** 화면의 서버와 같은 기준으로 본다. 다시 잇는 동안에는 마지막 모습을 두고, 끊긴 것이 분명할 때 거둔다. */
 function isOut(server: ServerStore): boolean {
@@ -122,7 +123,23 @@ export function useFlowFleetWatch(enabled: boolean): void {
 export function useFlowMachines(): readonly FlowMachine[] {
   const { objectiveRecordClusters: clusters } = useFeatureRegistry();
   const lead = useFleetLead();
-  const on = useCallback((listener: () => void) => {
+  const on = useCallback((notify: () => void) => {
+    let seen: FlowMachine | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      notify();
+    };
+    // 처음 열면 머신마다 응답이 여러 번에 나눠 온다. 화면의 서버가 그대로면 모아서 한 번에 그린다.
+    const listener = (): void => {
+      const active = getActiveServer();
+      const now = active && flowServers(lead).length > 1 ? readMachine(active, lead, clusters) : null;
+      if (now === null || now !== seen) {
+        seen = now;
+        flush();
+      } else timer ??= setTimeout(flush, OTHER_MACHINE_SETTLE_MS);
+    };
     const offs = [
       onEveryMachine((server) => {
         const own = [subscribeCommodoreList(listener, server), subscribeServerConsoleState(server, listener), clusters.subscribe(listener, server)];
@@ -131,8 +148,11 @@ export function useFlowMachines(): readonly FlowMachine[] {
       subscribeCommodoreList(listener), subscribeConsoleState(listener), subscribeObjective(listener), clusters.subscribe(listener),
       subscribeActiveServer(listener, { immediate: false }), subscribeFleetLead(listener), subscribeServers(listener), watching.subscribe(listener),
     ];
-    return () => { for (const off of offs) off(); };
-  }, [clusters]);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      for (const off of offs) off();
+    };
+  }, [clusters, lead]);
   const merge = useMemo(() => {
     let held: readonly FlowMachine[] = [];
     return () => {

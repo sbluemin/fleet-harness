@@ -250,6 +250,8 @@ interface CommandBoardBucket {
   selectedCardId: string | null;
   /** 플로우로 새로 연 창이다. 그대로 닫으면 대화가 아니라 창이 닫힌다. */
   direct: boolean;
+  /** 플로우를 연 채 함대의 다른 머신으로 옮겼다. */
+  carried: boolean;
   resumeReview: ReviewOrigin | null;
   unifiedOnEntry: boolean;
   /** 좁은 창에서 마지막으로 보던 열. 화면을 다시 그리지 않는다. */
@@ -309,7 +311,7 @@ interface CommandBoardBucketPatch {
 }
 
 function makeSnapshot(
-  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
+  bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "goalDrafts" | "sentGoal" | "direct" | "carried" | "column" | "suspendedForWorld" | "keptConditions" | "narrowed" | "snapshot">,
 ): CommandBoardStoreState {
   return {
     firstRequest: bucket.firstRequest,
@@ -343,6 +345,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     expandedDone: EMPTY_SET,
     selectedCardId: null as string | null,
     direct: false,
+    carried: false,
     resumeReview: null,
   };
   return {
@@ -378,6 +381,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.expandedDone = EMPTY_SET;
   bucket.selectedCardId = null;
   bucket.direct = false;
+  bucket.carried = false;
   bucket.resumeReview = null;
   bucket.suspendedForWorld = false;
   bucket.keptConditions = null;
@@ -441,8 +445,13 @@ function updateBucket(
 
 commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
-  // 같은 함대의 머신으로 옮긴 것이면 플로우는 그대로다. 옮겨 간 대화를 앞에 둘지는 채팅창이 정한다.
-  if (flowWindow && previousStore && (!nextStore || fleetLeadOf(previousStore) !== fleetLeadOf(nextStore))) closeCommandBoard(previousStore);
+  if (flowWindow && previousStore) {
+    // 같은 함대의 머신으로 옮긴 것이면 플로우는 그대로다. 옮겨 간 대화를 앞에 둘지는 새로 서는 채팅창이 정한다.
+    if (nextStore && fleetLeadOf(previousStore) === fleetLeadOf(nextStore)) {
+      const bucket = resolveBucket(nextStore);
+      bucket.carried = bucket.open;
+    } else closeCommandBoard(previousStore);
+  }
   emit();
 });
 
@@ -495,6 +504,14 @@ export function useCommandBoardState(): CommandBoardStoreState {
     [bucket],
   );
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, getSnapshot);
+}
+
+/** 머신을 옮기느라 새로 선 채팅창이 한 번 묻는다. 옮기기 전부터 열려 있던 플로우면 참이다. */
+export function takeCarriedCommandBoard(): boolean {
+  const bucket = resolveBucket();
+  const { carried } = bucket;
+  bucket.carried = false;
+  return carried && bucket.open;
 }
 
 export function isCommandBoardOpen(targetServer?: ServerStore | null): boolean {

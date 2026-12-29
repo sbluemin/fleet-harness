@@ -30,7 +30,8 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
-import { openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { batchDoneTargets, dispatchBatchDonePrompt } from "../features/workspace/client/command-board/command-board-data.js";
+import { isCommandBoardOpen, openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1712,6 +1713,60 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(ssh.captured.filter(({ path }) => path !== "/api/v1/commodore/roster").length).toBe(before);
     expect(other.captured.some(({ path }) => path.startsWith("/api/v1/the-world"))).toBe(false);
     act(() => { unloadAllTheWorlds(); });
+  });
+
+  it("gathers one fleet's Commodores in Flow, keeps it open across machines, and sends each goal to the machine its Commodore lives on", async () => {
+    const seed = { admiralSays: "Hello" } as const;
+    const home = makeFakeServer({ ...seed, id: "home", kind: "home", label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }] });
+    const ssh = makeFakeServer({ ...seed, id: "ssh-box", kind: "remote", accessPath: "ssh", label: "build-box",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: HOME_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }] });
+    const other = makeFakeServer({ ...seed, id: REMOTE_MACHINE_ID, kind: "remote", accessPath: "remote", label: "Studio Mac",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, ssh.connection, other.connection], home: home.connection,
+      withWindow: true, withManage: true, withManaged: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+    });
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => { testMount = mountScreenForTest(root, bundle.slots); activeHandle = testMount; });
+    await flushUi(500);
+    act(() => { openWholeCommandBoard(); });
+    await flushUi(500);
+    const names = () => {
+      const trigger = root.querySelector<HTMLButtonElement>(".command-board-filter-trigger")!;
+      act(() => { trigger.click(); });
+      const found = [...root.querySelectorAll(".command-board-popover-item-name")].map((item) => item.textContent);
+      act(() => { trigger.click(); });
+      return found;
+    };
+    expect(names()).toEqual(["Home Commodore", "SSH Commodore"]);
+
+    // The same board stands wherever the screen is, and each goal goes home with its Commodore even if the screen moves meanwhile.
+    const said = (server: typeof home) => server.captured.filter(({ path }) => path === "/api/v1/commodore/message").map(({ body }) => (JSON.parse(body) as { text: string }).text);
+    for (const [here, there] of [["home", "ssh-box"], ["ssh-box", "home"]] as const) {
+      act(() => { testMount.servers.select(here); });
+      await flushUi(200);
+      expect(isCommandBoardOpen()).toBe(true);
+      for (const [index, text] of ["to home", "to ssh"].entries()) {
+        const targets = batchDoneTargets([{ commodoreId: [HOME_COMMODORE_ID, WSL_COMMODORE_ID][index], title: text, server: testMount.servers.get(["home", "ssh-box"][index]!) }] as never, ((key: string) => key) as never);
+        const sending = dispatchBatchDonePrompt(targets, "Tidy up");
+        act(() => { testMount.servers.select(there); });
+        await act(async () => { await sending; });
+        act(() => { testMount.servers.select(here); });
+      }
+    }
+    expect(said(home)).toEqual(["Tidy up\nto home", "Tidy up\nto home"]);
+    expect(said(ssh)).toEqual(["Tidy up\nto ssh", "Tidy up\nto ssh"]);
+
+    // Another fleet starts from its own closed Flow, holds only its own Commodores, and lets the machine go.
+    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    await flushUi(300);
+    expect(isCommandBoardOpen()).toBe(false);
+    act(() => { openWholeCommandBoard(); });
+    await flushUi(400);
+    expect(names()).toEqual(["Remote Commodore"]);
+    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
+    expect(said(other)).toEqual([]);
   });
 
   it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {

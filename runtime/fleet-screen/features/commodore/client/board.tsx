@@ -3,6 +3,7 @@ import { focusObjective, getState } from "../../../core/client/src/integration/s
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
+import { useOtherServer } from "../../../core/client/src/runtime/other-server.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot } from "../../objectives/shared/commodore-board-client.js";
@@ -31,8 +32,10 @@ export function useObjectiveTheater(commodoreId: string | null) {
 /** 미완료 보관 목표도 들어 있는 서버별 보관함. 아직 확인할 수 없는 목록과 확인된 빈 목록을 구분한다. */
 export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyMap<string, string> | null {
   const { snapshot, revision, error } = useObjectiveArchive();
+  // 보관함은 화면의 서버 것만 읽는다. 다른 머신의 보관 목표는 없다고 단정하지 않는다.
+  const other = useOtherServer() !== null;
   return useMemo(() => {
-    if (!snapshot || !Array.isArray(snapshot.entries) || snapshot.revision !== revision || error) return () => null;
+    if (other || !snapshot || !Array.isArray(snapshot.entries) || snapshot.revision !== revision || error) return () => null;
     const owners = new Map<string, Map<string, string>>();
     for (const { objectiveRecord: record, location } of snapshot.entries) {
       if (location !== "archived" || record.parentObjectiveId) continue;
@@ -42,7 +45,7 @@ export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyM
     }
     const empty = new Map<string, string>();
     return (commodoreId: string) => owners.get(commodoreId) ?? empty;
-  }, [snapshot, revision, error]);
+  }, [other, snapshot, revision, error]);
 }
 export const finishedObjectives = (commodoreId: string, server?: ServerStore) => board?.finished(commodoreId, server) ?? NO_OBJECTIVES;
 export const finishedObjectivesLoaded = (commodoreId: string, server?: ServerStore) => board?.finishedLoaded(commodoreId, server) ?? false;

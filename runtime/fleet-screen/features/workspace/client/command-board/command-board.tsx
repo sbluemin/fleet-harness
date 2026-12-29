@@ -17,7 +17,7 @@ import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
-import { useFleetLead, getFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { getFleetLead, staysInFleet, useFleetLead } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { standOn } from "../../../../core/client/src/integration/fleet-machines.js";
 import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
 import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
@@ -697,7 +697,8 @@ function useBoardPopupDismiss(
     surfaceRef,
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
-    onDismiss,
+    // 함대 안에서 머신만 옮기는 동안 걷히는 것은 사람이 닫은 것이 아니다. 고른 카드와 쓰던 글을 남긴다.
+    onDismiss: (reason, event) => { if (!staysInFleet()) onDismiss(reason, event); },
   });
 }
 
