@@ -93,7 +93,7 @@ function WorkshopRank({ collection, en }: { collection: CollectionState; en: boo
 export function WorldCollection(props: CollectionProps) {
   useEffect(() => {
     const controller = new AbortController();
-    void import("../props/paint-choices.js").then(({ holdWorkshopPreview }) => {
+    void import("../../../character/props/paint-choices.js").then(({ holdWorkshopPreview }) => {
       holdWorkshopPreview(controller.signal);
     }).catch(() => { /* Static pictures remain available. */ });
     return () => controller.abort();

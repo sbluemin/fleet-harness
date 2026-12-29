@@ -5,7 +5,7 @@ Pack a modeled accessory for The World: one mesh, vertex colors, material kinds 
 Name each Blender material KIND or KIND.anything ("metal.gold", "cloth.navy", "fur"). Its Principled Base
 Color (or Viewport Display color without nodes) is the paint. A color attribute named "Paint" multiplies it.
 Kinds: matte metal brushed glass gem cloth knit fur wood leather glaze leaf stone pearl ice glow.
-Order and shading live in PROP_MATERIALS in the-world/client/props/prop-finish.ts.
+Order and shading live in PROP_MATERIALS in character/props/prop-finish.ts.
 
 COLOR_0 alpha stores (kind + .02 + .96 * shade) / 16. It is data, not opacity. The GLB stays opaque,
 uncompressed and texture-free, because the runtime has no Draco, Meshopt or KTX2 decoder.

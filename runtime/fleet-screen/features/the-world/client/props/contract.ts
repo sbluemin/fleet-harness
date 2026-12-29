@@ -1,6 +1,6 @@
 import type { Object3D, ShaderMaterial } from "three";
 
-import type { PropDye } from "./prop-palette.js";
+import type { PropDye } from "../../../character/props/prop-palette.js";
 import type { WorldPropSlot } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 
 export type { WorldWardrobe } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";

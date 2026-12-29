@@ -49,7 +49,7 @@ function PaintedThumbnail({ prop, color }: { prop: WorldProp; color: number }) {
     async function draw(canvas: HTMLCanvasElement) {
       let image = previews.get(key);
       if (!image) {
-        const { paintPropThumbnail } = await import("../props/paint-choices.js");
+        const { paintPropThumbnail } = await import("../../../character/props/paint-choices.js");
         image = document.createElement("canvas");
         image.width = image.height = canvas.width;
         await paintPropThumbnail(prop, color, image, signal);
@@ -107,7 +107,7 @@ export function PropStage({ prop, level = 1, color = 0, reducedMotion }: {
     const target = ref.current;
     if (!target || !prop.effect) return;
     const controller = new AbortController();
-    void import("../props/paint-choices.js").then(({ playPropEffect }) =>
+    void import("../../../character/props/paint-choices.js").then(({ playPropEffect }) =>
       playPropEffect(prop, { level, color }, target, controller.signal, reducedMotion),
     ).catch(() => { /* Keep the picture. */ });
     return () => controller.abort();

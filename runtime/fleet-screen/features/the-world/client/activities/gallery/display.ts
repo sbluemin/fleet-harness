@@ -1,11 +1,11 @@
 import { Box3, BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape, ShapeGeometry, Vector3 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
-import { releaseModel, retainModel } from "../../props/attachments.js";
+import { releaseModel, retainModel } from "../../../../character/props/attachments.js";
 import type { PropSlot, WorldCollection } from "../../props/contract.js";
 import { getWorldProp, getWorldPropLevel, getWorldPropModelUrl, getWorldSetProgress } from "../../props/index.js";
-import { createPropEffect, loadPropSignature } from "../../props/prop-effects.js";
-import { applyPropFinish } from "../../props/prop-finish.js";
+import { createPropEffect, loadPropSignature } from "../../../../character/props/prop-effects.js";
+import { applyPropFinish } from "../../../../character/props/prop-finish.js";
 import type { NavalMaterials } from "../../engine/regions/naval-base/materials.js";
 import { dressGallery } from "./exterior.js";
 import { CAPACITY, wallPages } from "./layout.js";

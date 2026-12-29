@@ -2,7 +2,7 @@ import { Color, DoubleSide, Group, Mesh, ShaderMaterial, Vector4 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
-import { matchSceneOutput, propFragment, propVertex } from "../../props/prop-finish.js";
+import { matchSceneOutput, propFragment, propVertex } from "../../../../character/props/prop-finish.js";
 import { WORLD_SEASON_MATERIALS, type SeasonMaterial } from "../../props/season-materials.js";
 import type { WorldActivityDefinition, WorldActivityQueryContext } from "../activity-contract.js";
 import { worldAssets } from "../../world-assets.js";
