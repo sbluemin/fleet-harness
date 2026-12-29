@@ -19,12 +19,13 @@ export const CHALLENGE_COPY = {
   gates: { ko: "깃발", en: "Gates" },
   stars: { ko: "별", en: "Stars" },
   time: { ko: "시간", en: "Time" },
-  course: { ko: "내려온 길", en: "Course" },
+  reason: { ko: "실패 이유", en: "Reason" },
   riding: { ko: "Space 점프 · 내리기", en: "Space to hop · Step off" },
 } as const satisfies Record<string, ActivityLocalizedText>;
 
 export const CHALLENGE_FAIL_COPY: Readonly<Record<ChallengeFailReason, ActivityLocalizedText>> = {
-  hearts: { ko: "썰매가 넘어졌어요", en: "Wiped out" },
+  missedGates: { ko: "깃발 문을 세 번 놓쳤어요", en: "Missed three gates" },
+  collision: { ko: "장애물에 세 번 부딪혔어요", en: "Hit obstacles three times" },
   time: { ko: "시간이 다 됐어요", en: "Out of time" },
   avalanche: { ko: "눈사태에 따라잡혔어요", en: "Caught by the avalanche" },
 };

@@ -17,8 +17,8 @@ export const CHALLENGE_MONUMENT = besideTrail(446.5, -4.1);
 export const CHALLENGE_START_S = 438;
 /** 다리를 건너자마자. 이보다 아래는 눈이 끝나고 풀밭이 시작된다. */
 export const CHALLENGE_FINISH_S = 64;
-/** 깃발 문의 반폭(m). 썰매 중심이 이 안을 지나야 통과다. */
-export const GATE_HALF_WIDTH = 0.92;
+/** 문 중심에서 깃발 기둥까지의 거리(m). 썰매 중심이 이 안을 지나야 통과다. */
+export const GATE_HALF_WIDTH = 1.34;
 
 export type HazardKind = "snowball" | "boulder" | "crevasse" | "cornice";
 

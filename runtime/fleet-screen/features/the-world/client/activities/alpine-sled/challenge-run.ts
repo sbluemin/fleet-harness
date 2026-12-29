@@ -2,8 +2,9 @@
  * 눈썰매 도전 한 판의 시작·재시작·끝. 단계 고르기, 진행 표시, 결과와 기록은 공용 도전 틀이 맡는다.
  */
 
-import type {
-  WorldActivityActionContext, WorldChallengeDefinition, WorldChallengeProgress, WorldRideHandle, WorldRidePose,
+import {
+  pickActivityText, type WorldActivityActionContext, type WorldChallengeDefinition, type WorldChallengeProgress,
+  type WorldRideHandle, type WorldRidePose,
 } from "../activity-contract.js";
 import { CHALLENGE_COPY, CHALLENGE_FAIL_COPY, challengeBanner } from "./challenge-copy.js";
 import { CHALLENGE_FINISH_S, type SledTier } from "./challenge-course.js";
@@ -50,14 +51,14 @@ function progressOf(state: ChallengeState): WorldChallengeProgress {
 }
 
 function report(result: ChallengeResult, ctx: WorldActivityActionContext): void {
-  const { tier, cleared, perfect, elapsedSec, collected, total, progress } = result;
+  const { tier, cleared, perfect, elapsedSec, collected, total, reason } = result;
   ctx.challenge.finish({
     success: cleared,
     perfect: perfect && tier < 3,
     stats: [
+      ...(reason ? [{ label: CHALLENGE_COPY.reason, value: pickActivityText(CHALLENGE_FAIL_COPY[reason], ctx.locale) }] : []),
       { label: CHALLENGE_COPY.time, value: formatRunDuration(elapsedSec) },
       { label: tier === 1 ? CHALLENGE_COPY.gates : CHALLENGE_COPY.stars, value: `${collected} / ${total}` },
-      ...(cleared ? [] : [{ label: CHALLENGE_COPY.course, value: `${Math.floor(progress * 100)}%` }]),
     ],
   });
 }
