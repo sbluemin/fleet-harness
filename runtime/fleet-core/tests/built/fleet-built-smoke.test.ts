@@ -89,7 +89,7 @@ afterEach(async () => {
     const root = createRoot("fleet-console-rejection-");
     const slot = path.join(root, "console");
     const lock = path.join(slot, "console.lock");
-    const log = path.join(slot, "errors.jsonl");
+    const log = path.join(slot, CONSOLE_DATA_FILES.failureLog);
     const preload = path.join(root, "inject.mjs");
     // Test-only preload: no production fault-injection switch or modified source bundle.
     fs.writeFileSync(preload, `import fs from 'node:fs';\nconst timer = setInterval(() => { if (!fs.existsSync(${JSON.stringify(lock)})) return; clearInterval(timer); Promise.reject(new Error('request_path_rejection_probe')); }, 25);\n`);
@@ -1084,7 +1084,7 @@ function stallShutdownWithLockHeld(run: LifecycleRun, options: { readonly freeze
 function deadlineRecordedAfterSignal(run: LifecycleRun, signalled: string): number | null {
   try {
     const t0 = Number(fs.readFileSync(signalled, "utf8"));
-    for (const line of fs.readFileSync(path.join(run.root, "console", "errors.jsonl"), "utf8").split("\n").filter(Boolean)) {
+    for (const line of fs.readFileSync(path.join(run.root, "console", CONSOLE_DATA_FILES.failureLog), "utf8").split("\n").filter(Boolean)) {
       const entry = JSON.parse(line) as { kind?: unknown; ts?: unknown };
       if (entry.kind === "shutdown_timeout" && typeof entry.ts === "string") return Date.parse(entry.ts) - t0;
     }
@@ -1102,7 +1102,7 @@ function deadlineTimeline(run: LifecycleRun, freeze: string): { readonly freezeS
     const { t0, start, end } = JSON.parse(fs.readFileSync(freeze, "utf8").split("\n")[0]!) as { t0: number; start: number; end: number };
     let recorded: number | null = null;
     try {
-      for (const line of fs.readFileSync(path.join(run.root, "console", "errors.jsonl"), "utf8").split("\n").filter(Boolean)) {
+      for (const line of fs.readFileSync(path.join(run.root, "console", CONSOLE_DATA_FILES.failureLog), "utf8").split("\n").filter(Boolean)) {
         const entry = JSON.parse(line) as { kind?: unknown; ts?: unknown };
         if ((entry.kind === "shutdown_timeout" || entry.kind === "startup_shutdown_timeout") && typeof entry.ts === "string") recorded = Date.parse(entry.ts) - t0;
       }
@@ -1121,10 +1121,10 @@ function exitOutcome(run: LifecycleRun, pid: number): string | null {
   try { return String((JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as { outcome?: unknown }).outcome); } catch { return null; }
 }
 
-/** The failure kinds the run's Console recorded (errors.jsonl), to tell why an I2 case left a process behind. */
+/** The failure kinds the run's Console recorded, to tell why an I2 case left a process behind. */
 function failureKinds(run: LifecycleRun): string[] {
   try {
-    return fs.readFileSync(path.join(run.root, "console", "errors.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => {
+    return fs.readFileSync(path.join(run.root, "console", CONSOLE_DATA_FILES.failureLog), "utf8").split("\n").filter(Boolean).map((line) => {
       try { return String((JSON.parse(line) as { kind?: unknown }).kind); } catch { return "unreadable"; }
     });
   } catch {
@@ -1238,7 +1238,7 @@ async function openWorkload(run: LifecycleRun, endpoint: string): Promise<void> 
   if (count("turn-open") <= turns) {
     const procsFile = path.join(run.agentDir, "procs.jsonl");
     const procs = fs.existsSync(procsFile) ? fs.readFileSync(procsFile, "utf8") : "(no procs)";
-    const errorsFile = path.join(run.root, "console", "errors.jsonl");
+    const errorsFile = path.join(run.root, "console", CONSOLE_DATA_FILES.failureLog);
     const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8").slice(-2_000) : "(no errors)";
     const launcherLog = path.join(run.dir, "bin", "claude-fake.log");
     const launcher = fs.existsSync(launcherLog) ? fs.readFileSync(launcherLog, "utf8") : "(no launcher log)";

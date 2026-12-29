@@ -1031,9 +1031,9 @@ function describeUncleanStop(result: ConsoleStopResult): string | null {
         + (result.killed > 0 ? `, killing ${result.killed} leftover process(es) it had started.` : ".")
         + " Temporary files it started may remain.";
     case "crash":
-      return `Fleet Console crashed on an unexpected error instead of shutting down cleanly; the Console failure log (errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
+      return `Fleet Console crashed on an unexpected error instead of shutting down cleanly; the Console failure log (logs/errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
     case "failed":
-      return `Fleet Console failed while starting or shutting down and ended with an error; the Console failure log (errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
+      return `Fleet Console failed while starting or shutting down and ended with an error; the Console failure log (logs/errors.jsonl in its data directory) says why. ${LEFTOVER_ADVICE}`;
     case "unknown":
       return `Fleet Console ended in a way this fleet version does not recognize, so it is not reported as cleanly stopped. ${LEFTOVER_ADVICE}`;
     case "external":
