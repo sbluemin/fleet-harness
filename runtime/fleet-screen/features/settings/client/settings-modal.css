@@ -632,23 +632,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   background: var(--wash-selected);
 }
 
-/* 모델 게이트웨이 — 상단 모델 열기 행 40px 좌측선 정렬 및 압축 트랙 평탄화. */
-.settings-modal .settings-pane .models-moved-row {
-  padding: 9px 10px;
-  margin: 0 -10px;
-  border-radius: var(--radius-md);
-}
-.settings-modal .settings-pane .models-moved-row:hover {
-  background: var(--settings-modal-row-hover);
-}
-.settings-modal .settings-pane .compact-timing-body {
-  padding: 8px 0 4px;
-  margin: 0;
-}
-.settings-modal .settings-pane .compact-timing-body:hover {
-  background: none;
-}
-
 /* 원격 접속 — 3중 중첩 카드를 걷고 배타 밑줄 세그먼트 + 연속 표면 + 얇은 구분선으로 정리한다. */
 .settings-modal .settings-pane .remote-subtabs {
   gap: 4px 18px;

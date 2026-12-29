@@ -422,8 +422,6 @@
   --gauge-weight-quiet: 71%;
   --gauge-weight-warn: 100%;
   --gauge-weight-critical: 100%;
-  --gauge-fill-neutral: color-mix(in oklab, var(--ink-fog) 71%, var(--ink-veil));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 100%, var(--ink-veil));
   --context-rail-accent: color-mix(in oklab, var(--drawer-tone, var(--aurora)) 78%, var(--text-primary));
   --world-drawer-fly-bg: oklch(99.6% 0.002 240 / 88%);
   --world-drawer-canvas-tint: oklch(99.6% 0.002 240 / 48%);

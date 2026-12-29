@@ -18,9 +18,7 @@ import {
 import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type ModelAuthProviderState } from "./model-auth.js";
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
 import { getModelsT } from "./i18n.js";
-import { ModelsGlyph } from "./models-glyph.js";
 import { compareModelProviders } from "./model-provider-order.js";
-import { openModelsPage } from "./models-page-nav.js";
 
 const PROVIDER_LABEL = {
   anthropic: "terminal.settings.modelProviderAnthropic",
@@ -115,28 +113,6 @@ export function ModelProviderList({ title, note, stageSearch }: { readonly stage
     <div className="models-models">
       {flat ? content : <SettingsGroup ariaLabel={heading} title={heading}>{content}</SettingsGroup>}
     </div>
-  );
-}
-
-/**
- * 설정 › 모델 게이트웨이의 머리 — 공급자 로그인과 라우팅 풀은 사이드바 「모델」로 옮겼다는 안내와 그 페이지로 가는 단추.
- * 단추는 설정 모달을 닫고 모델 페이지의 「공급자 연결」을 연다.
- */
-export function ModelPoolCompactCard(): React.ReactElement {
-  const locale = useTerminalLocale();
-  const t = getModelsT(locale);
-  return (
-    <SettingsGroup ariaLabel={t("models.title")}>
-      <div className="models-pool-row models-moved-row" data-settings-item="models-pool">
-        <span className="models-moved-glyph" aria-hidden="true"><ModelsGlyph /></span>
-        <div className="models-pool-text">
-          <p className="models-pool-title">{t("models.movedNotice")}</p>
-        </div>
-        <button type="button" className="models-add-button" onClick={() => openModelsPage("providers")}>
-          {t("models.movedOpen")}
-        </button>
-      </div>
-    </SettingsGroup>
   );
 }
 

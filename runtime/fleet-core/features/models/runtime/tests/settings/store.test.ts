@@ -81,31 +81,16 @@ describe("models settings store", () => {
     expect(store.read()).toEqual({ version: 1, effortSelectionVersion: 1, models: [] });
   });
 
-  it("persists compactCeiling independently of models", () => {
+  it("ignores a stored compact-timing choice and drops it on the next save without touching the models", () => {
     const store = createModelSettingsStore({ dataDir: createDataDir() });
-    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
-    store.writeCompactCeiling("early");
-    expect(store.read()).toEqual({
-      version: 1,
-      effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6-luna" }],
-      compactCeiling: "early",
-    });
-    store.write({ models: [{ id: "codex--gpt-6.2-sol" }] });
-    expect(store.read()).toEqual({
-      version: 1,
-      effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-      compactCeiling: "early",
-    });
-    store.writeCompactCeiling(94);
-    expect(store.read()?.compactCeiling).toBe(94);
-    store.writeCompactCeiling(undefined);
-    expect(store.read()).toEqual({
-      version: 1,
-      effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-    });
+    const models = [{ id: "codex--gpt-6-luna", efforts: ["low", "medium"] }];
+    writeFileSync(store.path, JSON.stringify({
+      version: 1, rosterSeedVersion: 5, effortSelectionVersion: 1, models, providerPriority: ["codex"], compactCeiling: "early",
+    }), "utf-8");
+    const kept = { version: 1, rosterSeedVersion: 5, effortSelectionVersion: 1, models, providerPriority: ["codex"] };
+    expect(store.read()).toEqual(kept);
+    store.write({ models });
+    expect(JSON.parse(readFileSync(store.path, "utf-8"))).toEqual(kept);
   });
 
   it("adopts the settings from the host directory it is given, without announcing it", () => {
@@ -141,7 +126,7 @@ describe("models settings store", () => {
     );
 
     const store = createModelSettingsStore({ dataDir, legacyDirs: [dataDir] });
-    store.writeCompactCeiling("late");
+    store.write({ models: store.read().models });
 
     expect(existsSync(store.path)).toBe(true);
     expect(store.read().models).toEqual([{ id: "codex--gpt-6.2-sol" }]);
@@ -161,7 +146,7 @@ describe("models settings store", () => {
     const store = createModelSettingsStore({ dataDir });
     const carried = [{ id: "codex--gpt-6.2-sol", efforts: ["low", "medium", "high"] }, { id: "codex--gpt-6.3-astra", speed: "fast" }];
     expect(store.read().models).toEqual(carried);
-    store.writeCompactCeiling("late");
+    store.write({ models: store.read().models });
     expect(JSON.parse(readFileSync(store.path, "utf-8")).models).toEqual(carried);
 
     expect(findCatalogModel("claude-gateway--codex--gpt-6.1-sol[1m]")?.id).toBe("codex--gpt-6.2-sol");
@@ -204,16 +189,15 @@ describe("models settings store", () => {
 
     // 한 번도 고르지 않은 설치(키 부재) — 기본 로스터를 써 넣고 표식을 남긴다.
     const fresh = createModelSettingsStore({ dataDir: createDataDir() });
-    fresh.writeCompactCeiling("early");
     expect(fresh.seedModels(seed)).toBe(true);
-    const seeded = { version: 1, compactCeiling: "early", models: claude, rosterSeedVersion: 5, effortSelectionVersion: 1 };
+    const seeded = { version: 1, models: claude, rosterSeedVersion: 5, effortSelectionVersion: 1 };
     expect(fresh.read()).toEqual(seeded);
     // 멱등 — 두 번째 기동은 아무것도 바꾸지 않고, 사용자가 그 뒤 고친 로스터(Claude를 끈 것 포함)도 되살리지 않는다.
     expect(fresh.seedModels(seed)).toBe(false);
     expect(fresh.read()).toEqual(seeded);
     fresh.write({ models: [{ id: "codex--gpt-6.2-sol" }] });
     expect(fresh.seedModels(seed)).toBe(false);
-    expect(fresh.read()).toEqual({ version: 1, compactCeiling: "early", models: [{ id: "codex--gpt-6.2-sol" }], rosterSeedVersion: 5, effortSelectionVersion: 1 });
+    expect(fresh.read()).toEqual({ version: 1, models: [{ id: "codex--gpt-6.2-sol" }], rosterSeedVersion: 5, effortSelectionVersion: 1 });
 
     // 업그레이드 — Claude 없이 비어 있지 않은 목록에는 Claude를 뒤에 더한다(예전에는 Claude가 늘 깔려 있었다).
     const upgraded = createModelSettingsStore({ dataDir: createDataDir() });
@@ -408,7 +392,6 @@ describe("models settings store", () => {
     store.write(off.value);
     expect(store.read().rosterSeedVersion).toBe(4);
     expect(store.read().effortSelectionVersion).toBe(1);
-    store.writeCompactCeiling("early");
     const restarted = createModelSettingsStore({ dataDir });
     expect(restarted.seedModels([])).toBe(false);
     const settings = restarted.read();
@@ -470,7 +453,7 @@ describe("models settings store", () => {
     const restarted = createModelSettingsStore({ dataDir });
     expect(restarted.read().models).toEqual(chosen);
     expect(restarted.seedModels([])).toBe(false);
-    restarted.writeCompactCeiling("early");
+    restarted.write({ models: restarted.read().models });
     expect(JSON.parse(readFileSync(restarted.path, "utf-8")).models).toEqual(chosen);
     expect(normalizeModelPoolSettings(restarted.read()).models).toEqual(chosen);
 
@@ -513,7 +496,7 @@ describe("models settings store", () => {
 
   it("retries adoption after a write it could not complete, instead of settling on the loss", () => {
     const dataDir = createDataDir();
-    const legacyDir = seedLegacySettings(dataDir, { version: 1, models: [{ id: "codex--gpt-6.2-sol" }] });
+    const legacyDir = seedLegacySettings(dataDir, { version: 1, models: [{ id: "codex--gpt-6.2-sol" }], providerPriority: ["codex"] });
     // 다른 프로세스가 락을 쥐고 있는 상태. staleLockMs를 크게 잡아 stale 회수 경로를 배제한다.
     const lockDir = path.join(dataDir, "ai-gateway.json.lock");
     mkdirSync(lockDir, { recursive: true });
@@ -530,17 +513,18 @@ describe("models settings store", () => {
 
     rmSync(lockDir, { recursive: true, force: true });
     // 락이 풀린 뒤 한 축만 갱신해도 승계가 먼저 일어나야 한다.
-    store.writeCompactCeiling("late");
+    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
     expect(store.read()).toEqual({
       version: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-      compactCeiling: "late",
+      effortSelectionVersion: 1,
+      models: [{ id: "codex--gpt-6-luna" }],
+      providerPriority: ["codex"],
     });
   });
 
   it("refuses to write while the previous file exists but cannot be read yet", () => {
     const dataDir = createDataDir();
-    const legacyDir = seedLegacySettings(dataDir, { version: 1, models: [{ id: "codex--gpt-6.2-sol" }] });
+    const legacyDir = seedLegacySettings(dataDir, { version: 1, models: [{ id: "codex--gpt-6.2-sol" }], providerPriority: ["codex"] });
     const legacyFile = path.join(legacyDir, "ai-gateway.json");
     chmodSync(legacyFile, 0o000);
     // root는 권한 검사를 우회해 EACCES가 나지 않는다. 그 환경에서는 이 경로를 재현할 수 없다.
@@ -557,15 +541,16 @@ describe("models settings store", () => {
     expect(store.read()).toEqual({ version: 1 });
     expect(existsSync(store.path)).toBe(false);
     // 쓰기는 거절한다. 여기서 파일이 생기면 그 순간 과거 선별이 영영 고아가 된다.
-    expect(() => store.writeCompactCeiling("late")).toThrow(/could not be read/);
+    expect(() => store.write({ models: [{ id: "codex--gpt-6-luna" }] })).toThrow(/could not be read/);
     expect(existsSync(store.path)).toBe(false);
 
     chmodSync(legacyFile, 0o644);
-    store.writeCompactCeiling("late");
+    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
     expect(store.read()).toEqual({
       version: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-      compactCeiling: "late",
+      effortSelectionVersion: 1,
+      models: [{ id: "codex--gpt-6-luna" }],
+      providerPriority: ["codex"],
     });
   });
 
@@ -577,8 +562,8 @@ describe("models settings store", () => {
     mkdirSync(path.join(legacyDir, "ai-gateway.json"), { recursive: true });
     const store = createModelSettingsStore({ dataDir, legacyDirs: [legacyDir] });
 
-    store.writeCompactCeiling("late");
-    expect(store.read()).toEqual({ version: 1, compactCeiling: "late" });
+    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
+    expect(store.read()).toEqual({ version: 1, effortSelectionVersion: 1, models: [{ id: "codex--gpt-6-luna" }] });
   });
 
   it("cleans up its own orphaned temp files", () => {
@@ -591,11 +576,11 @@ describe("models settings store", () => {
     writeFileSync(orphan, "{}", "utf-8");
     utimesSync(orphan, new Date(0), new Date(0));
 
-    store.writeCompactCeiling("late");
+    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
 
     expect(existsSync(orphan)).toBe(false);
     // 같은 접두를 가진 락 디렉터리는 파일이 아니므로 정리 대상이 아니다.
-    expect(store.read().compactCeiling).toBe("late");
+    expect(store.read().models).toEqual([{ id: "codex--gpt-6-luna" }]);
   });
 
   it("skips boot rewrites when roster and effort markers are already current, while still adopting pending legacy files", () => {

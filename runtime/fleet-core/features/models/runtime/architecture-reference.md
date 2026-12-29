@@ -19,13 +19,13 @@ Codex와 Antigravity는 강도 사다리가 있으면 시작 강도도 선언한
 
 ## 컨텍스트 창과 속도
 
-Codex의 카탈로그 창은 500,000토큰이다. 저장된 과거 ID의 `[1m]` 표식은 Codex의 창 크기가 아니다. [src/context.ts](src/context.ts)의 `compactThresholdTokens`는 실제 창에서 압축 시점을 계산한다. 기본 시점은 창에서 16,000토큰을 뺀 값이며, 백분율을 고르면 실제 창에 그 비율을 적용한다. Claude Code가 `autoCompactWindow`에서 빼는 33,000토큰을 보정하는 계산은 Claude Code에만 해당한다. 런타임이 실제로 압축한 시점과 Fleet이 요청하는 시점은 구분한다.
+Codex의 카탈로그 창은 500,000토큰이다. 저장된 과거 ID의 `[1m]` 표식은 Codex의 창 크기가 아니다. [src/context.ts](src/context.ts)의 `compactThresholdTokens`는 실제 창에서 압축 시점을 계산한다. 시점은 창에서 16,000토큰을 뺀 값이며 사람이 바꾸는 설정은 없다. Claude Code가 `autoCompactWindow`에서 빼는 33,000토큰을 보정하는 계산은 Claude Code에만 해당한다. 런타임이 실제로 압축한 시점과 Fleet이 요청하는 시점은 구분한다.
 
 속도는 모델 ID와 별개다. `withCatalogModelSpeed`는 모델이 지원하는 경우에만 Fast를 `priority`, Ultrafast를 `ultrafast`로 바꾼다. 명시한 `standard`는 저장된 상위 속도를 해제한다. Anthropic 키 경로에는 빠른 모드를 적용하지 않는다.
 
 ## 설정과 계정
 
-[src/settings/](src/settings/)은 호스트가 전달한 Console 데이터 경로에서 모델 선택·강도·속도·공급자 우선순위·압축 설정을 읽는다. 기존 `ai-gateway.json` 파일명과 `claude-gateway--…[1m]` 입력은 이전 설치의 선택을 읽기 위한 호환 계약이다. 퇴역 공급자의 항목과 중계용 로그 설정은 버리고 유효한 선택은 보존한다. `models` 부재는 아직 고르지 않은 상태이고 빈 목록은 모두 끈 상태이므로 같은 값으로 다루지 않는다. `fleet models [--json]`은 현재 슬롯의 설정을 읽기만 하며 계정 상태를 조회하거나 과거 파일을 옮기지 않는다.
+[src/settings/](src/settings/)은 호스트가 전달한 Console 데이터 경로에서 모델 선택·강도·속도·공급자 우선순위를 읽는다. 기존 `ai-gateway.json` 파일명과 `claude-gateway--…[1m]` 입력은 이전 설치의 선택을 읽기 위한 호환 계약이다. 퇴역 공급자의 항목, 중계용 로그 설정과 압축 시점(`compactCeiling`)은 버리고 유효한 선택은 보존한다. `models` 부재는 아직 고르지 않은 상태이고 빈 목록은 모두 끈 상태이므로 같은 값으로 다루지 않는다. `fleet models [--json]`은 현재 슬롯의 설정을 읽기만 하며 계정 상태를 조회하거나 과거 파일을 옮기지 않는다.
 
 구독 로그인·갱신은 CLI가 관리한다. [src/oauth/](src/oauth/)의 계정 관리와 [src/quota/](src/quota/)의 사용량 조회는 선택된 홈에 한정한다. 구독 토큰을 Fleet의 API 키 저장소에 복사하지 않는다. [src/auth/](src/auth/)가 관리하는 기존 `auth.json`과 공급자 ID는 저장 호환 계약이다. 공급자를 제거했다는 이유만으로 기존 자격 항목을 일괄 삭제하지 않는다.
 

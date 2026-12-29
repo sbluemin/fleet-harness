@@ -1,8 +1,4 @@
-import {
-  CLAUDE_DEFAULT_CONTEXT_WINDOW,
-  normalizeCompactCeiling,
-  type CompactCeiling,
-} from "../context.js";
+import { CLAUDE_DEFAULT_CONTEXT_WINDOW } from "../context.js";
 import {
   CATALOG_INTELLIGENCE_INDEX,
   CATALOG_INTELLIGENCE_OBSERVED_SPAN,
@@ -100,12 +96,6 @@ export interface StoredModelSettings {
    * overrides quality evidence; absent means no preference.
    */
   readonly providerPriority?: readonly CatalogProvider[];
-  /**
-   * Global compact-timing policy. Absent is Auto (window − 16k).
-   * `"early"` / `"late"` are 88 / 97 percent of the catalog window.
-   * A number is a Custom percent, 70–99.
-   */
-  readonly compactCeiling?: CompactCeiling;
 }
 
 export interface ModelPoolUpdateValue {
@@ -133,7 +123,6 @@ export function normalizeModelPoolSettings(value: unknown): StoredModelSettings 
     : [];
   // 레거시 defaultModel 키는 조용히 버린다 — 저장하지도, 보존하지도 않는다.
   const providerPriority = sanitizeProviderPriority(value.providerPriority);
-  const compactCeiling = normalizeCompactCeiling(value.compactCeiling);
   return {
     version: 1,
     // 빈 배열도 보존한다 — 「모델을 모두 껐다」는 사용자의 선택이고, 키 부재(한 번도 고른 적 없음)와 달리
@@ -141,9 +130,8 @@ export function normalizeModelPoolSettings(value: unknown): StoredModelSettings 
     ...(Array.isArray(value.models) ? { models } : {}),
     ...(rosterSeedVersion > 0 ? { rosterSeedVersion } : {}),
     ...(effortSelectionVersion !== undefined ? { effortSelectionVersion } : {}),
-    // 옛 위임 라우팅 키(delegationRouting*)는 옮겨 적지 않는다 — 읽을 때 무시되고 다음 저장에서 사라진다.
+    // 옛 위임 라우팅 키(delegationRouting*)와 압축 시점(compactCeiling)은 옮겨 적지 않는다 — 읽을 때 무시되고 다음 저장에서 사라진다.
     ...(providerPriority ? { providerPriority: [...providerPriority] } : {}),
-    ...(compactCeiling !== undefined ? { compactCeiling } : {}),
   };
 }
 

@@ -19,7 +19,7 @@ import {
   CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_COMPAT_CONTEXT_WINDOW, CLAUDE_DEFAULT_CONTEXT_WINDOW, claudeAutoCompactTarget, claudeAutoCompactWindowTokens,
   catalogModelRuntime, claudeModelAutoCompactWindows, findCatalogModel, CATALOG_MODELS, hasClaudeOneMillionMarker,
   runtimeNativeModel,
-  type CompactCeiling, type ModelSpeedChoice,
+  type ModelSpeedChoice,
 } from "@fleet-console/models";
 
 import { FLEET_CHROME_MCP_SERVER } from "../../../browser/host/chrome-mcp.js";
@@ -517,7 +517,6 @@ export interface AgentRuntimeDeps {
   readonly createSdk?: typeof createClaudeSdk;
   readonly spawnProcess?: ClaudeProcessSpawner;
   readonly resolveExecutablePath?: () => Promise<string>;
-  readonly compactCeiling?: () => CompactCeiling | null | undefined;
   readonly runtimes?: RuntimeHosts;
   readonly modelSpeed?: ModelSpeedChoice;
 }
@@ -558,7 +557,6 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
     return openCodex(host, home, request, {
       ...(deps.runtimes?.pluginHomes ? { pluginHomes: deps.runtimes.pluginHomes } : {}),
       ...(deps.runtimes?.mcpRelay ? { mcpRelay: deps.runtimes.mcpRelay } : {}),
-      compactCeiling: deps.compactCeiling?.() ?? null,
       ...(modelSpeed ? { modelSpeed } : {}),
     });
   }
@@ -740,7 +738,7 @@ function claudeAgentPort(deps: AgentRuntimeDeps, request: AgentRuntimeRequest): 
       const env = withCallerSessionId(baseEnv, request.callerSessionId);
       const executablePath = await deps.resolveExecutablePath?.();
       if (request.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
-      const modelAutoCompactWindows = sessionModelAutoCompactWindows(request.model, request.compactAt, deps.compactCeiling?.() ?? null);
+      const modelAutoCompactWindows = sessionModelAutoCompactWindows(request.model, request.compactAt);
       return {
         ...await claudeAccount(deps.runtimes, request.model), env,
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
@@ -769,18 +767,18 @@ export function mcpToolPrefix(name: string): string {
 }
 
 /**
- * 카탈로그 전 모델의 자동 압축 창. 세션이 `compactAt`을 주면 그 모델만 정책 지점과 그 중 이른 쪽으로 덮는다.
+ * 카탈로그 전 모델의 자동 압축 창. 세션이 `compactAt`을 주면 그 모델만 기본 지점과 그 중 이른 쪽으로 덮는다.
  * 덮는 것은 그 모델의 모든 이름이다 — 이름마다 값이 다르면 먼저 나온 키가 이긴다.
- * `compactAt`이 없어도 정책(없으면 Auto)으로 넣는다 — env 기본 1M에 기대지 않는다.
+ * `compactAt`이 없어도 기본 지점으로 넣는다 — env 기본 1M에 기대지 않는다.
  */
-function sessionModelAutoCompactWindows(model: string, compactAt: number | undefined, ceiling: CompactCeiling | null): Readonly<Record<string, number>> {
-  const windows: Record<string, number> = { ...claudeModelAutoCompactWindows(CATALOG_MODELS, ceiling) };
+function sessionModelAutoCompactWindows(model: string, compactAt: number | undefined): Readonly<Record<string, number>> {
+  const windows: Record<string, number> = { ...claudeModelAutoCompactWindows(CATALOG_MODELS) };
   if (compactAt === undefined) return windows;
   const id = nativeClaude(model);
   const target = claudeAutoCompactTarget(id, CATALOG_MODELS);
   const catalogWindow = target.model?.contextWindow ?? findCatalogModel(model)?.contextWindow;
   const override = typeof catalogWindow === "number"
-    ? claudeAutoCompactWindowTokens(catalogWindow, ceiling, compactAt)
+    ? claudeAutoCompactWindowTokens(catalogWindow, compactAt)
     : Math.min(1_000_000, Math.max(100_000, compactAt + CLAUDE_AUTO_COMPACT_RESERVE));
   if (override === undefined) return windows;
   for (const key of target.keys) windows[key] = override;
@@ -843,7 +841,6 @@ export interface ChatRuntimeRequest {
 
 export interface ChatRuntimeHost {
   readonly createSdk: CreateChatSdk;
-  readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   readonly resolveExecutablePath?: () => Promise<string>;
   readonly runtimes?: RuntimeHosts;
@@ -865,7 +862,6 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
     return openCodex(runtime, home, { ...request, inputs: async () => inputs }, {
       ...(host.runtimes?.pluginHomes ? { pluginHomes: host.runtimes.pluginHomes } : {}),
       ...(host.runtimes?.mcpRelay ? { mcpRelay: host.runtimes.mcpRelay } : {}),
-      compactCeiling: host.compactCeiling ?? null,
       ...(modelSpeed ? { modelSpeed } : {}),
     });
   }
@@ -875,7 +871,7 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
   });
   const { systemPrompt, permissionMode, disallowedTools: policyDenied } = request.policy.sdk?.request ?? {};
   const disallowedTools = request.disallowedTools?.length ? [...new Set([...(policyDenied ?? []), ...request.disallowedTools])] : policyDenied;
-  const modelAutoCompactWindows = claudeModelAutoCompactWindows(CATALOG_MODELS, host.compactCeiling ?? null);
+  const modelAutoCompactWindows = claudeModelAutoCompactWindows(CATALOG_MODELS);
   const inputs = await request.inputs({});
   const internalNames = new Set((inputs.servedMcpServers ?? []).map((server) => server.name));
   const injected = await prepareSessionPluginInjection({

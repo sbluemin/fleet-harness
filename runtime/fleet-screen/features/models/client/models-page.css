@@ -185,10 +185,6 @@
   .models-codex-accounts { padding-left: 0; }
 }
 
-/* ── 설정 › 모델 게이트웨이의 「옮겼어요」 안내 ── */
-.models-moved-glyph { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--text-secondary); }
-.models-moved-glyph svg { width: 18px; height: 18px; }
-
 .models-login-row > .quota-connect-card {
   flex: 1 0 100%;
   min-width: 0;
@@ -319,11 +315,6 @@
 
 :root[data-view-mode="mobile"] .models-login-row + .models-login-row {
   border-top: 1px solid var(--m-hairline);
-}
-
-:root[data-view-mode="mobile"] .models-moved-row {
-  padding: 14px 16px;
-  gap: 12px;
 }
 
 :root[data-view-mode="mobile"] .models-grid {

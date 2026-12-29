@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/models";
+import { compactThresholdTokens } from "@fleet-console/models";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 import type { SessionInjectionManifest } from "@fleet-console/protocol/features/execution/shared/session-injection";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
@@ -71,8 +71,8 @@ export interface ContextFrame {
   readonly compactAt: number;
 }
 
-export function contextFrame(max: number, ceiling: CompactCeiling | null, limit?: number): ContextFrame {
-  const threshold = compactThresholdTokens(max, ceiling);
+export function contextFrame(max: number, limit?: number): ContextFrame {
+  const threshold = compactThresholdTokens(max);
   return { max, compactAt: limit === undefined ? threshold : Math.min(limit, threshold) };
 }
 

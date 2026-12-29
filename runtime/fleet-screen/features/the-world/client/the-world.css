@@ -187,8 +187,6 @@
   --gauge-weight-quiet: 100%;
   --gauge-weight-warn: 100%;
   --gauge-weight-critical: 100%;
-  --gauge-fill-neutral: color-mix(in oklab, var(--ink-pearl) 22%, var(--ink-mid));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 44%, var(--ink-mid));
   --tw-cursor-default: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fffaf0'/%3E%3Cstop offset='100%25' stop-color='%23f2cc7a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M3.2 2.2 L16.2 12.1 L10.7 13.0 L8.0 18.8 Z' fill='url(%23g)' stroke='%23161b33' stroke-width='1.55' stroke-linejoin='round'/%3E%3Cpath d='M18.2 15.2 L19.0 17.4 L21.2 18.2 L19.0 19.0 L18.2 21.2 L17.4 19.0 L15.2 18.2 L17.4 17.4 Z' fill='%23ffe699' stroke='%23161b33' stroke-width='0.95' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, auto;
   --tw-cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='p' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23fff6c9'/%3E%3Cstop offset='100%25' stop-color='%23f5b841'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='18.2' cy='6.2' r='4.4' fill='%23ffd86b' fill-opacity='0.34'/%3E%3Cpath d='M3.2 2.2 L16.2 12.1 L10.7 13.0 L8.0 18.8 Z' fill='url(%23p)' stroke='%23161b33' stroke-width='1.55' stroke-linejoin='round'/%3E%3Cpath d='M18.2 2.4 L19.1 5.3 L22.0 6.2 L19.1 7.1 L18.2 10.0 L17.3 7.1 L14.4 6.2 L17.3 5.3 Z' fill='%23fff6d6' stroke='%23161b33' stroke-width='0.9' stroke-linejoin='round'/%3E%3Cpath d='M17.2 15.8 L17.8 17.4 L19.4 18.0 L17.8 18.6 L17.2 20.2 L16.6 18.6 L15.0 18.0 L16.6 17.4 Z' fill='%23ffe28a' stroke='%23161b33' stroke-width='0.8' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, pointer;
   --tw-cursor-grab: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M8.6 11.2 V6.2 a1.35 1.35 0 0 1 2.7 0 v3.5 V5.2 a1.35 1.35 0 0 1 2.7 0 v4.5 V6.4 a1.35 1.35 0 0 1 2.7 0 v4.2 V8.3 a1.25 1.25 0 0 1 2.5 0 v5.5 c0 3.7-2.4 6.4-6.0 6.4 h-1.7 c-2.5 0-4.3-1.4-5.5-3.9 l-1.9-3.6 a1.35 1.35 0 0 1 2.3-1.4 l2.2 2.3 z' fill='%23fff5dc' stroke='%23161b33' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M13.0 14.3 L13.6 15.8 L15.1 16.4 L13.6 17.0 L13.0 18.5 L12.4 17.0 L10.9 16.4 L12.4 15.8 Z' fill='%23f5b841'/%3E%3C/svg%3E") 12 12, grab;
@@ -501,8 +499,6 @@ html[data-window-drag="true"] .the-world-root :is(
   --gauge-face: var(--text-primary);
   --gauge-fill: var(--brass);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: color-mix(in oklab, var(--ink-pearl) 24%, var(--ink-mid));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
 }
 
 /* 기본 z-index가 3D 캔버스(z 96)보다 낮은 전역 콘솔 모달·팝오버를 99(--z-overlay - 1)로 끌어올려 가려짐을 막는다. */
@@ -16575,8 +16571,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-face: oklch(99.5% 0 none);
   --gauge-fill: var(--brass-deep);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: oklch(62% 0.012 245);
-  --gauge-fill-warn: var(--warn);
   /* 낮 별빛 비행 하늘 핀('장소 표식') 전용 밝은 크리스탈 톤·중립 잉크·가벼운 스템 */
   --world-sky-pin-bg: oklch(99.5% 0.003 240 / 88%);
   --world-sky-pin-bg-hover: oklch(100% 0 none / 96%);
@@ -16789,8 +16783,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-face: var(--text-primary);
   --gauge-fill: var(--brass);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: color-mix(in oklab, var(--ink-pearl) 24%, var(--ink-mid));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
   /* 노을 별빛 비행 하늘 핀('장소 표식') 따뜻한 중립 스모크 글래스 톤 */
   --world-sky-pin-bg: oklch(21% 0.024 34 / 84%);
   --world-sky-pin-bg-hover: oklch(26% 0.024 36 / 92%);
@@ -16998,8 +16990,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-face: oklch(99.5% 0 none);
   --gauge-fill: oklch(58% 0.012 245);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: oklch(62% 0.012 245);
-  --gauge-fill-warn: var(--warn);
 }
 
 /* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 화이트 크리스탈 글래스 계층으로 정렬 (낮) */
@@ -17204,8 +17194,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-face: var(--text-primary);
   --gauge-fill: var(--brass);
   --gauge-rim: var(--hairline);
-  --gauge-fill-neutral: color-mix(in oklab, var(--ink-pearl) 24%, var(--ink-mid));
-  --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
 }
 
 /* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 스모크 글래스 계층으로 정렬 (노을) */

@@ -77,11 +77,20 @@ describe("terminal settings routes", () => {
     expect(retiredWireLog.writes[0]?.status).toBe(400);
     expect(retiredWireLog.updateCalls).toBe(0);
 
-    const saved = createRouteHarness({ modelPool: legacy, body: { compactCeiling: "early" } });
-    await saved.handle({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/agent/settings" });
-    expect(saved.writes[0]?.status).toBe(200);
-    expect(saved.writes[0]?.body).toMatchObject({ xaiEndpoint: "cli-proxy", wireLogEnabled: false, compactCeiling: "early" });
-    expect(saved.currentModelPool()).toEqual({ version: 1, models: [{ id: "codex--gpt-6.2-sol" }], compactCeiling: "early" });
+  });
+
+  it("keeps the retired compact-timing setting automatic while older screens read and save it without an error", async () => {
+    const stored = { version: 1, models: [{ id: "codex--gpt-6.2-sol" }], compactCeiling: "early" } as StoredModelSettings;
+    for (const compactCeiling of ["late", 94, null]) {
+      const harness = createRouteHarness({ modelPool: stored, body: { compactCeiling } });
+      await harness.handle({ req: req("GET"), res: res(), pathname: "/api/v1/agent/settings" });
+      await harness.handle({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/agent/settings" });
+      for (const write of harness.writes) {
+        expect(write).toMatchObject({ status: 200, body: { compactCeiling: null, modelPool: { models: [{ id: "codex--gpt-6.2-sol" }] } } });
+      }
+      expect(harness.writes).toHaveLength(2);
+      expect(harness.updateCalls).toBe(0);
+    }
   });
 
   it("PUT /api/v1/agent/settings rejects payloads with unknown extra keys", async () => {
@@ -136,28 +145,12 @@ function createRouteHarness(options: HarnessOptions = {}) {
           ...(modelPool.providerPriority
             ? { providerPriority: modelPool.providerPriority }
             : {}),
-          ...(modelPool.compactCeiling !== undefined
-            ? { compactCeiling: modelPool.compactCeiling }
-            : {}),
           models: [],
           ...(value ?? {}),
         });
         return modelPool;
       },
       seedModels: () => false,
-      writeCompactCeiling: (ceiling) => {
-        updateCalls += 1;
-        modelPool = normalizeModelPoolSettings({
-          ...modelPool,
-          ...(ceiling === undefined ? {} : { compactCeiling: ceiling }),
-        });
-        if (ceiling === undefined) {
-          const without = { ...modelPool } as { compactCeiling?: unknown };
-          delete without.compactCeiling;
-          modelPool = without as StoredModelSettings;
-        }
-        return modelPool;
-      },
     },
   });
   const handle = routers.get("agent/settings");
@@ -165,7 +158,6 @@ function createRouteHarness(options: HarnessOptions = {}) {
   return {
     handle,
     writes,
-    currentModelPool: () => modelPool,
     get updateCalls() { return updateCalls; },
   };
 }

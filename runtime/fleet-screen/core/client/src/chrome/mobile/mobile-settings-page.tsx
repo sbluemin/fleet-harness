@@ -2,8 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { MobileGlobalPluginsRow } from "../../../../../features/commodore/client/commodore-plugins.js";
-import { getModelsT } from "../../../../../features/models/client/i18n.js";
-import { MobileModelsRow } from "../../../../../features/models/client/models-page.js";
 import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/models/client/models-page-nav.js";
 import { SettingsRow, SettingsToggle } from "../../../../../features/settings/client/preferences-context.js";
 
@@ -324,7 +322,7 @@ export function MobileSettingsPage() {
     );
   }
 
-  // 설정 › 모델(모델 화면)은 위 「모델」 행이 연다 — 묶음 목록에는 다시 세우지 않는다.
+  // 모델 화면은 설정이 아니다 — 상세 주소만 빌려 쓰므로 목록과 검색에는 세우지 않는다(「더보기」의 모델 카드가 연다).
   const listedGroups = groups
     .map((group) => ({ ...group, rows: group.rows.filter((row) => row.id !== MODELS_SETTINGS_SECTION_ID) }))
     .filter((group) => group.rows.length > 0);
@@ -345,16 +343,7 @@ export function MobileSettingsPage() {
     const haystack = parts.filter((part): part is string => typeof part === "string" && part.length > 0).join(" ").toLowerCase();
     return searchTokens.every((token) => haystack.includes(token));
   };
-  const modelsT = getModelsT(locale);
   const showConsole = matchesTokens([consoleName, consoleAddress, consoleStateText, "console", "콘솔", "server", "서버", "switch", "전환"]);
-  const showModels = matchesTokens([
-    modelsT("models.mobileRow"),
-    modelsT("models.title"),
-    modelsT("models.tab.pool"),
-    modelsT("models.tab.providers"),
-    "models", "모델", "routing", "pool", "라우팅", "풀", "provider", "공급자", "gateway", "게이트웨이",
-    "api key", "oauth", "claude", "codex", "gemini", "anthropic", "antigravity",
-  ]);
   const showPlugins = matchesTokens(["plugins", "plugin", "플러그인", "marketplace", "마켓플레이스"]);
   const visibleGroups = listedGroups
     .map((group) => ({
@@ -371,7 +360,7 @@ export function MobileSettingsPage() {
       ])),
     }))
     .filter((group) => group.rows.length > 0);
-  const hasAnyResult = showConsole || showModels || showPlugins || visibleGroups.length > 0;
+  const hasAnyResult = showConsole || showPlugins || visibleGroups.length > 0;
 
   return (
     <section className="mobile-settings-page" aria-labelledby="mobile-settings-title">
@@ -387,11 +376,10 @@ export function MobileSettingsPage() {
               <MobileIcon name="right" size={16} className="mobile-settings-chevron" />
             </button>
           ) : null}
-          {showModels || showPlugins ? (
+          {showPlugins ? (
             <div className="mobile-settings-group">
               <div className="mobile-group is-flush mobile-settings-card-group">
-                {showModels ? <MobileModelsRow onOpen={() => open(MODELS_SETTINGS_SECTION_ID)} /> : null}
-                {showPlugins ? <MobileGlobalPluginsRow /> : null}
+                <MobileGlobalPluginsRow />
               </div>
             </div>
           ) : null}
@@ -562,7 +550,7 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     const lower = title.toLowerCase();
     return lower.includes("gateway") ? "gate" : lower.includes("chat") || lower.includes("채팅") ? "chat" : lower.includes("usage") || lower.includes("한도") || lower.includes("사용량") ? "chart" : "harness";
   };
-  const AGENT_RANK = ["chat", "agent-cli"];
+  const AGENT_RANK = ["chat"];
   const rank = (section: PluginSettingsNavItem) => { const index = AGENT_RANK.findIndex((suffix) => section.id.endsWith(`:${suffix}`)); return index < 0 ? AGENT_RANK.length : index; };
   for (const section of [...pluginSections].sort((a, b) => byOrder(a, b) || rank(a) - rank(b))) {
     const where = placed(section);

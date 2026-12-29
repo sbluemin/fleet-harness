@@ -1,5 +1,5 @@
 import { contextBreakdownOf, contextFrame, contextWindowOf, type ContextFrame } from "./context-breakdown.js";
-import type { CompactCeiling, ModelSpeedChoice } from "@fleet-console/models";
+import type { ModelSpeedChoice } from "@fleet-console/models";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimePermissionDecision, type RuntimeSession } from "@fleet-console/agent-runtime/canonical";
@@ -126,11 +126,6 @@ export interface AgentChatSessionSeed {
    * 부재는 카탈로그에 없는 id다. 그때는 자식이 말한 수를 그대로 둔다.
    */
   readonly contextWindow?: number;
-  /**
-   * 자동 압축 시점 정책. 자식이 태어날 때의 `modelSettings`와 화면의 압축 지점이 같은 값을 읽는다.
-   * 세션이 열릴 때 한 번 고정한다.
-   */
-  readonly compactCeiling?: CompactCeiling | null;
   readonly effort?: string;
   /** 사람이 그 모델에 고른 속도 — 자식 env의 게이트웨이 요청 헤더로 실린다. 그 모델 요청에만 Model catalog 설정보다 앞선다. */
   readonly modelSpeed?: ModelSpeedChoice;
@@ -2251,7 +2246,7 @@ class AgentChatSession {
   private realWindow(): ContextFrame | undefined {
     const max = this.coordinates.contextWindow;
     if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return undefined;
-    return contextFrame(max, this.seed.compactCeiling ?? null);
+    return contextFrame(max);
   }
 
   private push(event: AgentChatStreamEvent, at = Date.now(), options?: { readonly replayed?: true }): void {
@@ -2547,7 +2542,6 @@ class AgentChatSession {
           });
           const host = {
             createSdk: this.createSdk,
-            ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
             ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
             ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
             ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),

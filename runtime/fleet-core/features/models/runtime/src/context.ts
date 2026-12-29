@@ -3,14 +3,6 @@ import { findCatalogModel, toClaudeModelId, type CatalogModel } from "./models.j
 export const CLAUDE_COMPAT_CONTEXT_WINDOW = 1_000_000;
 export const CLAUDE_DEFAULT_CONTEXT_WINDOW = 200_000;
 export const PROVIDER_COMPACT_RESERVE = 16_000;
-const COMPACT_CEILING_EARLY_PERCENT = 88;
-const COMPACT_CEILING_LATE_PERCENT = 97;
-export const COMPACT_CEILING_CUSTOM_MIN = 70;
-export const COMPACT_CEILING_CUSTOM_MAX = 99;
-
-/** Stored compact-timing policy. Absent / null is Auto (window − 16k). */
-export type CompactCeiling = "early" | "late" | number;
-
 /** A provider model whose real context window is at least 1M. */
 export function isClaudeOneMillionContextWindow(contextWindow: number | undefined): boolean {
   return typeof contextWindow === "number"
@@ -26,40 +18,11 @@ export function stripClaudeOneMillionMarker(modelId: string): string {
   return modelId.replace(/\[1m\]$/i, "");
 }
 
-/** Tokens of the real provider window at which Claude Code should compact. */
-export function compactThresholdTokens(
-  window: number,
-  compactCeiling?: CompactCeiling | null,
-): number {
+/** Tokens of the real provider window at which the session should compact (window − 16k). */
+export function compactThresholdTokens(window: number): number {
   if (!Number.isFinite(window) || window <= 0) return window;
-  const percent = compactCeilingPercent(compactCeiling);
-  if (percent === undefined) return window - PROVIDER_COMPACT_RESERVE;
-  return Math.floor(window * percent / 100);
+  return window - PROVIDER_COMPACT_RESERVE;
 }
-
-function compactCeilingPercent(
-  compactCeiling?: CompactCeiling | null,
-): number | undefined {
-  if (compactCeiling === "early") return COMPACT_CEILING_EARLY_PERCENT;
-  if (compactCeiling === "late") return COMPACT_CEILING_LATE_PERCENT;
-  if (typeof compactCeiling === "number" && Number.isInteger(compactCeiling)
-    && compactCeiling >= COMPACT_CEILING_CUSTOM_MIN
-    && compactCeiling <= COMPACT_CEILING_CUSTOM_MAX) {
-    return compactCeiling;
-  }
-  return undefined;
-}
-
-export function normalizeCompactCeiling(value: unknown): CompactCeiling | undefined {
-  if (value === "early" || value === "late") return value;
-  if (typeof value === "number" && Number.isInteger(value)
-    && value >= COMPACT_CEILING_CUSTOM_MIN
-    && value <= COMPACT_CEILING_CUSTOM_MAX) {
-    return value;
-  }
-  return undefined;
-}
-
 
 /**
  * Claude Code가 `autoCompactWindow`에서 빼는 몫 — 출력 예약 `min(maxOutputTokens, 20k)`과 여유 13k.
@@ -73,21 +36,20 @@ export const CLAUDE_AUTO_COMPACT_WINDOW_MIN = 100_000;
 export const CLAUDE_AUTO_COMPACT_WINDOW_MAX = 1_000_000;
 
 /**
- * 모델의 실제 최대 창과 Fleet 압축 시점(ceiling)으로 Claude Code `autoCompactWindow`를 만든다.
+ * 모델의 실제 최대 창과 Fleet 압축 시점으로 Claude Code `autoCompactWindow`를 만든다.
  *
- * 지점은 {@link compactThresholdTokens}다. ceiling이 없으면 창 − 16_000(Auto). `earlierAt`이 있으면
- * 그 지점과 정책 지점 중 이른 쪽을 쓴다. 자식은 창에서 33_000을 빼고 압축하므로 그 몫을 더해
- * 실제 압축이 정책 지점에 오게 하고, SDK가 받는 100_000–1_000_000 안으로 clamp한다.
- * 실제 창이 1_048_576인 모델의 Auto 지점(1_032_576)은 이 상한 때문에 1_000_000으로 잘리고,
+ * 지점은 {@link compactThresholdTokens}(창 − 16_000)다. `earlierAt`이 있으면
+ * 그 지점과 기본 지점 중 이른 쪽을 쓴다. 자식은 창에서 33_000을 빼고 압축하므로 그 몫을 더해
+ * 실제 압축이 그 지점에 오게 하고, SDK가 받는 100_000–1_000_000 안으로 clamp한다.
+ * 실제 창이 1_048_576인 모델의 기본 지점(1_032_576)은 이 상한 때문에 1_000_000으로 잘리고,
  * 그때 자식은 967_000에서 압축한다(2.1.319: 창 1_000_000, 입력 966_000은 아니오, 968_000은 예).
  */
 export function claudeAutoCompactWindowTokens(
   contextWindow: number,
-  ceiling: CompactCeiling | null | undefined,
   earlierAt?: number,
 ): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) return undefined;
-  let point = compactThresholdTokens(contextWindow, ceiling ?? null);
+  let point = compactThresholdTokens(contextWindow);
   if (earlierAt !== undefined) {
     if (!Number.isSafeInteger(earlierAt) || earlierAt <= 0) return undefined;
     point = Math.min(earlierAt, point);
@@ -136,12 +98,11 @@ export function claudeAutoCompactTarget(
  */
 export function claudeModelAutoCompactWindows(
   models: readonly CatalogModel[],
-  ceiling: CompactCeiling | null | undefined,
 ): Readonly<Record<string, number>> {
   const windows: Record<string, number> = {};
   for (const model of models) {
     if (model.provider !== "claude" || model.contextWindow === undefined) continue;
-    const window = claudeAutoCompactWindowTokens(model.contextWindow, ceiling);
+    const window = claudeAutoCompactWindowTokens(model.contextWindow);
     if (window === undefined) continue;
     for (const key of claudeModelAutoCompactKeys(model)) windows[key] = window;
   }

@@ -27,7 +27,6 @@ import { OBJECTIVE_REVEAL_EVENT_CHANNEL, clearObjectiveReveal, getObjectiveRevea
 import { getT } from "./i18n/index.js";
 
 
-import { modelPoolSettingsSection as agentSettingsSection } from "../../../models/client/settings.js";
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { installGroupTimeline, useGroupClusters, useGroupConversationStatus } from "./chat/group-timeline-store.js";
@@ -52,8 +51,6 @@ export const agentObjectiveKind: ObjectiveKindDescriptor = ({
   ],
 });
 
-export { modelPoolSettingsSection as agentSettingsSection } from "../../../models/client/settings.js";
-
 export const agentAttentionNotification = defineNotificationKind({
   id: "agent.attention",
   title: (locale) => getT(locale)("terminal.notifications.agentInputWaiting"),
@@ -69,7 +66,6 @@ const agentEndedNotification = defineNotificationKind({
 export const agentExecution: ClientFeatureDescriptor = {
   id: null,
   objectiveRecordKinds: [agentObjectiveKind],
-  settingsSections: [agentSettingsSection],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
   closeObjective: async (objectiveId) => {
     const originatingStore = getActiveServer();

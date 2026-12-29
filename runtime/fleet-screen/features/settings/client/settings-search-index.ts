@@ -9,10 +9,8 @@ import {
 } from "../../../core/client/src/integration/shortcut-bindings.js";
 import { usableCompanionShortcuts } from "../../../core/client/src/integration/shortcuts.js";
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
-import { getT as getTerminalT } from "../../execution/client/agent/i18n/index.js";
 import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 import type { PluginSettingsNavItem, SettingsSectionId, SettingsSectionNavItem } from "./sections.js";
-import { pluginSettingsSectionId } from "./settings-entry.js";
 
 export type SettingsRevealKey =
   | "cjk-fonts"
@@ -59,8 +57,6 @@ export interface BuildSettingsSearchItemsInput {
   readonly hasRemoteAccess: boolean;
   readonly hasCompanion: boolean;
 }
-
-const CATALOG_SECTION_ID = pluginSettingsSectionId(null, "agent-cli");
 
 /** 모달 검색 이동 시 활성 섹션이 접힘 영역을 자동으로 펼칠 수 있도록 전달하는 컨텍스트. */
 export const SettingsRevealContext = createContext<SettingsRevealRequest | null>(null);
@@ -263,31 +259,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     }
   }
 
-  if (available.has(CATALOG_SECTION_ID)) {
-    const modelsSection = pluginSections.find((section) => section.id === CATALOG_SECTION_ID);
-    const modelsLabel = modelsSection?.sectionTitle ?? getTerminalT(locale)("terminal.settings.agentCli");
-    const terminalT = getTerminalT(locale);
-    const compactLabel = terminalT("terminal.settings.compactTiming");
-    const modelItem = sectionItem(CATALOG_SECTION_ID, modelsLabel);
-    items.push(
-      modelItem("models-pool", null, {
-        label: terminalT("terminal.settings.modelProviders"),
-        directAliases: ["모델 열기", "공급자 로그인", "라우팅 풀", "model providers", "routing pool"],
-        keywords: ["model provider login claude codex antigravity api key 공급자 모델 로그인 키 배정 위임"],
-      }),
-      modelItem("models-compact", compactLabel, {
-        label: compactLabel,
-        directAliases: ["압축 시점", "compact timing", "auto compact"],
-        keywords: ["compact auto early late custom context window token 컨텍스트 창 토큰"],
-      }),
-      modelItem("models-preview", compactLabel, {
-        label: terminalT("terminal.settings.compactTimingPreview"),
-        directAliases: ["미리보기 모델", "preview model"],
-        keywords: ["preview model context window 컨텍스트 창"],
-      }),
-    );
-  }
-
   if (available.has("connectivity")) {
     const connectivityLabel = coreLabel(
       "connectivity",
@@ -443,7 +414,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
 
   // 그 밖의 동적 플러그인 섹션도 빠짐없이 검색 대상에 올린다.
   for (const plugin of pluginSections) {
-    if (plugin.group === "experiments" || plugin.id === CATALOG_SECTION_ID || !available.has(plugin.id)) continue;
+    if (plugin.group === "experiments" || !available.has(plugin.id)) continue;
     items.push(
       makeItem({
         id: `plugin-${plugin.id}`,
