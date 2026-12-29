@@ -1,7 +1,7 @@
 import {
-  Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3, Vector4,
+  Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, type Quaternion, ShaderMaterial, Vector3, Vector4,
 } from "three";
-import type { PropEffect, PropSignature, PropSignatureKit, OutfitProp } from "./contract.js";
+import type { OutfitEffect, PropEffect, PropSignature, PropSignatureKit, OutfitProp } from "./contract.js";
 import { matchSceneOutput, propPhase } from "./prop-finish.js";
 
 const motions = { orbit: 0, rise: 1, fall: 2, drift: 3, burst: 4, stream: 5 } as const satisfies Record<PropEffect["motion"], number>;
@@ -183,6 +183,46 @@ export function loadPropSignature(prop: OutfitProp): Promise<PropSignature | und
   return prop.effect.signature().then(module => module.default, () => undefined);
 }
 
+function signatureMaterial(clocks: { material: ShaderMaterial; period: number }[]): PropSignatureKit["material"] {
+  return ({ fragment, period, glow = false }) => {
+    const made = effectMaterial(signatureVertex, `
+      uniform float clock;
+      varying vec2 at;
+      varying vec3 local;
+      ${fragment}
+      void main() {
+        vec4 shade = effect(at, local, clock);
+        if (shade.a < .01) discard;
+        gl_FragColor = vec4(sceneColor(clamp(${glow ? "mix(shade.rgb, vec3(1.), .35 * shade.a)" : "shade.rgb"}, 0., 1.)), shade.a);
+      }`, { clock: { value: 0 } });
+    clocks.push({ material: made, period });
+    return made;
+  };
+}
+
+export function createOutfitEffect(create: OutfitEffect) {
+  const clocks: { material: ShaderMaterial; period: number }[] = [];
+  const effect = create(signatureMaterial(clocks));
+  let start: number | undefined;
+  return {
+    node: effect.node,
+    update(time: number, loop: number, reduced: boolean, desktop: boolean, lift: number, yaw: number,
+      groundRotation: Quaternion | undefined) {
+      start ??= time;
+      // The first frame in a looping portrait must also follow its last frame.
+      const elapsed = loop ? time : time - start;
+      const phase = (period: number) => reduced ? 0 : propPhase(elapsed, loop, period);
+      for (const { material, period } of clocks) material.uniforms.clock!.value = phase(period) % (Math.PI * 2);
+      effect.update({ reduced, phase, elapsed, loop, desktop, lift, yaw, groundRotation });
+    },
+    dispose() {
+      effect.node.removeFromParent();
+      effect.dispose();
+      for (const { material } of clocks) material.dispose();
+    },
+  };
+}
+
 /** `model` must be posed but not yet animated. Add `node` beside it so finishes cannot repaint the effect. */
 export function createPropEffect(prop: OutfitProp, model: Box3, signature?: PropSignature) {
   const { effect } = prop;
@@ -219,23 +259,7 @@ export function createPropEffect(prop: OutfitProp, model: Box3, signature?: Prop
   node.add(sparks);
 
   const clocks = [{ material, period: PERIOD }];
-  const kit: PropSignatureKit = {
-    colors: effect.colors,
-    material({ fragment, period, glow = false }) {
-      const made = effectMaterial(signatureVertex, `
-        uniform float clock;
-        varying vec2 at;
-        varying vec3 local;
-        ${fragment}
-        void main() {
-          vec4 shade = effect(at, local, clock);
-          if (shade.a < .01) discard;
-          gl_FragColor = vec4(sceneColor(clamp(${glow ? "mix(shade.rgb, vec3(1.), .35 * shade.a)" : "shade.rgb"}, 0., 1.)), shade.a);
-        }`, { clock: { value: 0 } });
-      clocks.push({ material: made, period });
-      return made;
-    },
-  };
+  const kit: PropSignatureKit = { colors: effect.colors, material: signatureMaterial(clocks) };
   const extra = signature?.(kit);
   if (extra) {
     extra.node.traverse(child => { child.renderOrder = 2; });

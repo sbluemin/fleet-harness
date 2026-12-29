@@ -1,4 +1,4 @@
-import type { Object3D, ShaderMaterial } from "three";
+import type { Object3D, Quaternion, ShaderMaterial } from "three";
 
 import type { WorldPropSlot } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { PropDye } from "./prop-palette.js";
@@ -75,7 +75,22 @@ export interface OutfitProp {
   readonly palette?: readonly [hue: number, first: PropDye, second: PropDye];
 }
 
+/** 세트의 모든 소품을 동시에 착용한 동안만 몸 중심에 붙는 연출. */
+export type OutfitEffect = (material: PropSignatureKit["material"]) => {
+  readonly node: Object3D;
+  update(frame: PropEffectFrame & {
+    readonly elapsed: number;
+    readonly loop: number;
+    readonly desktop: boolean;
+    readonly lift: number;
+    readonly yaw: number;
+    readonly groundRotation: Quaternion | undefined;
+  }): void;
+  dispose(): void;
+};
+
 export interface OutfitSet {
+  readonly wornEffect?: () => Promise<{ readonly default: OutfitEffect }>;
   readonly id: string;
   readonly name: PropText;
   readonly props: readonly OutfitProp[];
