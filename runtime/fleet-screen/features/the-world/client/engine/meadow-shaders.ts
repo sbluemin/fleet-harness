@@ -1,4 +1,5 @@
 import { GROUND_TILE_METERS, GROUND_TILE_SLOPE } from "./ground-tiles.js";
+import { REGION_PLACEMENTS } from "./regions/region-layout.js";
 import { NAVAL_BASE_ENABLED } from "./regions/naval-base/layout.js";
 import { Vector4 } from "three";
 import {
@@ -1085,6 +1086,32 @@ export const TERRAIN_COLOR_FRAGMENT = /* glsl */ `
         soilTone *= 1.0 + ((earth.b - 0.5) * 2.4 + (earth.a - 0.5) * 0.34) * (1.0 - 0.84 * tPale);
         diffuseColor.rgb *= mix(soilTone, bladeTone, tCover);
         vec2 tSlope = mix((earth.rg - 0.502) * (1.0 - 0.72 * tPale), (turf.rg - 0.502) * 0.62, tCover) * ${worldGlslFloat(2 * GROUND_TILE_SLOPE)} * (1.0 - 0.80 * uSnow);
+        #ifdef USE_COLOR
+          // 설산의 눈에만 적용한다. 풀밭과 녹은 흙은 같은 구역 안에서도 원래의 결을 쓴다.
+          vec2 alpine = tXZ - vec2(${worldGlslFloat(REGION_PLACEMENTS.alpine.x)}, ${worldGlslFloat(REGION_PLACEMENTS.alpine.z)});
+          float alpineR = ${worldGlslFloat(REGION_PLACEMENTS.alpine.radius)};
+          if (dot(alpine, alpine) < alpineR * alpineR && vColor.b > 0.26) {
+            float cover = (1.0 - smoothstep(alpineR - 18.0, alpineR, length(alpine))) * smoothstep(0.26, 0.54, vColor.b);
+            // 흙알의 명암과 요철을 함께 걷고, 바람에 휜 눈마루와 그 아래 푸른 골을 한 쌍으로 그린다.
+            vec2 driftUV = tWind + vec2(0.25, -0.72) * vTerrainWorldPos.y;
+            driftUV.y += (tFine - 0.5) * 0.64 + tSweep * 1.6;
+            float drift = terrainNoise(driftUV * vec2(0.24, 0.91));
+            float brush = terrainNoise(driftUV * vec2(0.72, 3.7) + 18.0);
+            float ridge = drift * 0.82 + brush * 0.18;
+            float lip = smoothstep(0.43, 0.61, ridge);
+            float hollow = smoothstep(0.18, 0.42, ridge) * (1.0 - lip);
+            vec3 powder = vColor.rgb * mix(vec3(0.81, 0.92, 1.04), vec3(1.06, 1.03, 0.99), lip);
+            powder *= 0.98 + (brush - 0.5) * 0.08 - hollow * 0.08;
+            // 드문 결정의 십자 반짝임. 눈에 고정하고 원경에서는 지운다.
+            vec2 crystal = tXZ * 1.4;
+            float seed = terrainHash(floor(crystal));
+            vec2 d = abs(fract(crystal) - vec2(0.5, 0.25 + 0.5 * fract(seed * 43.0)));
+            float glint = 1.0 - smoothstep(0.0, 0.078, max(d.x, d.y) + 4.0 * min(d.x, d.y));
+            powder += glint * smoothstep(0.86, 0.97, seed) * (1.0 - smoothstep(9.0, 22.0, length(vViewPosition))) * 1.8;
+            diffuseColor.rgb = mix(diffuseColor.rgb, powder, cover);
+            tSlope = mix(tSlope, vec2(-0.06, 0.08) * (lip - hollow), cover);
+          }
+        #endif
         // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
         vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
         float plazaR2 = dot(plazaXZ, plazaXZ);

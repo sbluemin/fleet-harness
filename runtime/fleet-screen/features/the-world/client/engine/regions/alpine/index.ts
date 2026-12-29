@@ -1,5 +1,6 @@
 import { Color } from "three";
 import type { RegionPoint, WorldRegionDefinition } from "../region-contract.js";
+import { SNOW, SNOW_SHADE } from "./alpine-geometry.js";
 import { ALPINE_COLLIDERS, ALPINE_LAMPS, ALPINE_OCCLUDERS, ALPINE_SHELTER_S, besideTrail, glacierAmount } from "./alpine-layout.js";
 import { alpineFoothill, alpineSnowCover } from "./alpine-snowline.js";
 import { createAlpineFar, createAlpineNear } from "./alpine-stage.js";
@@ -15,15 +16,15 @@ import {
   queryAlpineTrail,
 } from "./alpine-terrain.js";
 
-const snowLight = new Color(0xf4faff);
-const snowBlue = new Color(0xc7e2ff);
+const snowLight = new Color(SNOW);
+const snowBlue = new Color(SNOW_SHADE);
 const rockLight = new Color(0xa0b3ca);
 const rockDark = new Color(0x566d92);
 const glacier = new Color(0x6fc8f2);
 /** 눈 녹은 물에 젖은 흙과 눌린 풀. */
 const thawed = new Color(0x7d7a56);
-/** 발길에 다져져 흙빛이 비치는 눈길. */
-const packed = new Color(0xdac7ae);
+/** 가까운 발자국 아래와 같은 빛의 다져진 눈. */
+const packed = snowBlue.clone().lerp(snowLight, 0.48);
 const trailHit = createAlpineTrailHit();
 
 function smoothstep(a: number, b: number, v: number): number {
@@ -64,11 +65,13 @@ export const alpineRegion: WorldRegionDefinition = {
       const slope = Math.hypot(dx, dz) / (e * 2);
       const drift = alpineNoise(lx * 0.09 + 50, lz * 0.09 + 12);
       const trail = queryAlpineTrail(lx, lz, trailHit);
-      // 산장 뒤 암벽이 파묻힌 비탈까지 눈을 이어, 눈턱 아래 맨바위가 틈처럼 보이지 않게 한다.
-      const bank = (1 - smoothstep(20, 32, Math.abs(trail.s - ALPINE_SHELTER_S)))
-        * smoothstep(0, 0.65, y - trail.y) * (1 - smoothstep(5, 8, y - trail.y));
-      const steep = smoothstep(0.83, 1.52, slope + (drift - 0.5) * 0.78) * (1 - bank);
-      out.copy(snowBlue).lerp(snowLight, smoothstep(0.25, 0.7, drift));
+      // 선반에서 암벽 밑동까지는 눈이 비탈을 타고 쌓인다. 다리와 산장 뒤의 맨땅도 이어 덮는다.
+      const skirt = (1 - smoothstep(2.8, 6.5, trail.distance - trail.halfWidth))
+        * smoothstep(-1.5, 0, y - trail.y) * (1 - smoothstep(4, 9, y - trail.y));
+      const steep = smoothstep(1.05, 1.64, slope + (drift - 0.5) * 0.65) * (1 - skirt);
+      const wind = alpineNoise(lx * 0.12 + lz * 0.07, lz * 0.26 - lx * 0.16);
+      const light = smoothstep(0.13, 0.87, drift * 0.52 + wind * 0.48 + 0.17 - slope * 0.11);
+      out.copy(snowBlue).lerp(snowLight, light);
       const strata = Math.sin(y * 0.34 + drift * 4) * 0.5 + 0.5;
       const rockR = rockDark.r + (rockLight.r - rockDark.r) * strata;
       const rockG = rockDark.g + (rockLight.g - rockDark.g) * strata;
@@ -79,7 +82,7 @@ export const alpineRegion: WorldRegionDefinition = {
       out.lerp(packed, (1 - smoothstep(0.7, 1.9, trail.distance)) * (0.42 + drift * 0.3));
       // 산기슭은 풀밭에 눈이 얼룩지다가 위로 갈수록 온통 눈이 된다.
       const line = smoothstep(1.2, 8, y + (drift - 0.5) * 7);
-      const amount = Math.max(line, steep * 0.9);
+      const amount = Math.max(line, steep * 0.9, skirt * smoothstep(3, 6, y));
       const foothill = alpineFoothill(lx, lz);
       if (foothill === 0) return amount;
       // 들머리에서는 빚어 놓은 눈밭 바로 밖이 젖은 흙이 되고, 그 너머는 풀밭 그대로다.

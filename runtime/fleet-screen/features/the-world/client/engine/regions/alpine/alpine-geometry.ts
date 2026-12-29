@@ -96,8 +96,8 @@ export class PaintedMeshBuilder {
   }
 }
 
-export const SNOW = 0xf6fbff;
-export const SNOW_SHADE = 0xc4dcf7;
+export const SNOW = 0xf7fcff;
+export const SNOW_SHADE = 0xc2d8ef;
 export const ROCK_LIGHT = 0xa9bde0;
 export const ROCK_DARK = 0x6a80b0;
 
