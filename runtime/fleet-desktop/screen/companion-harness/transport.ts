@@ -1,4 +1,4 @@
-import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL, EMPTY_ADMIRAL_RUN_TOTALS, type AdmiralRunStatus, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { DEFAULT_AVATAR_FUZZ, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
@@ -49,6 +49,7 @@ export function createHarnessTransport(): HarnessTransportController {
     const state = connectionId === HARNESS_HOME_CONNECTION_ID ? star ?? "idle" : "working";
     return {
       star: { state },
+      run: { phase: state === "working" ? "turn" : "idle", totals: EMPTY_ADMIRAL_RUN_TOTALS } satisfies AdmiralRunStatus,
       style: { tone: "amber", hat, cape: "starlight", trail: "stardust" },
       delegations: notices === "many"
         ? isHome(connectionId)
