@@ -47,7 +47,6 @@ import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workspace/client/conversation/context-rail/mobile.js";
-import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
@@ -305,7 +304,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   const language = useConsoleLocale(); const t = taskforceT(language);
   const fleetCommodores = useRoomCommodores();
   // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
-  useOtherFaces(!adapter);
+  useOtherFaces(fleetCommodores.map((row) => row.commodoreId));
   const [host] = useState(() => adapter ? null : taskforceCreateServer());
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
@@ -963,17 +962,12 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives } } : {}),
       ...(entry.images?.length ? {
         attachments: entry.images.map((image) => {
-          const imagePath = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
-          const resolvedUrl = (activeServer ?? getActiveServer())?.mediaUrl(imagePath) ?? `${getConsoleRouteBase()}${imagePath}`;
-          return {
-            preview: {
-              id: image.id,
-              url: resolvedUrl,
-            },
-          };
+          // 서버 주소는 그리는 쪽이 붙인다.
+          const url = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
+          return { preview: { id: image.id, url } };
         }),
       } : {}) }];
-  }, [actionsByReply, actionTarget, activeServer, id, language, lastSeenSeq, speaker, t]);
+  }, [actionsByReply, actionTarget, id, language, lastSeenSeq, speaker, t]);
 
   const items = useMemo<readonly AgentConversationEntry[]>(() => {
     const out: AgentConversationEntry[] = [];
@@ -1275,7 +1269,7 @@ export interface TaskforceDetailsProps {
 }
 export function TaskforceDetails({ id, tab, language, onOpenCommodore }: TaskforceDetailsProps) {
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
-  const commodores = useRoomCommodores(); useOtherFaces(true); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const commodores = useRoomCommodores(); useOtherFaces(commodores.map((row) => row.commodoreId)); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (tab === "settings") { setAdding(false); setRemoving(null); }

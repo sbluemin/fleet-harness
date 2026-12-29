@@ -2,6 +2,9 @@ import { jumpToMachine } from "../../../../core/client/src/runtime/machine-jump.
 import type { ClientConversationCapability } from "../../../workspace/shared/conversation-surfaces.js";
 import { getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { fleetLeadOf } from "../../../../core/client/src/runtime/fleet-lead.js";
+import { getServerAttentionSnapshot } from "../../../../core/client/src/runtime/server-attention.js";
+import { readConsoleRosterTaskforces } from "@fleet-console/protocol/desktop/console-section";
+import { sharesRooms } from "./room-members.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
@@ -25,8 +28,11 @@ export function closeTaskforceSurface(): void {
 /** 그 방이 있는 콘솔. 머신의 목표나 기록이 가리키는 방도 함대 콘솔에 있다. */
 export function taskforceServer(id: string, here: ServerStore | null = getActiveServer()): ServerStore | null {
   const lead = here && fleetLeadOf(here);
-  if (!lead || lead === here || readTaskforces(here).some((row) => row.id === id) && !readTaskforce(id, lead).loaded) return here;
-  return lead;
+  if (!lead || lead === here) return here;
+  // 목록을 아직 읽지 않은 콘솔의 방도 사이드바가 받는 명부에는 있다.
+  const has = (server: ServerStore) => readTaskforces(server).some((row) => row.id === id)
+    || readConsoleRosterTaskforces(getServerAttentionSnapshot(server).roster).some((row) => row.id === id);
+  return !has(lead) && (has(here) || sharesRooms(lead) === false) ? here : lead;
 }
 /** 화면을 그 방이 있는 콘솔로 옮긴다. */
 function standOnRoom(id: string): void {

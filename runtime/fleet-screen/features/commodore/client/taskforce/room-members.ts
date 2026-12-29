@@ -6,7 +6,7 @@ import { fleetLeadOf, getFleetLead, getFleetMachines } from "../../../../core/cl
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../../../../core/client/src/runtime/server-attention.js";
 import { getActiveServer, subscribeActiveServer, subscribeServers } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { loadAvatarBookOf } from "../../../workspace/client/avatar-events.js";
+import { avatarBookOf, loadAvatarBookOf } from "../../../workspace/client/avatar-events.js";
 import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../commodore-list.js";
 
 /** 방의 성원이 될 수 있는 사령관. 함대의 방은 함대 콘솔에 있고, 성원은 어느 머신에나 산다. */
@@ -18,7 +18,7 @@ export interface RoomCommodore extends ConsoleCommodoreSummary {
 }
 
 /** 다른 머신의 사령관과 방을 나눌 수 있는 콘솔인가. 아직 닿지 않았으면 모른다(`null`). */
-function sharesRooms(server: ServerStore): boolean | null {
+export function sharesRooms(server: ServerStore): boolean | null {
   const contract = server.connection.contract.get();
   return contract && contract.capabilities.includes(TASKFORCE_FLEET_CAPABILITY);
 }
@@ -75,11 +75,14 @@ export function useRoomCommodores(): readonly RoomCommodore[] {
   return useSyncExternalStore(subscribeRoomCommodores, readRoomCommodores, readRoomCommodores);
 }
 
-/** 고르는 자리에는 다른 머신의 얼굴도 선다. */
-export function useOtherFaces(open: boolean): void {
+/** 다른 머신에 사는 사령관의 얼굴을 받아 둔다. */
+export function useOtherFaces(commodoreIds: readonly string[]): void {
+  const rows = useRoomCommodores();
+  const servers = rows.length ? [...new Set(rows.flatMap((row) => row.server && row.server !== getActiveServer() && commodoreIds.includes(row.commodoreId) ? [row.server] : []))] : [];
+  const key = servers.map((server) => server.id).join("\n");
   useEffect(() => {
-    if (open) for (const server of getFleetMachines()) if (server !== getActiveServer()) void loadAvatarBookOf(server);
-  }, [open]);
+    for (const server of servers) if (!avatarBookOf(server)) void loadAvatarBookOf(server);
+  }, [key]);
 }
 
 /** 화면의 서버가 아닌 머신에 사는 사령관이면 그 머신. */
