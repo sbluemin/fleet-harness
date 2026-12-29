@@ -1232,11 +1232,12 @@ export function createWorldAssetRegistry(
     metalness: 0.02,
     envMapIntensity: 0.72,
   });
-  applyMatteSurfaceShader(mergedDeckMatteMaterial, glbWeatherUniforms, {
+  const deckFinish = {
     cacheKey: "the-world-glb-deck-matte-v2",
     snowStrength: 0.28,
     deckEdgeFrost: true,
-  });
+  };
+  applyMatteSurfaceShader(mergedDeckMatteMaterial, glbWeatherUniforms, deckFinish);
   markSharedMaterial(mergedDeckMatteMaterial);
   const mergedAquaticFloraMaterial = new MeshStandardMaterial({
     color: 0xffffff,
@@ -1277,11 +1278,12 @@ export function createWorldAssetRegistry(
     metalness: 0.04,
     envMapIntensity: 0.80,
   });
-  applyMatteSurfaceShader(mergedTrophyStatueMaterial, glbWeatherUniforms, {
+  const trophyFinish = {
     cacheKey: "the-world-glb-trophy-pedestal-v1",
     snowStrength: 0.50,
     trophyPedestalUplight: true,
-  });
+  };
+  applyMatteSurfaceShader(mergedTrophyStatueMaterial, glbWeatherUniforms, trophyFinish);
   markSharedMaterial(mergedTrophyStatueMaterial);
   const mergedMetallicMaterial = new MeshStandardMaterial({
     color: 0xffffff,
@@ -2017,7 +2019,19 @@ export function createWorldAssetRegistry(
         markSharedMaterial(mat);
         if (mat === mergedOrganicPropMaterial) continue;
         if (mat instanceof MeshStandardMaterial) {
-          if (mat.userData["storybook"] === true && !mat.map) applyStorybookAtlas(mat);
+          if (mat.userData["storybook"] === true && !mat.map) {
+            applyStorybookAtlas(mat);
+            // 아틀라스로 이미 합쳐진 무광 면에도 기존 눈·서리·받침 조명을 입힌다.
+            if (mat.metalness < 0.35) {
+              if (slot === "fishing-dock") {
+                applyMatteSurfaceShader(mat, glbWeatherUniforms, deckFinish);
+              } else if (slot === "trophy-statue") {
+                applyMatteSurfaceShader(mat, glbWeatherUniforms, trophyFinish);
+              } else if (slot === "campfire") {
+                applyMatteSurfaceShader(mat, glbWeatherUniforms);
+              }
+            }
+          }
           if (isWindowGlowMaterial(mat)) {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
             windowGlowMaterials.add(mat);
@@ -2337,8 +2351,30 @@ export function createWorldAssetRegistry(
       shell.removeFromParent();
     }
 
+    // 동상과 상자는 단독 복제본으로도 선다. 같은 복제본의 부품들은 거리 계산을 공유한다.
+    let close = true;
+    let lastFrame = -1;
     cloned.traverse((child) => {
       if (child instanceof Mesh) {
+        const geometry = child.geometry;
+        const far = geometry.userData["farIndexCount"];
+        if (typeof far === "number" && far > 0 && far % 3 === 0 && far < (geometry.index?.count ?? 0)) {
+          // 인스턴스와 같은 지오메트리이므로 단독 그리기가 끝나면 원래 범위를 복구한다.
+          let previous = Infinity;
+          child.onBeforeRender = (renderer, _scene, camera) => {
+            if (lastFrame !== renderer.info.render.frame) {
+              lastFrame = renderer.info.render.frame;
+              const anchor = root.matrixWorld.elements;
+              const eye = camera.matrixWorld.elements;
+              const dx = anchor[12]! - eye[12]!;
+              const dz = anchor[14]! - eye[14]!;
+              close = dx * dx + dz * dz < (close ? 34 * 34 : 30 * 30);
+            }
+            previous = geometry.drawRange.count;
+            geometry.setDrawRange(0, close ? Infinity : far);
+          };
+          child.onAfterRender = () => geometry.setDrawRange(0, previous);
+        }
         child.castShadow = opts.castShadow;
         child.receiveShadow = opts.receiveShadow;
         if (opts.roofTintHex !== undefined) {
