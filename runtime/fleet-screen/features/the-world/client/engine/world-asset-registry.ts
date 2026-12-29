@@ -922,10 +922,11 @@ function applyBuildingShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
           stone *= mix(vec3(1.0), vec3(0.70, 0.68, 0.72), joint);
           paint *= mix(vec3(1.0), stone, isStone * wallMask * detail);
 
+          #ifndef USE_MAP
           // 목재: 결이 부재의 긴 쪽을 따르도록 세로·가로 무늬를 겹친다.
           float grain = twValueNoise3D(vec3(along * 17.0, vWorldPosDetail.y * 1.7, 3.0)) + twValueNoise3D(vec3(along * 1.7, vWorldPosDetail.y * 17.0, 9.0));
           paint *= mix(1.0, 0.86 + 0.26 * grain * 0.5 + 0.03, isWood);
-
+          #endif
           // 회벽: 붓자국 얼룩을 밝은 쪽으로 넣어 원래 색을 지킨다.
           paint *= mix(vec3(1.0), mix(vec3(1.03, 1.02, 1.01), vec3(1.14, 1.13, 1.12), smoothstep(0.30, 0.70, nCoarse)), isPlaster);
 
@@ -973,6 +974,7 @@ function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
         #include <color_fragment>
         {
           vec3 wn = normalize(vWorldNormDetail);
+          #ifndef USE_MAP
           // 가파른 원뿔 첨탑(wn.y ≈ 0.18~0.42)부터 일반 박공 지붕까지 기와 결이 고르게 보이도록 확장
           float slopeMask = smoothstep(0.04, 0.18, wn.y) * (1.0 - smoothstep(0.95, 0.995, wn.y));
           vec2 hDir = wn.xz;
@@ -1002,6 +1004,7 @@ function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
           diffuseColor.rgb *= mix(vec3(1.0), vec3(1.13, 1.09, 1.02), smoothstep(0.50, 0.78, roofAge) * slopeMask);
           float moss = (1.0 - smoothstep(0.24, 0.42, roofAge)) * step(0.45, roofSpeck) * slopeMask * detail;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.10, 0.19, 0.05), moss * 0.42);
+          #endif
           // 눈 날씨 마을 지붕·첨탑 상향 면 파우더 적설 + 야간 달빛 설경 알베도 유지 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
             float roofUp = smoothstep(0.18, 0.62, wn.y);
@@ -1262,6 +1265,11 @@ export function createWorldAssetRegistry(
   });
   applyBuildingShader(mergedBuildingMaterial, glbWeatherUniforms);
   markSharedMaterial(mergedBuildingMaterial);
+  // UV가 있는 마을 모델은 한 장의 그림을 공유한다. 이전 월드 파일로 대체되면 정점 색을 쓴다.
+  const paintedBuilding = mergedBuildingMaterial.clone();
+  paintedBuilding.userData["storybook"] = true;
+  applyBuildingShader(paintedBuilding, glbWeatherUniforms);
+  markSharedMaterial(paintedBuilding);
   const mergedTrophyStatueMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1583,17 +1591,22 @@ export function createWorldAssetRegistry(
   ): TemplateSubMesh {
     let totalVerts = 0;
     let totalIndices = 0;
+    let detailIndices = 0;
     for (let i = 0; i < entries.length; i += 1) {
       const geo = entries[i]!.geometry;
       const pos = geo.getAttribute("position");
       if (!pos || pos.count === 0) continue;
       totalVerts += pos.count;
       totalIndices += geo.index ? geo.index.count : pos.count;
+      if (geo.index && geo.userData["farIndexCount"] !== undefined) {
+        detailIndices += geo.index.count - geo.userData["farIndexCount"];
+      }
     }
 
     const positions = new Float32Array(totalVerts * 3);
     const normals = new Float32Array(totalVerts * 3);
     const colors = new Float32Array(totalVerts * 3);
+    const uvs = targetMaterial === paintedBuilding ? new Uint16Array(totalVerts * 2) : null;
     const surface = surfaces ? new Float32Array(totalVerts * 2) : null;
     const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
 
@@ -1602,6 +1615,7 @@ export function createWorldAssetRegistry(
     const normMat = new Matrix3();
     let vOffset = 0;
     let iOffset = 0;
+    let detailOffset = totalIndices - detailIndices;
 
     for (let ei = 0; ei < entries.length; ei += 1) {
       const entry = entries[ei]!;
@@ -1623,6 +1637,13 @@ export function createWorldAssetRegistry(
       const flipWinding = lm.determinant() < 0;
       const baked = surfaces?.get(entry);
       if (surface && baked) surface.set(baked, vOffset * 2);
+      if (uvs) {
+        const uv = geo.getAttribute("uv");
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          uvs[(vOffset + vi) * 2] = Math.round(uv.getX(vi) * 65535);
+          uvs[(vOffset + vi) * 2 + 1] = Math.round(uv.getY(vi) * 65535);
+        }
+      }
 
       for (let vi = 0; vi < posAttr.count; vi += 1) {
         vPos.fromBufferAttribute(posAttr, vi).applyMatrix4(lm);
@@ -1653,14 +1674,18 @@ export function createWorldAssetRegistry(
 
       const idxAttr = geo.index;
       if (idxAttr) {
+        // 원경에서 생략할 장식은 재질을 합친 뒤에도 인덱스 끝에 모은다.
+        const farCount = geo.userData["farIndexCount"] ?? idxAttr.count;
         for (let ii = 0; ii < idxAttr.count; ii += 3) {
           const a = idxAttr.getX(ii) + vOffset;
           const b = idxAttr.getX(ii + 1) + vOffset;
           const c = idxAttr.getX(ii + 2) + vOffset;
-          indices[iOffset] = a;
-          indices[iOffset + 1] = flipWinding ? c : b;
-          indices[iOffset + 2] = flipWinding ? b : c;
-          iOffset += 3;
+          const dst = ii < farCount ? iOffset : detailOffset;
+          indices[dst] = a;
+          indices[dst + 1] = flipWinding ? c : b;
+          indices[dst + 2] = flipWinding ? b : c;
+          if (ii < farCount) iOffset += 3;
+          else detailOffset += 3;
         }
       } else {
         for (let ii = 0; ii < posAttr.count; ii += 3) {
@@ -1680,6 +1705,8 @@ export function createWorldAssetRegistry(
     merged.setAttribute("position", new BufferAttribute(positions, 3));
     merged.setAttribute("normal", new BufferAttribute(normals, 3));
     merged.setAttribute("color", new BufferAttribute(colors, 3));
+    if (detailIndices) merged.userData["farIndexCount"] = totalIndices - detailIndices;
+    if (uvs) merged.setAttribute("uv", new BufferAttribute(uvs, 2, true));
     if (surface) merged.setAttribute("aSurface", new BufferAttribute(surface, 2));
     merged.setIndex(new BufferAttribute(indices, 1));
     merged.computeBoundingBox();
@@ -1714,8 +1741,12 @@ export function createWorldAssetRegistry(
     }
     const result: TemplateSubMesh[] = [];
     const surfaces = matteMaterial === mergedBuildingMaterial && slot ? bakeBuildingSurface(raw, slot) : undefined;
-    if (matte.length >= 2 || (surfaces && matte.length === 1)) result.push(mergeVertexColorBucket(matte, matteMaterial, surfaces));
-    else result.push(...matte);
+    if (matte.length >= 2 || (surfaces && matte.length === 1)) {
+      const painted = surfaces && matte.every(({ geometry }) =>
+        geometry.userData["storybook"] && geometry.hasAttribute("uv"));
+      if (painted && !paintedBuilding.map) applyStorybookAtlas(paintedBuilding);
+      result.push(mergeVertexColorBucket(matte, painted ? paintedBuilding : matteMaterial, surfaces));
+    } else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
     if (pergolaFoliage.length >= 1) result.push(mergeVertexColorBucket(pergolaFoliage, mergedPergolaFoliageMaterial));
@@ -2292,10 +2323,10 @@ export function createWorldAssetRegistry(
     // 한 채뿐인 건물(길드홀)도 1개짜리 인스턴스로 그려 마을 건물과 같은 프로그램을 쓴다.
     const buildingShells: Mesh[] = [];
     cloned.traverse((child) => {
-      if (child instanceof Mesh && child.material === mergedBuildingMaterial) buildingShells.push(child);
+      if (child instanceof Mesh && (child.material === mergedBuildingMaterial || child.material === paintedBuilding)) buildingShells.push(child);
     });
     for (const shell of buildingShells) {
-      const inst = new InstancedMesh(shell.geometry, mergedBuildingMaterial, 1);
+      const inst = new InstancedMesh(shell.geometry, shell.material, 1);
       inst.name = shell.name;
       inst.setMatrixAt(0, IDENTITY_MAT4);
       inst.setColorAt(0, WHITE_COLOR);
@@ -2460,7 +2491,7 @@ export function createWorldAssetRegistry(
           }
         }
         // 건물 재질은 항상 인스턴스 색을 써서 프로그램 하나만 만든다.
-        const useWallTint = mat === mergedBuildingMaterial;
+        const useWallTint = mat === mergedBuildingMaterial || mat === paintedBuilding;
 
         const inst = new InstancedMesh(sub.geometry, mat, gCount);
         const effCastShadow = castShadow && !(mat instanceof MeshStandardMaterial && mat.transparent);
@@ -2851,6 +2882,7 @@ export function createWorldAssetRegistry(
       mergedAquaticFloraMaterial.dispose();
       mergedPergolaFoliageMaterial.dispose();
       mergedBuildingMaterial.dispose();
+      paintedBuilding.dispose();
       mergedTrophyStatueMaterial.dispose();
       mergedMetallicMaterial.dispose();
       for (const geo of ownedExtractedGeos) {
