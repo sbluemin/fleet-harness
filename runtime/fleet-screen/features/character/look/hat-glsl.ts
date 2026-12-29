@@ -1,14 +1,25 @@
+import type { WorldAdmiralCape, WorldAdmiralHat } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
-import { buildFragSrc } from "./mongle-glsl.js";
+import { EXPLORER_BRIM } from "./surface-values.js";
 
-/**
- * 콘솔 3D 몽글 아바타(`mongle-3d-renderer.ts`)용 모자 셰이더 확장.
- *
- * `mongle-3d-glsl.ts`는 `assets/mongle` + `scripts/sync-mongle.mts`가 생성하는 모바일 공용 원천이므로
- * 직접 수정하지 않고, 콘솔 WebGL2 프래그먼트 셰이더에 `uHat` 유니폼과 선물 모자 4종·모자 벗김·산타모자
- * SDF/재질을 합성한다.
- */
+/** 제독과 걸어 다니는 몸이 쓰는 모자 번호. */
+export const ADMIRAL_HAT_CODE: Readonly<Record<WorldAdmiralHat, number>> = {
+  admiral: 0,
+  crown: 1,
+  explorer: 2,
+  none: 3,
+  flower_crown: 4,
+};
 
+export const ADMIRAL_CAPE_CODE: Readonly<Record<WorldAdmiralCape, number>> = {
+  starlight: 0,
+  hero: 1,
+  forest: 2,
+  none: 3,
+  aurora: 4,
+};
+
+/** 몽글이·퀘이커의 작은 아바타가 쓰는 모자 번호. */
 export const MONGLE_HAT_CODE: Readonly<Record<Exclude<EffectiveCommodoreHat, null>, number>> = {
   admiral: 0,
   crown: 1,
@@ -23,7 +34,8 @@ export function resolveMongleHatCode(hat: EffectiveCommodoreHat | null | undefin
   return MONGLE_HAT_CODE[hat] ?? -1;
 }
 
-const HAT_SDF_HELPERS_GLSL = /* glsl */ `
+/** 몽글이·퀘이커의 작은 아바타가 쓰는 선물 모자와 산타 모자. */
+export const PORTRAIT_HATS_GLSL = /* glsl */ `
 vec2 foldAvatarPetal(vec2 p) {
   const vec2 n72 = vec2(-0.9510565, 0.3090170);
   const vec2 n36 = vec2(-0.5877853, 0.8090170);
@@ -92,7 +104,7 @@ vec2 mapAvatarHats(vec2 res, vec3 hatOrigin, float sMin, int hatCode) {
   } else if (hatCode == 2) {
     vec3 epHat = hatOrigin - vec3(0.0, 0.01, 0.0);
     epHat.yz = rot2(-0.12) * epHat.yz;
-    float brim = sdEllipsoid(epHat - vec3(0.0, -0.04, 0.02), vec3(0.66, 0.055, 0.62));
+    float brim = sdEllipsoid(epHat - vec3(0.0, -0.04, 0.02), ${EXPLORER_BRIM.portrait});
     float dome = sdEllipsoid(epHat - vec3(0.0, 0.14, 0.0), vec3(0.39, 0.23, 0.37));
     float leather = smin(brim, dome, 0.045);
     res = opU(res, vec2(leather * sMin, 11.0));
@@ -172,7 +184,48 @@ vec2 mapAvatarSantaHat(vec2 res, vec3 hatOrigin, float sMin, float t) {
 }
 `;
 
-const QUAKER_DEFAULT_CAP_BLOCK = `  vec3 cp = pq - vec3(0.0, 0.41, 0.0);
+/** 눈 오는 날의 산타 모자. 모양은 작은 아바타와 같고, 걸을 때 함께 흔들린다. */
+export const ACTOR_SANTA_HAT_GLSL = /* glsl */ `// 눈 날씨 사령관 전용 산타 모자(mId == 17: 진홍 벨벳 고깔, mId == 18: 푹신한 흰 털 테두리·방울):
+// 몸 원형(모양·색)·가슴/목 휘장·측면 별빛 참을 건드리지 않고 머리 위 기존 모자만 눈 날씨 동안 임시 교체한다.
+vec2 mapSantaHat(vec2 res, vec3 hatOrigin, float hb, float sMin, float t, float pop) {
+  float pScale = max(pop, 0.05);
+  vec3 sp = (hatOrigin - vec3(0.0, hb, 0.0)) / pScale;
+  sp.yz = rot2(-0.14 - hb * 0.58) * sp.yz;
+  sp.xy = rot2(-0.08) * sp.xy;
+
+  // 머리 곡면을 푹신하게 감싸는 흰 털 테두리 링 (mId == 18)
+  float rEll = length(sp.xz / vec2(0.365, 0.345));
+  float aTrim = atan(sp.z, rEll > 1e-5 ? sp.x : 1.0);
+  float puff = (sin(aTrim * 8.0) * 0.008 + cos(aTrim * 5.0 + 1.1) * 0.006) * min(rEll, 1.0);
+  // 안쪽은 얇은 흰 안감으로 닫아 고깔 밑면이 머리와 털 테두리 사이로 비치지 않게 한다.
+  vec2 qTrim = vec2(max((rEll - 1.0) * 0.355, -0.060), sp.y - 0.015 - puff * 0.22);
+  float trimRing = (length(qTrim) - (0.094 + puff * 0.62)) * 0.84;
+
+  // 오른쪽 뒤로 부드럽게 꺾여 내려오는 진홍 벨벳 고깔 (mId == 17)
+  float sway = sin(t * 2.4) * 0.016;
+  vec3 peak = vec3(0.11 + sway * 0.4, 0.367, -0.04);
+  vec3 tip = vec3(0.40 + sway, 0.23 - hb * 0.24, -0.10);
+  float coneLower = sdRoundCone(sp, vec3(0.0, 0.04, 0.0), peak, 0.335, 0.174);
+  float coneTail = sdRoundCone(sp, peak, tip, 0.152, 0.062);
+  float cone = max(smin(coneLower, coneTail, 0.118), 0.015 - sp.y);
+
+  // 고깔 끝에 달린 동그란 흰 털 방울 (mId == 18)
+  vec3 pomPos = vec3(0.45 + sway * 1.25, 0.19 - hb * 0.30, -0.11);
+  // 구면 여섯 방향으로 이어지는 솜방울. 경도에만 매달린 주름이 위아래 극점에서 뾰족하게 모이지 않게 한다.
+  vec3 dp = sp - pomPos;
+  vec3 dp2 = dp * dp;
+  float r2 = dot(dp, dp);
+  float puff6 = dot(dp2, dp2) / max(r2 * r2, 1e-6);
+  float pom = sqrt(r2) - (0.101 + 0.012 * puff6);
+
+  res = opU(res, vec2(cone * pScale * sMin, 17.0));
+  res = opU(res, vec2(min(trimRing, pom) * pScale * sMin, 18.0));
+  return res;
+}`;
+
+/** 선물 모자가 없는 퀘이커 사령관의 기본 모자. 아바타는 흰 제독모, 걸어 다니는 몸은 약모를 쓴다. */
+export const QUAKER_DEFAULT_CAP_GLSL = {
+  portrait: /* glsl */ `  vec3 cp = pq - vec3(0.0, 0.41, 0.0);
   cp.yz = rot2(-0.14) * cp.yz;
 
   float saucer = sdEllipsoid(cp - vec3(0.0, 0.17, -0.02), vec3(0.55, 0.165, 0.49));
@@ -197,102 +250,73 @@ const QUAKER_DEFAULT_CAP_BLOCK = `  vec3 cp = pq - vec3(0.0, 0.41, 0.0);
   float btnL    = sdSphere(cp - vec3(-0.25, -0.04, 0.35), 0.030);
   float btnR    = sdSphere(cp - vec3( 0.25, -0.04, 0.35), 0.030);
   float dBrass  = min(min(min(ancStem, ancBar), min(ancArcL, ancArcR)), min(cord, min(btnL, btnR)));
-  res = opU(res, vec2(dBrass * sMin, 4.0));`;
+  res = opU(res, vec2(dBrass * sMin, 4.0));`,
+  actor: /* glsl */ `// 진급 퀘이커 사령관 전용 약모(Garrison / Side Cap — uHat == 5):
+// 제독의 넓은 흰 해군 제독모(uHat == 0)와 실루엣·색상 모두 뚜렷이 구분되는 날렵한 비스듬 약모 + 3종별 모자 포인트.
+vec2 mapCommanderGarrisonCap(vec2 res, vec3 hatOrigin, float hb, float sMin) {
+  vec3 gp = hatOrigin - vec3(0.0, 0.015 + hb, 0.0);
+  gp.yz = rot2(-0.10 - hb * 0.55) * gp.yz;
+  gp.xy = rot2(-0.18) * gp.xy;
 
-const QUAKER_HAT_SWITCH_BLOCK = `  if (uHat == 6) {
-    res = mapAvatarSantaHat(res, pq - vec3(0.0, 0.39, 0.0), sMin, t);
-  } else if (uHat >= 0 && uHat != 3) {
-    res = mapAvatarHats(res, pq - vec3(0.0, 0.41, 0.0), sMin, uHat);
-  } else if (uHat < 0) {
-${QUAKER_DEFAULT_CAP_BLOCK}
-  }`;
+  float zN = clamp(gp.z / 0.41, -1.0, 1.0);
+  float capW = mix(0.245, 0.082, zN * zN);
+  float archY = 0.075 + 0.036 * gp.z - 0.085 * gp.z * gp.z;
+  float crease = 0.034 * exp(-gp.x * gp.x * 44.0) * smoothstep(-0.01, 0.11, gp.y);
+  float capBody = sdEllipsoid(vec3(gp.x, gp.y - archY + crease, gp.z), vec3(max(capW, 0.072), 0.140, 0.415)) * 0.78;
 
-const MONGLE_ROLE_BLOCK = `  vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
-  if (uMini == 0) {
-    if (uRole == 0) {`;
+  // 접힌 측면 커프(약모 특유의 곡선 띠)
+  float cuffY = 0.014 + 0.022 * gp.z - 0.052 * gp.z * gp.z;
+  float cuff = sdEllipsoid(vec3(gp.x, gp.y - cuffY, gp.z), vec3(capW + 0.034, 0.068, 0.422)) * 0.78;
+  float capShell = smin(capBody, cuff, 0.026);
+  res = opU(res, vec2(capShell * sMin, 15.0));
 
-const MONGLE_HAT_AND_ROLE_BLOCK = `  vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
-  if (uHat == 6) {
-    float topY = shapeCrownY(uShape);
-    res = mapAvatarSantaHat(res, q - vec3(0.0, topY - 0.04, 0.0), sMin, t);
-  } else if (uHat >= 0 && uHat != 3) {
-    float topY = shapeCrownY(uShape);
-    float giftY = (uHat == 1) ? (topY + 0.01) : ((uHat == 4) ? (topY - 0.01) : (topY - 0.03));
-    res = mapAvatarHats(res, q - vec3(0.0, giftY, 0.0), sMin, uHat);
+  // 접힌 커프 상단을 따라 앞·옆·뒤로 이어지는 은은한 샴페인 골드 파이핑
+  vec2 pipeXZ = gp.xz / vec2(capW + 0.005, 0.411);
+  float pipeR = (length(pipeXZ) - 1.0) * 0.21;
+  float pipeH = gp.y - (cuffY + 0.038);
+  float piping = length(vec2(pipeR, pipeH)) - 0.013;
+  res = opU(res, vec2(piping * sMin, 4.0));
+
+  if (uQuaker == 1) {
+    // 토리: 약모 좌측 접힘선에 꽂은 에메랄드 쌍잎 장식 + 작은 금핀 (선물 모자 교체 시 함께 수납)
+    vec3 lp1 = gp - vec3(-0.22, 0.075, 0.13);
+    lp1.xy = rot2(0.56) * lp1.xy;
+    lp1.yz = rot2(-0.32) * lp1.yz;
+    vec3 lp2 = gp - vec3(-0.23, 0.045, 0.02);
+    lp2.xy = rot2(0.82) * lp2.xy;
+    lp2.yz = rot2(0.28) * lp2.yz;
+    float leaves = min(
+      sdEllipsoid(lp1, vec3(0.032, 0.115, 0.052)),
+      sdEllipsoid(lp2, vec3(0.028, 0.095, 0.046))
+    );
+    float clasp = sdSphere(gp - vec3(-0.235, 0.028, 0.10), 0.024);
+    res = opU(res, vec2(leaves * sMin, 16.0));
+    res = opU(res, vec2(clasp * sMin, 4.0));
+  } else if (uQuaker == 2) {
+    // 보리: 약모 우측 전면 금빛 사령관 셰브론 + 후면 금빛 포인트 핀
+    vec3 bp = gp - vec3(0.185, 0.055, 0.18);
+    bp.xz = rot2(-0.46) * bp.xz;
+    bp.x = abs(bp.x);
+    float chevron = sdCapsule(bp, vec3(0.048, -0.022, 0.0), vec3(0.0, 0.024, 0.0), 0.012);
+    float rearPin = sdSphere(gp - vec3(0.0, 0.055, -0.405), 0.028);
+    res = opU(res, vec2(min(chevron, rearPin) * sMin, 4.0));
+  } else {
+    // 도리: 약모 좌측 전면 하늘빛 리본 윙 배지 + 작은 금핀
+    vec3 dp = gp - vec3(-0.185, 0.055, 0.18);
+    dp.xz = rot2(0.46) * dp.xz;
+    float wing = sdEllipsoid(dp, vec3(0.072, 0.026, 0.020));
+    float dotPin = sdSphere(dp - vec3(0.0, 0.0, 0.018), 0.020);
+    res = opU(res, vec2(wing * sMin, 16.0));
+    res = opU(res, vec2(dotPin * sMin, 4.0));
   }
-  if (uMini == 0) {
-    if (uRole == 0 && (uHat < 0 || uHat == 3 || uHat == 6)) {`;
-
-const EXTRA_HAT_MATERIALS_GLSL = `  } else if (matId == 11) {
-    vec3 base = toLinear(vec3(0.45, 0.28, 0.16));
-    float spec = pow(max(dot(N, H1), 0.0), 18.0);
-    return (base * (0.34 + 0.80 * wrap) + vec3(0.75, 0.60, 0.42) * spec * 0.18 + vec3(0.32, 0.20, 0.10) * fres * 0.16) * ao;
-  } else if (matId == 12) {
-    vec3 base = toLinear(vec3(0.28, 0.62, 0.30));
-    return (base * (0.36 + 0.78 * wrap) + vec3(0.55, 0.88, 0.50) * fres * 0.20) * ao;
-  } else if (matId == 13) {
-    vec3 base = toLinear(vec3(0.22, 0.48, 0.24));
-    return (base * (0.36 + 0.76 * wrap) + vec3(0.42, 0.74, 0.40) * fres * 0.18) * ao;
-  } else if (matId == 14) {
-    vec3 base = toLinear(vec3(0.98, 0.78, 0.86));
-    return (base * (0.38 + 0.78 * wrap) + vec3(1.0, 0.92, 0.96) * fres * 0.22) * ao;
-  } else if (matId == 17) {
-    vec3 base = toLinear(vec3(0.84, 0.12, 0.16));
-    return (base * (0.32 + 0.82 * wrap) + vec3(1.0, 0.35, 0.38) * fres * 0.30) * ao;
-  } else if (matId == 18) {
-    vec3 base = toLinear(vec3(0.97, 0.97, 0.99));
-    return (base * (0.42 + 0.72 * wrap) + vec3(1.0) * fres * 0.24) * ao;
-  } else if (matId == 9) {`;
-
-function replaceRequired(source: string, target: string, replacement: string, label: string): string {
-  if (!source.includes(target)) {
-    throw new Error(`mongle-3d-hat-glsl: missing anchor (${label})`);
-  }
-  return source.replace(target, replacement);
-}
-
-/**
- * `mongle-3d-glsl.ts`의 프래그먼트 셰이더에 `uHat` 유니폼과 모자 SDF·재질을 합성한다.
- */
-export function buildHatFragSrc(isQuaker: boolean): string {
-  let src = buildFragSrc(isQuaker);
-  src = replaceRequired(
-    src,
-    "uniform int   uRole;      // 0=commodore, 1=commander, 2=member",
-    "uniform int   uRole;      // 0=commodore, 1=commander, 2=member\nuniform int   uHat;       // -1=default, 0=admiral, 1=crown, 2=explorer, 3=none, 4=flower_crown, 6=santa",
-    "uHat uniform",
-  );
-  src = replaceRequired(
-    src,
-    "vec2 mapStateBadge(",
-    `${HAT_SDF_HELPERS_GLSL}\nvec2 mapStateBadge(`,
-    "hat helpers",
-  );
-  src = replaceRequired(
-    src,
-    QUAKER_DEFAULT_CAP_BLOCK,
-    QUAKER_HAT_SWITCH_BLOCK,
-    "quaker hat switch",
-  );
-  src = replaceRequired(
-    src,
-    MONGLE_ROLE_BLOCK,
-    MONGLE_HAT_AND_ROLE_BLOCK,
-    "mongle hat switch",
-  );
-  src = replaceRequired(
-    src,
-    "  } else if (matId == 9) {",
-    EXTRA_HAT_MATERIALS_GLSL,
-    "hat materials",
-  );
-  return src;
-}
+  return res;
+}`,
+} as const;
 
 /**
  * 제독 4종 착용 모자(`admiral`, `crown`, `explorer`, `flower_crown`) 공용 3D SDF GLSL 조각.
  *
- * `mongle-actor-rig.ts`(더 월드·컴패니언)와 `admiral-3d-glsl.ts`(콘솔 제독 아바타)가 공유한다.
+ * `actor-glsl.ts`(더 월드·컴패니언)와 `admiral-glsl.ts`(콘솔 제독 아바타)가 공유한다.
  * 납작한 타원체(바이저·챙·깃털·테두리)는 바깥 영역에서 `sdEllipsoid`가 거리를 과소평가해
  * 호버 아웃라인이나 후광에 띠·줄무늬 아티팩트가 생기므로, 바운딩 박스 하한(`sdFlatEllipsoid`)으로
  * 표면 형상은 그대로 유지하면서 원거리 거리를 보정한다.
@@ -380,7 +404,7 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     // 탐험가 챙모자 (Explorer Hat + 2차 바운스)
     vec3 epHat = hatOrigin - vec3(0.0, 0.01 + hb, 0.0);
     epHat.yz = rot2(-0.12 - hb * 0.65) * epHat.yz;
-    float brim = sdFlatEllipsoid(epHat - vec3(0.0, -0.04, 0.02), vec3(0.68, 0.055, 0.64));
+    float brim = sdFlatEllipsoid(epHat - vec3(0.0, -0.04, 0.02), ${EXPLORER_BRIM.actor});
     float dome = sdEllipsoid(epHat - vec3(0.0, 0.14, 0.0), vec3(0.39, 0.23, 0.37));
     float leather = smin(brim, dome, 0.045);
     res = opU(res, vec2(leather * sMin, 8.0));

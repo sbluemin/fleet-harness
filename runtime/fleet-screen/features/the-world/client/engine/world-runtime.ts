@@ -90,7 +90,7 @@ import {
   type WorldWorkTicker,
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { PLUSH_VIVID_TONES } from "../../../character/look/mongle-glsl.js";
+import { PLUSH_VIVID_TONES } from "../../../character/look/mongle-palette.js";
 import {
   applyActorConversingOverrideInto,
   computeActorLiftInto,
@@ -155,9 +155,8 @@ import {
   createMongleActorRig,
   releaseSharedMongleRigResources,
   type MongleActorRig,
-  type WorldAnimMode,
-  type WorldExpression,
 } from "../../../character/actor/mongle-actor-rig.js";
+import type { WorldAnimMode, WorldExpression } from "../../../character/motion/actor-motion.js";
 import {
   createPlayerAndCameraController,
   type CameraFocusFraming,

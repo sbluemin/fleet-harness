@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  ADMIRAL_IDLE_TRICKS,
-  ADMIRAL_TRICK_DURATION_MS,
-  computeAdmiralRig,
-  createEmptyAdmiralRig,
-} from "../look/admiral-glsl.js";
+import { ADMIRAL_IDLE_TRICKS, ADMIRAL_TRICK_DURATION_MS, computeAdmiralRig, createEmptyAdmiralRig } from "../motion/admiral-portrait-motion.js";
 import type { Admiral3DSpec } from "../portrait/admiral-renderer.js";
 
 type Renderer = typeof import("../portrait/admiral-renderer.js");

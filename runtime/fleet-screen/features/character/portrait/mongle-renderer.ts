@@ -25,9 +25,9 @@ import {
   PITCH,
   POSE_TRANSITION_MS,
   YAW,
-  VERT_SRC,
-} from "../look/mongle-glsl.js";
-import { buildHatFragSrc, resolveMongleHatCode } from "../look/hat-glsl.js";
+} from "../look/mongle-palette.js";
+import { buildFragSrc, VERT_SRC } from "../look/mongle-glsl.js";
+import { resolveMongleHatCode } from "../look/hat-glsl.js";
 import {
   buildSheet,
   canPlaySheet,
@@ -47,6 +47,23 @@ import {
   type SheetShadow,
 } from "@fleet-console/ui/frame-sheet";
 import { onHiddenRest } from "@fleet-console/ui/hidden-rest";
+import {
+  ATLAS_GRANULE,
+  ATLAS_MAX_SIZE,
+  EVERY_FRAME,
+  LINK_POLL_MS,
+  MIN_INTERSECTION,
+  RAF_CHAIN_MS,
+  SHEET_FULL_FPS,
+  SMALL_IDLE_PACING,
+  STEPPED_ACTIVE_PACING,
+  STEPPED_IDLE_PACING,
+  WAKE_EARLY_MS,
+  type FramePacing,
+  type GlSurface,
+  type NextDue,
+  type ParallelShaderCompileExt,
+} from "./render-budget.js";
 import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop.js";
 
 /**
@@ -64,35 +81,14 @@ import { mongleLoopSec, withLoopedRhythm } from "./mongle-loop.js";
  * 바뀌는 동안만 다시 직접 그린다. 직접 그릴 때도 시트와 같은 바퀴로 움직여 바꿔 끼우는 순간이 이어진다.
  */
 
-/**
- * 그리기 박자. `gate` 는 rAF 가 이어질 때 그릴지 고르는 최소 간격, `period` 는 타이머로 재울 때 깨울 목표 간격이다.
- * 가벼운 모션 등급은 gate 를 목표(30·10fps)보다 몇 ms 짧게 잡아 60·120Hz rAF 의 2·4번째(6·12번째) 프레임에 정확히 그리게 하고 —
- * 딱 맞추면 타임스탬프 흔들림으로 한 프레임씩 밀려 20fps·8fps 로 떨어진다 — 타이머로 깬 프레임은 목표 시각에 닿은 것으로
- * 본다(`anchored`). Chrome 은 쉬던 컴포지터에 rAF 를 청하면 지난 vsync 타임스탬프로 곧바로 부르므로, 타임스탬프만 보면 깬
- * 프레임이 늘 헛걸음한다. 부드러운 모드의 작은 대기 아바타는 예전 박자(타임스탬프가 34ms 를 넘긴 첫 프레임)를 그대로 지킨다.
- */
-interface FramePacing {
-  readonly gate: number;
-  readonly period: number;
-  readonly anchored: boolean;
-}
-
-const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
-const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
-const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
-const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 1000 / 30, anchored: false };
-
 const CALLING_STATES: ReadonlySet<MongleState> = new Set(["awaiting", "decision", "review", "error"]);
 
 const VERT_SRC_LOOPED = withLoopedRhythm(VERT_SRC);
-const FRAG_SRC_MONGLE = withLoopedRhythm(buildHatFragSrc(false));
-const FRAG_SRC_QUAKER = withLoopedRhythm(buildHatFragSrc(true));
+const FRAG_SRC_MONGLE = withLoopedRhythm(buildFragSrc(false));
+const FRAG_SRC_QUAKER = withLoopedRhythm(buildFragSrc(true));
 
 /** 이만큼 같은 모습이면 시트를 만든다. 도구가 잇따라 바뀌는 동안 시트를 헛되이 만들지 않게 한다. */
 const SHEET_SETTLE_MS = 1500;
-/** 매 프레임 그리는 모습의 시트가 초당 넘기는 장수. */
-const SHEET_FULL_FPS = 120;
-
 export interface Mongle3DSpec {
   readonly baseId: number;
   readonly shape: MongleShape;
@@ -149,10 +145,6 @@ interface Uniforms {
   readonly uLoopMix: WebGLUniformLocation | null;
 }
 
-interface ParallelShaderCompileExt {
-  readonly COMPLETION_STATUS_KHR: number;
-}
-
 type ProgramSlot =
   | { readonly status: "linking"; readonly program: WebGLProgram; readonly vs: WebGLShader; readonly fs: WebGLShader }
   | { readonly status: "ready"; readonly program: WebGLProgram; readonly uniforms: Uniforms }
@@ -183,8 +175,6 @@ interface MountedAvatar {
   /** 이 모습의 시트는 상한을 넘어 만들지 않기로 했다. */
   rejectedSheet: string | null;
 }
-
-type GlSurface = HTMLCanvasElement | OffscreenCanvas;
 
 interface SharedEngine {
   surface: GlSurface;
@@ -268,14 +258,7 @@ export interface MongleRenderStats {
   sheetFrames: number;
 }
 
-const ATLAS_MAX_SIZE = 1024;
-const ATLAS_GRANULE = 64;
 const ATLAS_SHRINK_AFTER_MS = 2000;
-/** 간격으로 쉬는 아바타만 남았을 때 타이머로 재우고, 목표 시각보다 이만큼 일찍 깨워 rAF 콜백 지연을 흡수한다. */
-const WAKE_EARLY_MS = 4;
-/** 부드러운 모드 박자: 남은 시간이 이보다 짧으면 타이머 없이 rAF 로 이어 간다(60Hz 한 프레임 남짓). */
-const RAF_CHAIN_MS = 20;
-
 let engine: SharedEngine | null = null;
 let engineUnavailable = false;
 let rafId: number | null = null;
@@ -308,9 +291,6 @@ let scrollerEntriesCache = new WeakMap<Element, { readonly version: number; read
 const FROZEN_SPRITE_CACHE_LIMIT = 64;
 const frozenSprites = new Map<string, HTMLCanvasElement>();
 const EMPTY_MOUNTED_ENTRIES: readonly MountedAvatar[] = [];
-/** 가장자리만 닿은 면적 0과 실제 진입을 구분할 최소 교차 비율. */
-const MIN_INTERSECTION = 0.000001;
-
 /** 불투명 상위 표면이 완전히 덮은 레이어(`data-avatar-occluded="true"`)나 투명해진 inert 레이어 아래에서는 그리지 않는다. */
 export function isCanvasHiddenByLayer(canvas: HTMLCanvasElement): boolean {
   if (typeof document === "undefined" || (canvas.ownerDocument && canvas.ownerDocument !== document)) return false;
@@ -636,8 +616,6 @@ function ensureDocumentObservers(): void {
     );
   }
 }
-
-const LINK_POLL_MS = 40;
 
 function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uniforms {
   return {
@@ -1222,12 +1200,6 @@ function chainFrame(frameTime: number): void {
   if (rafId !== null) return;
   requestFrame();
   if (rafId !== null) chainedFrom = frameTime;
-}
-
-/** 다음 그릴 때까지 남은 시간(프레임 타임스탬프 기준). `gate` 는 rAF 로 이어 갈 때, `target` 은 타이머로 깨울 때 쓴다. */
-interface NextDue {
-  gate: number;
-  target: number;
 }
 
 /**

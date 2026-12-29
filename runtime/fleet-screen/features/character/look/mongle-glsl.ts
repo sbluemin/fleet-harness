@@ -1,24 +1,12 @@
-// Generated from assets/mongle by scripts/sync-mongle.mts. Do not edit.
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-
-export type MongleRgb = readonly [number, number, number];
-export const ACTIVITY_CYCLE_MS: Readonly<Record<MongleActivity | "default", number>> = {"default":1400,"think":1600,"read":2400,"edit":1200,"run":1400,"fetch":1600,"delegate":1600,"text":1600,"compact":1600,"background":2800};
-export const FLEET_PASTEL_TONES: Readonly<Record<IdentityTone, MongleRgb>> = {"crimson":[0.89,0.6,0.57],"amber":[0.94,0.78,0.55],"moss":[0.67,0.84,0.61],"teal":[0.58,0.84,0.81],"cerulean":[0.58,0.78,0.93],"indigo":[0.68,0.69,0.92],"plum":[0.84,0.68,0.87],"rose":[0.92,0.66,0.76]};
-export const HOLD_MS = 1200 as const;
-export const MAX_GL_SIZE = 320 as const;
-export const MONGLE_ACTIVITY_CODE: Readonly<Record<MongleActivity, number>> = {"think":1,"read":2,"edit":3,"run":4,"fetch":5,"delegate":6,"text":7,"compact":8,"background":9};
-export const MONGLE_ROLE_CODE: Readonly<Record<MongleRole, number>> = {"commodore":0,"commander":1,"member":2};
-export const MONGLE_SHAPE_CODE: Readonly<Record<MongleShape, number>> = {"bang":0,"gureum":1,"tteok":2,"kong":3,"mul":4,"kkot":5,"dol":6,"sat":7,"egg":8,"mandu":9};
-export const MONGLE_STATE_CODE: Readonly<Record<MongleState, number>> = {"idle":0,"running":1,"awaiting":2,"decision":3,"review":4,"unseen":5,"done":6,"ended":7,"error":8,"fresh":9};
-export const PHASE_STEP = 1.73 as const;
-export const PITCH = 0.06 as const;
-export const PLUSH_VIVID_TONES: Readonly<Record<IdentityTone, MongleRgb>> = {"crimson":[0.96,0.24,0.3],"amber":[0.99,0.67,0.14],"moss":[0.1,0.84,0.36],"teal":[0.1,0.8,0.76],"cerulean":[0.14,0.68,0.99],"indigo":[0.4,0.42,0.99],"plum":[0.94,0.3,0.82],"rose":[0.99,0.36,0.64]};
-export const POSE_TRANSITION_MS = 380 as const;
-export const QUAKER_MORPH_CODE: Readonly<Record<QuakerMorph, number>> = {"tori":1,"bori":2,"dori":3};
-export const QUAKER_PASTEL_TONES: Readonly<Record<QuakerMorph, MongleRgb>> = {"tori":[0.67,0.84,0.61],"bori":[0.89,0.6,0.57],"dori":[0.58,0.78,0.93]};
-export const TEMPO = [1,0.92,1.07,0.96,1.11,0.89,1.03,0.94,1.09,0.98,1.05,0.9,1.12,0.95,1.01,0.97,1.04,0.93] as const;
-export const YAW = -0.24 as const;
+import {
+  OP_UNION_GLSL,
+  QUAKER_BODY_GLSL,
+  QUAKER_COAT_GLSL,
+  THOUGHT_BUBBLE_GLSL,
+  TO_LINEAR_GLSL,
+} from "./body-glsl.js";
+import { PORTRAIT_HATS_GLSL, QUAKER_DEFAULT_CAP_GLSL } from "./hat-glsl.js";
+import { COMMODORE_MARK, QUAKER_BLUSH_SIZE } from "./surface-values.js";
 
 /**
  * 몽글·진급 퀘이커 3D 아바타 공용 정점 셰이더(GLSL ES 3.00).
@@ -494,8 +482,7 @@ void main() {
 /**
  * 몽글·진급 퀘이커 3D 아바타 공용 프래그먼트 셰이더(GLSL ES 3.00) 및 SDF 조형 원천.
  *
- * `MONGLE_SDF_MATH_GLSL`·`MONGLE_BODY_GLSL`은 기존 `@fleet-console/ui/mongle-3d-glsl` 원문을
- * 한 글자도 바꾸지 않고 유지하며, `buildFragSrc`는 정점 단계(`vertex.ts`)에서 계산된
+ * `MONGLE_SDF_MATH_GLSL`·`MONGLE_BODY_GLSL`은 걸어 다니는 몸도 함께 쓴다. `buildFragSrc`는 정점 단계(`VERT_SRC`)에서 계산된
  * `uRig0..3`과 소품·배지 전이 파라미터를 `flat in`으로 받는다.
  */
 
@@ -682,7 +669,7 @@ float shapeCrownY(int shp) {
   return 0.61;
 }
 
-vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+${OP_UNION_GLSL}
 `;
 
 /**
@@ -714,6 +701,7 @@ uniform int   uActivity;  // 0=def,1=think,2=read,3=edit,4=run,5=fetch,6=delegat
 uniform int   uPrevState;
 uniform int   uPrevActivity;
 uniform int   uRole;      // 0=commodore, 1=commander, 2=member
+uniform int   uHat;       // -1=default, 0=admiral, 1=crown, 2=explorer, 3=none, 4=flower_crown, 6=santa
 uniform int   uMini;      // 1 = mini tier (<=12px, simple squish without props/badges)
 uniform int   uStatic;    // 1 = frozen resting pose (reduced-motion / still transcript marker)
 uniform int   uLightBg;   // 1 = light theme ambient lift
@@ -771,18 +759,9 @@ AnimRig unpackAnimRig() {
 }
 
 #if IS_QUAKER == 1
-float sdQuakerBody(vec3 p) {
-  vec3 pq = p - vec3(0.0, 0.08, 0.0);
-  float head = sdSphere(pq - vec3(0.0, -0.05, 0.0), 0.50);
-  float chL  = sdSphere(pq - vec3(-0.22, -0.21, 0.13), 0.27);
-  float chR  = sdSphere(pq - vec3( 0.22, -0.21, 0.13), 0.27);
-  float bust = sdEllipsoid(pq - vec3(0.0, -0.54, -0.03), vec3(0.42, 0.32, 0.36));
-  float d = smin(head, smin(chL, chR, 0.16), 0.18);
-  d = smin(d, bust, 0.16);
-  return d;
-}
+${QUAKER_BODY_GLSL}
 
-vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+${OP_UNION_GLSL}
 #else
 ${MONGLE_BODY_GLSL}
 #endif
@@ -816,13 +795,7 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
 #endif
 }
 
-float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
-  if (cyc < inA || cyc > outB) return 0.0;
-  float popIn = smoothstep(inA, inB, cyc);
-  float elastic = popIn + sin(popIn * 3.1415926) * bounceAmp * (1.0 - smoothstep(inB, inB + 0.09, cyc));
-  float shrinkOut = 1.0 - smoothstep(outA, outB, cyc);
-  return max(0.0, elastic * shrinkOut);
-}
+${THOUGHT_BUBBLE_GLSL}
 
 #if IS_QUAKER == 1
 vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int activity, float propScale) {
@@ -976,6 +949,7 @@ vec2 mapActivityProps(vec2 res, vec3 q, float sMin, float t, int state, int acti
 }
 #endif
 
+${PORTRAIT_HATS_GLSL}
 vec2 mapStateBadge(vec2 res, vec3 p, float t, int state, float propScale) {
   if (propScale <= 0.02) return res;
   float ps = clamp(propScale, 0.02, 1.2);
@@ -1033,32 +1007,13 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   float dBeak = sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin;
   res = opU(res, vec2(dBeak, 6.0));
 
-  vec3 cp = pq - vec3(0.0, 0.41, 0.0);
-  cp.yz = rot2(-0.14) * cp.yz;
-
-  float saucer = sdEllipsoid(cp - vec3(0.0, 0.17, -0.02), vec3(0.55, 0.165, 0.49));
-  float crest  = sdEllipsoid(cp - vec3(0.0, 0.22,  0.22), vec3(0.26, 0.12,  0.22));
-  float crown  = smin(saucer, crest, 0.10);
-  res = opU(res, vec2(crown * sMin, 3.0));
-
-  float band = sdEllipsoid(cp - vec3(0.0, -0.015, 0.0), vec3(0.45, 0.092, 0.42));
-  res = opU(res, vec2(band * sMin, 5.0));
-
-  vec3 vp = cp - vec3(0.0, -0.095, 0.30);
-  vp.yz = rot2(0.24) * vp.yz;
-  float visor = sdEllipsoid(vp, vec3(0.30, 0.040, 0.185));
-  res = opU(res, vec2(visor * sMin, 2.0));
-
-  vec3 ap = cp - vec3(0.0, 0.055, 0.435);
-  float ancStem = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(0.0, 0.055, 0.0), 0.017);
-  float ancBar  = sdCapsule(ap, vec3(-0.044, 0.02, 0.0), vec3(0.044, 0.02, 0.0), 0.014);
-  float ancArcL = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3(-0.058, -0.022, -0.01), 0.016);
-  float ancArcR = sdCapsule(ap, vec3(0.0, -0.055, 0.0), vec3( 0.058, -0.022, -0.01), 0.016);
-  float cord    = sdCapsule(cp - vec3(0.0, -0.058, 0.41), vec3(-0.24, 0.018, -0.06), vec3(0.24, 0.018, -0.06), 0.017);
-  float btnL    = sdSphere(cp - vec3(-0.25, -0.04, 0.35), 0.030);
-  float btnR    = sdSphere(cp - vec3( 0.25, -0.04, 0.35), 0.030);
-  float dBrass  = min(min(min(ancStem, ancBar), min(ancArcL, ancArcR)), min(cord, min(btnL, btnR)));
-  res = opU(res, vec2(dBrass * sMin, 4.0));
+  if (uHat == 6) {
+    res = mapAvatarSantaHat(res, pq - vec3(0.0, 0.39, 0.0), sMin, t);
+  } else if (uHat >= 0 && uHat != 3) {
+    res = mapAvatarHats(res, pq - vec3(0.0, 0.41, 0.0), sMin, uHat);
+  } else if (uHat < 0) {
+${QUAKER_DEFAULT_CAP_GLSL.portrait}
+  }
 
   if (uMini == 0) {
     for (int k = min(uLoopZero, 0); k < 2; k++) {
@@ -1071,12 +1026,20 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   }
 #else
   vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
+  if (uHat == 6) {
+    float topY = shapeCrownY(uShape);
+    res = mapAvatarSantaHat(res, q - vec3(0.0, topY - 0.04, 0.0), sMin, t);
+  } else if (uHat >= 0 && uHat != 3) {
+    float topY = shapeCrownY(uShape);
+    float giftY = (uHat == 1) ? (topY + 0.01) : ((uHat == 4) ? (topY - 0.01) : (topY - 0.03));
+    res = mapAvatarHats(res, q - vec3(0.0, giftY, 0.0), sMin, uHat);
+  }
   if (uMini == 0) {
-    if (uRole == 0) {
-      vec3 sp = q - vec3(-0.56, 0.54, 0.22);
+    if (uRole == 0 && (uHat < 0 || uHat == 3 || uHat == 6)) {
+      vec3 sp = q - ${COMMODORE_MARK.portrait.at};
       sp.yz = rot2(0.08) * sp.yz;
       sp.xz = rot2(-0.18) * sp.xz;
-      float plate = sdEllipsoid(sp, vec3(0.185, 0.185, 0.068));
+      float plate = sdEllipsoid(sp, ${COMMODORE_MARK.portrait.size});
       res = opU(res, vec2(plate * sMin, 4.0));
     } else if (uRole == 1) {
       float topY = shapeCrownY(uShape);
@@ -1165,8 +1128,8 @@ FaceSample sampleFace(vec3 q, vec3 norLocal, AnimRig rig) {
   }
 
   if (uQuaker != 2 && uState != 7 && uState != 9) {
-    float bL = length((pq.xy - vec2(-0.29, -0.18)) / vec2(0.095, 0.058));
-    float bR = length((pq.xy - vec2( 0.29, -0.18)) / vec2(0.095, 0.058));
+    float bL = length((pq.xy - vec2(-0.29, -0.18)) / ${QUAKER_BLUSH_SIZE.portrait});
+    float bR = length((pq.xy - vec2( 0.29, -0.18)) / ${QUAKER_BLUSH_SIZE.portrait});
     f.blushMask = (1.0 - smoothstep(0.30, 1.0, min(bL, bR))) * 0.48 * frontFade;
   }
   return f;
@@ -1224,7 +1187,7 @@ FaceSample sampleFace(vec3 q, vec3 norLocal, AnimRig rig) {
 #endif
 }
 
-vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
+${TO_LINEAR_GLSL}
 
 vec3 shadePlush(vec3 p, vec3 q, vec3 N, vec3 V, vec3 baseColSRGB, float ao, AnimRig rig, bool isWing) {
   vec3 baseCol = toLinear(baseColSRGB);
@@ -1298,7 +1261,7 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
     vec3 col = mix(darkGold, gold, 0.22 + 0.88 * wrap) + vec3(1.0, 0.88, 0.56) * spec * 0.85 + gold * rim * 0.40;
 #if IS_QUAKER == 0
     if (uRole == 0) {
-      vec3 sp = q - vec3(-0.56, 0.54, 0.22);
+      vec3 sp = q - ${COMMODORE_MARK.portrait.at};
       sp.yz = rot2(0.08) * sp.yz;
       sp.xz = rot2(-0.18) * sp.xz;
       if (sp.z > 0.02) {
@@ -1320,6 +1283,25 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
   } else if (matId == 8) {
     vec3 base = toLinear(vec3(0.18, 0.92, 0.52));
     return base * (0.65 + 0.55 * ndl) + vec3(0.55, 1.0, 0.75) * (fres * 0.55 + 0.20);
+  } else if (matId == 11) {
+    vec3 base = toLinear(vec3(0.45, 0.28, 0.16));
+    float spec = pow(max(dot(N, H1), 0.0), 18.0);
+    return (base * (0.34 + 0.80 * wrap) + vec3(0.75, 0.60, 0.42) * spec * 0.18 + vec3(0.32, 0.20, 0.10) * fres * 0.16) * ao;
+  } else if (matId == 12) {
+    vec3 base = toLinear(vec3(0.28, 0.62, 0.30));
+    return (base * (0.36 + 0.78 * wrap) + vec3(0.55, 0.88, 0.50) * fres * 0.20) * ao;
+  } else if (matId == 13) {
+    vec3 base = toLinear(vec3(0.22, 0.48, 0.24));
+    return (base * (0.36 + 0.76 * wrap) + vec3(0.42, 0.74, 0.40) * fres * 0.18) * ao;
+  } else if (matId == 14) {
+    vec3 base = toLinear(vec3(0.98, 0.78, 0.86));
+    return (base * (0.38 + 0.78 * wrap) + vec3(1.0, 0.92, 0.96) * fres * 0.22) * ao;
+  } else if (matId == 17) {
+    vec3 base = toLinear(vec3(0.84, 0.12, 0.16));
+    return (base * (0.32 + 0.82 * wrap) + vec3(1.0, 0.35, 0.38) * fres * 0.30) * ao;
+  } else if (matId == 18) {
+    vec3 base = toLinear(vec3(0.97, 0.97, 0.99));
+    return (base * (0.42 + 0.72 * wrap) + vec3(1.0) * fres * 0.24) * ao;
   } else if (matId == 9) {
     vec3 base = toLinear(vec3(0.99, 0.60, 0.14));
     float spec = pow(max(dot(N, H1), 0.0), 40.0);
@@ -1333,21 +1315,7 @@ vec3 shadeSolidMat(int matId, vec3 p, vec3 q, vec3 N, vec3 V, float ao) {
 vec3 plushColorAt(vec3 q, bool isWing) {
   vec3 col = uBaseCol;
 #if IS_QUAKER == 1
-  // 진급 사령관 3종 — Fleet Pastel 팔레트
-  if (uQuaker == 1) {
-    col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
-  } else if (uQuaker == 2) {
-    col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
-  } else {
-    col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
-  }
-  vec3 pq = q - vec3(0.0, 0.08, 0.0);
-  float bibFace = 1.0 - smoothstep(0.26, 0.40, length((pq.xy - vec2(0.0, -0.23)) / vec2(0.90, 0.60)));
-  float bibChest = 1.0 - smoothstep(0.25, 0.37, length((pq.xy - vec2(0.0, -0.55)) / vec2(0.84, 0.78)));
-  float bibMask = max(bibFace, bibChest) * smoothstep(0.05, 0.26, pq.z);
-  vec3 bibCol = (uQuaker == 2) ? vec3(0.99, 0.98, 0.97) : mix(col, vec3(0.96, 0.96, 0.94), 0.78);
-  if (!isWing) col = mix(col, bibCol, bibMask);
-#else
+${QUAKER_COAT_GLSL}#else
   if (isWing) {
     col = mix(col, vec3(0.14, 0.14, 0.20), 0.16);
   }

@@ -1,5 +1,6 @@
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { computeAdmiralRig, createEmptyAdmiralRig, type AdmiralAnimRig, type ComputeAdmiralRigInput } from "../look/admiral-glsl.js";
+import { computeAdmiralRig, createEmptyAdmiralRig, type AdmiralAnimRig, type ComputeAdmiralRigInput } from "../motion/admiral-portrait-motion.js";
+import { ADMIRAL_CAPE_VALUES } from "../look/surface-values.js";
 
 /**
  * 제독의 몸짓을 정해진 시간에 한 바퀴 돌게 만든다. 박자는 그대로 두고 바퀴 끝에서만 다음 바퀴의 자세로 이어 붙인다.
@@ -57,6 +58,7 @@ function mixRig(from: AdmiralAnimRig, to: AdmiralAnimRig, k: number): AdmiralAni
 
 /** 망토와 빛의 박자도 바퀴에 정수 번 들어가게 한다. `uLoop`가 0이면 원래 박자 그대로다. 형상과 색은 그대로다. */
 export function withLoopedAdmiralRhythm(source: string): string {
+  const { rate, ratePerSpeed } = ADMIRAL_CAPE_VALUES.portrait;
   return source
     .replace(
       "uniform float uTime;",
@@ -65,6 +67,6 @@ uniform float uLoop;
 float lw(float w) { return uLoop <= 0.0 ? w : max(1.0, floor(w * uLoop / 6.28318531 + 0.5)) * 6.28318531 / uLoop; }`,
     )
     // 펄럭이는 빠르기가 순간순간 바뀌면 바퀴가 닫히지 않는다. 상태가 정한 빠르기로 고정한다.
-    .replace("sin(t * (4.2 + spd * 1.2)", "sin(t * (uLoop <= 0.0 ? 4.2 + spd * 1.2 : lw(4.2 + (uState == 1 ? 1.8 : (uState == 2 ? 2.4 : (uState == 3 ? 2.1 : 0.6))) * 1.2))")
+    .replace(`sin(t * (${rate} + spd * ${ratePerSpeed})`, `sin(t * (uLoop <= 0.0 ? ${rate} + spd * ${ratePerSpeed} : lw(${rate} + (uState == 1 ? 1.8 : (uState == 2 ? 2.4 : (uState == 3 ? 2.1 : 0.6))) * ${ratePerSpeed}))`)
     .replace(/uTime \* (\d+\.\d+)/g, "uTime * lw($1)");
 }

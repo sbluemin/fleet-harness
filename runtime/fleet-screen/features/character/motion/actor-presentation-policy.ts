@@ -1,12 +1,7 @@
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { CommodoreStatusKind } from "../../the-world/shared/commodore-status-projection.js";
-import type {
-  RoundtableParticipantActivity,
-  RoundtableSeatKind,
-} from "../../the-world/client/roundtable/roundtable-choreography-hook.js";
-import type { WorldAnimMode, WorldExpression } from "../actor/mongle-actor-rig.js";
+import type { WorldAnimMode, WorldExpression } from "./actor-motion.js";
 
 /**
  * 더 월드와 데스크톱 컴패니언이 함께 쓰는 캐릭터 연출 단일 정책 모듈.
@@ -143,7 +138,7 @@ export interface ActorPoseSurface {
  * 7. 대기 중(`idle`) → 포커스 시 `wave` + `happy`, 비포커스 시 `idle` + `normal`
  */
 export interface StandupPresentationPolicyInput {
-  readonly status: CommodoreStatusKind;
+  readonly status: "decision" | "running" | "queued" | "error" | "idle";
   readonly isFocused: boolean;
   readonly isCleared: boolean;
   readonly attentionCount: number;
@@ -207,8 +202,8 @@ export function shouldStandupActorFaceViewer(
  * 4. 경청(`activity === "listening"`) → 쿠션 의자(`seatKind === "stool"`)면 `sit` + `normal`, 외곽 입석이면 `idle` + `normal`
  */
 export interface RoundtablePresentationPolicyInput {
-  readonly activity: RoundtableParticipantActivity;
-  readonly seatKind: RoundtableSeatKind;
+  readonly activity: "speaking" | "judging" | "reacting" | "listening";
+  readonly seatKind: "stool" | "outer-ring";
   readonly isSpeakingNow?: boolean | undefined;
   readonly isReactingNow?: boolean | undefined;
   readonly reactionKind?: "wave" | "clap" | undefined;
@@ -386,19 +381,6 @@ export function applyActorConversingOverrideInto(
   return out;
 }
 
-export function applyActorConversingOverride(
-  pose: ActorPoseSurface,
-  conversing: boolean,
-): ActorPoseSurface {
-  if (!conversing) return pose;
-  const keepAnim = CONVERSING_KEEP_ANIMS.has(pose.worldAnim);
-  return {
-    worldAnim: keepAnim ? pose.worldAnim : "talk",
-    expression: keepAnim ? pose.expression : "happy",
-    blush: Math.max(pose.blush, ACTOR_CONVERSING_BLUSH),
-  };
-}
-
 /**
  * 캐릭터 자체 포즈·표정·볼터치·애니메이션 위상을 단일 우선순위 사다리로 결정한다.
  *
@@ -413,7 +395,7 @@ export function applyActorConversingOverride(
  * 8. 작업 중 (`work-edit` / `work-read` / `work-think` / `work-run` · `focused`)
  * 9. 수면 (`sleep` · `sleepy`)
  * 10. 기본 유휴 (`idle` · 포커스 시 `happy`, 평시 `normal`)
- * + `conversing === true`이면 `applyActorConversingOverride`를 동일 규칙으로 적용.
+ * + `conversing === true`이면 `applyActorConversingOverrideInto`를 동일 규칙으로 적용.
  */
 export function resolveActorPresentationInto(
   input: ActorPresentationInput,

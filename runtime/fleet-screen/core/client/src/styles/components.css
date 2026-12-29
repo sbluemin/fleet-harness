@@ -2728,7 +2728,7 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
 
 /* ── 몽글 아바타 ─────────────────────────────────────────────────────────────
    사령관·지휘관·구성원·Objective 의 3D 플러시 아바타. 실제 조형·질감·움직임은 공용 WebGL2
-   렌더러(`mongle-3d-renderer.ts`)가 캔버스에 그린다. 크기는 `--mongle-size` 기본값을 두되,
+   렌더러(`mongle-renderer.ts`)가 캔버스에 그린다. 크기는 `--mongle-size` 기본값을 두되,
    사이드바 카드·태스크포스 묶음 같은 표면 규칙이 더 높은 명시도로 덮을 수 있게 유지한다. */
 .mongle-avatar {
   --mongle-size: 20px;

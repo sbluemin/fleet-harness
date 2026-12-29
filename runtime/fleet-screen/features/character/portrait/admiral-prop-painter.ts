@@ -3,7 +3,8 @@ import { Color, Group, Matrix4, Mesh, PerspectiveCamera, ShaderMaterial, Vector3
 import { propFragment, propVertex } from "../../the-world/client/props/prop-finish.js";
 import { isPropEffect } from "../../the-world/client/props/prop-effects.js";
 import { PropAttachments } from "../../the-world/client/props/attachments.js";
-import { ADMIRAL_PITCH, ADMIRAL_YAW, type AdmiralAnimRig } from "../look/admiral-glsl.js";
+import { ADMIRAL_PITCH, ADMIRAL_YAW } from "../look/admiral-glsl.js";
+import { type AdmiralAnimRig } from "../motion/admiral-portrait-motion.js";
 
 // Both sources use Three's shader names. Declare them here so every renderer compiles the same code.
 const vertex = `#version 300 es
