@@ -179,7 +179,14 @@ class PropBatch {
     const matrix = new Matrix4().lookAt(to, from, new Vector3(0, 1, 0));
     matrix.scale(new Vector3(width, width, from.distanceTo(to))).setPosition(origin);
     this.parts.push(geo.applyMatrix4(matrix));
-    if (name === "Rail") snow?.add("RailSnow", matrix);
+    if (name === "Rail" && snow) {
+      // 칸마다 쌓인 높이와 끝선을 달리한다. 눈 밑면은 손잡이에 묻힌 채로 둔다.
+      const depth = alpineHash(from.x * 10, from.z * 10, from.y * 10);
+      const reach = alpineHash(to.x * 10, to.z * 10, to.y * 10);
+      const direction = reach < 0.5 ? -1 : 1;
+      matrix.scale(new Vector3(direction, 0.78 + 0.35 * depth, direction * (0.93 + 0.08 * reach)));
+      snow.add("RailSnow", matrix);
+    }
   }
 
   mesh(material: Material): Mesh {
