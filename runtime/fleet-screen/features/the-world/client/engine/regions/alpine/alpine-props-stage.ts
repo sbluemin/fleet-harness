@@ -350,9 +350,9 @@ function buildLanternGeometry(ctx: RegionStageContext): BufferGeometry {
 // 세 모델 모두 같은 가지 자리와 6m 수관 끝을 쓴다. 키와 폭, 기울기는 나무마다 한 번만 정한다.
 function sprucePose(tree: (typeof ALPINE_TREES)[number], y: number): Matrix4 {
   const { x, z, yaw, scale, variant } = tree;
-  const width = scale * (0.68 + 0.36 * alpineHash(x, z, 131));
-  const height = scale * (variant === 0 ? 1.07 : 0.82) * (0.89 + 0.24 * alpineHash(x, z, 133));
-  const lean = (alpineHash(x, z, 137) - 0.5) * 0.18;
+  const width = scale * (variant === 0 ? 0.75 : 1) * (0.74 + 0.29 * alpineHash(x, z, 131));
+  const height = scale * (variant === 0 ? 1 : 0.82) * (0.89 + 0.24 * alpineHash(x, z, 133));
+  const lean = (0.5 - alpineHash(x, z, 137)) * 0.18;
   return transformOf(x, y, z, yaw, width, height, width, 0, lean);
 }
 
@@ -401,7 +401,7 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
     for (const tree of trees) {
       const dy = cameraY === undefined ? 0 : cameraY - tree.y;
       const distanceSq = (cameraX - tree.x) ** 2 + (cameraZ - tree.z) ** 2 + dy * dy;
-      const level = distanceSq < (tree.level === 0 ? 21 : 17) ** 2 ? 0 : distanceSq < (tree.level < 2 ? 64 : 56) ** 2 ? 1 : 2;
+      const level = distanceSq < (tree.level === 0 ? 15 : 12) ** 2 ? 0 : distanceSq < (tree.level < 2 ? 64 : 56) ** 2 ? 1 : 2;
       if (level !== tree.level) {
         tree.level = level;
         dirty = true;
