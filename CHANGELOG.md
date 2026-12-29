@@ -5,6 +5,19 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.386.0] - 2026-12-29
+
+### fleet-console
+
+#### Added
+- Admiral now works with the Commodores on your SSH and WSL machines as it does with local ones, and tells you which machine each is on. If a machine disconnects, its work continues and the reports arrive when it reconnects. Update Desktop and the Console on each machine first.
+
+#### Fixed
+- Commodores with the same name on different machines now always show their machine name on the phone home screen.
+- Work you have Admiral call back no longer starts again when the same Commodore gets its next task.
+- Sign in to Codex and Antigravity on a remote Console from the browser on your own computer. Codex shows a code to enter on the sign-in page, which may require turning on device code login in ChatGPT security settings; Antigravity asks for the code its sign-in page shows.
+- Commodores, TaskForces and Commander progress now look the same in the sidebar on every connected machine, whichever one you select. Machines on an older version show fewer details until you update them.
+
 ## [1.385.1] - 2026-12-29
 
 Release v1.385.1
