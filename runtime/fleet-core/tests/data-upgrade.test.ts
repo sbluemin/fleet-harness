@@ -242,6 +242,20 @@ describe("console data upgrade", () => {
     expect(h.read("ai-gateway.json")).toBe(content("ai-gateway.json"));
   });
 
+  it("never takes plugins or logins behind a linked folder for its own, and keeps the originals", () => {
+    const h = oldConsole();
+    const outside = path.join(h.fleet, "outside");
+    fs.mkdirSync(path.join(outside, "mcp-vault"), { recursive: true });
+    for (const file of ["registry.json", "mcp-vault/key"]) fs.writeFileSync(path.join(outside, file), "theirs");
+    fs.symlinkSync(outside, path.join(h.dir, "plugins"), "junction");
+    h.upgrade();
+    const paths = createConsoleDataPaths({ fleetDataDir: h.fleet });
+    expect([paths.directory("plugins"), paths.directory("mcpVault")]).toEqual([path.join(h.dir, "commodore-plugins"), path.join(h.dir, "mcp-vault")]);
+    expect(h.read("mcp-vault/key")).toBe(content("mcp-vault/key"));
+    expect(h.read("commodore-plugins/global.json")).toBe(content("global.json"));
+    expect(files(outside)).toEqual(["mcp-vault/key", "registry.json"]);
+  });
+
   it("keeps using a login in the Fleet root that could not be moved", () => {
     const h = oldConsole();
     const { renameSync } = fs;

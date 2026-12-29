@@ -152,9 +152,12 @@ function move(dir: string, source: string, relative: string): void {
   rename(source, target);
 }
 
+/** 새 자리를 주인이 쓰고 있는가. 참이면 옛 폴더를 지우므로, 중간 폴더까지 링크를 거치지 않는 우리 폴더여야 한다. */
 function isSettled(dir: string, { to, settledBy }: (typeof RETIRED_CONSOLE_DIRECTORIES)[number]): boolean {
-  const target = path.join(dir, CONSOLE_DATA_DIRECTORIES[to]);
-  return isDirectory(target) && isFile(path.join(target, settledBy));
+  const relative = CONSOLE_DATA_DIRECTORIES[to];
+  const target = path.join(dir, relative);
+  return isDirectory(target) && isFile(path.join(target, settledBy))
+    && fs.realpathSync.native(target) === path.join(fs.realpathSync.native(dir), relative);
 }
 
 /** 폴더는 통째로 이름을 바꾼다. 그래서 끊겨도 한 폴더의 내용이 두 자리로 갈리지 않는다. */
@@ -185,9 +188,9 @@ const PLUGIN_PATH_RECORDS = ["registry.json", "claude/plugins/installed_plugins.
 
 /** 폴더를 옮긴 뒤 끊겨도 다음 기동이 잇도록, 옮겼는지가 아니라 옛 경로가 남았는지를 본다. */
 function repointPlugins(dir: string, name: (typeof PLUGIN_PATH_RECORDS)[number]): void {
-  if (retiredDirectoryInUse(dir, "plugins")) return;
-  const file = path.join(dir, CONSOLE_DATA_DIRECTORIES.plugins, name);
-  if (!isFile(file)) return;
+  const plugins = path.join(dir, CONSOLE_DATA_DIRECTORIES.plugins);
+  const file = path.join(plugins, name);
+  if (retiredDirectoryInUse(dir, "plugins") || !isDirectory(plugins) || !isFile(file)) return;
   const before = patiently(() => fs.readFileSync(file, "utf8"));
   // `registry.json`은 경로를 JSON 문자열 안의 JSON에 넣어 Windows의 역슬래시가 두 번 이스케이프된다.
   const quoted = (value: string): string => JSON.stringify(value).slice(1, -1);
