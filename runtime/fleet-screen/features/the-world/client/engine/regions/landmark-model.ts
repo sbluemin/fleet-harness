@@ -1,4 +1,5 @@
 import { Group, InstancedMesh, Mesh, MeshStandardMaterial, Scene, type Matrix4, type Object3D } from "three";
+import { applyStorybookAtlas } from "../storybook.js";
 import { loadNavalModel } from "./naval-base/load-model.js";
 import type { RegionStageContext } from "./region-contract.js";
 import { worldAssets } from "../../world-assets.js";
@@ -62,6 +63,7 @@ export function landmark(
       return;
     }
     const material = name === "Panes" ? ctx.materials.window : paintedLandmark(ctx);
+    if (name === "Lotus" || name === "LotusFar") applyStorybookAtlas(material);
     const mesh = placements
       ? new InstancedMesh(part.geometry, material, placements.length)
       : new Mesh(part.geometry, material);
