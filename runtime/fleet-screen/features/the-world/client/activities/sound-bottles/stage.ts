@@ -52,8 +52,8 @@ function createBottleGlass(hex: number, night: { value: number }): MeshStandardM
         float glassRim = 1. - clamp(dot(normal, glassEye), 0., 1.);
         vec3 glassSky = reflect(-glassEye, normal);
         float glassPane = smoothstep(.80, .86, dot(glassSky, normalize(vec3(-.55, .62, .56)))) * (1. - smoothstep(.93, .97, dot(glassSky, normalize(vec3(-.55, .62, .56)))));
-        diffuseColor.a = clamp(.13 + .80 * pow(glassRim, 1.9) + glassPane * .5, 0., .94);
-        totalEmissiveRadiance += uGlass * (mix(.10, .22, uNight) + pow(glassRim, 2.5) * mix(.35, .75, uNight));
+        diffuseColor.a = clamp(mix(.30, .20, uNight) + .66 * pow(glassRim, 1.7) + glassPane * .5, 0., .94);
+        totalEmissiveRadiance += uGlass * (mix(.16, .22, uNight) + pow(glassRim, 2.2) * mix(.42, .75, uNight));
         totalEmissiveRadiance += vec3(.9, .96, 1.) * (glassPane * mix(.5, .28, uNight) + pow(glassRim, 5.) * mix(.4, .15, uNight));
       `)}`;
   };
@@ -68,7 +68,7 @@ export function createSoundBottlesStage(ctx: SoundBottlesStageHostContext): Soun
   const night = { value: 0 };
   const finish = createKeepsakeFinish(night);
   // 병에 담긴 풍경은 밤에 등불처럼 밝아진다.
-  const keepsake = createKeepsakeFinish(night, 0xffffff, 0.8);
+  const keepsake = createKeepsakeFinish(night, 0xffffff, 0.7);
   ownedMaterials.push(finish, keepsake);
 
   const nodes: BottlePropNode[] = [];

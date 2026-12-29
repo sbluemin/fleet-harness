@@ -95,7 +95,7 @@ export function createKeepsakeFinish(night: { value: number }, dye: ColorReprese
           vec3 keepEye = normalize(vViewPosition);
           float keepRim = pow(1. - clamp(dot(normal, keepEye), 0., 1.), 3.);
           totalEmissiveRadiance += diffuseColor.rgb * mix(vec3(.085, .09, .10), vec3(.05, .055, .075), uNight);
-          totalEmissiveRadiance += diffuseColor.rgb * uLamp * (.12 + .75 * uNight);
+          totalEmissiveRadiance += diffuseColor.rgb * uLamp * .85 * uNight;
           if (vKeep.z > 1.5) totalEmissiveRadiance += diffuseColor.rgb * mix(.45, 1.1, uNight);
           else if (vKeep.x < .5) {
             // 매끈한 면은 하늘을 살짝 비춘다.
