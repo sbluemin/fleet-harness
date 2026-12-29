@@ -56,7 +56,7 @@ function publish(next: AvatarBook, announce: boolean): void {
   if (announce && typeof document !== "undefined") document.dispatchEvent(new CustomEvent(BOOK_EVENT, { detail: next }));
 }
 
-registerConnectionSwitchReset("workspace:avatar-book", () => {
+registerConnectionSwitchReset("commodore:avatar-book", () => {
   switchGeneration += 1;
   pendingSwitchReconnect = true;
   loadedOpenInSwitch = false;

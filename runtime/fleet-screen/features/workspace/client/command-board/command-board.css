@@ -2,7 +2,7 @@
    옅은 목표 카드 · 독립 열 스크롤 · 하단 경량 글래스 보기 독 · 우측 도킹 상세 · 가드레일 드래그 지시.
    색은 theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 톤은 아바타·이름·전송 단추에만 쓴다. */
 
-.command-board-workspace {
+.command-board-frame {
   position: relative;
   display: flex;
   flex: 1;
@@ -10,7 +10,7 @@
   height: 100%;
   min-height: 0;
   min-width: 0;
-  container: board-workspace / inline-size;
+  container: board-frame / inline-size;
   overflow: clip;
 }
 .command-board-detail-dock {
@@ -62,7 +62,7 @@
     animation: board-dock-exit 220ms var(--ease-glide) both;
   }
 }
-@container board-workspace (max-width: 767px) {
+@container board-frame (max-width: 767px) {
   .command-board-detail-dock {
     position: absolute;
     inset: 0 0 0 auto;

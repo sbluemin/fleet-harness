@@ -384,7 +384,7 @@ function StoppedConnectionScreen({
 }
 
 /**
- * 작업 영역(`.screen-workspace-body`) 안 멈춤 오버레이(`design.md` 2.2·2.3절).
+ * 작업 영역(`.screen-workbench-body`) 안 멈춤 오버레이(`design.md` 2.2·2.3절).
  * 팝업 층(`slots.popups`)을 점유하지 않아 서버 스위처가 언제든 클릭된다.
  * `unauthorized` 및 미개봉 서버에서는 `opaque` 불투명 스크림으로 배경 화면 노출을 차단한다.
  */
@@ -606,10 +606,10 @@ function ActiveServerAppHost({
   }
 
   return (
-    <div className="screen-workspace-body" data-stop-overlay-open={showStopOverlay ? "true" : undefined}>
+    <div className="screen-workbench-body" data-stop-overlay-open={showStopOverlay ? "true" : undefined}>
       <div
         ref={appLayerRef}
-        className="screen-workspace-app"
+        className="screen-workbench-app"
         aria-hidden={showStopOverlay ? "true" : undefined}
       >
         {access === "monitoring" ? (

@@ -6,9 +6,9 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 /**
  * 가운데 칸에 선 플러그인 대화(예: 사령관). 없으면 칸은 Objective 대화를 보인다. 호스트 번들 안의 상태이고, 플러그인은
  * SDK 능력(`ctx.conversation`)으로만 여닫는다.
- * 서버별 `ServerStore.retain("workspace:conversation-surface")`로 분리되어 A→B→A 전환에서도 열린 대화가 유지된다.
+ * 서버별 `ServerStore.retain("workbench:conversation-surface")`로 분리되어 A→B→A 전환에서도 열린 대화가 유지된다.
  */
-export const CONVERSATION_SURFACE_RETAIN_KEY = "workspace:conversation-surface";
+export const CONVERSATION_SURFACE_RETAIN_KEY = "workbench:conversation-surface";
 
 export interface ConversationSurfaceSelection {
   readonly surfaceId: string;

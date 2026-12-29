@@ -542,10 +542,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => { connA.status.set("unauthorized"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
 
-      const workspaceBody = root.querySelector<HTMLElement>(".screen-workspace-body");
+      const workbenchBody = root.querySelector<HTMLElement>(".screen-workbench-body");
       const overlay = root.querySelector<HTMLElement>(".screen-stop-overlay");
-      const appLayer = root.querySelector<HTMLElement>(".screen-workspace-app");
-      expect(workspaceBody?.getAttribute("data-stop-overlay-open")).toBe("true");
+      const appLayer = root.querySelector<HTMLElement>(".screen-workbench-app");
+      expect(workbenchBody?.getAttribute("data-stop-overlay-open")).toBe("true");
       expect(overlay).not.toBeNull();
       expect(overlay?.getAttribute("data-screen-state")).toBe("unauthorized");
       expect(overlay?.getAttribute("data-opaque")).toBe("true");

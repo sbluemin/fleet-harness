@@ -7,7 +7,7 @@ import type { ServerStore } from "../../../../../core/client/src/runtime/server-
  * 컨텍스트 레일의 사람 몫 상태. 카드별 접힘은 서버별 저장소(`server.storage`)에 기억하고,
  * 펼친 상세(`details`)는 서버별 버킷에 유지한다. 떠 있는 칩 카드(`flyout`)는 일시 오버레이로 서버 전환 시 닫는다.
  */
-export const CONTEXT_RAIL_RETAIN_KEY = "workspace:context-rail";
+export const CONTEXT_RAIL_RETAIN_KEY = "workbench:context-rail";
 const CARDS_KEY = "fleet-console.contextRail.cards";
 
 interface RailMemory {

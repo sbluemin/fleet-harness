@@ -8,7 +8,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
  * 다른 사령관으로 옮겨도 이미 펼친 목록은 유지하고(`noteCommanderNavigated`), 자기 대화가 서 있는 활성 사령관을 다시 누르면(`reselectCommander`) 그 사령관만 접거나 펼친다.
  * 저장이 막히면 이번 화면에서만 기억한다.
  */
-export const COMMANDER_EXPANSION_RETAIN_KEY = "workspace:commander-expansion";
+export const COMMANDER_EXPANSION_RETAIN_KEY = "workbench:commander-expansion";
 const OPEN_KEY = "fleet-console.sidebar.commanderExpanded";
 // 사령관별 접힘 아코디언이 쓰던 키 — 읽는 김에 지운다. 값은 따로 쓰지 않는다.
 const LEGACY_SECTIONS_KEY = "fleet-console.sidebar.commanderSections.collapsed";

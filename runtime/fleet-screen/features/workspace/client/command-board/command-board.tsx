@@ -629,7 +629,7 @@ const BOARD_DETAIL_WIDTH = {
 
 function useBoardDetailWidth(splitRef: RefObject<HTMLDivElement | null>, active: boolean): ReturnType<typeof useColumnSplitWidth> {
   const [width, setWidth] = useState(0);
-  // CSS의 board-workspace 컨테이너와 같은 폭을 규격 선택과 실제 드래그 한계에 쓴다.
+  // CSS의 board-frame 컨테이너와 같은 폭을 규격 선택과 실제 드래그 한계에 쓴다.
   useLayoutEffect(() => {
     const workspace = splitRef.current?.parentElement;
     if (!active || !workspace) return;
@@ -1761,7 +1761,7 @@ function FleetCommandBoardStage({ navigation, visible = true }: { readonly navig
   return (
     <FlowNavigationContext.Provider value={navigation}>
     {/* 안에서 열린 것이 있는 동안에는 바깥 창이 Esc를 가져가지 않는다. */}
-    <div className="command-board-workspace" data-holds-escape={holdsEscape || undefined}>
+    <div className="command-board-frame" data-holds-escape={holdsEscape || undefined}>
     <div ref={presence?.mount} className="command-board" data-command-board-view={store.viewMode} aria-label={t("commandBoard.aria")}>
       {/* 단일 52px 상단 헤더 — 좌측 제목·카운트, 중앙 Desktop 창 드래그 안전 여백, 우측 검색·필터 팝오버·새 목표 */}
       <header className={`command-board-shell-bar${searchOpen || searchQuery ? " is-search-open" : ""}`}>

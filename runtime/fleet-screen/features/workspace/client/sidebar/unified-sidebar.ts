@@ -49,7 +49,7 @@ import { drainResponse } from "../../../../connection/response-body.js";
  * - 브라우저(`manage: null`, 1대)·홈 없음(`home: null`): `active`가 거짓이고 각 호스트 기존 경로를 유지한다.
  */
 
-const SCREEN_UNIFIED_RETAIN_KEY = "workspace:unified-sidebar";
+const SCREEN_UNIFIED_RETAIN_KEY = "workbench:fleet-sidebar";
 const EMPTY_EPHEMERAL_LAYOUT: UnifiedSidebarLayout = {
   v: 1,
   seeded: true,

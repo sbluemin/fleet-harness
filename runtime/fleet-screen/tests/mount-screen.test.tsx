@@ -1257,7 +1257,7 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('.screen-stop-overlay[data-screen-state="closed"]')).not.toBeNull();
-    expect(root.querySelector(".screen-workspace-app")?.hasAttribute("inert")).toBe(true);
+    expect(root.querySelector(".screen-workbench-app")?.hasAttribute("inert")).toBe(true);
 
     act(() => { storeA.reopenByUser(); });
     await flushUi();

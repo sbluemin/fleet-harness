@@ -1,4 +1,4 @@
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../workspace/host/path-port.js";
 import type { ObjectiveRecordsHost } from "../../objectives/host/records/ports.js";
 import type { AdmiralMcpHost } from "../shared/admiral-mcp.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
@@ -28,7 +28,7 @@ export type ConsoleRuntimeHost = { readonly mcpTransport?: McpTransport; readonl
   /** 자식 세션 → 루트. 두 사용 도구가 공유하는 컨텍스트의 계보 규칙이다(`use-context.ts`). */
   readonly useContext?: import("./use-context.js").UseContext;
   readonly objectiveRecords: Pick<ObjectiveRecordsHost, "list" | "get" | "context" | "create" | "createChild" | "patch" | "restoreMany" | "delete" | "deleteChild" | "isTransitioning">;
-  readonly paths: WorkspacePaths;
+  readonly paths: ConsolePathPort;
   /**
    * 이 요청이 입장한 접속의 수명. 원격 리스너에서는 그 원격 세션이고, 루프백에서는 끝나지 않는다.
    * 판정은 리스너와 세션을 아는 Console이 하고, 실행 기능은 묻기만 한다. 이 능력이 없는 호스트에서는

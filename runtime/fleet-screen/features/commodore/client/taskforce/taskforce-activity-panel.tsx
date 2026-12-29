@@ -436,13 +436,13 @@ export function TaskforceActivityFlyout({
 
   if (summary.branches.length === 0) {
     return (
-      <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
+      <div className="taskforce-activity-flyout workbench-avatar-panel" style={taskforceAccent}>
         <p className="commodore-objective-panel-empty">{t("taskforce.activity.emptyMembers")}</p>
       </div>
     );
   }
   return (
-    <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
+    <div className="taskforce-activity-flyout workbench-avatar-panel" style={taskforceAccent}>
       <ul className="taskforce-activity-tree" aria-label={t("taskforce.activity.treeAria")}>
         {summary.branches.map((branch) => {
           const hasBranchContent = branch.openObjectives.length > 0 || branch.completedObjectives.length > 0;

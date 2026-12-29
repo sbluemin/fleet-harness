@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 
-import type { WorkspacePaths } from "./path-port.js";
+import type { ConsolePathPort } from "./path-port.js";
 
 /**
  * 화면이 여는 루트. 목표 문맥은 `objectiveId`, 폴더 탐색은 `commodoreId`와 `theaterId`를 보낸다.
@@ -28,7 +28,7 @@ export function conflictingSurfaceSelectors(source: SurfaceSelectorSource): bool
 }
 
 export function resolveSurfaceRoot(
-  paths: Pick<WorkspacePaths, "resolveCommodoreTheaterPath" | "resolveObjectivePath" | "resolveObjectiveOwner">,
+  paths: Pick<ConsolePathPort, "resolveCommodoreTheaterPath" | "resolveObjectivePath" | "resolveObjectiveOwner">,
   source: SurfaceSelectorSource,
 ): SurfaceRoot {
   if (conflictingSurfaceSelectors(source)) return { ok: false, status: 400, error: "ambiguous_selector" };

@@ -6,22 +6,22 @@ const OBJECTIVE_CLOSING_EVENT_CHANNEL = "objective:closing";
 const OBJECTIVE_RENAMED_EVENT_CHANNEL = "objective:renamed";
 const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
 
-export interface WorkspaceActions {
+export interface ObjectiveRecordActions {
   close?(objectiveId: string, by?: ConsoleCaller): Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt | null> | { readonly deletionId: string; readonly undoUntil: string } | null;
   rename?(objectiveId: string, title: string): boolean;
   using?(): { readonly computer: string | null; readonly browser: readonly string[] };
   reveal?(objectiveId: string, reason: string, caller?: ConsoleCaller): void;
 }
 
-interface WorkspaceActionDeps {
+interface ObjectiveRecordActionDeps {
   readonly objectiveRecords: ReturnType<typeof createObjectiveRecordsStore>;
   readonly deletionCoordinator: ReturnType<typeof createDeferredDeletionCoordinator>;
   readonly archive?: (id: string) => Promise<import("@fleet-console/protocol/features/objectives/shared/records/archive").ObjectiveArchiveReceipt>;
-  readonly listObjectiveUse: NonNullable<WorkspaceActions["using"]>;
+  readonly listObjectiveUse: NonNullable<ObjectiveRecordActions["using"]>;
   readonly patchObjective: ObjectiveRecordsHost["patch"];
   readonly publishPluginEvent: (channel: string, payload: unknown) => void;
 }
-export function createWorkspaceActions(deps: WorkspaceActionDeps): WorkspaceActions {
+export function createObjectiveRecordActions(deps: ObjectiveRecordActionDeps): ObjectiveRecordActions {
   const { objectiveRecords, deletionCoordinator, listObjectiveUse, patchObjective, publishPluginEvent } = deps;
   return {
     using: listObjectiveUse,

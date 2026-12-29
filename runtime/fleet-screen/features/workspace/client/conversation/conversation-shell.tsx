@@ -192,7 +192,7 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   // 설정·파일 같은 전역/작전구역 도구는 중립으로 남고, 대화에 딸린 탭만 주인의 색을 받는다.
   const tabs = useConversationObjectiveTabPanels();
   const ownedPanel = tabs.some((tab) => tab.id === activeId) || entries.some(({ entry }) => entry.id === activeId && isConversationTab(entry));
-  return <RightRail {...props} hidden={props.hidden === true || stageViewOpen || stageConnectionStopped} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
+  return <RightRail {...props} hidden={props.hidden === true || stageViewOpen || stageConnectionStopped} {...(ownedPanel && accent ? { panelClassName: "workbench-avatar-panel", panelStyle: accent } : {})} />;
 }
 
 function useOverflowMenu(moreRef: RefObject<HTMLButtonElement | null>, count: number, rightOffset: number) {
@@ -1400,7 +1400,7 @@ function ConversationProfilePopover({ title, avatar, mark, onRename, subject = "
       <div
         ref={popoverRef}
         data-conversation-profile-keep=""
-        className={`conversation-profile-popover${accent ? " workspace-avatar-panel" : ""}`}
+        className={`conversation-profile-popover${accent ? " workbench-avatar-panel" : ""}`}
         style={accent ?? undefined}
         role="dialog"
         aria-label={title}

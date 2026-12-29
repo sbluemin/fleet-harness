@@ -1,3 +1,5 @@
+import type * as http from "node:http";
+import { ObjectiveArchiveError } from "./objective-archive-storage.js";
 import crypto from "node:crypto";
 
 import { deletionObjectiveRecords, type DurableDeletionTombstone } from "./durable-state.js";
@@ -281,5 +283,27 @@ function toReceipt(tombstone: DurableDeletionTombstone): DeferredDeletionReceipt
     targetId: tombstone.targetId,
     expiresAt: tombstone.expiresAt,
     archivedObjectiveCount: Object.keys(tombstone.archived ?? {}).length,
+  };
+}
+
+export function createDeletionRestoreRoute(deps: {
+  readonly deletionCoordinator: Pick<DeferredDeletionCoordinator, "restore">;
+  readonly isTerminalAuthorized: (req: http.IncomingMessage) => boolean;
+  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
+}) {
+  const { deletionCoordinator, isTerminalAuthorized, writeJson } = deps;
+  return async function handleDeferredDeletionRestore(req: http.IncomingMessage, res: http.ServerResponse, deletionId: string): Promise<void> {
+    if (req.method !== "POST") return writeJson(res, 405, { error: "Method not allowed" });
+    if (!isTerminalAuthorized(req)) return writeJson(res, 401, { error: "unauthorized" });
+    try {
+      const restored = await deletionCoordinator.restore(deletionId);
+      writeJson(res, 200, restored);
+    } catch (error) {
+      if (error instanceof DeferredDeletionError || error instanceof ObjectiveArchiveError) {
+        writeJson(res, error.status, { error: error.message });
+        return;
+      }
+      throw error;
+    }
   };
 }

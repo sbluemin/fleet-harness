@@ -1,6 +1,6 @@
 import type { ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 
-export interface WorkspacePaths {
+export interface ConsolePathPort {
   /**
    * Fleet 데이터 루트. 호스트 공용 디렉터리(`desktop/`·`computer-use/`)가 사는 자리다.
    * 사용자가 Console에서 고르는 값은 여기가 아니라 `consoleDataDir`에 산다.

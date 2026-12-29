@@ -1784,12 +1784,12 @@
 /* ─── 제독 지휘실 (`WorldPanelModal` 내부 슬라이드 활동 레일 · 우측 3D 월드 시야 보존) ─── */
 
 /* 시간대별 제독 별빛 강조(보고 수준 라디오·활동 탭·생각 말풍선)를 콘솔 다크/라이트 테마와 무관하게 정렬한다. */
-.the-world-root[data-sky-phase="day"] .the-world-real-chat-host .workspace-avatar-panel {
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host .workbench-avatar-panel {
   --conversation-add-ink: var(--conversation-accent);
 }
 
-.the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .workspace-avatar-panel,
-.the-world-root[data-sky-phase="night"] .the-world-real-chat-host .workspace-avatar-panel {
+.the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host .workbench-avatar-panel,
+.the-world-root[data-sky-phase="night"] .the-world-real-chat-host .workbench-avatar-panel {
   --conversation-add-ink: var(--conversation-accent-body);
 }
 

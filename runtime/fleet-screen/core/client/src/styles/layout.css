@@ -350,7 +350,7 @@
   position: relative;
 }
 
-.screen-workspace-body {
+.screen-workbench-body {
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -359,7 +359,7 @@
   min-height: 0;
 }
 
-.screen-workspace-app {
+.screen-workbench-app {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -381,8 +381,8 @@
   color: var(--text-primary);
 }
 
-.screen-workspace-body[data-stop-overlay-open="true"] .app-toast-host,
-.screen-workspace-body[data-stop-overlay-open="true"] .mobile-toast-host {
+.screen-workbench-body[data-stop-overlay-open="true"] .app-toast-host,
+.screen-workbench-body[data-stop-overlay-open="true"] .mobile-toast-host {
   display: none;
 }
 

@@ -13,7 +13,7 @@ import type { CommandBoardColumnId } from "./command-board-data.js";
  */
 export const OBJECTIVE_DETAIL_FOLD_KEY = "fleet-console.objective-detail.fold";
 export const OBJECTIVE_DETAIL_FOLD_MAX = 200;
-const RETAIN_KEY = "workspace:objective-detail-fold";
+const RETAIN_KEY = "flow:objective-detail-fold";
 
 export type DetailFoldSection = "brief" | "members" | "criteria" | "missions" | "evidence" | "followup";
 

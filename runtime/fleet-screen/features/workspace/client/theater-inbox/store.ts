@@ -11,10 +11,10 @@ import type { ClientTheaterInboxCapability, TheaterInboxAddress, TheaterInboxFoc
  * 시트는 활성 Theater 를 따라가지 않는다. 연 Theater 를 고정하고, 다른 Theater 의 입구가 열면 그 Theater 로 바뀐다.
  * 입구(사이드바 줄·메뉴)에서 연 경우만 opener 를 바꾸고, 시트 안 이동은 처음 입구를 지킨다.
  *
- * 데스크톱에서는 오른쪽 패널 탭 자리를 차지하므로 서버별 `ServerStore.retain("workspace:theater-inbox")`에 보존하되,
+ * 데스크톱에서는 오른쪽 패널 탭 자리를 차지하므로 서버별 `ServerStore.retain("commodore:theater-inbox")`에 보존하되,
  * 서버 전환 시 포커스 강탈·분리된 DOM 참조를 막기 위해 `focusRequest`와 `!isConnected` 상태의 `opener`는 걷는다.
  */
-export const THEATER_INBOX_RETAIN_KEY = "workspace:theater-inbox";
+export const THEATER_INBOX_RETAIN_KEY = "commodore:theater-inbox";
 
 export interface TheaterInboxOpenState extends TheaterInboxSnapshot {
   readonly opener: HTMLElement | null;

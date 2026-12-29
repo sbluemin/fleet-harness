@@ -28,10 +28,10 @@ import { drainResponse } from "../../../../../connection/response-body.js";
  * 잠시 모아 쓴다. 칸이 무엇을 그리는지는 이 스토어가 모른다 — 칸의 출처(entry·surface)와 자리만 안다.
  *
  * 포커스(어느 칸을 마지막에 만졌는가)는 저장하지 않는 화면 상태다.
- * 서버별 상태는 `ServerStore.retain("workspace:workbench")`에 분리 보관하고, 호스트 포트(`toolEntryIds`·`surfaceClosed`·`closeGuard`)는 문서 수명 동안 유지한다.
+ * 서버별 상태는 `ServerStore.retain("workbench:conversation")`에 분리 보관하고, 호스트 포트(`toolEntryIds`·`surfaceClosed`·`closeGuard`)는 문서 수명 동안 유지한다.
  */
 
-export const WORKBENCH_RETAIN_KEY = "workspace:workbench";
+export const WORKBENCH_RETAIN_KEY = "workbench:conversation";
 
 type Listener = () => void;
 

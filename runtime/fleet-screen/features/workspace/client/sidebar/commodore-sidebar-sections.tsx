@@ -60,13 +60,13 @@ export function SidebarSection({ id, controller, count, children, dropTarget }: 
   const closeMenu = () => { setMenu(null); header.current?.focus({ preventScroll: true }); };
   const index = controller.layout.sections.findIndex((row) => row.id === id);
   const action = (command: SidebarCommand) => { closeMenu(); void controller.run(command); };
-  return <li className={`workspace-commodore-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={id ?? ""}>
+  return <li className={`workbench-sidebar-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={id ?? ""}>
     {compact ? <CompactSectionRule name={name} collapsed={collapsed} count={count} dropId={id ?? ""} busy={controller.busy} onToggle={toggle} />
       : section && controller.editing === id ? <SectionNameInput name={name} onDone={(value, viaKey) => {
       restoreNameFocus.current = viaKey;
       controller.setEditing(null);
       if (value && value !== name) void controller.run({ op: "rename", sectionId: section.id, name: value });
-    }} /> : <button ref={header} type="button" className={`workspace-commodore-section-head${menu && section ? " is-menu-target" : ""}`} data-sidebar-section-drop={id ?? ""}
+    }} /> : <button ref={header} type="button" className={`workbench-sidebar-section-head${menu && section ? " is-menu-target" : ""}`} data-sidebar-section-drop={id ?? ""}
       data-keep-objective-active="" aria-expanded={!collapsed} aria-disabled={controller.busy} title={name}
       onClick={toggle}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!longPress.claimContextMenu(event)) openMenu(new DOMRect(event.clientX, event.clientY, 0, 0)); }}
@@ -75,12 +75,12 @@ export function SidebarSection({ id, controller, count, children, dropTarget }: 
         if (section && event.key === "F2") { event.preventDefault(); controller.setEditing(section.id); }
         if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") { event.preventDefault(); openMenu(event.currentTarget.getBoundingClientRect(), true); }
       }}>
-      <span className="workspace-commodore-section-label">{name}</span>
-      {collapsed ? <span className="workspace-commodore-section-count">{count}</span> : null}
-      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workspace-commodore-section-chevron" />
+      <span className="workbench-sidebar-section-label">{name}</span>
+      {collapsed ? <span className="workbench-sidebar-section-count">{count}</span> : null}
+      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workbench-sidebar-section-chevron" />
     </button>}
-    {!collapsed ? <ol className="workspace-commodore-section-rows">
-      {count ? children : <li className="workspace-commodore-section-empty" data-sidebar-section-drop={id ?? ""} aria-hidden={compact ? true : undefined}>{compact ? null : t("sidebar.commodoreSection.empty")}</li>}
+    {!collapsed ? <ol className="workbench-sidebar-section-rows">
+      {count ? children : <li className="workbench-sidebar-section-empty" data-sidebar-section-drop={id ?? ""} aria-hidden={compact ? true : undefined}>{compact ? null : t("sidebar.commodoreSection.empty")}</li>}
     </ol> : null}
     {menu && section ? <SectionMenu anchor={menu} focusFirst={menuFocusFirst} opener={header.current} label={t("sidebar.commodoreSection.actions", { name })} onClose={closeMenu}>
       <MenuItem icon={<PencilIcon />} onClick={() => { closeMenu(); controller.setEditing(section.id); }}>{t("sidebar.commodoreSection.rename")}</MenuItem>
@@ -93,7 +93,7 @@ export function SidebarSection({ id, controller, count, children, dropTarget }: 
     {deleting && section ? <SectionDeleteDialog section={section} controller={controller} onClose={() => {
       setDeleting(false);
       requestAnimationFrame(() => {
-        const target = header.current ?? document.querySelector<HTMLElement>(".objective-records-side-bar :is(.workspace-commodore-section-head, .side-bar-theater-activate)");
+        const target = header.current ?? document.querySelector<HTMLElement>(".objective-records-side-bar :is(.workbench-sidebar-section-head, .side-bar-theater-activate)");
         target?.focus({ preventScroll: true });
       });
     }} /> : null}
@@ -112,11 +112,11 @@ export function CompactSectionRule({ name, collapsed, count, dropId, busy, onTog
   readonly busy?: boolean;
   readonly onToggle: () => void;
 }) {
-  return <button type="button" className="workspace-commodore-section-rule" data-sidebar-section-drop={dropId} data-keep-objective-active=""
+  return <button type="button" className="workbench-sidebar-section-rule" data-sidebar-section-drop={dropId} data-keep-objective-active=""
     aria-label={name} aria-expanded={!collapsed} aria-disabled={busy || undefined} onClick={onToggle}>
-    <span className="workspace-commodore-section-rule-mark" aria-hidden="true">
-      {collapsed ? <span className="workspace-commodore-section-count">{count}</span> : null}
-      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workspace-commodore-section-chevron" />
+    <span className="workbench-sidebar-section-rule-mark" aria-hidden="true">
+      {collapsed ? <span className="workbench-sidebar-section-count">{count}</span> : null}
+      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workbench-sidebar-section-chevron" />
     </span>
   </button>;
 }
@@ -129,7 +129,7 @@ export function SectionNameInput({ name, onDone }: { readonly name: string; read
   const done = useRef(false);
   useLayoutEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); }, []);
   const finish = (save: boolean, viaKey: boolean) => { if (!done.current) { done.current = true; onDone(save ? value.trim().slice(0, MAX_SIDEBAR_SECTION_NAME) : undefined, viaKey); } };
-  return <input ref={input} className="workspace-commodore-section-name" value={value} aria-label={t("sidebar.commodoreSection.rename")}
+  return <input ref={input} className="workbench-sidebar-section-name" value={value} aria-label={t("sidebar.commodoreSection.rename")}
     onChange={(event) => setValue(event.target.value)} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
     onContextMenu={(event) => event.stopPropagation()} onBlur={() => finish(true, false)}
     onKeyDown={(event) => {
@@ -191,8 +191,8 @@ export function SectionMenu({ anchor, opener, focusFirst, label, children, onClo
   });
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay workspace-commodore-section-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
-        <div ref={menu} data-section-menu={id} role={dialog ? "dialog" : "menu"} tabIndex={dialog ? -1 : undefined} aria-label={label} className="theater-menu workspace-commodore-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
+      <div className="group-context-menu-overlay workbench-sidebar-section-menu-overlay" role="presentation" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
+        <div ref={menu} data-section-menu={id} role={dialog ? "dialog" : "menu"} tabIndex={dialog ? -1 : undefined} aria-label={label} className="theater-menu workbench-sidebar-section-menu" style={{ position: "fixed", ...position }} onPointerDown={(event) => event.stopPropagation()}>{children}</div>
       </div>
     </PopupPortal>
   );
@@ -237,13 +237,13 @@ export function CommodoreSectionMoveMenu({ rowId, controller, onClose }: { reado
   }, [open, controller.layout.sections.length]);
   const move = (sectionId: string | null) => { onClose(); void controller.run({ op: "move", rowId, sectionId }); };
   const current = controller.layout.membership[rowId] ?? null;
-  return <div className="workspace-commodore-section-move" onPointerEnter={() => { setFocusFirst(false); setOpen(true); }} onPointerLeave={() => setOpen(false)}>
+  return <div className="workbench-sidebar-section-move" onPointerEnter={() => { setFocusFirst(false); setOpen(true); }} onPointerLeave={() => setOpen(false)}>
     <button ref={trigger} type="button" role="menuitem" className="theater-menu-item" aria-haspopup="menu" aria-expanded={open} disabled={controller.busy}
       onClick={(event) => { setFocusFirst(event.detail === 0); setOpen(true); }} onKeyDown={(event) => { if (event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); setFocusFirst(true); setOpen(true); } }}>
       <span className="theater-menu-check" aria-hidden="true"><SectionMoveIcon /></span>
       <span className="theater-menu-label">{t("sidebar.commodoreSection.move")}</span><ChevronGlyph direction="right" />
     </button>
-    {open ? <div ref={menu} data-section-submenu={id} className="theater-menu workspace-commodore-section-submenu" role="menu" aria-label={t("sidebar.commodoreSection.move")} style={{ position: "fixed", ...position }}
+    {open ? <div ref={menu} data-section-submenu={id} className="theater-menu workbench-sidebar-section-submenu" role="menu" aria-label={t("sidebar.commodoreSection.move")} style={{ position: "fixed", ...position }}
       onKeyDown={(event) => { if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
       {[...controller.layout.sections, { id: null, name: t("sidebar.commodoreSection.none") }].map((section) => <button type="button" role="menuitemradio" aria-checked={current === section.id} key={section.id ?? "none"} className="theater-menu-item" onClick={() => move(section.id)}>
         <span className="theater-menu-check" aria-hidden="true">{current === section.id ? <MenuCheckGlyph /> : null}</span><span className="theater-menu-label">{section.name}</span>

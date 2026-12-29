@@ -368,13 +368,13 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
   const closeMenu = () => { setMenu(null); header.current?.focus({ preventScroll: true }); };
   const run = (command: UnifiedSidebarCommand) => { closeMenu(); unified.run(command); };
 
-  return <li className={`workspace-commodore-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={sectionId ?? ""}>
+  return <li className={`workbench-sidebar-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={sectionId ?? ""}>
     {compact ? <CompactSectionRule name={name} collapsed={collapsed} count={count} dropId={sectionId ?? ""} onToggle={() => { unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }} />
       : editing && sectionId !== null ? <SectionNameInput name={name} onDone={(value, viaKey) => {
       restoreNameFocus.current = viaKey;
       setEditing(false);
       if (sectionId !== null && value && value !== name) unified.run({ op: "rename", sectionId, name: value });
-    }} /> : <button ref={header} type="button" className={`workspace-commodore-section-head${menu && sectionId !== null ? " is-menu-target" : ""}`}
+    }} /> : <button ref={header} type="button" className={`workbench-sidebar-section-head${menu && sectionId !== null ? " is-menu-target" : ""}`}
       data-sidebar-section-drop={sectionId ?? ""} aria-expanded={!collapsed} title={name}
       onClick={() => { unified.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!longPress.claimContextMenu(event)) openMenu(new DOMRect(event.clientX, event.clientY, 0, 0)); }}
@@ -383,12 +383,12 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
         if (sectionId !== null && event.key === "F2") { event.preventDefault(); setEditing(true); }
         if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") { event.preventDefault(); openMenu(event.currentTarget.getBoundingClientRect(), true); }
       }}>
-      <span className="workspace-commodore-section-label">{name}</span>
-      {collapsed ? <span className="workspace-commodore-section-count">{count}</span> : null}
-      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workspace-commodore-section-chevron" />
+      <span className="workbench-sidebar-section-label">{name}</span>
+      {collapsed ? <span className="workbench-sidebar-section-count">{count}</span> : null}
+      <ChevronGlyph direction={collapsed ? "right" : "down"} className="workbench-sidebar-section-chevron" />
     </button>}
-    {!collapsed ? <ol className="workspace-commodore-section-rows">
-      {count > 0 ? children : <li className="workspace-commodore-section-empty" data-sidebar-section-drop={sectionId ?? ""} aria-hidden={compact ? true : undefined}>{compact ? null : t("sidebar.commodoreSection.empty")}</li>}
+    {!collapsed ? <ol className="workbench-sidebar-section-rows">
+      {count > 0 ? children : <li className="workbench-sidebar-section-empty" data-sidebar-section-drop={sectionId ?? ""} aria-hidden={compact ? true : undefined}>{compact ? null : t("sidebar.commodoreSection.empty")}</li>}
     </ol> : null}
     {menu && sectionId !== null ? <SectionMenu anchor={menu} focusFirst={menuFocusFirst} opener={header.current} label={t("sidebar.commodoreSection.actions", { name })} onClose={closeMenu}>
       <MenuItem icon={<PencilIcon />} onClick={() => { closeMenu(); setEditing(true); }}>{t("sidebar.commodoreSection.rename")}</MenuItem>

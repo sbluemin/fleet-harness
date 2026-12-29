@@ -27,7 +27,7 @@ interface SideBarState {
   readonly manualCompact: boolean;
 }
 
-export const SIDEBAR_ACTIVITY_RETAIN_KEY = "workspace:sidebar-activity";
+export const SIDEBAR_ACTIVITY_RETAIN_KEY = "workbench:sidebar-activity";
 const STORAGE_KEY_WIDTH = "fleet-console.objectiveRecords.side-width";
 const STORAGE_KEY_MANUAL_COMPACT = "fleet-console.objectiveRecords.side-compact";
 export const MIN_EXPANDED_PX = 280;

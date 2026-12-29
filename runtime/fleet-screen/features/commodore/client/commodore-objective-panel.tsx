@@ -857,7 +857,7 @@ export function ObjectivePanelShell({
         id={goalsPanelId}
         role="tabpanel"
         aria-labelledby={goalsTabId}
-        className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
+        className={`commodore-objective-panel workbench-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
         data-objective-panel=""
         data-testid={testId}
         data-drawer={isDrawerViewport ? "true" : undefined}

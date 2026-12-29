@@ -7,7 +7,7 @@ import type { ProviderDto } from "@fleet-console/protocol/features/models/shared
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../workspace/host/path-port.js";
 import type { RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import path from "node:path";
@@ -57,7 +57,7 @@ interface ModelHostContext {
   readonly basePath: string;
   readonly dataDir: string;
   readonly host: {
-    readonly paths: Pick<WorkspacePaths, "consoleDataDir" | "consoleFile">;
+    readonly paths: Pick<ConsolePathPort, "consoleDataDir" | "consoleFile">;
     readonly lifecycle: Pick<CleanupPort, "registerCleanup">;
     readonly http: Pick<HttpPort, "readJsonBody" | "writeJson">;
     readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;

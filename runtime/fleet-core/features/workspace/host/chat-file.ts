@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
+import type * as http from "node:http";
 import * as path from "node:path";
-import type { WorkspacePaths } from "./path-port.js";
+import { withSecurityHeaders } from "../../../core/host/transport/http-infra.js";
+import type { ConsolePathPort } from "./path-port.js";
 import { resolveSurfaceRoot, type SurfaceSelectorSource } from "./path-selector.js";
 import { isChatDocument, type ChatFilePreview } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 
@@ -24,7 +26,7 @@ function canonicalDirectory(root: string): boolean {
 
 // 지휘관의 cwd는 목표 기록 폴더일 수 있다. 프로젝트는 요청값이 아니라 서버에 저장한 소속으로만 정한다.
 // 사령관의 상대 경로는 화면에서 누른 뒤 목록이 바뀌었어도 모호해지면 열지 않는다.
-export function resolveChatRoot(paths: WorkspacePaths, source: SurfaceSelectorSource, input: string): string | null {
+export function resolveChatRoot(paths: ConsolePathPort, source: SurfaceSelectorSource, input: string): string | null {
   if (source?.objectiveId !== undefined) {
     const id = source.objectiveId;
     if (typeof id !== "string" || !id || source.theaterId !== undefined) return null;
@@ -94,4 +96,27 @@ export function inspectChatFile(root: string, input: string, localDesktop: boole
     const code = (error as NodeJS.ErrnoException).code;
     return code === "EACCES" || code === "EPERM" ? outside : { kind: "error", reason: "not_found" };
   }
+}
+
+export function createChatFileRoute(deps: {
+  readonly paths: ConsolePathPort;
+  readonly localDesktop: (req: http.IncomingMessage) => boolean;
+  readonly isTerminalAuthorized: (req: http.IncomingMessage) => boolean;
+  readonly readJsonBody: <T>(req: http.IncomingMessage) => Promise<T | null>;
+  readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
+}) {
+  const { isTerminalAuthorized, readJsonBody, writeJson } = deps;
+  return async function handleChatFilePreview(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (req.method !== "POST") return writeJson(res, 405, { error: "Method not allowed" });
+    if (!isTerminalAuthorized(req)) return writeJson(res, 401, { error: "unauthorized" });
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.path !== "string") return writeJson(res, 400, { error: "invalid_path" });
+    const root = resolveChatRoot(deps.paths, body, body.path);
+    const preview = root ? inspectChatFile(root, body.path, deps.localDesktop(req)) : { kind: "error", reason: "outside_theater" };
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "application/json",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    }));
+    res.end(JSON.stringify(preview));
+  };
 }

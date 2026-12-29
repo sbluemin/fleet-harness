@@ -26,7 +26,7 @@ function publishScope(next: ContextRailScope | null): void {
   for (const listener of listeners) listener();
 }
 
-registerConnectionSwitchReset("workspace:mobile-context-rail", () => {
+registerConnectionSwitchReset("workbench:mobile-context-rail", () => {
   publishScope(null);
 });
 

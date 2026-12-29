@@ -174,7 +174,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       panelSubtitle: name,
       panelFlush: true,
       render: (close) => (
-        <div className="commodore-edge-panel commodore-edge-panel--goals workspace-avatar-panel" style={accent ?? undefined}>
+        <div className="commodore-edge-panel commodore-edge-panel--goals workbench-avatar-panel" style={accent ?? undefined}>
           {hasGoalsOrLoading || alwaysRenderTasksList ? (
             <tasks.List
               commodoreId={commodoreId}
@@ -232,7 +232,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     panelTitle: t("commodore.tasks.routines"),
     panelSubtitle: name,
     render: () => (
-      <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
+      <div className="commodore-edge-panel workbench-avatar-panel" style={accent ?? undefined}>
         <CommodoreRoutines commodoreId={commodoreId} language={language} />
       </div>
     ),

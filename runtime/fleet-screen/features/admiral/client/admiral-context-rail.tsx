@@ -62,7 +62,7 @@ function ReportLevelPanel({ language }: { readonly language: AdmiralLanguage }) 
     }
   };
   return (
-    <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent}>
+    <div className="commodore-edge-panel workbench-avatar-panel" style={admiralAccent}>
       <div role="radiogroup" aria-label={t("admiral.reports.title")} aria-busy={saving}>
         {ADMIRAL_REPORT_LEVELS.map((level) => (
           <label key={level} className="admiral-report-option">
@@ -249,7 +249,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       panelTitle: ct("commodore.tasks.routines"),
       panelSubtitle: name,
       render: () => (
-        <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
+        <div className="commodore-edge-panel workbench-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
           {routines.some((routine) => routine.pausedOnPromotion) && (
             <p className="commodore-routines-hint">{t("admiral.routines.paused")}</p>
           )}

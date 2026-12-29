@@ -18,14 +18,14 @@ import { liftNestedActivity, sessionRuntime } from "@fleet-console/protocol/feat
 import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, objectiveProgress, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
-import { createWorkspaceActions } from "../../../features/workspace/host/actions.js";
+import { createObjectiveRecordActions } from "../../../features/workspace/host/actions.js";
 import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../../features/workspace/host/objective-archive-storage.js";
 import { createObjectiveArchiveCoordinator } from "../../../features/workspace/host/objective-archive.js";
 import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
 import { createAvatarRouter, createAvatarStore, forgetAvatars, pruneAvatars } from "../../../features/workspace/host/avatars.js";
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createFleetSidebarHandler, createWorkbench, createWorkbenchRoutes } from "../../../features/workbench/host/index.js";
-import type { WorkspacePaths } from "../../../features/workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../../features/workspace/host/path-port.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -58,7 +58,8 @@ import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/sha
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
 import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
-import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
+import { createChatFileRoute } from "../../../features/workspace/host/chat-file.js";
+import { createTheaterFolderRoutes } from "../../../features/workspace/host/theaters/folder-routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { createChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
 import { residentBrowserBindings } from "../../../features/execution/host/agent/console-resident.js";
@@ -118,7 +119,7 @@ import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, 
 import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
 import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
 import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
-import { createDeferredDeletionCoordinator, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
+import { createDeferredDeletionCoordinator, createDeletionRestoreRoute, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
 import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
 
@@ -1326,7 +1327,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const computerCommodore = owner && experiments.computerUse ? computerUseMcp.commodoreIdForOwner(owner) : null;
     return { computer: computerObjective, computerActor, computerCommodore, browser: browserObjectiveRecords, browserCommodores };
   };
-  const consoleActions = createWorkspaceActions({ objectiveRecords, deletionCoordinator, archive: objectiveRecordArchive.archive, listObjectiveUse, patchObjective: (id, input) => consoleFeaturePorts.objectiveRecords.patch(id, input), publishPluginEvent });
+  const consoleActions = createObjectiveRecordActions({ objectiveRecords, deletionCoordinator, archive: objectiveRecordArchive.archive, listObjectiveUse, patchObjective: (id, input) => consoleFeaturePorts.objectiveRecords.patch(id, input), publishPluginEvent });
   // 플러그인 MCP 도구의 호출자 — 세션 라벨(`<objectiveId>` 또는 `chat:<objectiveId>`)을 Objective 으로 푼다.
   const pluginMcp = createAdmiralMcpHost(mcpHttp.transport, {
     onFailure: recordFailure,
@@ -1346,7 +1347,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
     return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
   };
-  const workspacePaths: WorkspacePaths = {
+  const consolePathPort: ConsolePathPort = {
     fleetDataDir,
     consoleDataDir: durablePaths.dir,
     consoleFile: durablePaths.file,
@@ -1362,7 +1363,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return owner && ownership?.entities.dirOf(owner) && !ownership.isDeleting(owner) ? owner : null;
     },
     resolveObjectiveTheaterId: (objectiveId) => {
-      const owner = workspacePaths.resolveObjectiveOwner(objectiveId);
+      const owner = consolePathPort.resolveObjectiveOwner(objectiveId);
       if (!owner) return null;
       // 복원된 세션의 theaterId는 실행 cwd의 해시다. 구성원도 부모 보드의 명시적 배치를 먼저 쓴다.
       const boardId = objectiveRecords.getChild(objectiveId)?.parent.id ?? objectiveId;
@@ -1555,7 +1556,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       },
       selfHeaders: (): Record<string, string> => localKeyRequired && lockHandle ? { [LOCAL_KEY_HEADER]: lockHandle.payload.token } : {},
     },
-    paths: workspacePaths,
+    paths: consolePathPort,
     // 플러그인은 공급자 로그인 상태를 반영한 로스터로 모델 좌표를 해석한다.
     models: createModelRosterHost({
       readProviderStatuses: () => readCatalogProviderStatuses?.(),
@@ -3736,10 +3737,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
   lifecycle.setShutdown(stopServer);
 
-  const { handleChatFilePreview, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({
-    paths: workspacePaths, folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson,
+  const handleChatFilePreview = createChatFileRoute({
+    paths: consolePathPort, isTerminalAuthorized, readJsonBody, writeJson,
     localDesktop: (req) => isLoopbackListener(req) && clientKindOf(req) === "desktop",
   });
+  const { handleTheaterFoldersList, handleTheaterFolderGrants } = createTheaterFolderRoutes({ folderGrants, isTerminalAuthorized, readJsonBody, writeJson });
+  const handleDeferredDeletionRestore = createDeletionRestoreRoute({ deletionCoordinator, isTerminalAuthorized, writeJson });
 
   const updates = createUpdatesRoutes({
     releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl,

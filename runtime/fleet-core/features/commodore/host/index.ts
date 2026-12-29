@@ -30,7 +30,7 @@ import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
+import type { ConsolePathPort } from "../../workspace/host/path-port.js";
 import path from "node:path";
 import type { CommodoreBoardAdapter, CommodoreBoardHost } from "../../objectives/shared/commodore-board.js";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -68,7 +68,7 @@ export interface CommodoreFeatureDeps {
   readonly beforeTheatersChange?: (commodoreId: string) => void;
   /** 왼쪽 목록의 배치를 읽고, 지운 단체방의 행을 걷는다. 배치는 workbench만 저장한다. */
   readonly workbench: Pick<Workbench, "sidebar" | "forget">;
-  readonly paths: WorkspacePaths;
+  readonly paths: ConsolePathPort;
   readonly events: EventPort;
   readonly experiments: (ExperimentsHost | undefined);
   readonly models: (ModelRosterHost | undefined);

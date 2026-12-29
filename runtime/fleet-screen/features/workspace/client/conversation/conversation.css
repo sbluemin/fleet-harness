@@ -111,7 +111,7 @@
    임무 숫자에 주인 아바타 색(--flow-accent*)을 쓴다(다크는 몸색, 라이트는 대비를 지키는 글자 잉크).
    대기(--aurora)·오류(--coral)·경고(--warn) 상태 신호·팝오버·포커스 워시는 바꾸지 않는다.
    루트에서 이미 계산된 파생 토큰은 이 경계에서 다시 결합한다. */
-.workspace-avatar-panel {
+.workbench-avatar-panel {
   --brass: var(--conversation-accent-body);
   --brass-bright: var(--conversation-accent);
   --brass-deep: var(--conversation-accent-body);
@@ -130,15 +130,15 @@
 
 /* 추가 행은 다크에서 아바타 몸색 그대로, 라이트에서 같은 색조의 글자용 잉크로 선다.
    파스텔 몸색을 흰 바탕의 작은 글자에 쓰지 않는다. 면·아바타·컴포저 버튼의 색은 바꾸지 않는다. */
-.workspace-avatar-panel { --conversation-add-ink: var(--conversation-accent-body); }
-:root[data-theme="light"] .workspace-avatar-panel { --conversation-add-ink: var(--conversation-accent); }
-.workspace-avatar-panel .objectives-row-ic.objectives-plus { color: var(--conversation-add-ink); }
+.workbench-avatar-panel { --conversation-add-ink: var(--conversation-accent-body); }
+:root[data-theme="light"] .workbench-avatar-panel { --conversation-add-ink: var(--conversation-accent); }
+.workbench-avatar-panel .objectives-row-ic.objectives-plus { color: var(--conversation-add-ink); }
 /* 모델 강도도 + 추가 문구와 같은 토큰을 쓴다 — 다크 원색·라이트 글자용 보정이 함께 바뀐다. */
-.workspace-avatar-panel :is(.fc-coord-trigger-effort, .objectives-launch-effort) { color: var(--conversation-add-ink); }
-.workspace-avatar-panel :is(.objectives-mission-add, .commodore-theaters-add) {
+.workbench-avatar-panel :is(.fc-coord-trigger-effort, .objectives-launch-effort) { color: var(--conversation-add-ink); }
+.workbench-avatar-panel :is(.objectives-mission-add, .commodore-theaters-add) {
   --brass-ink: var(--conversation-add-ink);
 }
-.workspace-avatar-panel .objectives-mission-add :is(input, textarea)::placeholder { opacity: 1; }
+.workbench-avatar-panel .objectives-mission-add :is(input, textarea)::placeholder { opacity: 1; }
 
 .console-body.is-conversation {
   position: relative;

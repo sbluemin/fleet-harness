@@ -16,7 +16,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
  *   경우에는 포커스를 가로채지 않는다.
  */
 
-export const CONVERSATION_COMPOSER_FOCUS_RETAIN_KEY = "workspace:composer-focus";
+export const CONVERSATION_COMPOSER_FOCUS_RETAIN_KEY = "workbench:composer-focus";
 
 /** `ConversationStage`가 현재 표시 중인 대화의 정규 키를 하위 입력창에만 내린다(월드·컴패니언·보드 서랍은 null). */
 export const ConversationStageComposerContext = createContext<string | null>(null);

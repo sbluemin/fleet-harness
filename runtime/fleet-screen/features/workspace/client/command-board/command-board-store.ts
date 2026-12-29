@@ -18,14 +18,14 @@ import { setContextFlyout } from "../conversation/context-rail/store.js";
  * 플로우는 제독 채팅창 안에 선다. `open`은 채팅창이 대화 대신 플로우를 보이는지이고, 창을 띄우고 거두는 일은
  * `bindFlowWindow`로 묶인 쪽이 맡는다.
  *
- * - 플로우는 함대에 하나다. `open`·`selectedCommodores` 등은 어느 머신을 보고 있든 대표의 `ServerStore.retain("workspace:command-board")`에 보존한다.
+ * - 플로우는 함대에 하나다. `open`·`selectedCommodores` 등은 어느 머신을 보고 있든 대표의 `ServerStore.retain("flow:command-board")`에 보존한다.
  * - 카드에 쓰던 글(`getQuickDraft`)만 그 사령관이 사는 머신에 둔다. 그 머신의 대화와 같은 초안이고, 거기로 보낸다.
  * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
  */
 
 export type CommandBoardViewMode = "unified" | "commodore" | "triage";
 
-export const COMMAND_BOARD_RETAIN_KEY = "workspace:command-board";
+export const COMMAND_BOARD_RETAIN_KEY = "flow:command-board";
 const VIEW_MODE_KEY = "fleet-console.commandBoard.viewMode";
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
