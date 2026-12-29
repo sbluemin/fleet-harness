@@ -1,12 +1,10 @@
 import {
-  DodecahedronGeometry,
   DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   RingGeometry,
-  SphereGeometry,
 } from "three";
 
 import { onWorldExitToConsole } from "../../world-store.js";
@@ -15,6 +13,7 @@ import type {
   WorldActivityEngineFrame,
   WorldActivityEngineStage,
 } from "../activity-contract.js";
+import { createKeepsakeFinish, createKeepsakeModels } from "../snowman/keepsake-finish.js";
 import {
   STONE_SKIP_DEFAULT_WATER_Y,
   STONE_SKIP_LOCAL_X,
@@ -72,35 +71,8 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
   propGroup.position.set(spotX, spotY, spotZ);
   propGroup.visible = false;
 
-  const rockGeo = new DodecahedronGeometry(0.42, 0);
-  const flatPebbleGeo = new SphereGeometry(0.18, 10, 7);
-  const baseRockMat = new MeshStandardMaterial({ color: 0x6f7c86, roughness: 0.88, metalness: 0.04 });
-  const slateMat = new MeshStandardMaterial({ color: 0x566777, roughness: 0.72, metalness: 0.08 });
-  const warmPebbleMat = new MeshStandardMaterial({ color: 0x9c8e78, roughness: 0.78, metalness: 0.05 });
-
-  // 물가 표시용 낮은 받침돌 + 납작돌 4개 스택
-  const baseRock = new Mesh(rockGeo, baseRockMat);
-  baseRock.scale.set(1.35, 0.45, 1.15);
-  baseRock.position.set(0.75, 0.14, 0.35);
-  baseRock.rotation.y = 0.4;
-  baseRock.receiveShadow = true;
-  propGroup.add(baseRock);
-
-  const pebbleOffsets: readonly [number, number, number, number, number, boolean][] = [
-    [0.72, 0.34, 0.33, 1.05, 0.32, false],
-    [0.76, 0.43, 0.35, 0.82, 0.28, true],
-    [0.73, 0.51, 0.34, 0.58, 0.24, false],
-    [0.32, 0.06, 0.62, 0.92, 0.25, true],
-    [1.08, 0.05, -0.08, 0.76, 0.24, false],
-  ];
-  for (const [px, py, pz, radiusScale, heightScale, warm] of pebbleOffsets) {
-    const pebble = new Mesh(flatPebbleGeo, warm ? warmPebbleMat : slateMat);
-    pebble.position.set(px, py, pz);
-    pebble.scale.set(radiusScale, heightScale, radiusScale * 0.9);
-    pebble.rotation.y = px * 2.1;
-    pebble.receiveShadow = true;
-    propGroup.add(pebble);
-  }
+  const night = { value: 0 };
+  const shoreMat = createKeepsakeFinish(night);
   root.add(propGroup);
 
   // 2. 풀링 투척 납작돌 (비활성 시 visible=false → 0 draw call, 주·야간 모두 또렷이 보이도록 크기·대비 확보)
@@ -110,12 +82,35 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
     emissiveIntensity: 0.25,
     roughness: 0.42,
     metalness: 0.18,
+    vertexColors: true,
   });
-  const flyingStone = new Mesh(flatPebbleGeo, flyingStoneMat);
-  flyingStone.scale.set(2.15, 0.56, 1.95);
-  flyingStone.renderOrder = 7;
+  const flyingStone = new Group();
   flyingStone.visible = false;
   root.add(flyingStone);
+  const flyingShapes = new Map<StonePresetId, Mesh>();
+  let flyingPreset: StonePresetId = "flat";
+  function showFlyingShape(): void {
+    for (const [id, mesh] of flyingShapes) mesh.visible = id === flyingPreset;
+  }
+
+  const loader = createKeepsakeModels(new URL("./shore.glb.gz", import.meta.url), "the skipping stones", (models) => {
+    const shore = models.get("Shore");
+    if (shore) {
+      const mesh = new Mesh(shore, shoreMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      propGroup.add(mesh);
+    }
+    // 고른 돌의 모양 그대로 난다.
+    for (const [id, name] of [["flat", "Flat"], ["thin", "Thin"], ["round", "Round"]] as const) {
+      const geometry = models.get(name);
+      if (!geometry) continue;
+      const mesh = new Mesh(geometry, flyingStoneMat);
+      mesh.renderOrder = 7;
+      flyingStone.add(mesh);
+      flyingShapes.set(id, mesh);
+    }
+    showFlyingShape();
+  });
 
   // 3. 풀링 이중 수면 파문 링 18개 (진한 외곽 링 + 밝은 물거품 안쪽 링, 튕긴 자리마다 줄지어 남도록 2.6초 유지)
   const outerRippleGeo = new RingGeometry(0.32, 0.58, 28);
@@ -267,7 +262,9 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
 
     // 낮에는 짙은 청회색·밤에는 달빛 반사색으로 수면과 대비를 높인다.
     const isNight = latestNight >= 0.45;
-    flyingStoneMat.color.setHex(isNight ? 0xdbeafe : 0x1e293b);
+    flyingPreset = cmd.presetId;
+    showFlyingShape();
+    flyingStoneMat.color.setHex(isNight ? 0xdbeafe : 0x33475c);
     flyingStoneMat.emissive.setHex(isNight ? 0x38bdf8 : 0x0f172a);
     flyingStoneMat.emissiveIntensity = isNight ? 0.55 : 0.22;
     flyingStone.position.set(launchX, Math.max(latestPlayerY, launchGroundY) + 0.95, launchZ);
@@ -306,6 +303,8 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
         return;
       }
 
+      loader.request();
+      night.value = frame.night;
       const dt = Math.min(0.08, Math.max(0, frame.dt));
       const icy = latestWeather === "snow";
 
@@ -382,11 +381,8 @@ export function createStoneSkipStage(ctx: WorldActivityEngineContext): WorldActi
     dispose() {
       unsubWorldExit();
       clearTransientThrowState();
-      rockGeo.dispose();
-      flatPebbleGeo.dispose();
-      baseRockMat.dispose();
-      slateMat.dispose();
-      warmPebbleMat.dispose();
+      loader.dispose();
+      shoreMat.dispose();
       flyingStoneMat.dispose();
       outerRippleGeo.dispose();
       innerRippleGeo.dispose();

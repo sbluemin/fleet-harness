@@ -1,8 +1,9 @@
 /**
  * 5 조개 줍기 · 7 모닥불 간식 · 16 간식 나누기 공용 3D 스테이지.
  *
- * - 항구 모래밭 물건은 방문당 6개만 띄우고 저폴리 공용 지오메트리·재질만 사용해
- *   항구 진입 시 프레임 저하를 막는다(그림자 비활성, 프레임당 0-GC).
+ * - 항구 모래밭 물건은 방문당 6개만 띄우고 물건 1개를 한 번에 그린다(프레임당 0-GC).
+ * - 조개·간식 모델은 해변이나 모닥불에 다가갔을 때 한 번만 받는다.
+ * - 굽는 동안 고른 간식을 불 위에 걸어 돌리고, 완성하거나 나눌 때 그 간식을 보여 준다.
  * - 모래밭 그룹은 항구 해변 반경(115m) 밖에서 자동으로 숨겨 광장·다른 지역 드로우콜을 0으로 유지한다.
  * - 간식 나누기 반응은 틀의 `borrowMonggle`을 사용해 쉬는 몽글만 안전하게 빌리고,
  *   반응 종료·일 시작(`onRevoked`)·해제 시 즉시 반납한다.
@@ -10,30 +11,21 @@
 
 import { NAVAL_BASE_ENABLED, NAVAL_BASE_LAYOUT } from "../../engine/regions/naval-base/layout.js";
 import {
-  BoxGeometry,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
-  DodecahedronGeometry,
-  Euler,
-  Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
   Quaternion,
   RingGeometry,
-  SphereGeometry,
   Vector3,
   type BufferGeometry,
   type Material,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { ActorEmoteKind } from "../../engine/actor-presentation-policy.js";
-import { PLAZA_LAYOUT } from "../../engine/plaza-layout.js";
+import { PLAZA, PLAZA_LAYOUT } from "../../engine/plaza-layout.js";
 import type {
   WorldActivityEngineContext,
   WorldActivityEngineFrame,
@@ -42,8 +34,10 @@ import type {
   WorldMonggleLease,
   WorldRestingMonggleSnapshot,
 } from "../activity-contract.js";
+import { MUSHROOM_SPECIES_BY_SLUG } from "../mushroom-codex/catalog.js";
+import { createKeepsakeFinish, createKeepsakeModels, type KeepsakeModels } from "../snowman/keepsake-finish.js";
 import type { ActiveBeachSpawn, BeachVisitTracker } from "./beach-visit.js";
-import type { BeachFindMeshKind } from "./catalog.js";
+import { ROAST_CYCLE_DURATION_MS } from "./roast-game.js";
 
 export interface ShareReactionCommandPayload {
   readonly actorId: string;
@@ -57,6 +51,12 @@ export interface ShareReactionCommandPayload {
   readonly burstCount: number;
   readonly starSparkles: boolean;
   readonly speech: string;
+  readonly snackId?: string | undefined;
+}
+
+/** 굽는 동안 불 위에 걸어 둘 간식. `null`이면 거둔다. */
+export interface RoastViewCommandPayload {
+  readonly snackId: string | null;
 }
 
 export interface PickupFxCommandPayload {
@@ -69,6 +69,7 @@ export interface RoastFxCommandPayload {
   readonly colorHex: number;
   readonly perfect: boolean;
   readonly eat?: boolean | undefined;
+  readonly snackId?: string | undefined;
 }
 
 export interface RestingMonggleCache {
@@ -98,60 +99,16 @@ interface BeachSlotVisual {
 
 const BEACH_CULL_RADIUS_SQ = 115 * 115;
 
-interface MergedPartSpec {
-  readonly base: BufferGeometry;
-  readonly colorHex: number;
-  readonly pos?: readonly [number, number, number] | undefined;
-  readonly rot?: readonly [number, number, number] | undefined;
-  readonly scale?: readonly [number, number, number] | undefined;
-}
+const ROAST_LOAD_RADIUS_SQ = 14 * 14;
+const PRESENT_SEC = 2.6;
+const SHARE_SEC = 1.5;
 
-/**
- * 조각별 저폴리 파츠를 정점 색상이 구워진 단일 BufferGeometry로 합쳐
- * 항구 모래밭 물건 1개당 드로우콜을 정확히 1회로 유지한다.
- */
-function buildColoredMergedGeometry(parts: readonly MergedPartSpec[]): BufferGeometry {
-  const prepared: BufferGeometry[] = [];
-  const tmpMatrix = new Matrix4();
-  const tmpPos = new Vector3();
-  const tmpQuat = new Quaternion();
-  const tmpEuler = new Euler();
-  const tmpScale = new Vector3();
-  const tmpColor = new Color();
-
-  for (const part of parts) {
-    const raw = part.base.index ? part.base.toNonIndexed() : part.base.clone();
-    // UV 속성이 일부 지오메트리에만 있으면 mergeGeometries가 실패하므로 불필요한 uv는 제거한다.
-    if (raw.getAttribute("uv")) raw.deleteAttribute("uv");
-    tmpPos.set(part.pos?.[0] ?? 0, part.pos?.[1] ?? 0, part.pos?.[2] ?? 0);
-    tmpEuler.set(part.rot?.[0] ?? 0, part.rot?.[1] ?? 0, part.rot?.[2] ?? 0);
-    tmpQuat.setFromEuler(tmpEuler);
-    tmpScale.set(part.scale?.[0] ?? 1, part.scale?.[1] ?? 1, part.scale?.[2] ?? 1);
-    tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
-    raw.applyMatrix4(tmpMatrix);
-
-    const posAttr = raw.getAttribute("position");
-    const vertCount = posAttr.count;
-    tmpColor.setHex(part.colorHex);
-    const colors = new Float32Array(vertCount * 3);
-    for (let i = 0; i < vertCount; i += 1) {
-      const o = i * 3;
-      colors[o] = tmpColor.r;
-      colors[o + 1] = tmpColor.g;
-      colors[o + 2] = tmpColor.b;
-    }
-    raw.setAttribute("color", new Float32BufferAttribute(colors, 3));
-    prepared.push(raw);
-  }
-
-  const merged = mergeGeometries(prepared, false);
-  for (const g of prepared) g.dispose();
-  if (!merged) {
-    throw new Error("Failed to merge beach find geometry parts");
-  }
-  merged.computeBoundingSphere();
-  return merged;
-}
+/** 버섯꼬치의 갓은 꽂은 버섯의 색을 따른다. */
+const MUSHROOM_SKEWER_HEX: Readonly<Record<string, number>> = {
+  smoky: MUSHROOM_SPECIES_BY_SLUG.scarlet.capHex,
+  savory: MUSHROOM_SPECIES_BY_SLUG.amber.capHex,
+  sweet: MUSHROOM_SPECIES_BY_SLUG.violet.capHex,
+};
 
 export function createShellSnackStage(
   ctx: WorldActivityEngineContext,
@@ -181,104 +138,10 @@ export function createShellSnackStage(
     return m;
   };
 
-  // 임시 기본 파츠 지오메트리(병합 직후 즉시 dispose)
-  const primDisc = new CylinderGeometry(0.24, 0.21, 0.08, 7);
-  const primCone = new ConeGeometry(0.16, 0.42, 7);
-  const primSphere = new SphereGeometry(0.18, 7, 5);
-  const primPearl = new SphereGeometry(0.065, 6, 5);
-  const primStarArm = new BoxGeometry(0.32, 0.06, 0.09);
-  const primGlass = new DodecahedronGeometry(0.15, 0);
-  const primKelp = new BoxGeometry(0.42, 0.04, 0.14);
-  const primStick = new CylinderGeometry(0.04, 0.055, 0.56, 6);
-  const primBottle = new CylinderGeometry(0.095, 0.11, 0.34, 7);
-  const primCork = new CylinderGeometry(0.05, 0.045, 0.08, 6);
-
-  const COLOR_CREAM = 0xf7e1c4;
-  const COLOR_PEACH = 0xf3b89a;
-  const COLOR_LAVENDER = 0xe9dff2;
-  const COLOR_PEARL = 0xfffaf0;
-  const COLOR_CORAL = 0xf27d63;
-  const COLOR_SEA_GLASS = 0x5fd0cc;
-  const COLOR_KELP = 0x9ca84c;
-  const COLOR_WOOD = 0xd9c2a3;
-  const COLOR_BOTTLE = 0x8ecae6;
-  const COLOR_CORK = 0xb6895b;
-
-  const starParts: MergedPartSpec[] = [];
-  for (let i = 0; i < 5; i += 1) {
-    const a = (i / 5) * Math.PI * 2;
-    starParts.push({
-      base: primStarArm,
-      colorHex: COLOR_CORAL,
-      pos: [Math.cos(a) * 0.12, 0.045, Math.sin(a) * 0.12],
-      rot: [0, -a, 0],
-    });
-  }
-
-  const mergedKindGeos: Readonly<Record<BeachFindMeshKind, BufferGeometry>> = {
-    scallop: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primDisc, colorHex: COLOR_CREAM, pos: [0, 0.06, 0], scale: [1.15, 0.9, 1.0] },
-        { base: primSphere, colorHex: COLOR_PEACH, pos: [0, 0.08, -0.15], scale: [0.55, 0.35, 0.45] },
-      ]),
-    ),
-    conch: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primCone, colorHex: COLOR_PEACH, pos: [0, 0.12, 0], rot: [0, 0, Math.PI * 0.42] },
-        { base: primSphere, colorHex: COLOR_CREAM, pos: [0.1, 0.1, 0.04], scale: [0.8, 0.65, 0.85] },
-      ]),
-    ),
-    pearl_clam: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primDisc, colorHex: COLOR_LAVENDER, pos: [0, 0.05, 0] },
-        { base: primDisc, colorHex: COLOR_LAVENDER, pos: [0, 0.17, -0.08], rot: [-0.58, 0, 0] },
-        { base: primPearl, colorHex: COLOR_PEARL, pos: [0, 0.12, 0.02] },
-      ]),
-    ),
-    starfish: trackGeo(buildColoredMergedGeometry(starParts)),
-    sea_glass: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primGlass, colorHex: COLOR_SEA_GLASS, pos: [0, 0.09, 0], scale: [1.25, 0.55, 0.95] },
-        { base: primGlass, colorHex: COLOR_PEARL, pos: [0.14, 0.06, 0.09], scale: [0.65, 0.4, 0.65] },
-      ]),
-    ),
-    amber_kelp: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primKelp, colorHex: COLOR_KELP, pos: [0, 0.04, 0], rot: [0, 0.3, 0] },
-        { base: primKelp, colorHex: COLOR_KELP, pos: [0.06, 0.065, 0.08], rot: [0, -0.45, 0], scale: [0.85, 1, 0.9] },
-      ]),
-    ),
-    driftwood: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primStick, colorHex: COLOR_WOOD, pos: [0, 0.06, 0], rot: [0, 0, Math.PI / 2] },
-        { base: primStick, colorHex: COLOR_WOOD, pos: [0.08, 0.09, 0.08], rot: [0.35, 0.4, Math.PI * 0.36], scale: [0.65, 0.55, 0.65] },
-      ]),
-    ),
-    message_bottle: trackGeo(
-      buildColoredMergedGeometry([
-        { base: primBottle, colorHex: COLOR_BOTTLE, pos: [0, 0.1, 0], rot: [0, 0, Math.PI * 0.44] },
-        { base: primCork, colorHex: COLOR_CORK, pos: [-0.2, 0.13, 0], rot: [0, 0, Math.PI * 0.44] },
-      ]),
-    ),
-  };
-
-  for (const prim of [
-    primDisc,
-    primCone,
-    primSphere,
-    primPearl,
-    primStarArm,
-    primGlass,
-    primKelp,
-    primStick,
-    primBottle,
-    primCork,
-  ]) {
-    prim.dispose();
-  }
-
+  const night = { value: 0 };
   // 물건 6개 전체가 단일 공용 재질 1개만 사용
-  const sharedFindMat = trackMat(new MeshLambertMaterial({ vertexColors: true }));
+  const sharedFindMat = trackMat(createKeepsakeFinish(night));
+  let models: KeepsakeModels | null = null;
 
   // 링 6개 전체를 단일 InstancedMesh 1회 드로우콜로 일괄 렌더링
   const geoRing = trackGeo(new RingGeometry(0.32, 0.42, 16));
@@ -305,7 +168,8 @@ export function createShellSnackStage(
   // 방문당 최대 6개 단일 메시 슬롯만 구성하고 재사용한다.
   const visuals: BeachSlotVisual[] = [];
   for (let i = 0; i < 6; i += 1) {
-    const mesh = new Mesh(mergedKindGeos.scallop, sharedFindMat);
+    const mesh = new Mesh(undefined, sharedFindMat);
+    mesh.castShadow = mesh.receiveShadow = true;
     mesh.visible = false;
     beachGroup.add(mesh);
     ringInstanced.setMatrixAt(i, ringHiddenMatrix);
@@ -343,10 +207,11 @@ export function createShellSnackStage(
       visual.wz = wz;
       visual.active = true;
       visual.spotId = spawn.spotId;
-      visual.mesh.geometry = mergedKindGeos[spawn.find.meshKind];
+      const geometry = models?.get(spawn.find.meshKind);
+      if (geometry) visual.mesh.geometry = geometry;
       visual.mesh.position.set(wx, wy, wz);
       visual.mesh.rotation.set(0, spawn.yaw, 0);
-      visual.mesh.visible = true;
+      visual.mesh.visible = geometry !== undefined;
 
       ringDummyPos.set(wx, wy + 0.025, wz);
       ringDummyScale.set(1, 1, 1);
@@ -359,6 +224,100 @@ export function createShellSnackStage(
   };
 
   syncBeachVisuals();
+
+  // ── 간식: 불 위에서 굽기 → 완성해 들어 보이기 → 몽글에게 건네기 ──
+  const fireX = PLAZA_LAYOUT.campfire.x;
+  const fireZ = PLAZA_LAYOUT.campfire.z;
+  const fireY = ctx.getGroundHeight(fireX, fireZ);
+  // 꼬치 손잡이가 앉은 제독 쪽을 향한다.
+  const seatYaw = Math.atan2(PLAZA.campfireSeat.x - fireX, PLAZA.campfireSeat.z - fireZ);
+  const roastGroup = new Group();
+  roastGroup.name = "campfire-roast";
+  roastGroup.position.set(fireX, fireY, fireZ);
+  roastGroup.rotation.y = seatYaw;
+  roastGroup.visible = false;
+  const snackAnchor = new Group();
+  snackAnchor.visible = false;
+  root.add(roastGroup, snackAnchor);
+  const snackMat = trackMat(createKeepsakeFinish(night));
+  const snackMesh = new Mesh(undefined, snackMat);
+  snackMesh.castShadow = true;
+  snackAnchor.add(snackMesh);
+
+  type SnackScene = "roast" | "present" | "share";
+  let snackScene: SnackScene | null = null;
+  let snackId = "";
+  let snackSec = 0;
+  let snackSpins = false;
+  const shareFrom = new Vector3();
+  const shareTo = new Vector3();
+
+  const applySnackModel = (): void => {
+    const [, name = "", flavor = ""] = snackId.split(":");
+    const geometry = models?.get(name);
+    if (geometry) snackMesh.geometry = geometry;
+    snackMesh.visible = geometry !== undefined;
+    snackMat.dye.setHex(MUSHROOM_SKEWER_HEX[flavor] ?? MUSHROOM_SPECIES_BY_SLUG.jade.capHex);
+    snackSpins = name !== "butter_scallop" && name !== "starlight_mushroom";
+  };
+  const showSnack = (scene: SnackScene, id: string): void => {
+    loader.request();
+    snackScene = scene;
+    snackId = id;
+    snackSec = 0;
+    snackAnchor.visible = true;
+    roastGroup.visible = scene !== "share";
+    snackMat.color.setScalar(1);
+    applySnackModel();
+  };
+  const hideSnack = (): void => {
+    snackScene = null;
+    snackAnchor.visible = false;
+    roastGroup.visible = false;
+  };
+  const updateSnack = (dt: number): void => {
+    if (!snackScene) return;
+    snackSec += dt;
+    const reduced = ctx.isReducedMotion();
+    snackMesh.rotation.x = snackSpins && !reduced ? snackSec * 1.5 : 0;
+    if (snackScene === "share") {
+      const t = Math.min(1, snackSec / SHARE_SEC);
+      const ease = t * t * (3 - 2 * t);
+      snackAnchor.position.lerpVectors(shareFrom, shareTo, ease);
+      snackAnchor.position.y += Math.sin(ease * Math.PI) * 0.45;
+      snackAnchor.rotation.y = snackSec * (reduced ? 0 : 2.2);
+      snackAnchor.scale.setScalar(1.15 * (t > 0.86 ? Math.max(0.01, (1 - t) / 0.14) : 1));
+      if (t >= 1) hideSnack();
+      return;
+    }
+    const lift = snackScene === "present" ? Math.min(1, snackSec / 0.5) : 0;
+    const reach = 0.24 + lift * 0.34;
+    snackAnchor.position.set(fireX + Math.sin(seatYaw) * reach, fireY + 0.79 + lift * 0.3, fireZ + Math.cos(seatYaw) * reach);
+    snackAnchor.rotation.y = seatYaw + Math.PI / 2 + (snackScene === "present" && !reduced ? Math.sin(snackSec * 2.2) * 0.5 : 0);
+    snackAnchor.scale.setScalar(1.15 + lift * 0.2);
+    if (snackScene === "roast") {
+      // 굽기 게이지와 같은 박자로 노릇해지다가 끝에서 그을린다.
+      const phase = Math.min(1, (snackSec % (ROAST_CYCLE_DURATION_MS * 0.00112)) / (ROAST_CYCLE_DURATION_MS * 0.001));
+      const char = Math.max(0, (phase - 0.74) / 0.26);
+      snackMat.color.setRGB(1 - char * 0.68, 1 - phase * 0.12 - char * 0.66, 1 - phase * 0.26 - char * 0.6);
+    } else if (snackSec >= PRESENT_SEC) {
+      hideSnack();
+    }
+  };
+
+  const loader = createKeepsakeModels(new URL("./finds.glb.gz", import.meta.url), "the shore finds and snacks", (loaded) => {
+    models = loaded;
+    for (const name of ["RoastRest", "Embers"]) {
+      const geometry = loaded.get(name);
+      if (!geometry) continue;
+      const mesh = new Mesh(geometry, sharedFindMat);
+      mesh.castShadow = name === "RoastRest";
+      if (name === "Embers") mesh.position.y = 0.2;
+      roastGroup.add(mesh);
+    }
+    syncBeachVisuals();
+    applySnackModel();
+  });
 
   const activeLeases: ActiveLeaseTimer[] = [];
   let nextRestingRefreshSec = 0;
@@ -437,6 +396,12 @@ export function createShellSnackStage(
         );
       }
     }
+    if (payload.snackId) {
+      showSnack("share", payload.snackId);
+      shareFrom.set(payload.playerX, ctx.getGroundHeight(payload.playerX, payload.playerZ) + 0.95, payload.playerZ);
+      shareTo.set(payload.actorX, groundY + 0.8, payload.actorZ);
+      snackAnchor.position.copy(shareFrom);
+    }
     ctx.triggerPlayerEmote(ctx.getActiveSeat() ? "sit" : "wave");
     ctx.playSfx(payload.sfx);
   };
@@ -464,6 +429,13 @@ export function createShellSnackStage(
       const dzBeach = frame.playerZ - beachCenterZ;
       const nearBeach = dxBeach * dxBeach + dzBeach * dzBeach <= BEACH_CULL_RADIUS_SQ;
       beachGroup.visible = nearBeach;
+      night.value = frame.night;
+      const dxFire = frame.playerX - fireX;
+      const dzFire = frame.playerZ - fireZ;
+      const nearFire = dxFire * dxFire + dzFire * dzFire <= ROAST_LOAD_RADIUS_SQ;
+      if (nearBeach || nearFire) loader.request();
+      if (!nearFire && snackScene && snackScene !== "share") hideSnack();
+      updateSnack(frame.dt);
 
       if (nearBeach && !ctx.isReducedMotion()) {
         let anyRingUpdated = false;
@@ -521,6 +493,12 @@ export function createShellSnackStage(
         syncBeachVisuals();
         return;
       }
+      if (command === "roast-view" && payload && typeof payload === "object") {
+        const { snackId: id } = payload as RoastViewCommandPayload;
+        if (id) showSnack("roast", id);
+        else if (snackScene === "roast") hideSnack();
+        return;
+      }
       if (command === "roast-fx" && payload && typeof payload === "object") {
         const p = payload as RoastFxCommandPayload;
         const cx = PLAZA_LAYOUT.campfire.x;
@@ -530,7 +508,9 @@ export function createShellSnackStage(
         if (p.perfect) {
           ctx.spawnTrailSparkle(cx, cy + 1.15, cz, 0xffe082, 1.05, true);
         }
+        if (p.snackId) showSnack("present", p.snackId);
         if (p.eat) {
+          hideSnack();
           ctx.triggerPlayerEmote(ctx.getActiveSeat() ? "sit" : "cheer");
         }
         return;
@@ -546,6 +526,7 @@ export function createShellSnackStage(
       activeLeases.length = 0;
       ctx.releaseAllBorrowedMonggles();
       ringInstanced.dispose();
+      loader.dispose();
       for (const geo of ownedGeometries) geo.dispose();
       for (const mat of ownedMaterials) mat.dispose();
     },

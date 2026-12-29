@@ -2,25 +2,23 @@
  * 돌탑 쌓기 3D 스테이지 (Three.js).
  *
  * `ALPINE_CAIRN` 옆 개인 돌탑 바닥에 9개의 기단 자갈과 최대 36개의 납작한 고산 돌을
- * 렌더링한다. 새 돌이 확정 저장된 뒤 `animatePlaceStone(newCount)`가 호출되면
+ * 렌더링한다. 여섯 모양의 돌 모델을 자리마다 크기와 색을 달리해 인스턴스로 그린다. 새 돌이 확정 저장된 뒤 `animatePlaceStone(newCount)`가 호출되면
  * 0.9m 위에서 부드럽게 내려앉으며 잔잔한 흔들림과 14개의 눈결정·서리 가루 입자를 피운다.
  * `update()` 내부는 프레임당 0-할당을 유지하고 180m 밖에서는 애니메이션을 건너뛴다.
  */
 
 import {
-  BufferAttribute,
-  BufferGeometry,
   Color,
-  CylinderGeometry,
   Group,
   InstancedMesh,
   Matrix4,
-  Mesh,
   MeshStandardMaterial,
+  Object3D,
   OctahedronGeometry,
   Quaternion,
   Vector3,
 } from "three";
+import { createKeepsakeFinish, createKeepsakeModels } from "../snowman/keepsake-finish.js";
 import {
   clampStoneTowerCount,
   MAX_STONE_TOWER_STONES,
@@ -41,6 +39,7 @@ const PARTICLE_COUNT = 14;
 const PARTICLE_DURATION_SEC = 0.72;
 const DROP_HEIGHT_M = 0.9;
 const MAX_ANIMATION_DISTANCE_SQ = 180 * 180;
+const STONE_SHAPES = 6;
 
 export interface StoneTowerStageOptions {
   /** 지역 기준 좌표 `(lx, lz)`의 지면 높이를 반환한다. */
@@ -87,59 +86,12 @@ interface FrostParticleState {
   rotY: number;
 }
 
-/**
- * 납작한 고산 돌 하나에 정점 색(본체 돌빛 + 윗면 눈가루)을 입힌 각진 지오메트리.
- */
-function buildFlatAlpineStoneGeometry(
-  radiusX: number,
-  radiusZ: number,
-  height: number,
-  sides: 6 | 7,
-  colorHex: number,
-  snowTop: number,
-): BufferGeometry {
-  const raw = new CylinderGeometry(radiusX * 0.84, radiusX, height, sides, 1, false);
-  const geo = raw.index ? raw.toNonIndexed() : raw.clone();
-  raw.dispose();
-
-  const scaleZ = radiusZ / Math.max(0.001, radiusX);
-  const pos = geo.getAttribute("position");
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i) * scaleZ;
-    // 모서리를 아주 살짝 불규칙하게 깎아 자연석 실루엣을 만든다.
-    const angle = Math.atan2(z, x);
-    const organic = 1 + Math.sin(angle * 3 + radiusX * 19) * 0.06;
-    pos.setXYZ(i, x * organic, y, z * organic);
-  }
-  geo.computeVertexNormals();
-
-  const nor = geo.getAttribute("normal");
-  const colors = new Float32Array(pos.count * 3);
-  const baseColor = new Color(colorHex);
-  const shadeColor = baseColor.clone().multiplyScalar(0.76);
-  const snowColor = new Color(SNOW_CAP_HEX);
-  const work = new Color();
-
-  for (let i = 0; i < pos.count; i += 1) {
-    const ny = nor.getY(i);
-    if (ny > 0.6) {
-      work.copy(baseColor).lerp(snowColor, Math.min(0.92, snowTop));
-    } else if (ny < -0.5) {
-      work.copy(shadeColor);
-    } else {
-      const topMix = Math.max(0, Math.min(1, pos.getY(i) / Math.max(0.001, height) + 0.5));
-      work.copy(shadeColor).lerp(baseColor, 0.35 + topMix * 0.65);
-    }
-    colors[i * 3] = work.r;
-    colors[i * 3 + 1] = work.g;
-    colors[i * 3 + 2] = work.b;
-  }
-
-  geo.setAttribute("color", new BufferAttribute(colors, 3));
-  geo.computeBoundingSphere();
-  return geo;
+/** 돌 하나의 자리. `size`는 모델(반지름 1, 높이 1)을 놓을 크기다. */
+interface StoneNode {
+  readonly object: Object3D;
+  readonly size: Vector3;
+  readonly colorHex: number;
+  visible: boolean;
 }
 
 export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerStage {
@@ -155,59 +107,69 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
   // 산길 진행 방향에 맞춰 동반 돌무더기가 길섶을 따라 나란히 서도록 정렬한다.
   root.rotation.y = STONE_TOWER_PLINTH.yaw;
 
-  const ownedGeometries: BufferGeometry[] = [];
-  const stoneMaterial = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.86,
-    metalness: 0,
-  });
+  const night = { value: 0 };
+  const stoneMaterial = createKeepsakeFinish(night);
+
+  function stoneNode(radiusX: number, height: number, radiusZ: number, colorHex: number, visible: boolean): StoneNode {
+    const object = new Object3D();
+    object.rotation.order = "YXZ";
+    object.scale.set(radiusX, height, radiusZ);
+    return { object, size: new Vector3(radiusX, height, radiusZ), colorHex, visible };
+  }
 
   // 1) 항상 보이는 바닥 자갈 고리 (0개일 때도 조용한 돌탑 터가 드러남)
-  for (const pebble of STONE_TOWER_BASE_PEBBLES) {
-    const geo = buildFlatAlpineStoneGeometry(
-      pebble.radiusX,
-      pebble.radiusZ,
-      pebble.height,
-      6,
-      pebble.colorHex,
-      0.55,
-    );
-    ownedGeometries.push(geo);
-    const mesh = new Mesh(geo, stoneMaterial);
-    mesh.position.set(pebble.x, pebble.height * 0.32, pebble.z);
-    mesh.rotation.y = pebble.yaw;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    root.add(mesh);
+  const pebbleNodes = STONE_TOWER_BASE_PEBBLES.map((pebble) => {
+    const node = stoneNode(pebble.radiusX, pebble.height * 1.25, pebble.radiusZ, pebble.colorHex, true);
+    node.object.position.set(pebble.x, pebble.height * 0.32, pebble.z);
+    node.object.rotation.y = pebble.yaw;
+    return node;
+  });
+
+  // 2) 최대 36개의 쌓이는 돌
+  const stoneNodes = STONE_TOWER_SLOTS.map((slot) => {
+    const node = stoneNode(slot.radiusX, slot.height, slot.radiusZ, slot.colorHex, false);
+    node.object.position.set(slot.x, slot.y, slot.z);
+    node.object.rotation.set(slot.pitch, slot.yaw, slot.roll, "YXZ");
+    return node;
+  });
+
+  const shapes: InstancedMesh[] = [];
+  const nodesByShape: StoneNode[][] = Array.from({ length: STONE_SHAPES }, () => []);
+  // 옆 돌과 같은 모양이 겹치지 않게 돌려 쓴다.
+  [...stoneNodes, ...pebbleNodes].forEach((node, i) => nodesByShape[(i * 5 + Math.floor(i / STONE_SHAPES)) % STONE_SHAPES]!.push(node));
+  const hiddenMatrix = new Matrix4().makeScale(0, 0, 0);
+
+  function writeStones(): void {
+    for (let shape = 0; shape < shapes.length; shape += 1) {
+      const mesh = shapes[shape]!;
+      const nodes = nodesByShape[shape]!;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const { object, visible } = nodes[i]!;
+        if (visible) object.updateMatrix();
+        mesh.setMatrixAt(i, visible ? object.matrix : hiddenMatrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
-  // 2) 최대 36개의 쌓이는 돌 메쉬 사전 할당
-  const stoneMeshes: Mesh[] = [];
-  for (const slot of STONE_TOWER_SLOTS) {
-    const geo = buildFlatAlpineStoneGeometry(
-      slot.radiusX,
-      slot.radiusZ,
-      slot.height,
-      slot.sides,
-      slot.colorHex,
-      slot.snowTop,
-    );
-    ownedGeometries.push(geo);
-    const mesh = new Mesh(geo, stoneMaterial);
-    mesh.position.set(slot.x, slot.y, slot.z);
-    mesh.rotation.set(slot.pitch, slot.yaw, slot.roll, "YXZ");
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.visible = false;
-    root.add(mesh);
-    stoneMeshes.push(mesh);
-  }
+  const loader = createKeepsakeModels(new URL("./stones.glb.gz", import.meta.url), "the alpine stones", (models) => {
+    const color = new Color();
+    for (let shape = 0; shape < STONE_SHAPES; shape += 1) {
+      const geometry = models.get(`Stone${shape}`);
+      if (!geometry) throw new Error(`Missing alpine stone ${shape}`);
+      const nodes = nodesByShape[shape]!;
+      const mesh = new InstancedMesh(geometry, stoneMaterial, nodes.length);
+      nodes.forEach((node, i) => mesh.setColorAt(i, color.setHex(node.colorHex)));
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      root.add(mesh);
+      shapes.push(mesh);
+    }
+    writeStones();
+  });
 
   // 3) 14개의 눈결정·서리 가루 입자 풀 (사전 할당, 0-GC)
   const particleGeo = new OctahedronGeometry(0.036, 0);
-  ownedGeometries.push(particleGeo);
   const particleMat = new MeshStandardMaterial({
     color: SNOW_CAP_HEX,
     roughness: 0.45,
@@ -250,12 +212,12 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
   let lastReducedMotion = false;
 
   function snapStoneToRest(index: number): void {
-    const mesh = stoneMeshes[index];
+    const node = stoneNodes[index];
     const slot = STONE_TOWER_SLOTS[index];
-    if (!mesh || !slot) return;
-    mesh.position.set(slot.x, slot.y, slot.z);
-    mesh.rotation.set(slot.pitch, slot.yaw, slot.roll, "YXZ");
-    mesh.scale.set(1, 1, 1);
+    if (!node || !slot) return;
+    node.object.position.set(slot.x, slot.y, slot.z);
+    node.object.rotation.set(slot.pitch, slot.yaw, slot.roll, "YXZ");
+    node.object.scale.copy(node.size);
   }
 
   function clearParticles(): void {
@@ -296,10 +258,10 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
     burstTriggered = false;
     clearParticles();
     for (let i = 0; i < MAX_STONE_TOWER_STONES; i += 1) {
-      const mesh = stoneMeshes[i]!;
-      mesh.visible = i < clamped;
+      stoneNodes[i]!.visible = i < clamped;
       if (i < clamped) snapStoneToRest(i);
     }
+    writeStones();
   }
 
   function syncRecords(records: Readonly<Record<string, number>>): void {
@@ -316,18 +278,18 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
     }
     visibleCount = clamped;
     for (let i = 0; i < MAX_STONE_TOWER_STONES; i += 1) {
-      const mesh = stoneMeshes[i]!;
-      mesh.visible = i < clamped;
+      stoneNodes[i]!.visible = i < clamped;
       if (i < clamped - 1) snapStoneToRest(i);
     }
 
     const idx = clamped - 1;
     const slot = STONE_TOWER_SLOTS[idx];
-    const mesh = stoneMeshes[idx];
-    if (!slot || !mesh) return;
+    const node = stoneNodes[idx];
+    if (!slot || !node) return;
 
     if (lastReducedMotion) {
       snapStoneToRest(idx);
+      writeStones();
       animatingIndex = -1;
       clearParticles();
       return;
@@ -336,9 +298,10 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
     animatingIndex = idx;
     animElapsed = 0;
     burstTriggered = false;
-    mesh.position.set(slot.x, slot.y + DROP_HEIGHT_M, slot.z);
-    mesh.rotation.set(slot.pitch, slot.yaw + 0.22, slot.roll, "YXZ");
-    mesh.scale.set(0.94, 0.94, 0.94);
+    node.object.position.set(slot.x, slot.y + DROP_HEIGHT_M, slot.z);
+    node.object.rotation.set(slot.pitch, slot.yaw + 0.22, slot.roll, "YXZ");
+    node.object.scale.copy(node.size).multiplyScalar(0.94);
+    writeStones();
   }
 
   function onCommand(command: string, payload?: unknown): void {
@@ -361,24 +324,27 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
     // 밤빛 반응 (alpine-stage.ts의 TRAIL_NIGHT와 같은 결)
     scratchColor.copy(STONE_DAY_TINT).lerp(STONE_NIGHT_TINT, Math.max(0, Math.min(1, frame.night)) * 0.62);
     stoneMaterial.color.copy(scratchColor);
+    night.value = frame.night;
 
     const dx = frame.cameraX - plinthWorldX;
     const dz = frame.cameraZ - plinthWorldZ;
     if (dx * dx + dz * dz > MAX_ANIMATION_DISTANCE_SQ) {
       if (animatingIndex >= 0) {
         snapStoneToRest(animatingIndex);
+        writeStones();
         animatingIndex = -1;
       }
       if (activeParticleCount > 0) clearParticles();
       return;
     }
 
+    loader.request();
     const dt = Math.min(0.05, Math.max(0, frame.dt));
 
     // 새 돌 내려앉기 + 감쇠 흔들림
     if (animatingIndex >= 0) {
       const slot = STONE_TOWER_SLOTS[animatingIndex]!;
-      const mesh = stoneMeshes[animatingIndex]!;
+      const { object, size } = stoneNodes[animatingIndex]!;
       animElapsed += dt;
       const t = Math.min(1, animElapsed / STONE_TOWER_DROP_DURATION_SEC);
 
@@ -404,10 +370,11 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
         const wobble = dropPhase >= 1 ? Math.sin(settleT * Math.PI * 2.5) * Math.exp(-settleT * 3.8) * 0.08 : 0;
         const squash = dropPhase >= 1 ? Math.sin(settleT * Math.PI) * Math.exp(-settleT * 4.5) * 0.05 : 0;
 
-        mesh.position.set(slot.x, slot.y + yOffset, slot.z);
-        mesh.rotation.set(slot.pitch + wobble, slot.yaw + (1 - easedDrop) * 0.22, slot.roll - wobble * 0.7, "YXZ");
-        mesh.scale.set(1 + squash, 1 - squash * 1.4, 1 + squash);
+        object.position.set(slot.x, slot.y + yOffset, slot.z);
+        object.rotation.set(slot.pitch + wobble, slot.yaw + (1 - easedDrop) * 0.22, slot.roll - wobble * 0.7, "YXZ");
+        object.scale.set(size.x * (1 + squash), size.y * (1 - squash * 1.4), size.z * (1 + squash));
       }
+      writeStones();
     }
 
     // 서리 가루 입자 갱신 (0-GC)
@@ -453,7 +420,10 @@ export function createStoneTowerStage(opts: StoneTowerStageOptions): StoneTowerS
   }
 
   function dispose(): void {
-    for (const geo of ownedGeometries) geo.dispose();
+    loader.dispose();
+    for (const mesh of shapes) mesh.dispose();
+    particleMesh.dispose();
+    particleGeo.dispose();
     stoneMaterial.dispose();
     particleMat.dispose();
   }
