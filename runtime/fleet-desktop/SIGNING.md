@@ -95,9 +95,9 @@ root `package.json` `pnpm.supportedArchitectures` config installs on any host.
 
 Release runners keep only the compiled Computer Use helpers and Companion overlay between
 releases (`FLEET_DESKTOP_NATIVE_CACHE`). The cache key covers their sources and build scripts,
-plus Xcode on macOS and the runner image, .NET SDK and Node on Windows. The first release after
-any of those change compiles them again. Bundling, signing, notarization and verification always
-run fresh.
+plus Xcode and the runner OS on macOS, and the runner image, .NET SDK and Node on Windows. The
+first release after any of those change compiles them again. Bundling, signing, notarization and
+verification always run fresh.
 
 ## Validation
 

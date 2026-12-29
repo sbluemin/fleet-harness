@@ -43,14 +43,14 @@ jobs:
   # macOS arm64 — dmg/zip 셸 설치본만 초안 Release에 명시적으로 업로드한다.
   macos:
     name: macOS arm64
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
-      # 러너 기본 Xcode 16.4의 SDK에는 ScreenCaptureKit의 macOS 26 API가 없다.
+      # 러너의 기본 Xcode는 이미지 갱신에 따라 바뀐다. ScreenCaptureKit의 macOS 26 API가 있는 버전으로 고정한다.
       - name: Select Xcode 26.3 for the macOS 26 SDK
         shell: bash
         run: |
@@ -71,11 +71,11 @@ jobs:
           DESKTOP_VERSION: ${{ inputs.desktop_version }}
         shell: bash
         run: node scripts/set-desktop-version.mjs "$DESKTOP_VERSION"
-      # 거의 바뀌지 않는 Swift 헬퍼의 컴파일 결과만 재사용한다. 소스나 Xcode가 바뀌면 다시 컴파일한다.
+      # 거의 바뀌지 않는 Swift 헬퍼의 컴파일 결과만 재사용한다. 소스·Xcode·러너 OS가 바뀌면 다시 컴파일한다.
       - uses: actions/cache@v4
         with:
           path: .native-cache
-          key: desktop-native-macos-arm64-xcode26.3-${{ hashFiles('runtime/fleet-desktop/native/computer-use/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs') }}
+          key: desktop-native-macos26-arm64-xcode26.3-${{ hashFiles('runtime/fleet-desktop/native/computer-use/**', 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs') }}
       # 데스크톱이 번들에 담는 패키지만 설치하고 헬퍼·화면·메인을 함께 빌드한다(scripts/build.mjs).
       - name: Install and build desktop shell
         env:
