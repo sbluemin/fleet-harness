@@ -1,4 +1,4 @@
-/* 태스크포스 소개 카드 — 승인 시안 v2를 Console 토큰으로 옮긴 것이다.
+/* 새 기능 카드의 공용 틀 — 셸(feature-cards.tsx)과 본문(intro-card.tsx)이 함께 쓴다.
    면은 대화상자 토큰(--dialog-face), 글자는 텍스트 3티어, 모션 색은
    flow→--aurora · result→--positive다. 1차 버튼은 최초 설정 가이드와 같은
    중립 컨트롤 면 + brass-ink 문장이다. */

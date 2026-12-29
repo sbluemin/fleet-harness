@@ -339,8 +339,6 @@ async function seedServerInitialState(launched, prefixLabel, theaterRoot) {
     ...existingSeen,
     "commissioning",
     "fleet-at-a-glance",
-    "taskforce-intro",
-    "quaker-promotion",
     "effort-confirm-tip",
   ])];
   await api("PUT", "/api/v1/settings/global", { seenFeatureTours: mergedSeen }).catch(() => undefined);

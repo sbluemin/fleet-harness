@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-// 태스크포스 소개 카드·사령관 지도가 같은 무대 문법을 쓴다 — 키트·팔레트는 foundation이 소유한다.
+// 사령관 지도가 같은 무대 문법을 쓴다 — 키트·팔레트는 foundation이 소유한다.
 import {
   makeGlanceKit,
   readGlancePalette,
