@@ -6,7 +6,7 @@ import type { SceneContext } from "../../../scene/scene-context.js";
 import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
 import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
-import { fleetRange, paintedBatches } from "./range.js";
+import { CarrierLOD, fleetRange, paintedBatches } from "./range.js";
 import { moorings, waterline } from "./waterline.js";
 import { worldAssets } from "../../../../world-assets.js";
 
@@ -185,15 +185,12 @@ export function makeDeckJet(fleet: Group): Group {
 }
 
 function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, yaw = 0) {
-  const lod = new LOD();
+  const arrangement = parking[kind];
+  const lod = arrangement ? new CarrierLOD() : new LOD();
   lod.name = kind;
   lod.position.set(x, layout.carrier.waterY, z);
   lod.rotation.y = yaw;
-  const arrangement = parking[kind];
-  // The plaza faces the stern, 108 m nearer than the centre of the ship.
-  // Keep its gallery in the first level even when approaching from the gate.
-  const near = kind === "Center" ? 205 : 149;
-  const distances = arrangement ? [0, near, 302] : [0, 108, 226];
+  const distances = arrangement ? CarrierLOD.distances : [0, 108, 226];
   distances.forEach((distance, level) => {
     const group = new Group();
     function mount(part: string, poses?: Pose[], height = 0) {

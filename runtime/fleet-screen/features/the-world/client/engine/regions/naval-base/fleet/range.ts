@@ -1,8 +1,30 @@
 import {
-  Box3, type BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, LOD, type Material,
+  Box3, type BufferGeometry, type Camera, Float32BufferAttribute, Group, InstancedMesh, LOD, type Material,
   Matrix4, Mesh, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { NAVAL_BASE_LAYOUT as layout } from "../layout.js";
+
+// The original centre carrier kept its stern gallery detailed for 97 m past
+// the end of the deck. Use that clearance around a 216 x 42 m footprint so
+// looking along the deck reaches farther than looking across the water.
+const clearance = 97;
+const endRange = layout.carrier.length / 2 + clearance;
+const sideRange = layout.carrier.width / 2 + clearance;
+
+export class CarrierLOD extends LOD {
+  static readonly distances = [0, endRange, 302] as const;
+  private readonly eye = new Vector3();
+
+  override update(camera: Camera): void {
+    const direction = this.worldToLocal(this.eye.setFromMatrixPosition(camera.matrixWorld)).normalize();
+    // Radius of the ellipsoid along the sight line. Leave zoom and hysteresis to LOD.
+    const { x, y, z } = direction;
+    const inverseRadius = Math.hypot(x / endRange, y / sideRange, z / sideRange);
+    this.levels[1]!.distance = inverseRadius ? 1 / inverseRadius : endRange;
+    super.update(camera);
+  }
+}
 
 // Bake only the static, vertex-painted levels. Keep the source geometry intact:
 // the same deck is used at three different poses, including a reversed berth.
@@ -21,11 +43,20 @@ function bake(source: BufferGeometry, transform: Matrix4): BufferGeometry {
 }
 
 export function paintedBatches(groups: readonly Group[], receiveShadow: boolean): Group {
+  const root = new Group();
   const batches = new Map<Material, BufferGeometry[]>();
   const placement = new Matrix4();
   for (const group of groups) {
     for (const mesh of group.children) {
       if (!(mesh instanceof Mesh)) continue;
+      // Rust and salt use ship-local position. Baking berth transforms into
+      // the vertices would move the waterline and rotate the streaks.
+      if (mesh.material.name === "Plating") {
+        const plate = mesh.clone();
+        plate.applyMatrix4(group.matrixWorld);
+        root.add(plate);
+        continue;
+      }
       const pieces = batches.get(mesh.material) ?? [];
       if (mesh instanceof InstancedMesh) {
         for (let i = 0; i < mesh.count; i++) {
@@ -38,7 +69,6 @@ export function paintedBatches(groups: readonly Group[], receiveShadow: boolean)
       batches.set(mesh.material, pieces);
     }
   }
-  const root = new Group();
   for (const [material, pieces] of batches) {
     const mesh = new Mesh(mergeGeometries(pieces), material);
     mesh.name = "fleet-" + material.name;
