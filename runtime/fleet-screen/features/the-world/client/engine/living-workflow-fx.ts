@@ -31,6 +31,7 @@ import {
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
+import { createAngelRings } from "./angel-ring.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import { HALL_FRONT, PLAZA_LAYOUT } from "./plaza-layout.js";
 import {
@@ -1415,21 +1416,11 @@ export function createLivingWorkflowFx(
   const crystalCoreMat = createFxMaterial(0.52, NormalBlending);
   const crystalCoreInst = addInstances(crystalCoreGeo, crystalCoreMat, MAX_CRYSTALS, 8);
 
-  // 4. 하늘 순찰 반투명 금빛·민트빛 성운 별빛 링 8기 (부드러운 프레넬·가장자리 페이드, 비행 중에만 활성화)
-  const skyRingOuterGeo = new TorusGeometry(2.78, 0.115, 12, 40);
-  const skyRingOuterMat = new ShaderMaterial({
-    ...TRANSPARENT_FX,
-    blending: NormalBlending,
-    side: DoubleSide,
-    uniforms: {
-      uTime: { value: 0 },
-      uCorePass: { value: 0 },
-      uNight: { value: 0 },
-    },
-    vertexShader: SKY_RING_VERTEX,
-    fragmentShader: SKY_RING_FRAGMENT,
-  });
-  const skyRingOuterInst = addInstances(skyRingOuterGeo, skyRingOuterMat, SKY_RING_COUNT, 9, SKY_RING_COUNT);
+  // 4. 별빛 비행의 날개 고리와 안쪽에서 별빛이 흐르는 띠
+  const wings = createAngelRings(SKY_RING_COUNT);
+  const skyRingOuterInst = wings.mesh;
+  skyRingOuterInst.renderOrder = 9;
+  root.add(skyRingOuterInst);
 
   const skyRingCoreGeo = new TorusGeometry(2.44, 0.048, 8, 36);
   const skyRingCoreMat = new ShaderMaterial({
@@ -3003,8 +2994,6 @@ export function createLivingWorkflowFx(
       if (ring.flashTimer > 0) ring.flashTimer = Math.max(0, ring.flashTimer - safeDt);
     }
     if (skyRingsVisible) {
-      skyRingOuterMat.uniforms["uTime"]!.value = elapsed;
-      skyRingOuterMat.uniforms["uNight"]!.value = nightFactor;
       skyRingCoreMat.uniforms["uTime"]!.value = elapsed;
       skyRingCoreMat.uniforms["uNight"]!.value = nightFactor;
       const needRecomputeSkyRingY = villages !== cachedSkyRingsVillagesRef;
@@ -3036,19 +3025,13 @@ export function createLivingWorkflowFx(
         const outerScale = (onCooldown ? 0.88 : 1.0 + Math.sin(elapsed * 2.2 + i) * 0.03) + flash01 * 0.24;
 
         tmpPos.set(ring.x, bobY, ring.z);
-        tmpEuler.set(0, ring.yaw, elapsed * 0.35 + i * 0.4);
+        tmpEuler.set(0, ring.yaw, Math.sin(elapsed * 1.2 + i) * 0.055);
         tmpQuat.setFromEuler(tmpEuler);
-        tmpScale.setScalar(outerScale);
+        tmpScale.setScalar(2.65 * outerScale);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         skyRingOuterInst.setMatrixAt(i, tmpMat);
 
-        if (flash01 > 0.01) {
-          tmpColor.setHex(0xfde68a);
-        } else if (onCooldown) {
-          tmpColor.setHex(0x6ee7b7).multiplyScalar(0.72);
-        } else {
-          tmpColor.setHex(0xf3c65f);
-        }
+        tmpColor.setHex(onCooldown ? 0x85cce8 : 0xffffff).multiplyScalar(1 + flash01);
         skyRingOuterInst.setColorAt(i, tmpColor);
 
         const coreScale = (onCooldown ? 0.82 : 0.96) + flash01 * 0.24;
@@ -3908,7 +3891,7 @@ export function createLivingWorkflowFx(
     trailInst.dispose();
     crystalOuterInst.dispose();
     crystalCoreInst.dispose();
-    skyRingOuterInst.dispose();
+    wings.dispose();
     skyRingCoreInst.dispose();
     skyRingRuneInst.dispose();
     archSegInst.dispose();
@@ -3943,8 +3926,6 @@ export function createLivingWorkflowFx(
     crystalOuterMat.dispose();
     crystalCoreGeo.dispose();
     crystalCoreMat.dispose();
-    skyRingOuterGeo.dispose();
-    skyRingOuterMat.dispose();
     skyRingCoreGeo.dispose();
     skyRingCoreMat.dispose();
     smallOctaGeo.dispose();
