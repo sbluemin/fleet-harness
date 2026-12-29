@@ -8,8 +8,12 @@ import { publishBrowserPluginAttach } from "../../../../features/browser/client/
 import { readAdmiralDraft } from "../../../../features/admiral/client/admiral-draft.js";
 import { attachToCommodoreComposer } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { browserServices } from "../../../../features/execution/client/agent/index.js";
-import { useSlotValue } from "../runtime/screen-context.js";
+import { useOptionalScreenRuntime, useSlotValue } from "../runtime/screen-context.js";
+import { requestServerJump } from "../runtime/server-navigation.js";
+import { FleetLeadScope } from "../runtime/fleet-lead-scope.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
+import { useFleetLead } from "../runtime/fleet-lead.js";
+import { showLeadAdmiral } from "../integration/fleet-lead-view.js";
 import { WindowChatContext } from "./window-chat-context.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -289,6 +293,18 @@ function CompanionAdmiralStageContent({
     resumeCommandBoard(flowReturn.direct);
     selectAdmiral();
   }, [flowReturn]);
+  // 제독은 함대에 하나다. 다른 머신의 사령관과 말하다 제독에게 돌아오면 화면도 대표로 옮긴다.
+  // 그 머신의 소식과 목표 쓰기는 거기서 마친 뒤에 옮기고, 머신을 직접 골라 서 있을 때는 옮기지 않는다.
+  const lead = useFleetLead();
+  const away = lead !== null && lead !== server;
+  const talkedHere = useRef(false);
+  const partnered = Boolean(destination.surface || destination.objectiveId);
+  const admiralShown = visible && goal === null && !flowOpen && !notice && !noticeFocus && (quick || chatForm && !partnered);
+  useLayoutEffect(() => {
+    if (partnered) talkedHere.current = true;
+    if (!away || !admiralShown || !quick && !talkedHere.current || isCommandBoardOpen() || getActiveServer() !== server) return;
+    showLeadAdmiral();
+  }, [admiralShown, away, partnered, quick, server]);
   const here = useMemo<InPlaceNavigation>(() => ({
     openObjective: openCommander,
     openObjectiveDetail,
@@ -428,11 +444,23 @@ function CompanionAdmiralStageContent({
   // 첫 줄을 보내거나 하던 입안을 고르면 채팅으로 넘어가지 않고 제독이 선 자리에서 잇는다.
   const admiralName = t("admiral.name");
   const chatWays = useMemo<ChatAdmiralWays>(() => ({ onFlow: () => openWholeCommandBoard() }), []);
-  const planNavigation = useMemo<AdmiralNavigationOverrides>(() => ({
-    ...links,
-    openPlanning: () => onTalk({ type: "planning", on: true }),
-    welcomeSeat: (avatar) => <WelcomeWaysSeat ways={chatWays} language={language} name={admiralName}>{avatar}</WelcomeWaysSeat>,
-  }), [admiralName, chatWays, language, links, onTalk]);
+  const runtime = useOptionalScreenRuntime();
+  const planNavigation = useMemo<AdmiralNavigationOverrides>(() => {
+    const jump = away && lead && runtime
+      ? (commodoreId: string, commanderId: string | null = null) => requestServerJump(runtime.servers, lead, { commodoreId, commanderId })
+      : null;
+    return {
+      ...links,
+      // 제독이 말하는 사령관은 대표에 있다. 다른 머신에 서 있으면 대표로 건너가 연다.
+      ...(jump ? {
+        openObjective: (id, owner) => { if (owner) jump(owner, id); },
+        openCommodore: (id, options) => jump(id, options?.objectiveId ?? null),
+        openTaskforce: (id) => jump(`taskforce:${id}`),
+      } satisfies AdmiralNavigationOverrides : {}),
+      openPlanning: () => onTalk({ type: "planning", on: true }),
+      welcomeSeat: (avatar) => <WelcomeWaysSeat ways={chatWays} language={language} name={admiralName}>{avatar}</WelcomeWaysSeat>,
+    };
+  }, [admiralName, away, chatWays, language, lead, links, onTalk, runtime]);
 
   const planned = useRef(0);
   const ready = visible && enabled && snap.installed;
@@ -556,10 +584,13 @@ function CompanionAdmiralStageContent({
   const approvalOwners = useApprovalOwners(approvals.items);
   const ownApprovals = commodoreId === null ? [] : approvals.items.filter(({ id }) => approvalOwners.get(id) === commodoreId);
   const admiralWaiting = launches.length > 0
-    || approvals.items.length > ownApprovals.length
-    || reviews.items.some((objective) => objective.commodoreId !== commodoreId)
     || star?.state === "complete"
-    || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
+    || (away
+      // 다른 머신의 사령관을 보는 동안 그 머신의 승인과 검토는 제독의 줄에 없다.
+      ? star?.state === "attention"
+      : approvals.items.length > ownApprovals.length
+        || reviews.items.some((objective) => objective.commodoreId !== commodoreId)
+        || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length);
   const panelOpen = isAdmiralRailVisible(snap, isDrawerViewport);
   const ownerId = commander
     ? speaking?.commodoreId ?? (typeof destination.surface?.params.commodoreId === "string" ? destination.surface.params.commodoreId : undefined)
@@ -656,7 +687,7 @@ function CompanionAdmiralStageContent({
                     openObjective={(objective) => openObjective?.(objective.id, objective.commodoreId)}
                   />
                   {partnerId === null
-                    ? <AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} />
+                    ? <FleetLeadScope><AdmiralConversationBody language={language} directAsks={directAsks} composerOnly={quick} onSent={onSent} /></FleetLeadScope>
                     : taskforceId !== null
                       ? <TaskforceSurfaceBody key={taskforceId} id={taskforceId} language={language} onOpenObjective={flow.openObjective} />
                       : <CommodoreChatLinks key={partnerId} commodoreId={partnerId} language={language}>
@@ -716,7 +747,7 @@ function CompanionAdmiralStageContent({
         <BehindConversationContext.Provider value={commander}>
         <div className="companion-side-panel" data-behind-commander={commander ? true : undefined} inert={commander || undefined}>
           {!enabled || !snap.installed || quick || readOnly ? null : partnerId === null
-            ? <AdmiralActivityPanel language={language} />
+            ? <FleetLeadScope><AdmiralActivityPanel language={language} /></FleetLeadScope>
             : taskforceId !== null
               ? <TaskforceActivityPanel id={taskforceId} language={language} />
               : <CommodoreObjectivePanel commodoreId={partnerId} theaterId={null} language={language} />}

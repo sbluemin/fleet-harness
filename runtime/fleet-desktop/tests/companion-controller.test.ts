@@ -453,17 +453,12 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     expect(overlayBootstrap.homeConnectionId).toBe("home");
     expect(overlayBootstrap.serverConnectionId).toBe("home");
 
-    // The last used WSL Console becomes the default target, and stays one while WSL is stopped and off the list.
+    // The Admiral of the fleet is the home Console's, whatever machines join it.
     const home = { id: "home", kind: "home", label: "Home" } as const;
     controller.setConnections([home, { id: "wsl-1", kind: "wsl", label: "Ubuntu" }]);
-    controller.setServerConnectionId("wsl-1");
+    expect(controller.getState()).toMatchObject({ homeConnectionId: "home", serverConnectionId: "home", enabled: true, overlayVisible: true });
+    expect(controller.getChatTarget().connectionId).toBe("home");
     controller.setConnections([home]);
-    expect(controller.getState()).toMatchObject({ homeConnectionId: "home", serverConnectionId: "wsl-1", enabled: true, overlayVisible: true });
-    expect(controller.getState().connections?.map(({ id, label }) => `${id} ${label}`)).toEqual(["home Home", "wsl-1 Ubuntu"]);
-    expect(controller.getChatTarget().connectionId).toBe("wsl-1");
-    controller.setServerConnectionId(null);
-    controller.setConnections([home]);
-    expect(controller.getState()).toMatchObject({ serverConnectionId: "home", connections: [home] });
 
     // Hovering a 3D character turns passthrough off; duplicate calls are deduped; leaving restores forward click-through.
     controller.setPointerPassthrough(false);

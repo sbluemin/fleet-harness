@@ -1044,7 +1044,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
     switchServerRoute(previous, next, routeBase);
     // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
-    activeServerController.suspendForSwitch();
+    activeServerController.suspendForSwitch(next);
     if (hadPrevious) {
       closeMobileChoice();
       clearMobileSubScreens();

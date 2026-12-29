@@ -8,6 +8,9 @@ import {
   type UnifiedSidebarLayout,
 } from "@fleet-console/protocol/desktop/console-section";
 
+import { ADMIRAL_DEFAULT_COORDINATES, EMPTY_ADMIRAL_RUN_TOTALS } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { openAdmiralConversation, readAdmiralSnapshot } from "../features/admiral/client/admiral-state.js";
+import { getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds } from "../features/the-world/client/world-store.js";
 import type { ManagedServerState, MountScreen, ServerSetupControls, ServerSetupJob } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
@@ -70,6 +73,9 @@ interface FakeUnifiedServerSeed {
   readonly includeRemoteAccess?: boolean;
   /** HTTP status of the next commodore/list answer (defaults to 200). */
   readonly commodoreListStatus?: () => number;
+  /** This Console's own Admiral says this. */
+  readonly admiralSays?: string;
+  readonly theWorld?: boolean;
 }
 
 function makeFakeServer(seed: FakeUnifiedServerSeed): {
@@ -161,6 +167,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
+          ...(seed.admiralSays !== undefined ? { experiments: { admiral: true, theWorld: seed.theWorld === true } } : {}),
           ...(seed.includeRemoteAccess ? {
             remoteAccess: {
               enabled: false,
@@ -173,6 +180,16 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
             },
           } : {}),
         }), { status: 200 });
+      }
+      if (seed.admiralSays !== undefined && reqPath === "/api/v1/admiral/state") {
+        return new Response(JSON.stringify({
+          enabled: true, language: "en", reportLevel: "milestones", coordinates: null, defaults: ADMIRAL_DEFAULT_COORDINATES,
+          star: { state: "idle", activeTasks: 0, attentionCount: 0, updatedAt: 1 }, run: { phase: "idle", totals: EMPTY_ADMIRAL_RUN_TOTALS },
+          routines: [], tasks: [], historyCount: 0, lastAcknowledgedAt: 0, delegations: [], activity: [], commodores: [], clearedThrough: 0, updatedAt: 1,
+        }), { status: 200 });
+      }
+      if (seed.admiralSays !== undefined && reqPath === "/api/v1/admiral/transcript") {
+        return new Response(JSON.stringify({ entries: [{ kind: "text", seq: 1, at: 1, text: seed.admiralSays }], hasMore: false, clearedThrough: 0 }), { status: 200 });
       }
       if (reqPath === "/api/v1/access-links") {
         return new Response(JSON.stringify({
@@ -1513,6 +1530,76 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="connect-fleet"]')).toBeNull();
+  });
+
+  it("keeps one Admiral and one World per fleet: a machine's Commodore changes neither, another fleet has its own", async () => {
+    const seed = { theWorld: true } as const;
+    const home = makeFakeServer({ ...seed, id: "home", kind: "home", label: "This computer", admiralSays: "Home Admiral here",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }] });
+    // The machine never turned The World on, and still has an Admiral from when it stood alone.
+    const ssh = makeFakeServer({ id: "ssh-box", kind: "remote", accessPath: "ssh", label: "build-box", admiralSays: "Machine Admiral here",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }] });
+    const other = makeFakeServer({ id: REMOTE_MACHINE_ID, kind: "remote", accessPath: "remote", label: "Studio Mac", admiralSays: "Studio Admiral here",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, ssh.connection, other.connection], home: home.connection,
+      withWindow: true, withManage: true, withManaged: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+    });
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => { testMount = mountScreenForTest(root, bundle.slots); activeHandle = testMount; });
+    await flushUi(500);
+    const says = () => readAdmiralSnapshot().transcript.map((entry) => "text" in entry ? entry.text : "").join();
+    const active = () => testMount.servers.activeId.get();
+    const portal = () => root.querySelector<HTMLButtonElement>(".the-world-portal-btn");
+    const openSsh = async () => {
+      act(() => { root.querySelector<HTMLElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] button`)!.click(); });
+      await flushUi(400);
+      expect(active()).toBe("ssh-box");
+      expect(root.querySelector(".companion-admiral.has-partner")).not.toBeNull();
+    };
+    expect(says()).toBe("Home Admiral here");
+
+    // 1) The SSH Commodore opens. The Admiral and the World row stay the home ones, and nothing asks the machine for its own.
+    await openSsh();
+    expect(says()).toBe("Home Admiral here");
+    expect(portal()).not.toBeNull();
+    expect(ssh.captured.some(({ path }) => path === "/api/v1/admiral/transcript")).toBe(false);
+    act(() => { home.connection.emitEvent("admiral", JSON.stringify({ op: "transcript", entry: { kind: "text", seq: 2, at: 2, text: "News from home" } })); });
+    expect(says()).toBe("Home Admiral here,News from home");
+
+    // 2) The row opens the home World. Leaving it returns to the SSH Commodore.
+    act(() => { portal()!.click(); });
+    expect(active()).toBe("home");
+    expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+    await act(async () => { suspendTheWorld(); });
+    await flushUi(100);
+    expect(active()).toBe("ssh-box");
+    expect(root.querySelector(".companion-admiral.has-partner")).not.toBeNull();
+
+    // 3) Talking to the Admiral happens at home, where its Commodores are.
+    act(() => { openAdmiralConversation(); });
+    await flushUi(300);
+    expect(active()).toBe("home");
+    expect(root.querySelector(".companion-admiral")?.textContent).toContain("News from home");
+
+    // 4) A fleet reached by an access link has its own Admiral, and no World until it turns one on.
+    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    await flushUi(400);
+    expect(says()).toBe("Studio Admiral here");
+    expect(portal()).toBeNull();
+    act(() => { testMount.servers.select("home"); });
+    await flushUi(300);
+    expect(says()).toContain("Home Admiral here");
+    expect(portal()).not.toBeNull();
+
+    // 5) Home goes down while the SSH Commodore is open: the talk goes on, and the machine's Admiral never fills in.
+    await openSsh();
+    act(() => { home.connection.status.set("closed"); });
+    await flushUi(200);
+    expect(active()).toBe("ssh-box");
+    expect(root.querySelector(".companion-admiral.has-partner")).not.toBeNull();
+    expect(says()).toContain("Home Admiral here");
+    act(() => { unloadAllTheWorlds(); });
   });
 
   it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {

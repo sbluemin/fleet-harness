@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ScreenSlots, ServerConnection } from "../../../../slots/index.js";
+import { fleetIdOf } from "./fleet-lead.js";
 import type { Translate } from "@fleet-console/i18n";
 import { useT, type CoreMessageKey } from "../i18n/index.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "../integration/store.js";
@@ -20,13 +21,6 @@ export interface Fleet {
   readonly id: string;
   readonly lead: ServerStore;
   readonly machines: readonly ServerStore[];
-}
-
-/** 이 콘솔이 든 함대의 대표 연결 id. 어느 머신이 어느 함대에 드는지는 여기서만 정한다. */
-export function fleetIdOf(connection: ServerConnection, home: ServerConnection | null): string {
-  if (connection.fleetId !== undefined) return connection.fleetId;
-  if (home !== null && (connection.accessPath === "wsl" || connection.accessPath === "ssh")) return home.id;
-  return connection.id;
 }
 
 export function groupFleets(stores: readonly ServerStore[], home: ServerConnection | null): readonly Fleet[] {

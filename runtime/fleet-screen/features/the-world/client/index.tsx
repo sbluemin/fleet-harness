@@ -431,6 +431,9 @@ export interface TheWorldClient {
   readonly Layer: () => React.JSX.Element | null;
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
+  /** 지금 보는 사령관과 목표를 월드에서 열 수 있는가. 월드에는 함대 대표의 사령관만 산다. */
+  readonly isEnabledHere: () => boolean;
+  readonly subscribeEnabledHere: (listener: () => void) => () => void;
   /** 현재 화면 포그라운드가 더 월드(`"world"`)인지 여부. 백그라운드 상주(`suspended`) 중에는 false. */
   readonly isActive: () => boolean;
   readonly subscribeActive: (listener: () => void) => () => void;
@@ -460,19 +463,19 @@ export interface TheWorldClient {
 }
 
 function CommodoreVillageMenuItem({
-  deps,
+  isEnabledHere,
+  subscribeEnabledHere,
   commodoreId,
   language,
   onClose,
   onEnter,
-}: {
-  readonly deps: TheWorldBootstrapDeps;
+}: Pick<TheWorldClient, "isEnabledHere" | "subscribeEnabledHere"> & {
   readonly commodoreId: string;
   readonly language: "en" | "ko";
   readonly onClose: () => void;
   readonly onEnter: (commodoreId: string) => void;
 }) {
-  const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
+  const enabled = useSyncExternalStore(subscribeEnabledHere, isEnabledHere, isEnabledHere);
   if (!enabled || !commodoreId || commodoreId.startsWith("taskforce:")) return null;
   const t = getPortalT(language);
   return (
@@ -550,7 +553,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         id: "village-chat",
         menu: ({ theater, language, onClose }) => (
           <CommodoreVillageMenuItem
-            deps={deps}
+            isEnabledHere={isEnabledHere}
+            subscribeEnabledHere={subscribeEnabledHere}
             commodoreId={theater.id}
             language={language}
             onClose={onClose}
@@ -653,6 +657,16 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     );
   }
 
+  function isEnabledHere(): boolean {
+    return deps.isEnabled() && deps.lead?.isHere() !== false;
+  }
+
+  function subscribeEnabledHere(listener: () => void): () => void {
+    const offEnabled = deps.subscribeEnabled(listener);
+    const offLead = deps.lead?.subscribe(listener);
+    return () => { offEnabled(); offLead?.(); };
+  }
+
   function isActive(): boolean {
     const snap = getWorldStoreSnapshot();
     return deps.isEnabled() && !snap.entryCanceling && isWorldForegroundLifecycle(snap.lifecycle);
@@ -696,7 +710,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterCommodoreVillage(commodoreId: string): void {
-    if (!deps.isEnabled() || !commodoreId) return;
+    if (!isEnabledHere() || !commodoreId) return;
+    if (!isActive()) deps.lead?.go();
     closeStandup();
     const lifecycle = getWorldStoreSnapshot().lifecycle;
     if (lifecycle !== "open" && lifecycle !== "diving") {
@@ -713,7 +728,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterObjectiveQuest(commodoreId: string, objectiveId: string): void {
-    if (!deps.isEnabled() || !objectiveId) return;
+    if (!isEnabledHere() || !objectiveId) return;
+    if (!isActive()) deps.lead?.go();
     const resolvedCommodoreId =
       commodoreId
       || deps.clusters.get().find((cluster) => cluster.root === objectiveId || cluster.id === objectiveId)?.commodoreId
@@ -733,7 +749,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function enterTaskforceRoundtable(taskforceId: string): void {
-    if (!deps.isEnabled() || !taskforceId) return;
+    if (!isEnabledHere() || !taskforceId) return;
+    if (!isActive()) deps.lead?.go();
     if (!isActive()) {
       deps.closeCommandBoard?.();
       closeActorInteraction();
@@ -743,7 +760,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
   }
 
   function toggleShortcut(): boolean {
-    if (!deps.isEnabled()) return false;
+    if (!deps.isEnabled() || (!isActive() && deps.lead?.go() === false)) return false;
     const snap = getWorldStoreSnapshot();
     const current = snap.lifecycle;
     if (current === "closed" || current === "suspended" || (current === "diving" && snap.entryCanceling)) {
@@ -763,6 +780,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     Layer,
     isEnabled: deps.isEnabled,
     subscribeEnabled: deps.subscribeEnabled,
+    isEnabledHere,
+    subscribeEnabledHere,
     isActive,
     subscribeActive,
     getContext,

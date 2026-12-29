@@ -49,6 +49,7 @@ import {
   ADMIRAL_ACTIVITY_SECTIONS_KEY,
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
+import { followFleetLead, getFleetLead, staysInFleet } from "../../../core/client/src/runtime/fleet-lead.js";
 import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
@@ -891,17 +892,21 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
   const offEvents = nextDeps.consoleEvents.subscribe(ADMIRAL_CHANNEL, handleAdmiralEvent);
   // 서버 전환 중에는 이전 연결이 아직 정리 중이다. 새 서버의 설정 응답이 온 뒤에만 읽는다.
   const refreshWhenReady = () => {
-    if (getGlobalSettingsStoreState().state) refreshAdmiral();
+    if (getGlobalSettingsStoreState(getFleetLead() ?? undefined).state) refreshAdmiral();
   };
-  const offSettings = subscribeGlobalSettings(() => {
+  const loadOnce = () => {
     if (!snapshot.loaded && !snapshot.loading) refreshWhenReady();
-  });
+  };
+  const offActiveSettings = subscribeGlobalSettings(loadOnce);
+  // SSH나 WSL 사령관을 보는 동안에는 대표의 설정이 활성 서버의 소식으로 오지 않는다.
+  const offLeadSettings = followFleetLead((lead) => subscribeGlobalSettings(loadOnce, lead));
   const offReconnect = nextDeps.consoleEvents.onReconnect?.(refreshWhenReady);
   refreshWhenReady();
   return () => {
     offEvents();
     offReconnect?.();
-    offSettings();
+    offActiveSettings();
+    offLeadSettings();
     clearAutoSettle();
     if (deps === nextDeps) {
       deps = null;
@@ -1636,7 +1641,7 @@ export function openAdmiralPlanning(): boolean {
   return openAdmiralConversation({ openMode: "deck" });
 }
 
-/** 서버를 떠날 때의 마지막 모습. 돌아오면 다시 받기 전에 먼저 보인다. */
+/** 함대를 떠날 때의 마지막 모습. 돌아오면 다시 받기 전에 먼저 보인다. */
 const lastSeen = new WeakMap<ServerStore, AdmiralClientSnapshot>();
 /** 보고 있지 않은 서버의 제독 외형. 함대 이름줄의 얼굴이 쓴다. */
 const seenStyles = new WeakMap<ServerStore, AdmiralStyle>();
@@ -1665,8 +1670,9 @@ export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
   return style;
 }
 
-// 글과 함께 남긴 '작전 입안' 선택을 되살린다.
-subscribeActiveServer((server) => {
+// 글과 함께 남긴 '작전 입안' 선택을 되살린다. 제독은 함대에 하나라 어느 머신을 보든 대표의 것을 쓴다.
+subscribeActiveServer(() => {
+  const server = getFleetLead();
   owner = server;
   const kept = server ? lastSeen.get(server) : undefined;
   if (server && kept) {
@@ -1690,6 +1696,7 @@ subscribeActiveServer((server) => {
 });
 
 registerConnectionSwitchReset("admiral:state", () => {
+  if (staysInFleet()) return;
   transcriptRevision += 1;
   clearAutoSettle();
   liveEntryReceivedAt.clear();

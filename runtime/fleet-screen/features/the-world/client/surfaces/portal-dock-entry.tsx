@@ -103,7 +103,9 @@ function useHasWorldAttention(deps: TheWorldCoreDeps): boolean {
       const unsubCommodores = deps.subscribeCommodores(listener);
       const unsubClusters = deps.clusters.subscribe(listener);
       const unsubCommodoreHost = deps.commodore.subscribe(listener);
+      const unsubLead = deps.lead?.subscribe(listener);
       return () => {
+        unsubLead?.();
         unsubCommodores();
         unsubClusters();
         unsubCommodoreHost();
@@ -112,6 +114,7 @@ function useHasWorldAttention(deps: TheWorldCoreDeps): boolean {
     [deps],
   );
   const readAttention = useCallback((): boolean => {
+    if (deps.lead?.isHere() === false) return deps.lead.isWaiting();
     const commodores = deps.readCommodores();
     for (const row of commodores) {
       if (deps.commodore.read(row.commodoreId).asks.length > 0) return true;
@@ -189,6 +192,7 @@ function PortalDockEntryContent({
       suspendTheWorld();
       return;
     }
+    if (deps.lead?.go() === false) return;
     deps.closeCommandBoard?.();
     enterTheWorld({
       reducedMotion: deps.isReducedMotion(),

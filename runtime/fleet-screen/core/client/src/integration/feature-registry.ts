@@ -37,6 +37,9 @@ import {
 import { getConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { followFleetLead, getFleetLead } from "../runtime/fleet-lead.js";
+import { fleetLeadApi, fleetLeadEvents, keepFleetLeadReady } from "./fleet-lead-capabilities.js";
+import { worldLead } from "./fleet-lead-view.js";
 import { getState, ownObjectiveRuntime, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { MobileCommodoreSessions, useMobileCommodoreAttentionCount } from "../chrome/mobile/mobile-commodore-sessions.js";
@@ -75,8 +78,14 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   );
   let resolvedTheaterContributions: readonly TheaterContribution[] = [];
   const theWorld = createTheWorldClient({
-    isEnabled: () => getGlobalSettingsStoreState().state?.experiments.theWorld === true,
-    subscribeEnabled: subscribeGlobalSettings,
+    // 월드는 함대에 하나다. 다른 머신의 사령관을 보는 동안에도 대표의 설정을 따른다.
+    isEnabled: () => getGlobalSettingsStoreState(getFleetLead() ?? undefined).state?.experiments.theWorld === true,
+    subscribeEnabled: (listener) => {
+      const offActive = subscribeGlobalSettings(listener);
+      const offLead = followFleetLead((lead) => subscribeGlobalSettings(listener, lead));
+      return () => { offActive(); offLead(); };
+    },
+    lead: worldLead,
     commodore: commodore.host,
     readCommodores: readCommodoreList,
     subscribeCommodores: subscribeCommodoreList,
@@ -276,11 +285,12 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   return {
     install(deps) {
       const cleanups = [
-        onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); }),
+        onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); worldLead.onExit(); }),
+        keepFleetLeadReady(),
         installConsoleExecution(deps),
-        admiral.install({ api: deps.api, consoleEvents: deps.consoleEvents, models: deps.models }),
-        commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
-        objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }),
+        admiral.install({ api: fleetLeadApi, consoleEvents: fleetLeadEvents, models: deps.models }),
+        commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabledHere, subscribeEnabled: theWorld.subscribeEnabledHere, openTaskforce: theWorld.enterTaskforceRoundtable } }),
+        objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabledHere, subscribeEnabled: theWorld.subscribeEnabledHere, openObjective: theWorld.enterObjectiveQuest } }),
         installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
       ];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };

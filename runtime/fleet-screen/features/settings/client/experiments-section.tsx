@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import {
@@ -7,7 +7,8 @@ import {
 } from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
-import { setGlobalSettingsField } from "./global-settings-store.js";
+import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe } from "./global-settings-store.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
@@ -48,10 +49,17 @@ function useExperimentRowFlash(useToken: () => number, takeToken: () => number):
   return flash;
 }
 
-function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
+function DesktopExperiments({ state, saving: savingHere }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
   const t = useT();
-  const experiments = state.experiments;
-  const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
+  // 월드는 함대에 하나라, 다른 머신의 설정을 보고 있어도 대표의 것을 보이고 바꾼다.
+  const lead = useFleetLead();
+  const leadSettings = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribe(listener, lead), [lead]),
+    () => getGlobalSettingsStoreState(lead ?? undefined),
+  );
+  const experiments = leadSettings.state?.experiments ?? state.experiments;
+  const saving = savingHere || leadSettings.savingFields.has("experiments");
+  const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next, lead ?? undefined);
   const highlightTheWorld = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
 
   return (

@@ -53,8 +53,12 @@ export interface ActiveServerAccess {
 }
 
 export interface ActiveServerController extends ActiveServerAccess {
-  /** 전환 초기화(미분리 스토어 reset) 구간 동안 활성 서버 조회를 임시 `null`로 가린다. */
-  suspendForSwitch(): void;
+  /** 전환 초기화(미분리 스토어 reset) 구간 동안 활성 서버 조회를 임시 `null`로 가린다. `next`는 옮겨 갈 서버다. */
+  suspendForSwitch(next?: ServerStore | null): void;
+  /** 전환 초기화 구간에 옮겨 갈 서버. 그 밖에는 `null`. */
+  switchTarget(): ServerStore | null;
+  /** 이 서버를 화면의 서버로 고른다. */
+  select(connectionId: string): void;
   /**
    * 초기화 완료 뒤 새 활성 서버를 확정한다.
    * `deferNotify: true`면 코어 버킷 알림을 마친 뒤 `notifySwitch()`로 구독자를 깨운다.
@@ -89,6 +93,7 @@ function invokeListenerSafe(
  */
 export function createActiveServerController(registry: ServerStoreRegistry): ActiveServerController {
   let suspendedForSwitch = false;
+  let switchTarget: ServerStore | null = null;
   let committedActive: ServerStore | null = registry.getActive();
   let lastNotifiedActive: ServerStore | null = committedActive;
   let statusUnsub: (() => void) | null = null;
@@ -147,19 +152,25 @@ export function createActiveServerController(registry: ServerStoreRegistry): Act
         listeners.delete(listener);
       };
     },
-    suspendForSwitch() {
+    suspendForSwitch(next = null) {
       if (disposed) return;
       suspendedForSwitch = true;
+      switchTarget = next;
       watchStatus(null);
     },
     commitSwitch(next, options) {
       if (disposed) return;
       suspendedForSwitch = false;
+      switchTarget = null;
       committedActive = next;
       watchStatus(next);
       if (options?.deferNotify !== true) {
         emit(next, "switch", lastNotifiedActive);
       }
+    },
+    switchTarget: () => switchTarget,
+    select(connectionId) {
+      if (!disposed) registry.select(connectionId);
     },
     notifySwitch() {
       if (disposed || suspendedForSwitch) return;
@@ -305,6 +316,16 @@ export function notifyActiveServerSwitchForTest(
 /** 모듈 그림자 변수 없이 현재 활성 서버를 직접 읽는다. */
 export function getActiveServer(): ServerStore | null {
   return boundController !== null ? boundController.active() : testFallbackServer;
+}
+
+/** 활성 서버를 바꾸느라 스토어를 비우는 동안 옮겨 갈 서버. 그 밖에는 `null`. */
+export function getSwitchTargetServer(): ServerStore | null {
+  return boundController?.switchTarget() ?? null;
+}
+
+/** 화면의 서버를 바꾼다. */
+export function selectActiveServer(store: ServerStore): void {
+  boundController?.select(store.id);
 }
 
 /**
