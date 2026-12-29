@@ -1253,27 +1253,24 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
 
   /** 스냅샷의 크롬 뷰포트. 고정 뷰포트 에뮬레이션(모바일·태블릿)이면 페이지 영역 중앙에 배치한다. */
-  const place = (entry: LiveView): void => {
-    const target = deps.surface.target();
+  const place = (entry: LiveView, target = deps.surface.target()): void => {
     // `visible` 은 사용자에게 보여 줄지(presentation)이지, 네이티브 setVisible 이 아니다. 자리가 있는 표면이 열려 있고 그 표시 탭일 때만 선다.
     const pageSize = target !== null && target.page.width > 0 && target.page.height > 0;
-    const targetVisible = target !== null && !target.host.isDestroyed() && (target.host.isVisible?.() ?? true);
-    const presented = entry.spec.visible && pageSize && targetVisible;
-    const host = presented ? target!.host : deps.shell();
+    const presented = entry.spec.visible && pageSize && !target.host.isDestroyed() && (target.host.isVisible?.() ?? true);
+    const host = presented ? target.host : deps.shell();
     if (!host || host.isDestroyed()) return;
     const parentChanged = entry.parent !== host;
     if (parentChanged) {
       try { entry.parent?.remove(entry.view); } catch { /* 이전 창이 먼저 끝났다. */ }
       entry.parent = host;
     }
-    const contentBounds = host.contentBounds();
     // 띄우지 않은 뷰도 표면의 페이지 자리 크기로 parking 한다 — 한 브라우저의 뷰 자리는 하나다.
-    if (pageSize) entry.parkViewport = { width: target!.page.width, height: target!.page.height };
+    if (pageSize) entry.parkViewport = { width: target.page.width, height: target.page.height };
     const fit = presented
-      ? computeEmulatedViewportFit(target!.page, emulatedViewportFor(entry.spec.id), target!.pan)
-      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), viewportOffset: null, scale: 1, emulated: false };
+      ? computeEmulatedViewportFit(target.page, emulatedViewportFor(entry.spec.id), target.pan)
+      : { rect: parkedNativeBounds(entry.parkViewport, host.contentBounds()), viewportOffset: null, scale: 1, emulated: false };
     const nextBounds = fit.rect;
-    const reportedTarget = presented ? target!.page : nextBounds;
+    const reportedTarget = presented ? target.page : nextBounds;
     const boundsChanged = entry.lastBounds === null
       || entry.lastBounds.x !== nextBounds.x
       || entry.lastBounds.y !== nextBounds.y
@@ -1357,6 +1354,13 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
   };
 
+  // 한 번의 동기 배치에서만 창의 배율과 콘텐츠 영역 조회를 공유한다.
+  const placeAll = (): void => {
+    if (live.size === 0) return;
+    const target = deps.surface.target();
+    for (const entry of live.values()) place(entry, target);
+  };
+
   /** 일반 Chrome UA는 유지한다. 현재 Console의 이벤트 WS 티켓 요청에만 네이티브 뷰 출처를 붙이고 다른 사이트로는 보내지 않는다. */
   const markSession = (browserSession: Session): void => {
     if (!origin || markedSessions.has(browserSession)) return;
@@ -1399,7 +1403,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     });
   };
 
-  const create = (spec: DesktopBrowserView, guest?: WebContents): WebContents | null => {
+  const create = (spec: DesktopBrowserView, target: ReturnType<BrowserSurfaceHost["target"]>, guest?: WebContents): WebContents | null => {
     const shell = deps.shell();
     if (!shell || shell.isDestroyed()) return null;
     const view = deps.createView(spec.partition, spec.profile ?? null, guest);
@@ -1412,7 +1416,6 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 곳만 bounds 로 자른다. 1px 은 눈에 띄지 않는다.
     view.setBorderRadius(1);
     const contentBounds = shell.contentBounds();
-    const target = deps.surface.target();
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
     const contents = view.webContents;
@@ -1656,7 +1659,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
     // 페이지가 연 창은 Chromium 이 연 주소로 이미 떠난다 — openWindow 가 그 첫 이동을 붙잡는다.
     if (!guest) void contents.loadURL(spec.url).catch(() => undefined);
-    place(entry);
+    place(entry, target);
     return contents;
   };
 
@@ -1708,7 +1711,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       announce(event.url);
     };
     guest?.on("will-frame-navigate", onWillFrameNavigate);
-    const contents = create(spec, guest) ?? guest ?? null;
+    const contents = create(spec, deps.surface.target(), guest) ?? guest ?? null;
     if (live.has(id)) {
       pendingPopups.set(id, setTimeout(() => {
         clearHoldTimer();
@@ -2182,11 +2185,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       pendingPopups.delete(id);
     }
     for (const id of [...live.keys()]) if (!wanted.has(id) && !pendingPopups.has(id)) drop(id, false);
+    const target = snapshot.views.length > 0 ? deps.surface.target() : null;
     for (const spec of snapshot.views) {
       const entry = live.get(spec.id);
-      if (!entry) { create(spec); continue; }
+      if (!entry) { create(spec, target); continue; }
       (entry as { spec: DesktopBrowserView }).spec = spec;
-      place(entry);
+      place(entry, target);
       deps.passwords?.setVisible(spec.id, spec.visible, viewIsAgentTab(spec));
     }
     for (const command of snapshot.commands) run(command);
@@ -2280,8 +2284,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       await stream.start(origin);
     },
     stop,
-    refresh(): void { deps.surface.refresh(); for (const entry of live.values()) place(entry); },
-    places(): void { for (const entry of live.values()) place(entry); },
+    refresh(): void { deps.surface.refresh(); placeAll(); },
+    places: placeAll,
     relaySurface(surface): void { outbox = { ...outbox, surface }; flush(); },
     attachShortcutSource,
     getViewForStream,
