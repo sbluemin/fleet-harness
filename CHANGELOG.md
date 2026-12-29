@@ -5,6 +5,65 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.385.0] - 2026-12-29
+
+### fleet-console
+
+#### Changed
+- The World's naval headquarters now has carved stonework, side and rear entrances, balconies and lamplit rooms behind its windows, and the gallery shows nautical exhibits in its display windows.
+- The naval base in The World now has blossoming street trees, layered flower beds and stepping-stone paths across its lawns, and the brook rises from a small rock spring inside the walls.
+- Cross weathered plank bridges, fish from detailed docks and meet lifelike ducks, birds, koi and butterflies around The World's brook and starlight pond.
+- Reel in fish with their own shape and markings for each species.
+- Rock outcrops around the edge of The World now have cracked layers and mossy ledges, and distant maples and snowy firs keep the look of the trees up close.
+- Ships moored at The World's naval base have weathered hull paint, lit open hangars with aircraft and crew, reshaped jets, and more detailed destroyers and submarines.
+- The World's hilltop lighthouse, pavilion and windmills are richer up close: painted masonry and a lamp room behind glazing bars, a tiled roof with lanterns and lattice rails, and cloth sails on a timber-framed mill.
+- The forest on the hills around The World now has layered leaves and needled boughs over real trunks, from the trees beside the lighthouse to the woods on the ridge.
+- Grass tufts, wildflowers, ferns, bushes, plume grass and fallen logs across The World's meadow now have fuller, more natural shapes that blend into the lawn by day and night.
+- See weathered, ivy-covered stone arches, wisteria pergolas, a shingled well, a fuller campfire, straw bales and a laurel-framed achievement statue in The World.
+- The World's naval base has worn flagstones with soil and moss in the joints, cobbled dock roads with chipped lane paint, and more varied stone walls and steel plating.
+- The World's naval base now has six distinct barracks with tiled roofs, balconies and everyday clutter, arcaded ramparts with banners, open oak gates and portcullis, and a rebuilt windmill.
+- The World's north shipyard now has arched stone warehouses, a painted harbor crane, varied cargo and lit quay lamps.
+- Five activities in The World have new models: the bubble stand and hide-and-seek signpost on the farm, the bath salt racks and bathing sets at the hot springs, and the marsh rowboat.
+- The World's naval base plaza and central quay are richer, with leafy hedges and flower planters, ornate street lamps, a new notice board, mailbox and bell shelter, a fuller cafe terrace, and mooring gear along the waterfront.
+- Accessories in The World now show materials such as metal, glass, leather, knit and fur, starting with the Squadron Helmet and Snowball Beanie.
+- See the autumn and winter accessories in The World with finer shapes and materials, from veined ginkgo leaves and a paper kite to an iced gingerbread house, a fluffy rabbit and a scarfed penguin.
+- Forest & Snow accessories in The World now show carved wood, fluffy fur, stitched cloth and cut gems in finer detail.
+- All 17 Sea & Harbor accessories in The World have new, more detailed models, from the woven straw hat and wicker creel to a glossy bottle, pearl and moonlight jelly.
+- In The World, the rewards for the sled, canyon glide, balloon and forest swing challenges now look like real ice, metal, glass, cloth, fur and wood.
+- Enjoy remodeled Night Sky and Weather and First Embers accessories in The World, with rippling aurora wings, fluffy clouds, knitted scarves and lanterns that glow from within.
+- The 15 Hot Springs & Farm accessories in The World have finer shapes and textures, from the fluffy lamb towel and woven straw hat to glossy soap bubbles.
+- The Spring Garden and Summer Fruit Stand accessories in The World are remodeled, with juicy fruit, soft petals, painted metal and fluffy fur.
+- Fleet Uniforms and Honors in The World have new models with stitched leather, polished brass, gems and finer details. Handheld pieces no longer come with a gloved arm.
+- The dragon boat, harbor surf and maple seesaw rewards in The World now have layered scales, glassy water, lit lanterns, fur and gold trim.
+- The signal fort in The World has painted walls, shuttered windows, glowing lanterns, a compass courtyard and flower terraces facing the quay.
+- The naval base slipway and dry dock in The World look like a working yard. Look for the ship under repair, drying nets, kelp on the wet stones and lamps at night.
+- The World's snowman, stone tower, shore finds, skipping stones and sound bottles are remodelled, and campfire snacks now appear over the fire as you roast and share them.
+- The World's south supply port has painted fuel tanks with stairs and lamps, colored pipelines, a rebuilt crane and pump house, and varied cargo along the road. The submarine pier is rebuilt too, and the lower rock breakwaters leave the sea horizon in view.
+- Street lamps, benches, signposts, milestones and lantern arches along The World's roads and villages now have finer ironwork, weathered timber, mossy stone and climbing ivy.
+- Give the pine trail and south garden at The World's naval base fuller needles, natural stepping stones, planted walls and mossy pond stones.
+- The World's eight gathered crafting materials, the gallery's display room, the naval base chart table and the alpine summit seat are remodeled in finer detail.
+
+#### Fixed
+- The Admiral and The World no longer change when you open an SSH or WSL Commodore. They stay those of this computer's Console, and leaving The World returns you to the Commodore you were with.
+- Show the machine chip beside the names of Commodores on SSH and WSL machines again.
+- Stop warning that an SSH or WSL machine's update could not be verified when that machine is already running the new version.
+- Report recording timeouts separately from cancellations in `fleet-record`, and include the 60-second limit with guidance to split long waits in Fleet Browser command timeout errors.
+- Screen recordings made by agents now count as video evidence in a Voyage, with no conversion needed.
+- The signal fort's front steps in The World no longer end over the water. The wider quay meets them, and you can walk up to the fort and back.
+- Wearing the World Tree ring in The World at night no longer turns the screen black.
+
+### fleet-desktop
+
+#### Changed
+- The desktop companion shows its accessories with the same metal, glass and fabric look as The World.
+
+#### Fixed
+- The Admiral now stays in the Fleet window while you use other apps, and comes out to the desktop only when you close or minimize it.
+- Pointing at the Admiral no longer reopens a minimized Fleet window. Click the Admiral or use the shortcut to open it.
+- The desktop Admiral stays the same one after you use a WSL Console.
+- Save already-encoded frames as a truncated clip when a recording hits its timeout, start the timeout clock only after startup finishes, and report unsalvageable timeouts as `record_timeout` instead of `record_cancelled`.
+- On Windows, Fleet opens straight to this computer's Console instead of waiting for WSL. WSL Consoles left on at the last quit start in the background and join as machines.
+
 ## [1.384.0] - 2026-12-28
 
 ### fleet-console

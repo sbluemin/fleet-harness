@@ -1,6 +1,6 @@
 {
   "name": "fleet-console-view",
-  "version": "1.384.0",
+  "version": "1.385.0",
   "private": true,
   "main": "src/index.ts",
   "expo": {
