@@ -1,10 +1,11 @@
 import { challengePerfectRecordId, challengeRecordId } from "../../../shared/world-challenge.js";
+import { DEVIL_RINGS_ID, DEVIL_UNLOCK } from "../../activities/angel-rings/devil.js";
 import type { PropUnlocks } from "../contract.js";
 
-const clear = challengeRecordId("devil-rings");
-const perfect = challengePerfectRecordId("devil-rings");
+const clear = challengeRecordId(DEVIL_RINGS_ID);
+const perfect = challengePerfectRecordId(DEVIL_RINGS_ID);
 const riddle = {
-  until: "devil-rings:unlocked",
+  until: DEVIL_UNLOCK,
   text: {
     ko: "하늘의 선물을 모두 품고 마지막 문까지 흐트러짐 없이 날면, 문이 다른 얼굴을 보여 준대요.",
     en: "They say the last gate reveals another face if you gather every gift of the sky and fly a flawless path to it.",
