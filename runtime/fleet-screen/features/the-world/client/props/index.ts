@@ -8,7 +8,7 @@ import type { WorldVillageSpec } from "../../shared/world-types.js";
 import type { PropRecord, WorldProp, WorldPropSet, WorldWardrobe } from "./contract.js";
 
 const sets = import.meta.glob<WorldPropSet>("./sets/*/index.ts", { eager: true, import: "default" });
-const models = import.meta.glob<string>("./sets/*/*.glb", { eager: true, query: "?url", import: "default" });
+const models = import.meta.glob<string>("../../../../assets/character/*/*.glb", { eager: true, query: "?url", import: "default" });
 export const WORLD_PROP_SETS: readonly WorldPropSet[] = Object.values(sets);
 export const WORLD_PROPS: readonly WorldProp[] = WORLD_PROP_SETS.flatMap((set) => set.props);
 const byId = new Map<string, WorldProp>();
@@ -16,7 +16,7 @@ const urls = new Map<string, string>();
 for (const [path, set] of Object.entries(sets)) {
   if (!WORLD_PROP_ID.test(set.id) || path !== `./sets/${set.id}/index.ts`) throw new Error(path);
   for (const prop of set.props) {
-    const url = models[`./sets/${set.id}/${prop.model}`];
+    const url = models[`../../../../assets/character/${set.id}/${prop.model}`];
     if (!WORLD_PROP_ID.test(prop.id) || byId.has(prop.id)) throw new Error(`Invalid prop: ${prop.id}`);
     if (prop.unlock.kind === "craft") {
       const costs = prop.unlock.costs;

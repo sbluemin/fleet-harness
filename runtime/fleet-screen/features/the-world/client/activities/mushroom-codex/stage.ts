@@ -22,6 +22,7 @@ import {
   isMushroomNight,
   type MushroomPatchSpec,
 } from "./catalog.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface MushroomStageHostContext {
   getGroundHeight(x: number, z: number): number;
@@ -113,7 +114,7 @@ function createCodexSignpost(wx: number, wy: number, wz: number, night: { value:
   const group = new Group();
   group.position.set(wx, wy, wz);
   group.rotation.y = -0.35;
-  void loadNavalModel(new URL("./codex-sign.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/mushroom-codex/codex-sign.glb.gz")).then(({ scene }) => {
     const sign = scene.getObjectByName("Sign");
     if (isDisposed() || !(sign instanceof Mesh)) return disposeObjectTree(scene);
     sign.material = createSpringsFinish({ uNight: night });

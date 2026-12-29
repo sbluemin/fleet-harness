@@ -6,6 +6,7 @@ import { disposeObjectTree } from "../../instanced-buckets.js";
 import type { RegionFrame } from "../region-contract.js";
 import { NAVAL_BASE_LAYOUT as base, NAVAL_PIER_LIGHTS } from "./layout.js";
 import { loadNavalModel } from "./load-model.js";
+import { worldAsset } from "../../../world-assets.js";
 
 const { deck, lookout, y } = base.pier;
 const detailRanges = { Edge: 92, Rail: 76, Light: 175, Beacon: 118, Bollard: 100, Barrier: 155 };
@@ -79,9 +80,9 @@ function placements() {
 
 function createHardware() {
   const loader = new TextureLoader();
-  const map = loader.load(new URL("./quay-color.webp", import.meta.url).href);
-  const normalMap = loader.load(new URL("./quay-normal.webp", import.meta.url).href);
-  const orm = loader.load(new URL("./quay-orm.webp", import.meta.url).href);
+  const map = loader.load(worldAsset("regions/naval-base/quay-color.webp"));
+  const normalMap = loader.load(worldAsset("regions/naval-base/quay-normal.webp"));
+  const orm = loader.load(worldAsset("regions/naval-base/quay-orm.webp"));
   for (const tex of [map, normalMap, orm]) {
     tex.flipY = false;
     tex.anisotropy = 4;
@@ -155,7 +156,7 @@ export function createQuayDetails() {
   let disposed = false;
   let requested = false;
   async function mount() {
-    const { scene } = await loadNavalModel(new URL("./quay-edge.glb.gz", import.meta.url));
+    const { scene } = await loadNavalModel(worldAsset("regions/naval-base/quay-edge.glb.gz"));
     try {
       if (disposed) return;
       const locations = placements();

@@ -19,6 +19,7 @@ import {
   type ShellMeshKind,
   type SnowmanDecoration,
 } from "./snowman-logic.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface SnowmanStageDeps {
   readonly getGroundHeight: (x: number, z: number) => number;
@@ -232,7 +233,7 @@ export function createSnowmanStage(deps: SnowmanStageDeps): SnowmanStageHandle {
     }
     lastDecorSig = "";
   }
-  const loader = createKeepsakeModels(new URL("./snowman.glb.gz", import.meta.url), "the plaza snowman", mountModels);
+  const loader = createKeepsakeModels(worldAsset("activities/snowman/snowman.glb.gz"), "the plaza snowman", mountModels);
 
   // ── 장식 동기화 ──
   let lastDecorSig = "";

@@ -12,6 +12,7 @@ import {
 
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../meadow-shaders.js";
 import type { FarSkyUniforms } from "./far-sky-uniforms.js";
+import { worldAsset } from "../../world-assets.js";
 
 /**
  * 하늘에 뜬 뭉게구름. Blender 볼륨을 여섯 방향 빛으로 따로 구운 그림이라 해의 방향과 색을 그대로 받는다.
@@ -149,7 +150,7 @@ export function createFarClouds(sky: FarSkyUniforms): FarClouds {
   mesh.visible = false;
   let disposed = false;
   if (typeof Image !== "undefined") {
-    new TextureLoader().loadAsync(new URL("./clouds.webp", import.meta.url).href).then((texture) => {
+    new TextureLoader().loadAsync(worldAsset("scene/horizon/clouds.webp")).then((texture) => {
       if (disposed) {
         texture.dispose();
         return;

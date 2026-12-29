@@ -8,13 +8,14 @@ import { loadNavalModel } from "../load-model.js";
 import { acquireNavalMaterials, type NavalMaterials } from "../materials.js";
 import { fleetRange, paintedBatches } from "./range.js";
 import { moorings, waterline } from "./waterline.js";
+import { worldAssets } from "../../../../world-assets.js";
 
-const assets = import.meta.glob<string>("./*.{gz,webp}", { eager: true, query: "?url", import: "default" });
+const assets = worldAssets("regions/naval-base/fleet/");
 
 function plateMaps() {
   const loader = new TextureLoader();
   function map(name: string) {
-    const texture = loader.load(assets[`./${name}.webp`]!);
+    const texture = loader.load(assets[`${name}.webp`]!);
     texture.wrapS = texture.wrapT = RepeatWrapping;
     texture.flipY = false;
     texture.anisotropy = 4;
@@ -222,7 +223,7 @@ function ship(parts: Map<string, Mesh[]>, kind: string, x: number, z: number, ya
 }
 
 export async function mountFleet(ctx: SceneContext, parent: Group, disposed: () => boolean) {
-  const { scene } = await loadNavalModel(assets["./ships.glb.gz"]!);
+  const { scene } = await loadNavalModel(assets["ships.glb.gz"]!);
   if (disposed()) {
     disposeObjectTree(scene);
     return;

@@ -1,8 +1,7 @@
 import { MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader, type WebGLProgramParametersWithUniforms } from "three";
+import { worldAssets } from "../../../world-assets.js";
 
-const urls = import.meta.glob<string>("./surfaces/*.webp", {
-  eager: true, query: "?url", import: "default",
-});
+const urls = worldAssets("regions/naval-base/surfaces/");
 
 export const NAVAL_TILE_METRES = {
   limestone: 4, paving: 4, steel: 4, copper: 4, oak: 2, brass: 2, glass: 2, trim: 4, road: 4,
@@ -106,7 +105,7 @@ function loadMaterials(): NavalMaterials {
   const loader = new TextureLoader();
   function surface(name: NavalSurface): MeshStandardMaterial {
     function map(channel: "color" | "normal" | "orm") {
-      const url = urls[`./surfaces/${name}-${channel}.webp`];
+      const url = urls[`${name}-${channel}.webp`];
       if (!url) throw new Error(`Missing naval texture: ${name}-${channel}`);
       const texture = loader.load(url);
       texture.flipY = false;

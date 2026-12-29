@@ -27,6 +27,7 @@ import {
   findOnsenPoolForSeat,
   getOnsenPoolWorldCoords,
 } from "./onsen-data.js";
+import { worldAsset } from "../../world-assets.js";
 
 const SPRINGS_CULL_RADIUS_SQ = 112 * 112;
 const STEAM_PUFF_COUNT = 12;
@@ -169,7 +170,7 @@ export function createOnsenStage(ctx: WorldActivityEngineContext): WorldActivity
   soakFxGroup.add(petalMesh);
 
   let disposed = false;
-  void loadNavalModel(new URL("./onsen.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/onsen-bath/onsen.glb.gz")).then(({ scene }) => {
     const [marker, tray, petal] = ["Marker", "Tray", "Petal"].map((name) => scene.getObjectByName(name));
     if (disposed || !(marker instanceof Mesh && tray instanceof Mesh && petal instanceof Mesh)) {
       return disposeObjectTree(scene);

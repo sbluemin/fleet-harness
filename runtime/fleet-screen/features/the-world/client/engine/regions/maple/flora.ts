@@ -5,6 +5,7 @@ import {
 import { markSharedGeometry } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import type { RegionStageContext } from "../region-contract.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /** Blender에서 만든 단풍나무 둘(근·중), 덤불 셋, 가을 풀, 억새, 굽은 낙엽. */
 type FloraPart =
@@ -15,7 +16,7 @@ export type Flora = ReadonlyMap<string, BufferGeometry>;
 let flora: Promise<Flora> | undefined;
 
 export function loadFlora(): Promise<Flora> {
-  return flora ??= loadNavalModel(new URL("./flora.glb.gz", import.meta.url)).then(({ scene }) => {
+  return flora ??= loadNavalModel(worldAsset("regions/maple/flora.glb.gz")).then(({ scene }) => {
     const parts = new Map<string, BufferGeometry>();
     scene.traverse((part) => {
       if (part instanceof Mesh) parts.set(part.name, markSharedGeometry(part.geometry as BufferGeometry));
@@ -27,8 +28,8 @@ export function loadFlora(): Promise<Flora> {
   });
 }
 
-export function regionTexture(url: URL, repeat: boolean): Texture {
-  const texture = new TextureLoader().load(url.href);
+export function regionTexture(url: string, repeat: boolean): Texture {
+  const texture = new TextureLoader().load(url);
   texture.flipY = false;
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
@@ -38,7 +39,7 @@ export function regionTexture(url: URL, repeat: boolean): Texture {
 
 /** 잎가지 판과 그 안쪽 심지, 풀잎이 함께 쓰는 재질. 색은 인스턴스가 물들인다. */
 export function createLeafMaterial(ctx: RegionStageContext): MeshStandardMaterial {
-  const map = regionTexture(new URL("./spray.webp", import.meta.url), false);
+  const map = regionTexture(worldAsset("regions/maple/spray.webp"), false);
   const m = new MeshStandardMaterial({ map, vertexColors: true, roughness: 0.86, alphaTest: 0.42, side: DoubleSide });
   m.customProgramCacheKey = () => "maple-leaf";
   m.onBeforeCompile = (shader) => {

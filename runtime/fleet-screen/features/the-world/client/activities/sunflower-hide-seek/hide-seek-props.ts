@@ -2,6 +2,7 @@ import { Group, Mesh, MeshStandardMaterial, PlaneGeometry } from "three";
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface HideSeekPropsHandle {
   readonly root: Group;
@@ -68,7 +69,7 @@ export function createHideSeekProps(
   root.add(rustleGroup);
 
   let disposed = false;
-  void loadNavalModel(new URL("./hide-seek.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/sunflower-hide-seek/hide-seek.glb.gz")).then(({ scene }) => {
     const [sign, pennant, petal] = ["Sign", "Pennant", "Petal"].map((name) => scene.getObjectByName(name));
     if (disposed || !(sign instanceof Mesh && pennant instanceof Mesh && petal instanceof Mesh)) {
       return disposeObjectTree(scene);

@@ -9,6 +9,7 @@ import { applyPropFinish } from "../../props/prop-finish.js";
 import type { NavalMaterials } from "../../engine/regions/naval-base/materials.js";
 import { dressGallery } from "./exterior.js";
 import { CAPACITY, wallPages } from "./layout.js";
+import { worldAsset } from "../../world-assets.js";
 
 const poses: Record<PropSlot, readonly [pitch: number, yaw: number]> = {
   head: [.17, -.25], face: [0, .1], neck: [.22, -.18], hand: [.04, -.3],
@@ -84,7 +85,7 @@ export function createDisplay(materials: NavalMaterials) {
   let ready = false;
   const surfaces: MeshStandardMaterial[] = [];
   let lamps: MeshStandardMaterial | undefined;
-  void loadNavalModel(new URL("./display.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/gallery/display.glb.gz")).then(({ scene }) => {
     if (disposed) return disposeObjectTree(scene);
     dressGallery(scene, materials);
     scene.traverse(child => {

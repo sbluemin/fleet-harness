@@ -17,8 +17,9 @@ import {
 import { plantGarden } from "./garden-planting.js";
 import { keepLeafNormals } from "./leaf-normals.js";
 import { createPondLife, createPondWater } from "./garden-pond.js";
+import { worldAssets } from "../../../../world-assets.js";
 
-const files = import.meta.glob<string>("./garden*.glb.gz", { eager: true, query: "?url", import: "default" });
+const files = worldAssets("regions/naval-base/garden/");
 const { plazaY } = NAVAL_BASE_LAYOUT;
 // 정원 안 어디서나 가까운 모델을 쓰고, 성벽 밖에서는 윤곽만 남긴다.
 const MID = 98;
@@ -204,7 +205,7 @@ export const garden: NavalBaseStructure = {
     const palette = new Map<string, MeshStandardMaterial>();
 
     async function mount(name: string, distance: number, close: boolean): Promise<void> {
-      const { scene } = await loadNavalModel(files[`./${name}.glb.gz`]!);
+      const { scene } = await loadNavalModel(files[`${name}.glb.gz`]!);
       if (disposed) return disposeObjectTree(scene);
       scene.traverse(part => {
         if (!(part instanceof Mesh) || !(part.material instanceof MeshStandardMaterial)) return;
@@ -221,7 +222,7 @@ export const garden: NavalBaseStructure = {
       ctx.core.options?.onAssetMounted?.(scene);
     }
     async function mountFlora(): Promise<void> {
-      const { scene } = await loadNavalModel(files["./garden-flora.glb.gz"]!);
+      const { scene } = await loadNavalModel(files["garden-flora.glb.gz"]!);
       if (disposed) return disposeObjectTree(scene);
       const models = new Map<string, BufferGeometry>();
       scene.traverse(part => {

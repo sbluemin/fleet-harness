@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial } from "thr
 import type { RegionStageContext } from "../region-contract.js";
 import { regionTexture } from "./flora.js";
 import { GROUND, noise, pathClearance, TREES } from "./maple-layout.js";
+import { worldAsset } from "../../../world-assets.js";
 
 const RADIUS = 86;
 /** 지형 메쉬와 같은 격자와 대각선을 써서 땅에 붙인다. */
@@ -75,7 +76,7 @@ export function createLitter(ctx: RegionStageContext): Mesh {
   geometry.setIndex(faces);
   geometry.computeVertexNormals();
 
-  const map = regionTexture(new URL("./litter.webp", import.meta.url), true);
+  const map = regionTexture(worldAsset("regions/maple/litter.webp"), true);
   const material = new MeshStandardMaterial({
     map, roughness: 0.93, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });

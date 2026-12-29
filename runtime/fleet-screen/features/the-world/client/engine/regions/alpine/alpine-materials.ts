@@ -2,6 +2,7 @@ import { DoubleSide, GLSL3, MeshStandardMaterial, RepeatWrapping, ShaderMaterial
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { applyPainterlyClothShader } from "../../world-prop-geometry.js";
 import type { RegionSharedUniforms } from "../region-contract.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /** 바위·눈·나무·목재가 모두 쓰는 정점 색 재질. */
 export function createAlpineSolidMaterial(): MeshStandardMaterial {
@@ -10,7 +11,7 @@ export function createAlpineSolidMaterial(): MeshStandardMaterial {
 
 /** 불투명한 한 겹에 표면의 빛과 그 아래 켜켜이 갇힌 기포를 서로 다른 깊이로 투영한다. */
 export function createAlpineIceMaterial(uniforms: RegionSharedUniforms): MeshStandardMaterial {
-  const grain = new TextureLoader().load(new URL("./ice.webp", import.meta.url).href);
+  const grain = new TextureLoader().load(worldAsset("regions/alpine/ice.webp"));
   grain.wrapS = grain.wrapT = RepeatWrapping;
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.24 });
   mat.addEventListener("dispose", () => grain.dispose());

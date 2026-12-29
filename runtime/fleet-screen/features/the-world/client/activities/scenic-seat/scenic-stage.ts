@@ -17,6 +17,7 @@ import {
   type ScenicSeatSpecData,
   type ScenicTimePhase,
 } from "./scenic-data.js";
+import { worldAsset } from "../../world-assets.js";
 
 const SCENIC_CULL_RADIUS_SQ = 96 * 96;
 
@@ -130,7 +131,7 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
     const ownModel = seat.regionId === "alpine" || seat.regionId === "springs" || (seat.regionId === "harbor" && NAVAL_BASE_ENABLED);
     const group = ownModel ? new Group() : standardBench();
     if (seat.regionId === "springs") {
-      void loadNavalModel(new URL("./springs-seat.glb.gz", import.meta.url)).then(({ scene }) => {
+      void loadNavalModel(worldAsset("activities/scenic-seat/springs-seat.glb.gz")).then(({ scene }) => {
         if (disposed) return disposeObjectTree(scene);
         const bench = scene.getObjectByName("Seat");
         const glass = scene.getObjectByName("SeatGlow");
@@ -151,7 +152,7 @@ export function createScenicStage(ctx: WorldActivityEngineContext): WorldActivit
       });
     }
     if (seat.regionId === "alpine") {
-      void loadNavalModel(new URL("./alpine-seat.glb.gz", import.meta.url)).then(({ scene }) => {
+      void loadNavalModel(worldAsset("activities/scenic-seat/alpine-seat.glb.gz")).then(({ scene }) => {
         if (disposed) return disposeObjectTree(scene);
         const bench = scene.getObjectByName("Scenic");
         const glass = scene.getObjectByName("Glass");

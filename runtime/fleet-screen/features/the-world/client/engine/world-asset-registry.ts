@@ -32,6 +32,7 @@ import {
   ensurePlanarClothAttributes,
   takePaintedGeometry,
 } from "./world-prop-geometry.js";
+import { worldAssets } from "../world-assets.js";
 
 /**
  * Blender `.glb` 드롭인 3D 에셋 레지스트리 (인스탠싱 · 지붕 틴팅 · 야간 창문 발광 · 지오메트리 추출).
@@ -233,11 +234,7 @@ export interface WorldAssetRegistry {
   dispose(): void;
 }
 
-const DISCOVERED_URLS = import.meta.glob<string>("../assets/models/*.glb", {
-  eager: true,
-  query: "?url",
-  import: "default",
-});
+const DISCOVERED_URLS = { ...worldAssets("common/"), ...worldAssets("pickups/") };
 
 const SLOT_URL_MAP = new Map<WorldModelSlot, string>();
 for (const [filepath, url] of Object.entries(DISCOVERED_URLS)) {

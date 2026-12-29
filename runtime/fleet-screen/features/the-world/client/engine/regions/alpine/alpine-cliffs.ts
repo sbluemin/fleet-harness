@@ -2,6 +2,7 @@ import { Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader } from
 import { disposeObjectTree } from "../../instanced-buckets.js";
 import { loadNavalModel } from "../naval-base/load-model.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /** 길가 바위 위로 부풀린 눈 처마는 정점 색의 빨강이 0.94다. */
 function createLedgeMaterial() {
@@ -63,8 +64,8 @@ export function addMountain(root: Group, near: boolean) {
   const group = new Group();
   root.add(group);
   const url = near
-    ? new URL("./mountain.glb.gz", import.meta.url)
-    : new URL("./horizon.glb.gz", import.meta.url);
+    ? worldAsset("regions/alpine/mountain.glb.gz")
+    : worldAsset("regions/alpine/horizon.glb.gz");
   const loader = new TextureLoader();
   const ledges = near ? createLedgeMaterial() : null;
   const ridge = createRidgeMaterial(ledges);
@@ -73,8 +74,8 @@ export function addMountain(root: Group, near: boolean) {
   async function mount() {
     const [model, color, normal] = await Promise.allSettled([
       loadNavalModel(url),
-      near ? loader.loadAsync(new URL("./beds.webp", import.meta.url).href) : null,
-      near ? loader.loadAsync(new URL("./relief.webp", import.meta.url).href) : null,
+      near ? loader.loadAsync(worldAsset("regions/alpine/beds.webp")) : null,
+      near ? loader.loadAsync(worldAsset("regions/alpine/relief.webp")) : null,
     ]);
     if (disposed || model.status === "rejected" || color.status === "rejected" || normal.status === "rejected") {
       if (model.status === "fulfilled") disposeObjectTree(model.value.scene);

@@ -7,8 +7,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { SceneContext } from "./scene-context.js";
 import type { Animal } from "./scene-fauna-models.js";
 import { getGroundHeight } from "./scene-terrain.js";
+import { worldAsset } from "../../world-assets.js";
 
-const urls = import.meta.glob<string>("./deer.glb", { eager: true, query: "?url", import: "default" });
 const UP = new Vector3(0, 1, 0);
 const HIP = 1.04;
 const REACH = 0.85;
@@ -112,7 +112,7 @@ export class DeerHerd {
   }
 
   private async load(): Promise<void> {
-    const { scene } = await new GLTFLoader().loadAsync(urls["./deer.glb"]!);
+    const { scene } = await new GLTFLoader().loadAsync(worldAsset("scene/deer.glb"));
     const doe = scene.getObjectByName("Doe");
     const stag = scene.getObjectByName("Stag");
     if (!(doe instanceof SkinnedMesh) || !(stag instanceof SkinnedMesh)) throw new Error("Missing deer meshes");

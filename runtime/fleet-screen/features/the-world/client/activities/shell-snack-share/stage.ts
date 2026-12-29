@@ -38,6 +38,7 @@ import { MUSHROOM_SPECIES_BY_SLUG } from "../mushroom-codex/catalog.js";
 import { createKeepsakeFinish, createKeepsakeModels, type KeepsakeModels } from "../snowman/keepsake-finish.js";
 import type { ActiveBeachSpawn, BeachVisitTracker } from "./beach-visit.js";
 import { ROAST_CYCLE_DURATION_MS } from "./roast-game.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface ShareReactionCommandPayload {
   readonly actorId: string;
@@ -305,7 +306,7 @@ export function createShellSnackStage(
     }
   };
 
-  const loader = createKeepsakeModels(new URL("./finds.glb.gz", import.meta.url), "the shore finds and snacks", (loaded) => {
+  const loader = createKeepsakeModels(worldAsset("activities/shell-snack-share/finds.glb.gz"), "the shore finds and snacks", (loaded) => {
     models = loaded;
     for (const name of ["RoastRest", "Embers"]) {
       const geometry = loaded.get(name);

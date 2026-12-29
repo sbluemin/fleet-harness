@@ -16,6 +16,7 @@ import {
   AVENUE_LANTERNS, CAFE, type PlazaSite, FLAGS, FOUNTAIN, plazaBounds, PLANTERS, PLAZA_LANTERNS, PLAZA_ORIGIN as origin, PLAZA_SITES, STATUES, STREET_TREES,
 } from "./plaza-layout.js";
 import { createFountainWater } from "./water.js";
+import { worldAsset } from "../../../../world-assets.js";
 
 type Part = Mesh<BufferGeometry, MeshStandardMaterial>;
 
@@ -155,7 +156,7 @@ export const plaza: NavalBaseStructure = {
     }
     let disposed = false;
     async function mount() {
-      const { scene } = await loadNavalModel(new URL("./plaza.glb.gz", import.meta.url));
+      const { scene } = await loadNavalModel(worldAsset("regions/naval-base/plaza/plaza.glb.gz"));
       try {
         if (disposed) return;
         const root = assemble(ctx, scene, materials);

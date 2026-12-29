@@ -5,10 +5,9 @@ import { headquartersBounds } from "./headquarters-bounds.js";
 import { acquireNavalMaterials, type NavalMaterials, type NavalSurface } from "./materials.js";
 import type { NavalBaseStructure } from "./structures.js";
 import { createWindowRooms } from "./window-rooms.js";
+import { worldAssets } from "../../../world-assets.js";
 
-const files = import.meta.glob<string>("./admiralty*.glb.gz", {
-  eager: true, query: "?url", import: "default",
-});
+const files = worldAssets("regions/naval-base/admiralty");
 
 const MID = 165;
 const FAR = 310;
@@ -86,7 +85,7 @@ export const headquarters: NavalBaseStructure = {
 
     function load(suffix: string, distance: number) {
       if (disposed || requested.has(suffix)) return;
-      const url = files[`./admiralty${suffix}.glb.gz`];
+      const url = files[`${suffix}.glb.gz`];
       if (!url) return;
       requested.add(suffix);
       void loadNavalModel(url).then(({ scene }) => {

@@ -27,7 +27,7 @@ export interface OutfitActions {
 
 type Localized = { locale: ConsoleLocale | undefined };
 
-const basicArt = import.meta.glob<string>("./basic-props/*.svg", {
+const basicArt = import.meta.glob<string>("../../../../assets/icons/basic-props/*.svg", {
   eager: true, query: "?url", import: "default",
 });
 
@@ -145,7 +145,7 @@ export function WorldOutfit({ actors, locale, target, onTarget, onBook, onPrevie
         onClick={() => locked ? onLocked(count) : wear(item, active)}
         title={`${name} · ${action}`} aria-label={`${name} · ${action}`}>
         {"value" in item
-          ? <img className="the-world-prop-art" src={basicArt[`./basic-props/${item.id}.svg`]} alt="" />
+          ? <img className="the-world-prop-art" src={basicArt[`../../../../assets/icons/basic-props/${item.id}.svg`]} alt="" />
           : <PropArt prop={item} />}
         <span>{name}</span>
         {active && <span aria-hidden="true" className="the-world-outfit-check" />}

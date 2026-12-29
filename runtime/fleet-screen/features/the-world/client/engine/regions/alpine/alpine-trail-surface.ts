@@ -7,6 +7,7 @@ import { ALPINE_GALLERY, ALPINE_ICE, ALPINE_ICE_ARCH_FEET, alpineSlope } from ".
 import { bank } from "./blue-ice.json";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { ALPINE_BRIDGE_HALF_LENGTH, ALPINE_BRIDGE_S, ALPINE_TRAIL_LENGTH, alpineNoise, alpineTread, sampleAlpineTrail } from "./alpine-terrain.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /** 눈이 덮이기 시작하는 곳부터 전망대 돌바닥 앞까지. 다리는 비운다. */
 const SPANS: readonly (readonly [number, number])[] = [
@@ -27,9 +28,9 @@ const scratch = new Color();
 export function createTrailMaterial(): MeshStandardMaterial {
   const material = createAlpineSurfaceMaterial("snow");
   const loader = new TextureLoader();
-  const track = loader.load(new URL("./trail-snow.webp", import.meta.url).href);
-  const normal = loader.load(new URL("./trail-normal.webp", import.meta.url).href);
-  const roughness = loader.load(new URL("./trail-roughness.webp", import.meta.url).href);
+  const track = loader.load(worldAsset("regions/alpine/trail-snow.webp"));
+  const normal = loader.load(worldAsset("regions/alpine/trail-normal.webp"));
+  const roughness = loader.load(worldAsset("regions/alpine/trail-roughness.webp"));
   for (const texture of [track, normal, roughness]) {
     texture.channel = 1;
     texture.wrapT = RepeatWrapping;

@@ -2,7 +2,7 @@
 
 import { BufferAttribute, BufferGeometry } from "three";
 
-import shapes from "../assets/models/meadow-plants.json";
+import shapes from "./meadow-plants.json";
 
 /** 가까이에서는 `Near`, 멀리서는 `Far` 모델을 그린다. */
 export type PlantLevel = "Near" | "Far";

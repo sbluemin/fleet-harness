@@ -3,6 +3,7 @@ import {
 } from "three";
 import { mountLandmarkModel } from "../landmark-model.js";
 import type { RegionStageContext } from "../region-contract.js";
+import { worldAsset } from "../../../world-assets.js";
 
 export interface SpringsFinishUniforms {
   readonly uTime?: { value: number };
@@ -15,7 +16,7 @@ export interface SpringsFinishUniforms {
  * UV.x에 더한 32의 배수가 마감을 가른다: 1 목재, 2 바위, 3 섬유, 4 갓 주름, 5 갓 점, 6 잎.
  */
 export function createSpringsFinish(uniforms: SpringsFinishUniforms, leaf = false): MeshStandardMaterial {
-  const grain = new TextureLoader().load(new URL("./grain.webp", import.meta.url).href);
+  const grain = new TextureLoader().load(worldAsset("regions/springs/grain.webp"));
   grain.wrapS = grain.wrapT = RepeatWrapping;
   grain.flipY = false;
   grain.anisotropy = 4;

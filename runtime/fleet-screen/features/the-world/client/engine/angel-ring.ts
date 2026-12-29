@@ -1,18 +1,19 @@
 import { DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicMaterial, SphereGeometry, TorusGeometry, type BufferGeometry } from "three";
 import { loadNavalModel } from "./regions/naval-base/load-model.js";
+import { worldAsset } from "../world-assets.js";
 
 /** 별빛 비행과 도전이 쓰는 양면 날개 고리. 안쪽 반지름 1m, 중심이 통과점이다. */
 export function createAngelRings(capacity: number) {
-  return skyBatch(capacity, new URL("./angel-ring.glb.gz", import.meta.url), "AngelRings",
+  return skyBatch(capacity, worldAsset("scene/angel-ring.glb.gz"), "AngelRings",
     new TorusGeometry(1.04, 0.05, 6, 40), 0xffc554);
 }
 
 export function createStormClouds(capacity: number) {
-  return skyBatch(capacity, new URL("./storm.glb.gz", import.meta.url), "Storm",
+  return skyBatch(capacity, worldAsset("scene/storm.glb.gz"), "Storm",
     new SphereGeometry(1, 24, 16).scale(3.2, 1.8, 1.9), 0x473f79);
 }
 
-function skyBatch(capacity: number, url: URL, name: string, fallback: BufferGeometry, color: number) {
+function skyBatch(capacity: number, url: string, name: string, fallback: BufferGeometry, color: number) {
   const material = new MeshBasicMaterial({ color, toneMapped: false });
   const mesh = new InstancedMesh(fallback, material, capacity);
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);

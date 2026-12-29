@@ -2,6 +2,7 @@ import { Color, Group, Mesh, MeshStandardMaterial, type Material } from "three";
 import type { RegionPlacement, WorldRegionId } from "../../engine/regions/region-contract.js";
 import { createKeepsakeFinish, createKeepsakeModels } from "../snowman/keepsake-finish.js";
 import { SOUND_BOTTLES, type SoundBottleSlug, type SoundBottleSpec } from "./catalog.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface SoundBottlesStageHostContext {
   getGroundHeight(x: number, z: number): number;
@@ -104,7 +105,7 @@ export function createSoundBottlesStage(ctx: SoundBottlesStageHostContext): Soun
     nodeBySlug.set(spec.slug, node);
   }
 
-  const loader = createKeepsakeModels(new URL("./bottles.glb.gz", import.meta.url), "the sound bottles", (models) => {
+  const loader = createKeepsakeModels(worldAsset("activities/sound-bottles/bottles.glb.gz"), "the sound bottles", (models) => {
     const put = (parent: Group, name: string, mat: Material, castShadow = true): void => {
       const geometry = models.get(name);
       if (!geometry) {

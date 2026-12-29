@@ -46,6 +46,7 @@ import {
   type BubblePopEvent,
   type ChaserPosition,
 } from "./bubble-play-sim.js";
+import { worldAsset } from "../../world-assets.js";
 
 export interface BubbleChaseStatusSnapshot {
   readonly activeBubbles: number;
@@ -203,7 +204,7 @@ export function createBubblePlayStage(ctx: WorldActivityEngineContext): WorldAct
   standGroup.add(filmMesh);
 
   let disposed = false;
-  void loadNavalModel(new URL("./bubble-stand.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/bubble-play/bubble-stand.glb.gz")).then(({ scene }) => {
     const stand = scene.getObjectByName("Stand");
     if (disposed || !(stand instanceof Mesh)) return disposeObjectTree(scene);
     stand.material = createSpringsFinish({ uNight, uSnow });

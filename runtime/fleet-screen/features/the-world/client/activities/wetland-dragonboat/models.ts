@@ -4,6 +4,7 @@ import {
   SRGBColorSpace, type BufferGeometry, type Material,
 } from "three";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { worldAsset } from "../../world-assets.js";
 
 /** 용선 놀이가 쓰는 블렌더 모델과 재질. 놀이 무대가 사라질 때 한꺼번에 정리한다. */
 
@@ -25,8 +26,8 @@ export interface DragonboatParts {
 
 export async function loadDragonboatParts(): Promise<DragonboatParts> {
   const [boat, scenery] = await Promise.all([
-    loadNavalModel(new URL("./models/dragonboat.glb.gz", import.meta.url)),
-    loadNavalModel(new URL("./models/scenery.glb.gz", import.meta.url)),
+    loadNavalModel(worldAsset("activities/wetland-dragonboat/dragonboat.glb.gz")),
+    loadNavalModel(worldAsset("activities/wetland-dragonboat/scenery.glb.gz")),
   ]);
   const pick = (root: Object3D, name: string): BufferGeometry => {
     const mesh = root.getObjectByName(name);

@@ -8,6 +8,7 @@ import type { WorldActivityEngineContext, WorldActivityEngineFrame, WorldActivit
 import { GLIDE_COURSES, NEEDLES, PERCH, TOWER, type GlideCourse, type GlideStageId } from "./glide-courses.js";
 import { ringAt, ringCharge, type GlideState } from "./glide-sim.js";
 import { SKY_ORDER, createGlideWeather } from "./glide-weather.js";
+import { worldAsset } from "../../world-assets.js";
 
 const PARTS = [
   "Tower", "TowerGlow", "Rotor", "Ring", "RingGlow", "StormRing", "Target", "TargetFlag", "Needle", "Perch", "PerchGlow", "Glider",
@@ -109,7 +110,7 @@ export function createGlideStage(ctx: WorldActivityEngineContext, flight: GlideF
     return mesh;
   };
 
-  void loadNavalModel(new URL("./site.glb.gz", import.meta.url)).then(({ scene }) => {
+  void loadNavalModel(worldAsset("activities/canyon-glide/site.glb.gz")).then(({ scene }) => {
     scene.traverse((child) => {
       if (!(child instanceof Mesh)) return;
       const source = child.material as MeshStandardMaterial;

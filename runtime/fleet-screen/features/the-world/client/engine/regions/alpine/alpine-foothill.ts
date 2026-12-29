@@ -6,6 +6,7 @@ import { SNOW, SNOW_SHADE } from "./alpine-geometry.js";
 import { solidMesh } from "./alpine-mesh.js";
 import { ALPINE_TILE_METRES, createAlpineSurfaceMaterial } from "./alpine-surfaces.js";
 import { createDrawnGround } from "./alpine-trail-surface.js";
+import { worldAsset } from "../../../world-assets.js";
 
 /**
  * 들머리의 눈밭·바위·자갈과 산길 안쪽 비탈의 눈더미. 모델의 높이는 땅에서 잰 값이라 놓을 때 실제 땅에 앉힌다.
@@ -50,7 +51,7 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
   }
 
   async function mount() {
-    const { scene } = await loadNavalModel(new URL("./foothill.glb.gz", import.meta.url));
+    const { scene } = await loadNavalModel(worldAsset("regions/alpine/foothill.glb.gz"));
     if (disposed) {
       disposeObjectTree(scene);
       return;

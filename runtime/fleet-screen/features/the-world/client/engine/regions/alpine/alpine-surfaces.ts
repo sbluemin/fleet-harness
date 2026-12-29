@@ -1,14 +1,15 @@
 import { MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, TextureLoader } from "three";
+import { worldAsset } from "../../../world-assets.js";
 
 export const ALPINE_TILE_METRES = { snow: 4, rock: 8 } as const;
 type AlpineSurface = keyof typeof ALPINE_TILE_METRES;
 const urls = {
-  snow: new URL("./snow.webp", import.meta.url),
-  rock: new URL("./rock.webp", import.meta.url),
+  snow: worldAsset("regions/alpine/snow.webp"),
+  rock: worldAsset("regions/alpine/rock.webp"),
 };
 
-function tile(url: URL) {
-  const map = new TextureLoader().load(url.href);
+function tile(url: string) {
+  const map = new TextureLoader().load(url);
   map.flipY = false;
   map.wrapS = map.wrapT = RepeatWrapping;
   map.anisotropy = 4;
@@ -23,7 +24,7 @@ export function createAlpineSurfaceMaterial(surface: AlpineSurface, vertexColors
     name: surface, map, vertexColors, roughness: surface === "snow" ? 0.91 : 0.84,
   });
   if (surface === "rock") {
-    const normal = tile(new URL("./rock-normal.webp", import.meta.url));
+    const normal = tile(worldAsset("regions/alpine/rock-normal.webp"));
     material.normalMap = normal;
     material.normalScale.set(0.42, -0.42);
     material.addEventListener("dispose", () => normal.dispose());

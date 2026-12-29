@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, ConeGeometry, IcosahedronGeometry, SphereGeometry } from "three";
 import type { Color, Vector3 } from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import dune from "../../../assets/models/grass/dune.json";
+import dune from "./dune.json";
 import { drawBeachedBoat } from "./harbor-boats.js";
 import { drawPerchedGull } from "./harbor-gulls.js";
 import {
