@@ -59,7 +59,8 @@ import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../executio
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
-import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import type { FleetCall } from "./fleet/wire.js";
+import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort, MaybePromise } from "./ports.js";
 import { createApprovalLedger, type ApprovalReply } from "./approvals.js";
 import { createCrew } from "./crew.js";
 import { createOperations, type AdmiralTurn } from "./operations.js";
@@ -69,7 +70,7 @@ import { departedText, launchedText } from "./plan-words.js";
 import { calledAboardNote, approvalReplyNote, approvalsNote, outsidePlanNote, planCrewNote, planTurnNote, priorRepliesNote, strandedNote, wavesNote } from "./turn-notes.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
-import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
+import { delegationNeedsAttention, isDelegationActive, isTaskUnresolved } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools, errorResult } from "./tools.js";
 import { createPlanCouncil } from "./plan-council.js";
 import { parseAnswer, visibleAnswer } from "./answer-fixes.js";
@@ -354,6 +355,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         (item) => item.commodoreId === commodore.commodoreId && !archivedTaskIds.has(item.taskId) && delegationNeedsAttention(item),
       );
       return {
+        ...(commodore.machine ? { machine: commodore.machine } : {}),
         commodoreId: commodore.commodoreId,
         ...(commodore.alias ? { alias: commodore.alias } : {}),
         label: commodore.label,
@@ -379,6 +381,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       );
       const openAsks = active.reduce((count, item) => count + (item.openAsks?.length ?? 0), 0);
       return {
+        ...(room.machine ? { machine: room.machine } : {}),
         taskforceId: room.taskforceId,
         name: room.name,
         topic: room.topic,
@@ -450,6 +453,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const activity = activityTasks();
     const visible = new Set(activity.tasks.flatMap((task) => task.delegationIds));
     const planning = plans.read();
+    const machines = deps.commodores.fleet?.machines() ?? [];
     return {
       enabled: true,
       language: persisted.language,
@@ -466,6 +470,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       taskforces: buildTaskforceSummaries(),
+      ...(machines.length ? { machines } : {}),
       command: persisted.command ?? "ask",
       approvals: approvals.list(),
       ...(planning ? { planning } : {}),
@@ -1044,7 +1049,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
       const planNote = staged ? planTurnNote(staged, (id) => deckNames().find((row) => row.id === id)?.name ?? "?", turn.taken) : human && planning ? outsidePlanNote(planning) : "";
       const crewNote = staged && !staged.ships.length && !staged.aside.length
-        ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? []) : "";
+        ? planCrewNote(deps.commodores.listCommodores(), deps.commodores.listTaskforces?.() ?? [], deps.commodores.fleet) : "";
       const decisions = human && !staged && sourceMessageSeq ? priorRepliesNote(approvals.forChat(sourceMessageSeq)) : "";
       const pendingApprovals = human && !staged && approvals.count() ? approvalsNote(approvals.list()) : "";
       const current = human && !staged ? activityTasks().tasks : [];
@@ -1432,30 +1437,91 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return;
     }
     if (!event.objective || disposed) return;
-    const archived = event.objective.archived === true;
-    const seen = archivedSeen.get(event.objectiveId);
-    const mode = event.objective.executionMode;
-    const seenMode = modeSeen.get(event.objectiveId);
-    archivedSeen.set(event.objectiveId, archived);
-    modeSeen.set(event.objectiveId, mode);
+    noteObjective(event.objectiveId, event.commodoreId, event.objective.archived === true, event.objective.executionMode);
+  });
+  /** 목표의 보관·수행 방식·상태가 달라졌으면 화면에 알린다. */
+  const noteObjective = (objectiveId: string, commodoreId: string, archived: boolean, mode: ExecutionMode | undefined) => {
+    const seen = archivedSeen.get(objectiveId);
+    const seenMode = modeSeen.get(objectiveId);
+    archivedSeen.set(objectiveId, archived);
+    modeSeen.set(objectiveId, mode);
     const archivedChanged = seen !== archived;
     const modeChanged = seenMode !== undefined && seenMode !== mode;
     // 채팅의 목표 줄은 위임이 끝나거나 화면에서 내려간 뒤에도 지금 상태를 따라간다.
-    const row = deps.objectives.listObjectives(event.commodoreId).find((item) => item.objectiveId === event.objectiveId);
+    const row = deps.objectives.listObjectives(commodoreId).find((item) => item.objectiveId === objectiveId);
     const line = row && admiralObjectiveState(row);
-    const lineChanged = !!line && lineSeen.get(event.objectiveId) !== line;
-    if (line) lineSeen.set(event.objectiveId, line);
+    const lineChanged = !!line && lineSeen.get(objectiveId) !== line;
+    if (line) lineSeen.set(objectiveId, line);
     if (!archivedChanged && !modeChanged && !lineChanged) return;
     // 끝난 위임 카드·보고 데이터도 최신 보관·수행 방식을 싣는다. 추적은 그대로라 보고 턴은 깨우지 않는다.
     let synced = false;
     if (archivedChanged) {
-      for (const delegation of monitor.syncArchived(event.objectiveId)) {
+      for (const delegation of monitor.syncArchived(objectiveId)) {
         emit({ op: "delegation", delegation: projectDelegation(delegation), star: computeStar() });
         synced = true;
       }
     }
     if (synced) emitTasks();
     emit({ op: "state", state: buildStateView() });
+  };
+  /** 상태 방송은 `showMachines`가 모아서 한다. 끝난 위임의 보관 여부만 원장에 옮긴다. */
+  const noteFarObjective = (row: AdmiralObjectiveDetail) => {
+    const archived = row.archived === true;
+    if (archivedSeen.get(row.objectiveId) === archived) return;
+    archivedSeen.set(row.objectiveId, archived);
+    const synced = monitor.syncArchived(row.objectiveId);
+    for (const delegation of synced) emit({ op: "delegation", delegation: projectDelegation(delegation), star: computeStar() });
+    if (synced.length) emitTasks();
+  };
+  /** 다른 머신의 사령관은 사건 대신 지금 상태가 온다. 사건을 받았을 때와 같은 일을 한다. */
+  let machinesSeen = "";
+  let machinesTimer: ReturnType<typeof setTimeout> | null = null;
+  const showMachines = () => {
+    if (machinesTimer || disposed) return;
+    machinesTimer = setTimeout(() => {
+      machinesTimer = null;
+      if (disposed) return;
+      const far = <T extends { readonly machine?: unknown }>(rows: readonly T[]) => rows.filter((row) => row.machine);
+      const next = JSON.stringify([deps.commodores.fleet?.machines(), far(buildCommodoreSummaries()).map(({ step: _step, ...row }) => row), far(buildTaskforceSummaries())]);
+      if (next === machinesSeen) return;
+      machinesSeen = next;
+      emit({ op: "state", state: buildStateView() });
+    }, 300);
+    machinesTimer.unref?.();
+  };
+  const disconnectFleet = deps.commodores.fleet?.connect({
+    watch(machineId) {
+      const reads = new Map<string, FleetCall>();
+      const add = (call: FleetCall) => reads.set(JSON.stringify(call), call);
+      const open = new Set(deps.store.listTasks().filter((task) => isTaskUnresolved(task)).map((task) => task.id));
+      for (const item of deps.store.listDelegations()) {
+        const { delivery, outcome } = deps.store.tracking(item.id);
+        if (item.machine?.id !== machineId || delivery) continue;
+        // 끝난 위임도 작전이 열려 있으면 다음 진에 실을 결과를 읽는다.
+        const active = !item.recoveredBy && item.excludedAt === undefined && item.status !== "completed" && (item.status !== "cancelled" || outcome === "cancelled");
+        if (!active && !open.has(item.taskId)) continue;
+        const afterSeq = item.targetKind === "taskforce" ? 0 : item.commodoreMessageSeq ?? 0;
+        if (item.targetKind === "taskforce") add(["readTaskforce", item.taskforceId!, { limit: 200 }]);
+        else add(["readCommodore", item.commodoreId, { delegationId: item.id, afterSeq }]);
+        const owners = new Map<string, string[]>();
+        for (const row of item.objectives ?? []) {
+          const owner = row.commodoreId ?? item.commodoreId;
+          owners.set(owner, [...owners.get(owner) ?? [], row.objectiveId]);
+        }
+        for (const [owner, objectiveIds] of owners) add(["readObjectiveClosing", owner, { objectiveIds, afterSeq, afterAt: item.createdAt, delegationId: item.id }]);
+      }
+      return { routes: deps.store.routesOn(machineId), reads: [...reads.values()] };
+    },
+    changed(machineId, joined) {
+      if (disposed) return;
+      if (joined && assembled) operations.rejoin(machineId);
+      // 빈 번호는 함대에서 빠진 머신을 가려내라는 뜻이다.
+      reconcile((item) => machineId ? item.machine?.id === machineId : item.machine !== undefined);
+      const far = new Set(deps.commodores.listCommodores().filter((row) => row.machine?.id === machineId).map((row) => row.commodoreId));
+      if (far.size) for (const row of deps.objectives.listObjectives()) if (far.has(row.commodoreId)) noteFarObjective(row);
+      showMachines();
+    },
+    machinesChanged: showMachines,
   });
   deps.store.recoverReports();
   if (deps.pauseOnStartup) operations.resume(true);
@@ -1517,6 +1583,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   setTimeout(() => {
     assembled = true;
     if (!deps.pauseOnStartup) resumeOperations();
+    if (!disposed) for (const { id } of deps.commodores.fleet?.machines() ?? []) if (deps.commodores.fleet!.isLive(id)) operations.rejoin(id);
   }, 0).unref?.();
 
   /** 사람 말 하나를 도는 턴에 건네거나 다음 턴으로 건다. */
@@ -1560,11 +1627,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     setLanguage(language: "en" | "ko"): void {
       applyLanguage(language);
     },
-    answerAsk(input: AdmiralAskAnswer): AdmiralStateView {
-      monitor.answer(input);
-      const state = buildStateView();
-      emit({ op: "state", state });
-      return state;
+    answerAsk(input: AdmiralAskAnswer): MaybePromise<AdmiralStateView> {
+      const show = () => {
+        const state = buildStateView();
+        emit({ op: "state", state });
+        return state;
+      };
+      const answered = monitor.answer(input);
+      return answered instanceof Promise ? answered.then(show) : show();
     },
     sendMessage(
       text: string,
@@ -1579,7 +1649,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const reportQuote = reportRef && admiralReportQuote(deps.store, reportRef);
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
-      const prompt = admiralMessagePrompt(text, references);
+      const prompt = admiralMessagePrompt(text, references, deps.commodores);
       let images: AdmiralMessageImages | undefined;
       let entry: AdmiralTranscriptEntry;
       let planId: string | undefined;
@@ -1787,7 +1857,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       questions.retry(questionId);
       return buildStateView();
     },
-    recall: (taskId: string): AdmiralRecallResult => operations.recall(taskId),
+    recall: (taskId: string): MaybePromise<AdmiralRecallResult> => operations.recall(taskId),
     /** 도구가 부르는 자리와 같다. 지금 도는 턴을 기준으로 승인이 필요한지 가린다. */
     delegate: operations.delegate,
     revisePlan,
@@ -1814,6 +1884,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       disconnectDelegations?.();
       unsubCommodore();
       unsubObjectives();
+      disconnectFleet?.();
+      if (machinesTimer) clearTimeout(machinesTimer);
       clearQueue();
       try { resident.cancel("close"); } catch { /* 이미 종료된 세션 */ }
       await closeSession();

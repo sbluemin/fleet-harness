@@ -182,6 +182,8 @@ export interface CommodoreReferenceInputProps {
   readonly onSettingError?: (error: unknown) => void;
   /** 제독의 `@` 작전 목록. */
   readonly operations?: OperationMentionSource;
+  /** 이 콘솔의 목록에 없는, 함대의 다른 머신에 있는 사령관과 태스크포스. */
+  readonly farCrew?: readonly { readonly kind: "commodore" | "taskforce"; readonly id: string; readonly label: string; readonly description: string }[];
   /** TaskForce 등 사령관 보드가 아닌 표면이 공용 입력을 그대로 쓸 때 멘션 후보를 이 사령관들로 한정한다. 주면 목표 후보는 숨긴다. */
   readonly allowedCommodoreIds?: readonly string[];
 }
@@ -504,6 +506,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             slashOverrides={slashOverrides}
             allowedCommodoreIds={allowedCommodoreIds}
             operations={props.operations}
+            farCrew={props.farCrew}
             onAttachImage={onAttachImage}
             onAttachQuote={onAttachQuote}
             onPickSlashClear={onPickSlashClear}
@@ -535,6 +538,7 @@ function CommodoreReferenceDeck({
   slashOverrides,
   allowedCommodoreIds,
   operations,
+  farCrew,
   onAttachImage,
   onAttachQuote,
   onPickSlashClear,
@@ -558,6 +562,7 @@ function CommodoreReferenceDeck({
   readonly slashOverrides?: SlashCommandOverrides | undefined;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
   readonly operations?: OperationMentionSource | undefined;
+  readonly farCrew?: CommodoreReferenceInputProps["farCrew"];
   readonly onAttachImage?: (() => void) | undefined;
   readonly onAttachQuote?: (() => void) | undefined;
   readonly onPickSlashClear?: (() => void) | undefined;
@@ -719,7 +724,7 @@ function CommodoreReferenceDeck({
 
     // 2. 태스크포스 및 사령관(제독 전용). 지휘관은 싣지 않는다.
     if (isAdmiral) {
-      const crewItems = taskforces.map((tf): UnifiedDeckItem => {
+      const crewItem = (tf: { readonly id: string; readonly name: string; readonly topic: string }): UnifiedDeckItem => {
         const key = `taskforce:${tf.id}`;
         const isTaken = takenKeys.has(key);
         return {
@@ -733,8 +738,13 @@ function CommodoreReferenceDeck({
           meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
           onSelect: () => pickInlineRef(toInlineRef({ id: tf.id, title: tf.name, kind: "taskforce" })),
         };
-      });
+      };
+      const crewItems = taskforces.map(crewItem);
       for (const owner of mentionableCommodores) crewItems.push({ ...commodoreItem(owner), searchText: owner.aliases.join(" ") });
+      for (const { kind, id, label, description } of farCrew ?? []) {
+        crewItems.push(kind === "commodore" ? { ...commodoreItem({ id, label, description, aliases: [], running: false }), searchText: description }
+          : crewItem({ id, name: label, topic: description }));
+      }
       sections.push({ id: "crew", title: ct("composer.deck.section.crew"), items: crewItems });
     }
 
@@ -857,6 +867,7 @@ function CommodoreReferenceDeck({
     commanders,
     taskforces,
     mentionableCommodores,
+    farCrew,
     query,
     theaterId,
     isAdmiral,

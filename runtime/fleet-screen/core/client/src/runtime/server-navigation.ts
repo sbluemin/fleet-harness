@@ -100,7 +100,7 @@ export function isServerConnectionStoppedForStage(
 }
 
 export function requestServerJump(
-  registry: ServerStoreRegistry,
+  registry: { readonly activeId: { get(): string | null }; select(id: string): void },
   targetStore: ServerStore,
   target: { readonly commodoreId: string; readonly commanderId?: string | null },
 ): void {

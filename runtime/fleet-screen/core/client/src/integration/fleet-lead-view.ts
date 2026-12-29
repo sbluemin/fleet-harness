@@ -1,6 +1,8 @@
 import { serverUrgentCount } from "../runtime/server-navigation.js";
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../runtime/server-attention.js";
 import { getFleetLead, goToFleetLead } from "../runtime/fleet-lead.js";
+import { bindMachineJump } from "../runtime/machine-jump.js";
+import { jumpToAdmiralTarget } from "../../../../features/admiral/client/machines.js";
 import { getActiveServer, selectActiveServer, subscribeActiveServer } from "../runtime/server-bucket.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -70,6 +72,11 @@ export const worldLead: WorldLeadPort & { readonly onExit: (boardRestored: boole
 };
 
 onCommandBoardWorldReturnCleared(() => { cameFrom = null; });
+bindMachineJump((target) => {
+  if (!jumpToAdmiralTarget(target)) return false;
+  cameFrom = null;
+  return true;
+});
 
 /** 다른 머신을 보고 있으면 대표로 옮겨 제독의 대화를 앞에 둔다. */
 export function showLeadAdmiral(): void {

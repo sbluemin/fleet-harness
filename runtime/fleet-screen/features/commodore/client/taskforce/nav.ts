@@ -1,3 +1,4 @@
+import { jumpToMachine } from "../../../../core/client/src/runtime/machine-jump.js";
 import type { ClientConversationCapability } from "../../../workspace/shared/conversation-surfaces.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
@@ -19,6 +20,7 @@ export function closeTaskforceSurface(): void {
 }
 
 export function openTaskforce(id: string, options: { readonly focusComposer?: boolean; readonly requestSeq?: number } = {}): void {
+  if (jumpToMachine({ taskforceId: id })) return;
   if (getViewModeSnapshot().effective === "mobile" || !conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, ...options })) {
     setMobileDestination({ kind: "taskforce", id });
   }

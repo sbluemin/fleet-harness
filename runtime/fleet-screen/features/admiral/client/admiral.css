@@ -479,6 +479,13 @@ p.admiral-line-body { margin: 0; }
   white-space: nowrap;
 }
 
+.admiral-task-commodore-machine {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  white-space: nowrap;
+}
+
 .admiral-task-direct-preview {
   flex: 1;
   min-width: 0;

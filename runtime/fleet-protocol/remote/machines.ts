@@ -16,6 +16,17 @@ export const MACHINES_CHANGED_EVENT = "machines:changed";
 /** A Console that can admit relayed requests at a paired device's level. */
 export const MACHINE_RELAY_CAPABILITY = "machine-relay-v1" as const;
 
+/** A Console whose Commodores the Admiral of its fleet can reach. */
+export const FLEET_LINK_CAPABILITY = "fleet-link-v1" as const;
+/** The managing Desktop opens the Admiral's link to a machine here, with an upgrade to `FLEET_LINK_PROTOCOL` and the lock token. */
+export const DESKTOP_FLEET_PATH = "/api/v1/desktop/fleet";
+export const FLEET_LINK_PROTOCOL = "fleet-link";
+/**
+ * Inside the tunnel, after the machine's id: the home Console's own link, sent without a viewer. A paired device cannot
+ * name it, because its requests always carry a viewer and a path under `/api/v1/`.
+ */
+export const MACHINE_TUNNEL_FLEET_PATH = "/fleet";
+
 /** Desktop opens and ends a remote-grade session on a machine here, with the lock token. */
 export const RELAY_SESSIONS_PATH = "/api/v1/relay-sessions";
 /**

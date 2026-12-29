@@ -159,8 +159,15 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
-  let route: DelegationRoute | undefined;
-  const store = createCommodoreStore({ route: (...args) => route?.(...args), dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
+  /** 이 콘솔의 제독과, 이 콘솔을 머신으로 둔 함대의 제독. 서로의 위임은 모른다. */
+  const routes = new Set<DelegationRoute>();
+  const route: DelegationRoute = (commodoreId, objectiveId, origin, turn) => {
+    // 지금 도는 턴이나 그 목표를 처음 맡긴 제독이 먼저다. 두 제독이 같은 목표를 이어받아도 일이 옮겨 가지 않는다.
+    const owner = [...routes].find((resolve) => (turn && resolve(commodoreId, undefined, undefined, turn)) || (origin && resolve(commodoreId, undefined, origin)));
+    for (const resolve of owner ? [owner] : routes) { const found = resolve(commodoreId, objectiveId, origin, turn); if (found) return found; }
+    return undefined;
+  };
+  const store = createCommodoreStore({ route, dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
   // 승인 채널은 조립이 이미 열었다. 여기서는 타입만 등록하고, 퇴역한 정보 제안 대기분은 조용히 정리한다.
   let proposals: DescriptionProposalBinding | null = null;
   let noteProposal = (_commodoreId: string, _kind: "description-proposal", _outcome: string) => {};
@@ -542,7 +549,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       return null;
     },
   });
-  const routes = [...commodoreRoutes, ...taskforce.routes];
+  const apiRoutes = [...commodoreRoutes, ...taskforce.routes];
   return {
     host,
     /** 미전환 사이드바의 표시 facts. 세션 좌표·설정·기록은 내보내지 않는다. */
@@ -605,11 +612,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         };
       },
       /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
-      askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
+      askCommodore: (commodoreId: string, query: AdmiralQuery, inbox?: AdmiralQueryInbox) => admiralMailbox.ask(commodoreId, query, inbox),
       refreshAskRoutes: (id: string) => store.refreshAskRoutes(id),
       connectDelegations: (resolve: DelegationRoute) => {
-        route = resolve;
-        return () => { if (route === resolve) route = undefined; };
+        routes.add(resolve);
+        return () => { routes.delete(resolve); };
       },
       /** 갑판에서 사령관이 하는 말 한마디. 어느 세션에서 말할지는 그쪽이 정한다. */
       speakOnDeck: async (commodoreId: string, turn: DeckTurn, signal: AbortSignal) => {
@@ -812,7 +819,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         };
       },
     },
-    routes,
+    routes: apiRoutes,
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,
     sync: () => { restored = true; assignVillageSeats(); supervisor.sync("restart"); },

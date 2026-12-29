@@ -61,6 +61,7 @@ const EN = {
   "admiral.rail.holdAdvanceFailed": "Could not send the next wave.",
   "admiral.rail.recallOperation": "Recall operation",
   "admiral.rail.commodoreUnavailable": "Commodore unavailable",
+  "admiral.error.machineDisconnected": "Not sent: that machine is disconnected.",
   "admiral.rail.taskforceUnavailable": "TaskForce unavailable",
   "admiral.rail.taskforceChainPaused": "Discussion turn limit reached",
   "admiral.rail.taskforceDeliveryFailed": "TaskForce delivery failed",
@@ -307,6 +308,7 @@ const KO: Record<AdmiralMessageKey, string> = {
   "admiral.rail.holdAdvanceFailed": "다음 진을 보내지 못했어요.",
   "admiral.rail.recallOperation": "작전 거둬들이기",
   "admiral.rail.commodoreUnavailable": "사령관 연결 불가",
+  "admiral.error.machineDisconnected": "그 머신과 연결이 끊겨 보내지 못했어요.",
   "admiral.rail.taskforceUnavailable": "태스크포스를 찾을 수 없음",
   "admiral.rail.taskforceChainPaused": "태스크포스 논의 턴 상한 도달",
   "admiral.rail.taskforceDeliveryFailed": "태스크포스 전달 실패",
@@ -521,6 +523,7 @@ function knownAdmiralReason(trimmed: string, language: AdmiralLanguage): string 
   const ct = getCommodoreT(language);
   switch (trimmed) {
     case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "machine_disconnected": return t("admiral.error.machineDisconnected");
     case "taskforce_unavailable": return t("admiral.rail.taskforceUnavailable");
     case "taskforce_chain_paused": return t("admiral.rail.taskforceChainPaused");
     case "taskforce_delivery_failed": return t("admiral.rail.taskforceDeliveryFailed");

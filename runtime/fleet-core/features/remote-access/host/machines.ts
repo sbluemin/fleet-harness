@@ -7,6 +7,7 @@ import {
   MACHINE_SESSION_LOST,
   MACHINE_TUNNEL_ACCESS_HEADER,
   MACHINE_TUNNEL_END_PATH,
+  MACHINE_TUNNEL_FLEET_PATH,
   MACHINE_TUNNEL_PROTOCOL,
   MACHINE_TUNNEL_SOCKET_HEADER,
   MACHINE_TUNNEL_STREAM_WINDOW,
@@ -35,6 +36,14 @@ export interface MachineRelayDeps {
   readonly writeJson: (res: http.ServerResponse, status: number, body: unknown) => void;
 }
 
+/** The Console's own way to its machines, for the Admiral. It never carries anyone else's request. */
+export interface MachineLinks {
+  /** Null while no Desktop has told: the list is not known rather than empty. */
+  readonly list: () => readonly MachineSummary[] | null;
+  readonly open: (id: string) => Promise<{ readonly link: Duplex } | { readonly refused: "off" | "outdated" }>;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
 const REQUEST_HEADERS = [
   "content-type", "content-length", "accept", "accept-language", "last-event-id", "if-none-match", "if-modified-since", "range",
   "cache-control", "user-agent", "sec-fetch-site", "x-fleet-client-send", PRESENCE_NEGOTIATION_HEADER.toLowerCase(),
@@ -51,6 +60,7 @@ export function createMachineRelay(deps: MachineRelayDeps) {
   let reported: readonly MachineSummary[] | null = null;
   let tunnel: http2.ClientHttp2Session | null = null;
   let told = JSON.stringify(answer());
+  const listeners = new Set<() => void>();
 
   function answer(): MachinesAnswer {
     return { machines: (reported ?? []).map((machine) => tunnel ? machine : { ...machine, state: "off" }), reported: reported !== null };
@@ -60,6 +70,7 @@ export function createMachineRelay(deps: MachineRelayDeps) {
     if (next === told) return;
     told = next;
     deps.onChanged();
+    for (const listener of listeners) listener();
   }
 
   async function handleReport(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -180,5 +191,28 @@ export function createMachineRelay(deps: MachineRelayDeps) {
     stream.resume();
   }
 
-  return { handleReport, handleTunnel, handleRequest, handleUpgrade, endViewer };
+  const links: MachineLinks = {
+    list: () => reported && answer().machines,
+    open(id) {
+      const machine = reported?.find((entry) => entry.id === id);
+      if (machine?.state === "outdated") return Promise.resolve({ refused: "outdated" });
+      if (machine?.state !== "on" || tunnel === null || tunnel.destroyed) return Promise.resolve({ refused: "off" });
+      const stream = tunnel.request({ ":method": "POST", ":path": `/${id}${MACHINE_TUNNEL_FLEET_PATH}`, [MACHINE_TUNNEL_SOCKET_HEADER]: "1" }, { endStream: false });
+      return new Promise((resolve) => {
+        stream.on("error", () => { /* `close` follows. */ });
+        stream.once("close", () => resolve({ refused: "off" }));
+        stream.once("response", (received) => {
+          if (received[":status"] === 200) return resolve({ link: stream });
+          resolve({ refused: received[":status"] === 404 ? "outdated" : "off" });
+          stream.close(http2.constants.NGHTTP2_CANCEL);
+        });
+      });
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+
+  return { handleReport, handleTunnel, handleRequest, handleUpgrade, endViewer, links };
 }

@@ -10,6 +10,7 @@ import {
   type AdmiralCommodoreObjectiveSummary,
   type AdmiralDelegation,
   type AdmiralDelegationFields,
+  type AdmiralMachineRef,
   type AdmiralPlanShip,
   type AdmiralRecallResult,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -17,10 +18,12 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/featu
 import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
 import type { ApprovalLedger, ApprovalReply, HeldApproval } from "./approvals.js";
 import type { Crew } from "./crew.js";
+import { FleetLinkLost } from "./fleet/home.js";
+import { machineDisconnected, machineLabel } from "./fleet/mark.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
 import { isClearedDelegation, isClearedTask } from "./memory-search.js";
 import type { PlanLedger } from "./plan.js";
-import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
+import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort, MaybePromise } from "./ports.js";
 import { AdmiralRefusal } from "./refusal.js";
 import type { LaunchedShip } from "./plan-schema.js";
 import type { AdmiralStore, CreateAdmiralDelegationInput, DeliveredTo, ScopeExclusion } from "./store.js";
@@ -137,9 +140,12 @@ export function safeErrorCode(error: unknown, fallback: string): string {
   return error instanceof Error && ERROR_CODE.test(error.message) ? error.message : fallback;
 }
 
-type Target =
+/** 다른 머신의 사령관이 받았다고 답할 때까지 도구가 기다리는 시간. 그 뒤에는 원장이 이어받는다. */
+const ARRIVAL_WAIT_MS = 10_000;
+
+type Target = { readonly machine?: AdmiralMachineRef | undefined } & (
   | { readonly kind: "commodore"; readonly commodoreId: string; readonly alias: string; readonly theater?: { readonly theaterId: string; readonly label: string } | undefined }
-  | { readonly kind: "taskforce"; readonly taskforceId: string; readonly alias: string; readonly memberIds: readonly string[]; readonly mentions: readonly string[] };
+  | { readonly kind: "taskforce"; readonly taskforceId: string; readonly alias: string; readonly memberIds: readonly string[]; readonly mentions: readonly string[] });
 
 interface PreparedDelegation {
   readonly target: Target;
@@ -252,14 +258,14 @@ export function createOperations(deps: OperationsDeps) {
       const memberIds = room.members.map((member) => member.commodoreId);
       const mentions = [...new Set(draft.mentions ?? [])];
       if (mentions.some((id) => !memberIds.includes(id))) throw new AdmiralRefusal("invalid_arguments");
-      return { kind: "taskforce", taskforceId: room.taskforceId, alias: room.name, memberIds, mentions };
+      return { kind: "taskforce", taskforceId: room.taskforceId, alias: room.name, memberIds, mentions, machine: room.machine };
     }
     if (draft.mentions?.length) throw new AdmiralRefusal("invalid_arguments");
     const row = commodores.listCommodores().find((candidate) => candidate.commodoreId === draft.commodoreId);
     if (!row) throw new AdmiralRefusal("unknown_commodore");
     const theater = draft.theaterId ? row.theaters.find((candidate) => candidate.theaterId === draft.theaterId) : row.theaters[0];
     if (draft.theaterId && !theater) throw new AdmiralRefusal("unknown_theater");
-    return { kind: "commodore", commodoreId: row.commodoreId, alias: row.label, theater };
+    return { kind: "commodore", commodoreId: row.commodoreId, alias: row.label, theater, machine: row.machine };
   };
 
   interface Bundle {
@@ -287,6 +293,7 @@ export function createOperations(deps: OperationsDeps) {
     const items = bundle.delegations.map((draft, index): PreparedDelegation => {
       try {
         const target = resolveTarget(draft);
+        if (target.machine && !commodores.fleet?.isLive(target.machine.id)) throw machineDisconnected(target.machine);
         // 재시도는 같은 태스크·같은 대상의 완료되지 않은 위임만 잇는다. 기존 목표 링크는 모두 이어받는다.
         const previous = draft.retryOf ? store.getDelegation(draft.retryOf) : undefined;
         if (draft.retryOf) {
@@ -315,18 +322,23 @@ export function createOperations(deps: OperationsDeps) {
   };
 
   /** `source`는 앞 진의 보고를 찾을 위임. 다시 맡기는 건이면 원장에 있는 앞선 위임이다. */
-  const send = (item: Pick<PreparedDelegation, "target" | "request" | "images" | "objectives">, id: string, source = id): DeliveredTo => {
+  const send = (item: Pick<PreparedDelegation, "target" | "request" | "images" | "objectives">, id: string, source = id): MaybePromise<DeliveredTo> => {
     const reports = waveResults(store.earlierWaves(source), { commodores, objectives: monitor.details }, store.readState().language);
     const request = item.request
       + (item.objectives.length ? "\nLinked Objectives: " + item.objectives.map((row) => row.objectiveId).join(", ") : "")
       + (reports ? "\n\n" + reports : "");
     if (item.target.kind === "taskforce") {
       if (!commodores.dispatchToTaskforce) throw new AdmiralRefusal("taskforce_unavailable");
+      const { alias } = item.target;
+      const received = (sent: Awaited<ReturnType<NonNullable<AdmiralCommodorePort["dispatchToTaskforce"]>>>, name = sent.taskforceName): DeliveredTo =>
+        ({ taskforceName: name, taskforceMemberIds: sent.memberIds, taskforceMessageSeq: sent.seq });
       const sent = commodores.dispatchToTaskforce(item.target.taskforceId, request, id, item.target.mentions, item.images);
-      return { taskforceName: sent.taskforceName, taskforceMemberIds: sent.memberIds, taskforceMessageSeq: sent.seq };
+      return sent instanceof Promise ? sent.then((result) => received(result, alias)) : received(sent);
     }
+    const { alias } = item.target;
     const sent = commodores.dispatchToCommodore(item.target.commodoreId, request, id, item.images);
-    return { commodoreAlias: sent.commodoreAlias, commodoreMessageSeq: sent.seq };
+    // 다른 머신은 같은 이름이 또 있는지 모른다. 이름은 명단의 것을 쓴다.
+    return sent instanceof Promise ? sent.then(({ seq }) => ({ commodoreAlias: alias, commodoreMessageSeq: seq })) : { commodoreAlias: sent.commodoreAlias, commodoreMessageSeq: sent.seq };
   };
 
   const rowOf = (item: Omit<PreparedDelegation, "images">, id: string, source: { readonly messageSeq?: number | undefined; readonly turnId?: string | undefined }): Omit<CreateAdmiralDelegationInput, "task"> & { readonly id: string } => {
@@ -338,6 +350,7 @@ export function createOperations(deps: OperationsDeps) {
       ...(source.turnId ? { sourceTurnId: source.turnId } : {}),
       ...(item.retryOf ? { retryOf: item.retryOf } : {}),
       ...(objectives[0] ? { objectiveId: objectives[0].objectiveId, objectiveTitle: objectives[0].title } : {}),
+      ...(target.machine ? { machine: target.machine } : {}),
       ...(target.kind === "taskforce"
         ? { targetKind: "taskforce" as const, taskforceId: target.taskforceId, taskforceName: target.alias, taskforceMemberIds: target.memberIds,
             ...(target.mentions.length ? { taskforceMentions: target.mentions } : {}), commodoreId: `taskforce:${target.taskforceId}`, commodoreAlias: target.alias }
@@ -354,18 +367,64 @@ export function createOperations(deps: OperationsDeps) {
   };
 
   /** 사령관 쪽에 남은 위임을 거둔다. 기록에 올라간 적이 없으면 거둘 것도 없다. */
-  const withdraw = (item: AdmiralDelegation): "queued" | "running" | "none" => {
-    if (item.targetKind === "taskforce" || item.commodoreMessageSeq === undefined) return "none";
+  const withdraw = (item: AdmiralDelegation): MaybePromise<"queued" | "running" | "none" | "waiting"> => {
+    if (item.targetKind === "taskforce") return "none";
+    if (item.machine) return withdrawFar(item);
+    if (item.commodoreMessageSeq === undefined) return "none";
     try { return commodores.recallDelegation?.(item.commodoreId, item.id, item.commodoreMessageSeq) ?? "none"; }
     catch (error) { deps.recordFailure?.("admiral_recall_failed", error); return "none"; }
+  };
+
+  /** 다른 머신에서 거둔다. 닿지 못했으면 원장에 적어 두고 다시 이어질 때 거둔다. */
+  const withdrawFar = async (item: AdmiralDelegation): Promise<"queued" | "running" | "none" | "waiting"> => {
+    store.markWithdraw(item.id, true);
+    try {
+      const outcome = await commodores.recallDelegation?.(item.commodoreId, item.id, item.commodoreMessageSeq) ?? "none";
+      store.markWithdraw(item.id, false);
+      return outcome;
+    } catch (error) {
+      if (error instanceof AdmiralRefusal && error.message === "machine_disconnected") return "waiting";
+      deps.recordFailure?.("admiral_recall_failed", error);
+      store.markWithdraw(item.id, false);
+      return "none";
+    }
   };
 
   /** 위임이 받는 쪽 기록에 올라갔다. 다시 맡긴 건이면 앞선 위임을 닫고, 사령관이 예약해 둔 재시도도 거둔다. */
   const delivered = (delegation: AdmiralDelegation, turnId?: string) => {
     const replaced = store.replaceRetried(delegation.id);
-    for (const item of replaced) withdraw(item);
+    for (const item of replaced) void withdraw(item);
     announce(delegation, turnId);
     if (replaced.length) deps.onTasksChanged();
+  };
+
+  /** 다른 머신으로 가는 중인 위임과, 닿지 못했으면 그 까닭. */
+  const travelling = new Map<string, Promise<string | undefined>>();
+  /**
+   * 다른 머신에 보낸다. 답을 받기 전에 끊기면 `pending`인 채로 두고 다시 이어질 때 같은 번호로 다시 보낸다.
+   * 받는 쪽이 번호로 가리므로 두 번 닿아도 한 번만 맡는다.
+   */
+  const sendFar = (row: AdmiralDelegation, dispatch: () => MaybePromise<DeliveredTo>, turnId?: string): void => {
+    if (travelling.has(row.id)) return;
+    travelling.set(row.id, (async () => {
+      let sent: DeliveredTo;
+      try { sent = await dispatch(); }
+      catch (cause) {
+        const error = safeErrorCode(cause, "dispatch_failed");
+        if (cause instanceof FleetLinkLost || store.tracking(row.id).delivery !== "pending") return error;
+        const failed = monitor.undelivered(row.id, error);
+        if (failed) deps.onTranscriptDelegation(failed, delegationHeadline(failed.request, failed.fields).slice(0, 200), turnId);
+        return error;
+      }
+      const item = store.getDelegation(row.id);
+      if (!item) return undefined;
+      // 가는 사이에 거뒀다.
+      if (store.tracking(row.id).delivery !== "pending") { if (item.status === "cancelled") await withdraw(item); return undefined; }
+      const confirmed = store.confirmDelivery(row.id, sent);
+      try { if (confirmed) delivered(confirmed, turnId); }
+      catch (error) { deps.recordFailure?.("admiral_post_dispatch_failed", error); }
+      return undefined;
+    })().finally(() => travelling.delete(row.id)));
   };
 
   /** 원장에 적어 둔 위임을 보낸다. 한 건이 실패해도 나머지는 나가고, 실패한 것은 원장에 이유와 함께 남는다. */
@@ -375,9 +434,12 @@ export function createOperations(deps: OperationsDeps) {
       const target: Target = row.targetKind === "taskforce"
         ? { kind: "taskforce", taskforceId: row.taskforceId!, alias: row.commodoreAlias, memberIds: row.taskforceMemberIds ?? [], mentions: row.taskforceMentions ?? [] }
         : { kind: "commodore", commodoreId: row.commodoreId, alias: row.commodoreAlias };
-      const sent = send({ target, request: row.request, objectives: row.objectives ?? [], images: forwardImages(store.tracking(row.id).attachmentIds ?? []) }, row.id);
-      const confirmed = store.confirmDelivery(row.id, sent);
-      if (confirmed) delivered(confirmed, turnId);
+      const dispatch = () => send({ target, request: row.request, objectives: row.objectives ?? [], images: forwardImages(store.tracking(row.id).attachmentIds ?? []) }, row.id);
+      if (row.machine) sendFar(row, dispatch, turnId);
+      else {
+        const confirmed = store.confirmDelivery(row.id, dispatch() as DeliveredTo);
+        if (confirmed) delivered(confirmed, turnId);
+      }
     } catch (cause) {
       // 이미 받는 쪽 기록에 올라간 뒤의 오류는 전달 실패가 아니다.
       if (store.tracking(row.id).delivery !== "pending") deps.recordFailure?.("admiral_post_dispatch_failed", cause);
@@ -422,7 +484,7 @@ export function createOperations(deps: OperationsDeps) {
       let sent: DeliveredTo | undefined;
       try {
         const id = randomUUID();
-        sent = send(item, id, item.retryOf);
+        sent = send(item, id, item.retryOf) as DeliveredTo;
         const delegation = store.createDelegation({ task, ...(index === 0 && exclusion ? { exclusion } : {}), ...rowOf(item, id, turn), ...sent });
         resolvedTaskId = delegation.taskId;
         task = { id: delegation.taskId };
@@ -803,10 +865,30 @@ export function createOperations(deps: OperationsDeps) {
         // 배를 그대로 보내거나 하던 일에 이으면서 "그건 됐어"라고 한 일을 함께 빼는 것은 새 위임이 아니다.
         || (items.every((item) => item.approved) && (!input.excludeIds || !drafts.some((draft) => draft.retryOf)));
       if (!direct) return { ...hold(bundle, turn), ...(ships.length ? { ships } : {}) };
-      if (!ships.length) return sendNow(bundle, turn);
+      // 다른 머신에는 원장에 먼저 적은 것만 보낸다. 가는 길에 끊겨도 겹치거나 사라지지 않는다.
+      const far = (draft: ResolvedDraft) => draft.taskforceId
+        ? commodores.listTaskforces?.().some((row) => row.taskforceId === draft.taskforceId && row.machine)
+        : commodores.listCommodores().some((row) => row.commodoreId === draft.commodoreId && row.machine);
+      if (!ships.length && !(commodores.fleet?.machines().length && bundle.delegations.some(far))) return sendNow(bundle, turn);
       const sent = claim(bundle, items.map(() => randomUUID()), turn, turn.kind === "person", turn.turnId);
       deps.onTasksChanged();
-      return { ...sent, ships };
+      return { ...sent, ...(ships.length ? { ships } : {}) };
+    },
+    /** 다른 머신이 받았는지까지 담은 결과. 이 콘솔에만 맡겼으면 기다리지 않는다. */
+    async arrived(result: DelegateResult): Promise<DelegateResult> {
+      if (!("delegations" in result)) return result;
+      const errors = new Map<string, string>();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(result.delegations.map(async ({ delegationId }) => { const error = await travelling.get(delegationId); if (error) errors.set(delegationId, error); })),
+        new Promise((resolve) => { timer = setTimeout(resolve, ARRIVAL_WAIT_MS); timer.unref?.(); }),
+      ]);
+      clearTimeout(timer);
+      return { ...result, delegations: result.delegations.map((row) => {
+        const { status = row.status } = store.getDelegation(row.delegationId) ?? {};
+        const error = errors.get(row.delegationId) ?? row.error;
+        return { ...row, status, ...(error ? { error } : {}) };
+      }) };
     },
     /** 사람 말로 다음 진을 보낸다. 앞 진이 아직 답을 기다리거나 일하는 중이어도 되고, 그 위임은 그대로 이어진다. */
     sendNextWave(taskId: string): DelegateResult {
@@ -866,24 +948,33 @@ export function createOperations(deps: OperationsDeps) {
       if (waves?.state !== "held" || beingRevised(taskId)) throw new AdmiralRefusal("operation_not_held");
       sendWave(taskId);
     },
-    recall(taskId: string): AdmiralRecallResult {
+    recall(taskId: string): MaybePromise<AdmiralRecallResult> {
       const before = new Map(store.listDelegations().map((item) => [item.id, store.tracking(item.id).delivery]));
       const recalled = store.recallTask(taskId);
       let cancelled = 0;
       let stopped = 0;
       const posted = new Set<string>();
+      const disconnected = new Set<string>();
+      const far: Promise<void>[] = [];
       const objectives = new Map<string, AdmiralCommodoreObjectiveSummary>();
       for (const item of recalled) {
         for (const row of item.objectives ?? []) if (row.status === "open" && !row.archived) objectives.set(row.objectiveId, row);
-        if (before.get(item.id)) continue;
+        // 다른 머신으로 가던 것은 이미 닿았을 수 있다.
+        if (before.get(item.id) && !(item.machine && before.get(item.id) === "pending")) continue;
         if (item.targetKind === "taskforce") { posted.add(item.taskforceName ?? item.commodoreAlias); continue; }
+        const count = (outcome: Awaited<ReturnType<typeof withdraw>>) => {
+          if (outcome === "queued") cancelled += 1;
+          else if (outcome === "running") stopped += 1;
+          else if (outcome === "waiting") disconnected.add(machineLabel(item.machine!));
+        };
         const outcome = withdraw(item);
-        if (outcome === "queued") cancelled += 1;
-        else if (outcome === "running") stopped += 1;
+        if (outcome instanceof Promise) far.push(outcome.then(count));
+        else count(outcome);
       }
       clearSpent(taskId);
       deps.onTasksChanged();
-      return { cancelled, stopped, posted: [...posted], objectives: [...objectives.values()] };
+      const result = (): AdmiralRecallResult => ({ cancelled, stopped, posted: [...posted], objectives: [...objectives.values()], ...(disconnected.size ? { disconnected: [...disconnected] } : {}) });
+      return far.length ? Promise.all(far).then(result) : result();
     },
     /**
      * 지난 실행이 적어 두기만 한 것을 잇는다. 받는 쪽 기록에 위임 번호가 있으면 이미 나간 것이고, 없으면 지금 보낸다.
@@ -894,6 +985,8 @@ export function createOperations(deps: OperationsDeps) {
       if (plan && store.getTask(launchedTaskId(plan.id))) plans.close(plan.id);
       const pending = store.listDelegations().filter((item) => store.tracking(item.id).delivery === "pending");
       for (const item of pending) {
+        // 다른 머신의 것은 이어질 때 `rejoin`이 잇는다.
+        if (item.machine) continue;
         const { taskforceId, taskforceName, taskforceMemberIds, commodoreId, commodoreAlias } = item;
         const seq = commodores.deliveredSeq?.(taskforceId ? { taskforceId } : { commodoreId }, item.id) ?? null;
         if (seq === null) {
@@ -907,6 +1000,15 @@ export function createOperations(deps: OperationsDeps) {
         if (confirmed) delivered(confirmed);
       }
       settleWaves();
+    },
+    /** 머신이 다시 이어졌다. 닿았는지 몰랐던 위임을 같은 번호로 다시 보내고, 알리지 못한 회수를 알린다. */
+    rejoin(machineId: string): void {
+      for (const item of store.listDelegations()) {
+        if (item.machine?.id !== machineId) continue;
+        const { delivery, withdraw: waiting } = store.tracking(item.id);
+        if (delivery === "pending") deliver([item]);
+        else if (waiting) void withdraw(item);
+      }
     },
   };
 }

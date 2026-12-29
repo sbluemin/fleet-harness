@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { routeDelegation, type DelegationRouteRow } from "./fleet/routes.js";
 import { setAsideBrokenLedger, writeFileAtomic } from "./ledger-file.js";
 import { planShipsSchema } from "./plan-schema.js";
 import { AdmiralRefusal } from "./refusal.js";
@@ -29,6 +30,7 @@ import {
   type AdmiralDelegationEvidence,
   type AdmiralDelegationFields,
   type AdmiralDelegationStatus,
+  type AdmiralMachineRef,
   type AdmiralPlanShip,
   type AdmiralReportLevel,
   type AdmiralReportRef,
@@ -118,6 +120,8 @@ export interface DelegationTracking {
   readonly delivery?: "pending" | "failed";
   /** 함께 보낸 사람 이미지. 그대로 다시 맡길 때 쓴다. */
   readonly attachmentIds?: readonly string[];
+  /** 거뒀지만 그 머신에 아직 알리지 못했다. 다시 이어지면 알린다. */
+  readonly withdraw?: true;
   /** 실패하거나 취소되거나 답을 기다리며 멈춘 때의 마지막 대화 번호. 그 뒤에 온 사람 말인지 가린다. */
   readonly stoppedSeq?: number;
 }
@@ -140,6 +144,7 @@ export interface CreateAdmiralDelegationInput {
   readonly taskforceMentions?: readonly string[];
   readonly taskforceMemberIds?: readonly string[];
   readonly objectives?: AdmiralDelegation["objectives"];
+  readonly machine?: AdmiralMachineRef;
   readonly commodoreId: string;
   readonly commodoreAlias: string;
   readonly theaterId?: string;
@@ -222,6 +227,8 @@ const admiralRoutineSchema = commodoreRoutineSchema.extend({ pausedOnPromotion: 
 export interface AdmiralStoreOptions {
   readonly pauseOnStartup?: boolean;
   readonly refreshAskRoutes?: (commodoreId: string) => void;
+  /** 원장을 썼다. */
+  readonly onLedgerWritten?: () => void;
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
@@ -564,6 +571,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const owners = new Set(delegations.filter((row) => exclusion.ids.includes(row.id) && row.targetKind !== "taskforce").map((row) => row.commodoreId));
       queueMicrotask(() => { for (const id of owners) options.refreshAskRoutes?.(id); });
     }
+    options.onLedgerWritten?.();
   };
 
   // 미완료 위임을 태스크 범위에서 뺀다. 실행은 취소하지 않고 이력은 남기며, 같은 쓰기에서 주의·질문·미전달 알림을 해제한다.
@@ -703,6 +711,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       ...(input.taskforceMemberIds?.length ? { taskforceMemberIds: input.taskforceMemberIds } : {}),
       ...(input.retryOf ? { retryOf: input.retryOf } : {}),
       ...(input.objectives ? { objectives: input.objectives } : {}),
+      ...(input.machine ? { machine: input.machine } : {}),
       commodoreId: input.commodoreId,
       commodoreAlias: input.commodoreAlias,
       ...(input.theaterId ? { theaterId: input.theaterId } : {}),
@@ -731,6 +740,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     if (input.attachmentIds?.length) tracking.set(delegation.id, { attachmentIds: input.attachmentIds });
     return delegation;
   };
+
+  const routeOf = (item: AdmiralDelegation): DelegationRouteRow => ({
+    id: item.id, commodoreId: item.commodoreId, taskId: item.taskId, objectiveIds: item.objectives?.map((row) => row.objectiveId) ?? [],
+    live: item.targetKind !== "taskforce" && isDelegationActive(item) && !tracking.get(item.id)?.delivery,
+  });
 
   /** 막혔다고 보고하고 턴을 마친 1:1 위임. 열린 질문도 도는 턴도 없어, 누가 다시 부를 때까지 스스로 이어지지 않는다. */
   const isResting = (item: AdmiralDelegation): boolean => {
@@ -1179,18 +1193,20 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     listDelegations(): readonly AdmiralDelegation[] {
       return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
     },
-    /** 현재 맡은 턴, 같은 작전의 최근 인수자 순이다. 작업을 맡은 작전이 하나로 정해지지 않으면 직접 대화에 둔다. */
     delegationFor(commodoreId: string, objectiveId?: string, origin?: string, turn?: string): string | undefined {
-      const live = (item: AdmiralDelegation) => item.commodoreId === commodoreId && item.targetKind !== "taskforce"
-        && isDelegationActive(item) && !tracking.get(item.id)?.delivery;
-      if (turn && delegations.some((item) => item.id === turn && live(item))) return turn;
-      if (!objectiveId && !origin) return undefined;
-      const source = origin && delegations.find((item) => item.id === origin && item.commodoreId === commodoreId);
-      const candidates = delegations.filter((item) => live(item) && (item.id === origin
-        || (objectiveId && item.objectives?.some((row) => row.objectiveId === objectiveId))));
-      const same = source && candidates.findLast((item) => item.taskId === source.taskId);
-      if (same) return same.id;
-      return candidates.every((item) => item.taskId === candidates[0]?.taskId) ? candidates.at(-1)?.id : undefined;
+      return routeDelegation(delegations.map(routeOf), commodoreId, objectiveId, origin, turn);
+    },
+    /** 그 머신의 사령관이 자기 일의 주인을 가릴 때 쓰는 줄. 끊긴 동안에도 그 머신이 스스로 가린다. */
+    routesOn(machineId: string): readonly DelegationRouteRow[] {
+      const rows = delegations.filter((item) => item.machine?.id === machineId && item.targetKind !== "taskforce").map(routeOf);
+      const open = new Set(rows.filter((row) => row.live).map((row) => row.taskId));
+      return rows.filter((row) => open.has(row.taskId));
+    },
+    /** 거둔 위임을 그 머신에 알렸는지 적는다. */
+    markWithdraw(id: string, waiting: boolean): void {
+      const { withdraw: _withdraw, ...saved } = tracking.get(id) ?? {};
+      tracking.set(id, waiting ? { ...saved, withdraw: true } : saved);
+      persistLedger();
     },
     getDelegation(id: string): AdmiralDelegation | null {
       return delegations.find((item) => item.id === id) ?? null;

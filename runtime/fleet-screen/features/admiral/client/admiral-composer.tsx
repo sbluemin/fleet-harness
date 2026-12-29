@@ -24,6 +24,7 @@ import { SentBubbleContext } from "../../execution/client/composer-primitives/se
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { readAdmiralDraft, useAdmiralDraft } from "./admiral-draft.js";
 import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { machineText } from "./machines.js";
 import { useAdmiralOperationMentions } from "./admiral-operation-mentions.js";
 import { LazyAdmiralComposerRing } from "./ring/lazy.js";
 import {
@@ -372,6 +373,10 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
   const { state, sending: snapSending, planError } = useAdmiralSettled();
   const roster = useAdmiralModelRoster();
   const operations = useAdmiralOperationMentions(language);
+  const farCrew = useMemo(() => [
+    ...(state?.taskforces ?? []).flatMap((row) => row.machine ? [{ kind: "taskforce" as const, id: row.taskforceId, label: row.name, description: [machineText(row.machine, state, language === "ko"), row.topic].filter(Boolean).join(" · ") }] : []),
+    ...(state?.commodores ?? []).flatMap((row) => row.machine ? [{ kind: "commodore" as const, id: row.commodoreId, label: row.label, description: [machineText(row.machine, state, language === "ko"), row.description?.split("\n", 1)[0]].filter(Boolean).join(" · ") }] : []),
+  ], [language, state]);
   const { draft, value: draftValue } = useAdmiralDraft();
   const delivery = useMessageDelivery("admiral", useFleetLead());
   const sending = snapSending || draftValue.sending || !!delivery?.busy;
@@ -503,6 +508,7 @@ export function AdmiralComposerRow({ composer, language, actions, slashCommands,
         theaterId="admiral"
         surface="admiral"
         operations={operations}
+        farCrew={farCrew}
         slashOverrides={slashOverrides}
         className="fc-composer-input objectives-commodore-composer-input"
         value={draftValue}

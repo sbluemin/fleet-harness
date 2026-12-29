@@ -5,8 +5,10 @@ import {
   admiralTraceDelegationInputSchema,
   isClearedDelegation,
   isClearedTask,
+  delegationWindow,
   searchAdmiralConversation,
   traceAdmiralDelegation,
+  tracedDelegations,
 } from "./memory-search.js";
 import {
   compareTasksNewestFirst,
@@ -14,6 +16,7 @@ import {
   delegationHeadline,
   isTaskVisibleByDefault,
   type AdmiralDelegation,
+  type AdmiralMachineRef,
   type AdmiralPlan,
   type AdmiralTask,
   type AdmiralTaskMetadata,
@@ -21,12 +24,13 @@ import {
 import { z } from "zod";
 import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
 import { createCrew } from "./crew.js";
+import { machineMark } from "./fleet/mark.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
-import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import type { AdmiralCommodorePort, AdmiralFleetPort, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { safeErrorCode, waitingShip, type DelegateResult, type Operations } from "./operations.js";
 import { PLAN_LIMITS, type AdmiralPlanChange, type AdmiralPlanRevision } from "./plan.js";
@@ -183,7 +187,7 @@ export interface AdmiralToolDeps {
   readonly stopping: () => boolean;
   readonly currentSourceMessageSeq: () => number | undefined;
   readonly monitor: DelegationMonitor;
-  readonly operations: Pick<Operations, "delegate" | "scopeChange" | "sendNextWave" | "recall">;
+  readonly operations: Pick<Operations, "arrived" | "delegate" | "scopeChange" | "sendNextWave" | "recall">;
   readonly plan: AdmiralPlanAccess;
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
@@ -255,11 +259,12 @@ const MANAGE_USAGE = [
 /** 거둔 결과를 읽는 법. 있는 것만 싣는다. 0이나 빈 목록을 보여 주면 모델이 그것까지 읊는다. */
 const RECALL_MEANING = {
   posted: "TaskForce rooms where the message stays", objectives: "still open on their own boards",
+  disconnected: "machines where it stops on reconnect",
 } as const;
 
 const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
 
-function delegationSummary(item: AdmiralDelegation) {
+function delegationSummary(item: AdmiralDelegation, fleet: AdmiralFleetPort | undefined) {
   const { id, taskId, status, targetKind, taskforceId, taskforceName, commodoreId, commodoreAlias, attentionReason, recoveredBy } = item;
   return {
     delegationId: id,
@@ -268,6 +273,7 @@ function delegationSummary(item: AdmiralDelegation) {
     ...(targetKind === "taskforce" && taskforceId
       ? { targetKind, taskforceId, taskforceName: taskforceName ?? commodoreAlias }
       : { commodoreId, commodoreAlias }),
+    ...(item.machine ? machineMark(fleet, item.machine) : {}),
     recoveredBy,
     request: preview(delegationHeadline(item.request, item.fields), 100),
     summary: item.summary !== item.latestReply ? preview(item.summary, 220) : undefined,
@@ -279,12 +285,13 @@ function delegationSummary(item: AdmiralDelegation) {
   };
 }
 
-function taskDelegationPreview(item: AdmiralDelegation) {
+function taskDelegationPreview(item: AdmiralDelegation, fleet: AdmiralFleetPort | undefined) {
   return {
     delegationId: item.id,
     ...(item.targetKind === "taskforce" && item.taskforceId
       ? { targetKind: "taskforce" as const, taskforceId: item.taskforceId, taskforceName: item.taskforceName ?? item.commodoreAlias }
       : { commodoreAlias: item.commodoreAlias }),
+    ...(item.machine ? machineMark(fleet, item.machine) : {}),
     status: item.status,
     ...(item.recoveredBy ? { recoveredBy: item.recoveredBy } : {}),
     ...(item.excludedAt !== undefined ? { excludedByMessageSeq: item.excludedByMessageSeq } : {}),
@@ -295,7 +302,7 @@ function taskDelegationPreview(item: AdmiralDelegation) {
   };
 }
 
-function taskListRow(task: AdmiralTask, delegationsById: ReadonlyMap<string, AdmiralDelegation>) {
+function taskListRow(task: AdmiralTask, delegationsById: ReadonlyMap<string, AdmiralDelegation>, fleet: AdmiralFleetPort | undefined) {
   const members = task.delegationIds.flatMap((id) => {
     const item = delegationsById.get(id);
     return item ? [item] : [];
@@ -316,16 +323,18 @@ function taskListRow(task: AdmiralTask, delegationsById: ReadonlyMap<string, Adm
     ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
     ...(task.hold ? { hold: task.hold.reason } : {}),
     ...(task.upcoming ? { upcoming: task.upcoming.map(waitingShip) } : {}),
-    delegations: prioritized.slice(0, 5).map(taskDelegationPreview),
+    delegations: prioritized.slice(0, 5).map((item) => taskDelegationPreview(item, fleet)),
   };
 }
 
 function delegationDetail(
   snapshot: ReturnType<DelegationMonitor["refresh"]>,
   cachedReplies: ReturnType<DelegationMonitor["refresh"]>["replies"] | undefined,
+  fleet: AdmiralFleetPort | undefined,
   omitTaskId = false,
 ) {
-  const { objectives, openAsks: _asks, taskId, ...rest } = snapshot.delegation;
+  const { objectives, openAsks: _asks, taskId, machine, ...own } = snapshot.delegation;
+  const rest = machine ? { ...own, ...machineMark(fleet, machine) } : own;
   const base = omitTaskId ? rest : { operationId: taskId, ...rest };
   const delegation = objectives?.every((item) => snapshot.objectives.some((o) => o.objectiveId === item.objectiveId))
     ? base : { ...base, objectives };
@@ -342,6 +351,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
   const now = deps.now ?? Date.now;
   const refreshDelegationFromLive = deps.monitor.refresh;
   const crew = createCrew(deps.commodores);
+  const markOf = (row: { readonly machine?: AdmiralMachineRef }) => machineMark(deps.commodores.fleet, row.machine);
+  /** 이 콘솔에 없는 기록이면 받아 온 뒤 읽는다. 이 콘솔의 것이면 기다리지 않는다. */
+  const load = async (method: "readCommodore" | "readTaskforce", id: string, options?: object) => { await deps.commodores.fleet?.load(method, id, options); };
+  const farRoom = (id: string) => (deps.commodores.listTaskforces?.() ?? []).some((row) => row.taskforceId === id && row.machine);
   const activeContext = () => {
     const state = deps.store.readState();
     const allDelegations = deps.store.listDelegations();
@@ -362,7 +375,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     "admiral_list_commodores",
     "{} lists Commodores and TaskForces. Keyword searches both. Details by commodoreId or taskforceId.",
     z.object({ query: keyword, commodoreId: idSchema.optional(), taskforceId: idSchema.optional(), offset }).strict(),
-    ({ query, offset = 0, ...given }) => {
+    async ({ query, offset = 0, ...given }) => {
       if (given.commodoreId && given.taskforceId) return errorResult("invalid_arguments");
       const { commodoreId, taskforceId } = crew.target(given);
       const needle = query?.toLowerCase();
@@ -377,10 +390,11 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const tfRows = allTaskforces.filter((row) => {
         if (taskforceId) return row.taskforceId === taskforceId;
         if (commodoreId) return false;
-        return !needle || [row.name, row.topic, ...row.members.map((m) => m.label)]
+        return !needle || [row.name, row.topic, markOf(row).machine ?? "", ...row.members.map((m) => m.label)]
           .some((value) => value.toLowerCase().includes(needle));
       });
-      const tfDetail = (id: string) => {
+      const tfDetail = async (id: string) => {
+        if (farRoom(id)) await load("readTaskforce", id);
         const live = deps.commodores.readTaskforce?.(id, { stateOnly: true });
         if (!live) return errorResult("unknown_taskforce");
         const { state } = activeContext();
@@ -389,6 +403,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           taskforceId: live.taskforceId,
           name: live.name,
           topic: live.topic,
+          ...markOf(allTaskforces.find((row) => row.taskforceId === id) ?? {}),
           members: live.members.filter((m) => m.inRoom).map((m) => ({
             commodoreId: m.commodoreId,
             label: m.label,
@@ -398,7 +413,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           judging: live.judging,
           chain: live.chain,
           lastSeq: live.lastSeq,
-          activeDelegations: delegations.filter((d) => d.status !== "completed" && d.status !== "cancelled" && !d.recoveredBy && d.excludedAt === undefined).map(delegationSummary),
+          activeDelegations: delegations.filter((d) => d.status !== "completed" && d.status !== "cancelled" && !d.recoveredBy && d.excludedAt === undefined).map((d) => delegationSummary(d, deps.commodores.fleet)),
           openAsks: delegations.flatMap((d) => (d.openAsks ?? []).map((ask) => ({ ...ask, delegationId: d.id }))),
         }, offset));
       };
@@ -406,7 +421,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       const rows = deps.commodores.listCommodores().filter((row) => {
         if (commodoreId) return row.commodoreId === commodoreId;
-        return !needle || [row.label, row.alias, row.description, ...row.theaters.map((t) => t.label)]
+        return !needle || [row.label, row.alias, row.description, markOf(row).machine, ...row.theaters.map((t) => t.label)]
           .some((value) => value?.toLowerCase().includes(needle));
       });
       const match = rows[0];
@@ -415,7 +430,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       }
       if (match && (commodoreId || (needle && rows.length === 1 && tfRows.length === 0))) {
         const { state } = activeContext();
-        const { openAsks: _privateAsks, description, theaters, ...profile } = match;
+        const { openAsks: _privateAsks, description, theaters, machine: _machine, plainLabel: _plain, ...own } = match;
+        const profile = { ...own, ...markOf(match) };
         const owned = deps.objectives.listObjectives(match.commodoreId).filter((o) => o.commodoreId === match.commodoreId);
         const delegations = deps.store.listDelegations().filter((d) => d.commodoreId === match.commodoreId && !isClearedDelegation(d, state));
         if (!commodoreId) {
@@ -428,7 +444,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         return okResult(detailPage({
           ...profile, theaters,
           objectives: owned,
-          activeDelegations: delegations.filter((d) => d.status !== "completed" && d.status !== "cancelled" && !d.recoveredBy && d.excludedAt === undefined).map(delegationSummary),
+          activeDelegations: delegations.filter((d) => d.status !== "completed" && d.status !== "cancelled" && !d.recoveredBy && d.excludedAt === undefined).map((d) => delegationSummary(d, deps.commodores.fleet)),
           openAsks: delegations.flatMap((d) => (d.openAsks ?? []).map((ask) => ({ ...ask, delegationId: d.id }))),
           description,
         }, offset));
@@ -443,12 +459,13 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
               chainPaused: tf.chainPaused,
               judgingCount: tf.judging.length,
               lastSeq: tf.lastSeq,
+              ...markOf(tf),
             })),
           }
         : {};
       return okResult(listPage("commodores", rows, offset, (row) => ({
         commodoreId: row.commodoreId, label: row.label, phase: row.phase, acceptsMessage: row.acceptsMessage,
-        role: role(row.description),
+        role: role(row.description), ...markOf(row),
       }), taskforceSummaries));
     },
   );
@@ -480,7 +497,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       approvalId: idSchema.optional(),
       drop: z.literal(true).optional(),
     }).strict(),
-    ({ operation, excludeIds, delegations, approvalId, drop }) => {
+    async ({ operation, excludeIds, delegations, approvalId, drop }) => {
       // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
       if (approvalId ? operation || excludeIds || delegations : !delegations || drop) return errorResult("invalid_arguments");
       let result: DelegateResult;
@@ -491,6 +508,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           excludeIds,
           delegations: delegations!,
         });
+        if (deps.commodores.fleet?.machines().length) result = await deps.operations.arrived(result);
       } catch (error) {
         if (!(error instanceof AdmiralRefusal)) throw error;
         const ko = deps.store.readState().language === "ko";
@@ -572,7 +590,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             : visibleTasks.filter((task) => isTaskVisibleByDefault(task, now()));
         // Page in stable creation order so updatedAt shifts never skip or duplicate rows.
         const list = [...matched].sort(compareTasksNewestFirst);
-        return okResult(listPage("operations", list, input.offset ?? 0, (task) => taskListRow(task, visibleDelegationsById)));
+        return okResult(listPage("operations", list, input.offset ?? 0, (task) => taskListRow(task, visibleDelegationsById, deps.commodores.fleet)));
       }
 
       if (input.operationId) {
@@ -594,7 +612,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             if (snapshot.replies.length && snapshot.delegation.status === "completed") {
               deps.pages.replies.set(delegationId, snapshot.replies);
             }
-            return [delegationDetail(snapshot, deps.pages.replies.get(delegationId), true)];
+            return [delegationDetail(snapshot, deps.pages.replies.get(delegationId), deps.commodores.fleet, true)];
           });
           const freshTask = deps.store.getTask(id) ?? initial;
           const { upcoming } = freshTask;
@@ -630,7 +648,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         if (snapshot.replies.length && snapshot.delegation.status === "completed") {
           deps.pages.replies.set(id, snapshot.replies);
         }
-        detail = delegationDetail(snapshot, deps.pages.replies.get(id));
+        detail = delegationDetail(snapshot, deps.pages.replies.get(id), deps.commodores.fleet);
       }
       if (deps.stopping() || deps.reporting()) return errorResult("admiral_read_only");
       const result = detailPage(detail, input.offset ?? 0);
@@ -662,7 +680,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       objectiveIds: z.array(idSchema).max(20).optional(),
       note: z.string().trim().min(1).max(400).optional(),
     }).strict(),
-    ({ action: named, ...input }) => {
+    async ({ action: named, ...input }) => {
       const action = MANAGE_ACTIONS.find((name) => name === (named && RECALL_WORDS.has(named) ? "recall" : named));
       if (!action) return errorResult("invalid_arguments");
       const { state, allDelegations, delegationsById } = activeContext();
@@ -694,19 +712,19 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         if (!deps.inHumanTurn()) return errorResult("person_request_required");
         if (action === "advance") {
           const task = chosen((row) => row.archivedAt === undefined && !!row.upcoming, "no_waiting_wave");
-          return okResult(operationKeys({ ...deps.operations.sendNextWave(task.id) satisfies DelegateResult }));
+          return okResult(operationKeys({ ...await deps.operations.arrived(deps.operations.sendNextWave(task.id)) }));
         }
         const unfinished = (task: AdmiralTask) => allDelegations.filter((item) => item.taskId === task.id && !isDelegationHistory(item) && item.status !== "completed" && item.status !== "cancelled");
         const task = chosen((row) => (row.archivedAt === undefined && isTaskUnresolved(row)) || unfinished(row).some(isDelegationActive), "nothing_to_recall");
         const recalled = unfinished(task).map((item) => item.commodoreAlias);
         if (!recalled.length && !task.upcoming) return errorResult("nothing_to_recall", { operationId: task.id, title: task.title, status: task.status });
-        const outcome = deps.operations.recall(task.id);
+        const outcome = await deps.operations.recall(task.id);
         const left = Object.entries({ ...outcome, objectives: outcome.objectives.map(({ objectiveId, title }) => ({ objectiveId, title })) })
           .filter(([, value]) => typeof value === "number" ? value > 0 : value.length > 0);
         return okResult({
           operationId: task.id, title: task.title, status: deps.store.getTask(task.id)?.status, recalled: [...new Set(recalled)], ...Object.fromEntries(left),
           next: ["Report only the listed recall outcomes.", ...left.flatMap(([key]) =>
-            key === "posted" || key === "objectives" ? [`${key} = ${RECALL_MEANING[key]}.`] : [])].join(" "),
+            key === "posted" || key === "objectives" || key === "disconnected" ? [`${key} = ${RECALL_MEANING[key]}.`] : [])].join(" "),
         });
       }
 
@@ -846,8 +864,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       afterSeq: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(100).optional(),
     }).strict(),
-    ({ commodoreId: given, offset = 0, ...options }) => {
+    async ({ commodoreId: given, offset = 0, ...options }) => {
       const commodoreId = crew.commodore(given);
+      if (!offset) await load("readCommodore", commodoreId, options);
       const key = JSON.stringify([commodoreId, options.afterSeq, options.limit]);
       const page = deps.pages.conversations.get(key);
       if (offset && page?.next !== offset) return errorResult("restart_from_first_page");
@@ -855,7 +874,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if (!read) return errorResult("unknown_commodore");
       const { alias, phase, step, acceptsMessage, entries, openAsks } = read;
       const detail = offset && page ? page.detail : {
-        commodoreId, alias, phase, step, acceptsMessage,
+        commodoreId, alias, phase, step, acceptsMessage, ...markOf(deps.commodores.listCommodores().find((row) => row.commodoreId === commodoreId) ?? {}),
         openAsks, entries: [...entries].sort((a, b) => b.seq - a.seq),
       };
       const result = detailPage(detail, offset);
@@ -882,7 +901,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       limit: z.number().int().min(1).max(100).optional(),
       offset,
     }).strict(),
-    ({ taskforceId: room, mentions: called, ...rest }) => {
+    async ({ taskforceId: room, mentions: called, ...rest }) => {
       const input = { ...rest, taskforceId: room && crew.taskforce(room), mentions: called?.map(crew.commodore) };
       if (input.action === "read") {
         if (!input.taskforceId) {
@@ -895,12 +914,14 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             chainPaused: tf.chainPaused,
             judgingCount: tf.judging.length,
             lastSeq: tf.lastSeq,
+            ...markOf(tf),
           })));
         }
         const key = JSON.stringify(["tf", input.taskforceId, input.afterSeq, input.limit]);
         const page = deps.pages.conversations.get(key);
         const off = input.offset ?? 0;
         if (off && page?.next !== off) return errorResult("restart_from_first_page");
+        if (!off && farRoom(input.taskforceId)) await load("readTaskforce", input.taskforceId);
         const read = deps.commodores.readTaskforce?.(input.taskforceId, off ? { stateOnly: true } : {
           ...(input.afterSeq !== undefined ? { afterSeq: input.afterSeq } : {}),
           ...(input.limit !== undefined ? { limit: input.limit } : {}),
@@ -910,6 +931,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           taskforceId: read.taskforceId,
           name: read.name,
           topic: read.topic,
+          ...markOf((deps.commodores.listTaskforces?.() ?? []).find((row) => row.taskforceId === read.taskforceId) ?? {}),
           members: read.members.filter((m) => m.inRoom).map((m) => ({
             commodoreId: m.commodoreId,
             label: m.label,
@@ -954,7 +976,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           return errorResult("unknown_delegation");
         }
       }
-      const posted = deps.commodores.postToTaskforce(input.taskforceId, input.text, {
+      const posted = await deps.commodores.postToTaskforce(input.taskforceId, input.text, {
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
         ...(input.delegationId ? { delegationId: input.delegationId } : {}),
@@ -978,7 +1000,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       delegationId: idSchema.optional(),
       answers: decisionAnswersSchema.shape.answers,
     }).strict(),
-    ({ commodoreId: given, ...rest }) => {
+    async ({ commodoreId: given, ...rest }) => {
       if (deps.stopping() || !deps.inHumanTurn()) return errorResult("human_answer_required");
       const { state } = activeContext();
       // 방의 질문은 방 번호로도 온다. 그 밖에는 다른 자리와 같이 이름도 받는다.
@@ -993,7 +1015,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           || row.taskforceId === input.commodoreId
         )));
       if (item) {
-        return okResult(deps.monitor.answer({ delegationId: item.id, askId: input.askId, answers: input.answers }));
+        return okResult(await deps.monitor.answer({ delegationId: item.id, askId: input.askId, answers: input.answers }));
       }
       // 위임 없이 제독이 참여한 태스크포스 방에서 발생한 질문도 명시적 답변이면 전달한다.
       const roomMatch = deps.commodores.listCommodores().find((c) =>
@@ -1002,9 +1024,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       );
       if (roomMatch) {
         const ask = roomMatch.openAsks.find((a) => a.id === input.askId && Boolean(a.taskforceId))!;
+        if (ask.taskforceId && farRoom(ask.taskforceId)) await load("readTaskforce", ask.taskforceId);
         const tf = ask.taskforceId ? deps.commodores.readTaskforce?.(ask.taskforceId, { limit: 100 }) : null;
         if (tf?.entries.some((entry) => entry.speaker.kind === "admiral")) {
-          return okResult(deps.commodores.answerCommodoreAsk(roomMatch.commodoreId, ask.id, input.answers));
+          return okResult(await deps.commodores.answerCommodoreAsk(roomMatch.commodoreId, ask.id, input.answers));
         }
       }
       return errorResult("unknown_ask");
@@ -1090,7 +1113,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     "admiral_trace_delegation",
     ADMIRAL_TRACE_DELEGATION_DESCRIPTION,
     admiralTraceDelegationInputSchema.extend({ offset }),
-    ({ offset = 0, ...input }) => okResult(detailPage(traceAdmiralDelegation(input, memoryDeps), offset)),
+    async ({ offset = 0, ...input }) => {
+      // 끊긴 머신의 기록은 원장에 옮겨 둔 만큼만 보인다.
+      await Promise.all(tracedDelegations(input, memoryDeps).filter((item) => item.machine).map((item) => (item.targetKind === "taskforce"
+        ? load("readTaskforce", item.taskforceId!) : load("readCommodore", item.commodoreId, delegationWindow(item))).catch(() => undefined)));
+      return okResult(detailPage(traceAdmiralDelegation(input, memoryDeps), offset));
+    },
   );
 
   return [

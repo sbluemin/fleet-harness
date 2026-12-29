@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { machineLabel } from "./fleet/mark.js";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type {
   AdmiralDelegation,
@@ -177,11 +178,18 @@ export function partitionDelegationEvidence(
   return { verified, unconfirmedCount };
 }
 
+export function delegationWindow({ commodoreMessageSeq: seq }: AdmiralDelegation) {
+  return seq === undefined ? { limit: 1 } : { requestSeq: seq, afterSeq: Math.max(0, seq - 1) };
+}
+
+/** 추적할 위임. 다른 머신의 기록을 미리 받을 때 쓰며, 지운 대화인지는 추적이 가린다. */
+export function tracedDelegations(input: { readonly delegationId?: string | undefined; readonly messageSeq?: number | undefined; readonly turnId?: string | undefined }, deps: Pick<AdmiralMemoryDeps, "store">): readonly AdmiralDelegation[] {
+  return deps.store.listDelegations().filter((item) => input.delegationId !== undefined ? item.id === input.delegationId
+    : input.messageSeq !== undefined ? item.sourceMessageSeq === input.messageSeq : input.turnId !== undefined && item.sourceTurnId === input.turnId);
+}
+
 export function readDelegationWindow(port: AdmiralCommodorePort, delegation: AdmiralDelegation) {
-  const seq = delegation.commodoreMessageSeq;
-  const read = port.readCommodore(delegation.commodoreId, seq === undefined
-    ? { limit: 1 }
-    : { requestSeq: seq, afterSeq: Math.max(0, seq - 1) });
+  const read = port.readCommodore(delegation.commodoreId, delegationWindow(delegation));
   return read?.commodoreId === delegation.commodoreId ? read : null;
 }
 
@@ -651,6 +659,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
           targetKind: "taskforce" as const,
           taskforceId: delegation.taskforceId,
           taskforceName: delegation.taskforceName ?? delegation.commodoreAlias,
+          ...(delegation.machine ? { machine: machineLabel(delegation.machine) } : {}),
           excludedByMessageSeq: delegation.excludedByMessageSeq,
           ...(verifiedObjective ? { objectiveId: verifiedObjective.objectiveId, objectiveTitle: verifiedObjective.title } : {}),
           request: delegation.request,
@@ -744,6 +753,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
         excludedByMessageSeq: delegation.excludedByMessageSeq,
         commodoreId: delegation.commodoreId,
         commodoreAlias: delegation.commodoreAlias,
+        ...(delegation.machine ? { machine: machineLabel(delegation.machine) } : {}),
         ...(delegation.theaterId ? { theaterId: delegation.theaterId } : {}),
         ...(delegation.theaterLabel ? { theaterLabel: delegation.theaterLabel } : {}),
         ...(verifiedObjective ? { objectiveId: verifiedObjective.objectiveId, objectiveTitle: verifiedObjective.title } : {}),

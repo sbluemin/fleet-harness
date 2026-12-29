@@ -182,7 +182,7 @@ export function messagePromptText(entry: {
   readonly threadObjective?: { readonly id: string; readonly title?: string };
   readonly threadObjectiveId?: string;
   readonly references?: readonly CommodoreMessageReference[];
-}, recipient: "commodore" | "admiral" = "commodore"): string {
+}, recipient: "commodore" | "admiral" = "commodore", extra: (kind: "commodore" | "taskforce", id: string) => object = () => ({})): string {
   const lines: string[] = [];
   if (entry.objective) lines.push(`Objective context: ${JSON.stringify(entry.objective)}`);
   const threadObjective = entry.threadObjective ?? (entry.threadObjectiveId ? { id: entry.threadObjectiveId } : undefined);
@@ -200,10 +200,10 @@ export function messagePromptText(entry: {
         : kind === "peerObjective" ? "peer" : kind === "tool" || kind === "tab" ? "t" : "";
     const token = (index: number) => `[@${prefixOf(references[index]?.kind)}${index + 1}]`;
     const objectives = references.flatMap((reference, index) => !reference.kind ? [`${token(index)} ${JSON.stringify({ id: reference.id, title: reference.title })}`] : []);
-    const commodores = references.flatMap((reference, index) => reference.kind === "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, alias: reference.title })}`] : []);
-    const taskforces = references.flatMap((reference, index) => reference.kind === "taskforce" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title })}`] : []);
+    const commodores = references.flatMap((reference, index) => reference.kind === "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, alias: reference.title, ...extra("commodore", reference.id) })}`] : []);
+    const taskforces = references.flatMap((reference, index) => reference.kind === "taskforce" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title, ...extra("taskforce", reference.id) })}`] : []);
     const operations = references.flatMap((ref, index) => ref.kind === "operation" ? [`${token(index)} ${JSON.stringify({ operationId: ref.id, title: ref.title })}`] : []);
-    const peerObjectives = references.flatMap((ref, index) => ref.kind === "peerObjective" ? [`${token(index)} ${JSON.stringify({ commodoreId: ref.commodoreId, objectiveId: ref.id, title: ref.title })}`] : []);
+    const peerObjectives = references.flatMap((ref, index) => ref.kind === "peerObjective" ? [`${token(index)} ${JSON.stringify({ commodoreId: ref.commodoreId, objectiveId: ref.id, title: ref.title, ...extra("commodore", ref.commodoreId) })}`] : []);
     const tools = references.flatMap((ref, index) => ref.kind === "tool" || ref.kind === "tab" ? [`${token(index)} ${toolReferencePrompt(ref)}`] : []);
     const plugins = references.flatMap((reference, index) => reference.kind === "plugin" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title })}`] : []);
     // 레거시 저장 기록 읽기 호환 전용 — 신규 입력에서는 `kind: "file"` 참조를 생성하지 않는다.

@@ -9,6 +9,8 @@ import { createAdmiralRoutes } from "./routes.js";
 import { createAdmiralRuntime } from "./runtime.js";
 import { createAdmiralStore } from "./store.js";
 
+export { createAdmiralFleet } from "./fleet/home.js";
+export { createFleetServe } from "./fleet/serve.js";
 export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 
 export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
@@ -34,6 +36,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
       try { deps.commodores.refreshAskRoutes?.(id); }
       catch (error) { deps.recordFailure?.("admiral_ask_route_failed", error); }
     },
+    onLedgerWritten: () => deps.commodores.fleet?.ledgerChanged(),
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.finishInitialPause ? { pauseOnStartup: true } : {}),
   });

@@ -1,11 +1,13 @@
 import { useMemo } from "react";
-import type { AdmiralStateView } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralMachineRef, AdmiralStateView } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 
 import { useCommodoreEffectiveHats } from "../../../the-world/client/world-store.js";
 import { resolveMongleLook, useAvatarBook } from "../../../workspace/client/avatar-events.js";
+
+const machineRole = (machine: AdmiralMachineRef | undefined): string => machine ? `${machine.kind.toUpperCase()} ${machine.name} · ` : "";
 
 export interface PlanCrew {
   readonly id: string;
@@ -40,8 +42,8 @@ export function usePlanCrew(state: Pick<AdmiralStateView, "commodores" | "taskfo
       ...(commodores ?? []).map((row): PlanCrew => ({
         id: row.commodoreId,
         kind: "commodore",
-        name: row.alias || row.label,
-        role: row.description?.split(/\n/u, 1)[0]?.replace(/^[#\s]+/u, "") || row.theaters.map(({ label }) => label).join(", "),
+        name: row.machine ? row.label : row.alias || row.label,
+        role: machineRole(row.machine) + (row.description?.split(/\n/u, 1)[0]?.replace(/^[#\s]+/u, "") || row.theaters.map(({ label }) => label).join(", ")),
         ...look(commodoreAvatarKey(row.commodoreId)),
         hat: hats[row.commodoreId] ?? null,
       })),
@@ -51,7 +53,7 @@ export function usePlanCrew(state: Pick<AdmiralStateView, "commodores" | "taskfo
           id: row.taskforceId,
           kind: "taskforce",
           name: row.name,
-          role: row.members.map(({ label }) => label).join(", "),
+          role: machineRole(row.machine) + row.members.map(({ label }) => label).join(", "),
           ...look(lead ? commodoreAvatarKey(lead) : `theater:taskforce:${row.taskforceId}`),
           hat: null,
         };

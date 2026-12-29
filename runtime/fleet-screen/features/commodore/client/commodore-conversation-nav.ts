@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 
+import { jumpToMachine } from "../../../core/client/src/runtime/machine-jump.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { clearTheaterInboxReturnCallback } from "../../workspace/client/theater-inbox/store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
@@ -296,6 +297,7 @@ export function commodoreHomeTheater(commodoreId: string): string | undefined {
 
 /** 가운데 칸에 그 Theater 의 사령관을 세운다. 대화 중심 화면이 꺼져 있으면 false — 부르는 쪽이 시트로 돌아간다. Theater id는 UUID가 아니라 여기서 거절한다. */
 export function openCommodoreConversation(commodoreId: string, options: CommodoreConversationOptions = {}): boolean {
+  if (jumpToMachine({ commodoreId, objectiveId: options.objectiveId })) return true;
   if (!port || !port.isActive() || !COMMODORE_UUID.test(commodoreId)) return false;
   clearObjectiveDetailReturn();
   clearTheaterInboxReturnCallback();

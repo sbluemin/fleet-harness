@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LOCAL_KEY_HEADER } from "@fleet-console/protocol/desktop";
-import { DESKTOP_MACHINES_PATH, MACHINE_RELAY_CAPABILITY, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_VIEWER_HEADER, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER, type MachineSummary } from "@fleet-console/protocol/remote/machines";
+import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, FLEET_LINK_PROTOCOL, MACHINE_RELAY_CAPABILITY, MACHINE_TUNNEL_ACCESS_HEADER, MACHINE_TUNNEL_END_PATH, MACHINE_TUNNEL_SOCKET_HEADER, MACHINE_TUNNEL_VIEWER_HEADER, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER, type MachineSummary } from "@fleet-console/protocol/remote/machines";
 
 import { createMachineGateway, type MachineGateway } from "../src/machine-gateway.js";
 
@@ -30,6 +30,50 @@ describe("machine gateway", () => {
     cleanup.push(() => { server.close(); server.closeAllConnections(); });
     return { seen, server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
   }
+
+  it("opens the Admiral's link to one fixed endpoint, and only for the home Console itself", async () => {
+    const home = await serve(() => [200, {}]);
+    let tunnel: http2.ClientHttp2Session | null = null;
+    home.server.on("upgrade", (_req: http.IncomingMessage, socket: Duplex) => {
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: fleet-machines\r\n\r\n");
+      tunnel = http2.connect("http://desktop", { createConnection: () => socket });
+      tunnel.on("error", () => undefined);
+    });
+    const capable = (capabilities: readonly string[]) => serve(({ url }) => url === "/api/v1/contract" ? [200, { capabilities }] : [200, { name: "box" }]);
+    const machine = await capable([MACHINE_RELAY_CAPABILITY, FLEET_LINK_CAPABILITY]);
+    const old = await capable([MACHINE_RELAY_CAPABILITY]);
+    const upgrades: http.IncomingMessage[] = [];
+    machine.server.on("upgrade", (req: http.IncomingMessage, socket: Duplex) => {
+      upgrades.push(req);
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${FLEET_LINK_PROTOCOL}\r\n\r\n`);
+      socket.pipe(socket);
+    });
+    const connection = (key: string, origin: string) => ({ key, origin, token: `token-${key}`, ownerId: "owner", accessPath: "ssh" as const });
+    const gateway = createMachineGateway({ log: () => undefined });
+    cleanup.push(() => gateway.dispose());
+    const sync = (proven: boolean) => gateway.sync(connection("home", home.origin), [
+      { id: "m1", kind: "ssh", name: null, connection: proven ? connection("m1", machine.origin) : null },
+      { id: "m2", kind: "ssh", name: null, connection: connection("m2", old.origin) },
+    ]);
+    await sync(true);
+    const open = (path: string, headers = {}) => new Promise<{ readonly status: number; readonly stream: http2.ClientHttp2Stream }>((resolve) => {
+      const stream = tunnel!.request({ ":path": path, ":method": "POST", [MACHINE_TUNNEL_SOCKET_HEADER]: "1", ...headers }, { endStream: false });
+      stream.on("error", () => undefined);
+      stream.once("response", (answer) => resolve({ status: Number(answer[":status"]), stream }));
+    });
+    // A device's request carries a viewer, whatever else it says.
+    expect((await open("/m1/fleet", { [MACHINE_TUNNEL_VIEWER_HEADER]: "phone", [MACHINE_TUNNEL_ACCESS_HEADER]: "full" })).status).toBe(503);
+    expect((await open("/m2/fleet")).status).toBe(404);
+    expect(upgrades).toHaveLength(0);
+    const { status, stream } = await open("/m1/fleet");
+    expect([status, upgrades[0]!.url, upgrades[0]!.headers.authorization]).toEqual([200, DESKTOP_FLEET_PATH, "Bearer token-m1"]);
+    const echoed = new Promise<string>((resolve) => stream.once("data", (data) => resolve(String(data))));
+    stream.write("hello");
+    expect(await echoed).toBe("hello");
+    const closed = new Promise<void>((resolve) => stream.once("close", () => resolve()));
+    await sync(false);
+    await closed;
+  });
 
   it("reports names and states only, and reaches a machine as the device's own session", async () => {
     let report: { readonly machines: readonly MachineSummary[] } | null = null;
