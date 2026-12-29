@@ -145,7 +145,9 @@ export function startModelPool(ctx: ModelHostContext) {
   ctx.host.lifecycle.registerCleanup(() => homes.dispose());
   registerConsoleOAuthRoutes(ctx, "codex", "Codex", homes.codex);
   registerConsoleOAuthRoutes(ctx, "claude", "Claude", homes.claude);
-  registerConsoleOAuthRoutes(ctx, "antigravity", "Antigravity", homes.antigravity);
+  registerConsoleOAuthRoutes(ctx, "antigravity", "Antigravity", {
+    ...homes.antigravity, start: (_intent, method) => homes.antigravity.start(method),
+  });
   registerTerminalModelAuthRoutes(ctx, {
     authService,
     // API 키 저장·삭제 직후 홈이 쥔 키를 버리고 상태를 다시 읽어 메뉴·지출 카드가

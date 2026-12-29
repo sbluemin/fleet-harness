@@ -323,7 +323,8 @@ function LoginRows({ api, expired, now, locale, t }: {
             <span className="quota-m-copy">{t("quota.login.open")}<small>{t(loginPendingKey(login))}</small></span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
-          <button type="button" className="quota-m-row quota-m-action" onClick={() => cancelLogin(api, provider)}>
+          {login.method === "code" ? <div className="quota-m-row"><span className="quota-m-copy"><small>{t("quota.login.deviceCode.hint")}</small></span></div> : null}
+          <button type="button" className="quota-m-row quota-m-action" onClick={() => void cancelLogin(api, provider)}>
             <span className="quota-m-copy">{t("quota.login.cancel")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
@@ -333,7 +334,7 @@ function LoginRows({ api, expired, now, locale, t }: {
       return (
         <>
           <div className="quota-m-row" role="alert"><span className="quota-m-copy">{t(LOGIN_FAILURE_KEY[login.reason])}</span></div>
-          <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(provider); void startLogin(api, provider); }}>
+          <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(provider); void startLogin(api, provider, undefined, login.method); }}>
             <span className="quota-m-copy">{t("quota.login.retry")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>

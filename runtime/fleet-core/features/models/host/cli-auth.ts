@@ -4,8 +4,8 @@ import type { ProviderDto } from "@fleet-console/protocol/features/models/shared
 import os from "node:os";
 import { isSupportedAgyVersion, parseAgyVersion, withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import { accountIdentity, accountEmail, CLAUDE_LOGIN_TIMEOUT_MS, claudeLoginEnv, createClaudeCliLogin, createLoginSessions } from "@fleet-console/models";
-import type { CliAuthProvider, CliAuthState } from "@fleet-console/protocol/features/models/shared/oauth";
+import { accountIdentity, accountEmail, ANTIGRAVITY_CODE_LOGIN, CLAUDE_LOGIN_TIMEOUT_MS, claudeLoginEnv, createClaudeCliLogin, createLoginSessions } from "@fleet-console/models";
+import type { CliAuthProvider, CliAuthState, LoginMethod } from "@fleet-console/protocol/features/models/shared/oauth";
 import { isCliRuntimeVersion, type CliRuntimeVersion } from "@fleet-console/protocol/features/models/shared/cli-runtimes";
 import { isVersionGreater } from "../../updates/runtime/version-check.js";
 
@@ -140,6 +140,9 @@ export function createCliAuth(deps: CliAuthDeps) {
   let executable: Executable | undefined;
   let canPaste = false;
   let verified = false;
+  let lastLogin: string | undefined;
+  let settled: Promise<void> | undefined;
+  let settle: (() => void) | undefined;
 
   function command(exe: Executable, args: string[], signal = lifetime.signal, capture = true, timeout = deps.commandTimeoutMs ?? 5_000) {
     signal.throwIfAborted();
@@ -216,6 +219,7 @@ export function createCliAuth(deps: CliAuthDeps) {
   function release() {
     busy = undefined;
     executable = undefined;
+    settle?.();
     // Cancelling or failing also ends the busy state, even when the account did not change.
     if (!lifetime.signal.aborted) deps.notify();
   }
@@ -250,12 +254,30 @@ export function createCliAuth(deps: CliAuthDeps) {
     if (verified || lifetime.signal.aborted) release();
     else void probe(executable).finally(release);
   }
-  const claude = provider === "claude" ? createClaudeCliLogin({
-    resolveExecutable: () => executable?.command, spawn: (request) => deps.spawn({ ...request, cwd: os.tmpdir() }), env: () => env,
-    verify, onSettled, timeoutMs: loginTimeout, pasteSupported: () => canPaste,
-  }) : undefined;
-  const agy = createLoginSessions({ onSettled });
-  const login = claude ?? agy;
+  // The CLI shows a page and reads the code from stdin, so any computer's browser can finish it.
+  const code = createClaudeCliLogin({
+    resolveExecutable: () => executable?.command, env: () => env,
+    spawn: (request) => deps.spawn({ ...request, args: [...(executable?.prefixArgs ?? []), ...request.args], cwd: os.tmpdir() }),
+    verify, onSettled, timeoutMs: loginTimeout,
+    ...(provider === "claude" ? { pasteSupported: () => canPaste } : { dialect: ANTIGRAVITY_CODE_LOGIN }),
+  });
+  const browser = createLoginSessions({ onSettled });
+  async function open(exe: Executable, method?: LoginMethod) {
+    if (provider === "claude" || method === "code") return code.start();
+    // agy opens its own browser. No URL, code or CLI output crosses the boundary.
+    let result: Promise<boolean>;
+    return browser.start(provider, {
+      async start(signal) {
+        result = command(exe, ["login"], signal, false, loginTimeout + 1_000).then(({ code }) => code === 0, () => false);
+        return { verificationUri: "", userCode: "", expiresAt: Date.now() + loginTimeout, interval: 1 };
+      },
+      async wait(signal) {
+        if (!await result) throw new CliAuthError("failed");
+        return { state: await verify(signal) ? "signed_in" : "failed" };
+      },
+    });
+  }
+  const status = (id: string) => code.status(id) ?? browser.status(id);
   return {
     auth,
     // A private digest of the CLI account and organization. Never included in the browser state.
@@ -268,31 +290,24 @@ export function createCliAuth(deps: CliAuthDeps) {
       }
       return current;
     },
-    async start() {
+    async start(method?: LoginMethod) {
+      // A cancelled CLI still has to exit. Wait for it so a person can switch methods at once.
+      if (busy === "login" && lastLogin && status(lastLogin)?.state !== "pending") await settled;
       const exe = await begin("login");
       verified = false;
+      settled = new Promise((resolve) => { settle = resolve; });
       try {
-        if (claude) return await claude.start();
-        // agy opens its own browser. No URL, code or CLI output crosses the boundary.
-        let result: Promise<boolean>;
-        return await agy.start(provider, {
-          async start(signal) {
-            result = command(exe, ["login"], signal, false, loginTimeout + 1_000).then(({ code }) => code === 0, () => false);
-            return { verificationUri: "", userCode: "", expiresAt: Date.now() + loginTimeout, interval: 1 };
-          },
-          async wait(signal) {
-            if (!await result) throw new CliAuthError("failed");
-            return { state: await verify(signal) ? "signed_in" : "failed" };
-          },
-        });
+        const started = await open(exe, method);
+        lastLogin = started.loginId;
+        return started;
       } catch {
         release();
         throw new CliAuthError("failed");
       }
     },
-    status: login.status,
-    cancel: login.cancel,
-    ...(claude ? { paste: (id: string, code: unknown) => canPaste ? claude.paste(id, code) : "not_pending" as const } : {}),
+    status,
+    cancel: (id: string) => code.cancel(id) ?? browser.cancel(id),
+    paste: (id: string, value: unknown) => provider === "claude" && !canPaste ? "not_pending" as const : code.paste(id, value),
     async logout(confirmedRevision?: string) {
       const exe = await begin("logout", confirmedRevision);
       try {
@@ -307,6 +322,6 @@ export function createCliAuth(deps: CliAuthDeps) {
         return state;
       } finally { release(); }
     },
-    dispose() { lifetime.abort(); login.dispose(); },
+    dispose() { lifetime.abort(); code.dispose(); browser.dispose(); settle?.(); },
   };
 }

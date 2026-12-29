@@ -23,10 +23,12 @@ import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type Spe
 import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import {
+  acceptsPaste,
   cancelLogin,
   getLoginStates,
   openExternal,
   resetLogin,
+  startCodeLogin,
   startLogin,
   submitLoginCode,
   subscribeLogins,
@@ -147,6 +149,7 @@ export const LOGIN_FAILURE_KEY: Readonly<Record<LoginFailure, QuotaMessageKey>> 
   denied: "quota.login.denied",
   expired: "quota.login.codeExpired",
   failed: "quota.login.failed",
+  console_outdated: "quota.login.consoleOutdated",
   duplicate_account: "quota.accounts.duplicate",
   account_mismatch: "quota.accounts.mismatch",
 };
@@ -539,8 +542,12 @@ export function LoginProgress({
   const name = PROVIDER_NAME[provider];
   const retry = () => {
     resetLogin(provider);
-    void startLogin(api, provider, login.phase === "failed" ? login.intent : undefined);
+    if (login.phase === "failed") void startLogin(api, provider, login.intent, login.method);
   };
+  // SSH 터널로 연 웹 화면은 이 컴퓨터의 Console처럼 보인다. 그때는 사람이 직접 고른다.
+  const elsewhere = provider !== "claude" && (login.phase === "pending" || login.phase === "failed") && login.method === undefined
+    ? <button type="button" className="quota-button" onClick={() => void startCodeLogin(api, provider)}>{t("quota.login.elsewhere")}</button>
+    : null;
   if (login.phase === "starting") {
     return <p role="status">{t("quota.login.starting")}</p>;
   }
@@ -559,9 +566,11 @@ export function LoginProgress({
         </p>
         <div className="quota-connect-card__actions">
           {login.url && <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.url)}>{t("quota.login.open")}</button>}
-          <button type="button" className="quota-button" onClick={() => cancelLogin(api, provider)}>{t("quota.login.cancel")}</button>
+          <button type="button" className="quota-button" onClick={() => void cancelLogin(api, provider)}>{t("quota.login.cancel")}</button>
+          {elsewhere}
         </div>
-        {provider === "claude" && login.pasteSupported !== false ? <LoginPasteForm api={api} provider={provider} t={t} /> : null}
+        {provider === "codex" && login.method === "code" ? <p className="quota-connect-card__hint quota-login-device-hint">{t("quota.login.deviceCode.hint")}</p> : null}
+        {acceptsPaste(provider, login) ? <LoginPasteForm api={api} provider={provider} t={t} /> : null}
       </>
     );
   }
@@ -572,6 +581,7 @@ export function LoginProgress({
         <div className="quota-connect-card__actions">
           <button type="button" className="quota-button" onClick={() => resetLogin(provider)}>{t("quota.login.cancel")}</button>
           <button type="button" className="quota-button quota-button--primary" onClick={retry}>{t("quota.login.retry")}</button>
+          {elsewhere}
         </div>
       </>
     );
@@ -649,7 +659,7 @@ export function useLoginCodeField(api: ClientApiCapability, provider: LoginProvi
 }
 
 /**
- * 대기 중인 Claude 로그인의 코드 칸. 승인하면 브라우저에 코드가 보이고, CLI는 Console 컴퓨터에서 그 코드를 기다린다.
+ * 대기 중인 Claude·Antigravity 로그인의 코드 칸. 승인하면 브라우저에 코드가 보이고, CLI는 Console 컴퓨터에서 그 코드를 기다린다.
  * 칸의 안내는 키 하나(`quota.login.paste.hint`)다.
  */
 export function LoginPasteForm({ api, provider, t }: { readonly api: ClientApiCapability; readonly provider: LoginProvider; readonly t: T }) {
@@ -672,7 +682,7 @@ export function LoginPasteForm({ api, provider, t }: { readonly api: ClientApiCa
         />
         <button type="submit" className="quota-button" disabled={field.busy || field.value.trim() === ""}>{t("quota.login.paste.submit")}</button>
       </div>
-      {field.error && <p className="quota-budget__error" role="alert">{t(field.error === "invalid" ? "quota.login.paste.invalid" : "quota.login.paste.failed")}</p>}
+      {field.error && <p className="quota-budget__error" role="alert">{t(field.error === "failed" ? "quota.login.paste.failed" : provider === "claude" ? "quota.login.paste.invalid" : "quota.login.paste.invalidCode")}</p>}
     </form>
   );
 }
@@ -722,7 +732,7 @@ function previewWindowsFor(quota: ProviderDto | undefined): readonly QuotaWindow
     .slice(0, 2);
 }
 
-/** 사용량 조회 결과와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인만 허용한다. */
+/** 사용량 조회 결과와 CLI 인증은 다르다. 원격에서는 로그인만 하고 계정 확인과 로그아웃은 하지 않는다. */
 export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now, children }: {
   readonly provider: CliAuthProvider;
   readonly api: ClientApiCapability | null;
@@ -754,12 +764,12 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
     </div>
   ) : null;
   function controls() {
-    if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
     if (api && login.phase !== "idle") return <div className="quota-connect-card">
       <LoginProgress api={api} provider={provider} login={login} now={now ?? clock} t={t} />
     </div>;
     if (restricted) {
-      return status === "ok" || status === "stale" ? <span>{t("quota.cli.localOnly")}</span> : loginButton;
+      // agy의 조회 실패는 로그아웃이 아니다. 로그아웃이면 요약이 signed_out으로 알린다.
+      return status === "ok" || status === "stale" || (provider === "antigravity" && status === "error") ? <span>{t("quota.cli.localOnly")}</span> : loginButton;
     }
     if (!api || !auth) return <span role="status">{t("quota.cli.checking")}</span>;
     if (auth.busy) return <span role="status">{t(auth.busy === "logout" ? "quota.cli.logoutBusy" : "quota.cli.loginBusy")}</span>;

@@ -5,6 +5,7 @@ import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import { withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
 import type { CodexExecutable } from "@fleet-console/agent-runtime/codex";
 import { accountEmail, accountIdentity, object, parseCodexUsage, parseResetCredits } from "@fleet-console/models";
+import type { LoginMethod } from "@fleet-console/protocol/features/models/shared/oauth";
 import { CliAuthError } from "./cli-auth.js";
 
 interface CliTarget {
@@ -74,13 +75,17 @@ export async function openAccountRpc(target: CliTarget, provider: "codex" | "ant
   } finally { clearTimeout(timeout); }
   return {
     close,
-    async startLogin() {
+    /** The browser flow returns to this machine's localhost. `code` asks for a code to enter in any computer's browser. */
+    async startLogin(method?: LoginMethod) {
       const deadline = setTimeout(abort, 10_000);
-      const info = await rpc.call("account/login/start", { type: "chatgpt" }).finally(() => clearTimeout(deadline));
-      const url = new URL(String(info.authUrl));
+      const info = await rpc.call("account/login/start", { type: method === "code" ? "chatgptDeviceCode" : "chatgpt" }).finally(() => clearTimeout(deadline));
+      const url = new URL(String(method === "code" ? info.verificationUrl : info.authUrl));
       if (url.origin !== "https://auth.openai.com" || url.username || url.password || typeof info.loginId !== "string") throw new CliAuthError("failed");
+      const userCode = method === "code" ? info.userCode : "";
+      if (typeof userCode !== "string" || (method === "code" && !/^[A-Za-z0-9-]{4,32}$/.test(userCode))) throw new CliAuthError("failed");
       return {
         url: url.href,
+        userCode,
         async wait() {
           const done = await completed;
           if (done.loginId !== info.loginId || done.success !== true) throw new CliAuthError("failed");

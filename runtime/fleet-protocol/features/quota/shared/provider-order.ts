@@ -26,12 +26,12 @@ export function isModelQuotaProviderId(value: unknown): value is ModelQuotaProvi
 export const LOGIN_PROVIDERS = ["claude", "codex", "antigravity"] as const satisfies readonly ProviderId[];
 export type LoginProvider = (typeof LOGIN_PROVIDERS)[number];
 
-/** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 코드를 붙여 넣는다. */
+/** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Codex는 코드를 붙여 넣지 않고 페이지에 입력한다. */
 export type LoginAction = "auth" | "start" | "status" | "cancel" | "logout" | "paste" | "select";
 
 export function loginActionsOf(provider: LoginProvider): readonly LoginAction[] {
   if (provider === "codex") return ["start", "status", "cancel", "logout", "select"];
-  return ["auth", "start", "status", "cancel", "logout", ...(provider === "claude" ? ["paste" as const, "select" as const] : [])];
+  return ["auth", "start", "status", "cancel", "logout", "paste", ...(provider === "claude" ? ["select" as const] : [])];
 }
 
 export function isLoginProvider(value: unknown): value is LoginProvider {
