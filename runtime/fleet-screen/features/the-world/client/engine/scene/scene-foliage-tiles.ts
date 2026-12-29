@@ -62,6 +62,9 @@ export interface FoliageLayer {
   readonly capacity: number;
   readonly hideDistance: number;
   readonly clearPad: number;
+  /** 가까운 구획과 먼 구획의 모델. LOD가 구획마다 골라 끼운다. */
+  readonly geometry: BufferGeometry;
+  readonly farGeometry: BufferGeometry;
   readonly slots: readonly FoliageSlot[];
   tiles: Map<number, FoliageTile>;
   /** 지금 심는 것이 들어갈 곳. 평소에는 `tiles`, 다시 심는 동안에는 초안. */
@@ -79,6 +82,7 @@ export interface FoliageLayer {
 export function createFoliageLayer(options: {
   readonly parent: Group;
   readonly geometry: BufferGeometry;
+  readonly farGeometry: BufferGeometry;
   readonly material: Material;
   readonly playRadius: number;
   readonly span: number;
@@ -87,7 +91,7 @@ export function createFoliageLayer(options: {
   readonly receiveShadow: boolean;
   readonly clearPad: number;
 }): FoliageLayer {
-  const { parent, geometry, material, playRadius, span, capacity, hideDistance, receiveShadow, clearPad } = options;
+  const { parent, geometry, farGeometry, material, playRadius, span, capacity, hideDistance, receiveShadow, clearPad } = options;
   const dim = Math.ceil((playRadius * 2) / span - 1e-6);
   const slotCount = Math.min(dim * dim, maxTilesWithin((hideDistance + PREFETCH_MARGIN) / span));
   const slots: FoliageSlot[] = [];
@@ -113,6 +117,8 @@ export function createFoliageLayer(options: {
     capacity,
     hideDistance,
     clearPad,
+    geometry,
+    farGeometry,
     slots,
     tiles,
     target: tiles,

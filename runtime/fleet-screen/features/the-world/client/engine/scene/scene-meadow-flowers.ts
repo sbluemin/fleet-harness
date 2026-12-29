@@ -35,50 +35,36 @@ function flowers(ctx: SceneContext, pass: WorldRebuildPass, x: number, z: number
     const cx = x + side * (0.69 * cos - 0.31 * sin);
     const cz = z + side * (0.69 * sin + 0.31 * cos);
     const h = getTerrainBaseHeight(ctx, cx, cz);
-    const scale = 0.75 + 0.38 * hash2(cx, cz);
-    b.add("leafCrown", matBushCrown, [cx, h + 0.05, cz], [2.25 * scale, 0.52 * scale, 1.77 * scale], [0, -yaw, 0],
-      { color: side > 0 ? 0x75ba45 : 0x559b44, receiveShadow: true });
-    for (let j = 0; j < 8; j++) {
-      const angle = j * 2.4 + side;
-      const radius = Math.sqrt(j) * 0.33 * scale;
-      const fx = cx + Math.cos(angle) * radius;
-      const fz = cz + Math.sin(angle) * radius;
-      const seed = hash2(fx, fz);
-      const fy = getTerrainBaseHeight(ctx, fx, fz) + 0.38 * scale - radius * 0.15;
-      const size = (0.46 + seed * 0.25) * scale;
-      b.add("bushBloom", matBushBlossom, [fx, fy, fz], [size, size * 0.48, size],
-        [Math.sin(angle) * 0.42, angle, -Math.cos(angle) * 0.36],
-        { color: palette[seed < 0.65 ? 0 : 1], receiveShadow: true });
-      if (j % 4 === 0) {
-        b.add("bushBloom", matBushBlossom, [fx, fy + size * 0.2, fz], [0.18, 0.11, 0.18], undefined,
-          { color: 0xffca32, receiveShadow: true });
+    const seed = hash2(cx, cz);
+    const scale = 0.75 + 0.38 * seed;
+    b.withPlantLevels("beyond", (level) => {
+      b.add(`mound${level}`, matBushCrown, [cx, h - 0.03, cz], [2.25 * scale, 0.78 * scale, 1.77 * scale], [0, -yaw, 0],
+        { color: side > 0 ? 0x75ba45 : 0x5fa748, receiveShadow: true });
+      // 같은 꽃 다발을 돌려 겹치고 두 색을 섞는다.
+      for (let i = 0; i < 2; i += 1) {
+        const size = scale * (i ? 1.02 : 1.18);
+        b.add(`spray${level}`, matBushBlossom, [cx, h + 0.05 * scale, cz], [size * 1.12, size * 0.68, size * 0.9],
+          [0, -yaw + i * Math.PI + seed, 0], { color: palette[i]!, receiveShadow: true });
       }
-    }
+    });
   }
 }
 
-// 꽃띠 한쪽에 모여 난 억새. 같은 바람·적설 셰이더에서 이삭까지 함께 흔들린다.
+/** 꽃띠 한쪽에 모여 난 억새. 덤불과 같은 바람·적설 셰이더로 그린다. */
 function plumes(ctx: SceneContext, pass: WorldRebuildPass, x: number, z: number, yaw: number): void {
   const b = pass.bucketBuilder;
   const { matBushCrown } = ctx.materials;
-  for (let i = 0; i < 8; i++) {
-    const along = (i - 3.5) * 0.34;
-    const across = 0.8 + hash2(z + i, x) * 0.75;
-    const px = x + along * Math.cos(yaw) - across * Math.sin(yaw);
-    const pz = z + along * Math.sin(yaw) + across * Math.cos(yaw);
-    const h = 1.06 + hash2(px, pz) * 0.79;
-    const tilt = 0.17 + 0.21 * hash2(pz, px);
-    b.withFrame(px, getTerrainBaseHeight(ctx, px, pz) - 0.06, pz, hash2(pz, px + 1) * 1.8 - 1.4, 1, () => {
-      for (let j = -1; j <= 1; j++) {
-        const lean = tilt + j * (0.25 + 0.25 * hash2(i, j));
-        const length = h * (j === 0 ? 1 : 0.68);
-        b.add("leafCrown", matBushCrown, [Math.sin(lean) * length * 0.5, Math.cos(lean) * length * 0.5, j * 0.07],
-          [0.095, length, 0.17], [0, 0, -lean], { color: j ? 0xb9d655 : 0x97bf3e, receiveShadow: true });
-      }
-      b.add("leafCrown", matBushCrown, [Math.sin(tilt) * h, Math.cos(tilt) * h, 0], [0.15, h * 0.39, 0.14],
-        [0, 0, -tilt - 0.16], { color: i % 2 ? 0xffdb76 : 0xfff4cf, receiveShadow: true });
-    });
-  }
+  b.withPlantLevels("beyond", (level) => {
+    for (let i = 0; i < 8; i++) {
+      const along = (i - 3.5) * 0.34;
+      const across = 0.8 + hash2(z + i, x) * 0.75;
+      const px = x + along * Math.cos(yaw) - across * Math.sin(yaw);
+      const pz = z + along * Math.sin(yaw) + across * Math.cos(yaw);
+      const height = (1.06 + hash2(px, pz) * 0.79) * 1.25;
+      b.add(`plume${level}`, matBushCrown, [px, getTerrainBaseHeight(ctx, px, pz) - 0.06, pz], [height * 1.15, height, height * 1.15],
+        [0, hash2(pz, px + 1) * 1.8 - 1.4, 0], { color: i % 2 ? 0xffe9b0 : 0xfffaf0, receiveShadow: true });
+    }
+  });
 }
 
 /** 16~30m로 휘어진 한 띠에서 나무·구조물에 걸리는 부분만 건너뛴다. */

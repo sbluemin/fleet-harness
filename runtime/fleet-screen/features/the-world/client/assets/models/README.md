@@ -28,7 +28,6 @@
 | `mossy-boulder.glb` | 이끼·고사리 초원 바위 군집 | 약 `1.2m` | — |
 | `wildflower-cluster.glb` | 크림·연보라·연노랑 들꽃 군락 | 약 `0.55m` | — |
 | `tree-willow.glb` | 수변 수양버들 | 약 `3.5m` (스케일 배율 자동 적용) | — |
-| `stepping-stones.glb` | 수변 징검다리 강돌 열 | 약 `0.22m` (길이 `2.8m`) | — |
 | `foothill-crag.glb` | 산기슭 층상 암반 | 약 `3.4m` (폭 `4.2m`) | — |
 | `ruin-arch.glb` | 담쟁이가 덮인 고대 석조 아치 (기둥 중심 X ±1.23) | 약 `3.2m` (폭 `3.4m`) | — |
 | `fallen-log.glb` | 이끼·버섯 쓰러진 고목 | 약 `0.8m` (길이 `2.76m`) | — |

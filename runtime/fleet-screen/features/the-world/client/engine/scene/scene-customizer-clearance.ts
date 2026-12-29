@@ -40,7 +40,6 @@ export interface CustomizerState {
 export const CUSTOMIZER_CLEAR_GLB_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
   "fern-cluster",
   "wildflower-cluster",
-  "grass-tuft",
   "bush",
   "reeds",
 ]);
