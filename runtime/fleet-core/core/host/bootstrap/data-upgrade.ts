@@ -29,24 +29,18 @@ export function upgradeConsoleData(options: {
   };
   if (!isDirectory(dir)) return;
 
-  // Fleet 루트가 Console 데이터의 집이던 시절의 자리. 체크아웃별 개발 슬롯이 사용자의 루트에서 가져가지 않게 부모일 때만 본다.
-  const roots = path.resolve(options.fleetDataDir, "console") === path.resolve(dir) ? [dir, options.fleetDataDir] : [dir];
-  if (roots.length > 1) attempt("workspaces", () => {
-    const [from, to] = [path.join(options.fleetDataDir, "workspaces"), path.join(dir, "workspaces")];
+  const fleetRoot = ownFleetRoot(dir, options.fleetDataDir);
+  if (fleetRoot) attempt("workspaces", () => {
+    const [from, to] = [path.join(fleetRoot, "workspaces"), path.join(dir, "workspaces")];
     if (isDirectory(from) && !stat(to)) rename(from, to);
   });
-  attempt("settings.json", composeLayout(dir, roots[1]));
+  attempt("settings.json", composeLayout(dir, fleetRoot));
   attempt("errors.jsonl", () => moveLog(dir));
   attempt("avatars.json", () => renameAvatarKeys(path.join(dir, "avatars.json")));
-  for (const { from, to } of RETIRED_CONSOLE_FILES) for (const root of roots) {
-    // 루트의 옛 자리는 모델 설정과 키 둘뿐이다. 다른 이름은 사용자의 파일일 수 있다.
-    if (root !== dir && to !== "modelAuth" && to !== "modelSettings") continue;
-    attempt(from, () => {
-      const source = path.join(root, from);
-      move(dir, source, CONSOLE_DATA_FILES[to]);
-      if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[to]));
-    });
-  }
+  for (const retired of RETIRED_CONSOLE_FILES) for (const source of retiredPlaces(dir, options.fleetDataDir, retired)) attempt(retired.from, () => {
+    move(dir, source, CONSOLE_DATA_FILES[retired.to]);
+    if (!stat(source)) clearLeftovers(source, path.join(dir, CONSOLE_DATA_FILES[retired.to]));
+  });
   // 자동 실행 정책의 옛 저장소. 만들거나 다시 켜는 길이 없어진 뒤 남은 기록이다.
   attempt("console-use", () => { if (isDirectory(path.join(dir, "console-use"))) removeFile(path.join(dir, "console-use", "state.json")); });
   for (const empty of ["ai-gateway", "approvals", "console-use"]) attempt(empty, () => {
@@ -56,11 +50,22 @@ export function upgradeConsoleData(options: {
 }
 
 /** 새 자리가 비어 있고 옛 자리에만 파일이 있으면 그 경로. 잠금 전에 읽는 실행과 옮기지 못한 파일이 여기로 온다. */
-export function retiredFileInUse(dir: string, name: ConsoleDataFile): string | null {
+export function retiredFileInUse(dir: string, fleetDataDir: string, name: ConsoleDataFile): string | null {
   const retired = RETIRED_CONSOLE_FILES.find(({ to }) => to === name);
   if (!retired || stat(path.join(dir, CONSOLE_DATA_FILES[name]))) return null;
-  const file = path.join(dir, retired.from);
-  try { return isFile(file) ? file : null; } catch { return null; }
+  return retiredPlaces(dir, fleetDataDir, retired).find((file) => { try { return isFile(file); } catch { return false; } }) ?? null;
+}
+
+/** Fleet 루트가 Console 데이터의 집이던 시절의 자리. 체크아웃별 개발 슬롯이 사용자의 루트에서 가져가지 않게 부모일 때만 본다. */
+function ownFleetRoot(dir: string, fleetDataDir: string): string | undefined {
+  return path.resolve(fleetDataDir, "console") === path.resolve(dir) ? fleetDataDir : undefined;
+}
+
+/** 이 파일이 있었을 수 있는 옛 자리, 최근 것부터. 옮기기와 이번 실행의 대체 경로가 같은 목록을 봐야 못 옮긴 원본을 빈 것으로 덮지 않는다. */
+function retiredPlaces(dir: string, fleetDataDir: string, { from, to }: (typeof RETIRED_CONSOLE_FILES)[number]): string[] {
+  // 루트의 옛 자리는 모델 설정과 키 둘뿐이다. 다른 이름은 사용자의 파일일 수 있다.
+  const fleetRoot = to === "modelAuth" || to === "modelSettings" ? ownFleetRoot(dir, fleetDataDir) : undefined;
+  return [dir, ...(fleetRoot ? [fleetRoot] : [])].map((root) => path.join(root, from));
 }
 
 /**
@@ -121,13 +126,15 @@ function prepareParent(dir: string, relative: string): void {
 }
 
 function move(dir: string, source: string, relative: string): void {
-  // 링크와 폴더는 우리가 만든 파일이 아니다. 따라가지도 옮기지도 않는다.
-  if (!isFile(source)) return;
+  // 링크와 폴더는 우리가 만든 파일이 아니다. 따라가지도 옮기지도 않는다. 옛 파일이 든 폴더가 링크여도 같다.
+  const folder = path.dirname(source);
+  if (!isFile(source) || (path.dirname(folder) === path.resolve(dir) && !isDirectory(folder))) return;
+  // 새 자리의 폴더가 링크면 여기서 멈춘다. 링크 너머의 파일을 새 것으로 보고 원본을 지우지 않는다.
+  prepareParent(dir, relative);
   const target = path.join(dir, relative);
   const taken = stat(target);
   if (taken && !taken.isFile()) throw new Error("unsafe_target");
   if (taken) { removeFile(source); return; }
-  prepareParent(dir, relative);
   if (process.platform !== "win32") fs.chmodSync(source, 0o600);
   rename(source, target);
 }

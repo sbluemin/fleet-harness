@@ -197,6 +197,40 @@ describe("console data upgrade", () => {
     expect(h.read("plugins/mine/file")).toBe("mine");
   });
 
+  it.skipIf(process.platform === "win32")("neither takes from nor trusts a file behind a linked folder", () => {
+    const h = oldConsole();
+    const outside = path.join(h.fleet, "outside");
+    fs.mkdirSync(outside);
+    fs.renameSync(path.join(h.dir, "approvals", "requests.json"), path.join(outside, "requests.json"));
+    fs.writeFileSync(path.join(outside, "auth.json"), "theirs");
+    fs.rmdirSync(path.join(h.dir, "approvals"));
+    for (const folder of ["approvals", "models"]) fs.symlinkSync(outside, path.join(h.dir, folder));
+    h.upgrade();
+    expect(fs.readdirSync(outside).sort()).toEqual(["auth.json", "requests.json"]);
+    expect(fs.statSync(path.join(outside, "requests.json")).mode & 0o777).toBe(0o644);
+    expect(h.read("auth.json")).toBe(content("auth.json"));
+    expect(h.read("ai-gateway.json")).toBe(content("ai-gateway.json"));
+  });
+
+  it("keeps using a login in the Fleet root that could not be moved", () => {
+    const h = oldConsole();
+    const { renameSync } = fs;
+    const original = path.join(h.fleet, "auth.json");
+    renameSync(path.join(h.dir, "auth.json"), original);
+    const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from) === original) throw Object.assign(new Error("open"), { code: "EIO" });
+      renameSync(from, to);
+    });
+    h.upgrade();
+    blocked.mockRestore();
+    const paths = createConsoleDataPaths({ fleetDataDir: h.fleet });
+    expect(paths.file("modelAuth")).toBe(original);
+    fs.writeFileSync(paths.file("modelAuth"), "signed in meanwhile");
+    h.upgrade();
+    expect(h.read(CONSOLE_DATA_FILES.modelAuth)).toBe("signed in meanwhile");
+    expect(fs.existsSync(original)).toBe(false);
+  });
+
   it("keeps faces stored under the older objective key", () => {
     const h = oldConsole();
     h.write("avatars.json", JSON.stringify({ version: 1, avatars: { "operation:a": { base: 1 }, "operation:b": { base: 2 }, "objective:b": { base: 3 } } }));

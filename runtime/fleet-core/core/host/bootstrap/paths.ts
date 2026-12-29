@@ -56,9 +56,10 @@ export function createConsolePaths(deps: CreateConsolePathsDeps = {}): ConsolePa
 
 export function createConsoleDataPaths(deps: CreateConsoleDataPathsDeps = {}): ConsoleDataPaths {
   const dir = defaultConsoleDataBaseDir(deps);
+  const fleetDataDir = deps.fleetDataDir ?? getFleetDataDir();
   return {
     dir,
-    file: (name) => retiredFileInUse(dir, name) ?? path.join(dir, CONSOLE_DATA_FILES[name]),
+    file: (name) => retiredFileInUse(dir, fleetDataDir, name) ?? path.join(dir, CONSOLE_DATA_FILES[name]),
   };
 }
 
