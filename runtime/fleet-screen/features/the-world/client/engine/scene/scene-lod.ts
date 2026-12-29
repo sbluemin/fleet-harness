@@ -30,6 +30,7 @@ interface LodInstancedEntry {
   readonly cz: number;
   readonly radius: number;
   readonly baseCastShadow: boolean;
+  readonly detail: { readonly positions: readonly InstancedSlotTransform[]; readonly farIndexCount: number } | null;
 }
 
 export interface LodState {
@@ -175,7 +176,9 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
           const cx = Number(m.userData["chunkCenterX"] ?? 0);
           const cz = Number(m.userData["chunkCenterZ"] ?? 0);
           const radius = Number(m.userData["chunkRadius"] ?? 32);
+          const farIndexCount = m.geometry.userData["farIndexCount"];
           lodInstancedMeshes.push({
+            detail: typeof farIndexCount === "number" ? { positions: transforms, farIndexCount } : null,
             mesh: m,
             category: lodCategory,
             cx,
@@ -287,6 +290,14 @@ export function applySceneLod(ctx: SceneContext, camX: number, camZ: number, fli
   for (let i = 0; i < lodInstancedMeshes.length; i += 1) {
     const entry = lodInstancedMeshes[i]!;
     const dist = Math.hypot(entry.cx - camX, entry.cz - camZ) - entry.radius;
+    // GLB 인덱스 앞쪽에는 실루엣을, 뒤쪽에는 작은 장식을 둔다.
+    // 같은 슬롯의 구획들이 지오메트리를 공유하므로 한 곳이라도 가까우면 전부 그린다.
+    if (entry.detail) {
+      const { geometry } = entry.mesh;
+      const distance = geometry.drawRange.count === Infinity ? 34 : 30;
+      const near = entry.detail.positions.some(({ x, z }) => (x - camX) ** 2 + (z - camZ) ** 2 < distance * distance);
+      geometry.setDrawRange(0, near ? Infinity : entry.detail.farIndexCount);
+    }
     if (entry.category === "micro") {
       entry.mesh.visible = dist <= microMaxDist;
       entry.mesh.castShadow = false;

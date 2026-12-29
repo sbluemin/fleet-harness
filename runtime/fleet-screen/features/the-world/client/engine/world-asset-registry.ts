@@ -32,6 +32,7 @@ import {
   ensurePlanarClothAttributes,
   takePaintedGeometry,
 } from "./world-prop-geometry.js";
+import { applyStorybookAtlas } from "./storybook.js";
 import { worldAssets } from "../world-assets.js";
 
 /**
@@ -357,7 +358,7 @@ function disposeFullTemplate(obj: Object3D): void {
         if (!m) continue;
         mats.add(m);
         for (const value of Object.values(m)) {
-          if (value instanceof Texture) textures.add(value);
+          if (value instanceof Texture && !(m.userData["storybook"] === true && value === m.map)) textures.add(value);
         }
       }
     }
@@ -1985,6 +1986,7 @@ export function createWorldAssetRegistry(
         markSharedMaterial(mat);
         if (mat === mergedOrganicPropMaterial) continue;
         if (mat instanceof MeshStandardMaterial) {
+          if (mat.userData["storybook"] === true && !mat.map) applyStorybookAtlas(mat);
           if (isWindowGlowMaterial(mat)) {
             mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
             windowGlowMaterials.add(mat);
