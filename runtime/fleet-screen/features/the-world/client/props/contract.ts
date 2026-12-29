@@ -19,6 +19,8 @@ export type PropUnlock =
 /** 의상을 얻는 방법과 그 안내. 의상마다 하나씩 있어야 한다. */
 export interface PropUnlockRule {
   readonly hint: PropText;
+  /** 이 활동 기록이 생길 때까지 조건과 위치 대신 보여 줄 단서. */
+  readonly riddle?: { readonly until: string; readonly text: PropText };
   readonly unlock: PropUnlock;
 }
 export type PropUnlocks = Readonly<Record<string, PropUnlockRule>>;

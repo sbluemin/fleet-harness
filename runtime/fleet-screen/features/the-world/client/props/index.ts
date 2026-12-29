@@ -42,6 +42,10 @@ interface PropState {
   readonly focusTodaySessions?: number;
 }
 
+export function getPropRiddle({ riddle }: WorldProp, records: Counts) {
+  return riddle && !records[riddle.until] ? riddle.text : undefined;
+}
+
 export function getWorldPropStatus(id: string, state: PropState): "owned" | "craftable" | "locked" {
   if (state.wardrobe.owned.includes(id)) return "owned";
   const rule = byId.get(id)?.unlock;

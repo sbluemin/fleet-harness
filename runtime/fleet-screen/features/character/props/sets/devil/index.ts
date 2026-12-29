@@ -1,0 +1,66 @@
+import type { OutfitSet } from "../../contract.js";
+
+export default {
+  id: "devil",
+  name: { ko: "악마 세트", en: "Devil Set" },
+  props: [
+    {
+      id: "devil-ember-steps",
+      name: { ko: "불씨 발자취", en: "Ember Steps" },
+      description: { ko: "발을 뗄 때마다 하트 모양 불씨가 꼬리를 살랑여요.", en: "Each step leaves a heart-shaped ember with a flickering tail." },
+      model: "ember-steps.glb",
+      slot: "trail",
+      rarity: "epic",
+      effect: { motion: "drift", spark: "flame", colors: [0xff5147, 0xffbc68] },
+      palette: [5.2, "violet", "teal"],
+    },
+    {
+      id: "devil-mischief-trident",
+      name: { ko: "장난꾸러기 삼지창", en: "Trident of Mischief" },
+      description: { ko: "하트 보석이 반짝이면 굽은 창끝에서 불꽃이 톡톡 튀어요.", en: "A heart flashes and sparks leap from the curved prongs." },
+      model: "mischief-trident.glb",
+      slot: "hand",
+      rarity: "epic",
+      effect: { motion: "rise", spark: "flame", colors: [0xff465b, 0xffc763], center: [0.09, 0.31, 0], radius: 0.23 },
+      palette: [5.2, "violet", "teal"],
+    },
+    {
+      id: "devil-wings",
+      name: { ko: "악마 날개", en: "Devil Wings" },
+      description: { ko: "금테를 두른 자줏빛 뿔 아래로 체리색 박쥐 날개가 펼쳐져요.", en: "Cherry-red bat wings spread beneath a pair of gold-banded purple horns." },
+      model: "devil-wings.glb",
+      slot: "back",
+      rarity: "legendary",
+      effect: { motion: "burst", spark: "flame", colors: [0xff425b, 0xffb261], center: [0, 0.16, -0.14] },
+      palette: [5.2, "violet", "teal"],
+    },
+    {
+      id: "devil-horn-halo",
+      name: { ko: "악마의 뿔고리", en: "Horned Halo" },
+      description: { ko: "두 뿔 사이에 매달린 살구빛 보석을 따라 작은 별들이 돌아요.", en: "Little stars circle an apricot gem that hangs between two horns." },
+      model: "horn-halo.glb",
+      slot: "halo",
+      rarity: "legendary",
+      effect: { motion: "orbit", spark: "star", colors: [0xff7054, 0xffe797], radius: 0.49 },
+      palette: [5.2, "violet", "teal"],
+    },
+    {
+      id: "devil-little-imp",
+      name: { ko: "꼬마 임프", en: "Little Imp" },
+      description: { ko: "불씨를 안은 꼬마가 씩 웃으면 하트 꼬리 둘레로 불꽃이 춤춰요.", en: "The little imp hugs an ember and grins as flames dance around its heart-shaped tail." },
+      model: "little-imp.glb",
+      slot: "buddy",
+      rarity: "mythic",
+      effect: {
+        motion: "rise",
+        spark: "mote",
+        colors: [0xff856d, 0xffcb79],
+        // 날개와 꼬리까지 잰 반경으로는 임프가 내려올 때 빛의 테두리가 바닥에 닿는다.
+        center: [0, 0.17, -0.24],
+        radius: 0.38,
+        signature: () => import("./imp-flames.js"),
+      },
+      palette: [5.2, "violet", "teal"],
+    },
+  ],
+} satisfies OutfitSet;

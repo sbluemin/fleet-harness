@@ -16,7 +16,7 @@ import type { WorldRegionId } from "../engine/regions/region-contract.js";
 import type { WorldStoreSnapshot } from "../world-store.js";
 import { challengeSpot, destinationAt, destinationFor, type Destination } from "./collection-destinations.js";
 import type { PropText, WorldProp } from "./contract.js";
-import { getPropRecordProgress, getWorldCollectionCost, getWorldOpenSets, getWorldSetProgress, WORLD_PROP_SETS } from "./index.js";
+import { getPropRecordProgress, getPropRiddle, getWorldCollectionCost, getWorldOpenSets, getWorldSetProgress, WORLD_PROP_SETS } from "./index.js";
 import { getSeasonMaterial } from "./season-materials.js";
 
 type ClueState = Pick<WorldStoreSnapshot, "wardrobe" | "collection" | "activityItems" | "activityRecords"
@@ -171,7 +171,7 @@ export function collectionClues(state: ClueState, env: ClueConditions) {
     const home = routes[set.id];
     const unlocked = open.includes(set.id);
     for (const prop of set.props) {
-      if (owned.includes(prop.id)) continue;
+      if (owned.includes(prop.id) || getPropRiddle(prop, state.activityRecords)) continue;
       const step = nextStep(prop, state, env);
       if (!step) continue;
       choices.set(prop.id, step);
