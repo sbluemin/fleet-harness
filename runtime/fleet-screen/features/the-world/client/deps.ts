@@ -1,10 +1,9 @@
 import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
-import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type {
@@ -15,6 +14,7 @@ import type {
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldCommodoreMemoryState,
+  WorldCommodoreRow,
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
@@ -97,23 +97,25 @@ export interface WorldMessageResult {
   readonly error?: string | undefined;
 }
 
-/** 월드는 함대에 하나다. 다른 머신의 사령관을 보는 동안에는 여는 길만 남고, 열면 화면이 월드의 주인에게 옮겨 간다. */
-export interface WorldLeadPort {
-  /** 지금 화면의 서버가 월드의 주인인가. */
-  readonly isHere: () => boolean;
-  /** 주인의 사령관이 사람을 기다리는가. */
+/** 월드는 함대에 하나고, 그 안에는 모든 머신의 사령관이 선다. 화면이 어느 머신을 보든 월드는 그대로다. */
+export interface WorldFleetPort {
+  /** 월드를 열 수 있는가. 대표가 끊겼으면 그 연결 상태를 보이고 `false`를 돌려준다. */
+  readonly open: () => boolean;
+  /** 월드가 직접 읽지 않는 머신에 사람을 기다리는 사령관이 있는가. */
   readonly isWaiting: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
-  /** 화면을 주인에게 옮긴다. 주인이 끊겨 월드를 열 수 없으면 `false`. */
-  readonly go: () => boolean;
+  /** 안쪽이 대표의 월드와 모든 머신의 얼굴·목표를 읽게 감싼다. */
+  readonly Scope: ComponentType<{ readonly children: ReactNode }>;
+  /** 닿는 머신이 다 모였는가. 오래 걸리면 기다리지 않고 참이 된다. */
+  readonly useGathered: () => boolean;
 }
 
 export interface TheWorldCoreDeps {
-  readonly lead?: WorldLeadPort;
+  readonly fleet?: WorldFleetPort;
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
   readonly commodore: CommodoreClientHost;
-  readonly readCommodores: () => readonly ConsoleCommodoreSummary[];
+  readonly readCommodores: () => readonly WorldCommodoreRow[];
   readonly subscribeCommodores: (listener: () => void) => () => void;
   readonly clusters: ObjectiveClusterSource;
   readonly readObjectiveRecords: () => readonly ObjectiveRecord[];
@@ -146,6 +148,7 @@ export interface WorldObjectiveLiveSummary {
 export interface TheWorldBridgeDeps {
   readonly ensureCommodoreTranscript: (commodoreId: string) => void;
   readonly ensureObjectiveTimeline: (rootObjectiveId: string) => void;
+  /** 월드 안의 폴더 이름(`worldTheaterId`)으로 찾는다. */
   readonly readTheaterMetrics: () => Readonly<Record<string, WorldTheaterMetrics>>;
   readonly subscribeTheaterMetrics: (listener: () => void) => () => void;
   readonly isTheaterMetricsLoading: () => boolean;

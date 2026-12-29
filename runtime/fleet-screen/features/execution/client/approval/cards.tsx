@@ -4,6 +4,8 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ApprovalDecision } from "@fleet-console/protocol/foundation/approval/contract";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
 
 import { wordDiff } from "./diff.js";
@@ -20,11 +22,13 @@ export function ignoreApprovalRepeat(event: KeyboardEvent<HTMLElement>): void {
 export function useApprovalAnswer(id: string, onAnswered?: () => void) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<"failed" | "experiment_disabled" | null>(null);
+  // 카드가 그려진 자리의 서버로 답한다. 더 월드에는 여러 머신의 카드가 함께 선다.
+  const server = useOptionalActiveServerStore();
   const answer = (decision: ApprovalDecision) => () => {
     if (pending) return;
     setPending(true);
     setError(null);
-    void answerApproval(id, decision)
+    void answerApproval(id, decision, server)
       .then(() => { onAnswered?.(); })
       .catch((caught: unknown) => setError(caught instanceof Error && caught.message === "experiment_disabled" ? "experiment_disabled" : "failed"))
       .finally(() => setPending(false));
@@ -200,6 +204,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
 }) {
   const t = useT();
   const [pending, setPending] = useState(false);
+  const server = useOptionalActiveServerStore() ?? undefined;
   const left = approvalSecondsLeft(handoff.expiresAt, now);
   const low = left !== undefined && left <= LOW_SECONDS;
   const tabLabel = handoff.tabTitle
@@ -230,6 +235,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
             type="button"
             className="approval-btn"
             onClick={() => {
+              if (server && server !== getActiveServer()) selectActiveServer(server);
               void openBrowserHandoffTab(handoff.spaceId, handoff.tabId);
               onOpenTab?.();
             }}
@@ -243,7 +249,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
               disabled={pending}
               onClick={() => {
                 setPending(true);
-                void extendBrowserHandoff(handoff.spaceId).finally(() => setPending(false));
+                void extendBrowserHandoff(handoff.spaceId, undefined, server).finally(() => setPending(false));
               }}
             >
               {t("approval.browserExtend")}
@@ -255,7 +261,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
             disabled={pending}
             onClick={() => {
               setPending(true);
-              void returnBrowserHandoff(handoff.spaceId, "incomplete")
+              void returnBrowserHandoff(handoff.spaceId, "incomplete", server)
                 .then((ok) => { if (ok) onReturned?.(); })
                 .finally(() => setPending(false));
             }}
@@ -268,7 +274,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
             disabled={pending}
             onClick={() => {
               setPending(true);
-              void returnBrowserHandoff(handoff.spaceId, "completed")
+              void returnBrowserHandoff(handoff.spaceId, "completed", server)
                 .then((ok) => { if (ok) onReturned?.(); })
                 .finally(() => setPending(false));
             }}

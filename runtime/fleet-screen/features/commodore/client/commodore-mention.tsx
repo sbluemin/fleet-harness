@@ -1,3 +1,4 @@
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
 
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -8,8 +9,8 @@ import { getT } from "./i18n/index.js";
 
 const TARGET_PREFIX = "commodore:";
 
-const acceptsMessage = (commodoreId: string) => {
-  const view = readCommodore(commodoreId).view;
+const acceptsMessage = (commodoreId: string, server?: ServerStore) => {
+  const view = readCommodore(commodoreId, server).view;
   return view?.enabled === true && view.boardReady;
 };
 
@@ -58,9 +59,9 @@ function CommodoreMentionMark({ commodoreId }: { readonly commodoreId: string })
 }
 
 /** 고른 사령관에게 보낸다 — 사령관 기록 서랍의 입력과 같은 경로(`commodore/message`)다. */
-export async function messageCommodoreMention(targetId: string, text: string): Promise<void> {
+export async function messageCommodoreMention(targetId: string, text: string, server?: ServerStore): Promise<void> {
   const commodoreId = targetCommodore(targetId);
   // 덱을 연 뒤 보드가 내려갔을 수 있다 — 아는 만큼 먼저 거절한다. 권위는 서버의 거절이다.
-  if (!commodoreId || !acceptsMessage(commodoreId)) throw new Error("mention_target_gone");
-  await messageCommodore(commodoreId, text);
+  if (!commodoreId || !acceptsMessage(commodoreId, server)) throw new Error("mention_target_gone");
+  await messageCommodore(commodoreId, text, undefined, undefined, { server });
 }

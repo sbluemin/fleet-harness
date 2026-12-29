@@ -12,6 +12,10 @@ import {
   isNoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
+import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
+import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
+import { readObjectiveSummaries } from "../../../core/client/src/integration/objective-summaries.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
 
 import { OBJECTIVE_DESCRIPTIONS_CAPABILITY } from "@fleet-console/protocol/api/contract";
 import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
@@ -277,8 +281,19 @@ export { FRESH_SURFACE_ID };
 let installed: ObjectivesClientDeps | null = null;
 let installedCommodore: CommodoreClientHost | null = null;
 
-function listedCommodoreIds(): readonly string[] {
-  return installedCommodore?.ids() ?? [];
+function listedCommodoreIds(store?: ServerStore | null): readonly string[] {
+  return installedCommodore?.ids(store) ?? [];
+}
+
+/** 화면의 서버가 아니면 그 서버로 바로 보낸다. 응답을 기다리는 사이 화면이 옮겨 갈 수 있으니, 보내기 직전에 부른다. */
+function apiFor(api: ClientApiCapability, store: ServerStore | null): ClientApiCapability {
+  return store === null || store === getActiveServer() ? api : apiOfServer(store);
+}
+
+function recordsOf(ctx: ObjectivesClientDeps, store: ServerStore | null): readonly ConsoleObjectiveSummary[] {
+  return store === null || store === getActiveServer()
+    ? ctx.consoleState.getObjectiveRecords({ nested: true })
+    : readObjectiveSummaries({ nested: true }, store);
 }
 
 const RETRY_BASE_MS = 2_000;
@@ -350,9 +365,9 @@ function scheduleRetry(bucket: ObjectivesStateBucket, store: ServerStore | null,
   bucket.retryTimer = setTimeout(() => {
     bucket.retryTimer = null;
     bucket.retryAt = Number.POSITIVE_INFINITY;
-    if (!installed || capturedGeneration !== bucket.generation || resolveStore() !== store) return;
+    if (!installed || capturedGeneration !== bucket.generation || !isServerLive(store)) return;
     if (!isStoreAllowedToRequest(store)) return;
-    bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });
+    bucket.objectiveRecordsSnapshot = recordsOf(installed, store);
     loadRegisteredTheaters(installed.api, store);
     reconcileObjectiveRecords(installed.api, store);
     scheduleRetry(bucket, store);
@@ -392,7 +407,7 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
   for (const id of bucket.describing.keys()) {
     if (active.has(id) || !referenced.has(id)) bucket.describing.delete(id);
   }
-  if (store !== null && isServerBootAuthorized(store) && resolveStore() === store) {
+  if (store !== null && isServerBootAuthorized(store) && isServerLive(store)) {
     const missing = [...referenced].filter((id) => !active.has(id) && !bucket.described.has(id) && !bucket.describing.has(id));
     // 다른 보드가 도착하기를 기다리지 않고 이번 스냅숏의 누락분만 묶는다.
     const batchSize = store.connection.contract.get()?.capabilities.includes(OBJECTIVE_DESCRIPTIONS_CAPABILITY)
@@ -406,7 +421,7 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
 
 async function loadDescriptions(store: ServerStore, bucket: ObjectivesStateBucket, ids: readonly string[]): Promise<void> {
   const generation = bucket.generation;
-  const current = () => generation === bucket.generation && resolveStore() === store && isServerBootAuthorized(store);
+  const current = () => generation === bucket.generation && isServerLive(store) && isServerBootAuthorized(store);
   for (const id of ids) bucket.describing.set(id, ids);
   try {
     const descriptions = await describeObjectives(ids, store);
@@ -489,9 +504,9 @@ function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: Serve
       if (holding) continue;
       const capturedGeneration = bucket.generation;
       bucket.fetching.add(objectiveRecord.id);
-      void post<{ objective: Objective }>(api, "/objective/get", { objectiveId: objectiveRecord.id })
+      void post<{ objective: Objective }>(apiFor(api, store), "/objective/get", { objectiveId: objectiveRecord.id }, undefined, store)
         .then(({ objective }) => {
-          if (capturedGeneration !== bucket.generation || resolveStore() !== store) return;
+          if (capturedGeneration !== bucket.generation || !isServerLive(store)) return;
           const latest = bucket.boards.get(objective.commodoreId) ?? EMPTY;
           // 응답을 기다리는 사이 담당으로 연결됐으면 목표가 아니다.
           if (!objective.archived && !isClosedObjective(bucket, objective.id) && !latest.objectives.some((candidate) => candidate.id === objective.id) && !memberIds(latest.objectives).has(objective.id)) {
@@ -499,7 +514,7 @@ function reconcileObjectiveRecords(api: ClientApiCapability, targetStore?: Serve
           }
         })
         .catch((error: unknown) => {
-          if (capturedGeneration !== bucket.generation || resolveStore() !== store || isConnectionSwitchOrStopError(error)) return;
+          if (capturedGeneration !== bucket.generation || !isServerLive(store) || isConnectionSwitchOrStopError(error)) return;
           // 목표가 없다는 확정 답(404 unknown_objective)만 기억한다 — 401 같은 일시 거절은 세션이 돌아오면 다시 묻는다.
           if (error instanceof Error && error.message === "unknown_objective") bucket.unknownToServer.add(objectiveRecord.id);
           else if (isTransient(error)) noteTransient(bucket, store);
@@ -612,7 +627,7 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   const store = resolveStore(targetStore);
   if (!isStoreAllowedToRequest(store)) return;
   const bucket = getBucket(store);
-  const listed = listedCommodoreIds();
+  const listed = listedCommodoreIds(store);
   for (const id of listed) bucket.prunedOwners.delete(id);
   const ids = [...new Set([...listed, ...bucket.objectiveRecordsSnapshot.map((node) => node.commodoreId)])]
     .filter((id) => Boolean(id) && !bucket.prunedOwners.has(id) && (!allowedOwners || allowedOwners.has(id)));
@@ -625,7 +640,7 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   const [first, ...rest] = ids;
   const capturedGeneration = bucket.generation;
   void (first ? loadBoard(api, first, bucket.refreshAfterReconnect.has(first), store) : Promise.resolve()).then(() => {
-    if (installed?.api !== api || capturedGeneration !== bucket.generation || resolveStore() !== store || bucket.degraded) return;
+    if (installed?.api !== api || capturedGeneration !== bucket.generation || !isServerLive(store) || bucket.degraded) return;
     for (const id of rest) void loadBoard(api, id, bucket.refreshAfterReconnect.has(id), store);
   });
 }
@@ -641,12 +656,12 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
   initialBucket.refreshAfterReconnect.clear();
   initialBucket.degraded = null;
   clearRetryTimer(initialBucket);
-  const offOwnerRemoved = ctx.consoleEvents.subscribe("commodore", (payload) => {
+  const offOwnerRemoved = ctx.consoleEvents.subscribe("commodore", (payload, origin) => {
     const event = payload as { op?: string; commodoreId?: string } | null;
-    if (event?.op === "removed" && typeof event.commodoreId === "string") forgetObjectiveOwner(event.commodoreId);
-  });
-  const offItem = ctx.consoleEvents.subscribe("objectives:objective", (payload) => {
-    const activeStore = resolveStore();
+    if (event?.op === "removed" && typeof event.commodoreId === "string") forgetObjectiveOwner(event.commodoreId, origin);
+  }, { watched: true });
+  const offItem = ctx.consoleEvents.subscribe("objectives:objective", (payload, origin) => {
+    const activeStore = resolveStore(origin);
     const bucket = getBucket(activeStore);
     // 스트림 프레임은 살아 있는 세션에서만 온다.
     noteAlive(activeStore);
@@ -685,20 +700,20 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       }
     }
     upsertObjectiveLocally(event.objective, event.order, activeStore);
-  });
+  }, { watched: true });
   initialBucket.objectiveRecordLocations.clear();
-  const offArchived = ctx.consoleEvents.subscribe("objective:archived", (payload) => {
+  const offArchived = ctx.consoleEvents.subscribe("objective:archived", (payload, origin) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore();
+    const activeStore = resolveStore(origin);
     rememberObjectiveLocation(getBucket(activeStore), objectiveId, "archived");
     forgetObjectiveFollowups(objectiveId, activeStore);
     removeObjectiveLocally(objectiveId, activeStore);
-  });
-  const offRestored = ctx.consoleEvents.subscribe("objective:restored", (payload) => {
+  }, { watched: true });
+  const offRestored = ctx.consoleEvents.subscribe("objective:restored", (payload, origin) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore();
+    const activeStore = resolveStore(origin);
     const bucket = getBucket(activeStore);
     rememberObjectiveLocation(bucket, objectiveId, "active");
     bucket.unknownToServer.delete(objectiveId);
@@ -706,18 +721,18 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (!isStoreAllowedToRequest(activeStore)) return;
     const capturedGeneration = bucket.generation;
     // 부모의 upsert와 자식 복원은 같은 사건열이다. 명시 복원 뒤에만 메타데이터를 다시 읽는다.
-    void post<{ objective: Objective }>(ctx.api, "/objective/get", { objectiveId })
+    void post<{ objective: Objective }>(apiFor(ctx.api, activeStore), "/objective/get", { objectiveId }, undefined, activeStore)
       .then(({ objective }) => {
-        if (capturedGeneration !== bucket.generation || resolveStore() !== activeStore) return;
+        if (capturedGeneration !== bucket.generation || !isServerLive(activeStore)) return;
         upsertObjectiveLocally(objective, undefined, activeStore);
       })
       .catch(() => {});
-  });
+  }, { watched: true });
   // 영구 삭제된 Objective 의 목표는 되살아날 수 없다 — 서버도 같은 때 remove 를 보내지만, 받는 순서와 무관하게 거둔다.
-  const offPurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload) => {
+  const offPurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload, origin) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
     if (typeof objectiveId !== "string") return;
-    const activeStore = resolveStore();
+    const activeStore = resolveStore(origin);
     const bucket = getBucket(activeStore);
     bucket.unknownToServer.delete(objectiveId);
     rememberObjectiveLocation(bucket, objectiveId, "deleted");
@@ -733,15 +748,34 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       noteFinished();
     }
     removeObjectiveLocally(objectiveId, activeStore);
-  });
+  }, { watched: true });
   /**
    * 스트림이 다시 붙었다 — 단절 중의 목표·그룹 사건은 다시 오지 않는다. 이미 읽은 Theater 를 표시해 스냅숏 경로에 맡긴다.
    * 같은 순간의 live 전이 스윕(noteReconnected)은 아직 못 읽은 Theater 를, 이 표시는 이미 읽은 Theater 를 맡으므로 서로 겹치지 않고,
    * 같은 Theater 를 두 길이 함께 부르면 진행 중인 요청 하나를 나눠 쓴다. 확정 실패로 정착시킨 Theater 는 다시 묻지 않는다.
    */
-  const offReconnect = ctx.consoleEvents.onReconnect?.(() => {
-    const activeStore = resolveStore();
+  /** 지켜보는 머신의 Objective 목록과 사령관 목록도 화면의 서버처럼 따라간다. */
+  const followed = new Map<ServerStore, () => void>();
+  const follow = (server: ServerStore) => {
+    if (followed.has(server)) return;
+    const sync = () => {
+      if (server === getActiveServer() || !isServerLive(server)) return;
+      const bucket = getBucket(server);
+      bucket.objectiveRecordsSnapshot = recordsOf(ctx, server);
+      loadRegisteredTheaters(ctx.api, server);
+      reconcileObjectiveRecords(ctx.api, server);
+      notify();
+      describeMissingObjectiveRecords(server);
+    };
+    const offRecords = subscribeServerConsoleState(server, sync);
+    const offList = installedCommodore?.subscribe(sync, server);
+    followed.set(server, () => { offRecords(); offList?.(); });
+    getBucket(server).objectiveRecordsSnapshot = recordsOf(ctx, server);
+  };
+  const offReconnect = ctx.consoleEvents.onReconnect?.((origin) => {
+    const activeStore = resolveStore(origin);
     if (!isStoreAllowedToRequest(activeStore)) return;
+    if (activeStore !== null && activeStore !== getActiveServer()) follow(activeStore);
     const bucket = getBucket(activeStore);
     const capturedGeneration = bucket.generation;
     if (activeStore) referenceModes(activeStore).refresh();
@@ -752,7 +786,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
     const reconnectArchivedIds = new Set<string>();
-    for (const activeId of [ctx.consoleState.getSelectedObjectiveId?.(), ctx.consoleState.getActiveObjectiveId()]) {
+    if (activeStore === null || activeStore === getActiveServer()) for (const activeId of [ctx.consoleState.getSelectedObjectiveId?.(), ctx.consoleState.getActiveObjectiveId()]) {
       if (typeof activeId === "string" && bucket.archivedById.has(activeId)) {
         reconnectArchivedIds.add(activeId);
       }
@@ -763,18 +797,18 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     }
     const cachedArchivedEntries = [...reconnectArchivedIds].map((id) => [id, bucket.archivedById.get(id)!] as const);
     // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
-    void (installedCommodore?.waitForListRefresh?.() ?? Promise.resolve(false)).then((listRefreshed) => {
+    void (installedCommodore?.waitForListRefresh?.(activeStore) ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
         installed !== ctx
         || capturedGeneration !== bucket.generation
         || reconnectGen !== bucket.reconnectGeneration
-        || resolveStore() !== activeStore
+        || !isServerLive(activeStore)
         || !isStoreAllowedToRequest(activeStore)
       ) return;
       bucket.objectiveRecordLocations.clear();
       let liveIds: ReadonlySet<string> | null = null;
       if (listRefreshed) {
-        liveIds = new Set(listedCommodoreIds());
+        liveIds = new Set(listedCommodoreIds(activeStore));
         pruneMissingOwnersInBucket(bucket, liveIds);
       }
       for (const commodoreId of cachedBoardIds) {
@@ -799,7 +833,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
         void loadObjective(objectiveId, activeStore).catch(() => undefined);
       }
     });
-  });
+  }, { watched: true });
   // 활성 Theater 를 먼저 읽고, 그 요청이 끝난 뒤 등록된 나머지 Theater 와 최상위 에이전트 Objective 이 속한 Theater 를 읽는다.
   // 캡션 칩은 표면이 닫혀 있어도, 그리고 그 Theater 가 활성이 아니어도 서야 한다. loadBoard 는 멱등이다.
   const currentObjective = () => ctx.consoleState.getSelectedObjectiveId?.() ?? ctx.consoleState.getActiveObjectiveId() ?? null;
@@ -837,6 +871,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
   });
   return () => {
     offOwnerRemoved(); offItem(); offArchived(); offRestored(); offPurged(); offReconnect?.(); offOwners?.(); offConsole();
+    for (const off of followed.values()) off();
     if (installed === ctx) {
       installed = null;
       installedCommodore = null;
@@ -889,8 +924,8 @@ export function removeObjectiveLocally(objectiveId: string, targetStore?: Server
   }
 }
 
-export function objectivesApi(): ClientApiCapability | null {
-  return installed?.api ?? null;
+export function objectivesApi(targetStore?: ServerStore | null): ClientApiCapability | null {
+  return installed && apiFor(installed.api, resolveStore(targetStore));
 }
 
 /**
@@ -902,7 +937,7 @@ export async function returnPersonHold(objectiveId: string, target: PersonHoldTa
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
   const result = await post<{ objective?: Objective }>(api, "/person-hold/return", { objectiveId, target, ...(annotation.trim() ? { annotation } : {}) });
-  if (result?.objective && resolveStore() === store) applyObjectiveResponse(result.objective, store);
+  if (result?.objective && isServerLive(store)) applyObjectiveResponse(result.objective, store);
 }
 
 /** 다른 곳에서 먼저 끝난 넘김 — 처리는 이미 됐으므로 실패가 아니라 끝났음을 알린다. */
@@ -917,7 +952,7 @@ export async function personHoldEnded(objectiveId: string, target: PersonHoldTar
   if (!api) return false;
   try {
     const { objective } = await post<{ objective: Objective }>(api, "/objective/get", { objectiveId });
-    if (resolveStore() === store) applyObjectiveResponse(objective, store);
+    if (isServerLive(store)) applyObjectiveResponse(objective, store);
     return Boolean(objective.removed) || !livePersonHold(objective, target);
   } catch {
     return false;
@@ -933,11 +968,11 @@ export async function extendObjective(objectiveId: string, language: string, con
   const api = objectivesApi();
   if (!api) throw new Error("objectives_unavailable");
   const result = await post<{ objective?: Objective }>(api, "/objective/extend", { objectiveId, language, context });
-  if (result?.objective && resolveStore() === store) applyObjectiveResponse(result.objective, store);
+  if (result?.objective && isServerLive(store)) applyObjectiveResponse(result.objective, store);
 }
 
-export async function post<T>(api: ClientApiCapability, path: string, body: unknown, clientSendId?: string): Promise<T> {
-  const originatingStore = resolveStore();
+export async function post<T>(api: ClientApiCapability, path: string, body: unknown, clientSendId?: string, targetStore?: ServerStore | null): Promise<T> {
+  const originatingStore = resolveStore(targetStore);
   let response: Response;
   try {
     // 구형 서버가 엄격히 검사하는 본문은 바꾸지 않는다.
@@ -950,14 +985,14 @@ export async function post<T>(api: ClientApiCapability, path: string, body: unkn
     const code = apiErrorCode(error);
     const failure = code === null ? error : Object.assign(new Error(code), { status: (error as { status: number }).status });
     // 확정 거절도 서버가 인가한 뒤의 답이다 — 세션은 살아 있다. 게이트가 확정 실패한 탐침 뒤에 서 있지 않게 한다.
-    if (!isConnectionSwitchOrStopError(error) && !isTransient(failure) && resolveStore() === originatingStore) {
+    if (!isConnectionSwitchOrStopError(error) && !isTransient(failure) && isServerLive(originatingStore)) {
       noteAlive(originatingStore);
     }
     throw failure;
   }
   const payload = await response.json().catch(() => null) as (T & { error?: string }) | null;
   if (!response.ok) throw Object.assign(new Error(payload?.error ?? `http_${response.status}`), { status: response.status });
-  if (resolveStore() === originatingStore) noteAlive(originatingStore);
+  if (isServerLive(originatingStore)) noteAlive(originatingStore);
   return payload as T;
 }
 
@@ -1008,8 +1043,8 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     notify();
   };
   const capturedGeneration = bucket.generation;
-  const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
-  const task = post<{ objectives: Objective[]; launch: { available: boolean } }>(api, "/state", { commodoreId })
+  const isCurrent = () => capturedGeneration === bucket.generation && isServerLive(originatingStore);
+  const task = post<{ objectives: Objective[]; launch: { available: boolean } }>(apiFor(api, originatingStore), "/state", { commodoreId }, undefined, originatingStore)
     .then((state) => {
       if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       // 200 인데 모양이 다르면 확정 실패다 — 다시 물어도 같은 답이 온다.
@@ -1019,7 +1054,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
       setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id)), loaded: true, launchAvailable: state.launch.available }, originatingStore);
       // 읽는 사이 생긴 Objective 도 목표로 — 스냅숏 기준으로 한 번 맞춘다.
       if (installed) {
-        bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });
+        bucket.objectiveRecordsSnapshot = recordsOf(installed, originatingStore);
         reconcileObjectiveRecords(installed.api, originatingStore);
       }
     }, (error: unknown) => {
@@ -1032,7 +1067,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
       if (capturedGeneration !== bucket.generation) return;
       if (bucket.inflight.get(commodoreId) === task) bucket.inflight.delete(commodoreId);
       // 아직 미룬 Theater 가 남았으면 그 기한에 다시 깨운다 — 더 이른 예약(게이트가 내려간 스윕 등)은 그대로 둔다.
-      if (installed && resolveStore() === originatingStore) scheduleRetry(bucket, originatingStore);
+      if (installed && isServerLive(originatingStore)) scheduleRetry(bucket, originatingStore);
     });
   bucket.inflight.set(commodoreId, task);
   return task;
@@ -1076,8 +1111,8 @@ export function loadFinishedObjectives(commodoreId: string, targetStore?: Server
   bucket.finishedFailed.delete(commodoreId);
   noteFinished();
   const capturedGeneration = bucket.generation;
-  const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
-  void post<{ objectives: Objective[] }>(api, "/finished", { commodoreId })
+  const isCurrent = () => capturedGeneration === bucket.generation && isServerLive(originatingStore);
+  void post<{ objectives: Objective[] }>(apiFor(api, originatingStore), "/finished", { commodoreId }, undefined, originatingStore)
     .then((result) => {
       if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       if (!Array.isArray(result?.objectives)) throw new Error("finished_unreadable");
@@ -1092,7 +1127,7 @@ export function loadFinishedObjectives(commodoreId: string, targetStore?: Server
     .finally(() => {
       if (capturedGeneration !== bucket.generation) return;
       bucket.finishedInflight.delete(commodoreId);
-      if (resolveStore() === originatingStore) {
+      if (isServerLive(originatingStore)) {
         noteFinished();
         if (bucket.finishedDirty.delete(commodoreId)) loadFinishedObjectives(commodoreId, originatingStore);
       }
@@ -1166,8 +1201,8 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
   const api = objectivesApi();
   if (!api) return Promise.reject(new Error("console_unavailable"));
   const capturedGeneration = bucket.generation;
-  const task = post<{ objective: Objective }>(api, "/objective/get", { objectiveId }).then(({ objective }) => {
-    if (capturedGeneration !== bucket.generation || resolveStore() !== originatingStore) return objective;
+  const task = post<{ objective: Objective }>(apiFor(api, originatingStore), "/objective/get", { objectiveId }, undefined, originatingStore).then(({ objective }) => {
+    if (capturedGeneration !== bucket.generation || !isServerLive(originatingStore)) return objective;
     if (bucket.removedOwners.has(objective.commodoreId)) throw new Error("unknown_objective");
     if (objective.removed) {
       if (forgetArchivedObjectiveInBucket(bucket, objective.id)) {
@@ -1190,7 +1225,7 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
   }).catch((error: unknown) => {
     if (
       capturedGeneration === bucket.generation
-      && resolveStore() === originatingStore
+      && isServerLive(originatingStore)
       && error instanceof Error
       && (error.message === "unknown_objective" || error.message === "objective_removed")
     ) {
@@ -1426,7 +1461,8 @@ export function activeObjectiveId(): string | null {
 }
 
 /** 런타임 축의 신뢰도 — `ready` 가 아니면 요약 활동은 관측이 아니라 폴백이다. 구버전 호스트는 `ready` 로 읽는다. */
-export function runtimeHydration(): ObjectiveRuntimeHydration {
+export function runtimeHydration(targetStore?: ServerStore | null): ObjectiveRuntimeHydration {
+  if (targetStore && targetStore !== getActiveServer()) return getServerConsoleState(targetStore).objectiveRecordRuntimeHydration;
   return installed?.consoleState.getObjectiveRuntimeHydration?.() ?? "ready";
 }
 
@@ -1483,7 +1519,7 @@ objectivesBucket.subscribeActive((store, reason, previousStore) => {
   if (reason === "initial") return;
   if (previousStore !== null && previousStore !== store) {
     const prevBucket = objectivesBucket.peek(previousStore);
-    if (prevBucket) clearRetryTimer(prevBucket);
+    if (prevBucket && !isServerLive(previousStore)) clearRetryTimer(prevBucket);
   }
   const bucket = getBucket(store);
   if (installed && store && isServerBootAuthorized(store)) {

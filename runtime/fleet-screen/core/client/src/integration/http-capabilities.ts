@@ -4,7 +4,7 @@ import {
   getBoundActiveServerAccess,
   type ActiveServerAccess,
 } from "../runtime/server-bucket.js";
-import { NoActiveConnectionError } from "../runtime/server-store.js";
+import { NoActiveConnectionError, type ServerStore } from "../runtime/server-store.js";
 import type { ServerEventStream } from "../../../../slots/index.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
@@ -183,6 +183,18 @@ export function createClientCapabilities(
   };
 }
 
+
+const serverApis = new WeakMap<ServerStore, ConsoleClientCapabilities["api"]>();
+
+/** 화면의 서버가 무엇이든 이 서버로 보내는 요청. */
+export function apiOfServer(server: ServerStore): ConsoleClientCapabilities["api"] {
+  let api = serverApis.get(server);
+  if (!api) {
+    api = createClientCapabilities(undefined, { ...getBoundActiveServerAccess(), active: () => server, subscribeActive: () => () => undefined }).api;
+    serverApis.set(server, api);
+  }
+  return api;
+}
 
 async function assertSafeResponse(response: Response): Promise<Response> {
   if (!response.ok) {

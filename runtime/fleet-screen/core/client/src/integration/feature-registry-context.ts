@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { ServerStore } from "../runtime/server-store.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 import type { createObjectivesClient } from "../../../../features/objectives/client/index.js";
 import type { CommodoreClientHost } from "../../../../features/commodore/shared/contracts/client.js";
@@ -93,22 +94,28 @@ export function combineClusterSources(
   if (sources.length === 0) return EMPTY_CLUSTER_SOURCE;
   // 다른 묶음이 바뀌어도 같은 공급자의 같은 묶음은 호스트 id를 붙인 뒤에도 참조를 유지한다.
   const scoped = sources.map(() => new WeakMap<ObjectiveCluster, ObjectiveCluster>());
-  let seen: readonly (readonly ObjectiveCluster[])[] = [];
-  let combined: readonly ObjectiveCluster[] = NO_CLUSTERS;
+  // 서버마다 따로 기억한다. 더 월드가 여러 머신의 묶음을 번갈아 읽어도 서로의 결과를 밀어내지 않는다.
+  type Memo = { seen: readonly (readonly ObjectiveCluster[])[]; combined: readonly ObjectiveCluster[] };
+  const createMemo = (): Memo => ({ seen: [], combined: NO_CLUSTERS });
+  const active = createMemo();
+  const byServer = new WeakMap<ServerStore, Memo>();
   return {
-    subscribe: (listener) => {
+    subscribe: (listener, server) => {
       const offs = sources.map(({ source }) => {
-        try { return source.subscribe(listener); } catch { return () => undefined; }
+        try { return source.subscribe(listener, server); } catch { return () => undefined; }
       });
       return () => { for (const off of offs) off(); };
     },
-    get: () => {
+    get: (server) => {
+      let memo = server ? byServer.get(server) : active;
+      if (!memo) byServer.set(server!, memo = createMemo());
+      const { seen } = memo;
       const current = sources.map(({ source }) => {
-        try { return source.get(); } catch { return NO_CLUSTERS; }
+        try { return source.get(server); } catch { return NO_CLUSTERS; }
       });
-      if (current.length === seen.length && current.every((list, index) => list === seen[index])) return combined;
-      seen = current;
-      combined = current.flatMap((list, index) => list.map((cluster) => {
+      if (current.length === seen.length && current.every((list, index) => list === seen[index])) return memo.combined;
+      memo.seen = current;
+      memo.combined = current.flatMap((list, index) => list.map((cluster) => {
         const cache = scoped[index]!;
         const hit = cache.get(cluster);
         if (hit) return hit;
@@ -116,7 +123,7 @@ export function combineClusterSources(
         cache.set(cluster, named);
         return named;
       }));
-      return combined;
+      return memo.combined;
     },
   };
 }

@@ -668,14 +668,6 @@ export function restoreCommandBoardFromWorld(targetServer?: ServerStore | null):
 export function clearCommandBoardWorldReturn(targetServer?: ServerStore | null): void {
   const bucket = resolveBucket(targetServer);
   bucket.suspendedForWorld = false;
-  for (const listener of worldReturnListeners) listener();
-}
-
-const worldReturnListeners: (() => void)[] = [];
-
-/** 월드에서 갈 곳을 정해 나올 때 알린다. 돌아갈 길을 따로 기억하는 쪽도 함께 비운다. */
-export function onCommandBoardWorldReturnCleared(listener: () => void): void {
-  worldReturnListeners.push(listener);
 }
 
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {

@@ -37,6 +37,7 @@ import {
   type WorldWarRoomTab,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
+import { rawTheaterId } from "../../shared/world-types.js";
 import type {
   TheWorldClientDeps,
   WorldSurfaceCommodoreInboxHandler,
@@ -5334,8 +5335,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           : "아래 극장을 지정해 새 목표만 등록해 줘(아직 착수하지 말고 대기).");
     const lines = [
       lang === "en"
-        ? `[District Quick Order] ${input.districtLabel} (theaterId: ${input.theaterId})`
-        : `[구역 빠른 목표 발주] ${input.districtLabel} (theaterId: ${input.theaterId})`,
+        ? `[District Quick Order] ${input.districtLabel} (theaterId: ${rawTheaterId(input.theaterId)})`
+        : `[구역 빠른 목표 발주] ${input.districtLabel} (theaterId: ${rawTheaterId(input.theaterId)})`,
       lang === "en" ? `Title: ${input.title}` : `제목: ${input.title}`,
       ...(input.brief ? [lang === "en" ? `Brief: ${input.brief}` : `내용: ${input.brief}`] : []),
       modeLine,

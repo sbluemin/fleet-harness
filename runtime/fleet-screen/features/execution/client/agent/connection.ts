@@ -6,6 +6,9 @@ import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
+import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { setObjectiveRuntime, setObjectiveRuntimeHydration } from "../../../../core/client/src/integration/store.js";
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";
 import { fetchAgentState, fetchSessions } from "./api.js";
@@ -222,6 +225,26 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     }
   };
 
+  // 지켜보는 머신(더 월드)의 세션도 받아 적는다. 화면의 서버는 위의 스트림이 맡으므로 여기서는 건너뛴다.
+  const mirror = (event: "session:updated" | "session:attention") => subscribeLiveConsoleChannel(event, (payload, store) => {
+    if (disposed || store === getActiveServer()) return;
+    const interpreted = interpretAgentSessionFrame({ event, data: JSON.stringify(payload) });
+    if (!interpreted) return;
+    applySessionUpdate(interpreted.session, store);
+    if (interpreted.kind === "session") applyRuntime(options, interpreted.session.sessionId, sessionRuntime(interpreted.session), store);
+    else if (interpreted.reason !== "idle_prompt") applyRuntime(options, interpreted.session.sessionId, sessionRuntime({ ...interpreted.session, attentionPending: true }), store);
+  });
+  const offMirrors = [
+    mirror("session:updated"),
+    mirror("session:attention"),
+    subscribeLiveConsoleReconnect((store) => {
+      if (disposed || store === getActiveServer()) return;
+      void resyncSnapshots(new AbortController().signal, options, store)
+        .then(() => { if (store !== getActiveServer()) setObjectiveRuntimeHydration("ready", undefined, store); })
+        .catch(() => undefined);
+    }),
+  ];
+
   // 정식 활성 서버 변화("initial" | "switch" | "reopened")를 직접 구독해 초기 연결과
   // A→B→A 전환·재개방 뒤에도 이전 스트림을 닫고 새 활성 서버의 통합 이벤트 스트림을 구독해 스냅숏을 맞춘다.
   const unsubscribeActiveServer = subscribeActiveServer((store) => {
@@ -232,6 +255,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     if (disposed) return;
     disposed = true;
     unsubscribeActiveServer();
+    for (const off of offMirrors) off();
     unbindStore();
   };
 }
@@ -261,8 +285,10 @@ export function applyRuntime(
   const activity: ObjectiveActivity | "dormant" = state.lifecycle === "dormant" ? "dormant" : state.activity;
   const activityMap = lastActivityBucket.current(targetStore);
   const previous = activityMap.get(sessionId);
-  options.runtime.set(sessionId, state);
   activityMap.set(sessionId, activity);
+  // 보고 있지 않은 머신은 상태만 받아 적는다. 알림은 화면의 서버의 것이다.
+  if (targetStore && targetStore !== getActiveServer()) { setObjectiveRuntime(sessionId, state, targetStore); return; }
+  options.runtime.set(sessionId, state);
   if (previous === activity) return;
   const t = getT(currentTerminalLocale());
   if (activity === "awaiting") {
@@ -281,6 +307,7 @@ async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOpti
     fetchAgentState(signal, targetStore),
     fetchSessions(signal, targetStore),
   ]);
+  if (!isServerLive(targetStore)) return;
   hydrateAgentClis(agentClis, targetStore);
   hydrateSessions(sessions, targetStore);
   const liveIds = new Set(sessions.map((session) => session.sessionId));

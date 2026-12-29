@@ -7,6 +7,7 @@ import type {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { RoutineSchedule } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
@@ -281,6 +282,8 @@ export interface WorldDispatchFlag {
 /** 사령관별 마을(Village) — 배정된 Theater 구역들의 집합. */
 export interface WorldVillageSpec {
   readonly id: string;
+  /** 사령관이 사는 머신이 끊겼을 때 그 머신의 이름. 마을은 그대로 두고 흐리게만 보인다. */
+  readonly offlineMachine?: string | undefined;
   readonly commodoreId: string;
   readonly label: string;
   readonly tone: IdentityTone;
@@ -667,6 +670,23 @@ export interface WorldQuestBoardData {
   readonly trophyHall?: WorldTrophyHallData | undefined;
 }
 
+/** 사령관이 사는 머신. 대표의 사령관에는 없다. */
+export interface WorldMachineRef {
+  readonly id: string;
+  readonly label: string;
+  /** 지금 이어져 있지 않다. 마을과 사령관은 남고 상태만 거둔다. */
+  readonly offline: boolean;
+}
+
+export type WorldCommodoreRow = ConsoleCommodoreSummary & { readonly machine?: WorldMachineRef };
+
+/**
+ * 월드 안에서 폴더를 가르는 이름. 서버의 `theaterId`는 경로에서 나와 머신끼리 같을 수 있다.
+ * 대표의 폴더는 서버의 id 그대로다. 서버로 보낼 때는 `rawTheaterId`로 되돌린다.
+ */
+export const worldTheaterId = (theaterId: string, machine: WorldMachineRef | undefined): string => machine ? `${theaterId}@${machine.id}` : theaterId;
+export const rawTheaterId = (theaterId: string): string => theaterId.split("@", 1)[0]!;
+
 export interface WorldActorSpec extends WorldActorAppearance {
   readonly id: string;
   readonly role: MongleRole;
@@ -697,6 +717,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly modelTitle?: string | undefined;
   readonly theaterLabels?: readonly string[] | undefined;
   readonly askCount?: number | undefined;
+  /** 사령관이 사는 머신이 끊겼을 때 그 머신의 이름. */
+  readonly offlineMachine?: string | undefined;
   readonly summaryLines: readonly string[];
 }
 

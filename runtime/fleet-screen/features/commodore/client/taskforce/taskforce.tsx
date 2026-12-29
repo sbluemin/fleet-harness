@@ -1,3 +1,4 @@
+import { getFleetMachines } from "../../../../core/client/src/runtime/fleet-lead.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
@@ -376,6 +377,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
             onClose={() => setPicking(false)}
           />
         ) : null}
+        {getFleetMachines().length > 1 ? <small>{t("taskforce.oneMachine")}</small> : null}
       </fieldset>
       <label>{t("taskforce.name")}<input required maxLength={MAX_TASKFORCE_NAME} value={name} placeholder={t("taskforce.namePlaceholder")} onChange={(event) => { setEditedName(true); setName(event.target.value); }} /></label>
       <div className="taskforce-create-mode" role="group" aria-label={t("taskforce.createMode")}>

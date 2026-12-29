@@ -1,5 +1,5 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
-import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeConsoleChannel, subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
@@ -257,8 +257,7 @@ export function noteEndedDecision(key: string, withdrawn: boolean, targetStore?:
 export function installApprovals(): () => void {
   if (installed) return () => {};
   installed = true;
-  const stopState = subscribeConsoleChannel(APPROVAL_CHANNEL, (payload) => {
-    const store = getActiveServer();
+  const stopState = subscribeLiveConsoleChannel(APPROVAL_CHANNEL, (payload, store) => {
     const bucket = getBucket(store);
     bucket.streamed = true;
     bucket.fetchGeneration += 1;
@@ -269,8 +268,7 @@ export function installApprovals(): () => void {
     if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>, getActiveServer());
   });
   // 비활성·단절 중 전역 채널에서 놓친 승인 변경을 재연결 알림 한 길로 다시 맞춘다.
-  const stopReconnect = subscribeConsoleReconnect(() => {
-    const store = getActiveServer();
+  const stopReconnect = subscribeLiveConsoleReconnect((store) => {
     const bucket = getBucket(store);
     if (bucket.initialActivationFetch) {
       bucket.initialActivationFetch = false;

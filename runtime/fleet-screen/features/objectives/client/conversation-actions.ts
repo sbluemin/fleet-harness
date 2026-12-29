@@ -5,20 +5,22 @@ import { objectiveBoardActions } from "./board-actions.js";
 import { post as postCommodore } from "../../commodore/client/request.js";
 import { commodoreLanguage } from "./board-commodore.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { messageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { objectivesApi, post } from "./objectives-state.js";
 
 /**
  * 사람용 보드 라우트를 공유한다. 컴포넌트가 보드/세션 상태를 직접 고쳐 성공을 만들지 않는다.
  * 보드 동작(`board`)은 지금 상태의 제안 칩이다 — 칩은 이 목표 값으로 서고, 실행은 그때의 보드를 다시 읽는다.
+ * 요청은 `server`(그 목표가 사는 머신)로만 간다. 누르는 사이 화면이 다른 머신으로 옮겨 가도 따라가지 않는다.
  */
-export function objectiveConversationActions(objective: Objective): GroupConversationActions {
+export function objectiveConversationActions(objective: Objective, server: ServerStore | null = getActiveServer()): GroupConversationActions {
   const request = <T>(path: string, input: Record<string, unknown>, clientSendId?: string) => {
-    const api = objectivesApi();
+    const api = objectivesApi(server);
     if (!api) return Promise.reject(new Error("objectives_unavailable"));
     const body = { ...input, language: commodoreLanguage() ?? "en" };
-    const delivery = clientSendId && messageDelivery(getActiveServer(), "group:" + objective.id);
-    return delivery ? delivery.post<T>("/objectives" + path, body, clientSendId) : post<T>(api, path, body, clientSendId);
+    const delivery = clientSendId && messageDelivery(server, "group:" + objective.id);
+    return delivery ? delivery.post<T>("/objectives" + path, body, clientSendId) : post<T>(api, path, body, clientSendId, server);
   };
   return {
     commodoreId: objective.commodoreId,
@@ -26,7 +28,7 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
       const refsPayload = contextReferences && contextReferences.length > 0 ? { contextReferences } : {};
       if (target.kind === "commodore") {
         // 그 목표를 소유한 사령관에게 보낸다 — 사령관 라우트(`/commodore/message`)이고 목표 라우트 밑이 아니다. Theater 에서 주인을 찾지 않는다.
-        const api = objectivesApi();
+        const api = objectivesApi(server);
         if (!api) throw new Error("objectives_unavailable");
         const wireRefs = contextReferences?.length
           ? contextReferences.map(({ kind, id }) => ({ kind, id }))
@@ -43,7 +45,7 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
           ...(wireRefs.length ? { references: wireRefs } : {}),
           language: commodoreLanguage() ?? "en",
         };
-        const delivery = clientSendId && messageDelivery(getActiveServer(), "group:" + objective.id);
+        const delivery = clientSendId && messageDelivery(server, "group:" + objective.id);
         if (delivery) await delivery.post("/commodore/message", body, clientSendId);
         else await postCommodore(api, "/commodore/message", body);
         return { targets: [{ targetId: `commodore:${objective.commodoreId}`, outcome: "sent" }] };

@@ -4,6 +4,8 @@ import { useOptionalActiveServerStore } from "../../../../core/client/src/runtim
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { apiOfServer } from "../../../../core/client/src/integration/http-capabilities.js";
+import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
 import { noteSentBubbleEcho } from "../../../execution/client/composer-primitives/sent-bubble.js";
@@ -204,14 +206,16 @@ function readBucketTaskforce(bucket: TaskforcesBucket, id: string): Snapshot {
   return bucket.snapshots.get(id) ?? EMPTY;
 }
 
-export const subscribeTaskforces = (listener: () => void): (() => void) => {
+/** `targetServer`를 주면 화면의 서버가 무엇이든 그 서버의 목록이 바뀔 때 부른다. */
+export const subscribeTaskforces = (listener: () => void, targetServer?: ServerStore): (() => void) => {
   ensureConsoleSwitchWatcher();
-  activeListeners.add(listener);
-  return () => { activeListeners.delete(listener); };
+  const target = targetServer ? resolveBucket(targetServer).bucket.listeners : activeListeners;
+  target.add(listener);
+  return () => { target.delete(listener); };
 };
 export const readTaskforces = (targetServer?: ServerStore | null): readonly TaskforceSummary[] => resolveBucket(targetServer).bucket.summaries;
-export const wasTaskforceRemoved = (id: string): boolean => resolveBucket().bucket.removed.has(id);
-export const readTaskforce = (id: string): Snapshot => readBucketTaskforce(resolveBucket().bucket, id);
+export const wasTaskforceRemoved = (id: string, targetServer?: ServerStore | null): boolean => resolveBucket(targetServer).bucket.removed.has(id);
+export const readTaskforce = (id: string, targetServer?: ServerStore | null): Snapshot => readBucketTaskforce(resolveBucket(targetServer).bucket, id);
 export function readTaskforceCursor(id: string, targetServer?: ServerStore | null): TaskforceReadCursor | undefined {
   const { bucket, server } = resolveBucket(targetServer ?? undefined);
   ensureCursorsHydrated(bucket, server);
@@ -411,9 +415,10 @@ function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, i
   for (const listener of [...taskforceRemovedListeners]) listener(id, server);
 }
 
-async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown, clientSendId?: string): Promise<T> {
+async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown, clientSendId?: string, server: ServerStore | null = getActiveServer()): Promise<T> {
   if (!deps) throw new Error("taskforce_unavailable");
-  return post<T>(deps.api, TASKFORCE_ROUTE_NAMES[route], body, undefined, clientSendId);
+  const api = server === null || server === getActiveServer() ? deps.api : apiOfServer(server);
+  return post<T>(api, TASKFORCE_ROUTE_NAMES[route], body, undefined, clientSendId);
 }
 
 export async function taskforceRequest<T>(route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
@@ -423,14 +428,14 @@ export async function taskforceRequest<T>(route: keyof typeof TASKFORCE_ROUTE_NA
 export function refreshTaskforces(targetServer?: ServerStore | null): Promise<void> {
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return Promise.resolve();
-  if (server !== null && (server.connection.status.get() !== "open" || getActiveServer() !== server)) return Promise.resolve();
+  if (server !== null && (server.connection.status.get() !== "open" || !isServerLive(server))) return Promise.resolve();
   if (bucket.refreshFlight) return bucket.refreshFlight;
   const owner = installedDeps;
   const run = async () => {
     for (;;) {
       const started = bucket.version;
-      const result = await taskforceRequestWithDeps<{ taskforces: readonly TaskforceSummary[] }>(owner, "list", {});
-      if (bucket.disposed || installedDeps !== owner) return;
+      const result = await taskforceRequestWithDeps<{ taskforces: readonly TaskforceSummary[] }>(owner, "list", {}, undefined, server);
+      if (bucket.disposed || installedDeps !== owner || !isServerLive(server)) return;
       // 읽는 동안 도착한 실시간 갱신을 오래된 목록으로 지우지 않고 다시 읽는다.
       if (started !== bucket.version) continue;
       bucket.summaries = result.taskforces.filter((row) => !bucket.removed.has(row.id));
@@ -460,7 +465,7 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
   const oldState = readBucketTaskforce(bucket, id).state;
   const oldJudging = readBucketTaskforce(bucket, id).judging;
   const before = older ? readBucketTaskforce(bucket, id).entries[0]?.seq : undefined;
-  const run = taskforceRequestWithDeps<ReadResult>(owner, "read", { taskforceId: id, ...(before !== undefined ? { before } : {}) })
+  const run = taskforceRequestWithDeps<ReadResult>(owner, "read", { taskforceId: id, ...(before !== undefined ? { before } : {}) }, undefined, server)
     .then((result) => {
       if (bucket.disposed || installedDeps !== owner || bucket.removed.has(id)) return;
       const current = readBucketTaskforce(bucket, id);
@@ -519,9 +524,9 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
   const initial = resolveBucket();
   emitBucket(initial.bucket, initial.server);
   void refreshTaskforces(initial.server).catch(() => {});
-  const off = next.consoleEvents.subscribe("commodore", (payload) => {
+  const off = next.consoleEvents.subscribe("commodore", (payload, origin) => {
     if (installedDeps !== next) return;
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(origin);
     if (bucket.disposed) return;
     const event = payload as TaskforceEvent | null;
     if (!event?.op?.startsWith("taskforce-")) return;
@@ -534,10 +539,10 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     if (event.op === "taskforce-removed") forgetTaskforce(bucket, server, id);
     if (event.op === "taskforce-judging") rememberJudging(bucket, event);
     emitBucket(bucket, server);
-  });
-  const offReconnect = next.consoleEvents.onReconnect?.(() => {
+  }, { watched: true });
+  const offReconnect = next.consoleEvents.onReconnect?.((origin) => {
     if (installedDeps !== next) return;
-    const { bucket, server } = resolveBucket();
+    const { bucket, server } = resolveBucket(origin);
     if (bucket.disposed) return;
     for (const [id, snapshot] of bucket.snapshots) {
       bucket.snapshots.set(id, { ...snapshot, judging: [], reviewing: [], outcomes: EMPTY_OUTCOMES, judgingAt: -1 });
@@ -545,7 +550,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     }
     emitBucket(bucket, server);
     void refreshTaskforces(server).catch(() => {});
-  });
+  }, { watched: true });
   return () => {
     off();
     offReconnect?.();

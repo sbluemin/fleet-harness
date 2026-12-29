@@ -1,3 +1,4 @@
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
@@ -189,9 +190,10 @@ export interface ObjectiveClusterRowMarkToggle {
 }
 
 
+/** `server`를 생략하면 화면의 서버다. 주면 보고 있지 않은 머신의 묶음을 읽는다. */
 export interface ObjectiveClusterSource {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => readonly ObjectiveCluster[];
+  readonly subscribe: (listener: () => void, server?: ServerStore) => () => void;
+  readonly get: (server?: ServerStore) => readonly ObjectiveCluster[];
 }
 
 /**

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { openConsoleMenu } from "./console-menu.js";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   UNIFIED_SIDEBAR_HOME,
@@ -10,11 +11,15 @@ import {
 
 import { ADMIRAL_DEFAULT_COORDINATES, EMPTY_ADMIRAL_RUN_TOTALS } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { openAdmiralConversation, readAdmiralSnapshot } from "../features/admiral/client/admiral-state.js";
-import { getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds } from "../features/the-world/client/world-store.js";
+import { equipWorldProp, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWorlds } from "../features/the-world/client/world-store.js";
 import type { ManagedServerState, MountScreen, ServerSetupControls, ServerSetupJob } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { setConnectionState } from "../core/client/src/integration/store.js";
+import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
+import { MachineStage, readFleetCommodores, sendToWorldCommodore } from "../core/client/src/integration/world-fleet.js";
+import { isServerWatched } from "../core/client/src/runtime/server-watch.js";
+import { stopCommodore } from "../features/commodore/client/commodore-state.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
@@ -23,7 +28,7 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
-import { refreshCommodoreList } from "../features/commodore/client/commodore-list.js";
+import { refreshCommodoreList, serverOfCommodore } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
 import { openWholeCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
@@ -36,6 +41,7 @@ const HOME_OBJECTIVE_ID = "11111111-3333-4111-8111-111111111111";
 
 const REMOTE_MACHINE_ID = "rec-macos-27-shared";
 const REMOTE_COMMODORE_ID = "22222222-1111-4222-8222-222222222222";
+const GONE_COMMODORE_ID = "55555555-1111-4222-8222-555555555555";
 const REMOTE_THEATER_ID = "22222222-2222-4222-8222-222222222222";
 const REMOTE_OBJECTIVE_ID = "22222222-3333-4222-8222-222222222222";
 
@@ -238,6 +244,10 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
             routines: [],
           },
         }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/world") {
+        const { commodoreId, ...world } = JSON.parse(body) as { commodoreId: string };
+        return new Response(JSON.stringify({ commodoreId, state: { world }, changed: true }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/cli-status") {
         return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
@@ -1570,9 +1580,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { home.connection.emitEvent("admiral", JSON.stringify({ op: "transcript", entry: { kind: "text", seq: 2, at: 2, text: "News from home" } })); });
     expect(says()).toBe("Home Admiral here,News from home");
 
-    // 2) The row opens the home World. Leaving it returns to the SSH Commodore.
+    // 2) The row opens the home World over the SSH Commodore. The screen stays on that machine, before and after.
     act(() => { portal()!.click(); });
-    expect(active()).toBe("home");
+    expect(active()).toBe("ssh-box");
     expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
     await act(async () => { suspendTheWorld(); });
     await flushUi(100);
@@ -1602,6 +1612,105 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(active()).toBe("ssh-box");
     expect(root.querySelector(".companion-admiral.has-partner")).not.toBeNull();
     expect(says()).toContain("Home Admiral here");
+    act(() => { unloadAllTheWorlds(); });
+  });
+
+  it("stands every machine's Commodores in one World, keeps it open across machines, and sends each word to the machine its Commodore lives on", async () => {
+    const seed = { theWorld: true, admiralSays: "Hello" } as const;
+    const home = makeFakeServer({ ...seed, id: "home", kind: "home", label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }] });
+    // Folder ids come from paths, so two machines can hand out the same one.
+    const ssh = makeFakeServer({ id: "ssh-box", kind: "remote", accessPath: "ssh", label: "build-box",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "SSH Commodore", theaterId: HOME_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }] });
+    const other = makeFakeServer({ ...seed, id: REMOTE_MACHINE_ID, kind: "remote", accessPath: "remote", label: "Studio Mac",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
+    // Drops while only its sidebar roster is known.
+    const gone = makeFakeServer({ id: "gone-box", kind: "remote", accessPath: "ssh", label: "gone-box",
+      commodores: [{ id: GONE_COMMODORE_ID, name: "Gone Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }] });
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, ssh.connection, gone.connection, other.connection], home: home.connection,
+      withWindow: true, withManage: true, withManaged: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+    });
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => { testMount = mountScreenForTest(root, bundle.slots); activeHandle = testMount; });
+    await flushUi(500);
+    act(() => { gone.connection.status.set("closed"); });
+    const servers = { home, ssh, other };
+    const active = () => testMount.servers.activeId.get();
+    const row = (id: string) => root.querySelector<HTMLElement>(`[data-commodore-id="${id}"] button`)!;
+    const sent = (path: string) => Object.entries(servers).flatMap(([name, { captured }]) => captured.filter((request) => request.path === path).map(() => name));
+    const world = readFleetCommodores;
+    const { commodore } = await loadFeatureRegistry();
+    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
+
+    // Opening the World gathers this fleet's machines, home first, and never another fleet's.
+    act(() => { root.querySelector<HTMLButtonElement>(".the-world-portal-btn")!.click(); });
+    await flushUi(1_200);
+    expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, false], [GONE_COMMODORE_ID, true]]);
+    expect(serverOfCommodore(GONE_COMMODORE_ID)?.id).toBe("gone-box");
+    expect(active()).toBe("home");
+
+    // Going back and forth never takes the World down, nor moves the list under the pointer.
+    const list = root.querySelector<HTMLElement>(".objective-records-side-bar-chips")!;
+    list.scrollTop = 120;
+    for (const id of [WSL_COMMODORE_ID, HOME_COMMODORE_ID, WSL_COMMODORE_ID]) act(() => { row(id).click(); });
+    await flushUi(300);
+    expect(list.scrollTop).toBe(120);
+    expect(getWorldStoreSnapshot().lifecycle).not.toBe("suspended");
+
+    // A word, a stop and an approval reach their own machine, whichever machine the screen is on or moves to meanwhile.
+    const approve = (id: string) => JSON.stringify({ requests: [{ id, type: "commodore.description", status: "pending", createdAt: 1, payload: {} }] });
+    act(() => { home.connection.emitEvent("approval:state", approve("ask-home")); ssh.connection.emitEvent("approval:state", approve("ask-ssh")); });
+    const { answerApprovalInWorld, toggleCommodoreRoutineInWorld } = await import("../core/client/src/integration/world-bridge.js");
+    for (const [here, there] of [["home", "ssh-box"], ["ssh-box", "home"]] as const) {
+      act(() => { testMount.servers.select(here); });
+      const words = [sendToWorldCommodore(commodore, WSL_COMMODORE_ID, "to ssh"), sendToWorldCommodore(commodore, HOME_COMMODORE_ID, "to home"),
+        answerApprovalInWorld("ask-ssh", "approve"), toggleCommodoreRoutineInWorld(WSL_COMMODORE_ID, "routine", true).catch(() => undefined)];
+      act(() => { testMount.servers.select(there); });
+      await act(async () => { await Promise.all(words); });
+    }
+    const bodies = (server: typeof home, path: string) => server.captured.filter((request) => request.path === path).map(({ body }) => (JSON.parse(body) as { text?: string }).text);
+    expect(bodies(ssh, "/api/v1/commodore/message")).toEqual(["to ssh", "to ssh"]);
+    expect(bodies(home, "/api/v1/commodore/message")).toEqual(["to home", "to home"]);
+    expect(sent("/api/v1/approvals/answer")).toEqual(["ssh", "ssh"]);
+    expect(sent("/api/v1/commodore/routine-toggle")).toEqual(["ssh", "ssh"]);
+
+    // A gift hat is one write on the Commodore's machine: nothing takes the worn hat off first.
+    await act(async () => { await equipWorldProp(`commodore:${WSL_COMMODORE_ID}`, "head", "basic-hat-crown"); });
+    const worldWrites = (server: typeof home) => server.captured.filter(({ path }) => path === "/api/v1/commodore/world").map(({ body }) => JSON.parse(body) as unknown);
+    expect(worldWrites(ssh)).toEqual([{ commodoreId: WSL_COMMODORE_ID, giftHat: "crown" }]);
+    expect(worldWrites(home)).toEqual([]);
+
+    // A stop pressed inside the World's conversation goes where the conversation is, even right after the screen moved on.
+    const panel = document.createElement("div");
+    document.body.appendChild(panel);
+    const panelRoot = createRoot(panel);
+    act(() => { testMount.servers.select("home"); });
+    act(() => { panelRoot.render(<MachineStage server={testMount.servers.get("ssh-box")}><button type="button" onClick={() => { void stopCommodore(WSL_COMMODORE_ID).catch(() => undefined); }}>stop</button></MachineStage>); });
+    expect(active()).toBe("ssh-box");
+    act(() => { testMount.servers.select("home"); });
+    expect(panel.querySelector("[inert]")).not.toBeNull();
+    act(() => { panel.querySelector("button")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); panel.querySelector("button")!.click(); });
+    await flushUi(50);
+    expect(sent("/api/v1/commodore/stop")).toEqual(["ssh"]);
+    act(() => { panelRoot.unmount(); panel.remove(); });
+
+    // A machine that drops keeps its Commodore in place and only loses its state.
+    act(() => { testMount.servers.select("home"); ssh.connection.status.set("closed"); });
+    await flushUi(100);
+    expect(world().map(({ commodoreId, machine }) => [commodoreId, machine?.offline])).toEqual([[HOME_COMMODORE_ID, undefined], [WSL_COMMODORE_ID, true], [GONE_COMMODORE_ID, true]]);
+    act(() => { ssh.connection.status.set("open"); });
+    await flushUi(300);
+
+    // Closing the World lets every other machine go: its news changes nothing and asks for nothing.
+    await act(async () => { suspendTheWorld(); });
+    await flushUi(300);
+    expect(isServerWatched(testMount.servers.get("ssh-box")!)).toBe(false);
+    const before = ssh.captured.filter(({ path }) => path !== "/api/v1/commodore/roster").length;
+    act(() => { ssh.connection.emitEvent("commodore", JSON.stringify({ op: "run", commodoreId: WSL_COMMODORE_ID, theaterIds: [HOME_THEATER_ID], run: { phase: "turn", totals: { session: 0, costUsd: 0, actions: 0 } } })); });
+    await flushUi(800);
+    expect(ssh.captured.filter(({ path }) => path !== "/api/v1/commodore/roster").length).toBe(before);
+    expect(other.captured.some(({ path }) => path.startsWith("/api/v1/the-world"))).toBe(false);
     act(() => { unloadAllTheWorlds(); });
   });
 

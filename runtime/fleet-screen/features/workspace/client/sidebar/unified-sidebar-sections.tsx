@@ -479,6 +479,13 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
       return;
     }
     if (!screenStore || !runtime) return;
+    // 월드가 앞에 있으면 월드 안에서 그 사령관을 연다. 화면의 서버는 월드가 그 머신으로 옮긴다.
+    if (theWorld.getContext() === "world") {
+      if (commanderId !== null) theWorld.focusObjective(row.commodoreId, commanderId);
+      else if (row.commodoreId.startsWith("taskforce:")) theWorld.openTaskforce(row.commodoreId.slice("taskforce:".length));
+      else theWorld.focusCommodore(row.commodoreId);
+      return;
+    }
     requestServerJump(runtime.servers, screenStore, { commodoreId: row.commodoreId, commanderId });
   };
 

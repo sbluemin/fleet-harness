@@ -29,7 +29,7 @@ import { applySearchParams, navigateConsoleRoute, subscribeConsoleLocation } fro
 import { closeExpandedSurface, closeExpandedSurfacesOf, isExpandedSurfaceShown, openExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { AgentConversation, AgentDecisionCard } from "../../../../features/execution/client/agent/index.js";
 import { clearObjectiveStatusDetail, setObjectiveStatusDetail } from "../../../../features/execution/client/objective-marks.js";
-import { subscribeConsoleChannel, subscribeConsoleReconnect } from "./objective-records-sse.js";
+import { subscribeConsoleChannel, subscribeConsoleReconnect, subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "./objective-records-sse.js";
 import { closeRailPanel, getRailStoreSnapshot, isRailPanelOpen, openRailPanel, subscribeRailStore } from "../chrome/rail/rail-store.js";
 import { getArenaInsets, subscribeArenaInsets } from "../../../../features/workspace/client/conversation/arena-insets.js";
 import { theaterInboxCapability } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -313,8 +313,8 @@ export function createHostCapabilities(
       isOpen: (panelId) => isRailPanelOpen(panelId),
     },
     consoleEvents: {
-      subscribe: (channel, onEvent) => subscribeConsoleChannel(channel, onEvent),
-      onReconnect: (listener) => subscribeConsoleReconnect(listener),
+      subscribe: (channel, onEvent, options) => options?.watched ? subscribeLiveConsoleChannel(channel, onEvent) : subscribeConsoleChannel(channel, (payload) => onEvent(payload)),
+      onReconnect: (listener, options) => options?.watched ? subscribeLiveConsoleReconnect(listener) : subscribeConsoleReconnect(() => listener()),
     },
     chat: { Conversation: AgentConversation, DecisionCard: AgentDecisionCard },
     theaterInbox: theaterInboxCapability,

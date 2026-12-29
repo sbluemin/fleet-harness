@@ -38,6 +38,12 @@ export function getFleetLead(): ServerStore | null {
   return staysInFleet() ? settledLead : null;
 }
 
+/** 그 대표(생략하면 지금 보는 함대)의 머신 전부. 대표가 맨 앞이다. */
+export function getFleetMachines(lead: ServerStore | null = getFleetLead()): readonly ServerStore[] {
+  if (!lead) return [];
+  return [lead, ...getBoundActiveServerAccess().all().filter((server) => server !== lead && fleetLeadOf(server) === lead)];
+}
+
 /** 지금 하는 서버 전환이 같은 함대 안의 이동인가. 함대의 것은 이때 비우지 않는다. */
 export function staysInFleet(): boolean {
   const next = getSwitchTargetServer();

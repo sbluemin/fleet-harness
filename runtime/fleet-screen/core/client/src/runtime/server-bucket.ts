@@ -66,6 +66,8 @@ export interface ActiveServerController extends ActiveServerAccess {
   commitSwitch(next: ServerStore | null, options?: { readonly deferNotify?: boolean }): void;
   /** `commitSwitch(next, { deferNotify: true })` 이후 구독자에게 `"switch"`를 알린다. */
   notifySwitch(): void;
+  /** 머신이 늘거나 줄 때 부른다. */
+  subscribeAll(listener: () => void): () => void;
   /** 마운트 해제 시 상태 구독과 리스너를 정리한다. */
   dispose(): void;
 }
@@ -142,6 +144,7 @@ export function createActiveServerController(registry: ServerStoreRegistry): Act
     active: readActive,
     get: (connectionId) => (disposed ? null : registry.get(connectionId)),
     all: () => (disposed ? [] : registry.all.get()),
+    subscribeAll: (listener) => registry.all.subscribe(listener),
     subscribeActive(listener, options) {
       if (disposed) return () => undefined;
       listeners.add(listener);
@@ -190,6 +193,19 @@ export function createActiveServerController(registry: ServerStoreRegistry): Act
 
 let boundController: ActiveServerController | null = null;
 let boundControllerForwardUnsub: (() => void) | null = null;
+let boundServersUnsub: (() => void) | null = null;
+const serversListeners = new Set<() => void>();
+
+function forwardServers(controller: ActiveServerController | null): void {
+  boundServersUnsub?.();
+  boundServersUnsub = controller?.subscribeAll(() => { for (const listener of [...serversListeners]) listener(); }) ?? null;
+}
+
+/** 이 화면에 붙은 머신이 늘거나 줄 때 부른다. */
+export function subscribeServers(listener: () => void): () => void {
+  serversListeners.add(listener);
+  return () => { serversListeners.delete(listener); };
+}
 let testFallbackServer: ServerStore | null = null;
 let testFallbackGeneration = 0;
 let testFallbackStatusUnsub: (() => void) | null = null;
@@ -239,6 +255,7 @@ export function bindActiveServerController(controller: ActiveServerController | 
     boundControllerForwardUnsub = null;
   }
   boundController = controller;
+  forwardServers(controller);
   if (controller !== null) {
     // 등록 직후 initial은 중복 발화를 피하고, 연결 직후 현재 활성 서버를 모듈 구독자에게 1회 알린다.
     boundControllerForwardUnsub = controller.subscribeActive(
@@ -259,6 +276,7 @@ export function bindActiveServerController(controller: ActiveServerController | 
       boundControllerForwardUnsub = null;
     }
     boundController = previous;
+    forwardServers(previous);
     if (previous !== null) {
       boundControllerForwardUnsub = previous.subscribeActive(
         (store, reason, prev) => {

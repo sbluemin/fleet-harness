@@ -27,6 +27,12 @@ vi.mock("../../../core/client/src/integration/objective-records-sse.js", async (
       channels.set(channel, set);
       return () => { set.delete(listener); };
     },
+    subscribeServerConsoleChannel: (_store: unknown, channel: string, listener: (payload: unknown) => void) => {
+      const set = channels.get(channel) ?? new Set();
+      set.add(listener);
+      channels.set(channel, set);
+      return () => { set.delete(listener); };
+    },
     subscribeConsoleReconnect: () => () => undefined,
   };
 });

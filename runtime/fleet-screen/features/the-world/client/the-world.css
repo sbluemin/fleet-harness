@@ -1023,6 +1023,29 @@ html[data-window-drag="true"] .the-world-root :is(
   }
 }
 
+/* 끊긴 머신의 사령관과 마을은 사이드바의 흐린 줄처럼 자리만 지킨다. */
+.the-world-nametag.is-machine-off,
+.the-world-village-sign.is-machine-off,
+.the-world-sky-pin.is-machine-off {
+  opacity: 0.62;
+}
+.the-world-machine-off-note {
+  color: color-mix(in oklch, currentColor 72%, transparent);
+}
+.the-world-machine-stage,
+.the-world-machine-stage-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.the-world-machine-off {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: var(--space-6);
+}
 .the-world-nametag {
   display: inline-flex;
   align-items: center;

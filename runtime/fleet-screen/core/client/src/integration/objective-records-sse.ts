@@ -5,6 +5,7 @@ import { getServerStorePresence } from "../runtime/server-presence.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { getServerBootState, isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
+import { holdWatchedServer, isServerWatched, releaseWatchedServer } from "../runtime/server-watch.js";
 import { fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
 import { markBootSnapshotsHydrated } from "./boot-schedule.js";
 import { reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
@@ -37,9 +38,14 @@ export const STREAM_RECONNECT_GRACE_MS = 1_500;
 
 type ChannelListener = (payload: unknown) => void;
 type ReconnectListener = () => void;
+type LiveChannelListener = (payload: unknown, store: ServerStore) => void;
+type LiveReconnectListener = (store: ServerStore) => void;
 
 const globalChannelListeners = new Map<string, Set<ChannelListener>>();
 const globalReconnectListeners = new Set<ReconnectListener>();
+/** 화면의 서버와 지켜보는 서버 모두에서 받는 구독자. 어느 서버의 사건인지 함께 받아 그 서버 버킷에만 쓴다. */
+const liveChannelListeners = new Map<string, Set<LiveChannelListener>>();
+const liveReconnectListeners = new Set<LiveReconnectListener>();
 const liveControllers = new Set<ServerSseController>();
 /** 정지·미개봉 서버로 전환한 뒤, 그 서버가 처음 open에 닿을 때 전역 재연결 알림을 1회 울리기 위한 보류 집합. */
 const pendingActivationGlobalRefresh = new WeakSet<ServerStore>();
@@ -137,6 +143,15 @@ function createServerSseController(store: ServerStore): ServerSseController {
             }
           }
         }
+        if (isActive() || isServerWatched(store)) {
+          for (const listener of liveChannelListeners.get(channel) ?? []) {
+            try {
+              listener(payload, store);
+            } catch (error) {
+              console.error(`Console live channel listener failed: ${channel}`, error);
+            }
+          }
+        }
       });
       controller.streamListenerCleanups.push(off);
     },
@@ -160,6 +175,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
       controller.attachedChannels = new Set();
       for (const channel of controller.serverChannelListeners.keys()) controller.attachChannel(channel);
       for (const channel of globalChannelListeners.keys()) controller.attachChannel(channel);
+      for (const channel of liveChannelListeners.keys()) controller.attachChannel(channel);
 
       const listen = (event: string, handler: (data: string) => void): void => {
         controller.streamListenerCleanups.push(stream.on(event, (data) => {
@@ -258,6 +274,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
               // 서버별 리스너(주의 표시 등)만 먼저 깨운다.
               if (!skipSnapshot) controller.needsSnapshotRefreshOnActivate = true;
               notifyReconnected(controller, false);
+              if (isServerWatched(store)) catchUpWatchedServer(store);
             }
           }
           // 정지·연결 중 서버로 전환한 뒤 처음 open에 닿으면 지연 스냅숏·보관함·전역 알림을 한 길로 합친다.
@@ -450,7 +467,7 @@ function refreshSnapshotsAfterReconnect(controller: ServerSseController, generat
     });
 }
 
-function notifyGlobalReconnected(onlyListeners?: ReadonlySet<ReconnectListener>): void {
+function notifyGlobalReconnected(onlyListeners?: ReadonlySet<ReconnectListener | LiveReconnectListener>): void {
   reconcileDesktopTitleBarOverlay();
   for (const listener of [...globalReconnectListeners]) {
     if (onlyListeners && !onlyListeners.has(listener)) continue;
@@ -460,6 +477,53 @@ function notifyGlobalReconnected(onlyListeners?: ReadonlySet<ReconnectListener>)
       console.error("Console reconnect listener failed", error);
     }
   }
+  const active = getActiveServer();
+  if (active) notifyLiveReconnected(active, onlyListeners);
+}
+
+function notifyLiveReconnected(store: ServerStore, onlyListeners?: ReadonlySet<ReconnectListener | LiveReconnectListener>): void {
+  for (const listener of [...liveReconnectListeners]) {
+    if (onlyListeners && !onlyListeners.has(listener)) continue;
+    try {
+      listener(store);
+    } catch (error) {
+      console.error("Console live reconnect listener failed", error);
+    }
+  }
+}
+
+/** 받지 않는 동안 놓친 것을 다시 읽는다. 화면의 서버는 전환·재연결 길이 이미 읽는다. */
+function catchUpWatchedServer(store: ServerStore): void {
+  if (getActiveServer() === store || !isServerBootAuthorized(store)) return;
+  void fetchObjectiveRecords(null, undefined, store)
+    .then((objectiveRecords) => { if (isServerWatched(store)) hydrateServerObjectiveRecords(store, objectiveRecords); })
+    .catch(() => undefined);
+  notifyLiveReconnected(store);
+}
+
+/**
+ * 보고 있지 않은 서버도 화면의 서버처럼 받는다. 이어져 있지 않으면 요청하지 않고, 이어지는 순간 처음부터 읽는다.
+ * 돌려받은 함수를 부르면 놓는다. 스트림은 사이드바의 명부가 쓰므로 닫지 않는다.
+ */
+export function watchServer(store: ServerStore): () => void {
+  let everOpen = false;
+  const start = (): void => {
+    if (everOpen || !isServerBootAuthorized(store)) return;
+    everOpen = true;
+    ensureServerSseConnected(store);
+    catchUpWatchedServer(store);
+  };
+  // 이미 다른 곳에서 지켜보고 있으면 최신이다.
+  if (!holdWatchedServer(store)) everOpen = isServerBootAuthorized(store);
+  start();
+  const offStatus = store.subscribeStatus(start);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    offStatus();
+    releaseWatchedServer(store);
+  };
 }
 
 /** 대기 중인 전환 뒤 전역 재연결 알림을 즉시 취소한다(연속 전환·언마운트·테스트 정리). */
@@ -486,7 +550,7 @@ function scheduleSwitchGlobalReconnected(targetStore: ServerStore): void {
   pendingSwitchGlobalNotifyStore = targetStore;
   // 전환 시점에 이미 등록돼 있던 구독자만 깨운다.
   // 첫 방문 전환의 렌더·부팅 훅 도중 새로 구독하며 초기 읽기를 끝낸 서버별 스토어를 페인트 뒤 다시 부르지 않기 위함이다.
-  const listenersAtSwitch = new Set(globalReconnectListeners);
+  const listenersAtSwitch = new Set<ReconnectListener | LiveReconnectListener>([...globalReconnectListeners, ...liveReconnectListeners]);
 
   const fire = (): void => {
     pendingSwitchGlobalNotifyRaf = null;
@@ -565,6 +629,28 @@ export function subscribeConsoleChannel(channel: string, listener: ChannelListen
   for (const controller of liveControllers) controller.attachChannel(channel);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+/** 화면의 서버와 지켜보는 서버(`watchServer`)의 채널을 함께 받는다. 받는 쪽은 넘겨받은 서버에만 기록한다. */
+export function subscribeLiveConsoleChannel(channel: string, listener: LiveChannelListener): () => void {
+  let listeners = liveChannelListeners.get(channel);
+  if (!listeners) {
+    listeners = new Set();
+    liveChannelListeners.set(channel, listeners);
+  }
+  listeners.add(listener);
+  for (const controller of liveControllers) controller.attachChannel(channel);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** 그 서버의 데이터를 다시 읽을 때를 알린다. 화면의 서버에서는 `subscribeConsoleReconnect`와 같은 때다. */
+export function subscribeLiveConsoleReconnect(listener: LiveReconnectListener): () => void {
+  liveReconnectListeners.add(listener);
+  return () => {
+    liveReconnectListeners.delete(listener);
   };
 }
 
@@ -662,6 +748,8 @@ export function resetConsoleChannelsForTest(): void {
   for (const controller of [...liveControllers]) controller.disconnect();
   globalChannelListeners.clear();
   globalReconnectListeners.clear();
+  liveChannelListeners.clear();
+  liveReconnectListeners.clear();
 }
 
 export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void {
