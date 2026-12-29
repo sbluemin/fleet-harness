@@ -38,6 +38,7 @@ export function upgradeConsoleData(options: {
   });
   attempt("settings.json", () => composeLayoutAndSettings(dir, roots[1], stamp));
   attempt("errors.jsonl", () => moveLog(dir));
+  attempt("avatars.json", () => renameAvatarKeys(path.join(dir, "avatars.json")));
   for (const { from, to } of RETIRED_CONSOLE_FILES) for (const root of roots) {
     // 루트의 옛 자리는 모델 설정과 키 둘뿐이다. 다른 이름은 사용자의 파일일 수 있다.
     if (root !== dir && to !== "modelAuth" && to !== "modelSettings") continue;
@@ -89,6 +90,15 @@ function composeLayoutAndSettings(dir: string, fleetRoot: string | undefined, st
   if (adoptedFleetAgent) removeFile(fleetSettingsFile!);
   if (conversations) removeFile(conversationFile);
   if (!stat(conversationFile)) clearLeftovers(conversationFile);
+}
+
+/** 목표를 `operation`이라 부르던 시절의 얼굴 키. 같은 목표의 지금 키가 있으면 그 얼굴이 이긴다. */
+function renameAvatarKeys(file: string): void {
+  const book = readObject(file);
+  const avatars = object(book?.avatars);
+  if (!avatars || !Object.keys(avatars).some((key) => key.startsWith("operation:"))) return;
+  const renamed = Object.entries(avatars).map(([key, face]) => [key.replace(/^operation:/, "objective:"), key.startsWith("objective:") ? face : avatars[key.replace(/^operation:/, "objective:")] ?? face]);
+  write(file, { ...book, avatars: Object.fromEntries(renamed) });
 }
 
 /** 로그는 잠금 전에도 써져서 새 자리가 먼저 생길 수 있다. 그때 옛 로그는 지난 로그의 자리로 간다. */

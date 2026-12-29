@@ -165,6 +165,13 @@ describe("console data upgrade", () => {
     expect(h.read("plugins/mine/file")).toBe("mine");
   });
 
+  it("keeps faces stored under the older objective key", () => {
+    const h = oldConsole();
+    h.write("avatars.json", JSON.stringify({ version: 1, avatars: { "operation:a": { base: 1 }, "operation:b": { base: 2 }, "objective:b": { base: 3 } } }));
+    h.upgrade();
+    expect(JSON.parse(h.read(CONSOLE_DATA_FILES.avatars))).toEqual({ version: 1, avatars: { "objective:a": { base: 1 }, "objective:b": { base: 3 } } });
+  });
+
   it("takes login, model and agent settings from the Fleet root, and only for the root's own Console", () => {
     const h = oldConsole();
     const own = ["auth.json", "ai-gateway.json"] as const;
