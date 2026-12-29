@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import type http from "node:http";
@@ -381,7 +382,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     commodoreStore.setDescription(cid, "Keep existing fields");
 
     const routes = createCommodoreRoutes(
-      { consoleDataDir: tmpBase, host: { http: httpPort, security } },
+      { sendReceiptsFile: path.join(tmpBase, CONSOLE_DATA_FILES.commodoreSendReceipts), host: { http: httpPort, security } },
       commodoreStore,
       { theaterIds: entities.theaterIds },
     );
@@ -445,7 +446,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
 
     // On a fleet machine that has no stamps of its own, the lead's count decides. One write gives or swaps the hat, and a refusal leaves the worn one.
     const machineWorld = createCommodoreRoutes(
-      { consoleDataDir: tmpBase, host: { http: httpPort, security } },
+      { sendReceiptsFile: path.join(tmpBase, CONSOLE_DATA_FILES.commodoreSendReceipts), host: { http: httpPort, security } },
       commodoreStore,
       { theaterIds: entities.theaterIds, worldStampCount: () => 0 },
     ).find((r) => r.name === "commodore/world")!;

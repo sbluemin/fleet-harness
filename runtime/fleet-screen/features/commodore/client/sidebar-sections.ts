@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
-import type { CommodoreSidebarCommand, CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import type { SidebarCommand, SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { refreshCommodoreList, replaceCommodoreList, replaceCommodoreSidebarLayout, replaceSidebarOrder, useCommodoreSidebarLayout } from "./commodore-list.js";
 import { updateCommodoreSidebar } from "./theaters-api.js";
@@ -11,7 +11,7 @@ export function useCommodoreSidebarCommands() {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const run = useCallback(async (command: CommodoreSidebarCommand) => {
+  const run = useCallback(async (command: SidebarCommand) => {
     if (pending.current) return null;
     const originServer = getActiveServer();
     pending.current = true; setBusy(true); setError(false);
@@ -34,7 +34,7 @@ export function useCommodoreSidebarCommands() {
 }
 
 /** 사령관이 속한 섹션 이름 — 섹션이 없거나 「섹션 없음」이면 null. */
-export function commodoreSectionName(layout: CommodoreSidebarLayout, commodoreId: string): string | null {
+export function commodoreSectionName(layout: SidebarLayout, commodoreId: string): string | null {
   const sectionId = layout.membership[commodoreId];
   return sectionId ? layout.sections.find((section) => section.id === sectionId)?.name ?? null : null;
 }
@@ -53,7 +53,7 @@ export function useCommodoreSpeakerSection(conversationCommodoreId: string | nul
 }
 
 /** 원래 행 순서를 보존한다. 섹션이 없으면 제목 없는 평평한 목록 하나를 돌려준다. */
-export function commodoreSidebarBuckets<T>(layout: CommodoreSidebarLayout, rows: readonly T[], id: (row: T) => string): { id: string | null | undefined; rows: readonly T[] }[] {
+export function commodoreSidebarBuckets<T>(layout: SidebarLayout, rows: readonly T[], id: (row: T) => string): { id: string | null | undefined; rows: readonly T[] }[] {
   if (layout.sections.length === 0) return [{ id: undefined, rows }];
   return [
     ...layout.sections.map((section) => ({ id: section.id, rows: rows.filter((row) => layout.membership[id(row)] === section.id) })),

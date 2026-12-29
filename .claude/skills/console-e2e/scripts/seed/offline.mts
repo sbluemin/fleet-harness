@@ -62,7 +62,6 @@ if (admiral) {
     admiral: { taskId: delegation.taskId, delegationId: delegation.id, askId: ask.id },
   }));
 } else {
-  const { createConsoleDataPaths } = await load("core/host/bootstrap/paths.ts");
   const { createTaskforceStore } = await load("features/commodore/host/taskforce/store.ts");
   const { TASKFORCE_NAME, TASKFORCE_TOPIC } = await import("./fixtures.mjs");
   const members = ["Seed 1", "Seed 2"].map((alias) => {
@@ -79,11 +78,9 @@ if (admiral) {
   // Use the unplaced Objective path from launch.ts (no registered Theater).
   const { createObjectiveStore } = await load("features/objectives/host/store.ts");
   const { createObjectiveStorage } = await load("features/objectives/host/storage.ts");
-  const { createConsoleDurableStateStore } = await load("features/workspace/host/durable-state.ts");
   const { createCommodoreOwnership } = await load("features/commodore/host/ownership.ts");
-  const paths = createConsoleDataPaths({ env: { FLEET_CONSOLE_DATA_DIR: dir } });
   const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash });
-  const archive = createObjectiveStorage({ directory: dir, stateStore: createConsoleDurableStateStore({ paths }), owners: ownership.objectives });
+  const archive = createObjectiveStorage({ directory: dir, owners: ownership.objectives });
   archive.load(); // Without the archive index, boot quarantines the pending documents as index_missing.
   const board = createObjectiveStore({
     storage: archive.board, dirOf: archive.board.directory, commodoreIds: entities.ids,

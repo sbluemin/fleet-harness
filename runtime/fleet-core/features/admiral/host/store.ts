@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -260,7 +261,7 @@ function parsePersistedStyle(raw: unknown): AdmiralStyle | undefined {
 
 export function createAdmiralStore(options: AdmiralStoreOptions) {
   const now = options.now ?? Date.now;
-  const dir = path.join(options.consoleDataDir, "admiral");
+  const dir = path.join(options.consoleDataDir, CONSOLE_DATA_DIRECTORIES.admiral);
   const stateFile = path.join(dir, "state.json");
   const transcriptFile = path.join(dir, "transcript.jsonl");
   const tasksFile = path.join(dir, "tasks.json");

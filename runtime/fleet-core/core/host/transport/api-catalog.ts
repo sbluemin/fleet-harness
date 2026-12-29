@@ -6,7 +6,7 @@ import { GLOBAL_SETTINGS_API_CATALOG } from "../../../features/settings/host/set
 import { SETTINGS_DOCUMENT_API_CATALOG } from "../../../features/settings/host/settings-domain.js";
 import { OBJECTIVE_RECORDS_API_CATALOG } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { AVATARS_API_CATALOG } from "../../../features/workspace/host/avatars.js";
-import { CONVERSATION_WORKBENCH_API_CATALOG } from "../../../features/workspace/host/conversation-workbench.js";
+import { WORKBENCH_API_CATALOG } from "../../../features/workbench/host/index.js";
 import { SERVER_API_CATALOG } from "../bootstrap/server.js";
 import { APPROVAL_API_CATALOG } from "../bootstrap/approval-routes.js";
 import { SYSTEM_FONTS_API_CATALOG } from "../shell/system-fonts.js";
@@ -34,7 +34,7 @@ export function buildApiCatalog(extraEntries: readonly ApiCatalogEntry[] = []): 
     ...SYSTEM_FONTS_API_CATALOG,
     ...OBJECTIVE_RECORDS_API_CATALOG,
     ...AVATARS_API_CATALOG,
-    ...CONVERSATION_WORKBENCH_API_CATALOG,
+    ...WORKBENCH_API_CATALOG,
     ...extraEntries,
   ];
   const identities = new Set<string>();

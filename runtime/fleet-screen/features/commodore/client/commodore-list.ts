@@ -12,7 +12,7 @@ import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { commodoreReads } from "./commodore-reads.js";
 import { fetchCommodores } from "./theaters-api.js";
 import { wasCommodoreRemoved } from "./commodore-delete-events.js";
-import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 
 /**
  * 사령관 목록 — `fetchCommodores()` 와 commodore SSE 의 state/run 이 다시 읽게 한다.
@@ -30,7 +30,7 @@ interface CommodoreListBucket {
   lastRefreshSucceeded: boolean;
   /** 마지막 목록 읽기가 실패해 지금 보이는 목록을 믿을 수 없다 — 빈 목록(성공)과 가른다. 다음 성공 또는 전체 목록 교체에서 풀린다. */
   failed: boolean;
-  sidebarLayout: CommodoreSidebarLayout;
+  sidebarLayout: SidebarLayout;
   sidebarOrder: readonly string[];
   zoneCommodoreId: string | null;
   mobileCommodoreId: string | null;
@@ -176,7 +176,7 @@ function useCommodoreListSelector<T>(select: (bucket: CommodoreListBucket) => T)
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-const selectSidebarLayout = (bucket: CommodoreListBucket): CommodoreSidebarLayout => bucket.sidebarLayout;
+const selectSidebarLayout = (bucket: CommodoreListBucket): SidebarLayout => bucket.sidebarLayout;
 const selectSidebarOrder = (bucket: CommodoreListBucket): readonly string[] => bucket.sidebarOrder;
 const selectCommodores = (bucket: CommodoreListBucket): readonly ConsoleCommodoreSummary[] => bucket.commodores;
 const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.loaded;
@@ -186,16 +186,16 @@ const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => 
   bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId) ? bucket.mobileCommodoreId : null
 );
 
-export function useCommodoreSidebarLayout(): CommodoreSidebarLayout {
+export function useCommodoreSidebarLayout(): SidebarLayout {
   return useCommodoreListSelector(selectSidebarLayout);
 }
 export function readSidebarOrder(targetServer?: ServerStore | null): readonly string[] {
   return resolveBucket(targetServer).bucket.sidebarOrder;
 }
-export function readCommodoreSidebarLayout(targetServer?: ServerStore | null): CommodoreSidebarLayout {
+export function readCommodoreSidebarLayout(targetServer?: ServerStore | null): SidebarLayout {
   return resolveBucket(targetServer).bucket.sidebarLayout;
 }
-export function replaceCommodoreSidebarLayout(next: CommodoreSidebarLayout, targetServer?: ServerStore | null): void {
+export function replaceCommodoreSidebarLayout(next: SidebarLayout, targetServer?: ServerStore | null): void {
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return;
   bucket.sidebarLayout = next;
@@ -463,7 +463,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     if (alreadyFreshInThisSwitch) return;
     void refreshCommodoreList(server);
   }, { watched: true });
-  const offSidebar = events.subscribe(COMMODORE_SIDEBAR_CHANNEL, (_payload, origin) => {
+  const offSidebar = events.subscribe(SIDEBAR_CHANNEL, (_payload, origin) => {
     const { bucket, server } = resolveBucket(origin);
     if (!bucket.disposed && (server === null || server.connection.status.get() === "open")) {
       void refreshCommodoreList(server);

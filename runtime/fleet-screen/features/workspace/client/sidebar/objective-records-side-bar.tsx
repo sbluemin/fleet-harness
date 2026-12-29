@@ -45,7 +45,7 @@ import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
 import { commodoreSectionDropFromPoint, type CommodoreSectionDrop, reorderTheaterIds, theaterDropIndexFromPoint } from "./objective-records-side-bar-hit-test.js";
-import { CommodoreSidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections, type SidebarSectionsController } from "./commodore-sidebar-sections.js";
+import { SidebarSection, CommodoreSectionMoveMenu, useCommodoreSidebarSections, type SidebarSectionsController } from "./commodore-sidebar-sections.js";
 import { UnifiedSidebarList, type UnifiedStandingMenu } from "./unified-sidebar-sections.js";
 import type { UnifiedSidebarRow } from "@fleet-console/protocol/desktop/console-section";
 import { useUnifiedSidebar } from "./unified-sidebar.js";
@@ -759,8 +759,8 @@ export function ObjectiveRecordsSideBar({
           );
           });
           // 지금 콘솔이 집이든 원격이든 사용자 섹션 머리글을 그 자리에 둔다. 섹션이 없으면 평평한 행이다.
-          return bucket.id === undefined ? rows : <CommodoreSidebarSection key={bucket.id ?? "none"} id={bucket.id} controller={sidebarSections} count={bucket.rows.length}
-            dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === bucket.id}>{rows}</CommodoreSidebarSection>;
+          return bucket.id === undefined ? rows : <SidebarSection key={bucket.id ?? "none"} id={bucket.id} controller={sidebarSections} count={bucket.rows.length}
+            dropTarget={!!drag?.dragging && !!drag.sectionDrop && !drag.sectionDrop.targetId && drag.sectionDrop.sectionId === bucket.id}>{rows}</SidebarSection>;
         })}
         {faces.length === 0 && commodoresLoaded ? <SideBarStarter compact={compact} /> : null}
         </>}

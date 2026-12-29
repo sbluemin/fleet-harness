@@ -27,7 +27,7 @@ function harness(options: {
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-avatars-"));
   dirs.push(dir);
-  const store = createAvatarStore(dir);
+  const store = createAvatarStore(() => path.join(dir, "avatars.json"));
   let body: unknown = null;
   const writes: { status: number; body: unknown; headers: ReadonlyMap<string, string> }[] = [];
   let currentHeaders = new Map<string, string>();

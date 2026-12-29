@@ -17,6 +17,7 @@ export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
   readonly worldStampCount?: () => number;
   readonly attachments?: AttachmentHost | undefined;
   readonly consoleDataDir: string;
+  readonly sendReceiptsFile: string;
   readonly finishInitialPause?: () => void;
   readonly events: EventPort;
   readonly http: HttpPort;
@@ -67,7 +68,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
 
   const routes = createAdmiralRoutes({
     worldStampCount: deps.worldStampCount,
-    consoleDataDir: deps.consoleDataDir,
+    sendReceiptsFile: deps.sendReceiptsFile,
     store,
     runtime,
     http: deps.http,

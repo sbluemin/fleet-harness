@@ -39,9 +39,9 @@ interface RouterHarnessOptions {
 }
 
 describe("global settings routes", () => {
-  it("drops retired execution settings on load and serves only /api/v1/settings/quota while deriving read-only UI font defaults", async () => {
+  it("drops retired execution settings on load and serves only /api/v1/settings/quota while answering older screens with the current UI font", async () => {
     const harness = createRouterHarness({
-      general: { uiFont: { source: "system", familyName: "Inter", size: 16 } },
+      general: { fonts: { ...DEFAULT_FONTS, ui: { font: { source: "system", familyName: "Inter" }, size: 16, cjk: "" } } },
       quota: { toolbarProviders: ["codex", "retired-provider", "claude"], providerOrder: ["retired-provider", "codex"], extra: true },
     });
     expect(await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" })).toBe(false);
@@ -50,11 +50,13 @@ describe("global settings routes", () => {
     expect(harness.writes[0]?.body).toMatchObject({
       fonts: {
         ui: { font: { source: "system", familyName: "Inter" }, size: 16, cjk: "" },
-        content: { font: { source: "inherit" }, size: 16, cjk: "" },
+        content: DEFAULT_FONTS.content,
         code: DEFAULT_FONTS.code,
       },
+      // 세 축을 모르는 옛 화면도 같은 글꼴을 받는다.
+      uiFont: { source: "system", familyName: "Inter", size: 16 },
+      sideBarDoubleClickOpen: false,
     });
-    expect(harness.currentGeneral()?.fonts).toBeUndefined();
 
     const docWrites: WriteJsonCall[] = [];
     const docRouter = createSettingsDocumentRouter({
@@ -72,15 +74,6 @@ describe("global settings routes", () => {
     expect(await docRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/quota" })).toBe(true);
     expect(docWrites[1]).toEqual({ status: 200, body: { value: { toolbarProviders: ["claude", "codex"] } } });
     expect(harness.currentData().quota).toEqual({ toolbarProviders: ["claude", "codex"] });
-
-    // 기존 설정 파일에 예전 execution·plugins.terminal 필드가 남아 있어도 무리 없이 로드되고 퇴역 키는 정리된다.
-    const sanitized = sanitizeConsoleSettingsData({
-      version: 1,
-      plugins: { terminal: { chatReadingWidth: "full" }, quota: { toolbarProviders: ["claude"] } },
-      execution: { chatReadingWidth: "reading", chatHistoryAutoFold: false, scrollback: 10_000 },
-    });
-    expect(sanitized).not.toHaveProperty("execution");
-    expect(sanitized.quota).toEqual({ toolbarProviders: ["claude"] });
   });
 
 
@@ -227,7 +220,6 @@ describe("global settings routes", () => {
     expect(resolveExperimentSettings(undefined).taskforce).toBe(true);
     expect(resolveExperimentSettings({}).taskforce).toBe(true);
     expect(resolveExperimentSettings({ taskforce: false }).taskforce).toBe(true);
-    expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { taskforce: false } } }).general?.experiments?.taskforce).toBe(true);
 
     const missing = createRouterHarness({});
     expect(readExperimentSettings(missing.store).taskforce).toBe(true);
@@ -235,7 +227,7 @@ describe("global settings routes", () => {
     expect(missing.writes[0]?.body).toMatchObject({ experiments: { taskforce: true } });
 
     const legacyDisk = createRouterHarness({
-      general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, taskforce: false } },
+      general: { experiments: DEFAULT_EXPERIMENT_SETTINGS },
       body: { experiments: { taskforce: false } },
     });
     expect(readExperimentSettings(legacyDisk.store).taskforce).toBe(true);
@@ -245,7 +237,7 @@ describe("global settings routes", () => {
     await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(legacyDisk.writes[1]?.status).toBe(200);
     expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { taskforce: true } } });
-    expect(legacyDisk.currentGeneral()?.experiments?.taskforce).toBe(true);
+    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true, theWorld: false });
 
     const invalid = createRouterHarness({ body: { experiments: { taskforce: "no" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
@@ -258,7 +250,6 @@ describe("global settings routes", () => {
     expect(resolveExperimentSettings(undefined).commandBoard).toBe(true);
     expect(resolveExperimentSettings({}).commandBoard).toBe(true);
     expect(resolveExperimentSettings({ commandBoard: false }).commandBoard).toBe(true);
-    expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { commandBoard: false } } }).general?.experiments?.commandBoard).toBe(true);
 
     const missing = createRouterHarness({});
     expect(readExperimentSettings(missing.store).commandBoard).toBe(true);
@@ -266,7 +257,7 @@ describe("global settings routes", () => {
     expect(missing.writes[0]?.body).toMatchObject({ experiments: { commandBoard: true } });
 
     const legacyDisk = createRouterHarness({
-      general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: false } },
+      general: { experiments: DEFAULT_EXPERIMENT_SETTINGS },
       body: { experiments: { commandBoard: false } },
     });
     expect(readExperimentSettings(legacyDisk.store).commandBoard).toBe(true);
@@ -276,7 +267,7 @@ describe("global settings routes", () => {
     await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(legacyDisk.writes[1]?.status).toBe(200);
     expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { commandBoard: true } } });
-    expect(legacyDisk.currentGeneral()?.experiments?.commandBoard).toBe(true);
+    expect(legacyDisk.currentGeneral()?.experiments).toEqual({ computerUse: true, computerUseRemotePreview: true, theWorld: false });
 
     const invalid = createRouterHarness({ body: { experiments: { commandBoard: "yes" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
@@ -338,9 +329,7 @@ describe("global settings routes", () => {
   });
 
   it("ignores stored Admiral opt-outs and rejects non-boolean input", async () => {
-    const stored = sanitizeConsoleSettingsData({ version: 1, general: { experiments: { admiral: false } } });
-    expect(sanitizeConsoleSettingsData(stored).admiralPausePending).toBe(true);
-    const settings = createRouterHarness({ general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false } } });
+    const settings = createRouterHarness({ general: { experiments: DEFAULT_EXPERIMENT_SETTINGS } });
     await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
     expect(settings.writes[0]?.body).toMatchObject({ experiments: { admiral: true } });
 
@@ -451,31 +440,14 @@ describe("global settings routes", () => {
     expect(harness.writes[0]?.body).toMatchObject({ state: { avatarFuzz: 0.35 } });
   });
 
-  it("migrates reduceMotion/calmAvatars into lightMotion and writes only lightMotion", async () => {
-    const cases: ReadonlyArray<readonly [ConsoleGeneralSettings, boolean]> = [
-      [{}, false],
-      [{ reduceMotion: true }, true],
-      [{ calmAvatars: true }, true],
-      [{ reduceMotion: false, calmAvatars: false }, false],
-      [{ reduceMotion: true, lightMotion: false }, false],
-      [{ calmAvatars: false, lightMotion: true }, true],
-    ];
-    for (const [general, expected] of cases) {
-      const harness = createRouterHarness({ general });
-      await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
-      expect(harness.writes[0]?.body).toMatchObject({ lightMotion: expected });
-      expect(harness.writes[0]?.body).not.toHaveProperty("reduceMotion");
-      expect(harness.writes[0]?.body).not.toHaveProperty("calmAvatars");
-    }
-
+  it("saves lightMotion and announces the change", async () => {
     const rejected = createRouterHarness({ general: { lightMotion: true }, body: { lightMotion: "yes" } });
     await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_light_motion" } });
 
-    // 이전 값이 켜져 있어도 새로 끄면 lightMotion=false가 이긴다.
     const motionEvents: Array<{ lightMotion: boolean; lowerUnfocusedFrameRate: boolean }> = [];
     const harness = createRouterHarness({
-      general: { reduceMotion: true, calmAvatars: true, lowerUnfocusedFrameRate: false },
+      general: { lightMotion: true, lowerUnfocusedFrameRate: false },
       body: { lightMotion: false },
       onMotionChanged: (motion) => { motionEvents.push(motion); },
     });

@@ -8,10 +8,9 @@ import { createTheWorldFeature } from "../../../features/the-world/host/index.js
 import { admiralObjectiveDetail } from "../../../features/admiral/host/objectives.js";
 import { createAdmiralFeature, createAdmiralFleet, createFleetServe } from "../../../features/admiral/host/index.js";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
+import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, commodoreErrorResponse, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
-import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
-import { CONSOLE_ROSTER_MAX_ROW_MEMBERS, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout, type ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_ROSTER_MAX_ROW_MEMBERS, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, type ConsoleRosterActivity } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterRun, type RosterCommanderSource } from "../../../features/commodore/host/roster.js";
 import { livePersonHold, objectiveRowNoteKinds } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { isSidebarRowListed, sidebarRowGlyph } from "@fleet-console/protocol/features/objectives/shared/sidebar-rows";
@@ -23,9 +22,9 @@ import { createWorkspaceActions } from "../../../features/workspace/host/actions
 import { archiveEvent, archiveSessionNodes, ObjectiveArchiveError } from "../../../features/workspace/host/objective-archive-storage.js";
 import { createObjectiveArchiveCoordinator } from "../../../features/workspace/host/objective-archive.js";
 import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
-import { createAvatarRouter, createAvatarStore } from "../../../features/workspace/host/avatars.js";
+import { createAvatarRouter, createAvatarStore, forgetAvatars, pruneAvatars } from "../../../features/workspace/host/avatars.js";
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { createConversationWorkbenchRouter, createConversationWorkbenchStore } from "../../../features/workspace/host/conversation-workbench.js";
+import { createFleetSidebarHandler, createWorkbench, createWorkbenchRoutes } from "../../../features/workbench/host/index.js";
 import type { WorkspacePaths } from "../../../features/workspace/host/path-port.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -69,7 +68,7 @@ import type { RequestLifetime } from "../../../features/execution/host/context.j
 import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
 
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
-import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
+import { getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, OBJECTIVE_SUBAGENTS_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
@@ -114,13 +113,13 @@ import { createRemoteEndpointStore } from "../../../features/remote-access/host/
 import { createRemoteHostStore } from "../../../features/remote-access/host/remote-hosts.js";
 import { createRemoteIdentityStore, fingerprintsMatch } from "../../../features/remote-access/host/remote-identity.js";
 import { createRemoteJoinGuard } from "../../../features/remote-access/host/remote-join-guard.js";
-import { createAgentOptionsService, createCommodoreAgentSettings } from "../../../features/settings/host/agent-options.js";
+import { createAgentOptionsService } from "../../../features/settings/host/agent-options.js";
 import { REMOTE_AUTO_PORT_ATTEMPTS, REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, acknowledgmentMatches, createConsoleSettingsStore, createGlobalSettingsRouter, createSettingsDocumentRouter, effectiveRemoteAccessAdvertisedTuple, readArchiveRetentionDays, readExperimentSettings, type ConsoleRemoteAccessSettings, type ConsoleThemeId, type RemoteAccessSettingsChange } from "../../../features/settings/host/settings-domain.js";
 import { createConsoleReleaseNotesService, type ConsoleReleaseNotesService } from "../../../features/updates/host/release-notes/release-notes.js";
 import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from "../../../features/updates/host/update-apply.js";
 import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
 import { createDeferredDeletionCoordinator, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
-import { deletionObjectiveRecords, STATE_VERSION, createConsoleDurableStateStore, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
+import { deletionObjectiveRecords, STATE_VERSION, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
 import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
 
 import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, type DesktopShellSnapshot } from "../shell/desktop-contract.js";
@@ -139,9 +138,11 @@ import type { DesktopShellUpdateCommandKind, DesktopShellUpdateCommandSnapshot, 
 import { listLocalConsoles } from "./local-consoles.js";
 import { createConsoleLock, type ConsoleLockHandle } from "./lock.js";
 import { createConsoleDataPaths } from "./paths.js";
-import { CONSOLE_FAILURE_LOG_FILE, createConsoleFailureLog } from "./failure-log.js";
+import { createConsoleFailureLog } from "./failure-log.js";
 import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js";
-import { retireConsoleData } from "./retired-data.js";
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
+import { SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/workbench/shared/sidebar";
+import { upgradeConsoleData } from "./data-upgrade.js";
 import { ensureConsoleServerId } from "./server-id.js";
 import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
 import { readAntigravityUsage, resolveAgyForAuth } from "../../../features/quota/host/antigravity-usage.js";
@@ -584,8 +585,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     ?? getFleetDataDir();
   const durablePaths = createConsoleDataPaths({ fleetDataDir: deps.dataDir });
   let serverId: string | null = null;
-  const updateApply = deps.updateApply ?? createConsoleUpdateApplyService({ fleetDataDir, failureLogName: CONSOLE_FAILURE_LOG_FILE });
-  const recordFailure = createConsoleFailureLog(durablePaths.dir);
+  const updateApply = deps.updateApply ?? createConsoleUpdateApplyService({ fleetDataDir, failureLogFile: () => durablePaths.file("failureLog") });
+  const recordFailure = createConsoleFailureLog(() => durablePaths.file("failureLog"));
   // Every long-lived child this instance starts on purpose (agent CLIs, the Computer Use broker) leads a group registered here.
   const ownedProcesses = deps.ownedProcesses ?? createOwnedProcessRegistry();
   const processesFor = (owner: `feature:${string}`) => ({
@@ -598,9 +599,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     readRelease: () => release,
     onLookupFailure: (error) => recordFailure("update_check_failed", error),
   });
-  const durableStateStore = createConsoleDurableStateStore({ paths: durablePaths });
   let ownership: ReturnType<typeof createCommodoreOwnership> | undefined;
-  const archiveStorage = createObjectiveStorage({ directory: durablePaths.dir, stateStore: durableStateStore,
+  const archiveStorage = createObjectiveStorage({ directory: durablePaths.dir,
     owners: () => ownership?.objectives() ?? [],
     assertOwnerMutable: (id) => ownership?.assertWritable(id),
     prepareLegacyRegistry: (raw, source) => {
@@ -611,14 +611,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   let stopForArchive: ((objectiveRecord: ObjectiveRecord) => Promise<void>) | null = null;
   let purgeCoreObjective: ((objectiveId: string) => void) | null = null;
-  const consoleSettingsStore = createConsoleSettingsStore({ paths: durablePaths });
-  const antigravityQuotaCache = createAntigravityQuotaCacheStore({ dataDir: durablePaths.dir });
-  const avatarStore = createAvatarStore(durablePaths.dir);
-  const conversationWorkbenchStore = createConversationWorkbenchStore(durablePaths.dir);
-  // Agent 실행 옵션은 Console 설정 파일의 한 섹션이다. 옛 자리(Fleet 루트의 settings.json)는
-  // 인스턴스를 가리지 않는 한 벌이었으므로 이 슬롯으로 한 번 승계한다.
-  const agentOptions = createAgentOptionsService({ store: consoleSettingsStore, legacyDirs: [fleetDataDir] });
-  const commodoreAgentSettings = createCommodoreAgentSettings(agentOptions);
+  const consoleSettingsStore = createConsoleSettingsStore({ file: durablePaths.file("settings") });
+  const antigravityQuotaCache = createAntigravityQuotaCacheStore({ file: () => durablePaths.file("antigravityQuota") });
+  const avatarStore = createAvatarStore(() => durablePaths.file("avatars"));
+  const workbench = createWorkbench({ file: () => durablePaths.file("workbench"), events: { publish: (channel, payload) => publishPluginEvent(channel, payload) } });
+  const agentOptions = createAgentOptionsService(consoleSettingsStore);
   const tryServeStaticConsole = createStaticConsoleHandler(release.packageRoot, {
     getActiveTheme: () => consoleSettingsStore.load().general?.theme ?? "dark",
     // 개발 실행의 Desktop은 브라우저로도 화면을 볼 수 있게 둔다.
@@ -873,7 +870,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     beforePurge: (purged, tombstone) => {
       if (!purgeCoreObjective) throw new ObjectiveArchiveError(503, "archive_recovery_required");
       for (const objectiveRecord of purged.flatMap(archiveSessionNodes)) purgeCoreObjective(objectiveRecord.id);
-      if (tombstone.kind === "theater") commodoreAgentSettings.purge(tombstone.targetId);
     },
     // 삭제·복원은 화면 사건이기도 하다. 누른 창은 스스로 다시 조회하지만 다른 창과 에이전트가 닫은
     // 경우는 이 스트림이 유일한 길이다 — 안 흘리면 그 Objective 은 다음 재수화까지 화면에 남는다.
@@ -953,7 +949,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId: id, pluginId: null, type: "agent" });
     publishPluginEvent("objective:purged", { objectiveId: id, pluginId: null, type: "agent" });
     broadcastObjectiveChanged(objectiveRecords.get(found.parent.id)!);
+    scheduleAvatarSweep();
     return true;
+  }
+  let avatarSweep: ReturnType<typeof setImmediate> | null = null;
+  /** 완전히 지운 목표와 멤버의 얼굴을 걷는다. 한꺼번에 지운 것은 한 번에 정리한다. */
+  function scheduleAvatarSweep(): void {
+    avatarSweep ??= setImmediate(() => {
+      avatarSweep = null;
+      const known = archiveStorage.knownIds();
+      // 누가 남았는지 다 알지 못하면 지우지 않는다. 다음 기동이 다시 본다.
+      if (!known || !ownership || ownership.entities.hasUnreadable()) return;
+      for (const node of [...objectiveRecords.list(), ...deletionCoordinator.list().flatMap(deletionObjectiveRecords)].flatMap(archiveSessionNodes)) known.add(node.id);
+      try { pruneAvatars(avatarStore, { objectives: known, commodores: new Set(ownership.entities.ids()) }); }
+      catch (error) { recordFailure("avatar_sweep_failed", error); }
+    });
   }
   /**
    * 셸의 집 주소를 되돌려 받을 자격은 그것을 게시한 창에만 있다.
@@ -979,12 +989,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }) ?? null;
   const mcpHttp = createMcpHttpTransport(() => consoleFeaturePorts.server.origin());
   const consoleAgentOwners = new Set<string>();
-  const consoleControl = createConsoleControl({ legacyAutomationScope: (theaterId) => {
-    const owners = ownership?.legacyOwners(theaterId) ?? [];
-    const commodoreId = owners.length === 1 ? owners[0]! : null;
-    const root = commodoreId ? ownership?.theaterPath(commodoreId, theaterId) : null;
-    return commodoreId && root ? { commodoreId, theaterId: workspaceHash(root) } : null;
-  }, pluginAvailable: (pluginId) => consoleAgentOwners.has(pluginId), directory: path.join(durablePaths.dir, "console-use"), objectiveRecords: () => objectiveRecords.list(), resolveObjective: objectiveRecords.get, theaters: (commodoreId) => ownership?.theaterSummaries(commodoreId).map((row) => ({ id: row.theaterId, name: row.label })) ?? [] });
+  const consoleControl = createConsoleControl({ pluginAvailable: (pluginId) => consoleAgentOwners.has(pluginId), objectiveRecords: () => objectiveRecords.list(), resolveObjective: objectiveRecords.get, theaters: (commodoreId) => ownership?.theaterSummaries(commodoreId).map((row) => ({ id: row.theaterId, name: row.label })) ?? [] });
   /**
    * 사용 컨텍스트 — 자식 세션은 루트의 브라우저·허용·기기·화면공유를 함께 쓴다. 세 사용 도구와 턴 종료 훅이 같은 객체를 포트로 받는다.
    * 열린 턴은 Console 제어의 관측(활동 축)으로 읽는다: PTY·Chat 두 어댑터가 같은 축에 쓰는 유일한 자리이고, 입력을 기다리는 턴(awaiting)도
@@ -1127,7 +1132,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const useRequests = createUseRequestBroker({ onChange: () => scheduleObjectiveUseBroadcast(), computerLedger: () => computerLedger });
   // 승인 코어는 사령관 블록 밖이다. 컴퓨터 사용과 사령관이 같은 객체를 받고, 타입은 각 기능이 등록한다.
   const approvals = createApprovalCore({
-    filePath: path.join(durablePaths.dir, "approvals", "requests.json"),
+    filePath: () => durablePaths.file("approvals"),
     onChange: (snapshot) => { publishPluginEvent(APPROVAL_CHANNEL, snapshot); scheduleObjectiveUseBroadcast(); },
   });
   pluginSseChannels.add(APPROVAL_CHANNEL);
@@ -1302,6 +1307,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }) : undefined;
   const CONSOLE_REVEAL_EVENT_CHANNEL = "objective:reveal";
   pluginSseChannels.add(CONSOLE_REVEAL_EVENT_CHANNEL);
+  pluginSseChannels.add(SIDEBAR_CHANNEL);
   // 에이전트가 닫으면 사람 화면에도 되돌리기 배너가 서야 한다 — 저자와 함께.
   const OBJECTIVE_CLOSING_EVENT_CHANNEL = "objective:closing";
   pluginSseChannels.add(OBJECTIVE_CLOSING_EVENT_CHANNEL);
@@ -1343,6 +1349,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const workspacePaths: WorkspacePaths = {
     fleetDataDir,
     consoleDataDir: durablePaths.dir,
+    consoleFile: durablePaths.file,
     resolveCommodoreTheaterPath: (commodoreId, theaterId) => {
       if (!ownership?.entities.dirOf(commodoreId) || ownership.isDeleting(commodoreId)) return null;
       const root = ownership.theaterPath(commodoreId, theaterId);
@@ -1399,10 +1406,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     canonicalizeTheaterPath: canonicalizeTheaterPathSync,
     workspaceHash,
-    ensureWorkspaceDirectory: (cwd: string) => {
-      const workspace = ensureWorkspaceDirectory(durablePaths.dir, cwd);
-      return { path: workspace.path, id: workspaceHash(workspace.cwd) };
-    },
     withDirectoryLock: <T,>(lockDir: string, objectiveRecord: () => T): T => withDirectoryLock({ lockDir }, objectiveRecord),
   };
   const consoleFeaturePorts: ConsoleHostPorts = {
@@ -1930,13 +1933,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     canWrite: (key) => key.startsWith("theater:commodore:") ? writableCommodore(key.slice("theater:commodore:".length)) : key.startsWith("objective:") ? writableObjectiveAppearance(key.slice("objective:".length)) : true,
   });
   routeRegistry.register("/api/v1/avatars", avatarRouter);
-  routeRegistry.register("/api/v1/conversation-workbench", createConversationWorkbenchRouter({
-    store: conversationWorkbenchStore,
-    canWrite: (key) => key.startsWith("session:commodore:commodore:") ? writableCommodore(key.slice("session:commodore:commodore:".length)) : key.startsWith("operation:") ? writableObjectiveAppearance(key.slice("operation:".length)) : true,
-    isAuthorized: isTerminalAuthorized,
-    readJsonBody,
-    writeJson,
-  }));
   routeRegistry.register("/api/v1/settings", async (ctx) => {
     const { req, res, pathname } = ctx;
     if (pathname === "/api/v1/settings/api-catalog") {
@@ -2414,25 +2410,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     return false;
   }
 
-  /**
-   * 보는 컴퓨터의 통합 배치. 루프백에서만 답하고, `commodoreSidebar`·`commodoreOrder`는 건드리지 않는다.
-   * 원격 문서가 자기 origin으로 쓰면 그 머신의 배치가 되므로 원격 리스너에서는 없는 경로다.
-   */
-  async function handleUnifiedSidebar(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (!isTerminalAuthorized(req)) { writeJson(res, 401, { error: "unauthorized" }); return; }
-    if (req.method === "GET" || req.method === "HEAD") {
-      res.setHeader("Cache-Control", "no-store");
-      writeJson(res, 200, { v: 1, layout: consoleSettingsStore.load().unifiedSidebar ?? null });
-      return;
-    }
-    if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return; }
-    const body = await readJsonBody<unknown>(req);
-    const layout = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as { layout?: unknown }).layout : undefined;
-    if (!isUnifiedSidebarLayout(layout)) { writeJson(res, 400, { error: "invalid_request" }); return; }
-    consoleSettingsStore.update((current) => ({ ...current, unifiedSidebar: layout }));
-    res.setHeader("Cache-Control", "no-store");
-    writeJson(res, 200, { v: 1, layout });
-  }
+  const handleFleetSidebar = createFleetSidebarHandler({ workbench, http: { readJsonBody, writeJson }, security: { isTerminalAuthorized } });
 
   function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     let pathname = getPathname(req);
@@ -2496,7 +2474,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const current = listenerForRequest(req);
       // 통합 배치는 이 콘솔을 집으로 보는 Desktop의 것이다. 원격 리스너에 열면 그 머신의 배치가 된다.
       if (!current || current.audience !== "local") { writeJson(res, 404, { error: "not_found" }); return; }
-      void handleUnifiedSidebar(req, res);
+      void handleFleetSidebar(req, res);
       return;
     }
     if (pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
@@ -2917,6 +2895,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     executionCleanupCallbacks.clear();
     await Promise.allSettled(childHistoryCleanup);
     consoleControl.dispose();
+    if (avatarSweep) clearImmediate(avatarSweep);
     useRequests.dispose();
     try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), chromeMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
     featureCleanupCallbacks.clear();
@@ -2927,12 +2906,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   async function rehydrateDurableState(): Promise<void> {
     // 소유 색인 → 한 단계 이주 → 실행 복원. 저널 실패를 빈 Console로 숨기지 않는다.
     const state = archiveStorage.load();
-    if (ownership) {
-      const owners = ownership.entities.ids().map((commodoreId) => ({ commodoreId, theaterIds: ownership!.theaterIds(commodoreId) }));
-      commodoreAgentSettings.migrate(owners);
-    }
     objectiveRecords.replace(state.objectiveRecords);
-    consoleControl.migrateLegacyAutomations();
     deletionCoordinator.load(state.deletionTombstones ?? []);
     // 퇴역한 Carrier 스토어 파일(carriers.json·carrier-subagent.json·carriers.json.lock)은
     // 그대로 둔다. `~/.fleet`는 CLI와 Console이 공유하는 데이터 루트라, 업그레이드 전 호스트가
@@ -3807,13 +3781,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       pruneConsoleExitRecords(lockPaths.lockFile);
       activeLockFile = lockPaths.lockFile;
       activeEndpoint = result.endpoint;
-      // 워크스페이스 승계·옛 렌더 트리 회수·설정 기본값 확정도 durable writer의 일이다.
-      adoptLegacyWorkspaces(fleetDataDir, durablePaths.dir);
+      // 옛 구조의 데이터를 옮기고 옛 렌더 트리를 걷고 설정 기본값을 확정하는 것도 durable writer의 일이다. 기능이 파일을 읽기 전에 한다.
+      upgradeConsoleData({ dir: durablePaths.dir, fleetDataDir });
       reclaimLegacyTrees(fleetDataDir, durablePaths.dir);
-      retireConsoleData(durablePaths.dir);
       serverId = ensureConsoleServerId(durablePaths.dir);
       consoleSettingsStore.load();
       await rehydrateDurableState();
+      scheduleAvatarSweep();
       // 먼저 같은 캐시의 읽기 포트를 라우팅에 건넨다. 자동 조회는 여전히 기동 완료 뒤에만 시작한다.
       const quotaProcesses = processesFor("feature:quota");
       // Desktop 중계는 리스너 Origin을 보낸다. 웹의 같은 출처 GET만 Origin 생략을 허용한다.
@@ -3864,7 +3838,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       resolveClaudeExecutable = execution.resolveClaudeExecutable;
       readCatalogProviderStatuses = execution.readProviderStatuses;
       stopForArchive = execution.stopForArchive;
-      purgeCoreObjective = execution.purgeObjective;
+      purgeCoreObjective = (objectiveId) => { execution.purgeObjective(objectiveId); scheduleAvatarSweep(); };
       // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다(구 앱은 `/api/v1/agent/events` SSE 어댑터를 계속 쓴다).
       executionCleanupCallbacks.add(execution.subscribeSessionEvents((event) => {
         if (event.type === "session:updated") {
@@ -4021,44 +3995,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
             clean("commodore_settings_cleanup_failed", () => consoleSettingsStore.update((current) => {
               const agent = { ...current.agent };
-              for (const key of ["claudeCodeCommodoreSystemPrompts", "commodoreSettingsMigrated"] as const) {
-                const values = Object.fromEntries(Object.entries(agent[key] ?? {}).filter(([entryId]) => entryId !== id));
-                if (Object.keys(values).length) Object.assign(agent, { [key]: values }); else delete agent[key];
-              }
-              const { commodoreOrder: _order, ...rest } = current;
-              const order = current.commodoreOrder?.filter((value) => value !== id) ?? [];
-              return { ...rest, agent, ...(order.length ? { commodoreOrder: order } : {}),
-                ...(current.commodoreSidebar ? { commodoreSidebar: withoutSidebarCommodore(current.commodoreSidebar, id) } : {}) };
+              const { [id]: _removed, ...prompts } = agent.claudeCodeCommodoreSystemPrompts ?? {};
+              if (Object.keys(prompts).length) agent.claudeCodeCommodoreSystemPrompts = prompts; else delete agent.claudeCodeCommodoreSystemPrompts;
+              return { ...current, agent };
             }));
-            clean("commodore_avatars_cleanup_failed", () => avatarStore.update((current) => {
-              const avatars = { ...current.avatars }; delete avatars[`theater:commodore:${id}`];
-              for (const key of keys?.avatars ?? []) delete avatars[`objective:${key}`];
-              return { ...current, avatars };
-            }));
-            clean("commodore_workbench_cleanup_failed", () => conversationWorkbenchStore.update((current) => {
-              const layouts = { ...current.layouts };
-              delete layouts[`session:commodore:commodore:${id}`];
-              for (const key of keys?.objectives ?? []) delete layouts[`operation:${key}`];
-              return { ...current, layouts };
-            }));
+            clean("commodore_avatars_cleanup_failed", () => forgetAvatars(avatarStore, [commodoreAvatarKey(id), ...[...keys?.avatars ?? []].map(objectiveRecordAvatarKey)]));
+            clean("commodore_workbench_cleanup_failed", () => workbench.forget({ rows: [id], objectives: keys?.objectives }));
             deletedOwnerKeys.delete(id);
             return warnings;
           },
         },
-        order: {
-          read: () => consoleSettingsStore.load().commodoreOrder ?? [],
-          write: (commodoreIds) => { consoleSettingsStore.update((current) => {
-            const { commodoreOrder: _previous, ...rest } = current;
-            return commodoreIds.length ? { ...rest, commodoreOrder: [...commodoreIds] } : rest;
-          }); },
-        },
-        sidebar: {
-          read: () => consoleSettingsStore.load().commodoreSidebar,
-          write: (layout, order) => { consoleSettingsStore.update((current) => ({
-            ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: [...order] } : {}),
-          })); },
-        },
-        created: commodoreAgentSettings.markNewCommodore,
+        workbench,
         beforeTheatersChange: (id) => archiveStorage.assertTheatersMutable(id),
         // 사령관 턴 실패의 원문은 Console의 로컬 오류 로그(errors.jsonl)에 남는다 — feature는 이 포트로만 닿는다.
         recordFailure,
@@ -4090,6 +4037,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
         executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Commodore", gate: "origin-write", transport: "http" });
       }
+      const workbenchRoutes = createWorkbenchRoutes({
+        workbench, rows: commodore.sidebarRows, snapshot: commodore.listSnapshot,
+        canWriteConversation: (key) => key.startsWith("session:commodore:commodore:") ? writableCommodore(key.slice("session:commodore:commodore:".length)) : key.startsWith("operation:") ? writableObjectiveAppearance(key.slice("operation:".length)) : true,
+        describeRowError: commodoreErrorResponse, http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+      });
+      for (const [routePath, handler] of Object.entries(workbenchRoutes)) routeRegistry.register(routePath, (context) => context.pathname === routePath ? handler(context) : false);
       objectives = createObjectivesFeature({
         resolveCreation: (commodoreId, theaterId) => { if (!ownership) throw new Error("objective_owner_unavailable"); if (archiveStorage.ownerRecoveryRequired(commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required"); return ownership.creation(commodoreId, theaterId); },
         ownedTheaterIds: (commodoreId) => ownership?.theaterSummaries(commodoreId).filter((theater) => theater.status === "available").map((theater) => theater.theaterId) ?? [],
@@ -4211,14 +4164,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       };
       // 이 콘솔의 사령관을 함대의 제독에게 내준다. 관리 데스크톱이 연 연결만 받고, 짝지은 기기의 요청은 여기에 닿지 못한다.
       const fleetServe = createFleetServe({
-        dataDir: path.join(durablePaths.dir, "admiral"), commodores: commodore.admiralBridge, objectives: admiralObjectives,
+        dataDir: path.join(durablePaths.dir, CONSOLE_DATA_DIRECTORIES.admiral), commodores: commodore.admiralBridge, objectives: admiralObjectives,
         events: consoleFeaturePorts.events, rooms: commodore.rooms.machine, recordFailure,
       });
       upgradeRegistry.register(DESKTOP_FLEET_PATH, ({ req, socket, head }) =>
         isLoopbackListener(req) && isManagingDesktopProcess(req) && fleetServe.handleUpgrade(req, socket, head));
       featureCleanupCallbacks.add(() => fleetServe.dispose());
       const admiralFleet = createAdmiralFleet({
-        dataDir: path.join(durablePaths.dir, "admiral"), machines: machineRelay.links,
+        dataDir: path.join(durablePaths.dir, CONSOLE_DATA_DIRECTORIES.admiral), machines: machineRelay.links,
         commodores: commodore.admiralBridge, objectives: admiralObjectives, rooms: commodore.rooms.home, recordFailure,
       });
       featureCleanupCallbacks.add(() => admiralFleet.dispose());
@@ -4229,6 +4182,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         } : {}),
         attachments: attachmentsForPlugin?.("admiral"),
         consoleDataDir: durablePaths.dir,
+        sendReceiptsFile: durablePaths.file("admiralSendReceipts"),
         events: consoleFeaturePorts.events,
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,

@@ -5,8 +5,7 @@ import { isDefaultMemoryBranch } from "@fleet-console/protocol/features/commodor
 import type { CommodoreListResponse, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary, type ConsoleRosterTaskforce } from "@fleet-console/protocol/desktop/console-section";
 import { CONSOLE_ROSTER_SUMMARY_BYTES, consoleRosterBoards, consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle, type RosterCommodoreEntry } from "./roster.js";
-import { commodoreSidebarCommandSchema } from "./schemas/sidebar-layout.js";
-import type { createCommodoreSidebar } from "./sidebar-layout.js";
+import { EMPTY_SIDEBAR_LAYOUT, type SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import { readClaimedImages } from "../../execution/host/agent/resident-attachments.js";
@@ -24,7 +23,7 @@ import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { personModelRow } from "./creation.js";
 
 export interface CommodoreRouteContext {
-  readonly consoleDataDir: string;
+  readonly sendReceiptsFile: string;
   readonly host: { readonly experiments?: ExperimentsHost; readonly attachments?: AttachmentHost; readonly http: HttpPort; readonly security: HttpSecurityPort; };
 }
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
@@ -32,7 +31,7 @@ import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, isExperimentModel
 import { z } from "zod";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
-import { CommodoreStoreError, safeErrorCode } from "./errors.js";
+import { commodoreErrorResponse, CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { isCustomMcp, MAX_GLOBAL_PLUGINS, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { customMcpEnableSchema, customMcpSaveSchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
@@ -88,14 +87,10 @@ export interface CommodoreRouteHooks {
   readonly deletion?: ReturnType<typeof import("./deletion.js").createCommodoreDeletion>;
   readonly assertWritable?: (commodoreId: string) => void;
   readonly create?: (alias: string) => string;
-  readonly list?: () => readonly ConsoleCommodoreSummary[];
   readonly listSnapshot?: () => CommodoreListResponse;
   readonly roster?: () => readonly RosterCommodoreEntry[];
   readonly rosterTaskforces?: () => readonly ConsoleRosterTaskforce[];
-  readonly sidebar?: ReturnType<typeof createCommodoreSidebar>;
-  readonly setOrder?: (commodoreIds: readonly string[]) => void;
-  /** 좌측 목록 한 줄의 전체 순서(사령관 + TF). 목록·순서·섹션 응답이 함께 내린다. */
-  readonly order?: () => readonly string[];
+  readonly sidebarLayout?: () => SidebarLayout;
   readonly summary?: (id: string) => ConsoleCommodoreSummary;
   readonly addTheater?: (id: string, folderGrantId: string) => Promise<string>;
   readonly removeTheater?: (id: string, theaterId: string) => void;
@@ -152,7 +147,7 @@ function publishRosterCommodore(row: ConsoleRosterCommodore, sectionIds: Readonl
 }
 
 export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: CommodoreStore, hooks: CommodoreRouteHooks = {}): readonly CommodoreRoute[] {
-  const receipts = createSendReceipts(ctx.consoleDataDir, "commodore");
+  const receipts = createSendReceipts(ctx.sendReceiptsFile, "commodore");
   const experiments = () => ctx.host.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS;
   const view = (commodoreId: string, state: CommodoreState): CommodoreStateView => {
     const settings = experiments();
@@ -189,11 +184,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
   };
   const fail = (res: http.ServerResponse, error: unknown) => {
     if (error instanceof ReceiptConflict) { ctx.host.http.writeJson(res, 409, { error: error.message }); return; }
-    if (error instanceof CommodoreStoreError) {
-      const status = error.code === "unknown_commodore" || error.code === "theater_unavailable" || error.code === "unknown_routine" || error.code === "unknown_ask" || error.code === "unknown_memory" ? 404 : error.code === "invalid_request" || error.code === "invalid_folder_grant" || error.code === "invalid_ref" || error.code.startsWith("attachment_") ? 400 : 409;
-      ctx.host.http.writeJson(res, status, error.details ? { error: error.code, details: error.details } : { error: error.code });
-      return;
-    }
+    const refused = commodoreErrorResponse(error);
+    if (refused) { ctx.host.http.writeJson(res, refused.status, refused.body); return; }
     const code = error instanceof Error ? error.message : "commodore_failed";
     ctx.host.http.writeJson(res, 500, { error: safeErrorCode(code) });
   };
@@ -204,7 +196,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     // 개수와 UTF-8 바이트를 함께 제한한다. 미리보기·지휘관·섹션이 붙어도 요약은 16 KiB를 넘지 않고, `boards` 는 따로 제한한다.
     // 추가 필드는 이 경로의 읽기 권한 안에서만 나간다. 길이·제어 문자가 계약을 넘으면 잘라 검증을 통과시킨다.
     // 섹션이 없으면 sections·unsectionedCollapsed·사령관 section 을 모두 빼 옛 응답 모양을 유지한다.
-    const placement = consoleRosterSections(hooks.sidebar?.read());
+    const placement = consoleRosterSections(hooks.sidebarLayout?.());
     const sectionIds = new Set(placement.sections?.map((section) => section.id) ?? []);
     const commodores = all.slice(0, CONSOLE_ROSTER_MAX_COMMODORES).map((row) => publishRosterCommodore(row, sectionIds));
     const summary = (): ConsoleRosterSummary => ({ v: 1, commodores, more: all.length - commodores.length, ...placement });
@@ -325,17 +317,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     }, false) },
     { name: CONSOLE_ROSTER_PATH.slice("/api/v1/".length), method: "GET", summary: "Read the minimized sidebar roster without opening a remote session.", handler: ({ req, res }) => writeRoster(req, res, false) },
     { name: CONSOLE_ROSTER_BOARDS_PATH.slice("/api/v1/".length), method: "GET", summary: "Read the sidebar roster with full Commander rows for an attached screen.", handler: ({ req, res }) => writeRoster(req, res, true) },
-    { name: "commodore/list", method: "POST", summary: "List Commodores independently of registered Theaters.", handler: json(z.object({}).strict(), () => hooks.listSnapshot?.() ?? ({ commodores: hooks.list?.() ?? [], order: hooks.order?.() ?? [], sidebarLayout: hooks.sidebar?.read() })) },
-    { name: "commodore/sidebar", method: "POST", summary: "Manage shared sidebar sections without changing Commodore ownership.", handler: json(commodoreSidebarCommandSchema, (command) => {
-      if (!hooks.sidebar) throw new CommodoreStoreError("commodore_unavailable");
-      const result = hooks.sidebar.update(command);
-      return { ...result, commodores: hooks.list?.() ?? [], order: hooks.order?.() ?? [], sidebarLayout: hooks.sidebar.read() };
-    }, false) },
-    { name: "commodore/order", method: "POST", summary: "Save the display order of sidebar rows (Commodores and TaskForces).", handler: json(z.object({ commodoreIds: z.array(ids) }).strict(), ({ commodoreIds }) => {
-      if (!hooks.setOrder || !hooks.list) throw new CommodoreStoreError("commodore_unavailable");
-      hooks.setOrder(commodoreIds);
-      return { commodores: hooks.list(), order: hooks.order?.() ?? [] };
-    }) },
+    { name: "commodore/list", method: "POST", summary: "List Commodores independently of registered Theaters.", handler: json(z.object({}).strict(), () => hooks.listSnapshot?.() ?? { commodores: [], order: [], sidebarLayout: EMPTY_SIDEBAR_LAYOUT }) },
     { name: "commodore/create", method: "POST", summary: "Create a Commodore with no Theaters.", handler: json(z.object({ alias: z.string().transform(normalizeCommodoreAlias).pipe(z.string().min(1)) }).strict(), ({ alias }) => {
       if (!hooks.create || !hooks.summary) throw new CommodoreStoreError("commodore_unavailable");
       const commodoreId = hooks.create(alias);

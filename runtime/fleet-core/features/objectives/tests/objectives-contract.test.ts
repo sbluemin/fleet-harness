@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
@@ -398,7 +399,7 @@ title: input.title});
     ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}),
     composerTools: options?.composerTools,
     ...(options?.objectivePlugins ? { objectivePlugins: options.objectivePlugins } : {}),
-    paths: { consoleDataDir: dir, workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
+    paths: { consoleDataDir: dir, consoleFile: (name: ConsoleDataFile) => path.join(dir, CONSOLE_DATA_FILES[name]), workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
   const launchOptions = { now: () => clock, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
   vi.stubGlobal("fetch", async (url: string) => String(url).endsWith("/api/v1/models/enabled-models")
@@ -2843,7 +2844,6 @@ describe("Objectives contract", () => {
     // 실제 파일 저장소까지 지난다 — 후속 두 개의 원본 배치와 병합 스냅샷을 함께 보존해야 한다.
     fs.writeFileSync(path.join(objectivesDir, "archive.json"), JSON.stringify({ revision: 0, entries: [], deletions: [], events: [] }));
     const persistence = createObjectiveStorage({ directory: workspace,
-      stateStore: createDurableJsonStore({ filePath: path.join(workspace, "state.json"), lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState }),
       owners: () => [{ ...documentContext("c1"), directory: objectivesDir }],
     });
     persistence.load();
@@ -3999,13 +3999,8 @@ describe("Objectives contract", () => {
         },
       },
       paths: {
+        consoleFile: (name: ConsoleDataFile) => path.join(dir, CONSOLE_DATA_FILES[name]),
         resolveCommodoreTheaterPath: (_commodoreId: string, theaterId: string) => path.join(dir, "theaters", theaterId),
-        // 호스트처럼 폴더의 실경로를 풀지 못하면 던진다.
-        ensureWorkspaceDirectory: (theaterPath: string) => {
-          const theaterId = path.basename(theaterPath);
-          if (theaterId === "gone") throw Object.assign(new Error(`ENOENT: no such file or directory, realpath '${theaterPath}'`), { code: "ENOENT" });
-          return { path: workspaceOf(theaterId), id: theaterId };
-        },
       },
       events: { registerSseChannel: noop, subscribe: noop, publish: () => undefined },
       registerMcp: noop,
@@ -4606,12 +4601,12 @@ describe("Objectives contract", () => {
     const deps = {
       resolveCreation: () => ({ commodoreId: "c1", cwd: "/tmp" }),
       paths: {
+        consoleFile: (name: ConsoleDataFile) => path.join("/tmp", CONSOLE_DATA_FILES[name]),
         workspaceHash: () => "t1",
         resolveCommodoreTheaterPath: () => "/tmp",
         resolveObjectiveOwner: () => "c1",
         listCommodoreTheaters: () => [],
         resolveObjectivePath: () => "/tmp",
-        ensureWorkspaceDirectory: () => ({ path: "/tmp", id: "t1" }),
       },
       objectiveRecords: {
         all: () => [],

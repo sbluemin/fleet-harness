@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import type { TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -74,7 +75,7 @@ export function createRoomHome(deps: RoomHomeDeps) {
   /** 지워진 사령관의 마지막 부탁이 명부보다 늦게 올 수 있어, 어느 머신에 살았는지 기억한다. */
   const lived = new Map<string, string>();
   const dirty = new Set<string>();
-  const incoming = path.join(deps.consoleDataDir, "taskforce", "incoming");
+  const incoming = path.join(deps.consoleDataDir, CONSOLE_DATA_DIRECTORIES.taskforceIncoming);
   let holds: (taskforceId: string) => boolean = () => false;
   let scheduled = false;
   let requests = 0;
@@ -251,7 +252,7 @@ export function createRoomHome(deps: RoomHomeDeps) {
 
   /** 옮겼으면 true. 답하는 사령관이 있거나 제독이 맡긴 일이 남았으면 다음에 다시 본다. */
   const move = async (channel: Channel, taskforceId: string, sealed: boolean): Promise<boolean> => {
-    const target = path.join(deps.consoleDataDir, "taskforce", taskforceId);
+    const target = path.join(deps.consoleDataDir, CONSOLE_DATA_DIRECTORIES.taskforce, taskforceId);
     if (fs.existsSync(target)) {
       // 넘겨받은 뒤에 끊긴 것이면 받았다고만 알린다. 아니면 번호만 같은 다른 방이라 그 머신에 그대로 둔다.
       if (sealed) await ask(channel, taskforceId, { act: "done" });

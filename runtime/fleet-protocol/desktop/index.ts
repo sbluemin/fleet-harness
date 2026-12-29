@@ -1,4 +1,5 @@
 import path from "node:path";
+import { CONSOLE_DATA_FILES } from "../lifecycle/console-data.js";
 import {
   DESKTOP_BROWSER_PROFILE_ID,
   isDesktopBrowserChrome,
@@ -67,9 +68,7 @@ export interface CanonicalConsolePaths {
   readonly dir: string;
   readonly lockFile: string;
   readonly dataDir: string;
-  readonly stateFile: string;
   readonly settingsFile: string;
-  readonly capturesDir: string;
 }
 
 export interface ResolveCanonicalConsolePathsInput {
@@ -111,11 +110,7 @@ export const DESKTOP_CONSOLE_SOURCE_ENV = "FLEET_DESKTOP_CONSOLE_SOURCE";
 export const DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE = "github-release";
 
 const LOCK_DIR_NAME = "fleet-console";
-const LOCK_FILE_NAME = "console.lock";
 const CONSOLE_DATA_DIR_NAME = "console";
-const CONSOLE_STATE_FILE_NAME = "state.json";
-const CONSOLE_SETTINGS_FILE_NAME = "settings.json";
-const CONSOLE_CAPTURES_DIR_NAME = "captures";
 
 export function hasDesktopGithubReleaseConsoleSource(env: Readonly<Record<string, string | undefined>>): boolean {
   return env[DESKTOP_CONSOLE_SOURCE_ENV] === DESKTOP_CONSOLE_SOURCE_GITHUB_RELEASE;
@@ -137,11 +132,9 @@ export function resolveCanonicalStableConsolePaths(input: ResolveCanonicalConsol
   const dataDir = input.consoleDirOverride ?? path.join(input.fleetDataDir, CONSOLE_DATA_DIR_NAME);
   return {
     dir,
-    lockFile: path.join(dir, LOCK_FILE_NAME),
+    lockFile: path.join(dir, CONSOLE_DATA_FILES.lock),
     dataDir,
-    stateFile: path.join(dataDir, CONSOLE_STATE_FILE_NAME),
-    settingsFile: path.join(dataDir, CONSOLE_SETTINGS_FILE_NAME),
-    capturesDir: path.join(dataDir, CONSOLE_CAPTURES_DIR_NAME),
+    settingsFile: path.join(dataDir, CONSOLE_DATA_FILES.settings),
   };
 }
 
@@ -149,11 +142,9 @@ export function resolveCanonicalLocalConsolePaths(input: ResolveCanonicalLocalCo
   const dir = path.join(path.resolve(input.packageRoot, "..", ".."), ".fleet", CONSOLE_DATA_DIR_NAME);
   return {
     dir,
-    lockFile: path.join(dir, LOCK_FILE_NAME),
+    lockFile: path.join(dir, CONSOLE_DATA_FILES.lock),
     dataDir: dir,
-    stateFile: path.join(dir, CONSOLE_STATE_FILE_NAME),
-    settingsFile: path.join(dir, CONSOLE_SETTINGS_FILE_NAME),
-    capturesDir: path.join(dir, CONSOLE_CAPTURES_DIR_NAME),
+    settingsFile: path.join(dir, CONSOLE_DATA_FILES.settings),
   };
 }
 

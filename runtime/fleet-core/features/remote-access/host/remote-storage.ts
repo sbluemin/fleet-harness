@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,7 +16,7 @@ import { ensureSafeDirectory } from "@fleet-console/infra";
  * 방향은 디렉터리가 아니라 이름이 가른다: `paired-devices`는 이리로 들어오는 기기,
  * `known-hosts`는 이 콘솔이 건너가는 상대다.
  */
-const REMOTE_DIR = "remote";
+const REMOTE_DIR = CONSOLE_DATA_DIRECTORIES.remote;
 const FILE_MODE = 0o600;
 
 export type RemoteStorageFs = Pick<typeof fs, "renameSync" | "writeFileSync">;

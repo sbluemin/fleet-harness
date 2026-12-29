@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { COMMODORE_ALIAS_MAX_LENGTH } from "@fleet-console/protocol/features/commodore/shared/alias";
-import { sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
+import { sanitizeWorkbenchData } from "../features/workbench/host/store.js";
 import {
   UNIFIED_CREATE_ALIAS_MAX,
   UNIFIED_SIDEBAR_HOME,
@@ -87,12 +87,12 @@ describe("unified sidebar contract", () => {
     };
     const commodoreSidebar = { sections: [{ id: "11111111-1111-4111-8111-111111111111", name: "로컬", collapsed: false }], membership: {}, unsectionedCollapsed: false };
     expect(isUnifiedSidebarLayout(unifiedSidebar)).toBe(true);
-    const saved = sanitizeConsoleSettingsData({ version: 1, commodoreSidebar, unifiedSidebar });
-    expect(saved.unifiedSidebar).toEqual(unifiedSidebar);
-    expect(saved.commodoreSidebar).toEqual(commodoreSidebar);
-    const dropped = sanitizeConsoleSettingsData({ version: 1, commodoreSidebar, unifiedSidebar: { v: 1, seeded: false } });
-    expect(dropped.unifiedSidebar).toBeUndefined();
-    expect(dropped.commodoreSidebar).toEqual(commodoreSidebar);
+    const sidebar = { order: [], ...commodoreSidebar };
+    const saved = sanitizeWorkbenchData({ version: 1, sidebar, fleetSidebar: unifiedSidebar });
+    expect(saved).toEqual({ version: 1, sidebar, fleetSidebar: unifiedSidebar, conversations: {} });
+    // 함대 배치가 깨져도 이 Console의 섹션은 남는다.
+    const dropped = sanitizeWorkbenchData({ version: 1, sidebar, fleetSidebar: { v: 1, seeded: false } });
+    expect(dropped).toEqual({ version: 1, sidebar, conversations: {} });
   });
 
   it("keeps an unavailable machine's rows and admits a newly seen commodore by section name", () => {

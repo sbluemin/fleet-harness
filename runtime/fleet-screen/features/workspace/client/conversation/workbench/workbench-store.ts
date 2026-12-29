@@ -15,7 +15,7 @@ import {
   type WorkbenchStack,
   type WorkbenchTile,
   type WorkbenchTileSource,
-} from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+} from "@fleet-console/protocol/features/workbench/shared/conversation";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";

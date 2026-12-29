@@ -57,10 +57,10 @@ export type ConsoleUpdateApplyStartResult = PreparedUpdateWorker;
 export interface CreateConsoleUpdateApplyServiceDeps {
   readonly env?: NodeJS.ProcessEnv;
   /**
-   * Name of the Console failure log in the data directory. A serve that does not take the lock records why there, and a
+   * Where the Console failure log is. A serve that does not take the lock records why there, and a
    * failed update points to it. Composition supplies it; without it the update only names the lock refusal.
    */
-  readonly failureLogName?: string;
+  readonly failureLogFile?: () => string;
   /** Fleet data root; verified release tarballs are kept beneath it for as long as they stay installed. */
   readonly fleetDataDir?: string;
   readonly downloadTarball?: (release: ConsoleReleaseManifest, releasesDir: string) => Promise<ConsoleTarballDownload>;
@@ -259,7 +259,7 @@ export function createConsoleUpdateApplyService(deps: CreateConsoleUpdateApplySe
       fromVersion: request.fromVersion,
       lockFile: request.lockFile,
       logFile,
-      failureLogFile: deps.failureLogName ? path.join(request.dataDir, deps.failureLogName) : null,
+      failureLogFile: deps.failureLogFile?.() ?? null,
       packageManager,
       packageNames: FLEET_PACKAGE_NAMES,
       progressFile,

@@ -14,7 +14,7 @@ import { CONSOLE_SERVE_EXIT_LOCK_HELD, CONSOLE_STOP_DEADLINE_MS, CONSOLE_STOP_RE
 import { seedClaudeAccount } from "../fixtures/lifecycle-account.js";
 import { resolveSiblingConsoleCliPath } from "../../cli/update/stop-console.js";
 import { createConsoleDaemonLifecycle, resolveDefaultServerModulePath } from "../../core/host/bootstrap/console-lifecycle.js";
-import { CONSOLE_FAILURE_LOG_FILE } from "../../core/host/bootstrap/failure-log.js";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..", "fleet-console");
 const fleetDist = path.join(packageRoot, "dist", "fleet.mjs");
@@ -1389,7 +1389,7 @@ async function survivors(run: LifecycleRun, started: ReturnType<typeof descendan
 function snapshotFiles(root: string): Map<string, string> {
   const entries = new Map<string, string>();
   for (const file of listFiles(root)) {
-    if (path.basename(file) !== CONSOLE_FAILURE_LOG_FILE) entries.set(path.relative(root, file), crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
+    if (path.basename(file) !== path.basename(CONSOLE_DATA_FILES.failureLog)) entries.set(path.relative(root, file), crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
   }
   return entries;
 }

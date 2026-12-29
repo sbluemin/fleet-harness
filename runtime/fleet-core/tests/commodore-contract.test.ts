@@ -1,3 +1,7 @@
+import { createWorkbench, createWorkbenchRoutes } from "../features/workbench/host/index.js";
+import { createWorkbenchStore } from "../features/workbench/host/store.js";
+import { commodoreErrorResponse } from "../features/commodore/host/errors.js";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { createSendReceipts } from "../features/execution/host/send-receipts.js";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
@@ -36,7 +40,6 @@ import { createCommodorePluginAuth } from "../features/commodore/host/plugin-aut
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
 import { admiralSessionPlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
 import { ADMIRAL_DELEGATION_MARK, commodoreSystemPrompt, errandNote, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
@@ -105,6 +108,17 @@ function createCommodoreSupervisor(deps: Omit<CommodoreSupervisorDeps, "board" |
  * 자율 운영은 Theater 별로 켜고 끄며, 기록은 덧붙인 순서대로 쪽을 나눠 읽힌다.
  */
 
+/** 조립처럼 사령관 기능에 화면 배치를 물리고 두 기능의 경로를 함께 세운다. */
+function createWithWorkbench(layoutFile: string, deps: Omit<Parameters<typeof createCommodoreFeature>[0], "workbench">) {
+  const workbench = createWorkbench({ file: () => layoutFile, events: deps.events });
+  const feature = createCommodoreFeature({ ...deps, workbench });
+  const layoutRoutes = createWorkbenchRoutes({
+    workbench, rows: feature.sidebarRows, snapshot: feature.listSnapshot, canWriteConversation: () => true,
+    describeRowError: commodoreErrorResponse, http: deps.http, security: deps.security,
+  });
+  return { ...feature, routes: [...feature.routes, ...Object.entries(layoutRoutes).map(([route, handler]) => ({ name: route.slice("/api/v1/".length), method: "POST" as const, handler }))] };
+}
+
 const TEST_HOUR_MS = 60 * 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -112,15 +126,14 @@ afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: 
 it("persists UUID section order through the public route without rewriting entity state or no-op settings", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-order-"));
   dirs.push(dir);
-  const paths = { dir, settingsFile: path.join(dir, "settings.json"), stateFile: path.join(dir, "state.json") };
-  let settings = createConsoleSettingsStore({ paths });
-  settings.load();
+  const layoutFile = path.join(dir, "workbench.json");
+  const openLayout = () => createWorkbenchStore(() => layoutFile);
+  const stored = openLayout();
   let body: unknown;
   let result: { status: number; value: any };
   let authorized = true;
   const events: CommodoreEvent[] = [];
   const sidebarEvents: unknown[] = [];
-  const write = vi.fn((ids: readonly string[]) => { settings.update((current) => ({ ...current, commodoreOrder: ids })); });
   // 지휘관 로스터는 살아 있는 두 모델만 담는다 — 제거된 모델의 저장값은 기존 로스터 폴백으로 선다.
   const launchRoster = [{ id: "provider:codex", label: "Codex", rows: [
     { id: "codex--gpt-6.2-sol", label: "Sol", launch: { model: "codex--gpt-6.2-sol" } },
@@ -136,14 +149,11 @@ it("persists UUID section order through the public route without rewriting entit
     pinClaudeVersion: async (model: string) => model,
     enabled: () => null,
   };
-  const create = () => createCommodoreFeature({
-    paths: { fleetDataDir: dir, consoleDataDir: dir, resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
+  const create = () => createWithWorkbench(layoutFile, {
+    paths: { fleetDataDir: dir, consoleDataDir: dir, consoleFile: (name) => path.join(dir, CONSOLE_DATA_FILES[name]), resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
       canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
-      ensureWorkspaceDirectory: () => { throw new Error("unexpected_workspace_creation"); },
       withDirectoryLock: (_lock, run) => run(),
     },
-    order: { read: () => settings.load().commodoreOrder ?? [], write },
-    sidebar: { read: () => settings.load().commodoreSidebar, write: (layout, order) => { settings.update((current) => ({ ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: order } : {}) })); } },
     events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel === "commodore-sidebar") sidebarEvents.push(value); else events.push(value as CommodoreEvent); } },
     http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
     security: { isTerminalAuthorized: () => authorized } as never,
@@ -161,7 +171,7 @@ it("persists UUID section order through the public route without rewriting entit
     // 사령관이 없어도 서버 공유 레이아웃은 저장·방송한다. 기존 순서 계약에 영속 관계의 방어를 함께 얹는다.
     authorized = false;
     expect((await route("sidebar", { op: "create", name: "Work" })).status).toBe(401);
-    expect(settings.load().commodoreSidebar).toBeUndefined();
+    expect(fs.existsSync(layoutFile)).toBe(false);
     authorized = true;
     expect((await route("sidebar", { op: "create", name: " " })).status).toBe(400);
     const emptySection = (await route("sidebar", { op: "create", name: "Work" })).value.createdSectionId;
@@ -181,36 +191,34 @@ it("persists UUID section order through the public route without rewriting entit
     const ids = async () => (await route("list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId);
     const initial = await ids();
     expect(initial).toEqual([a, b, c]);
-    expect(settings.load().commodoreOrder).toBeUndefined();
+    expect(stored.load().sidebar.order).toEqual([]);
     const entityFiles = [a, b, c].map((id) => path.join(dir, "commodore", id, "state.json"));
     const before = entityFiles.map((file) => fs.readFileSync(file, "utf8"));
     authorized = false;
     expect((await route("order", { commodoreIds: [c] })).status).toBe(401);
     authorized = true;
-    expect(write).not.toHaveBeenCalled();
     expect((await route("order", { commodoreIds: [c, c, a] })).status).toBe(200);
     expect(await ids()).toEqual([c, a, b]);
-    expect(settings.load().commodoreOrder).toEqual([c, a]);
+    expect(stored.load().sidebar.order).toEqual([c, a]);
     expect(events.at(-1)).toMatchObject({ op: "state", change: "order" });
     // 더 월드의 마을 자리는 목록 순서를 바꿔도 사령관을 따라간다.
     expect((await route("list")).value.commodores.map((row: { world?: { villageSeat?: number } }) => row.world?.villageSeat)).toEqual([2, 0, 1]);
-    const bytes = fs.readFileSync(paths.settingsFile, "utf8");
+    const bytes = fs.readFileSync(layoutFile, "utf8");
     const eventCount = events.length;
     await route("order", { commodoreIds: [c, a] });
-    expect(write).toHaveBeenCalledTimes(1);
     expect(events).toHaveLength(eventCount);
-    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(bytes);
+    expect(fs.readFileSync(layoutFile, "utf8")).toBe(bytes);
     // 알 수 없는 UUID는 읽을 때 무시하되, 다음 명시 저장 전까지 원본에 남긴다.
     const stale = "00000000-0000-4000-8000-000000000099";
-    settings.update((current) => ({ ...current, commodoreOrder: [stale, c, a] }));
-    const staleBytes = fs.readFileSync(paths.settingsFile, "utf8");
+    stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, order: [stale, c, a] } }));
+    const staleBytes = fs.readFileSync(layoutFile, "utf8");
     await feature.dispose();
-    settings = createConsoleSettingsStore({ paths });
+   
     feature = create();
     expect(await ids()).toEqual([c, a, b]);
-    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(staleBytes);
+    expect(fs.readFileSync(layoutFile, "utf8")).toBe(staleBytes);
     await route("order", { commodoreIds: [stale, c, a] });
-    expect(settings.load().commodoreOrder).toEqual([c, a]);
+    expect(stored.load().sidebar.order).toEqual([c, a]);
     expect((await route("list")).value.sidebarLayout.membership).toEqual({});
     const section = (await route("sidebar", { op: "create", name: "Review", rowId: a })).value.createdSectionId;
     expect(await ids()).toEqual([c, a, b]);
@@ -220,19 +228,20 @@ it("persists UUID section order through the public route without rewriting entit
     await route("sidebar", { op: "collapse", sectionId: null, collapsed: true });
     await route("sidebar", { op: "rename", sectionId: section, name: "Reviewed" });
     await route("sidebar", { op: "reorder", sectionId: section, direction: "down" });
-    const savedLayout = settings.load().commodoreSidebar!;
+    const { order: savedOrder, ...savedLayout } = stored.load().sidebar;
+    expect(savedOrder).toEqual([c, b, a]);
     expect(savedLayout).toEqual({ sections: [{ id: emptySection, name: "Work", collapsed: false }, { id: section, name: "Reviewed", collapsed: true }], membership: { [a]: section, [b]: section }, unsectionedCollapsed: true });
-    const layoutBytes = fs.readFileSync(paths.settingsFile, "utf8");
+    const layoutBytes = fs.readFileSync(layoutFile, "utf8");
     const notifications = sidebarEvents.length;
     await route("sidebar", { op: "collapse", sectionId: section, collapsed: true });
     expect(sidebarEvents).toHaveLength(notifications);
-    expect(fs.readFileSync(paths.settingsFile, "utf8")).toBe(layoutBytes);
+    expect(fs.readFileSync(layoutFile, "utf8")).toBe(layoutBytes);
     expect((await route("sidebar", { op: "delete", sectionId: section })).status).toBe(400);
     expect((await route("sidebar", { op: "move", rowId: stale, sectionId: section })).status).toBe(404);
     expect((await route("sidebar", { op: "move", rowId: a, sectionId: stale })).status).toBe(400);
-    expect(settings.load().commodoreSidebar).toEqual(savedLayout);
-    settings.update((current) => ({ ...current, commodoreSidebar: { ...savedLayout, membership: { ...savedLayout.membership, [stale]: section } } }));
-    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    expect(stored.load().sidebar).toEqual({ order: savedOrder, ...savedLayout });
+    stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, ...savedLayout, membership: { ...savedLayout.membership, [stale]: section } } }));
+    await feature.dispose(); feature = create();
     expect((await route("list")).value.sidebarLayout).toEqual(savedLayout);
     await route("sidebar", { op: "delete", sectionId: section, confirm: true });
     expect((await route("list")).value.sidebarLayout).toEqual({ sections: [{ id: emptySection, name: "Work", collapsed: false }], membership: {}, unsectionedCollapsed: true });
@@ -253,22 +262,19 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
   // TF 삭제는 순서와 소속에서 빠진다.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-unified-order-"));
   dirs.push(dir);
-  const paths = { dir, settingsFile: path.join(dir, "settings.json"), stateFile: path.join(dir, "state.json") };
-  let settings = createConsoleSettingsStore({ paths });
-  settings.load();
+  const layoutFile = path.join(dir, "workbench.json");
+  const openLayout = () => createWorkbenchStore(() => layoutFile);
+  const stored = openLayout();
   let body: unknown;
   let result: { status: number; value: any };
   const authorized = true;
   const events: CommodoreEvent[] = [];
   let experiments: { readonly read: () => ReturnType<typeof resolveExperimentSettings> } | undefined = { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS }) };
-  const create = () => createCommodoreFeature({
-    paths: { fleetDataDir: dir, consoleDataDir: dir, resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
+  const create = () => createWithWorkbench(layoutFile, {
+    paths: { fleetDataDir: dir, consoleDataDir: dir, consoleFile: (name) => path.join(dir, CONSOLE_DATA_FILES[name]), resolveCommodoreTheaterPath: () => null, resolveObjectiveOwner: () => null, listCommodoreTheaters: () => [], workspaceHash,
       canonicalizeTheaterPath: (cwd) => fs.realpathSync.native(cwd),
-      ensureWorkspaceDirectory: () => { throw new Error("unexpected_workspace_creation"); },
       withDirectoryLock: (_lock, run) => run(),
     },
-    order: { read: () => settings.load().commodoreOrder ?? [], write: (ids) => { settings.update((current) => ({ ...current, commodoreOrder: [...ids] })); } },
-    sidebar: { read: () => settings.load().commodoreSidebar, write: (layout, order) => { settings.update((current) => ({ ...current, commodoreSidebar: layout, ...(order ? { commodoreOrder: order } : {}) })); } },
     events: { registerSseChannel: () => () => {}, subscribe: () => () => {}, publish: (channel, value) => { if (channel !== "commodore-sidebar") events.push(value as CommodoreEvent); } },
     http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { result = { status, value }; } } as never,
     security: { isTerminalAuthorized: () => authorized } as never,
@@ -290,7 +296,7 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     expect((await call("commodore/list")).value.order).toEqual([a, b, tf]);
     // 순서는 두 종류의 id를 함께 든다.
     expect((await call("commodore/order", { commodoreIds: [tf, a, b] })).status).toBe(200);
-    expect(settings.load().commodoreOrder).toEqual([tf, a, b]);
+    expect(stored.load().sidebar.order).toEqual([tf, a, b]);
     expect((await call("commodore/list")).value.order).toEqual([tf, a, b]);
     expect((await call("commodore/list")).value.commodores.map((row: { commodoreId: string }) => row.commodoreId)).toEqual([a, b]);
     // 섹션 소속도 함께 든다.
@@ -298,14 +304,14 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     expect((await call("commodore/sidebar", { op: "move", rowId: tf, sectionId: section })).status).toBe(200);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [tf]: section });
     // 합류 전 저장(사령관만)은 그대로 읽히고, TF는 뒤에 붙는다.
-    settings.update((current) => ({ ...current, commodoreOrder: [b, a], commodoreSidebar: { sections: [{ id: section, name: "Work", collapsed: false }], membership: { [a]: section }, unsectionedCollapsed: false } }));
-    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    stored.update((current) => ({ ...current, sidebar: { order: [b, a], sections: [{ id: section, name: "Work", collapsed: false }], membership: { [a]: section }, unsectionedCollapsed: false } }));
+    await feature.dispose(); feature = create();
     expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
     // 알 수 없는 id는 읽을 때 버린다.
     const stale = "00000000-0000-4000-8000-000000000099";
-    settings.update((current) => ({ ...current, commodoreOrder: [stale, b, a, tf], commodoreSidebar: { sections: [{ id: section, name: "Work", collapsed: false }], membership: { [stale]: section, [a]: section, [tf]: section }, unsectionedCollapsed: false } }));
-    await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
+    stored.update((current) => ({ ...current, sidebar: { order: [stale, b, a, tf], sections: [{ id: section, name: "Work", collapsed: false }], membership: { [stale]: section, [a]: section, [tf]: section }, unsectionedCollapsed: false } }));
+    await feature.dispose(); feature = create();
     expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
     // 첫 TF 열거가 일시 실패해도 저장된 TF 선두 순서([tf, b, a])와 섹션 소속을 유지한다.
@@ -317,11 +323,11 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
       expect(recovered.value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
     } finally {
       tfSpy.mockRestore();
-      settings.update((current) => ({ ...current, commodoreOrder: [stale, b, a, tf] }));
+      stored.update((current) => ({ ...current, sidebar: { ...current.sidebar, order: [stale, b, a, tf] } }));
     }
     // TF 삭제는 순서와 소속에서 빠진다. 알 수 없는 id는 저장에 남고 읽을 때 버린다.
     expect((await call("taskforce/delete", { taskforceId: tf })).status).toBe(200);
-    expect(settings.load().commodoreOrder).toEqual([stale, b, a]);
+    expect(stored.load().sidebar.order).toEqual([stale, b, a]);
     expect((await call("commodore/list")).value.order).toEqual([b, a]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section });
     // 정식 기능 승격 뒤에는 옛 false 설정이나 experiments 부재에서도 TF 경로가 항상 열린다.
@@ -774,7 +780,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
 
   const routeCtx = {
     pluginId: "objectives",
-    consoleDataDir: dir,
+    sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.commodoreSendReceipts),
     host: {
       attachments,
       security: { isTerminalAuthorized: () => true },
@@ -1139,7 +1145,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   let authorized = true;
   const ctx = {
     pluginId: "objectives",
-    consoleDataDir: dir,
+    sendReceiptsFile: path.join(dir, CONSOLE_DATA_FILES.commodoreSendReceipts),
     host: {
       security: { isTerminalAuthorized: () => authorized },
       http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
@@ -1165,21 +1171,22 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
 
 it("recovers a damaged receipt ledger without replaying an interrupted send", async () => {
   const { ctx, route, store } = harness();
-  const file = path.join(ctx.consoleDataDir, "commodore-send-receipts.json");
+  const file = ctx.sendReceiptsFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "{broken");
   const clientSendId = randomUUID();
   const query = { clientSendId, receiptKey: randomUUID() };
   const reserve = () => route("commodore/message-receipt", { ...query, prepare: true });
   expect((await reserve()).value.status).toBe("missing");
-  const preserved = fs.readdirSync(ctx.consoleDataDir).find(name => name.startsWith("commodore-send-receipts.json.broken-"));
-  expect(fs.readFileSync(path.join(ctx.consoleDataDir, preserved!), "utf8")).toBe("{broken");
+  const preserved = fs.readdirSync(path.dirname(file)).find(name => name.startsWith("send-receipts.json.broken-"));
+  expect(fs.readFileSync(path.join(path.dirname(file), preserved!), "utf8")).toBe("{broken");
   const body = { commodoreId: "t1", text: "one", receiptKey: query.receiptKey };
   const headers = { "x-fleet-client-send": clientSendId };
   expect((await route("commodore/message", body, { acceptsMessage: () => true }, "POST", headers)).status).toBe(200);
   expect(store.transcriptRead("t1").entries).toHaveLength(1);
 
   const interrupted = { clientSendId: randomUUID(), receiptKey: randomUUID() };
-  const ledger = createSendReceipts(ctx.consoleDataDir, "commodore");
+  const ledger = createSendReceipts(ctx.sendReceiptsFile, "commodore");
   ledger.query({ ...interrupted, prepare: true });
   const req = { headers: { "x-fleet-client-send": interrupted.clientSendId } };
   let fail!: () => void;
@@ -1191,7 +1198,7 @@ it("recovers a damaged receipt ledger without replaying an interrupted send", as
   const first = send(ledger);
   expect(ledger.query(interrupted).status).toBe("pending");
   await expect(send(ledger)).rejects.toThrow("send_in_progress");
-  const restarted = createSendReceipts(ctx.consoleDataDir, "commodore");
+  const restarted = createSendReceipts(ctx.sendReceiptsFile, "commodore");
   expect(restarted.query(interrupted).status).toBe("unknown");
   await expect(send(restarted)).rejects.toThrow("send_in_progress");
   fail();

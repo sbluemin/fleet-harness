@@ -195,30 +195,3 @@ export interface ConsoleCoordinates {
   readonly refused?: { readonly model: string; readonly effort: string | null; readonly cause: ConsoleCoordinatesFailureCause };
 }
 
-export interface ConsoleAutomationInput {
-  readonly name: string;
-  readonly commodoreId?: string;
-  readonly theaterId: string;
-  readonly trigger: { readonly kind: "interval"; readonly minutes: number } | { readonly kind: "activity"; readonly objectiveId: string; readonly activity: ConsoleActivity };
-  readonly action: ConsoleActionInput | { readonly kind: "briefing" };
-  readonly expiresAt: string;
-  readonly maxRuns: number;
-}
-
-export interface ConsoleAutomation {
-  readonly id: string;
-  readonly caller: ConsoleCaller;
-  readonly input: ConsoleAutomationInput;
-  readonly status: "active" | "paused" | "expired" | "exhausted";
-  readonly runs: number;
-  readonly createdAt: string;
-  readonly nextRunAt?: string;
-  readonly lastRunAt?: string;
-  readonly lastError?: string;
-  readonly briefing?: { readonly at: string; readonly total: number; readonly unknown: number; readonly counts: Readonly<Record<string, number>> };
-}
-
-export interface ConsoleControlState {
-  readonly paused: boolean;
-  readonly automations: readonly ConsoleAutomation[];
-}

@@ -1,3 +1,6 @@
+import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, CONSOLE_FLEET_HOME_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
+import { RETIRED_FLEET_HOME_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
+
 /**
  * Moves one stopped Console's runtime and data to its fleet's directory, on the machine that holds them.
  *
@@ -22,10 +25,19 @@
  */
 export const FLEET_RELOCATION_JOURNAL = ".relocation.json";
 
+const { agentRuntime, commodore, commodorePlugins } = CONSOLE_DATA_DIRECTORIES;
+/** Names the script knows, from the one table of where a Console keeps its data. A machine may still have the old layout. */
+const NAMES = JSON.stringify({
+  stays: [...CONSOLE_FLEET_HOME_DIRECTORIES, ...RETIRED_FLEET_HOME_FILES],
+  lock: CONSOLE_DATA_FILES.lock, settings: CONSOLE_DATA_FILES.settings,
+  commodore, agents: agentRuntime, plugins: commodorePlugins,
+});
+
 export const FLEET_RELOCATION_SOURCE = String.raw`"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const names = ${NAMES};
 const [home, shared, fleet, direction, only] = process.argv.slice(2);
 const back = direction === "back";
 const [source, target] = (back ? [fleet, shared] : [shared, fleet]).map((directory) => path.join(home, directory));
@@ -49,7 +61,7 @@ const begun = stat(journal) !== null;
 const withData = begun ? JSON.parse(fs.readFileSync(journal, "utf8")).data : only !== "runtime";
 const parts = ["desktop/runtime"];
 /** One of these in a fleet is enough, and the fleet's is on the computer that manages this machine. */
-const stays = new Set(["admiral", "admiral-send-receipts.json", "the-world", "remote", "fleet-chrome"]);
+const stays = new Set(names.stays);
 for (const root of [source, target]) for (let at = root; at !== home; at = path.dirname(at)) if (stat(at) && !stat(at).isDirectory()) fail("not a directory " + at);
 if (!begun) {
   if (back) {
@@ -71,7 +83,7 @@ if (!begun) {
 if (withData && stat(path.join(source, "console"))) {
   fs.mkdirSync(path.join(target, "console"), { recursive: true, mode: 0o700 });
   // The lock is of a Console that ended.
-  for (const name of fs.readdirSync(path.join(source, "console"))) if (!stays.has(name) && name !== "console.lock") parts.push("console/" + name);
+  for (const name of fs.readdirSync(path.join(source, "console"))) if (!stays.has(name) && name !== names.lock) parts.push("console/" + name);
 }
 for (const part of parts) {
   const from = path.join(source, part);
@@ -85,7 +97,7 @@ for (const part of parts) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   rename(from, to);
 }
-if (!back && withData && stat(path.join(source, "console")) && fs.readdirSync(path.join(source, "console")).every((name) => name === "console.lock")) fs.rmSync(path.join(source, "console"), { recursive: true });
+if (!back && withData && stat(path.join(source, "console")) && fs.readdirSync(path.join(source, "console")).every((name) => name === names.lock)) fs.rmSync(path.join(source, "console"), { recursive: true });
 
 if (back && stat(path.join(source, "console"))) {
   // What the Console that did not stay up made for itself. Kept, out of the way of the next try.
@@ -235,12 +247,12 @@ function* walk(directory, skip, matches) {
   }
 }
 
-const commodores = entries(path.join(data, "commodore")).filter((entry) => entry.isDirectory()).map((entry) => path.join(data, "commodore", entry.name));
-const agents = path.join(data, "agent-runtime");
+const commodores = entries(path.join(data, names.commodore)).filter((entry) => entry.isDirectory()).map((entry) => path.join(data, names.commodore, entry.name));
+const agents = path.join(data, names.agents);
 const objectiveSkip = (name) => name === "shared" || name === "evidence" || name.endsWith(".images");
 const records = [];
 /** Remote access answered under an identity that stays behind, so it does not open again by itself under a new one. */
-const settings = path.join(data, "settings.json");
+const settings = path.join(data, names.settings);
 if (stat(settings)) {
   const text = fs.readFileSync(settings, "utf8");
   const switched = (from, to) => text.replace(new RegExp('("remoteAccess"\\s*:\\s*\\{[^{}]*?"enabled"\\s*:\\s*)' + from), "$1" + to);
@@ -284,9 +296,11 @@ const jobs = records.map((file) => [file, replace]);
 for (const entry of entries(data)) {
   const file = path.join(data, entry.name);
   if (entry.isFile() && text.test(entry.name)) jobs.push([file, replace]);
-  else if (entry.isDirectory() && !["agent-runtime", "commodore", "commodore-plugins", "ai-gateway"].includes(entry.name)) for (const inner of walk(file, objectiveSkip, (name) => text.test(name))) jobs.push([inner, replace]);
+  else if (entry.isDirectory() && ![names.agents, names.commodore, names.plugins].includes(entry.name)) for (const inner of walk(file, objectiveSkip, (name) => text.test(name))) jobs.push([inner, replace]);
 }
-for (const file of walk(path.join(data, "commodore-plugins"), (name) => name === "node_modules" || name === "cache", (name) => name.endsWith(".json"))) jobs.push([file, replace]);
+// What all Commodores share sits beside their own directories.
+for (const entry of entries(path.join(data, names.commodore))) if (entry.isFile() && text.test(entry.name)) jobs.push([path.join(data, names.commodore, entry.name), replace]);
+for (const file of walk(path.join(data, names.plugins), (name) => name === "node_modules" || name === "cache", (name) => name.endsWith(".json"))) jobs.push([file, replace]);
 // The agent CLIs' own homes: settings, indexes and live transcripts, without caches or what a tool printed.
 const agentSkip = (name, directory) => ["cache", "backups", "shell-snapshots", "shell_snapshots", "tool-results", "file-history", "brain", "conversations", "skills", "node_modules", "tmp", "log", "logs"].includes(name) || path.basename(directory) === "plugins";
 for (const file of walk(agents, agentSkip, (name) => text.test(name) || /^(?:state_\d+\.sqlite|conversation_summaries\.db)$/.test(name))) {

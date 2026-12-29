@@ -1,10 +1,9 @@
 import { buildModelCatalog, createModelSettingsStore, resolveModelPoolSelection } from "@fleet-console/models";
 import { createConsoleDataPaths } from "../core/host/bootstrap/paths.js";
 
-/** Read the active slot only. No legacy adoption, account discovery or CLI startup. */
+/** Read the active slot only. No move of old data, account discovery or CLI startup. */
 export function listModels(env: NodeJS.ProcessEnv, json: boolean): string {
-  const dataDir = createConsoleDataPaths({ env }).dir;
-  const settings = createModelSettingsStore({ dataDir }).read();
+  const settings = createModelSettingsStore({ filePath: createConsoleDataPaths({ env }).file("modelSettings") }).read();
   const selection = resolveModelPoolSelection(settings);
   const enabled = new Map(selection.models.map((model) => [model.id, model]));
   const models = buildModelCatalog().providers.flatMap((provider) => provider.models.map((model) => {

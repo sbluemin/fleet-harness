@@ -51,9 +51,10 @@ export interface DurableJsonStore<T> {
 }
 
 export interface CreateDurableJsonStoreDeps<T> {
-  readonly filePath: string;
-  /** advisory lock 디렉터리 경로. null이면 락 없이 동작 */
-  readonly lockDir: string | null;
+  /** 저장 자리. 자리가 기동 중에 정해지는 저장소는 함수로 건네고, 접근할 때마다 다시 묻는다. */
+  readonly filePath: string | (() => string);
+  /** advisory lock 디렉터리 경로. 생략하면 `<파일>.lock`, null이면 락 없이 동작 */
+  readonly lockDir?: string | null;
   /** owner 파일명 (기본값: "owner.json") */
   readonly lockOwnerFileName?: string;
   /** 데이터 sanitize/검증 함수 */

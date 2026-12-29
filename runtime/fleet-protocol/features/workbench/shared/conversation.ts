@@ -54,11 +54,6 @@ export interface StoredWorkbenchLayout {
   readonly updatedAt: number;
 }
 
-export interface WorkbenchStoreData {
-  readonly version: 1;
-  readonly layouts: Readonly<Record<string, StoredWorkbenchLayout>>;
-}
-
 /** 한 대화의 배치를 쓰는 요청 — layout 이 null 이면 그 대화의 배치를 지운다. */
 export interface WorkbenchWrite {
   readonly key: string;
@@ -191,11 +186,6 @@ export function sanitizeWorkbenchLayout(value: unknown): WorkbenchLayout | null 
     belowRatio: sanitizeRatio(value.belowRatio),
     expandedTileId: expanded,
   };
-}
-
-export function sanitizeWorkbenchStoreData(value: unknown): WorkbenchStoreData {
-  const record = isRecord(value) && value.version === 1 && isRecord(value.layouts) ? value.layouts : {};
-  return { version: 1, layouts: sanitizeLayoutBook(record) };
 }
 
 /** 저장된 배치 묶음 — 응답(GET)과 파일이 같은 정제기를 지난다. 빈 배치와 상한을 넘는 오래된 배치는 버린다. */

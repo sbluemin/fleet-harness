@@ -1,15 +1,14 @@
-import { legacyTheaterAliases, retainRegistrationAliases, type LegacyTheaterAlias } from "../../workspace/host/registration-migration.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { createDurableJsonStore, ensureSafeDirectory, NOFOLLOW_FLAG, type DurableJsonStore } from "@fleet-console/infra";
+import { createDurableJsonStore, ensureSafeDirectory, NOFOLLOW_FLAG } from "@fleet-console/infra";
 import type { ObjectiveRecord } from "./records/objective-records-domain.js";
 import { STATE_VERSION, sanitizeDurableConsoleState, deletionObjectiveRecords, type DurableConsoleState, type DurableDeletionTombstone } from "../../workspace/host/durable-state.js";
 import { ObjectiveArchiveError, validateLocations, type ArchivedObjective, type ArchiveLifecycleEvent } from "../../workspace/host/objective-archive-storage.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { assertMinimal, boardFromDocument, documentFromBoard, documentFromObjective, object, objectiveRecordFromDocument, normalizeObjectiveDocument, type ObjectiveDocumentContext, type ObjectiveDocument } from "./storage-codec.js";
-import { clearPendingIndex, importMissingObjectives, readImportedIds, readPendingIndex, rememberImported } from "./legacy-import.js";
+import { clearPendingIndex, importMissingObjectives, legacyObjectivesSettled, legacyRows, legacyTheaterAliases, retainRegistrationAliases, type LegacyTheaterAlias, readImportedIds, readPendingIndex, rememberImported } from "./legacy-import.js";
 
 export interface ObjectiveOwner extends ObjectiveDocumentContext { readonly directory: string }
 export interface ObjectiveBoardStorage {
@@ -211,7 +210,6 @@ const eventIndex = (row: ArchiveLifecycleEvent): EventIndex => ({ eventId: row.e
 /** 본문은 목표 파일에, 위치와 사건은 색인에 둔다. 외부 서비스에는 기존 메모리 뷰를 합성한다. */
 export function createObjectiveStorage(deps: {
   directory: string;
-  stateStore: DurableJsonStore<DurableConsoleState>;
   owners: () => readonly ObjectiveOwner[];
   assertOwnerMutable?: (commodoreId: string) => void;
   prepareLegacyRegistry?: (raw: Record<string, unknown>, source: Buffer) => {
@@ -226,6 +224,8 @@ export function createObjectiveStorage(deps: {
   now?: () => number;
 }) {
   const now = deps.now ?? Date.now;
+  /** 옛 프로젝트 목록과 목표를 넘겨받던 파일. 새로 쓰지 않는다. */
+  const legacyFile = path.join(deps.directory, "state.json");
   const scopes = new Map<string, Scope>();
   // 저장한 문서는 바꾸지 않고 교체한다. 같은 문서의 깊은 정규화와 cwd 판정을 조회마다 반복하지 않는다.
   const decoded = new WeakMap<ObjectiveDocument, { readonly owner: ObjectiveOwner; readonly record: ObjectiveRecord }>();
@@ -236,6 +236,7 @@ export function createObjectiveStorage(deps: {
     return { ...hit.record };
   }
   const createStore = deps.createStore ?? createDurableJsonStore;
+  const saveLegacyState = (value: unknown) => { createStore<unknown>({ filePath: legacyFile, lockDir: null, sensitivity: "sensitive", sanitize: (raw) => raw }).save(value); };
   let ready = false, blocked = false;
   let state: DurableConsoleState = { version: STATE_VERSION, objectiveRecords: [] };
   let baseline: DurableConsoleState = state;
@@ -300,9 +301,9 @@ export function createObjectiveStorage(deps: {
     if (referenced.some((ref) => !archive.unavailable?.includes(ref) && !documentIds.has(ref))
       || tx.purgeIds.some((purgeId) => documentIds.has(purgeId) || referenced.includes(purgeId) || archive.unavailable?.includes(purgeId))) throw failure();
     // state의 저장 모양은 등록만이다. readRegistrations가 만든 본문 뷰를 다시 쓰지 않는다.
-    // 실행 중 재시도에서는 이미 기동·이전 저장이 확정한 전역 state.json을 옛 스냅샷으로 덮지 않는다.
-    if (!ready) {
-      deps.stateStore.save(value.state as DurableConsoleState);
+    // 실행 중 재시도에서는 이미 기동이 확정한 옛 명부를 옛 스냅샷으로 덮지 않는다.
+    if (!ready && legacyRows(value.state)) {
+      saveLegacyState(value.state);
       // 본문 적용이 뒤에서 보류되어도 이미 확정한 등록 after-image를 옛 명부로 덮지 않는다.
       previousRaw = value.state as Record<string, unknown>;
       state = tx.state;
@@ -749,16 +750,6 @@ export function createObjectiveStorage(deps: {
     if (!registration || registration.kind !== "theater") return null;
     return { ...base, kind: "theater", theater: registration.theater, objectiveRecords: objectiveIds.map(decode) };
   }
-  function retainHeldAliases(source: Record<string, unknown>, normalized: Record<string, unknown>): Record<string, unknown> {
-    const aliasHeld = (theaterId: string) => unavailableOwners.has(ownerOfTheater(theaterId) ?? "") || deferredAliasOwners.has(ownerOfTheater(theaterId) ?? "");
-    if (!deps.migrateRegistrationAliases || ![...unavailableOwners, ...deferredAliasOwners].length) return normalized;
-    // 보류한 owner의 저널이 더 최신 이름/해제를 담을 수 있다. 그 명부는 이관 원본으로 먼저 소비하지 않는다.
-    const heldSource = { ...source,
-      theaters: Array.isArray(source.theaters) ? source.theaters.filter((row) => object(row) && aliasHeld(String(row.id))) : [],
-      deletionTombstones: Array.isArray(source.deletionTombstones) ? source.deletionTombstones.filter((row) => object(row) && aliasHeld(String(row.targetId))) : [],
-    };
-    return retainRegistrationAliases(heldSource, normalized);
-  }
   function stripCommittedAliases(source: Record<string, unknown>, committed: ReadonlySet<string>): Record<string, unknown> {
     if (!committed.size) return source;
     let changed = false;
@@ -796,25 +787,6 @@ export function createObjectiveStorage(deps: {
       for (const row of scope.archive.deletions) if (row.kind === "theater" && row.objectiveIds.some((id) => unavailable(scope, id))) held.add(row.targetId);
     }
     return held;
-  }
-  function registrationState(next: DurableConsoleState): DurableConsoleState {
-    // 더 오래된 원본과 격리된 Theater의 등록은 승계하거나 정리하지 않고 그대로 남긴다.
-    const held = heldTheaters();
-    const untouched = Array.isArray(previousRaw.deletionTombstones) ? previousRaw.deletionTombstones.filter((row) => {
-      if (!object(row)) return true;
-      const node = row.objectiveRecord ?? row.operation;
-      const owner = row.kind === "theater" ? row.targetId : object(node) ? node.theaterId : undefined;
-      if (row.kind === "theater" && typeof owner === "string" && !held.has(owner)) {
-        const attributed = [...scopes.values()].filter((scope) => scope.archive.deletions.some((deletion) => deletion.deletionId === row.deletionId));
-        if (attributed.length && attributed.every((scope) => !scope.indexUnread && !scope.journalDeferred && !scope.unmerged)) return false;
-      }
-      return typeof owner !== "string" || !scopes.has(object(node) && typeof node.commodoreId === "string" ? node.commodoreId : ownerOfTheater(owner) ?? "") || held.has(owner);
-    }) : [];
-    const deletions = [...(next.deletionTombstones ?? []).filter((row) => row.kind === "theater" && !held.has(row.targetId)).map((row) => {
-      const { objectiveRecords: _records, ...registration } = row as Extract<DurableDeletionTombstone, { kind: "theater" }>; return registration;
-    }), ...untouched];
-    const { deletionTombstones: _deletions, theaters: _theaters, ...original } = previousRaw;
-    return retainHeldAliases(previousRaw, { ...original, version: STATE_VERSION, ...(Object.hasOwn(previousRaw, "theaters") ? { theaters: previousRaw.theaters } : {}), ...(deletions.length ? { deletionTombstones: deletions } : {}) }) as unknown as DurableConsoleState;
   }
   function snapshot(): DurableConsoleState {
     const objectiveRecords: ObjectiveRecord[] = [], deletions: DurableDeletionTombstone[] = [];
@@ -889,7 +861,6 @@ export function createObjectiveStorage(deps: {
       }
     }
     for (const id of new Set([...next.objectiveRecords.map((node) => node.commodoreId), ...archived.map((entry) => entry.objectiveRecord.commodoreId), ...(next.deletionTombstones ?? []).flatMap((row) => [...deletionObjectiveRecords(row).map((node) => node.commodoreId), ...(row.kind === "theater" ? [ownerOfTheater(row.targetId)].filter((id): id is string => !!id) : [])])])) scopeOf(id, false);
-    const registration = registrationState(next);
     for (const scope of scopes.values()) if (held(scope) && (next.objectiveRecords.some((node) => node.commodoreId === scope.owner.commodoreId) || archived.some((entry) => entry.objectiveRecord.commodoreId === scope.owner.commodoreId) || (next.deletionTombstones ?? []).some((row) => row.kind === "theater" ? row.targetId === scope.owner.legacyTheaterId || deletionObjectiveRecords(row).some((node) => node.commodoreId === scope.owner.commodoreId) : row.objectiveRecord.commodoreId === scope.owner.commodoreId))) console.warn(`[objectives] owner ${scope.owner.commodoreId}: objective_owner_recovery_required; original preserved`);
     const plans = [...scopes.values()].filter((scope) => !held(scope)).map((scope) => {
       const commodoreId = scope.owner.commodoreId;
@@ -917,7 +888,8 @@ export function createObjectiveStorage(deps: {
         ...scope.archive.deletions.flatMap((row) => row.objectiveIds),
       ]);
       const transaction: Transaction = { documents: [...documents.values()],
-        archive, state: registration,
+        // 옛 버전은 저널을 되살릴 때 이 칸을 `state.json`에 쓴다. 아직 옮기지 못한 옛 내용이 있으면 그대로 돌려준다.
+        archive, state: { ...previousRaw, version: STATE_VERSION } as unknown as DurableConsoleState,
         purgeIds: [...scope.documents.keys()].filter((id) => !documents.has(id) && !unavailable(scope, id) && knownIds.has(id)) };
       return { scope, transaction, id: "" };
     }).filter(({ scope, transaction }) => {
@@ -931,9 +903,8 @@ export function createObjectiveStorage(deps: {
     });
     let purgeFailure: unknown = null;
     try {
-      // owner별 prepare → 등록 → apply → finalize 의미는 유지한다. 본문은 별도 일시 저널에만 담는다.
+      // owner별 prepare → apply → finalize. 본문은 별도 일시 저널에만 담는다.
       for (const plan of plans) plan.id = prepare(plan.scope, plan.transaction);
-      deps.stateStore.save(registration);
       for (const { scope, transaction, id } of plans) {
         try {
           apply(scope, transaction, id);
@@ -993,7 +964,7 @@ export function createObjectiveStorage(deps: {
   };
   function load(): DurableConsoleState {
     try {
-      const source = exists(deps.stateStore.path) ? readBytes(deps.stateStore.path) : Buffer.from(JSON.stringify({ version: STATE_VERSION }));
+      const source = exists(legacyFile) ? readBytes(legacyFile) : Buffer.from(JSON.stringify({ version: STATE_VERSION }));
       const raw: unknown = JSON.parse(source.toString("utf8"));
       if (!object(raw)) throw failure();
       failedAtLoad.clear();
@@ -1031,34 +1002,59 @@ export function createObjectiveStorage(deps: {
           const result = deps.migrateRegistrationAliases(aliases);
           committed = new Set(result ?? aliases.map((entry) => entry.theaterId));
         } catch (error) { console.warn(`[objectives] alias migration: ${error instanceof Error ? error.message : "alias_migration_failed"}; aliases retained`); }
-        try {
-          if (exists(deps.stateStore.path)) {
-            const current = readJson(deps.stateStore.path);
-            if (!object(current)) throw failure();
-            const cleaned = stripCommittedAliases(current, committed);
-            if (cleaned !== current) deps.stateStore.save(cleaned as unknown as DurableConsoleState);
-          }
-          previousRaw = stripCommittedAliases(previousRaw, committed);
-          state = readRegistrations(state);
-        } catch (error) { console.warn(`[objectives] alias migration: ${error instanceof Error ? error.message : "alias_cleanup_failed"}; aliases retained`); }
+        previousRaw = stripCommittedAliases(previousRaw, committed);
+        state = readRegistrations(state);
       }
       if (retirement) {
-        const cleaned = retirement.finish(previousRaw, (owner, id) => {
+        previousRaw = retirement.finish(previousRaw, (owner, id) => {
           const scope = scopes.get(owner);
           if (!scope || failedOwners.has(owner) || unavailable(scope, id)) return false;
           const file = path.join(objectiveDir(scope, id), "objective.json");
           try { return isDeepStrictEqual(readDocument(readJson(file), scope.owner), scope.documents.get(id)); } catch { return false; }
         });
-        if (!isDeepStrictEqual(cleaned, previousRaw)) {
-          deps.stateStore.save(cleaned as unknown as DurableConsoleState);
-          if (!isDeepStrictEqual(readJson(deps.stateStore.path), cleaned)) throw failure();
-        }
-        previousRaw = cleaned;
       }
+      // 정리하지 못한 것은 결론이 아니다. 원본이 그대로 남아 다음 기동이 다시 한다.
+      try { settleLegacyState(failedOwners.size > 0); }
+      catch (error) { console.warn(`[objectives] state.json: ${error instanceof Error ? error.message : "legacy_cleanup_failed"}; original kept`); }
       ready = true; blocked = false;
       baseline = snapshot();
       return baseline;
     } catch (error) { blocked = true; throw error instanceof SyntaxError ? failure() : error; }
+  }
+  /**
+   * 옛 `state.json`은 켤 때 한 번 읽는 입력이다. 그 안의 것이 모두 목표 문서와 색인으로 옮겨졌으면 지우고, 주인을 찾지
+   * 못했거나 읽지 못한 것이 남았으면 다음 기동을 위해 그대로 둔다. 원본 바이트는 이미 `.archive-migration`에 있다.
+   */
+  function settleLegacyState(incomplete: boolean): void {
+    if (!exists(legacyFile)) return;
+    if (!legacyRows(previousRaw)) { fs.rmSync(legacyFile, { force: true }); previousRaw = {}; return; }
+    const blockedOwner = incomplete || deferredAliasOwners.size > 0 || [...scopes.values()].some(held);
+    const imported = readImportedIds(deps.directory);
+    const settled = new Set([...(imported.ok ? imported.ids : []), ...[...scopes.values()].flatMap((scope) => [...scope.documents.keys(), ...scope.archive.events.map((row) => row.objectiveId)])]);
+    const open = new Set([...scopes.values()].flatMap((scope) => scope.archive.deletions.map((row) => row.deletionId)));
+    const pending = Object.hasOwn(previousRaw, "theaters")
+      || !legacyObjectivesSettled(previousRaw, settled)
+      // 유예 중인 프로젝트 삭제는 되돌릴 때 이 기록의 등록 정보를 쓴다.
+      || Array.isArray(previousRaw.deletionTombstones) && previousRaw.deletionTombstones.some((row) => !object(row) || open.has(String(row.deletionId)));
+    if (!blockedOwner && !pending) { fs.rmSync(legacyFile, { force: true }); previousRaw = {}; return; }
+    if (!isDeepStrictEqual(readJson(legacyFile), previousRaw)) saveLegacyState(previousRaw);
+  }
+  /**
+   * 목표와 그 멤버·세션의 id 전부. 보관, 삭제 유예, 시작 전 목표까지 든다. 읽지 못했거나 복구를 기다리는 것이 하나라도
+   * 있으면 null이다. 이 답으로 무언가를 지우는 쪽은 null일 때 아무것도 지우지 않아야 한다.
+   */
+  function knownIds(): Set<string> | null {
+    if (!ready || blocked || failedAtLoad.size > 0 || unavailableOwners.size > 0 || legacyRows(previousRaw)) return null;
+    if (deps.owners().some((owner) => !scopes.has(owner.commodoreId))) return null;
+    const ids = new Set<string>();
+    for (const scope of scopes.values()) {
+      if (held(scope) || scope.unreadable.size > 0 || scope.archive.unavailable?.length || scope.archive.quarantine?.length) return null;
+      for (const doc of scope.documents.values()) {
+        ids.add(doc.id);
+        for (const rows of [doc.sessions, doc.members]) if (Array.isArray(rows)) for (const row of rows) if (object(row) && typeof row.id === "string") ids.add(row.id);
+      }
+    }
+    return ids;
   }
   /** 실행 레코드가 없는 대기 목표도 보드에 있다. 문서를 다시 읽거나 보드 전체를 변환하지 않는다. */
   function pendingBoardOwner(id: string): string | null {
@@ -1094,5 +1090,5 @@ export function createObjectiveStorage(deps: {
       if (retry !== undefined) retryNotBefore.set(id, retry);
     };
   }
-  return { dropOwner, pendingBoardOwner, load, save, assertReady, entries, entry, events, acknowledgeEvents, board, isReserved, ownerRecoveryRequired, assertTheatersMutable, revision: () => [...scopes.values()].reduce((sum, scope) => sum + scope.archive.revision, 0), blocked: () => blocked };
+  return { dropOwner, knownIds, pendingBoardOwner, load, save, assertReady, entries, entry, events, acknowledgeEvents, board, isReserved, ownerRecoveryRequired, assertTheatersMutable, revision: () => [...scopes.values()].reduce((sum, scope) => sum + scope.archive.revision, 0), blocked: () => blocked };
 }

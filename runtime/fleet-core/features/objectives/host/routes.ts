@@ -63,7 +63,7 @@ const composerContextReferenceSchema = z.discriminatedUnion("kind", [
 const contextReferencesSchema = z.array(composerContextReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional();
 
 export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store), prStatus?: PrStatusService): readonly ObjectiveRoute[] {
-  const receipts = createSendReceipts(ctx.paths.consoleDataDir, "objectives");
+  const receipts = createSendReceipts(ctx.paths.consoleFile("objectivesSendReceipts"), "objectives");
   const actions = createObjectiveActions(ctx, store, launch, "human");
   const checkComputer = (req: http.IncomingMessage) => () => computerReferenceAllowed(ctx.composerTools, req);
   const { unlessBusy, steerable, edited } = actions;

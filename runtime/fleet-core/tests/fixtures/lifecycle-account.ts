@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, newRuntimeAccount } from "@fleet-console/models";
@@ -6,7 +7,7 @@ import { accountIdentity, createProviderAuthService, createRuntimeAccountStore, 
 export async function seedClaudeAccount(dir: string): Promise<string> {
   const base = fileURLToPath(new URL("../../../../.fleet/isolated/lifecycle/", import.meta.url));
   if (path.dirname(path.resolve(dir)) !== path.resolve(base)) throw new Error("Expected an isolated lifecycle run");
-  const accounts = createRuntimeAccountStore(createProviderAuthService({ dataDir: path.join(dir, "root", "console") }));
+  const accounts = createRuntimeAccountStore(createProviderAuthService({ authPath: path.join(path.join(dir, "root", "console"), CONSOLE_DATA_FILES.modelAuth) }));
   const snapshot = await accounts.list("claude");
   if (snapshot.rows.length) throw new Error("Expected an empty lifecycle account store");
   const email = "lifecycle@fixture.invalid";

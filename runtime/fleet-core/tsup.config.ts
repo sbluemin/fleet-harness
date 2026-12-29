@@ -36,7 +36,6 @@ export default defineConfig([
         "@fleet-console/process": path.join(workspaceRoot, "runtime/fleet-core/foundation/process/src"),
         "@fleet-console/agent-runtime/fleet": path.join(workspaceRoot, "runtime/fleet-core/foundation/agent-runtime/src/fleet"),
         "@fleet-console/infra/data-dir": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src/data-dir/paths.ts"),
-        "@fleet-console/infra/workspace-dir": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src/workspace-dir/workspace-dir.ts"),
         "@fleet-console/infra": path.join(workspaceRoot, "runtime/fleet-core/foundation/infra/src"),
       };
     },

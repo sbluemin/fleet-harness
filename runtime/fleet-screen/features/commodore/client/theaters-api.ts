@@ -3,9 +3,9 @@ import { issueTheaterFolderGrant } from "../../../core/client/src/integration/ap
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreDeletePreview, CommodoreDeleteResult } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
-import type { CommodoreSidebarCommand } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import type { SidebarCommand } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import type { CommodoreSidebarResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-export const updateCommodoreSidebar = (input: CommodoreSidebarCommand, targetStore?: ServerStore | null): Promise<CommodoreSidebarResponse> => post("/api/v1/commodore/sidebar", input, undefined, targetStore);
+export const updateCommodoreSidebar = (input: SidebarCommand, targetStore?: ServerStore | null): Promise<CommodoreSidebarResponse> => post("/api/v1/commodore/sidebar", input, undefined, targetStore);
 import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreOrderInput, type CommodoreOrderResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse, type CommodoreWorldInput, type CommodoreWorldResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 async function post<T>(route: string, body: unknown, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<T> {

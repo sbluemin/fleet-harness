@@ -1,6 +1,7 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import path from "node:path";
-import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
+import { workspaceDirectoryNames } from "../../objectives/host/legacy-import.js";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
 import { migrateCommodoreIntel } from "./intel-migration.js";
@@ -14,7 +15,7 @@ export function createCommodoreOwnership(paths: WorkspacePaths) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
   migrateCommodoreIntel(paths.consoleDataDir);
   migrateCommodorePlugins(paths.consoleDataDir);
-  const entities = createCommodoreEntities(path.join(paths.consoleDataDir, "commodore"), paths.workspaceHash);
+  const entities = createCommodoreEntities(path.join(paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodore), paths.workspaceHash);
   const deleting = new Set<string>();
   const assertWritable = (id: string) => {
     if (deleting.has(id)) throw new CommodoreStoreError("commodore_deleting");

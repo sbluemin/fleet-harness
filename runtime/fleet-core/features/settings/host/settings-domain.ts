@@ -1,12 +1,7 @@
-import { migrateFontSettings, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { DEFAULT_FONTS, readFontSettings, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
-import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { sanitizeCommodoreChatWidth, type CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
-import { sanitizeCommodoreSidebarLayout } from "../../commodore/host/schemas/sidebar-layout.js";
-import { isUnifiedSidebarLayout, type UnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import fs from "node:fs";
 import type http from "node:http";
-import path from "node:path";
 
 import {
   createDurableJsonStore,
@@ -18,11 +13,10 @@ import {
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { DEFAULT_EXPERIMENT_SETTINGS, isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER, DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { GlobalSettingsMutationResult, GlobalSettingsState } from "../../../core/host/transport/console-contract-types.js";
-import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
 
 export type ConsoleThemeId = "dark" | "light";
 
@@ -86,17 +80,8 @@ export interface ConsoleGeneralSettings {
   readonly remoteAccess?: ConsoleRemoteAccessSettings;
   readonly seenFeatureTours?: readonly string[];
   readonly theme?: ConsoleThemeId;
-  /**
-   * 사이드바에서 Objective 을 더블클릭해야 여는지. 켜면 한 번 클릭은 선택만 하고 목표 같은 문맥만 옮긴다.
-   * 부재는 꺼짐(한 번 클릭으로 열기)이다 — 손에 익은 동작을 바꾸는 선호라 켜는 쪽이 사람의 선택이어야 한다.
-   */
-  readonly sideBarDoubleClickOpen?: boolean;
   /** 가벼운 모션 — 작업 중·사람을 부르는 아바타만 부드럽게 움직이고 나머지 반복 모션은 쉰다. 기본은 꺼짐이며 OS 감속 모션의 정지와는 별개다. */
   readonly lightMotion?: boolean;
-  /** @deprecated lightMotion 이전 저장값 — 읽기만 한다(lightMotion 부재 시 이전 규칙의 입력). 새로 쓰지 않는다. */
-  readonly reduceMotion?: boolean;
-  /** @deprecated lightMotion 이전 저장값 — 읽기만 한다(lightMotion 부재 시 이전 규칙의 입력). 새로 쓰지 않는다. */
-  readonly calmAvatars?: boolean;
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 부재는 기본값(1.05)이다. */
   readonly avatarFuzz?: number;
   /** 좌측 사이드바 지휘관 3D 아바타 표시 여부. 부재는 기본 켜짐이다. */
@@ -112,13 +97,12 @@ export interface ConsoleGeneralSettings {
   readonly lowerUnfocusedFrameRate?: boolean;
   /** TaskForce 사령관 말풍선 테두리를 이름 색으로 그릴지. 부재는 기본 꺼짐(중립 테두리)이다. */
   readonly taskforceBubbleColor?: boolean;
-  readonly uiFont?: UiFontSettings;
   readonly fonts?: ConsoleFontSettings;
   /**
-   * 컴퓨터 사용·실험 기능과 모델 좌석. 저장값이 없으면 각 기능의 기본값을 따른다.
+   * 컴퓨터 사용·실험 기능. 저장값이 없으면 각 기능의 기본값을 따른다. 응답에 싣는 나머지 필드는 고정값이라 저장하지 않는다.
    * 형태와 정제기는 SDK가 소유한다(플러그인 서버·브라우저가 같은 규칙으로 읽는다).
    */
-  readonly experiments?: ConsoleExperimentSettings;
+  readonly experiments?: StoredExperimentSettings;
   /**
    * 사용자가 바꾼 단축키만 담는다(명령 id → 조합 목록). 부재·빈 객체는 전부 기본값이다.
    * 문법과 정제기는 SDK가 소유한다 — 브라우저의 기록기와 서버의 검증이 같은 규칙을 읽는다.
@@ -129,6 +113,8 @@ export interface ConsoleGeneralSettings {
    */
   readonly archiveRetentionDays?: ArchiveRetentionDays;
 }
+
+type StoredExperimentSettings = Pick<ConsoleExperimentSettings, "computerUse" | "computerUseRemotePreview" | "theWorld">;
 
 export const ARCHIVE_RETENTION_MIN_DAYS = 1;
 export const ARCHIVE_RETENTION_MAX_DAYS = 365;
@@ -188,7 +174,7 @@ const UNUSABLE_REMOTE_BIND_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0.
  * Chromium은 URL 호스트명을 소문자로 정규화해 보낸다. 저장된 이름에 대문자가 남아 있으면 리스너와
  * 인증서는 멀쩡한데 모든 요청이 403이다 — 조인까지 포함해서. 그래서 경계에서 한 번 접어 둔다.
  */
-function canonicalizeRemoteBindHost(value: string): string {
+export function canonicalizeRemoteBindHost(value: string): string {
   return value.toLowerCase();
 }
 
@@ -213,14 +199,6 @@ export interface ConsoleSettingsData {
   readonly admiralPausePending?: true;
   readonly version: 1;
   readonly general?: ConsoleGeneralSettings;
-  /** 사령관 섹션의 표시 순서. 존재 여부는 사령관 feature가 조회·저장할 때 판단한다. */
-  readonly commodoreOrder?: readonly string[];
-  readonly commodoreSidebar?: CommodoreSidebarLayout;
-  /**
-   * 이 컴퓨터를 보는 Desktop의 통합 사이드바. `commodoreSidebar`와 별개이고, 다른 머신의 섹션 파일을 바꾸지 않는다.
-   * 문서가 직접 쓰지 않는다. 집 콘솔의 루프백에서 Desktop 메인 프로세스만 쓴다.
-   */
-  readonly unifiedSidebar?: UnifiedSidebarLayout;
   readonly browser?: ConsoleBrowserSettings;
   /**
    * Agent 실행 옵션. 형태와 정규화는 foundation의 공용 실행 정책이 소유하고, 이 파일은
@@ -232,32 +210,24 @@ export interface ConsoleSettingsData {
 
 export interface CreateConsoleSettingsStoreDeps {
   readonly randomInt?: (min: number, max: number) => number;
-  readonly readFile?: (file: string) => string;
-  readonly paths?: ConsoleDataPaths;
+  /** `settings.json`의 절대 경로. */
+  readonly file: string;
   readonly createStore?: (deps: CreateDurableJsonStoreDeps<ConsoleSettingsData>) => DurableJsonStore<ConsoleSettingsData>;
   readonly now?: () => number;
 }
 
-const DEFAULT_UI_FONT_SETTINGS: UiFontSettings = { source: "builtin", id: "manrope", size: 14 };
-
 const SETTINGS_VERSION = 1;
-const SETTINGS_LOCK_DIR_NAME = "settings.lock";
-const SETTINGS_LOCK_OWNER_FILE_NAME = "owner.json";
 const SETTINGS_TEMP_PREFIX = ".settings.";
 const MIN_CONSOLE_STATIC_PORT = 1024;
 const MAX_CONSOLE_STATIC_PORT = 65535;
 const MAX_SEEN_FEATURE_TOURS = 64;
 const MAX_FEATURE_TOUR_KEY_LENGTH = 64;
 
-export function createConsoleSettingsStore(deps: CreateConsoleSettingsStoreDeps = {}): DurableJsonStore<ConsoleSettingsData> & { readSnapshot(): ConsoleSettingsData } {
-  const paths = deps.paths ?? createConsoleDataPaths();
+export function createConsoleSettingsStore(deps: CreateConsoleSettingsStoreDeps): DurableJsonStore<ConsoleSettingsData> & { readSnapshot(): ConsoleSettingsData } {
   const createStore = deps.createStore ?? createDurableJsonStore;
   const randomInt = deps.randomInt ?? crypto.randomInt;
-  const readFile = deps.readFile ?? ((file: string) => fs.readFileSync(file, "utf8"));
   const base = createStore({
-    filePath: paths.settingsFile,
-    lockDir: path.join(paths.dir, SETTINGS_LOCK_DIR_NAME),
-    lockOwnerFileName: SETTINGS_LOCK_OWNER_FILE_NAME,
+    filePath: deps.file,
     now: deps.now,
     sanitize: sanitizeConsoleSettingsData,
     sensitivity: "sensitive",
@@ -268,11 +238,10 @@ export function createConsoleSettingsStore(deps: CreateConsoleSettingsStoreDeps 
     if (initialized) return base.load();
     initialized = true;
     const current = base.load();
-    const raw = readRawSettings(paths.settingsFile, readFile);
-    const legacy = readLegacyRemoteAccess(raw, paths.dir, readFile, randomInt);
-    const remoteAccess = current.general?.remoteAccess ?? legacy ?? createDefaultRemoteAccess(randomInt);
-    const next = { ...current, general: { ...current.general, remoteAccess } };
-    if (!current.general?.remoteAccess || legacy || currentRemoteAccessNeedsMigration(raw) || (isRecord(raw) && "plugins" in raw)) base.save(next);
+    // 원격 포트의 기본값은 처음 정한 것을 계속 쓴다.
+    if (current.general?.remoteAccess) return current;
+    const next = { ...current, general: { ...current.general, remoteAccess: createDefaultRemoteAccess(randomInt) } };
+    base.save(next);
     return next;
   }
   return {
@@ -294,13 +263,10 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
   if (!isRecord(value)) return emptyConsoleSettingsData();
   if (value.version !== SETTINGS_VERSION) return emptyConsoleSettingsData();
   const general = readConsoleGeneralSettings(value.general);
-  const admiralPausePending = value.admiralPausePending === true
-    || (isRecord(value.general) && isRecord(value.general.experiments) && value.general.experiments.admiral === false);
-  const previous = isRecord(value.plugins) ? value.plugins : {};
-  const quota = isRecord(value.quota) ? value.quota : isRecord(previous.quota) ? previous.quota : undefined;
+  const admiralPausePending = value.admiralPausePending === true;
+  const quota = isRecord(value.quota) ? value.quota : undefined;
   const agent = sanitizeAgentOptionsData(value.agent).data;
   const browser = sanitizeConsoleBrowserSettings(value.browser);
-  const commodoreOrder = Array.isArray(value.commodoreOrder) ? value.commodoreOrder.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) : [];
   return {
     version: SETTINGS_VERSION,
     general: general ?? {},
@@ -308,9 +274,6 @@ export function sanitizeConsoleSettingsData(value: unknown): ConsoleSettingsData
     ...(quota ? { quota } : {}),
     ...(Object.keys(agent).length > 0 ? { agent } : {}),
     ...(browser ? { browser } : {}),
-    ...(commodoreOrder.length ? { commodoreOrder } : {}),
-    ...(value.commodoreSidebar ? { commodoreSidebar: sanitizeCommodoreSidebarLayout(value.commodoreSidebar) } : {}),
-    ...(isUnifiedSidebarLayout(value.unifiedSidebar) ? { unifiedSidebar: value.unifiedSidebar } : {}),
   };
 }
 
@@ -328,19 +291,6 @@ function sanitizeConsoleBrowserSettings(value: unknown): ConsoleBrowserSettings 
 
 export function emptyConsoleSettingsData(): ConsoleSettingsData {
   return { version: 1, general: {} };
-}
-
-function sanitizeUiFontSettings(value: unknown): UiFontSettings | undefined {
-  if (isConsoleUiFontId(value)) return { source: "builtin", id: value, size: DEFAULT_UI_FONT_SETTINGS.size };
-  if (!isRecord(value) || !isValidUiFontSize(value.size)) return undefined;
-  if (value.source === "builtin" && isConsoleUiFontId(value.id)) {
-    return { source: "builtin", id: value.id, size: value.size };
-  }
-  if (value.source === "system" && typeof value.familyName === "string") {
-    const familyName = sanitizeSystemFontFamily(value.familyName);
-    return familyName ? { source: "system", familyName, size: value.size } : undefined;
-  }
-  return undefined;
 }
 
 export function sanitizeSeenFeatureTours(value: unknown): readonly string[] | undefined {
@@ -374,19 +324,15 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
   const remoteAccess = sanitizeRemoteAccessSettings(value.remoteAccess);
   const seenFeatureTours = sanitizeSeenFeatureTours(value.seenFeatureTours);
   const theme = normalizeConsoleThemeId(value.theme);
-  const uiFont = sanitizeUiFontSettings(value.uiFont);
   const fonts = readFontSettings(value.fonts);
-  const sideBarDoubleClickOpen = typeof value.sideBarDoubleClickOpen === "boolean" ? value.sideBarDoubleClickOpen : undefined;
   const lightMotion = typeof value.lightMotion === "boolean" ? value.lightMotion : undefined;
-  const reduceMotion = typeof value.reduceMotion === "boolean" ? value.reduceMotion : undefined;
-  const calmAvatars = typeof value.calmAvatars === "boolean" ? value.calmAvatars : undefined;
   const avatarFuzz = sanitizeAvatarFuzz(value.avatarFuzz);
   const sidebarCommanderAvatar = typeof value.sidebarCommanderAvatar === "boolean" ? value.sidebarCommanderAvatar : undefined;
   const sidebarHideCommanders = typeof value.sidebarHideCommanders === "boolean" ? value.sidebarHideCommanders : undefined;
   const commodoreChatWidth = sanitizeCommodoreChatWidth(value.commodoreChatWidth);
   const lowerUnfocusedFrameRate = typeof value.lowerUnfocusedFrameRate === "boolean" ? value.lowerUnfocusedFrameRate : undefined;
   const taskforceBubbleColor = typeof value.taskforceBubbleColor === "boolean" ? value.taskforceBubbleColor : undefined;
-  const experiments = value.experiments !== undefined ? resolveExperimentSettings(value.experiments) : undefined;
+  const experiments = value.experiments !== undefined ? storedExperiments(resolveExperimentSettings(value.experiments)) : undefined;
   const shortcuts = sanitizeShortcutBindings(value.shortcuts);
   const archiveRetentionDays = value.archiveRetentionDays === null || isValidArchiveRetentionDays(value.archiveRetentionDays)
     ? value.archiveRetentionDays
@@ -398,17 +344,13 @@ function readConsoleGeneralSettings(value: unknown): ConsoleGeneralSettings | nu
     ...(remoteAccess !== undefined ? { remoteAccess } : {}),
     ...(seenFeatureTours !== undefined ? { seenFeatureTours } : {}),
     ...(theme !== undefined ? { theme } : {}),
-    ...(sideBarDoubleClickOpen !== undefined ? { sideBarDoubleClickOpen } : {}),
     ...(lightMotion !== undefined ? { lightMotion } : {}),
-    ...(reduceMotion !== undefined ? { reduceMotion } : {}),
-    ...(calmAvatars !== undefined ? { calmAvatars } : {}),
     ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
     ...(sidebarCommanderAvatar !== undefined ? { sidebarCommanderAvatar } : {}),
     ...(sidebarHideCommanders !== undefined ? { sidebarHideCommanders } : {}),
     ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
     ...(lowerUnfocusedFrameRate !== undefined ? { lowerUnfocusedFrameRate } : {}),
     ...(taskforceBubbleColor !== undefined ? { taskforceBubbleColor } : {}),
-    ...(uiFont !== undefined ? { uiFont } : {}),
     ...(fonts ? { fonts } : {}),
     ...(experiments !== undefined ? { experiments } : {}),
     ...(shortcuts !== undefined ? { shortcuts } : {}),
@@ -448,36 +390,16 @@ function createDefaultRemoteAccess(randomInt: (min: number, max: number) => numb
   return { enabled: false, publicEndpointEnabled: false, listenAddress: "", advertisedHost: "", listenPort: { mode: "auto", value: randomAutoPort(randomInt) }, advertisedPort: { mode: "auto", value: randomAutoPort(randomInt) }, acknowledgment: null };
 }
 
-function randomAutoPort(randomInt: (min: number, max: number) => number): number {
+export function randomAutoPort(randomInt: (min: number, max: number) => number): number {
   return randomInt(REMOTE_AUTO_PORT_MIN, REMOTE_AUTO_PORT_MAX + 1);
 }
 
-function isBindablePort(value: unknown): value is number {
+export function isBindablePort(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 65_535;
 }
 
-function readRawSettings(file: string, readFile: (file: string) => string): unknown {
-  try { return JSON.parse(readFile(file)); } catch { return null; }
-}
-
-function currentRemoteAccessNeedsMigration(raw: unknown): boolean {
-  return isRecord(raw) && raw.version === 1 && isRecord(raw.general) && isRecord(raw.general.remoteAccess)
-    && !("bindHost" in raw.general.remoteAccess) && typeof raw.general.remoteAccess.publicEndpointEnabled !== "boolean";
-}
-
-function readLegacyRemoteAccess(raw: unknown, consoleDir: string, readFile: (file: string) => string, randomInt: (min: number, max: number) => number): ConsoleRemoteAccessSettings | null {
-  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.general) || !isRecord(raw.general.remoteAccess)) return null;
-  const legacy = raw.general.remoteAccess;
-  if (!isValidRemoteBindHost(legacy.bindHost)) return null;
-  const host = canonicalizeRemoteBindHost(legacy.bindHost);
-  let port: number | null = null;
-  try {
-    const endpoint = JSON.parse(readFile(path.join(consoleDir, "remote", "listener.json"))) as unknown;
-    if (isRecord(endpoint) && endpoint.version === 1 && isBindablePort(endpoint.port)) port = endpoint.port;
-  } catch {}
-  const listenPort: RemotePortSetting = port === null ? { mode: "auto", value: randomAutoPort(randomInt) } : { mode: "custom", value: port };
-  const advertisedPort: RemotePortSetting = port === null ? { mode: "auto", value: randomAutoPort(randomInt) } : { mode: "custom", value: port };
-  return { enabled: legacy.enabled === true, publicEndpointEnabled: false, listenAddress: host, advertisedHost: host, listenPort, advertisedPort, acknowledgment: null };
+function storedExperiments({ computerUse, computerUseRemotePreview, theWorld }: ConsoleExperimentSettings): StoredExperimentSettings {
+  return { computerUse, computerUseRemotePreview, theWorld };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -536,8 +458,9 @@ interface GlobalSettingsRouteContext {
   readonly pathname: string;
 }
 
+/** `sideBarDoubleClickOpen`·`uiFont`는 옛 화면이 보낼 수 있다. 모양만 보고 저장하지 않는다. */
 type GlobalSettingsBody = {
-  readonly [K in Exclude<keyof ConsoleGeneralSettings, "reduceMotion" | "calmAvatars">]?: unknown;
+  readonly [K in keyof ConsoleGeneralSettings | "sideBarDoubleClickOpen" | "uiFont"]?: unknown;
 };
 
 const GLOBAL_SETTINGS_MIN_STATIC_PORT = 1024;
@@ -711,7 +634,6 @@ async function mutateGlobalSettings(
         ...(body.remoteAccess !== undefined ? { remoteAccess: nextRemoteAccess } : {}),
         ...(body.seenFeatureTours !== undefined ? { seenFeatureTours: sanitizeSeenFeatureTours(body.seenFeatureTours) ?? [] } : {}),
         ...(theme !== undefined ? { theme } : {}),
-        ...(typeof body.sideBarDoubleClickOpen === "boolean" ? { sideBarDoubleClickOpen: body.sideBarDoubleClickOpen } : {}),
         ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
         ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
         ...(typeof body.sidebarCommanderAvatar === "boolean" ? { sidebarCommanderAvatar: body.sidebarCommanderAvatar } : {}),
@@ -719,20 +641,19 @@ async function mutateGlobalSettings(
         ...(commodoreChatWidth !== undefined ? { commodoreChatWidth } : {}),
         ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
         ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
-        // uiFont는 한 릴리스 읽기 전용으로 남긴다. 새 쓰기는 세 축만 바꾼다.
         ...(body.fonts !== undefined ? { fonts: readFontSettings(body.fonts)! } : {}),
-        ...(body.experiments !== undefined ? { experiments: nextExperiments } : {}),
+        ...(body.experiments !== undefined ? { experiments: storedExperiments(nextExperiments) } : {}),
         ...(isShortcutBindingsInput(body.shortcuts) ? { shortcuts: body.shortcuts } : {}),
         ...(body.archiveRetentionDays === null || isValidArchiveRetentionDays(body.archiveRetentionDays) ? { archiveRetentionDays: body.archiveRetentionDays } : {}),
       },
     };
   });
   if (theme !== undefined || body.fonts !== undefined) deps.onThemeChanged?.(updated.general?.theme ?? "dark");
-  if (body.experiments !== undefined) await deps.onExperimentsChanged?.(updated.general?.experiments ?? DEFAULT_EXPERIMENT_SETTINGS);
+  if (body.experiments !== undefined) await deps.onExperimentsChanged?.(readExperimentSettings(deps.consoleSettingsStore));
   if (body.language !== undefined) await deps.onLanguageChanged?.(updated.general?.language ?? "auto");
   if (body.lightMotion !== undefined || body.lowerUnfocusedFrameRate !== undefined) {
     await deps.onMotionChanged?.({
-      lightMotion: resolveLightMotion(updated.general ?? {}),
+      lightMotion: updated.general?.lightMotion ?? false,
       lowerUnfocusedFrameRate: updated.general?.lowerUnfocusedFrameRate ?? true,
     });
   }
@@ -790,11 +711,6 @@ function withRemoteAccessVisibility(state: GlobalSettingsState, req: http.Incomi
   return rest as GlobalSettingsState;
 }
 
-/** 저장된 lightMotion이 우선이다. 없으면 이전 두 옵션(움직임 줄이기·아바타 차분하게) 중 하나라도 켜져 있었을 때 켠다. */
-export function resolveLightMotion(general: Pick<ConsoleGeneralSettings, "lightMotion" | "reduceMotion" | "calmAvatars">): boolean {
-  return general.lightMotion ?? (general.reduceMotion === true || general.calmAvatars === true);
-}
-
 function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
   const general = data.general ?? {};
   return {
@@ -804,8 +720,9 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     remoteAccess: general.remoteAccess ?? createDefaultRemoteAccess(crypto.randomInt),
     seenFeatureTours: general.seenFeatureTours ?? [],
     theme: general.theme ?? "dark",
-    sideBarDoubleClickOpen: general.sideBarDoubleClickOpen ?? false,
-    lightMotion: resolveLightMotion(general),
+    // 옛 화면이 읽는 필드. 설정은 없어졌다.
+    sideBarDoubleClickOpen: false,
+    lightMotion: general.lightMotion ?? false,
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     sidebarCommanderAvatar: general.sidebarCommanderAvatar ?? true,
     sidebarHideCommanders: general.sidebarHideCommanders ?? false,
@@ -814,13 +731,19 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
     lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,
-    uiFont: general.uiFont ?? DEFAULT_UI_FONT_SETTINGS,
+    uiFont: legacyUiFont(resolveConsoleFonts(data)),
     fonts: resolveConsoleFonts(data),
     experiments: resolveExperimentSettings(general.experiments),
     shortcuts: general.shortcuts ?? {},
     // 구저장·손상 값은 꺼짐이다. 응답에서 키를 빼면 클라이언트가 기본 일수를 채울 수 있다.
     archiveRetentionDays: readArchiveRetentionDays(general.archiveRetentionDays),
   };
+}
+
+/** 세 축을 모르는 옛 화면이 읽는 글꼴. 그 화면이 모르는 글꼴은 기본 글꼴로 답한다. */
+function legacyUiFont({ ui }: ConsoleFontSettings): UiFontSettings {
+  if (ui.font.source === "system") return { source: "system", familyName: ui.font.familyName, size: ui.size };
+  return { source: "builtin", id: ui.font.source === "builtin" && isConsoleUiFontId(ui.font.id) ? ui.font.id : "manrope", size: ui.size };
 }
 
 /** 저장된 실험 설정 — 플러그인 호스트 능력이 매 요청마다 읽는다. */
@@ -951,5 +874,5 @@ function isSettingsDocumentJsonRequest(req: http.IncomingMessage): boolean {
 
 /** Console만 영속 값을 읽는다. Desktop에는 공개 프로토콜의 해석된 스택만 전달한다. */
 export function resolveConsoleFonts(data: ConsoleSettingsData): ConsoleFontSettings {
-  return data.general?.fonts ?? migrateFontSettings(data.general?.uiFont);
+  return data.general?.fonts ?? DEFAULT_FONTS;
 }

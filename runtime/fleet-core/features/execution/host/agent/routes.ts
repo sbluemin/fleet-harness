@@ -147,7 +147,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return undefined;
     }
   };
-  const agentCliPathStore = createAgentCliPathStore(ctx.dataDir);
+  const agentCliPathStore = createAgentCliPathStore(ctx.host.paths.consoleFile("cliPaths"));
   const readAgentCliPaths = async () => (await agentCliPathStore.read()).paths;
   const computerUseMcp = ctx.host.computerUseMcp?.connect();
   if (computerUseMcp) ctx.host.lifecycle.registerCleanup(() => computerUseMcp.dispose());

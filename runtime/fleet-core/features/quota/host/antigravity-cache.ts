@@ -19,7 +19,6 @@ import {
   type WindowId,
 } from "@fleet-console/protocol/features/models/shared/quota";
 
-export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
 /** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
 export const ANTIGRAVITY_MAX_WINDOWS = MAX_WINDOWS;
 
@@ -254,15 +253,12 @@ function sanitizeDocument(value: unknown): AntigravityCacheDocument {
  * Antigravity 마지막 성공 쿼터 전용 영속 저장소.
  * `quota.json`(더 이상 쓰지 않는 옛 설정)과 파일을 분리하고, 디렉터리 락 + 원자적 쓰기로 기록한다.
  */
-export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: string }): AntigravityQuotaCacheStore {
-  const filePath = path.join(deps.dataDir, ANTIGRAVITY_CACHE_FILE_NAME);
+export function createAntigravityQuotaCacheStore(deps: { readonly file: () => string }): AntigravityQuotaCacheStore {
   const store = createDurableJsonStore<AntigravityCacheDocument>({
-    filePath,
-    lockDir: `${filePath}.lock`,
-    lockOwnerFileName: "owner.json",
+    filePath: deps.file,
     sanitize: sanitizeDocument,
     sensitivity: "sensitive",
-    tempCleanupPrefix: `${ANTIGRAVITY_CACHE_FILE_NAME}.`,
+    tempCleanupPrefix: "antigravity.json.",
   });
   return {
     read(scopeKey) {

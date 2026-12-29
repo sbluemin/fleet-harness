@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { normalizeModelPoolSettings, type StoredModelSettings } from "@fleet-console/models";
 import { registerTerminalSettingsRoutes } from "../../features/settings/host/execution-settings-routes.js";
-import { createCommodoreAgentSettings } from "../../features/settings/host/agent-options.js";
 
 interface WriteJsonCall {
   readonly status: number;
@@ -32,19 +31,6 @@ describe("terminal settings routes", () => {
       xaiEndpoint: "cli-proxy",
     });
     expect(harness.writes[0]?.body).not.toHaveProperty("consolePortMode");
-  });
-
-  it("preserves archived user instructions across migration", () => {
-    const original = { mode: "off" as const, body: "legacy rules" };
-    let data = sanitizeAgentOptionsData({ claudeCodeTheaterSystemPrompts: { t1: original }, claudeCodeTheaterSubagents: { t1: true } }).data;
-    const service = createCommodoreAgentSettings({ load: () => data, update: (mutate) => (data = sanitizeAgentOptionsData(mutate(data)).data) });
-    service.markNewCommodore("fresh");
-    const owners = [{ commodoreId: "fresh", theaterIds: ["t1"] }, { commodoreId: "c1", theaterIds: ["t1"] }, { commodoreId: "c2", theaterIds: [] }, { commodoreId: "c3", theaterIds: ["t1", "t2"] }];
-    service.migrate(owners);
-    expect(data.claudeCodeCommodoreSystemPrompts).toEqual({ c1: original });
-    const first = JSON.stringify(data); service.migrate(owners); expect(JSON.stringify(data)).toBe(first);
-    expect(data.claudeCodeTheaterSystemPrompts?.t1).toEqual(original);
-    expect(data.claudeCodeCommodoreSystemPrompts?.c1).toEqual(original);
   });
 
   it("drops retired global prompt and subagent keys without migrating them into Theater settings", () => {

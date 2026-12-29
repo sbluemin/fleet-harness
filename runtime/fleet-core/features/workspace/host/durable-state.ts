@@ -1,13 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
-
-import {
-  createDurableJsonStore,
-  type CreateDurableJsonStoreDeps,
-  type DurableJsonStore,
-} from "@fleet-console/infra";
-
-import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
 import { type ObjectiveRecord } from "../../objectives/host/records/objective-records-domain.js";
 import { type TheaterRegistration } from "./theaters/theater-domain.js";
 
@@ -35,31 +25,7 @@ export interface DurableConsoleState {
   readonly deletionTombstones?: readonly DurableDeletionTombstone[];
 }
 
-export interface CreateConsoleDurableStateStoreDeps {
-  readonly paths?: ConsoleDataPaths;
-  readonly createStore?: (deps: CreateDurableJsonStoreDeps<DurableConsoleState>) => DurableJsonStore<DurableConsoleState>;
-  readonly now?: () => number;
-}
-
 export const STATE_VERSION = 6;
-const STATE_LOCK_DIR_NAME = "state.lock";
-const STATE_LOCK_OWNER_FILE_NAME = "owner.json";
-const STATE_TEMP_PREFIX = ".state.";
-const V3_BACKUP_SUFFIX = ".v3-backup";
-
-export function createConsoleDurableStateStore(deps: CreateConsoleDurableStateStoreDeps = {}): DurableJsonStore<DurableConsoleState> {
-  const paths = deps.paths ?? createConsoleDataPaths();
-  const createStore = deps.createStore ?? createDurableJsonStore;
-  return createStore({
-    filePath: paths.stateFile,
-    lockDir: path.join(paths.dir, STATE_LOCK_DIR_NAME),
-    lockOwnerFileName: STATE_LOCK_OWNER_FILE_NAME,
-    now: deps.now,
-    sanitize: sanitizeDurableConsoleState,
-    sensitivity: "sensitive",
-    tempCleanupPrefix: STATE_TEMP_PREFIX,
-  });
-}
 
 export function sanitizeDurableConsoleState(value: unknown): DurableConsoleState {
   if (!isRecord(value)) return emptyDurableConsoleState();
@@ -74,26 +40,6 @@ export function sanitizeDurableConsoleState(value: unknown): DurableConsoleState
 
 export function emptyDurableConsoleState(): DurableConsoleState {
   return { version: STATE_VERSION, objectiveRecords: [], deletionTombstones: [] };
-}
-
-export function readDurableStateVersion(stateFilePath: string): number | null {
-  try {
-    const value = JSON.parse(fs.readFileSync(stateFilePath, "utf8")) as unknown;
-    return isRecord(value) && typeof value.version === "number" ? value.version : null;
-  } catch {
-    return null;
-  }
-}
-
-/** v3 원본을 첫 v4 저장 전에 한 번만 보존한다. 백업 실패는 복원을 막지 않는다. */
-export function backupDurableStateV3(stateFilePath: string): void {
-  const backupPath = `${stateFilePath}${V3_BACKUP_SUFFIX}`;
-  try {
-    if (!fs.existsSync(stateFilePath) || fs.existsSync(backupPath)) return;
-    fs.copyFileSync(stateFilePath, backupPath);
-  } catch (error) {
-    console.warn(`[fleet-console] Durable state v3 backup skipped: ${error instanceof Error ? error.message : String(error)}`);
-  }
 }
 
 function readObjectiveRecords(value: unknown): readonly ObjectiveRecord[] {

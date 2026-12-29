@@ -20,48 +20,52 @@ export function createDurableJsonStore<T>(deps: CreateDurableJsonStoreDeps<T>): 
   const sensitivity = deps.sensitivity;
   const mode = sensitivity === "sensitive" ? SECURE_FILE_MODE : 0o644;
   const minAgeMs = deps.tempCleanupMinAgeMs ?? DEFAULT_TEMP_FILE_MIN_AGE_MS;
-  const dir = path.dirname(deps.filePath);
+  const { filePath } = deps;
+  const locate = typeof filePath === "function" ? filePath : () => filePath;
 
   return {
-    path: deps.filePath,
+    get path() { return locate(); },
 
     load(): T {
-      return readJsonFile(deps.filePath, deps.sanitize);
+      return readJsonFile(locate(), deps.sanitize);
     },
 
     save(data: T): void {
-      withLock(() => {
+      withLock((file) => {
         // [MEDIUM #8] writeAtomicSync 직접 위임 — EEXIST 재시도 일관성
-        writeAtomicSync(deps.filePath, `${JSON.stringify(data, null, 2)}\n`, { mode });
+        writeAtomicSync(file, `${JSON.stringify(data, null, 2)}\n`, { mode });
       });
     },
 
     update(mutate: (current: T) => T | undefined): T {
       let result: T | undefined;
-      withLock(() => {
-        const current = readJsonFile(deps.filePath, deps.sanitize);
+      withLock((file) => {
+        const current = readJsonFile(file, deps.sanitize);
         const next = mutate(current);
         // undefined는 "쓸 것이 없다"는 판정이다. 파일이 없던 경우 빈 문서를 새로 만들지 않는다.
         if (next === undefined) {
           result = current;
           return;
         }
-        writeAtomicSync(deps.filePath, `${JSON.stringify(next, null, 2)}\n`, { mode });
+        writeAtomicSync(file, `${JSON.stringify(next, null, 2)}\n`, { mode });
         result = next;
       });
       return result!;
     },
   };
 
-  function withLock<R>(operation: () => R): R {
-    if (!deps.lockDir) {
+  function withLock<R>(operation: (file: string) => R): R {
+    const file = locate();
+    const dir = path.dirname(file);
+    const lockDir = deps.lockDir === undefined ? `${file}.lock` : deps.lockDir;
+    if (!lockDir) {
       ensureSafeDirectoryIfSensitive(dir, sensitivity);
-      return operation();
+      return operation(file);
     }
     ensureSafeDirectoryIfSensitive(dir, sensitivity);
     return withDirectoryLock(
       {
-        lockDir: deps.lockDir,
+        lockDir,
         ownerFileName: deps.lockOwnerFileName,
         timeoutMs: deps.timeoutMs,
         staleLockMs: deps.staleLockMs,
@@ -71,7 +75,7 @@ export function createDurableJsonStore<T>(deps: CreateDurableJsonStoreDeps<T>): 
         if (deps.tempCleanupPrefix) {
           cleanupTempFiles(dir, deps.tempCleanupPrefix, minAgeMs, now());
         }
-        return operation();
+        return operation(file);
       },
     );
   }

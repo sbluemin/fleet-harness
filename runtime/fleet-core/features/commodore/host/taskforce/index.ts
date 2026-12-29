@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import path from "node:path";
 
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
@@ -37,7 +38,7 @@ export function createTaskforceFeature(deps: TaskforceFeatureDeps): {
   const emit = (event: TaskforceEvent | CommodoreEvent) => {
     deps.events.publish(COMMODORE_CHANNEL, event);
   };
-  const store = createTaskforceStore({ root: path.join(deps.consoleDataDir, "taskforce"), emit });
+  const store = createTaskforceStore({ root: path.join(deps.consoleDataDir, CONSOLE_DATA_DIRECTORIES.taskforce), emit });
   const routes = createTaskforceRoutes(
     { host: { http: deps.http, security: deps.security } },
     store,

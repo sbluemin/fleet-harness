@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { createHash } from "node:crypto";
 import { CONSOLE_UPDATE_CAPABILITY } from "@fleet-console/protocol/api/contract";
@@ -332,7 +333,7 @@ async function boot(): Promise<void> {
   } catch (error) {
     logger.warn?.(`browser profile migration failed: ${describeError(error)}`);
   }
-  migrateLegacyDeviceStorage({ userDataDir: app.getPath("userData"), consoleLockPath: path.join(environment.consoleDir, "console.lock"), log: (message) => logger.info(message) });
+  migrateLegacyDeviceStorage({ userDataDir: app.getPath("userData"), consoleLockPath: path.join(environment.consoleDir, CONSOLE_DATA_FILES.lock), log: (message) => logger.info(message) });
   const releases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS });
   const requiredReleases = createReleaseChecker({ assets: FLEET_CORE_RELEASE_ASSETS, timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
   let skipNextPackagedReleaseCheck = false;
@@ -343,7 +344,7 @@ async function boot(): Promise<void> {
       ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck }) }
       : { nodePath: desktopResources.nodePath, cliPath: desktopResources.cliPath, serviceRoot: desktopResources.serviceRoot }),
     env: environment.serviceEnv,
-    lockFile: path.join(environment.consoleDir, "console.lock"),
+    lockFile: path.join(environment.consoleDir, CONSOLE_DATA_FILES.lock),
     ownerId: environment.ownerId,
     legacyLockCleanup: isPackaged,
     compileCacheDir: path.join(app.getPath("userData"), "console-compile-cache"),
@@ -405,7 +406,7 @@ async function boot(): Promise<void> {
     if (!options) throw error;
     const choice = await dialog.showMessageBox(options);
     if (choice.response !== 0) throw new Error("console_lock_recover_declined");
-    const lockFile = path.join(environment.consoleDir, "console.lock");
+    const lockFile = path.join(environment.consoleDir, CONSOLE_DATA_FILES.lock);
     const result = await recoverConsoleLockSlot(lockFile, environment.dataDir);
     if (result.kind === "refused") {
       await dialog.showMessageBox(describeConsoleLockRecoverRefusedDialog(result, entryLanguage, lockFile));
@@ -921,7 +922,7 @@ async function boot(): Promise<void> {
   const wslHost = createWslHost();
   /** This fleet's directory on another machine, named by the id of this computer's Console, which outlives the app. */
   const ownFleetDirectory = (): string => {
-    const id = fs.readFileSync(path.join(environment.dataDir, "server-id"), "utf8").trim().toLowerCase();
+    const id = fs.readFileSync(path.join(environment.dataDir, CONSOLE_DATA_FILES.serverId), "utf8").trim().toLowerCase();
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) throw new Error("fleet_id_invalid");
     return `${FLEETS_DIRECTORY}/${id}`;
   };
@@ -1152,7 +1153,7 @@ async function boot(): Promise<void> {
   let companionControllerRef: CompanionController | null = null;
   const lifecycle = createDesktopLifecycle(app, async () => {
     const ownScreenDeviceStorage = createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"));
-    const ownScreenKnownHostsPath = path.join(environment.dataDir, "remote", "known-hosts.json");
+    const ownScreenKnownHostsPath = path.join(environment.dataDir, CONSOLE_DATA_DIRECTORIES.remote, "known-hosts.json");
     const ownScreenRegistry = createConnectionRegistry({
       statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
       cookiesPath: path.join(app.getPath("userData"), "desktop-relay-cookies.json"),

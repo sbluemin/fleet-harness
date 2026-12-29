@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import type { SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry-context.js";
 import { followMachine, isMachineOff, NO_RUN, onEveryMachine, rosterRows } from "../../../../core/client/src/integration/fleet-machines.js";
@@ -41,7 +41,7 @@ export interface FlowRoster {
   readonly off: boolean;
   readonly commodores: readonly ConsoleCommodoreSummary[];
   readonly order: readonly string[];
-  readonly layout: CommodoreSidebarLayout;
+  readonly layout: SidebarLayout;
 }
 
 const NO_OBJECTIVES: readonly Objective[] = [];
@@ -174,7 +174,7 @@ export function subscribeFlowAsks(listener: () => void): () => void {
   return () => { for (const off of offs) off(); };
 }
 
-interface FlowOrder { readonly order: readonly string[]; readonly layout: CommodoreSidebarLayout }
+interface FlowOrder { readonly order: readonly string[]; readonly layout: SidebarLayout }
 
 /** 사령관의 차례와 섹션. 머신이 여럿이면 사이드바가 함대 전체에 쓰는 배치를 그대로 따른다. */
 export function useFlowOrder(machines: readonly FlowRoster[]): FlowOrder {

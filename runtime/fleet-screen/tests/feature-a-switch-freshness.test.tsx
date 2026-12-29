@@ -7,7 +7,7 @@ import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/
 import { CONSOLE_ROSTER_BOARDS_PATH, CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workbench/shared/conversation";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";

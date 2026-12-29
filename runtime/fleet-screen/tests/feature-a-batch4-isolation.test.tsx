@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONVERSATION_WORKBENCH_API_PATH, workbenchTiles } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { CONVERSATION_WORKBENCH_API_PATH, workbenchTiles } from "@fleet-console/protocol/features/workbench/shared/conversation";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { createConsoleAreaPopupSlot } from "@fleet-console/ui/console-area";

@@ -1,7 +1,7 @@
 /**
  * Unified sidebar placement for one viewing computer.
  *
- * The home Console stores this. It is not that Console's own `commodoreSidebar`: other machines'
+ * The home Console stores this. It is not that Console's own sidebar: other machines'
  * commodores are named here, and writing this never rewrites a machine's own sections. The screen's
  * slot-based controller persists it on the home Console with `UNIFIED_SIDEBAR_PATH`.
  *

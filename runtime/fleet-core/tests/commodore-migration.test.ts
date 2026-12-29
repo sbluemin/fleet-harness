@@ -1,3 +1,5 @@
+import { createWorkbench } from "../features/workbench/host/index.js";
+import { CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState, type DurableConsoleState } from "../features/workspace/host/durable-state.js";
@@ -8,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
+import { workspaceDirectoryNames } from "../features/objectives/host/legacy-import.js";
 import { createCommodoreFeature, type CommodoreFeatureDeps } from "../features/commodore/host/index.js";
 import {
   INTEL_MIGRATION_BRANCH,
@@ -153,7 +155,8 @@ it("migrates legacy workspaces without registration-driven issuance, resumes int
     let request: unknown;
     let response: { status: number; value: unknown } | undefined;
     const deps = {
-      paths: { consoleDataDir: data, workspaceHash },
+      paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },
@@ -313,11 +316,10 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     const source = { version: 6, theaters: [live], deletionTombstones: [tombstone(gone, "Retired", "forgotten"), tombstone(path.join(temp, "orphan"), "No owner", "orphan"), tombstone(path.join(temp, "invalid"), "abc\u202Egnp.exe", "invalid")] };
     const stateFile = path.join(directory, "state.json");
     fs.writeFileSync(stateFile, JSON.stringify(source));
-    const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: stateFile, lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
     let ownership: ReturnType<typeof createCommodoreOwnership>;
     let includeObjectives = false;
     let failOwnerApply = false;
-    const open = () => createObjectiveStorage({ directory, stateStore,
+    const open = () => createObjectiveStorage({ directory,
       prepareLegacyRegistry: (raw, source) => {
         ownership = createCommodoreOwnership(paths);
         return prepareTheaterRegistryRetirement({ directory, raw, source, ownership, workspaceHash });
@@ -345,8 +347,12 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     const ownerFile = path.join(directory, "commodore", ownerId, "state.json");
     const before = JSON.parse(fs.readFileSync(ownerFile, "utf8"));
     // 대상은 성공하고 명부 정리만 실패한 재시작. 사용자 데이터와 연결은 바뀌지 않는다.
-    const save = stateStore.save.bind(stateStore);
-    const failSource = vi.spyOn(stateStore, "save").mockImplementation(() => { throw new Error("alias_source_cleanup_failed"); });
+    const remove = fs.rmSync.bind(fs);
+    const failRemoval = () => vi.spyOn(fs, "rmSync").mockImplementation((file, options) => {
+      if (file === stateFile) throw new Error("legacy_cleanup_failed");
+      remove(file, options);
+    });
+    const failSource = failRemoval();
     try { expect(() => open().load()).not.toThrow(); } finally { failSource.mockRestore(); }
     expect(JSON.parse(fs.readFileSync(ownerFile, "utf8"))).toEqual({ ...before, alias: "Flagship" });
     expect(JSON.parse(fs.readFileSync(stateFile, "utf8")).theaters[0].alias).toBe("  Flagship  ");
@@ -356,9 +362,9 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     expect(JSON.parse(fs.readFileSync(ownerFile, "utf8"))).toEqual({ ...before, alias: "Current" });
     expect(JSON.parse(fs.readFileSync(path.join(directory, "commodore", forgottenId, "state.json"), "utf8")).alias).toBe("Retired");
     expect(ownership!.entities.ids()).toHaveLength(2); // 고아 등록과 tombstone은 빈 사령관을 발급하지 않는다.
-    const { theaters: _legacy, ...withoutRegistry } = source;
-    const cleaned = { ...withoutRegistry, deletionTombstones: source.deletionTombstones.map(({ theater: { alias: _alias, ...theater }, ...row }) => ({ ...row, theater })) };
-    expect(JSON.parse(fs.readFileSync(stateFile, "utf8"))).toEqual(cleaned);
+    // 다 옮긴 옛 명부는 사라지고 원본 바이트는 보존소에 남는다.
+    expect(fs.existsSync(stateFile)).toBe(false);
+    expect(fs.readdirSync(path.join(directory, ".archive-migration")).length).toBeGreaterThan(0);
     expect(loaded).not.toHaveProperty("theaters");
     // 해제한 UUID 이름은 재기동 때 명부에서 되살아나지 않는다.
     fs.writeFileSync(ownerFile, JSON.stringify(before));
@@ -375,17 +381,14 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     fs.writeFileSync(ownerArchiveFile, JSON.stringify({ ...archive, transaction: { documents: [], groups: [], state: journalSource, archive } }));
     includeObjectives = true;
     // owner 저널 커밋 후 별칭 정리 전에 끊겨도 다음 기동에서 복구한다.
-    const failCleanup = vi.spyOn(stateStore, "save").mockImplementation((value) => {
-      if (!JSON.stringify(value).includes('"alias"')) throw new Error("alias_cleanup_interrupted");
-      save(value);
-    });
+    const failCleanup = failRemoval();
     try { expect(() => open().load()).not.toThrow(); } finally { failCleanup.mockRestore(); }
     expect(JSON.parse(fs.readFileSync(ownerArchiveFile, "utf8"))).not.toHaveProperty("transaction");
     const restarted = open(); const snapshot = restarted.load();
     expect(snapshot).not.toHaveProperty("theaters");
     expect(JSON.parse(fs.readFileSync(ownerFile, "utf8")).alias).toBe("Flagship");
     restarted.save(snapshot);
-    expect(JSON.stringify(JSON.parse(fs.readFileSync(stateFile, "utf8")))).not.toContain('"alias"');
+    expect(fs.existsSync(stateFile)).toBe(false);
     expect(JSON.stringify(open().load())).not.toContain('"alias"');
 
     // 구 별칭 저장이 archive 준비 뒤 명부 쓰기 전에 끊겼다. 저널의 새 이름/해제가 권위다.
@@ -459,7 +462,7 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     fs.writeFileSync(stateFile, JSON.stringify({ version: 6, theaters: [{ ...registration(project), id: missingTheater, path: missingRoot, realpath: missingRoot, alias: "Away" }] }));
     expect(() => open().load()).not.toThrow();
     expect(new Set(fs.readdirSync(path.join(directory, "commodore")))).toEqual(idsBefore);
-    expect(JSON.parse(fs.readFileSync(stateFile, "utf8"))).not.toHaveProperty("theaters");
+    expect(fs.existsSync(stateFile)).toBe(false);
     expect(fs.readdirSync(path.join(directory, ".archive-migration")).some((name) => name.startsWith("theaters-unrecognized-"))).toBe(true);
 
     // 보류된 commodore 이동 중 별칭 발급은 빈 엔티티를 만들지 않는다.
@@ -724,7 +727,8 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     let request: unknown;
     let response: { status: number; value: unknown } | undefined;
     const deps = {
-      paths: { consoleDataDir: data, workspaceHash },
+      paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },
@@ -1056,7 +1060,8 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     let response: { status: number; value: unknown } | undefined;
     const cliSpy = vi.fn(async () => { throw new Error("unexpected_cli_call"); });
     const deps = {
-      paths: { consoleDataDir: data, workspaceHash },
+      paths: { consoleDataDir: data, consoleFile: (name: ConsoleDataFile) => path.join(data, CONSOLE_DATA_FILES[name]), workspaceHash },
+      workbench: createWorkbench({ file: () => path.join(data, "workbench.json"), events: { publish: () => {} } }),
       events: { registerSseChannel: () => () => undefined, publish: () => undefined },
       http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
       security: { isTerminalAuthorized: () => true },

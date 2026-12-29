@@ -4,6 +4,7 @@ import { ensureSafeDirectory, NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-cons
 import {
   isUpdateId, parseConsoleUpdateOperation, type ConsoleUpdateOperation, type ConsoleUpdateProgressResponse,
 } from "@fleet-console/protocol/features/updates/shared/contract";
+import { CONSOLE_DATA_FILES } from "@fleet-console/protocol/lifecycle/console-data";
 import { CONSOLE_UPDATE_OUTCOME_TTL_MS, readConsoleUpdateProgress, type ConsoleUpdateProgressStatus } from "./update-progress.js";
 
 export interface OperationRecord {
@@ -33,7 +34,7 @@ function load(raw: string, serverId: string): OperationRecord[] {
 
 // Only the lock-owning core writes this file. The independent worker writes update-progress.json.
 export function createOperationLedger(dir: string, serverId: string, generation: string, version: string, invalidate: () => void) {
-  const file = path.join(dir, "update-operation.json");
+  const file = path.join(dir, CONSOLE_DATA_FILES.updateOperation);
   let records: OperationRecord[] = [];
   let snapshot: string | undefined;
   let damaged = false;

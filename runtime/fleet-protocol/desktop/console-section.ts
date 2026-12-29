@@ -255,7 +255,7 @@ export {
   seedUnifiedFromSnapshots,
   seedUnifiedSidebar,
   withoutUnifiedConsole,
-} from "./unified-sidebar.js";
+} from "../features/workbench/shared/fleet-sidebar.js";
 export type {
   ConsoleCommodoreCreateResult,
   UnifiedCreateReason,
@@ -271,4 +271,4 @@ export type {
   UnifiedCommodoreLook,
   UnifiedMachineSnapshot,
   UnifiedSidebarState,
-} from "./unified-sidebar.js";
+} from "../features/workbench/shared/fleet-sidebar.js";

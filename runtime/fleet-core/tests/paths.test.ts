@@ -19,8 +19,8 @@ describe("createConsoleDataPaths", () => {
     // local 채널의 durable state는 ~/.fleet가 아니라 프로젝트 .fleet/console에 격리되어 lock과 같은 슬롯을 공유한다.
     expect(data.dir).toBe(expectedLocalDir);
     expect(data.dir).toBe(lock.dir);
-    expect(data.stateFile).toBe(path.join(expectedLocalDir, "state.json"));
-    expect(data.settingsFile).toBe(path.join(expectedLocalDir, "settings.json"));
+    expect(data.file("workbench")).toBe(path.join(expectedLocalDir, "workbench.json"));
+    expect(data.file("settings")).toBe(path.join(expectedLocalDir, "settings.json"));
   });
 
   it("honors FLEET_CONSOLE_DIR for durable state regardless of channel, co-located with the lock", () => {
@@ -36,7 +36,7 @@ describe("createConsoleDataPaths", () => {
     expect(local.dir).toBe(overrideDir);
     expect(stable.dir).toBe(overrideDir);
     expect(local.dir).toBe(lock.dir);
-    expect(local.stateFile).toBe(path.join(overrideDir, "state.json"));
-    expect(local.settingsFile).toBe(path.join(overrideDir, "settings.json"));
+    expect(local.file("modelAuth")).toBe(path.join(overrideDir, "models", "auth.json"));
+    expect(local.file("settings")).toBe(path.join(overrideDir, "settings.json"));
   });
 });

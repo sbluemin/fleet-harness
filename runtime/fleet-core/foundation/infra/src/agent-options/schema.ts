@@ -24,8 +24,6 @@ interface ClaudeCodeTheaterSystemPrompt {
 
 export interface AgentOptionsData {
   readonly claudeCodeCommodoreSystemPrompts?: Readonly<Record<string, ClaudeCodeTheaterSystemPrompt>>;
-  /** A completed migration includes an intentional default, so clearing a setting cannot resurrect it. */
-  readonly commodoreSettingsMigrated?: Readonly<Record<string, true>>;
   /** Registered Theater IDs are validated by the Console host, not this storage schema. */
   readonly claudeCodeTheaterSystemPrompts?: Readonly<Record<string, ClaudeCodeTheaterSystemPrompt>>;
 
@@ -51,7 +49,6 @@ export function sanitizeAgentOptionsData(value: unknown): AgentOptionsValidation
   const fields = {
     claudeCodeTheaterSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeTheaterSystemPrompts),
     claudeCodeCommodoreSystemPrompts: sanitizeTheaterSystemPrompts(value.claudeCodeCommodoreSystemPrompts),
-    commodoreSettingsMigrated: sanitizeTrueRecord(value.commodoreSettingsMigrated),
   };
   const data: AgentOptionsData = Object.fromEntries(Object.entries(fields).filter(([, entry]) => entry !== undefined));
   const changed = Object.keys(value).some((key) => !(key in fields)) ||
@@ -100,12 +97,6 @@ function sanitizeClaudeCodeCustomSystemPrompt(value: unknown): string | undefine
   // 성공하고도 화면은 계속 저장되지 않은 것처럼 보인다.
   if (normalized.trim().length === 0) return undefined;
   return normalized.length > MAX_CLAUDE_CODE_CUSTOM_SYSTEM_PROMPT_CHARS ? undefined : normalized;
-}
-
-function sanitizeTrueRecord(value: unknown): Readonly<Record<string, true>> | undefined {
-  if (!isRecord(value)) return undefined;
-  const entries = Object.entries(value).filter(([id, kept]) => id && id.length <= 128 && kept === true);
-  return entries.length ? Object.fromEntries(entries) as Record<string, true> : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

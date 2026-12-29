@@ -9,7 +9,6 @@ import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/m
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ANTIGRAVITY_CACHE_FILE_NAME,
   ANTIGRAVITY_MAX_WINDOWS,
   createAntigravityQuotaCache,
   createAntigravityQuotaCacheStore,
@@ -221,7 +220,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
   it("keeps passive and global-force summary reads at 0 CLI calls and invokes the reader once only on explicit refresh", async () => {
     const T = 1_760_000_000_000;
     const dataDir = makeTempDir();
-    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const store = createAntigravityQuotaCacheStore({ file: () => path.join(dataDir, "antigravity.json") });
     const scopeKey = resolveAntigravityCacheScopeKey({ platform: "darwin", homeDir: "/virtual/alice", env: {} });
     const readUsage = vi.fn(async (): Promise<ProviderDto> => ({
       status: "ok",
@@ -398,7 +397,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
     const period = { durationMs: FIVE_HOUR_MS, durationBasis: "upstream" as const, startsAt: resetsAt - FIVE_HOUR_MS, startsAtBasis: "derived" as const };
     let clock = T1;
     const dataDir = makeTempDir();
-    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const store = createAntigravityQuotaCacheStore({ file: () => path.join(dataDir, "antigravity.json") });
     const scopeA = resolveAntigravityCacheScopeKey({ platform: "win32", homeDir: "C:\\Users\\alice", env: {} });
     const scopeB = resolveAntigravityCacheScopeKey({ platform: "linux", homeDir: "/home/alice", env: { WSL_DISTRO_NAME: "Ubuntu" } });
 
@@ -485,7 +484,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
     clock = T1;
 
     // 캐시 파일은 quota.json과 분리되며 period는 저장하되 risk·경로·토큰·오류 문자열은 저장하지 않는다.
-    const cacheFile = path.join(dataDir, ANTIGRAVITY_CACHE_FILE_NAME);
+    const cacheFile = path.join(dataDir, "antigravity.json");
     expect(fs.existsSync(cacheFile)).toBe(true);
     expect(fs.existsSync(path.join(dataDir, "quota.json"))).toBe(false);
     const persistedRaw = fs.readFileSync(cacheFile, "utf8");
@@ -523,7 +522,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
     const T1 = 1_760_000_003_000;
     const T2 = 1_760_000_009_000;
     const dataDir = makeTempDir();
-    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const store = createAntigravityQuotaCacheStore({ file: () => path.join(dataDir, "antigravity.json") });
     const scopeKey = "scope-strict";
     const overLimit = Array.from({ length: ANTIGRAVITY_MAX_WINDOWS + 1 }, (_, index) => ({
       id: "model" as const,

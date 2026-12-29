@@ -38,11 +38,6 @@
       "import": "./dist/fs-store.js",
       "require": "./dist/fs-store.cjs"
     },
-    "./workspace-dir": {
-      "types": "./dist/workspace-dir/workspace-dir.d.ts",
-      "import": "./dist/workspace-dir/workspace-dir.js",
-      "require": "./dist/workspace-dir/workspace-dir.cjs"
-    },
     "./http/routing": {
       "types": "./dist/http/routing.d.ts",
       "import": "./dist/http/routing.js",
@@ -71,9 +66,6 @@
       ],
       "fs-store": [
         "dist/fs-store/index.d.ts"
-      ],
-      "workspace-dir": [
-        "dist/workspace-dir/workspace-dir.d.ts"
       ],
       "http/routing": [
         "dist/http/routing.d.ts"

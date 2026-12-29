@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -28,7 +29,7 @@ import { pluginIdSchema } from "./schemas/plugins.js";
  */
 
 const MIGRATION_MARKER_FILE = ".migration.json";
-const PLUGINS_DIR = "commodore-plugins";
+const PLUGINS_DIR = CONSOLE_DATA_DIRECTORIES.commodorePlugins;
 const GLOBAL_FILE = "global.json";
 const GLOBAL_MIGRATION_MARKER_FILE = "global-migration.json";
 const REGISTRY_FILE = "registry.json";
@@ -118,7 +119,7 @@ export function migrateCommodorePlugins(dataDir: string): CommodorePluginMigrati
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("plugin_migration_unsafe_root");
     const root = fs.realpathSync.native(dataDir);
 
-    const entitiesRoot = path.join(root, "commodore");
+    const entitiesRoot = path.join(root, CONSOLE_DATA_DIRECTORIES.commodore);
     const entitiesStat = lstatOrNull(entitiesRoot);
     if (!entitiesStat) return { migratedCommodores, migratedPlugins, deferredPlugins, unresolved };
     ensureExistingContainedDirectory(root, entitiesRoot);

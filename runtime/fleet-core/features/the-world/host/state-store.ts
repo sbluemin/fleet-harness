@@ -1,3 +1,4 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import { afterWardrobeChange, changeCollection, collectionSchema, initialCollection } from "./collection.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -279,7 +280,7 @@ function buildResponse(
 export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   const now = options.now ?? Date.now;
   const consoleDataDir = options.consoleDataDir;
-  const dir = path.join(consoleDataDir, "the-world");
+  const dir = path.join(consoleDataDir, CONSOLE_DATA_DIRECTORIES.theWorld);
   const stateFile = path.join(dir, "state.json");
   const pendingFile = path.join(dir, "pending-boxes.json");
 

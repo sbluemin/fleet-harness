@@ -2,8 +2,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { getFleetDataDir } from "@fleet-console/infra";
+import { CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 
 import { resolveCanonicalStableConsolePaths } from "../shell/desktop-protocol.js";
+import { retiredFileInUse } from "./data-upgrade.js";
 import { readFleetConsoleRelease, type FleetConsoleChannel } from "./release.js";
 
 export interface ConsolePaths {
@@ -13,8 +15,8 @@ export interface ConsolePaths {
 
 export interface ConsoleDataPaths {
   readonly dir: string;
-  readonly stateFile: string;
-  readonly settingsFile: string;
+  /** 이 Console 데이터 파일의 절대 경로. 자리는 `console-data.ts` 표만 정한다. */
+  file(name: ConsoleDataFile): string;
 }
 
 export interface CreateConsolePathsDeps {
@@ -33,8 +35,6 @@ export interface CreateConsoleDataPathsDeps {
 
 const CONSOLE_RUNTIME_DIR_NAME = "console";
 const CONSOLE_DATA_DIR_NAME = "console";
-const CONSOLE_STATE_FILE_NAME = "state.json";
-const CONSOLE_SETTINGS_FILE_NAME = "settings.json";
 const CONSOLE_DATA_DIR_ENV = "FLEET_CONSOLE_DATA_DIR";
 /**
  * 개명 전 이름. 게시된 Desktop 셸이 sidecar에 넘기고 capture hook 자식이 읽는 값이라,
@@ -51,15 +51,14 @@ export function createConsolePaths(deps: CreateConsolePathsDeps = {}): ConsolePa
   const env = deps.env ?? process.env;
   // 명시 override가 있으면 채널별 락 네임스페이스보다 사용자가 지정한 경로를 우선한다.
   const base = readConsoleDirOverride(env) ?? defaultConsoleBaseDir(deps);
-  return { dir: base, lockFile: path.join(base, "console.lock") };
+  return { dir: base, lockFile: path.join(base, CONSOLE_DATA_FILES.lock) };
 }
 
 export function createConsoleDataPaths(deps: CreateConsoleDataPathsDeps = {}): ConsoleDataPaths {
   const dir = defaultConsoleDataBaseDir(deps);
   return {
     dir,
-    stateFile: path.join(dir, CONSOLE_STATE_FILE_NAME),
-    settingsFile: path.join(dir, CONSOLE_SETTINGS_FILE_NAME),
+    file: (name) => retiredFileInUse(dir, name) ?? path.join(dir, CONSOLE_DATA_FILES[name]),
   };
 }
 

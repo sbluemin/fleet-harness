@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra/fs-store";
 import { isDeepStrictEqual } from "node:util";
-import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
 import { sanitizeObjectiveRecord } from "../../workspace/host/durable-state.js";
 import { documentFromBoard, documentFromObjective, object, type ObjectiveDocument, type ObjectiveDocumentContext } from "./storage-codec.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -96,6 +95,14 @@ function legacyNames(cwd: string): readonly string[] {
   if (letter) add((letter === letter.toUpperCase() ? letter.toLowerCase() : letter.toUpperCase()) + cwd.slice(1));
   return [...names];
 }
+/** 목표가 폴더별 `workspaces/<이름>`에 살던 시절의 폴더 이름. 읽지 못한 옛 데이터도 이름으로 보호할 때 쓴다. */
+export function workspaceDirectoryNames(canonicalCwd: string): readonly [current: string, ...legacy: string[]] {
+  if (!canonicalCwd) throw new Error("Workspace cwd is required");
+  const legacy = canonicalCwd.replace(/[^a-zA-Z0-9]/g, "-");
+  // 해시 접미사와 잠금 디렉터리의 .lock까지 파일명 길이 한도 안에 남긴다.
+  const current = `${legacy.slice(0, 180)}--${createHash("sha256").update(canonicalCwd).digest("hex")}`;
+  return legacy.length <= 255 ? [current, legacy] : [current];
+}
 function hashOf(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -172,6 +179,54 @@ export function readLegacyObjectiveRecord(value: unknown): ReturnType<typeof san
   const renamed = renameKeys(value);
   return sanitizeObjectiveRecord(object(renamed) ? { ...renamed, id: renamed.id ?? renamed.operationId } : renamed);
 }
+/** 옛 `state.json`에 판 번호 말고 남은 것이 있는가. */
+export function legacyRows(raw: unknown): raw is Record<string, unknown> {
+  return object(raw) && Object.keys(raw).some((key) => key !== "version" && key !== "revision" && !(Array.isArray(raw[key]) && raw[key].length === 0));
+}
+
+/** 옛 `state.json`이 든 목표가 모두 옮겨졌는가. 읽을 수 없는 행은 옮기지 못한 것이다. 퇴역한 셸 목표만 옮기지 않는다. */
+export function legacyObjectivesSettled(raw: Record<string, unknown>, settled: ReadonlySet<string>): boolean {
+  const rows = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [];
+  const bodies = [...rows(raw.operations), ...rows(raw.objectiveRecords),
+    ...rows(raw.deletionTombstones).flatMap((row) => object(row) ? [row.operation, row.objectiveRecord, ...rows(row.operations), ...rows(row.objectiveRecords), ...rows(row.descendants)] : [])];
+  return bodies.every((body) => {
+    if (body === undefined || body === null) return true;
+    const id = readLegacyObjectiveRecord(body)?.id;
+    return id ? settled.has(id) : object(body) && body.type === "shell";
+  });
+}
+
+/** 직전 명부의 별칭만 다룬다. archive/백업은 이관 원본이 아니다. */
+export interface LegacyTheaterAlias {
+  readonly theaterId: string;
+  readonly alias: unknown;
+  readonly registered: boolean;
+}
+export function legacyTheaterAliases(source: Record<string, unknown>): readonly LegacyTheaterAlias[] {
+  const aliases: LegacyTheaterAlias[] = [];
+  const collect = (value: unknown, registered: boolean) => {
+    if (object(value) && typeof value.id === "string" && Object.hasOwn(value, "alias")) aliases.push({ theaterId: value.id, alias: value.alias, registered });
+  };
+  if (Array.isArray(source.theaters)) for (const theater of source.theaters) collect(theater, true);
+  if (Array.isArray(source.deletionTombstones)) for (const row of source.deletionTombstones) if (object(row) && row.kind === "theater") collect(row.theater, false);
+  return aliases;
+}
+
+/** 복구 중인 구 저널은 기존 해시의 입력을 유지한다. 기동이 끝나면 이 임시 사본도 정리한다. */
+export function retainRegistrationAliases(source: Record<string, unknown>, normalized: Record<string, unknown>): Record<string, unknown> {
+  const retain = (value: unknown, old: unknown): unknown => object(value) && object(old) && Object.hasOwn(old, "alias") ? { ...value, alias: old.alias } : value;
+  const oldTheaters = Array.isArray(source.theaters) ? source.theaters : [];
+  const oldDeletions = Array.isArray(source.deletionTombstones) ? source.deletionTombstones : [];
+  return { ...normalized,
+    theaters: Array.isArray(normalized.theaters) ? normalized.theaters.map((row) => retain(row, oldTheaters.find((old) => object(row) && object(old) && old.id === row.id))) : normalized.theaters,
+    ...(Array.isArray(normalized.deletionTombstones) ? { deletionTombstones: normalized.deletionTombstones.map((row) => {
+      if (!object(row) || row.kind !== "theater") return row;
+      const old = oldDeletions.find((old) => object(old) && old.deletionId === row.deletionId);
+      return { ...row, theater: retain(row.theater, object(old) ? old.theater : undefined) };
+    }) } : {}),
+  };
+}
+
 function collect(previousRaw: Record<string, unknown>, archive: unknown, theaterIds: ReadonlySet<string>): Map<string, RecordHit> {
   const hits = new Map<string, RecordHit>();
   const take = (value: unknown, extra?: Partial<RecordHit>) => {

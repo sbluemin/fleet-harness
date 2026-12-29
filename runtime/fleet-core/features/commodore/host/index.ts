@@ -1,8 +1,8 @@
+import { CONSOLE_DATA_DIRECTORIES } from "@fleet-console/protocol/lifecycle/console-data";
 import fs from "node:fs";
 import type { ConsoleRosterCommodore } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterFace, consoleRosterPreview, type RosterCommodoreEntry } from "./roster.js";
-import { createCommodoreSidebar, type CommodoreSidebarPersistence } from "./sidebar-layout.js";
-import { COMMODORE_SIDEBAR_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import type { SidebarRows, Workbench } from "../../workbench/host/index.js";
 import os from "node:os";
 import { openClaudeMcpControl } from "@fleet-console/agent-runtime/claude";
 import { createFleetPluginAuth } from "./fleet-plugin-auth.js";
@@ -20,6 +20,7 @@ import { admiralSessionPlugins, objectiveSessionPlugins, splitPluginId } from "@
 import { EMPTY_RUN_TOTALS, type CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
+export { commodoreErrorResponse } from "./errors.js";
 export { createCommodoreOwnership } from "./ownership.js";
 export { prepareTheaterRegistryRetirement } from "./registry-retirement.js";
 export { migrateCommodoreAliases } from "./alias-migration.js";
@@ -65,9 +66,8 @@ export interface CommodoreFeatureDeps {
   readonly ownership?: ReturnType<typeof createCommodoreOwnership>;
   readonly created?: (commodoreId: string) => void;
   readonly beforeTheatersChange?: (commodoreId: string) => void;
-  /** Console 단위 설정 저장소의 주입 포트. 엔티티의 strict state에는 표시 순서를 쓰지 않는다. */
-  readonly order?: { readonly read: () => readonly string[]; readonly write: (commodoreIds: readonly string[]) => void };
-  readonly sidebar?: CommodoreSidebarPersistence;
+  /** 왼쪽 목록의 배치를 읽고, 지운 단체방의 행을 걷는다. 배치는 workbench만 저장한다. */
+  readonly workbench: Pick<Workbench, "sidebar" | "forget">;
   readonly paths: WorkspacePaths;
   readonly events: EventPort;
   readonly experiments: (ExperimentsHost | undefined);
@@ -149,7 +149,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const ownership = deps.ownership ?? createCommodoreOwnership(deps.paths);
   const { entities, theaterIds } = ownership;
   const releaseChannel = deps.events.registerSseChannel(COMMODORE_CHANNEL, commodoreScreenEvent);
-  const releaseSidebarChannel = deps.events.registerSseChannel(COMMODORE_SIDEBAR_CHANNEL);
   const agent = createConsoleResidentAgentHost(deps.agent);
   const isolatedAgent = createConsoleIsolatedAgentHost(deps.agent);
   let rooms: { readonly home: ReturnType<typeof createRoomHome>; readonly machine: ReturnType<typeof createRoomMachine> } | undefined;
@@ -159,7 +158,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   const plugins = createCommodorePlugins({
     ...(deps.listPluginHomes ? { listPluginHomes: deps.listPluginHomes } : {}),
-    root: path.join(deps.paths.consoleDataDir, "commodore-plugins"),
+    root: path.join(deps.paths.consoleDataDir, CONSOLE_DATA_DIRECTORIES.commodorePlugins),
     executable: deps.agent.resolveExecutablePath,
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
@@ -194,26 +193,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
    */
   const objectiveIds = (): readonly string[] =>
     objectiveSessionPlugins(plugins.listGlobal(), plugins.listGlobalExcluded());
-  /**
-   * TF 삭제는 사이드바 한 줄도 함께 걷는다 — 순서와 섹션 소속에서 id를 뺀다.
-   * 사령관 삭제 경로(서버 cleanup)가 같은 일을 하므로 두 삭제는 같은 뒷정리를 공유한다.
-   */
-  const forgetTaskforceRow = (taskforceId: string) => {
-    try {
-      if (deps.order) {
-        const order = deps.order.read();
-        if (order.includes(taskforceId)) deps.order.write(order.filter((id) => id !== taskforceId));
-      }
-    } catch (error) { console.warn(`[objectives] taskforce sidebar order cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
-    try {
-      const persistence = deps.sidebar;
-      const layout = persistence?.read();
-      if (persistence && layout && layout.membership[taskforceId] !== undefined) {
-        const { [taskforceId]: _dropped, ...membership } = layout.membership;
-        persistence.write({ ...layout, membership });
-      }
-    } catch (error) { console.warn(`[objectives] taskforce sidebar membership cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
-  };
   const resolveGlobalPlugins = () => plugins.resolve(plugins.listGlobal());
   /** 제독 세션에 실을 id — 설치 목록에서 `admiralExcluded` 를 걸러 싣는다. */
   const admiralIds = (): readonly string[] =>
@@ -229,7 +208,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     consoleDataDir: deps.paths.consoleDataDir, events: deps.events, http: deps.http, security: deps.security,
     isKnownCommodore: (id) => entities.ids().includes(id) || rooms?.home.far(id) !== undefined,
     resolveGlobalPlugin,
-    onDeleted: forgetTaskforceRow,
+    onDeleted: (id) => {
+      try { deps.workbench.forget({ rows: [id] }); }
+      catch (error) { console.warn(`[commodore] taskforce row cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
+    },
     fleet: {
       canJoin: (id) => entities.ids().includes(id) || rooms?.home.far(id)?.capable === true,
       createsAtFleet: () => rooms?.machine.createsAtFleet() === true,
@@ -412,7 +394,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       return id ? supervisor.coordinates(id) : null;
     },
   };
-  const context = { consoleDataDir: deps.paths.consoleDataDir, host: { experiments: deps.experiments, attachments: deps.attachments, http: deps.http, security: deps.security } };
+  const context = { sendReceiptsFile: deps.paths.consoleFile("commodoreSendReceipts"), host: { experiments: deps.experiments, attachments: deps.attachments, http: deps.http, security: deps.security } };
   const summary = (commodoreId: string, isEnabled?: () => boolean): ConsoleCommodoreSummary => {
     const state = store.read(commodoreId);
     if (!state) throw new CommodoreStoreError("commodore_unavailable");
@@ -423,29 +405,17 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     const replies = store.transcriptReplies(commodoreId);
     return { commodoreId, ...(state.alias ? { alias: state.alias } : {}), label: state.alias ?? theaters[0]?.label ?? "Commodore", theaters, active, replies, run: { ...(supervisor.status(commodoreId) ?? { phase: active ? "idle" : "off" }), totals: state.run ?? EMPTY_RUN_TOTALS }, ...(last ? { last } : {}), ...(lastResponse ? { lastResponse } : {}), ...(state.world ? { world: state.world } : {}) };
   };
-  /**
-   * 좌측 목록 한 줄의 순서 — 사령관과 TF가 한 모델에 산다. 저장된 순서는 두 종류의 id를
-   * 함께 들고, 저장에 없는 행(새로 생긴·복원된)은 사령관 먼저·TF 나중으로 뒤에 붙는다.
-   * 기존 저장(사령관만)은 그대로 읽히고, 알 수 없는 id는 읽을 때 버린다.
-   */
   const taskforceIds = (onSkipped?: () => void): readonly string[] | undefined => {
     try { return taskforce.store.availableTaskforces(onSkipped); }
     catch { return undefined; }
   };
-  const knownRowIds = (tfIds: readonly string[] = taskforceIds() ?? []): Set<string> => new Set([...entities.ids(), ...tfIds]);
-  const orderedIds = (known: Set<string> = knownRowIds(), tfIds?: readonly string[]): readonly string[] => {
-    const stored = (deps.order?.read() ?? []).filter((id) => known.has(id));
-    const missingCommodores = entities.ids().filter((id) => !stored.includes(id));
-    const missingTaskforces = [...(tfIds ?? taskforceIds() ?? [])]
-      .filter((id) => !stored.includes(id) && !missingCommodores.includes(id))
-      .sort((a, b) => {
-        let at = 0; let bt = 0;
-        try { at = taskforce.store.read(a)?.createdAt ?? 0; } catch { /* 읽을 수 없는 TF는 맨 앞으로 */ }
-        try { bt = taskforce.store.read(b)?.createdAt ?? 0; } catch { /* 읽을 수 없는 TF는 맨 앞으로 */ }
-        return at - bt || (a < b ? -1 : a > b ? 1 : 0);
-      });
-    return [...new Set([...stored, ...missingCommodores, ...missingTaskforces])];
+  /** 왼쪽 목록에 서는 행 전부. 사령관 다음에 단체방이 만든 순서로 선다. */
+  const rowIds = (tfIds: readonly string[] = taskforceIds() ?? []): readonly string[] => {
+    const createdAt = (id: string): number => { try { return taskforce.store.read(id)?.createdAt ?? 0; } catch { return 0; /* 읽을 수 없는 TF는 맨 앞으로 */ } };
+    const times = new Map(tfIds.map((id) => [id, createdAt(id)]));
+    return [...entities.ids(), ...[...tfIds].sort((a, b) => times.get(a)! - times.get(b)! || (a < b ? -1 : a > b ? 1 : 0))];
   };
+  const orderedIds = (ids: readonly string[] = rowIds()): readonly string[] => deps.workbench.sidebar.order(ids);
   /** 더 월드 마을 자리 번호가 없는 사령관에게 목록 순서대로 빈 번호를 준다. 실패해도 생성과 기동을 막지 않는다. */
   const assignVillageSeats = () => {
     try {
@@ -454,10 +424,21 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       ids.forEach((id, index) => store.setVillageSeat(id, seats[index]!));
     } catch (error) { console.warn(`[commodore] village seat assignment failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
-  /** 사이드바 행 이동의 쓰기 판정 — 사령관은 소유 판정, TF는 존재 판정을 쓴다. 둘 다 아니면 404다. */
-  const assertRowWritable = (id: string) => {
-    if (entities.dirOf(id)) { ownership.assertWritable(id); return; }
-    if (!taskforce.store.read(id)) throw new CommodoreStoreError("unknown_commodore");
+  const sidebarRows: SidebarRows = {
+    ids: rowIds,
+    // 사령관은 소유 판정, 단체방은 존재 판정을 쓴다. 둘 다 아니면 404다.
+    assertWritable(id) {
+      if (entities.dirOf(id)) { ownership.assertWritable(id); return; }
+      if (!taskforce.store.read(id)) throw new CommodoreStoreError("unknown_commodore");
+    },
+    // 순서는 Console 전체의 투영이다. 첫 사령관 행의 state 사건으로 목록을 무효화한다. 엔티티 파일은 쓰지 않는다.
+    announceOrder() {
+      const first = orderedIds().find((id) => entities.dirOf(id) !== null);
+      const state = first ? store.read(first) : null;
+      if (!first || !state) return false;
+      emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
+      return true;
+    },
   };
   const commodoreDeletion = deps.deletion ? createCommodoreDeletion({ ownership, store, supervisor, host: deps.deletion, consoleDataDir: deps.paths.consoleDataDir, summary,
     protectedDirectories: () => entities.ids().flatMap((id) => entities.theatersOf(id).map((row) => row.path)),
@@ -478,35 +459,30 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       return result;
     },
   } : undefined;
-  const sidebar = createCommodoreSidebar({
-    persistence: deps.sidebar, ids: () => [...knownRowIds()], order: orderedIds, assertWritable: assertRowWritable,
-    changed: () => deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" }),
-  });
+  const listSnapshot = () => {
+    // 첫 TF 열거가 throw했거나 개별 항목이 빠진 부분 스캔이면 재사용하지 않고 원래 재열거 경로로 회복한다.
+    let skipped = false;
+    const scannedTfIds = taskforceIds(() => { skipped = true; });
+    const rows = rowIds(scannedTfIds ?? []);
+    const complete = scannedTfIds && !skipped ? rows : rowIds();
+    let enabled: boolean | undefined;
+    const isEnabled = () => enabled ??= (deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS).commodore;
+    return {
+      commodores: orderedIds(rows).filter((id) => entities.dirOf(id) !== null).map((id) => summary(id, isEnabled)),
+      order: orderedIds(complete), sidebarLayout: deps.workbench.sidebar.layout(complete),
+    };
+  };
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     worldStampCount: deps.worldStampCount,
     composerTools: deps.composerTools,
     ...(deps.models ? { models: deps.models } : {}),
-    sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
+    plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
     theaterIds, summary,
-    list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => summary(id)),
-    listSnapshot: () => {
-      // 첫 TF 열거가 throw했거나 개별 항목이 빠진 부분 스캔이면 재사용하지 않고 원래 재열거 경로로 회복한다.
-      let skipped = false;
-      const scannedTfIds = taskforceIds(() => { skipped = true; });
-      const reusableTfIds = scannedTfIds && !skipped ? scannedTfIds : undefined;
-      const known = knownRowIds(scannedTfIds ?? []);
-      const firstOrder = orderedIds(known, reusableTfIds);
-      let enabled: boolean | undefined;
-      const isEnabled = () => enabled ??= (deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS).commodore;
-      const commodores = firstOrder.filter((id) => entities.dirOf(id) !== null).map((id) => summary(id, isEnabled));
-      const order = reusableTfIds ? firstOrder : orderedIds();
-      const sidebarLayout = reusableTfIds ? sidebar.read(known) : sidebar.read();
-      return { commodores, order, sidebarLayout };
-    },
-    order: orderedIds,
+    listSnapshot,
+    sidebarLayout: () => deps.workbench.sidebar.layout(rowIds()),
     roster: () => {
-      const layout = sidebar.read();
+      const layout = deps.workbench.sidebar.layout(rowIds());
       const ids = orderedIds().filter((id) => entities.dirOf(id) !== null);
       // 접힘은 빼고 섹션을 펼친 순서다. 섹션 없는 행은 사이드바처럼 맨 뒤에 둔다.
       const ordered = [...layout.sections.flatMap((section) => ids.filter((id) => layout.membership[id] === section.id)), ...ids.filter((id) => !layout.membership[id])];
@@ -535,26 +511,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       });
     },
     rosterTaskforces: () => {
-      const layout = sidebar.read();
+      const layout = deps.workbench.sidebar.layout(rowIds());
       return taskforce.store.list().map(({ id, name, topic, members, lastSeq, counts, judging, chainPaused, preview }) => ({
         id, name, topic, members, lastSeq, counts, judging, ...(chainPaused ? { chainPaused } : {}),
         ...(layout.membership[id] ? { section: layout.membership[id] } : {}),
         ...(preview ? { preview: consoleRosterPreview(previewPlainText(preview.text)) ?? "" } : {}),
       }));
-    },
-    setOrder: (requested) => {
-      if (!deps.order) throw new CommodoreStoreError("commodore_unavailable");
-      const known = knownRowIds();
-      const next = [...new Set(requested.filter((id) => known.has(id)))];
-      const previous = deps.order.read();
-      if (next.length === previous.length && next.every((id, index) => id === previous[index])) return;
-      deps.order.write(next);
-      // 순서는 Console 전체의 투영이다. 첫 사령관 행의 state 사건으로 목록을 무효화하되,
-      // 사령관이 하나도 없으면 사이드바 changed로 무효화한다. 엔티티 파일은 쓰지 않는다.
-      const first = orderedIds().find((id) => entities.dirOf(id) !== null);
-      const state = first ? store.read(first) : null;
-      if (first && state) emit({ op: "state", commodoreId: first, theaterIds: theaterIds(first), state, change: "order" });
-      else deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" });
     },
     create: (alias) => { const id = ownership.create(); created(id); store.setAlias(id, alias); store.announceCreated(id); return id; },
     addTheater: async (id, folderGrantId) => {
@@ -599,6 +561,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   };
   return {
     host,
+    sidebarRows, listSnapshot,
     /** 미전환 사이드바의 표시 facts. 세션 좌표·설정·기록은 내보내지 않는다. */
     sidebarFacts: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => ({
       id, name: store.read(id)?.alias || ownership.theaterSummaries(id).find((theater) => theater.label)?.label || "Commodore",
@@ -898,7 +861,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       disposed = true;
       home.dispose();
       machine.dispose();
-      try { admiralMailbox.dispose(); await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
+      try { admiralMailbox.dispose(); await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); }
     },
   };
 }

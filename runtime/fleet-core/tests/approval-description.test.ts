@@ -44,7 +44,7 @@ it("does not apply a description until the person approves, and a new proposal r
   let authorized = true;
 
   const open = () => {
-    const core = createApprovalCore({ filePath });
+    const core = createApprovalCore({ filePath: () => filePath });
     const known = (id: string) => ids.includes(id);
     const binding = bindDescriptionProposals({ core, store, known });
     const router = createApprovalRouter({
@@ -125,7 +125,7 @@ it("applies self-targeted propose immediately without waking self or displacing 
     theaterIdsOf: () => ["t"],
     emit: (event) => emitted.push(event),
   });
-  const core = createApprovalCore({ filePath: path.join(root, "approvals", "requests.json") });
+  const core = createApprovalCore({ filePath: () => path.join(root, "approvals", "requests.json") });
   const settled: Array<{ proposerId: string; status: string; reason?: string }> = [];
   const replaced: string[] = [];
   let onSettled: (proposerId: string, status: string, reason?: string) => void = () => {};

@@ -1,5 +1,4 @@
 import type http from "node:http";
-import path from "node:path";
 
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
 import { applyAvatarWrite, AVATARS_API_PATH, commodoreIdOfAvatarKey, COMPANION_APPEARANCE_INVALIDATED_HEADER, sanitizeAvatarBook, sanitizeAvatarWrite, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -25,19 +24,37 @@ export const AVATARS_API_CATALOG: readonly ApiCatalogEntry[] = [
 function sanitizeAvatarStoreData(value: unknown): AvatarStoreData {
   const record = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const book = typeof record.avatars === "object" && record.avatars !== null && !Array.isArray(record.avatars) ? record.avatars as Record<string, unknown> : {};
-  // 이전 제품 키만 현재 목표 키로 옮긴다. 이미 새 키가 있으면 그 값이 이긴다.
-  const previous = Object.fromEntries(Object.entries(book).filter(([key]) => key.startsWith("operation:")).map(([key, value]) => [key.replace(/^operation:/, "objective:"), value]));
-  return { version: 1, avatars: record.version === 1 ? sanitizeAvatarBook({ ...previous, ...book }) : {} };
+  return { version: 1, avatars: record.version === 1 ? sanitizeAvatarBook(book) : {} };
 }
 
-export function createAvatarStore(dataDir: string): DurableJsonStore<AvatarStoreData> {
-  const filePath = path.join(dataDir, "avatars.json");
+export function createAvatarStore(filePath: () => string): DurableJsonStore<AvatarStoreData> {
   return createDurableJsonStore<AvatarStoreData>({
     filePath,
-    lockDir: `${filePath}.lock`,
     sanitize: sanitizeAvatarStoreData,
     sensitivity: "normal",
   });
+}
+
+/** 완전히 지운 사령관·목표·멤버의 얼굴을 걷는다. */
+export function forgetAvatars(store: DurableJsonStore<AvatarStoreData>, keys: Iterable<string>): void {
+  store.update((current) => {
+    const avatars = { ...current.avatars };
+    let changed = false;
+    for (const key of keys) if (Object.hasOwn(avatars, key)) { delete avatars[key]; changed = true; }
+    return changed ? { ...current, avatars } : undefined;
+  });
+}
+
+/**
+ * 주인 없는 얼굴을 정리한다. `living`은 되돌릴 수 있는 것까지 모두 담아야 한다: 보관, 삭제 유예, 시작 전 목표와 그
+ * 멤버·세션. 지우면 되돌릴 수 없으므로 주인을 다 읽지 못한 기동은 부르지 않는다. 종류를 모르는 키는 남긴다.
+ */
+export function pruneAvatars(store: DurableJsonStore<AvatarStoreData>, living: { readonly objectives: ReadonlySet<string>; readonly commodores: ReadonlySet<string> }): void {
+  forgetAvatars(store, Object.keys(store.load().avatars).filter((key) => {
+    const commodoreId = commodoreIdOfAvatarKey(key);
+    if (commodoreId !== null) return !living.commodores.has(commodoreId);
+    return key.startsWith("objective:") && !living.objectives.has(key.slice("objective:".length));
+  }));
 }
 
 /** 편집(`set`)이 저장된 뒤 조립이 듣는 변경 — 이전 모습이 없으면 처음 저장이다. */

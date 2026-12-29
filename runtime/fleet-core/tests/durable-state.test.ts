@@ -1,8 +1,8 @@
+import { workspaceDirectoryNames } from "../features/objectives/host/legacy-import.js";
 import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createObjectiveRecordsStore } from "../features/objectives/host/records/objective-records-domain.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
-import { ensureWorkspaceDirectory } from "@fleet-console/infra/workspace-dir";
 import type { DurableConsoleState } from "../features/workspace/host/durable-state.js";
 import { createDeferredDeletionCoordinator } from "../features/workspace/host/deferred-deletion.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
@@ -13,10 +13,18 @@ import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backupDurableStateV3, readDurableStateVersion, sanitizeDurableConsoleState } from "../features/workspace/host/durable-state.js";
+import { sanitizeDurableConsoleState } from "../features/workspace/host/durable-state.js";
 
 const tempDirs: string[] = [];
 afterEach(() => { for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** 목표가 폴더별 `workspaces/`에 살던 시절의 자리. */
+function legacyWorkspace(dataDir: string, cwd: string): string {
+  const directory = path.join(dataDir, "workspaces", workspaceDirectoryNames(cwd)[0]);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, "cwd.json"), JSON.stringify({ cwd }));
+  return directory;
+}
 
 function fixture() {
   const root = path.resolve(".fleet/isolated/durable-tests"); fs.mkdirSync(root, { recursive: true });
@@ -29,13 +37,12 @@ function fixture() {
   fs.writeFileSync(stateFile, JSON.stringify(source));
   fs.mkdirSync(destination, { recursive: true });
   fs.writeFileSync(path.join(destination, "groups.json"), JSON.stringify({ groups: [] }));
-  const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: stateFile, lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
-  const open = () => createObjectiveStorage({ directory, stateStore, owners: () => [owner] });
+  const open = () => createObjectiveStorage({ directory, owners: () => [owner] });
   const file = (id: string) => path.join(destination, id, "objective.json");
   const archiveFile = path.join(destination, "archive.json");
   const put = (id: string, value: unknown) => { fs.mkdirSync(path.dirname(file(id)), { recursive: true }); fs.writeFileSync(file(id), JSON.stringify(value)); };
   const doc = (id: string) => ({ id, cwd: directory, title: id, rank: 1, note: `Board ${id}`, missions: [], ts: { createdAt: 1, updatedAt: 2 }, session: { harness: "claude-code", id: `private-${id}` } });
-  return { directory, destination, owner, registration, source, stateFile, stateStore, open, file, archiveFile, put, doc };
+  return { directory, destination, owner, registration, source, stateFile, open, file, archiveFile, put, doc };
 }
 
 describe("durable console state", () => {
@@ -68,7 +75,7 @@ describe("durable console state", () => {
   it("extracts inline bodies without losing source bytes, skips conflicts, and never revives inactive files", async () => {
     const h = fixture();
     // 이전 위치 정리가 미뤄져도 현재 owner가 권위다. 옛 본문은 읽거나 지우지 않는다.
-    const leftoverBoard = path.join(ensureWorkspaceDirectory(h.directory, h.directory).path, "objectives");
+    const leftoverBoard = path.join(legacyWorkspace(h.directory, h.directory), "objectives");
     fs.mkdirSync(leftoverBoard); fs.writeFileSync(path.join(leftoverBoard, "untouched"), "older board");
     const leftoverArchive = path.join(h.directory, "operations-archive.json");
     const leftoverBytes = JSON.stringify({ entries: [{ operation: { theaterId: "t1", id: "older" } }] });
@@ -96,7 +103,7 @@ describe("durable console state", () => {
       events: [{ eventId: "purged-event", channel: "objective:purged", objective: h.doc("already-purged") }],
     });
     fs.writeFileSync(h.archiveFile, source);
-    const interrupted = createObjectiveStorage({ directory: h.directory, stateStore: h.stateStore, owners: () => [h.owner],
+    const interrupted = createObjectiveStorage({ directory: h.directory, owners: () => [h.owner],
       createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
         const store = createDurableJsonStore(deps);
         return { ...store, save: (value: unknown) => { if (deps.filePath === h.file("absent-directory")) throw new Error("commit_interrupted"); store.save(value); } };
@@ -236,7 +243,7 @@ describe("durable console state", () => {
       events: [{ eventId: "bad-event-id", channel: "objective:purged", objective: { id: "bad-event" } }],
     });
     fs.writeFileSync(damaged.archiveFile, damagedSource);
-    const openAll = () => createObjectiveStorage({ directory: damaged.directory, stateStore: damaged.stateStore, owners: () => [damaged.owner, broken, healthy] });
+    const openAll = () => createObjectiveStorage({ directory: damaged.directory, owners: () => [damaged.owner, broken, healthy] });
     const partial = openAll(), partialState = partial.load();
     expect(partial.blocked()).toBe(false);
     expect(partialState.objectiveRecords.map((node) => node.id)).toEqual(["unrelated-active", "live"]);
@@ -418,7 +425,7 @@ describe("durable console state", () => {
     // Theater 삭제가 archive에만 있어도 첫 기동은 막지 않고 그 목표는 활성으로 되살리지 않는다.
     const held = fixture();
     fs.rmSync(held.destination, { recursive: true });
-    const heldBoard = path.join(ensureWorkspaceDirectory(held.directory, held.directory).path, "objectives", "gone");
+    const heldBoard = path.join(legacyWorkspace(held.directory, held.directory), "objectives", "gone");
     fs.mkdirSync(heldBoard, { recursive: true });
     fs.writeFileSync(path.join(heldBoard, "objective.json"), JSON.stringify({ operationId: "gone", rank: 1, note: "gone", missions: [] }));
     fs.writeFileSync(path.join(held.directory, "operations-archive.json"), JSON.stringify({ version: 1, revision: 1, entries: [], events: [], deletions: [{ deletionId: "td1", kind: "theater", targetId: "t1", deletedAt: 1, expiresAt: 9, groups: [], operations: [{ id: "gone", theaterId: "t1", title: "Gone", type: "agent", pluginId: null, ts: { createdAt: 1, updatedAt: 2 }, payload: {} }] }] }));
@@ -454,8 +461,7 @@ describe("durable console state", () => {
     const stateFile = path.join(data, "state.json");
     fs.writeFileSync(stateFile, JSON.stringify({ version: 6, theaters: [{ id: oldId, path: native, realpath: native, label: "Project", registeredAt: "2026-01-01T00:00:00.000Z", lastOpenedAt: "2026-01-01T00:00:00.000Z" }], operations: [freshOperation], groups: [{ id: "g-old", theaterId: oldId, name: "Old", color: "blue", order: 0, createdAt: 1 }] }));
     fs.writeFileSync(path.join(data, "operations-archive.json"), JSON.stringify({ version: 1, revision: 1, entries: [{ archiveId: "arc-old", archivedAt: 4, operation: freshOperation }], deletions: [], events: [] }));
-    const stateStore = createDurableJsonStore<DurableConsoleState>({ filePath: stateFile, lockDir: null, sensitivity: "sensitive", sanitize: sanitizeDurableConsoleState });
-    const spelledImport = createObjectiveStorage({ directory: data, stateStore, owners: () => ownership.objectives(), prepareLegacyRegistry: (raw, source) => prepareTheaterRegistryRetirement({ directory: data, raw, source, ownership, workspaceHash }) });
+    const spelledImport = createObjectiveStorage({ directory: data, owners: () => ownership.objectives(), prepareLegacyRegistry: (raw, source) => prepareTheaterRegistryRetirement({ directory: data, raw, source, ownership, workspaceHash }) });
     spelledImport.load();
     expect({
       oldIdIncluded: ownership.objectives()[0]!.legacyTheaterIds.includes(oldId),
@@ -469,11 +475,11 @@ describe("durable console state", () => {
     const third = { ...shared.owner, commodoreId: "c3", directory: path.join(shared.directory, "commodore/third/objectives") };
     const operation = { id: "old", commodoreId: "c1", theaterId: "t1", title: "Old", type: "agent", pluginId: null, ts: { createdAt: 1, updatedAt: 2 }, payload: {} };
     fs.writeFileSync(shared.stateFile, JSON.stringify({ ...shared.source, operations: [operation] }));
-    const board = path.join(ensureWorkspaceDirectory(shared.directory, shared.directory).path, "objectives", "old");
+    const board = path.join(legacyWorkspace(shared.directory, shared.directory), "objectives", "old");
     fs.mkdirSync(board, { recursive: true });
     fs.writeFileSync(path.join(board, "objective.json"), JSON.stringify({ operationId: "old", rank: 1, note: "old", missions: [] }));
     let owners = [shared.owner, second];
-    const open = () => createObjectiveStorage({ directory: shared.directory, stateStore: shared.stateStore, owners: () => owners });
+    const open = () => createObjectiveStorage({ directory: shared.directory, owners: () => owners });
     const boot = () => { const storage = open(); storage.load(); return Object.fromEntries(owners.map((owner) => [owner.commodoreId, storage.board.list(owner.commodoreId).map((row) => row.id)])); };
     expect(boot()).toEqual({ c1: ["old"], c2: [] });
     // 옛 버전이 두 commodore에 복사한 같은 사본은 기동을 막지 않고, 뒤 commodore의 사본만 지우지 않고 보류한다.
@@ -520,17 +526,5 @@ describe("durable console state", () => {
     for (const [id, bytes] of Object.entries(beforeBytes)) {
       expect(fs.readFileSync(h.file(id), "utf8")).toBe(bytes);
     }
-  });
-
-  it("reads the on-disk version and preserves the first v3 backup", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-durable-state-")); tempDirs.push(dir);
-    const stateFile = path.join(dir, "state.json"), backupFile = `${stateFile}.v3-backup`;
-    const original = '{"version":3,"objectives":[]}\n'; fs.writeFileSync(stateFile, original);
-    expect(readDurableStateVersion(stateFile)).toBe(3); backupDurableStateV3(stateFile);
-    expect(fs.readFileSync(backupFile, "utf8")).toBe(original);
-    fs.writeFileSync(stateFile, '{"version":4,"objectives":[]}\n'); backupDurableStateV3(stateFile);
-    expect(fs.readFileSync(backupFile, "utf8")).toBe(original);
-    expect(readDurableStateVersion(stateFile)).toBe(4);
-    expect(readDurableStateVersion(path.join(dir, "missing.json"))).toBeNull();
   });
 });

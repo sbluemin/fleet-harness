@@ -1,31 +1,30 @@
 /**
- * 사령관 사이드바 섹션 배치 — 좌측 목록 한 줄(사령관 또는 TaskForce)의 소속을 기억한다.
+ * 왼쪽 목록의 섹션 배치 — 좌측 목록 한 줄(사령관 또는 TaskForce)의 소속을 기억한다.
  * `membership` 키와 `move`·`create` 명령의 행 id는 사령관 UUID와 TF UUID를 함께 받는다
  * (둘 다 UUID 모양이라 판정은 같다). 알 수 없는 id는 읽을 때 정리된다.
  */
-export const COMMODORE_SIDEBAR_CHANNEL = "commodore-sidebar";
+/** 사건과 주소의 이름은 옛 앱이 쓰는 그대로다. */
+export const SIDEBAR_CHANNEL = "commodore-sidebar";
+export const SIDEBAR_API_PATH = "/api/v1/commodore/sidebar";
+export const SIDEBAR_ORDER_API_PATH = "/api/v1/commodore/order";
 export const MAX_SIDEBAR_SECTIONS = 100;
 export const MAX_SIDEBAR_SECTION_NAME = 80;
 
-export interface CommodoreSidebarSection {
+export interface SidebarSection {
   id: string;
   name: string;
   collapsed: boolean;
 }
 
-export interface CommodoreSidebarLayout {
-  sections: CommodoreSidebarSection[];
+export interface SidebarLayout {
+  sections: SidebarSection[];
   membership: Record<string, string>;
   unsectionedCollapsed: boolean;
 }
 
-export const EMPTY_SIDEBAR_LAYOUT: CommodoreSidebarLayout = { sections: [], membership: {}, unsectionedCollapsed: false };
+export const EMPTY_SIDEBAR_LAYOUT: SidebarLayout = { sections: [], membership: {}, unsectionedCollapsed: false };
 
-export function withoutSidebarCommodore(layout: CommodoreSidebarLayout, commodoreId: string): CommodoreSidebarLayout {
-  return { ...layout, membership: Object.fromEntries(Object.entries(layout.membership).filter(([id]) => id !== commodoreId)) };
-}
-
-export type CommodoreSidebarCommand =
+export type SidebarCommand =
   | { op: "create"; name: string; afterId?: string | undefined; rowId?: string | undefined }
   | { op: "rename"; sectionId: string; name: string }
   | { op: "reorder"; sectionId: string; direction: "up" | "down" }

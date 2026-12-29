@@ -3,7 +3,7 @@ import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { COMMODORE_ROUTES, type ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";

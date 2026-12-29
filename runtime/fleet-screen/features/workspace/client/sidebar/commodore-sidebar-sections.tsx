@@ -10,7 +10,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useCommodoreSidebarCommands } from "../../../commodore/client/sidebar-sections.js";
-import { MAX_SIDEBAR_SECTION_NAME, type CommodoreSidebarCommand, type CommodoreSidebarSection } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { MAX_SIDEBAR_SECTION_NAME, type SidebarCommand, type SidebarSection } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import { useLongPress } from "../long-press.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useSideBarContentCompact } from "./objective-records-side-bar-store.js";
@@ -30,7 +30,7 @@ export function useCommodoreSidebarSections() {
 }
 export type SidebarSectionsController = ReturnType<typeof useCommodoreSidebarSections>;
 
-export function CommodoreSidebarSection({ id, controller, count, children, dropTarget }: {
+export function SidebarSection({ id, controller, count, children, dropTarget }: {
   readonly id: string | null;
   readonly controller: SidebarSectionsController;
   readonly count: number;
@@ -59,7 +59,7 @@ export function CommodoreSidebarSection({ id, controller, count, children, dropT
   const longPress = useLongPress<HTMLButtonElement>((element) => openMenu(element.getBoundingClientRect()));
   const closeMenu = () => { setMenu(null); header.current?.focus({ preventScroll: true }); };
   const index = controller.layout.sections.findIndex((row) => row.id === id);
-  const action = (command: CommodoreSidebarCommand) => { closeMenu(); void controller.run(command); };
+  const action = (command: SidebarCommand) => { closeMenu(); void controller.run(command); };
   return <li className={`workspace-commodore-section${dropTarget ? " is-drop-target" : ""}`} data-sidebar-section={id ?? ""}>
     {compact ? <CompactSectionRule name={name} collapsed={collapsed} count={count} dropId={id ?? ""} busy={controller.busy} onToggle={toggle} />
       : section && controller.editing === id ? <SectionNameInput name={name} onDone={(value, viaKey) => {
@@ -254,7 +254,7 @@ export function CommodoreSectionMoveMenu({ rowId, controller, onClose }: { reado
   </div>;
 }
 
-function SectionDeleteDialog({ section, controller, onClose }: { readonly section: CommodoreSidebarSection; readonly controller: SidebarSectionsController; readonly onClose: () => void }) {
+function SectionDeleteDialog({ section, controller, onClose }: { readonly section: SidebarSection; readonly controller: SidebarSectionsController; readonly onClose: () => void }) {
   const t = useT();
   return <ConfirmDialog question={t("sidebar.commodoreSection.deleteQuestion", { name: section.name })} cancelLabel={t("sidebar.commodore.cancel")} confirmLabel={t("sidebar.commodoreSection.delete")} danger busy={controller.busy} error={controller.error ? t("sidebar.commodoreSection.error") : null} onCancel={() => { if (!controller.busy) onClose(); }} onConfirm={() => { void controller.run({ op: "delete", sectionId: section.id, confirm: true }).then((result) => { if (result) onClose(); }); }} />;
 }

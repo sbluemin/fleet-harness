@@ -193,7 +193,7 @@ export function createQuotaLastGoodStore(deps: { readonly filePath: string }): Q
     lockOwnerFileName: "owner.json",
     sanitize: (value) => value,
     sensitivity: "sensitive",
-    tempCleanupPrefix: "quota-last-good.json.",
+    tempCleanupPrefix: "last-good.json.",
   });
   return {
     read() {
