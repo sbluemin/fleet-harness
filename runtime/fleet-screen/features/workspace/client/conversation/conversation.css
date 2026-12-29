@@ -2913,7 +2913,7 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
   }
 }
 
-/* 새 답은 이름과 미리보기의 농도, 줄 끝의 수로 알린다. 답을 기다리는 얼굴이 우선한다. */
+/* 새 답은 이름과 미리보기의 농도, 줄 끝의 칩에 담은 수로 알린다. 답을 기다리는 얼굴이 우선한다. */
 .console-shell.is-objective-records-view .side-bar-theater-header.is-card.has-unread .side-bar-theater-name {
   font-weight: var(--weight-bold);
 }
@@ -2921,12 +2921,19 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
 .side-bar-reply-count {
   display: none;
   flex: none;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
   margin-inline-start: auto;
-  padding-inline: 3px;
-  color: var(--text-secondary);
+  padding-inline: 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 12%, transparent);
+  color: var(--text-primary);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
   white-space: nowrap;
 }
 .objective-records-side-bar.is-compact .side-bar-theater-anchor::after {
