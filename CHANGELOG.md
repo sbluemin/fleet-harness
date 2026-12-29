@@ -5,6 +5,87 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.388.0] - 2026-12-29
+
+### fleet-console
+
+#### Added
+- Earn Admiral Regalia in Cannon Salute at the naval base in The World. Wear all five pieces to reveal a golden chart and fire a salute.
+- Earn all five pieces of the Angel Set in The World's Angel Rings challenge and wear them together.
+- In The World's Sky Flight, take on three tiers of Angel Rings, from following glowing rings to playing a melody and dodging storm clouds.
+- Discover Devil Rings in The World's Sky Flight and dodge false gates and moving fire chains across three new tiers.
+- Follow a riddle in The World's collection and earn five matching Devil Set pieces, including a winged Little Imp.
+- Bring Commodores from any machine in your fleet into one TaskForce. They read, reply and call on each other there. If a machine disconnects, its Commodores catch up when it returns.
+- Flow now shows the objectives of every Commodore on your fleet's SSH and WSL machines. Open them, send instructions, answer questions and make decisions without switching machines.
+- Fire the pier cannon at floating targets and duel a ghost ship in three challenges at The World's naval base.
+- Open all waiting supply crates in The World at once and see your total materials, blueprint fragments, and stardust.
+
+#### Changed
+- The World's alpine firs now vary in height and shape, with rounded pillows of snow weighing down their branches.
+- The World now shows individual cherry blossoms, pale birch bark, layered maple leaves and trailing willow branches.
+- Oaks in The World now have rounded clusters of leaves, acorns and hand-painted bark.
+- Pines and cypresses in The World have distinct layers of foliage and painted bark, with rounded snow caps on winter trees.
+- Cherry trees in The World now have overlapping pale pink petals along the edges of each blossom cluster.
+- Broadleaf trees and conifers in the Forest of Ruins now have painted foliage and deeper shade between branches.
+- Cherry blossoms in The World now form pale pink clusters, and birch leaves have a fresher green hue.
+- The World's river rocks, mossy boulders and alpine cairns have rounder edges and visible grain. Fallen logs show growth rings, moss and shelf fungi.
+- Meadow shrubs in The World have rounded shoots, ferns arch out in leafy fronds, and reeds carry warm brown seed heads.
+- The World's village gates, garden plots and woodpiles now show painted stone, wood grain, woven fabric and leaf patterns up close.
+- In The World, village buildings now show their trade and growth through details like market bunting, carved workshop signs, layered roof tiles and tower banners.
+- The World's gable cottages now have scalloped roof tiles, wood grain on the doors and beams, and a striped awning over the flower box.
+- The World's snowy mountain has clearer ridges from the meadow and weathered rock faces with thick shelves of snow along the trail.
+- The World's snowy peak now has a stepped glacier, jewel-like ice with bubbles caught inside, and waterfalls that split into streams and spray.
+- The World's alpine lodge now has rounded logs with visible growth rings, and soft drifts of snow settle over the belfry roof, bridge and railings.
+- In The World, the mountain trail now winds between rounded snowdrifts, with soft blue shadows and wind-swept snow in place of the gravelly slopes.
+- Open a Console that Fleet Desktop runs in the app. Its browser address and `fleet console` now point you there. Update Fleet Desktop 0.49.2 or earlier and mobile app 0.10.0 or earlier, which can no longer show this Console. Consoles you start with `fleet` still open in a browser.
+- TaskForces now live on your fleet's main Console, whichever screen you create them from. TaskForces on machines you moved into the fleet come over automatically with their messages and images once both Consoles are updated.
+- Download The World's models the first time you enter it, then only the ones that changed, so installs and updates are much smaller.
+- The maple forest seesaw in The World now has a wood-grain court with gold inlays and woven foot pads.
+- The World's alpine sleds now have curved wooden runners and woven seats, with mountain emblems on the racks and clearer trail arrows.
+- The World's forest swing, canyon glider, surf shack, balloon and dragon boat now have painted wood grain, fabric and woven details.
+- The sled gate below The World's alpine lodge now has snow-capped logs, navy bands and gold stars.
+- Long work delegated to a Commodore on another machine now uses far less network traffic. Update both machines to benefit.
+- Unread reply counts in the sidebar now sit in a small chip.
+- Reduced the work Fleet Chrome does when finding tabs, reading pages with many controls, and sending screenshots and recording frames.
+- Recent messages in long conversations and Commodore rosters with many objectives load faster. Streaming replies take less processing time to display.
+- Reduced the work needed to search Flow, open a card, and explore mission graphs and decision packets.
+- Reduced the work needed to update the mobile home screen, objective lists, and long group chats as replies stream in.
+- Reduced the work needed to keep your place while scrolling through long conversations.
+- Keep Console's saved data in tidier folders. The first start after this update moves it; if you go back to an earlier version, accounts, enabled models and sidebar sections look empty until you update again. Anything you sign in to or arrange on that earlier version is discarded when you do.
+- Tori, Bori and Dori now wear the same cap and insignia in chat, the sidebar and on your phone as they do in The World, and a Mongle Commodore carries the same gold star everywhere.
+- The mushroom caps above The World's hot springs have richer colors and continuous undersides between the gills. The bathhouse posts now have carved wave patterns.
+- In The World, the windmill has pale brushed plaster. Dark green bushes in the forest ruins now reach the ground with rounded leaves and smaller berries.
+- The firefly marsh boardwalk in The World now has timber posts and twisted reed ropes leading to a pavilion with carved lotus petals.
+- The World's fishing docks and supply chests now show wood grain and woven trim. Campfires have textured river stones, and village trophies have carved plinths. Golden wheat, frost shards, tulip bulbs and moon dew retain their vivid colors.
+- The World's red canyon now has sloping rock ledges and sharper bands of sandstone along the trail.
+- Seasonal finds in The World have richer colors and more distinct shapes, from curled tulip petals to faceted frost crystals.
+- The World's stone waymarkers now feature a brass compass, carved stone and flowering ivy.
+- The red barn at The World's sunflower farm now has carved sunflowers on its doors, visible wood grain and cloth pennants under the eaves.
+- The tree atop the central tower in The World's Forest of Ruins and the ivy along its walls now share the surrounding trees' painted leaf patterns.
+- In The World's forest ruins, rounded berry bushes and arching fern fronds now show painted leaf veins along the trail.
+- The sunflower farm windmill in The World has textured plaster, rounded stonework and petal details on the lanterns.
+
+#### Fixed
+- Aircraft carriers in The World keep their weathered plating and round portholes when viewed from across the harbor.
+- On phones, the TaskForce member picker stays open when the keyboard appears.
+- Your fleet's TaskForces stay in the phone list and in desktop search when you switch to another machine.
+- On phones, tapping an Objective that has not started in Flow or on the Admiral's cards now opens it, including on other machines, and the Admiral's Commodore cards open too.
+- The World's sled challenge now counts passes near either gatepost and explains why a run failed on the results screen.
+- Smoothed out movement around the naval base and villages in The World.
+
+#### Removed
+- Removed the Models item from Settings, along with its compact timing choice. Conversations now always compact automatically near the end of the model's context window, and any earlier choice is ignored. Provider sign-in and the routing pool stay on the Models page.
+
+### fleet-desktop
+
+#### Changed
+- Read the Admiral's full messages in quick input without opening the Console. Each shortened bubble opens in place, cards and all, and folds back when you are done.
+- Reduce the app's download size by reading The World's models from the Console on this computer.
+- Reduced repeated work while Quick Input shows replies on Windows. On macOS, the Admiral's animation now pauses when you hide the app with Command-H.
+
+#### Fixed
+- Fix quick input sometimes staying invisible on Windows after starting the app, which also made it close when clicked.
+
 ## [1.387.0] - 2026-12-29
 
 ### fleet-console
