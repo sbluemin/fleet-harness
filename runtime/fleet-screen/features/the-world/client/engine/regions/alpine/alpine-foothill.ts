@@ -25,7 +25,9 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
     const pos = geometry.getAttribute("position");
     const anchor = geometry.getAttribute("uv1");
     for (let i = 0; i < pos.count; i += 1) {
-      const y = anchor ? ctx.groundHeight(anchor.getX(i), anchor.getY(i)) : ground(pos.getX(i), pos.getZ(i));
+      // 들머리에서 말려 올라온 앞턱(B=0)은 1m 격자의 모서리를 따라 꺾이지 않게 연속 높이에 붙인다.
+      const surface = isSnow && colors.getZ(i) === 0 ? ctx.groundHeight : ground;
+      const y = anchor ? ctx.groundHeight(anchor.getX(i), anchor.getY(i)) : surface(pos.getX(i), pos.getZ(i));
       pos.setY(i, pos.getY(i) + y);
       // 눈은 색 대신 볕의 비율과 밑단의 접촉 그림자를 구워 두었다. 산길과 같은 두 색으로 칠한다.
       if (isSnow) {
@@ -54,12 +56,16 @@ export function addFoothill(root: Group, ctx: RegionStageContext) {
       return;
     }
     const snow = createAlpineSurfaceMaterial("snow");
+    // 비탈에 쌓인 눈은 아래 턱에서만 불투명하다. 양옆과 위쪽은 정점 알파로 땅에 스며든다.
+    const drift = snow.clone();
+    drift.transparent = true;
+    drift.depthWrite = false;
     const rock = createAlpineSurfaceMaterial("rock");
-    for (const [name, material, shadow] of [["Drift", snow, false], ["Cap", snow, true], ["Stone", rock, true]] as const) {
+    for (const [name, material, shadow] of [["Drift", drift, false], ["Cap", snow, true], ["Stone", rock, true]] as const) {
       const mesh = scene.getObjectByName(name);
       if (!(mesh instanceof Mesh)) throw new Error(`Missing alpine foothill mesh: ${name}`);
       mesh.material.dispose();
-      seat(mesh.geometry, material === snow);
+      seat(mesh.geometry, material !== rock);
       group.add(solidMesh(mesh.geometry, material, shadow));
     }
   }
