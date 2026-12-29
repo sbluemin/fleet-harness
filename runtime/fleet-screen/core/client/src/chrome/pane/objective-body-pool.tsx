@@ -283,7 +283,7 @@ const PooledObjectiveBody = memo(function PooledObjectiveBody({ objectiveRecord,
   } satisfies ObjectiveRenderContext;
 
   return createPortal(
-    <FeatureErrorBoundary fallback={<div className="fc-plugin-error">{t("workspace.plugin.objectiveRecordFailed")}</div>}>
+    <FeatureErrorBoundary fallback={<div className="fc-plugin-error">{t("pane.objectiveRecordFailed")}</div>}>
       <PluginBody render={descriptor.render!} context={context} />
     </FeatureErrorBoundary>,
     mountNode,
