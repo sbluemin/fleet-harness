@@ -362,7 +362,7 @@ function glacierSurface(ctx: RegionStageContext, snow: boolean): BufferGeometry 
   const uv = snow ? new Float32Array(tone.length * 2) : null;
   const sunlight = new Color(0xf7fcff);
   const shade = new Color(0xc2d8ef);
-  const contact = new Color(0x6284a9);
+  const contact = new Color(0x0a536c);
   const depths = new Color(0x0b5287);
   const light = new Color(0x70e2ef);
   const rim = new Color();
@@ -379,7 +379,7 @@ function glacierSurface(ctx: RegionStageContext, snow: boolean): BufferGeometry 
     const t = tone[i]! / 255;
     if (uv) {
       color.copy(shade).lerp(sunlight, t);
-      if (t < 0.2) color.lerp(contact, 1 - t * 5);
+      if (t < 0.14) color.lerp(contact, 0.84 * (1 - t / 0.14) ** 2);
       uv[i * 2] = x / ALPINE_TILE_METRES.snow;
       uv[i * 2 + 1] = z / ALPINE_TILE_METRES.snow;
     } else {
