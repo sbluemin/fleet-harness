@@ -85,8 +85,7 @@ export function withTree(root: Group, id: TreeId, mount: (parts: TreeParts) => v
   }));
 }
 
-/** `cutout`은 바로 앞 전나무만 켠다. 픽셀을 버리는 재질은 가려진 가지까지 모두 칠해 숲 전체에 쓰면 느려진다. */
-export function treeMaterials(ctx: RegionStageContext, cutout = false) {
+export function treeMaterials(ctx: RegionStageContext) {
   const bark = ctx.materials.treeBark.clone();
   bark.userData = {};
   bark.color.setHex(0xffffff);
@@ -95,39 +94,19 @@ export function treeMaterials(ctx: RegionStageContext, cutout = false) {
   crown.userData = {};
   // 고산의 상설 눈은 날씨와 무관하게 모델의 밝은 정점에 칠해져 있다.
   const alpine = ctx.placement.id === "alpine";
-  crown.customProgramCacheKey = () => source.customProgramCacheKey() + (alpine ? `-spruce-v3${cutout ? "-cutout" : ""}` : "-region");
+  // 눈과 전나무 잎의 경계는 모델의 닫힌 면과 정점색이 정한다. 잎의 요철은 눈에 새기지 않는다.
+  if (alpine) crown.bumpMap = null;
+  crown.customProgramCacheKey = () => source.customProgramCacheKey() + (alpine ? "-spruce-v4" : "-region");
   crown.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
     if (alpine) {
-      // 근경 전나무는 UV에 결을 적어 둔다. u 4~5는 바늘잎, 6~7은 눈이고 소수부가 가장자리까지의 정도, v는 가지를 따라 잰 거리(m)다.
-      // 잎 그림의 반복 배율이 곱해지지 않은 원래 UV를 따로 넘긴다.
-      shader.vertexShader = "varying vec2 vFirUv;\n" + shader.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\n vFirUv = uv;");
-      shader.fragmentShader = `
-        varying vec2 vFirUv;
-      ` + shader.fragmentShader.replace(
+      // 가지 방향을 따라 칠한 짧은 붓결. 눈에는 넓고 옅은 명도 차이만 남긴다.
+      shader.fragmentShader = shader.fragmentShader.replace(
         "#include <map_fragment>",
-        `#include <map_fragment>
-         if (vFirUv.x > 5.95) {
-           // 눈 가장자리는 알갱이로 부서지고, 등에는 얕은 골과 결이 진다.
-           float rim = (vFirUv.x - 6.0) / 0.9;
-           vec3 p = vFoliageWorldPos;
-           float lump = 0.5 + 0.5 * sin(p.x * 11.0 + 1.7 * sin(p.z * 9.0)) * sin(p.y * 13.0 + 1.4 * sin(p.x * 7.0));
-           float grain = smoothstep(0.35, 0.95, sampledDiffuseColor.g);
-           ${cutout ? "if (rim > 0.74 + 0.30 * (lump * 0.45 + grain * 0.55)) discard;" : ""}
-           diffuseColor.rgb = mix(vec3(0.74, 0.84, 0.96), vec3(1.0), smoothstep(0.0, 0.75, lump * 0.6 + grain * 0.4));
-           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.84, 0.91, 0.99), smoothstep(0.45, 1.0, rim));
-         } else if (vFirUv.x > 3.95) {
-           // 가운데 줄기에서 앞쪽으로 비스듬히 뻗는 바늘잎. 가장자리는 바늘 끝을 따라 갈라진다.
-           float side = (vFirUv.x - 4.0) / 0.9;
-           float phase = vFirUv.y * 38.0 - side * 1.9 + 0.5 * sin(vFoliageWorldPos.x * 5.0 + vFoliageWorldPos.z * 4.0);
-           float needle = 1.0 - abs(fract(phase) * 2.0 - 1.0);
-           float near = 1.0 - smoothstep(0.3, 0.85, fwidth(phase));
-           ${cutout ? "if (side > 1.02 - 0.46 * near * (1.0 - needle)) discard;" : ""}
-           diffuseColor.rgb = diffuse * mix(1.0, mix(0.62, 1.34, needle), near) * mix(0.86, 1.12, side);
-         } else {
-           // 눈이 쌓인 가지에는 잎 무늬가 비치지 않게 한다.
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.88 * smoothstep(0.25, 0.65, vColor.r));
-         }`,
+        `float firSnow = step(0.3, vColor.r);
+         vec2 brushUv = vMapUv * mix(vec2(1.12, 0.45), vec2(0.34, 0.52), firSnow);
+         float brush = texture2D(map, brushUv).g - 0.62;
+         diffuseColor.rgb *= 1.0 + brush * mix(0.78, 0.16, firSnow);`,
       );
     }
     // 잎을 통과한 따뜻한 반사광. 밤과 적설은 기존 수관 셰이더를 따른다.
