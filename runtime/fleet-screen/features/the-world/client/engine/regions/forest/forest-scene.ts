@@ -151,7 +151,7 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   root.add(detail);
   const ground = ctx.groundHeight;
   const { crown } = treeMaterials(ctx);
-  // 탑의 덩굴과 원경은 기존 잎결 좌표를 쓴다. 가까이 보는 네 수관만 잎 무늬를 공유한다.
+  // 잎 무늬를 입힌 나무와 탑의 근경만 같은 재질을 쓴다.
   let painted: typeof crown | undefined;
   function nearLeaves(geometry: BufferGeometry): typeof crown {
     if (!geometry.userData["storybook"]) return crown;
@@ -235,7 +235,15 @@ export function createForestNear(ctx: RegionStageContext): RegionStage {
   for (const name of ["RubbleA", "RubbleB", "RubbleC"] as const) place(ctx, root, name, stone, rubble[name], { shadow: true });
   withTree(root, "forest-tower", (tree) => {
     solid(tree.trunk, bark).position.set(TOWER.x, towerY, TOWER.z);
-    if (tree.crown) solid(tree.crown, crown).position.set(TOWER.x, towerY, TOWER.z);
+    const leaves = tree.nearCrown ?? tree.crown;
+    if (!leaves) return;
+    // 한 그루도 주변 나무와 같은 인스턴스 셰이더를 쓴다. 탑의 정점색은 그대로 둔다.
+    const canopy = new InstancedMesh(leaves, nearLeaves(leaves), 1);
+    canopy.setColorAt(0, tint.setRGB(1, 1, 1));
+    canopy.position.set(TOWER.x, towerY, TOWER.z);
+    canopy.castShadow = true;
+    canopy.receiveShadow = true;
+    root.add(canopy);
   });
   withTree(root, "forest-fallen-giant", ({ trunk }) => {
     // 모델의 +X 축을 쓰러진 방향에 맞추고 기존 새순·버섯처럼 지면을 따라 굽힌다.
