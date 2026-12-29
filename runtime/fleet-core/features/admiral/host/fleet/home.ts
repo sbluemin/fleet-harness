@@ -18,7 +18,7 @@ const OUTDATED_RETRY_MS = 60_000;
 
 /** 보냈지만 답을 받기 전에 끊겼다. 닿았는지 모르므로 실패로 적지 않는다. */
 export class FleetLinkLost extends AdmiralRefusal {
-  constructor(machine: string) { super("machine_disconnected", { machine, next: "Report the disconnect now. Whether it arrived is unknown; it is settled on reconnect. Do not send it again." }); }
+  constructor(machine: string) { super("machine_disconnected", { machine, next: "Report the disconnect now. Outcome unknown. Do not resend." }); }
 }
 
 interface Pending { readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void; }

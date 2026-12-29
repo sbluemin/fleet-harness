@@ -107,7 +107,7 @@ export type DelegateInput =
     };
 
 export type DelegateResult =
-  | { readonly taskId: string; readonly delegations: readonly { readonly delegationId: string; readonly commodoreId?: string; readonly taskforceId?: string; readonly status: AdmiralDelegation["status"]; readonly error?: string; readonly postDispatchError?: string }[]; readonly ships?: readonly WaitingShip[] }
+  | { readonly taskId: string; readonly delegations: readonly { readonly delegationId: string; readonly commodoreId?: string; readonly taskforceId?: string; readonly status: AdmiralDelegation["status"]; readonly error?: string; readonly postDispatchError?: string; readonly machine?: string; readonly next?: string }[]; readonly ships?: readonly WaitingShip[] }
   /** `ships`는 이 위임이 대신하는 배. 승인하면 기다리던 진에서 빠진다. */
   | { readonly approvalId: string; readonly status: "awaiting_approval" | "dropped"; readonly ships?: readonly WaitingShip[] };
 
@@ -887,7 +887,11 @@ export function createOperations(deps: OperationsDeps) {
       return { ...result, delegations: result.delegations.map((row) => {
         const { status = row.status } = store.getDelegation(row.delegationId) ?? {};
         const error = errors.get(row.delegationId) ?? row.error;
-        return { ...row, status, ...(error ? { error } : {}) };
+        const { machine } = store.getDelegation(row.delegationId) ?? {};
+        // 닿았는지 모르는 채 기다리는 위임을 새로 보내면 일이 겹친다.
+        const unconfirmed = error === "machine_disconnected" && machine && store.tracking(row.delegationId).delivery === "pending"
+          ? { machine: machineLabel(machine), next: "Report the disconnect now. Delivery unconfirmed. Fleet retries on reconnect. Do not resend." } : {};
+        return { ...row, status, ...(error ? { error } : {}), ...unconfirmed };
       }) };
     },
     /** 사람 말로 다음 진을 보낸다. 앞 진이 아직 답을 기다리거나 일하는 중이어도 되고, 그 위임은 그대로 이어진다. */

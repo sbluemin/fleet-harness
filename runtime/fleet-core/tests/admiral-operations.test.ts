@@ -2321,7 +2321,7 @@ describe("Commodores on another machine of the fleet", () => {
     await h.say("Fix it over there", async () => {
       far.onReceipt(() => far.connect(false));
       const { delegations } = (await h.tool("admiral_delegate", order("far"))).structuredContent as { delegations: { delegationId: string; status: string; error?: string }[] };
-      expect(delegations).toMatchObject([{ status: "queued", error: "machine_disconnected" }]);
+      expect(delegations).toMatchObject([{ status: "queued", error: "machine_disconnected", machine: "SSH build", next: expect.stringContaining("Do not resend") }]);
       id = delegations[0]!.delegationId;
     });
     expect(far.messages()).toHaveLength(1);

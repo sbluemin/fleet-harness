@@ -3,6 +3,7 @@ import {
   type AdmiralDelegation, type AdmiralLineState, type AdmiralReportRow, type AdmiralTask,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { DelegationMonitor } from "./delegations.js";
+import { machineLabel } from "./fleet/mark.js";
 import type { AdmiralObjectiveDetail } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 import { strandedRow } from "./turn-notes.js";
@@ -80,6 +81,7 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, sto
     ...(item.targetKind === "taskforce" && item.taskforceId
       ? { taskforce: { id: item.taskforceId, name: item.taskforceName ?? item.commodoreAlias } }
       : { commodore: { id: item.commodoreId, name: item.commodoreAlias } }),
+    ...(item.machine ? { machine: machineLabel(item.machine) } : {}),
     request: item.request,
     verifiedStatus: item.status,
     retryOf: item.retryOf,

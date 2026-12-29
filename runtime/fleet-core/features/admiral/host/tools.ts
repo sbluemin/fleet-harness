@@ -259,7 +259,7 @@ const MANAGE_USAGE = [
 /** 거둔 결과를 읽는 법. 있는 것만 싣는다. 0이나 빈 목록을 보여 주면 모델이 그것까지 읊는다. */
 const RECALL_MEANING = {
   posted: "TaskForce rooms where the message stays", objectives: "still open on their own boards",
-  disconnected: "machines where it stops on reconnect",
+  disconnected: "machines where the recall is retried on reconnect",
 } as const;
 
 const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
