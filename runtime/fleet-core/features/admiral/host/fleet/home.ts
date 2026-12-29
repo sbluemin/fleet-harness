@@ -25,6 +25,8 @@ export class FleetLinkLost extends AdmiralRefusal {
 
 interface Pending { readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void; }
 interface Link {
+  /** 머신에 부탁해 둔 읽기. */
+  reads: readonly FleetCall[];
   readonly wire: ReturnType<typeof createWire<HomeFrame, MachineFrame>>;
   readonly pending: Map<number, Pending>;
   live: boolean;
@@ -138,18 +140,14 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
     if (state.commodores || state.taskforces) save();
   };
 
-  const watchOf = (machine: Machine) => {
-    const { routes, reads } = ledger!.watch(machine.id);
-    // 읽기에 담은 시각은 이 콘솔의 것이라, 견줄 그 머신의 시각으로 바꿔 보낸다. 찾을 때는 원래 열쇠를 쓴다.
-    return { routes, reads };
-  };
   const tellWatch = (machine: Machine) => {
     const { link } = machine;
     if (!link || !ledger) return;
-    const next = watchOf(machine);
+    const next = ledger.watch(machine.id);
     const key = JSON.stringify(next);
     if (key === link.watched) return;
     link.watched = key;
+    link.reads = next.reads;
     const keys = new Set(next.reads.map(readKey));
     for (const old of machine.reads.keys()) if (!keys.has(old)) machine.reads.delete(old);
     link.wire.send({ t: "watch", ...next });
@@ -217,8 +215,8 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
         // 바로 다시 열면 같은 이유로 또 닫힐 수 있다.
         closed: () => { if (machine.link === link) again(RETRY_MS); lost(machine, link); },
       });
-      const watched = watchOf(machine);
-      const link: Link = { wire, pending: new Map(), live: false, watched: JSON.stringify(watched) };
+      const watched = ledger!.watch(machine.id);
+      const link: Link = { wire, pending: new Map(), live: false, reads: watched.reads, watched: JSON.stringify(watched) };
       machine.link = link;
       machine.reachable = "on";
       wire.send({ t: "hello", at: Date.now(), ...watched });
@@ -310,10 +308,12 @@ export function createAdmiralFleet(deps: AdmiralFleetDeps) {
       const machine = machines.get(item.machine.id);
       // 목록을 아직 모르면 뺀 것이 아니라 끊긴 것이다.
       if (!machine) return deps.machines.list() !== null;
-      if (!machine.link?.live || !ledger) return false;
-      const { reads } = ledger.watch(machine.id);
-      return reads.filter(([method, , options]) => method === "readTaskforce" || (options as { readonly delegationId?: string } | undefined)?.delegationId === item.id)
-        .every((read) => machine.reads.has(readKey(read)));
+      if (!machine.link?.live) return false;
+      // 방금 전달돼 아직 부탁하지 않았거나 값이 오지 않은 기록은 없는 것이 아니라 모르는 것이다.
+      const read = machine.link.reads.find(([method, target, options]) => item.targetKind === "taskforce"
+        ? method === "readTaskforce" && target === item.taskforceId
+        : method === "readCommodore" && (options as { readonly delegationId?: string }).delegationId === item.id);
+      return read !== undefined && machine.reads.has(readKey(read));
     },
     async load(method, id, options = {}) {
       const machine = method === "readCommodore" ? commodoreOwner(id) : taskforceOwner(id);

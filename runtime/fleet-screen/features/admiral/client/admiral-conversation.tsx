@@ -508,7 +508,7 @@ function AdmiralRecallResultBanner({
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
-  const { cancelled, stopped, posted, objectives } = notice.result;
+  const { cancelled, stopped, posted, objectives, disconnected = [] } = notice.result;
   const summaryText = cancelled > 0 && stopped > 0
     ? t("admiral.recall.summaryBoth", { cancelled, stopped })
     : cancelled > 0
@@ -533,6 +533,9 @@ function AdmiralRecallResultBanner({
       <p className="admiral-recall-summary">{summaryText}</p>
       {posted.length > 0 ? (
         <p className="admiral-recall-posted">{t("admiral.recall.posted", { names: posted.join(", ") })}</p>
+      ) : null}
+      {disconnected.length > 0 ? (
+        <p className="admiral-recall-posted">{t("admiral.recall.disconnected", { names: disconnected.join(", ") })}</p>
       ) : null}
       {objectives.length > 0 ? (
         <div className="admiral-recall-objectives">

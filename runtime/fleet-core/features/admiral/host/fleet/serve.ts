@@ -47,6 +47,8 @@ export function createFleetServe(deps: FleetServeDeps) {
   /** 마지막으로 보낸 값. 연결마다 처음부터 다시 보낸다. */
   let sent = { commodores: "", taskforces: "", objectives: new Map<string, string>(), reads: new Map<string, string>() };
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** 목표는 많고 드물게 바뀐다. 사령관의 기록만 바뀌었으면 다시 훑지 않는다. */
+  let objectivesDirty = true;
   const held: Extract<MachineFrame, { t: "query" }>[] = [];
 
   const tell = (input: Extract<MachineFrame, { t: "query" }>) => {
@@ -73,10 +75,11 @@ export function createFleetServe(deps: FleetServeDeps) {
       sent[key] = next;
       return { [key]: rows };
     };
-    const rows = new Map(objectives.listObjectives().map((row) => [row.objectiveId, row]));
-    const gone = [...sent.objectives.keys()].filter((key) => !rows.has(key));
+    const rows = objectivesDirty ? new Map(objectives.listObjectives().map((row) => [row.objectiveId, row])) : null;
+    objectivesDirty = false;
+    const gone = rows ? [...sent.objectives.keys()].filter((key) => !rows.has(key)) : [];
     for (const key of gone) sent.objectives.delete(key);
-    const set = [...rows.values()].filter((row) => {
+    const set = [...rows?.values() ?? []].filter((row) => {
       const next = JSON.stringify(row);
       if (sent.objectives.get(row.objectiveId) === next) return false;
       sent.objectives.set(row.objectiveId, next);
@@ -189,6 +192,7 @@ export function createFleetServe(deps: FleetServeDeps) {
       frame(frame) {
         if (wire !== mine) return;
         if (frame.t === "hello") {
+          objectivesDirty = true;
           sent = { commodores: "", taskforces: "", objectives: new Map(), reads: new Map() };
           watch(frame);
           mine.send({ t: "hello", at: Date.now(), state: changes() });
@@ -218,7 +222,7 @@ export function createFleetServe(deps: FleetServeDeps) {
   const off = [
     commodores.connectDelegations?.((...args) => routeDelegation(routes, ...args)),
     deps.events.subscribe(COMMODORE_CHANNEL, touch),
-    deps.events.subscribe(OBJECTIVE_CHANNEL, touch),
+    deps.events.subscribe(OBJECTIVE_CHANNEL, (event) => { objectivesDirty = true; touch(event); }),
   ];
 
   return {

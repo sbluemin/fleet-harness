@@ -1001,6 +1001,14 @@ export function createOperations(deps: OperationsDeps) {
       }
       settleWaves();
     },
+    /** 함대에서 뺀 머신으로 가던 위임은 더 갈 곳이 없다. */
+    abandonLost(): void {
+      const known = new Set(commodores.fleet?.machines().map((machine) => machine.id));
+      for (const item of store.listDelegations()) {
+        if (!item.machine || known.has(item.machine.id)) continue;
+        if (store.tracking(item.id).delivery === "pending" && !travelling.has(item.id)) monitor.undelivered(item.id, "commodore_unavailable");
+      }
+    },
     /** 머신이 다시 이어졌다. 닿았는지 몰랐던 위임을 같은 번호로 다시 보내고, 알리지 못한 회수를 알린다. */
     rejoin(machineId: string): void {
       for (const item of store.listDelegations()) {

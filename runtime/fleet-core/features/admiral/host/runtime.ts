@@ -1515,6 +1515,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     changed(machineId, joined) {
       if (disposed) return;
       if (joined && assembled) operations.rejoin(machineId);
+      if (!machineId && assembled) operations.abandonLost();
       // 빈 번호는 함대에서 빠진 머신을 가려내라는 뜻이다.
       reconcile((item) => machineId ? item.machine?.id === machineId : item.machine !== undefined);
       const far = new Set(deps.commodores.listCommodores().filter((row) => row.machine?.id === machineId).map((row) => row.commodoreId));
@@ -1583,6 +1584,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   setTimeout(() => {
     assembled = true;
     if (!deps.pauseOnStartup) resumeOperations();
+    if (!disposed && deps.commodores.fleet?.machines().length) operations.abandonLost();
     if (!disposed) for (const { id } of deps.commodores.fleet?.machines() ?? []) if (deps.commodores.fleet!.isLive(id)) operations.rejoin(id);
   }, 0).unref?.();
 

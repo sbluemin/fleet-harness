@@ -4,7 +4,7 @@ import type { ResidentImage } from "../../execution/host/agent/resident-attachme
 import type { DelegationRouteRow } from "./fleet/routes.js";
 import type { FleetCall } from "./fleet/wire.js";
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
-import type { AdmiralCommodoreObjectiveSummary, AdmiralMachine, AdmiralMachineRef, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralCommodoreObjectiveSummary, AdmiralDelegation, AdmiralMachine, AdmiralMachineRef, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 위임에 함께 실을 사람 이미지 — 제독 기록의 보존 사본에서 읽은 바이트다. */
@@ -124,7 +124,7 @@ export interface AdmiralFleetPort {
   /** 지금 이어져 있고 상태를 다 받았다. */
   isLive(machineId: string): boolean;
   /** 이 위임의 지금 기록을 읽을 수 있다. 아니면 원장을 그대로 둔다. 함대에서 뺀 머신은 기다리지 않고 읽게 한다. */
-  isReadable(item: { readonly machine?: AdmiralMachineRef; readonly id: string }): boolean;
+  isReadable(item: Pick<AdmiralDelegation, "machine" | "id" | "targetKind" | "taskforceId">): boolean;
   /** 이 콘솔에 없는 기록을 곧 동기로 읽을 수 있게 받아 둔다. 이 콘솔의 것이면 아무것도 하지 않는다. */
   load(method: "readCommodore" | "readTaskforce", id: string, options?: object): Promise<void>;
   /** 본체 원장이 바뀌었다. 지켜볼 위임을 머신에 다시 알린다. */
