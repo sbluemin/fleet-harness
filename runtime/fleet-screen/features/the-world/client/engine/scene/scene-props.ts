@@ -222,37 +222,19 @@ export function addWoodenSignpost(
   yaw: number,
   isPlaza = false,
 ): void {
-  const {
-    matBark, matBrass, matPlazaSignLeft, matPlazaSignRight, matRoadSignLeft, matRoadSignRight, matWood,
-    matWoodLight,
-  } = ctx.materials;
-  const { botArmGeo, directionPlaqueGeo, signHardwareGeo, signPostGeo, topArmGeo } = ctx.signage;
+  const { matPlazaSignLeft, matPlazaSignRight, matRoadSignLeft, matRoadSignRight } = ctx.materials;
+  const { directionPlaqueGeo } = ctx.signage;
   const { customizerClearableObjects } = ctx.customizer;
   const sy = getTerrainBaseHeight(ctx, sx, sz);
   if (sy < 0.08) return;
-  // 외형 꾸미기 클로즈업 시 근접 나무 이정표 전체(기둥·표지판·데칼)를 함께 숨기고 원복할 수 있도록 단일 그룹으로 마운트
+  queueInstancedSlot(ctx, "signpost", { x: sx, y: sy, z: sz, rotationY: yaw });
+  // 글자판은 기둥과 따로 그리므로 외형 꾸미기 클로즈업에서 함께 숨도록 한 그룹에 담는다.
   const signGroup = new Group();
   signGroup.name = isPlaza ? "plaza-wooden-signpost" : "road-wooden-signpost";
   signGroup.position.set(sx, sy, sz);
   signGroup.rotation.y = yaw;
 
-  const post = new Mesh(signPostGeo, matBark);
-  post.castShadow = true;
-  signGroup.add(post);
-
-  const topArm = new Mesh(topArmGeo, matWoodLight);
-  topArm.position.set(0.22, 1.50, 0);
-  topArm.rotation.y = 0.34;
-  signGroup.add(topArm);
-
-  const botArm = new Mesh(botArmGeo, matWood);
-  botArm.position.set(-0.20, 1.22, 0);
-  botArm.rotation.y = -0.44;
-  signGroup.add(botArm);
-
-  signGroup.add(new Mesh(signHardwareGeo, matBrass));
-
-  // 빈 나무 판자 방지: 양쪽 방향 화살표 안내 캔버스 텍스처 부착
+  // signpost.glb 두 화살표 판의 앞뒤에 방향 안내를 붙인다.
   const topMat = isPlaza ? matPlazaSignRight : matRoadSignRight;
   const botMat = isPlaza ? matPlazaSignLeft : matRoadSignLeft;
   const placeArmDecals = (lx: number, ly: number, width: number, armRotY: number, mat: MeshStandardMaterial) => {

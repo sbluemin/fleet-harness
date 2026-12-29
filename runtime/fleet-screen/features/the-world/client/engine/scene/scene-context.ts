@@ -222,7 +222,7 @@ export function setupSceneRoot(ctx: SceneContext): void {
       options?.onAssetMounted?.(object);
     },
   }));
-  assetRegistry.prewarmSlots(["trophy-statue", "streetlamp"]);
+  assetRegistry.prewarmSlots(["trophy-statue", "streetlamp", "lantern-arch"]);
 }
 
 /** 길찾기 격자를 만들고 루트를 장면에 붙인다. */

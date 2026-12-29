@@ -311,13 +311,7 @@ function isRoofSurfaceMaterial(mat: Material | null | undefined, slot?: WorldMod
   if (slot === "parade-bell" && (lower.includes("crimson") || lower.includes("plaster"))) {
     return true;
   }
-  if (
-    (slot === "mailbox" || slot === "village-signpost")
-    && lower.includes("crimson")
-  ) {
-    return true;
-  }
-  return false;
+  return slot === "mailbox" && lower.includes("crimson");
 }
 
 function isPergolaFoliageMaterial(mat: Material | null | undefined, slot?: WorldModelSlot): boolean {
@@ -751,9 +745,20 @@ export const VILLAGE_KIT_SLOTS: ReadonlySet<WorldModelSlot> = new Set<WorldModel
   "village-ivy",
 ]);
 
+/** Blender에서 실제 크기로 만들고 기둥·앉는 자리를 원점에 둔 길가 시설. 팔이나 등이 한쪽으로 나와도 놓인 자리가 밀리지 않는다. */
+const WAYSIDE_SLOTS: ReadonlySet<WorldModelSlot> = new Set<WorldModelSlot>([
+  "streetlamp",
+  "bench",
+  "road-milestone",
+  "signpost",
+  "village-signpost",
+  "lantern-arch",
+]);
+
 function isBuildingSlot(slot: WorldModelSlot): boolean {
   return (
-    isCitadelDistrictSlot(slot)
+    WAYSIDE_SLOTS.has(slot)
+    || isCitadelDistrictSlot(slot)
     || slot.startsWith("district-tier2") || slot.startsWith("district-tier3")
     || VILLAGE_KIT_SLOTS.has(slot)
     || slot === "village-gate-stone" || slot === "village-gate-wood" || slot === "guild-hall"
@@ -1969,6 +1974,7 @@ export function createWorldAssetRegistry(
       box.getSize(size);
       box.getCenter(center);
     }
+    const keepsOrigin = WAYSIDE_SLOTS.has(slot);
 
     applySlotGeometryPolish(slot, root);
     root.updateMatrixWorld(true);
@@ -2196,9 +2202,9 @@ export function createWorldAssetRegistry(
     return {
       scene: templateScene,
       animations: [],
-      boundsMinY: box.isEmpty() ? 0 : box.min.y,
-      boundsCenterX: box.isEmpty() ? 0 : center.x,
-      boundsCenterZ: box.isEmpty() ? 0 : center.z,
+      boundsMinY: keepsOrigin ? 0 : box.isEmpty() ? 0 : box.min.y,
+      boundsCenterX: keepsOrigin ? 0 : box.isEmpty() ? 0 : center.x,
+      boundsCenterZ: keepsOrigin ? 0 : box.isEmpty() ? 0 : center.z,
       boundsHeight: size.y,
       subMeshes,
     };

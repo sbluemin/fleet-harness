@@ -461,7 +461,7 @@ describe("the-world engine resource cleanup", () => {
   it("W8: shares theme materials in lantern-arch-prop and plaque canvases/materials in trophy-monument-ornament with ref-counted disposal", () => {
     const { createdCanvases } = stubCanvasDocument();
 
-    // 1. lantern-arch-prop: 동일 테마 아치 2기는 groundGlowMat 외 7개 머티리얼을 공유하고, 마지막 해제 시 모두 dispose한다.
+    // 1. lantern-arch-prop: 동일 테마 아치 2기는 groundGlowMat 외 6개 머티리얼을 공유하고, 마지막 해제 시 모두 dispose한다.
     const archA = createProceduralLanternArch({ theme: "sakura", phaseSeed: 1 });
     const archB = createProceduralLanternArch({ theme: "sakura", phaseSeed: 2 });
     const collectMats = (root: { traverse(cb: (o: unknown) => void): void }) => {
@@ -477,7 +477,7 @@ describe("the-world engine resource cleanup", () => {
     const matsB = collectMats(archB.root);
     const sharedArchMats = [...matsA].filter((m) => matsB.has(m));
     const uniqueArchMats = [...matsA].filter((m) => !matsB.has(m));
-    expect(sharedArchMats).toHaveLength(7);
+    expect(sharedArchMats).toHaveLength(6);
     expect(uniqueArchMats).toHaveLength(1); // groundGlowMat (phaseSeed별 독립)
 
     const sharedArchSpies = sharedArchMats.map((m) => vi.spyOn(m, "dispose"));

@@ -14,12 +14,9 @@ import {
 
 import {
   compassInlay,
-  directionBoard,
   fountainMasonry,
   gateDrape,
   roundtableJoinery,
-  signHardware,
-  signPost,
 } from "../facility-geometry.js";
 import { markSharedGeometry, markSharedMaterial } from "../instanced-buckets.js";
 import type { SceneContext } from "./scene-context.js";
@@ -34,10 +31,6 @@ export interface SignageState {
   stoneGateBannerGeo: BufferGeometry;
   directionPlaqueGeo: BufferGeometry;
   fishingPlaqueGeo: BufferGeometry;
-  signPostGeo: BufferGeometry;
-  signHardwareGeo: BufferGeometry;
-  topArmGeo: BufferGeometry;
-  botArmGeo: BufferGeometry;
   roundtableWoodGeo: BufferGeometry;
   compassGeo: BufferGeometry;
   fountainGeo: BufferGeometry;
@@ -96,10 +89,6 @@ export function setupSignage(ctx: SceneContext): void {
   ctx.signage.stoneGateBannerGeo = markSharedGeometry(gateDrape(0.145));
   ctx.signage.directionPlaqueGeo = createBackToBackPlaqueGeometry(0.072);
   ctx.signage.fishingPlaqueGeo = createBackToBackPlaqueGeometry(0.064);
-  ctx.signage.signPostGeo = markSharedGeometry(signPost());
-  ctx.signage.signHardwareGeo = markSharedGeometry(signHardware());
-  ctx.signage.topArmGeo = markSharedGeometry(directionBoard(0.94, 1));
-  ctx.signage.botArmGeo = markSharedGeometry(directionBoard(0.86, -1));
   ctx.signage.roundtableWoodGeo = markSharedGeometry(roundtableJoinery());
   ctx.signage.compassGeo = markSharedGeometry(compassInlay());
   ctx.signage.fountainGeo = markSharedGeometry(fountainMasonry());
