@@ -39,21 +39,17 @@ function createRidgeMaterial(ledges: MeshStandardMaterial | null) {
   ridge.onBeforeCompile = shader => {
     shader.uniforms["uRock"] = { value: ledges.map };
     shader.uniforms["uRockSize"] = { value: ALPINE_TILE_METRES.rock };
-    shader.vertexShader = `varying vec3 vCliff;\n` + shader.vertexShader.replace(
+    shader.vertexShader = `varying vec2 vCliffUv; uniform float uRockSize;\n` + shader.vertexShader.replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
-       vCliff = position;`,
+       vCliffUv = vec2(dot(position.xz, vec2(0.72, 0.69)), -position.y) / uRockSize;`,
     );
-    shader.fragmentShader = `varying vec3 vCliff; uniform sampler2D uRock; uniform float uRockSize;\n` + shader.fragmentShader
+    shader.fragmentShader = `varying vec2 vCliffUv; uniform sampler2D uRock;\n` + shader.fragmentShader
       .replace("#include <map_fragment>", /* glsl */ `
         #include <map_fragment>
-        vec3 cliffNormal = abs(inverseTransformDirection(normalize(vNormal), viewMatrix));
-        vec3 p = vCliff / uRockSize;
-        vec3 alongX = texture2D(uRock, vec2(p.x, -p.y + 0.12 * p.z)).rgb;
-        vec3 alongZ = texture2D(uRock, vec2(p.z, -p.y - 0.15 * p.x)).rgb;
-        float east = smoothstep(-0.24, 0.24, cliffNormal.x - cliffNormal.z);
+        vec3 grain = texture2D(uRock, vCliffUv).rgb;
         float bare = 1.0 - smoothstep(0.54, 0.8, sampledDiffuseColor.b);
-        diffuseColor.rgb *= mix(vec3(1.0), mix(alongX, alongZ, east) * 1.15, bare);
+        diffuseColor.rgb *= mix(vec3(1.0), grain * 1.15, bare);
       `);
   };
   return ridge;
@@ -90,7 +86,6 @@ export function addMountain(root: Group, near: boolean) {
     if (color.value && normal.value) {
       color.value.flipY = normal.value.flipY = false;
       color.value.colorSpace = SRGBColorSpace;
-      color.value.anisotropy = normal.value.anisotropy = 4;
       ridge.map = color.value;
       ridge.normalMap = normal.value;
       ridge.normalScale.set(0.85, -0.85);
@@ -102,7 +97,8 @@ export function addMountain(root: Group, near: boolean) {
       mesh.material.dispose();
       mesh.material = ledges && mesh.name === "Ledges" ? ledges : ridge;
       mesh.receiveShadow = true;
-      mesh.castShadow = near;
+      // 큰 그림자는 산 본체만 드리운다. 길가의 작은 눈턱 밑 그늘은 정점에 구웠다.
+      mesh.castShadow = near && mesh.material === ridge;
     });
     group.add(scene);
   }
