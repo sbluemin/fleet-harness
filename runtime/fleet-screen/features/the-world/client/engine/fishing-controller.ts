@@ -2,9 +2,6 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
-  CircleGeometry,
-  ConeGeometry,
-  CylinderGeometry,
   DoubleSide,
   Group,
   Line,
@@ -14,17 +11,10 @@ import {
   MeshStandardMaterial,
   RingGeometry,
   Scene,
-  SphereGeometry,
-  TorusGeometry,
   Vector3,
 } from "three";
-import {
-  buildStarShellGeometry,
-  paintAquaticGeometry,
-  paintIceHole,
-  paintWaterRipple,
-  sculptAquaticFauna,
-} from "./world-prop-geometry.js";
+import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "./brook-life-models.js";
+import { paintWaterRipple } from "./world-prop-geometry.js";
 
 import {
   WORLD_FISH_IDS,
@@ -40,7 +30,6 @@ import {
   brookProfile,
   distanceToBrookEdge,
 } from "./brook-geometry.js";
-import { turnedProfile } from "./facility-geometry.js";
 
 export {
   WORLD_FISH_IDS,
@@ -193,63 +182,31 @@ export function createFishingController(scene: Scene): FishingController {
   root.visible = false;
   scene.add(root);
 
+  const parts = new Map<BrookLifePart, BufferGeometry>();
+  const part = (name: BrookLifePart): BufferGeometry => {
+    let geo = parts.get(name);
+    if (!geo) parts.set(name, geo = brookLifeGeometry(name));
+    return geo;
+  };
+
   // 1. 다관절 3세그먼트 휘어지는 대나무 낚싯대 (손잡이 + 하단/중단/상단 탄성 휨 + 황금 끝고리)
   const rodGroup = new Group();
-  const rodGripGeo = turnedProfile(6, [
-    [0, 0], [0.05, 0], [0.054, 0.04], [0.042, 0.065], [0.041, 0.322], [0.05, 0.349], [0.035, 0.38],
-  ]);
-  const rodGripMat = new MeshStandardMaterial({
-    color: 0x6b4423,
-    roughness: 0.78,
-    metalness: 0.05,
-  });
-  rodGroup.add(new Mesh(rodGripGeo, rodGripMat));
-
-  const rodSegMat = new MeshStandardMaterial({
-    color: 0xd4a359,
-    roughness: 0.58,
-    metalness: 0.08,
-  });
-  const rodBandMat = new MeshStandardMaterial({
-    color: 0x3b2614,
-    roughness: 0.72,
-    metalness: 0.12,
-  });
-
-  const rodSeg1Geo = new CylinderGeometry(0.028, 0.038, 0.90, 6, 1, true);
-  rodSeg1Geo.translate(0, 0.45, 0);
-  const rodSeg1Mesh = new Mesh(rodSeg1Geo, rodSegMat);
-  rodSeg1Mesh.position.y = 0.06;
-  rodGroup.add(rodSeg1Mesh);
-
-  const rodBandGeo = turnedProfile(6, [
-    [0.027, -0.035], [0.036, -0.025], [0.036, 0.021], [0.026, 0.031],
-  ]);
-  const rodBand1 = new Mesh(rodBandGeo, rodBandMat);
-  rodBand1.position.y = 0.95;
-  rodGroup.add(rodBand1);
+  const tackleMat = createBrookLifeMaterial({ emissive: 0xffffff, emissiveIntensity: 0.06, roughness: 0.56 });
+  // 감이개가 달린 손잡이는 회전축 위에 놓이고, 대는 마디마다 이음쇠에서 휜다.
+  rodGroup.add(new Mesh(part("rod-grip"), tackleMat));
+  rodGroup.add(new Mesh(part("rod-lower"), tackleMat));
 
   const rodMidJoint = new Group();
   rodMidJoint.position.y = 0.96;
-  const rodSeg2Geo = new CylinderGeometry(0.020, 0.028, 0.80, 6, 1, true);
-  rodSeg2Geo.translate(0, 0.40, 0);
-  rodMidJoint.add(new Mesh(rodSeg2Geo, rodSegMat));
-
-  const rodBand2 = new Mesh(rodBandGeo, rodBandMat);
-  rodBand2.scale.set(0.78, 1, 0.78);
-  rodBand2.position.y = 0.79;
-  rodMidJoint.add(rodBand2);
+  rodMidJoint.add(new Mesh(part("rod-mid"), tackleMat));
   rodGroup.add(rodMidJoint);
 
   const rodTipJoint = new Group();
   rodTipJoint.position.y = 0.80;
-  const rodSeg3Geo = new CylinderGeometry(0.011, 0.020, 0.72, 6);
-  rodSeg3Geo.translate(0, 0.36, 0);
-  rodTipJoint.add(new Mesh(rodSeg3Geo, rodSegMat));
+  rodTipJoint.add(new Mesh(part("rod-top"), tackleMat));
 
-  const rodTipGeo = new TorusGeometry(0.025, 0.009, 3, 7);
   const yellowAccentMat = new MeshBasicMaterial({ color: 0xfde047 });
-  const rodTipMesh = new Mesh(rodTipGeo, yellowAccentMat);
+  const rodTipMesh = new Mesh(part("rod-eye"), yellowAccentMat);
   rodTipMesh.position.set(0, 0.73, 0);
   rodTipJoint.add(rodTipMesh);
   rodMidJoint.add(rodTipJoint);
@@ -271,33 +228,8 @@ export function createFishingController(scene: Scene): FishingController {
 
   // 3. 빨간·흰 찌 (수면 위 둥둥 · 캐스팅 시 포물선 투척!)
   const bobberGroup = new Group();
-  // 적백 도장 경계는 동일한 10각 단면에 맞춰, 입질 중 두 반구가 겹쳐 깜빡이지 않는다.
-  const bobberTopGeo = turnedProfile(10, [
-    [0.135, 0], [0.14, 0.011], [0.129, 0.031], [0.094, 0.092], [0.041, 0.126], [0.013, 0.13],
-  ]);
-  const bobberTopMat = new MeshStandardMaterial({
-    color: 0xef4444,
-    roughness: 0.35,
-    metalness: 0.05,
-    emissive: 0x7f1d1d,
-    emissiveIntensity: 0.38,
-  });
-  bobberGroup.add(new Mesh(bobberTopGeo, bobberTopMat));
-
-  const bobberBotGeo = turnedProfile(10, [
-    [0, -0.157], [0.058, -0.127], [0.114, -0.057], [0.135, 0],
-  ]);
-  const bobberBotMat = new MeshStandardMaterial({
-    color: 0xf8fafc,
-    roughness: 0.38,
-    metalness: 0.04,
-  });
-  bobberGroup.add(new Mesh(bobberBotGeo, bobberBotMat));
-
-  const bobberPinGeo = turnedProfile(5, [
-    [0.019, 0.114], [0.014, 0.237], [0.026, 0.248], [0.021, 0.283], [0, 0.29],
-  ]);
-  bobberGroup.add(new Mesh(bobberPinGeo, yellowAccentMat));
+  const bobberMat = createBrookLifeMaterial({ emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.32 });
+  bobberGroup.add(new Mesh(part("bobber"), bobberMat), new Mesh(part("bobber-pin"), yellowAccentMat));
   root.add(bobberGroup);
 
   // 4. 수면 파문 링 3개 (착수 스플래시 & 입질 황금 물보라 확장)
@@ -324,38 +256,17 @@ export function createFishingController(scene: Scene): FishingController {
   }
 
   // 4b. 결빙 시 찌 착수 지점 얼음낚시 구멍 (공유 지오메트리·머티리얼, 0-GC 풀링, 비결빙 시 숨김)
-  const iceHoleWaterGeo = new CircleGeometry(0.42, 20);
-  iceHoleWaterGeo.rotateX(-Math.PI * 0.5);
-  const iceHoleRimGeo = new RingGeometry(0.39, 0.62, 20);
-  iceHoleRimGeo.rotateX(-Math.PI * 0.5);
-  const iceHoleRidgeGeo = new TorusGeometry(0.45, 0.052, 7, 20);
-  iceHoleRidgeGeo.rotateX(Math.PI * 0.5);
-  paintIceHole(iceHoleWaterGeo, iceHoleRimGeo, iceHoleRidgeGeo);
-  const iceHoleWaterMat = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.24,
-    metalness: 0.12,
-  });
-  const iceHoleFrostMat = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.74,
-    metalness: 0.04,
-  });
+  const iceHoleWaterMat = createBrookLifeMaterial({ roughness: 0.2, metalness: 0.1 });
+  const iceHoleFrostMat = createBrookLifeMaterial({ emissive: 0xffffff, emissiveIntensity: 0.08, roughness: 0.62 });
   const createIceHoleGroup = (scale: number): Group => {
     const hole = new Group();
     hole.visible = false;
     hole.scale.setScalar(scale);
-    const waterDisc = new Mesh(iceHoleWaterGeo, iceHoleWaterMat);
+    const waterDisc = new Mesh(part("ice-water"), iceHoleWaterMat);
     waterDisc.renderOrder = 3;
-    hole.add(waterDisc);
-    const rimMesh = new Mesh(iceHoleRimGeo, iceHoleFrostMat);
-    rimMesh.position.y = 0.008;
+    const rimMesh = new Mesh(part("ice-rim"), iceHoleFrostMat);
     rimMesh.renderOrder = 4;
-    hole.add(rimMesh);
-    const ridgeMesh = new Mesh(iceHoleRidgeGeo, iceHoleFrostMat);
-    ridgeMesh.position.y = 0.015;
-    ridgeMesh.renderOrder = 4;
-    hole.add(ridgeMesh);
+    hole.add(waterDisc, rimMesh);
     return hole;
   };
   const bobberIceHoleGroup = createIceHoleGroup(1.0);
@@ -366,195 +277,58 @@ export function createFishingController(scene: Scene): FishingController {
   catchRoot.visible = false;
   root.add(catchRoot);
 
-  // 5-A. 3D 유선형 물고기 (몸통 + 등/가슴 지느러미 + 흔들리는 V자 꼬리 + 양쪽 검은 눈)
+  // 5-A. 물고기. 어종마다 몸매와 무늬가 다르고 꼬리는 손목에서 꺾인다.
   const catchFishGroup = new Group();
-  const fishBodyGeo = new SphereGeometry(0.22, 14, 10);
-  sculptAquaticFauna(fishBodyGeo, "fish");
-  const fishBodyMat = new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0x38bdf8,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.38,
-    roughness: 0.28,
-    metalness: 0.18,
+  const fishMat = createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.28, metalness: 0.05, side: DoubleSide,
   });
-  const fishBodyMesh = new Mesh(fishBodyGeo, fishBodyMat);
-  fishBodyMesh.scale.set(0.62, 0.78, 1.55);
-  catchFishGroup.add(fishBodyMesh);
-
-  const fishFinGeo = new ConeGeometry(0.11, 0.26, 4);
-  paintAquaticGeometry(fishFinGeo, 0xf79c79, 0xfffbe1, (p) => p.y > 0 ? 1 : 0);
-  const fishFinMat = new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xfef08a,
-    emissive: 0x78350f,
-    emissiveIntensity: 0.28,
-    roughness: 0.35,
-    metalness: 0.1,
-  });
-  const fishDorsalFin = new Mesh(fishFinGeo, fishFinMat);
-  fishDorsalFin.position.set(0, 0.19, -0.04);
-  fishDorsalFin.rotation.x = -0.58;
-  fishDorsalFin.scale.set(0.45, 1.0, 1.15);
-  catchFishGroup.add(fishDorsalFin);
-
-  const fishLeftFin = new Mesh(fishFinGeo, fishFinMat);
-  fishLeftFin.position.set(-0.14, -0.04, 0.08);
-  fishLeftFin.rotation.set(0.35, 0, 1.15);
-  fishLeftFin.scale.set(0.42, 0.72, 0.72);
-  catchFishGroup.add(fishLeftFin);
-
-  const fishRightFin = new Mesh(fishFinGeo, fishFinMat);
-  fishRightFin.position.set(0.14, -0.04, 0.08);
-  fishRightFin.rotation.set(0.35, 0, -1.15);
-  fishRightFin.scale.set(0.42, 0.72, 0.72);
-  catchFishGroup.add(fishRightFin);
-
+  const fishBodyMesh = new Mesh(part("fish-meadow_minnow"), fishMat);
   const fishTailPivot = new Group();
   fishTailPivot.position.set(0, 0, -0.31);
-  const fishTailUpper = new Mesh(fishFinGeo, fishFinMat);
-  fishTailUpper.position.set(0, 0.085, -0.11);
-  fishTailUpper.rotation.x = -1.12;
-  fishTailUpper.scale.set(0.32, 0.98, 0.85);
-  fishTailPivot.add(fishTailUpper);
-  const fishTailLower = new Mesh(fishFinGeo, fishFinMat);
-  fishTailLower.position.set(0, -0.085, -0.11);
-  fishTailLower.rotation.x = -2.02;
-  fishTailLower.scale.set(0.32, 0.98, 0.85);
-  fishTailPivot.add(fishTailLower);
-  catchFishGroup.add(fishTailPivot);
-
-  const fishEyeGeo = new SphereGeometry(0.038, 8, 6);
-  const fishEyeMat = new MeshBasicMaterial({ color: 0x0f172a });
-  const fishEyeL = new Mesh(fishEyeGeo, fishEyeMat);
-  fishEyeL.position.set(-0.105, 0.045, 0.21);
-  catchFishGroup.add(fishEyeL);
-  const fishEyeR = new Mesh(fishEyeGeo, fishEyeMat);
-  fishEyeR.position.set(0.105, 0.045, 0.21);
-  catchFishGroup.add(fishEyeR);
+  const fishTailMesh = new Mesh(part("tail-meadow_minnow"), fishMat);
+  fishTailPivot.add(fishTailMesh);
+  catchFishGroup.add(fishBodyMesh, fishTailPivot);
   catchRoot.add(catchFishGroup);
 
-  // 5-B. 3D 유리병 편지 (반투명 에메랄드 유리병 + 코르크 마개 + 내부 말린 양피지)
+  // 5-B. 유리병 편지. 속에 든 양피지를 먼저 그리고 유리를 덮는다.
   const catchBottleGroup = new Group();
-  // 닫힌 실린더 두 개의 안쪽 마개 대신 어깨와 유리 입술이 이어지는 한 겹의 병.
-  const bottleBodyGeo = turnedProfile(10, [
-    [0, -0.21], [0.117, -0.21], [0.145, -0.18], [0.136, 0.137], [0.119, 0.183],
-    [0.058, 0.241], [0.056, 0.312], [0.071, 0.32], [0.069, 0.356], [0.047, 0.36],
-  ]);
-  const bottleGlassMat = new MeshStandardMaterial({
-    color: 0x6ee7b7,
-    emissive: 0x065f46,
-    emissiveIntensity: 0.35,
-    roughness: 0.14,
-    metalness: 0.08,
-    transparent: true,
-    opacity: 0.62,
+  const bottleGlassMat = createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.1, metalness: 0.05, transparent: true, opacity: 0.5,
   });
-  catchBottleGroup.add(new Mesh(bottleBodyGeo, bottleGlassMat));
-
-  const bottleCorkGeo = new CylinderGeometry(0.054, 0.048, 0.09, 8);
-  const bottleCorkMat = new MeshStandardMaterial({ color: 0xb47843, roughness: 0.85 });
-  const bottleCorkMesh = new Mesh(bottleCorkGeo, bottleCorkMat);
-  bottleCorkMesh.position.y = 0.38;
-  catchBottleGroup.add(bottleCorkMesh);
-
-  const scrollGeo = turnedProfile(7, [
-    [0.04, -0.135], [0.056, -0.135], [0.049, 0.013], [0.056, 0.135], [0.04, 0.135], [0.04, -0.135],
-  ]);
-  const scrollMat = new MeshStandardMaterial({
-    color: 0xfef3c7,
-    emissive: 0xfde68a,
-    emissiveIntensity: 0.42,
-    roughness: 0.65,
+  const catchMat = createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.4, side: DoubleSide,
   });
-  const scrollMesh = new Mesh(scrollGeo, scrollMat);
-  scrollMesh.position.set(0.01, -0.02, 0);
-  scrollMesh.rotation.z = 0.18;
-  catchBottleGroup.add(scrollMesh);
+  catchBottleGroup.add(new Mesh(part("bottle-cargo"), catchMat), new Mesh(part("bottle-glass"), bottleGlassMat));
   catchBottleGroup.rotation.z = 0.28;
   catchRoot.add(catchBottleGroup);
 
-  // 5-C. 3D 달빛 해파리 (반투명 발광 보라 갓 + 내부 발광 핵 + 흔들리는 촉수 4가닥)
+  // 5-C. 달빛 해파리. 촉수는 갓 아래에 매달린 자리에서 흔들린다.
   const catchJellyGroup = new Group();
-  const jellyBellGeo = new SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58);
-  sculptAquaticFauna(jellyBellGeo, "jelly");
-  const jellyBellMat = new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xefdafe,
-    emissive: 0x9333ea,
-    emissiveIntensity: 0.72,
-    roughness: 0.2,
-    transparent: true,
-    opacity: 0.76,
-    side: DoubleSide,
+  const jellyBellMat = createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.2, transparent: true, opacity: 0.76, side: DoubleSide,
   });
-  const jellyBellMesh = new Mesh(jellyBellGeo, jellyBellMat);
-  jellyBellMesh.position.y = 0.06;
-  catchJellyGroup.add(jellyBellMesh);
-
-  const jellyCoreGeo = new SphereGeometry(0.105, 10, 8);
   const jellyCoreMat = new MeshBasicMaterial({
-    color: 0xf5d0fe,
+    vertexColors: true,
     transparent: true,
     opacity: 0.88,
     blending: AdditiveBlending,
     depthWrite: false,
   });
-  const jellyCoreMesh = new Mesh(jellyCoreGeo, jellyCoreMat);
-  jellyCoreMesh.position.y = 0.11;
-  catchJellyGroup.add(jellyCoreMesh);
-
-  const tentacleGeo = new CylinderGeometry(0.018, 0.008, 0.42, 6);
-  tentacleGeo.translate(0, -0.21, 0);
-  const tentacleMat = new MeshBasicMaterial({
-    color: 0xe9d5ff,
-    transparent: true,
-    opacity: 0.84,
-  });
+  catchJellyGroup.add(new Mesh(part("jelly-core"), jellyCoreMat), new Mesh(part("jelly-bell"), jellyBellMat));
+  const tentacleMat = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.84 });
   const jellyTentacles: Mesh[] = [];
   for (let ti = 0; ti < 4; ti += 1) {
     const ang = (ti / 4) * Math.PI * 2 + 0.4;
-    const tMesh = new Mesh(tentacleGeo, tentacleMat);
-    tMesh.position.set(Math.cos(ang) * 0.11, 0.04, Math.sin(ang) * 0.11);
+    const tMesh = new Mesh(part("jelly-tentacle"), tentacleMat);
+    tMesh.position.set(Math.cos(ang) * 0.15, 0.05, Math.sin(ang) * 0.15);
     catchJellyGroup.add(tMesh);
     jellyTentacles.push(tMesh);
   }
   catchRoot.add(catchJellyGroup);
 
-  // 5-D. 3D 별조개 (부채꼴 황금 조개껍질 2쪽 + 중앙 빛나는 진주)
+  // 5-D. 별조개. 벌어진 두 껍데기와 진주가 한 도형이다.
   const catchShellGroup = new Group();
-  const shellValveGeo = buildStarShellGeometry(0.24, 0.065);
-  const shellValveMat = new MeshStandardMaterial({
-    vertexColors: true,
-    color: 0xffdf85,
-    emissive: 0xb45309,
-    emissiveIntensity: 0.35,
-    roughness: 0.32,
-    metalness: 0.25,
-  });
-  const shellLower = new Mesh(shellValveGeo, shellValveMat);
-  shellLower.position.set(0, -0.05, 0);
-  shellLower.rotation.x = 0.25;
-  shellLower.scale.set(1.12, 1.0, 0.92);
-  catchShellGroup.add(shellLower);
-
-  const shellUpper = new Mesh(shellValveGeo, shellValveMat);
-  shellUpper.position.set(0, 0.09, -0.06);
-  shellUpper.rotation.x = -0.82;
-  shellUpper.scale.set(1.12, 1.0, 0.92);
-  catchShellGroup.add(shellUpper);
-
-  const pearlGeo = new SphereGeometry(0.095, 10, 8);
-  const pearlMat = new MeshStandardMaterial({
-    color: 0xfffbeb,
-    emissive: 0xfef3c7,
-    emissiveIntensity: 0.65,
-    roughness: 0.12,
-    metalness: 0.18,
-  });
-  const pearlMesh = new Mesh(pearlGeo, pearlMat);
-  pearlMesh.position.set(0, 0.03, 0.02);
-  catchShellGroup.add(pearlMesh);
+  catchShellGroup.add(new Mesh(part("star-shell"), catchMat));
   catchRoot.add(catchShellGroup);
 
   const tipWorldScratch = new Vector3();
@@ -564,10 +338,6 @@ export function createFishingController(scene: Scene): FishingController {
   companionRoot.name = "the-world-companion-fishing-fx";
   companionRoot.visible = false;
   scene.add(companionRoot);
-
-  const miniRodGeo = turnedProfile(6, [
-    [0.028, 0], [0.021, 0.72], [0.026, 0.75], [0.019, 0.77], [0.011, 1.48],
-  ]);
 
   interface CompanionAnglerSlot {
     readonly group: Group;
@@ -588,13 +358,13 @@ export function createFishingController(scene: Scene): FishingController {
     slotGroup.visible = false;
 
     const cRodGroup = new Group();
-    const cGrip = new Mesh(rodGripGeo, rodGripMat);
+    const cGrip = new Mesh(part("rod-grip"), tackleMat);
     cGrip.scale.set(0.75, 0.68, 0.75);
     cRodGroup.add(cGrip);
-    const cShaft = new Mesh(miniRodGeo, rodSegMat);
+    const cShaft = new Mesh(part("rod-mini"), tackleMat);
     cShaft.position.y = 0.08;
     cRodGroup.add(cShaft);
-    const cTip = new Mesh(rodTipGeo, yellowAccentMat);
+    const cTip = new Mesh(part("rod-eye"), yellowAccentMat);
     cTip.scale.setScalar(0.75);
     cTip.position.set(0, 1.56, 0);
     cRodGroup.add(cTip);
@@ -609,9 +379,7 @@ export function createFishingController(scene: Scene): FishingController {
     slotGroup.add(cLineObj);
 
     const cBobber = new Group();
-    cBobber.add(new Mesh(bobberTopGeo, bobberTopMat));
-    cBobber.add(new Mesh(bobberBotGeo, bobberBotMat));
-    cBobber.add(new Mesh(bobberPinGeo, yellowAccentMat));
+    cBobber.add(new Mesh(part("bobber"), bobberMat), new Mesh(part("bobber-pin"), yellowAccentMat));
     cBobber.scale.setScalar(0.78);
     slotGroup.add(cBobber);
 
@@ -767,9 +535,9 @@ export function createFishingController(scene: Scene): FishingController {
       catchShellGroup.visible = true;
     } else {
       activeCatchKind = "fish";
-      fishBodyMat.color.setHex(fish.colorHex);
-      fishBodyMat.emissive.setHex(fish.colorHex).multiplyScalar(fish.rarity === "legendary" ? 0.45 : 0.22);
-      fishFinMat.color.setHex(fish.id === "golden_koi" || fish.id === "rainbow_carp" ? 0xfef08a : 0xe0f2fe);
+      fishBodyMesh.geometry = part(`fish-${fish.id}`);
+      fishTailMesh.geometry = part(`tail-${fish.id}`);
+      fishMat.emissiveIntensity = fish.rarity === "legendary" ? 0.42 : 0.22;
       catchFishGroup.visible = true;
     }
   }
@@ -1130,59 +898,19 @@ export function createFishingController(scene: Scene): FishingController {
   }
 
   function dispose(): void {
-    miniRodGeo.dispose();
     for (let i = 0; i < companionSlots.length; i += 1) {
       const slot = companionSlots[i]!;
       slot.lineGeo.dispose();
       slot.rippleMat.dispose();
     }
     scene.remove(companionRoot);
-    rodGripGeo.dispose();
-    rodGripMat.dispose();
-    rodSeg1Geo.dispose();
-    rodSeg2Geo.dispose();
-    rodSeg3Geo.dispose();
-    rodSegMat.dispose();
-    rodBandGeo.dispose();
-    rodBandMat.dispose();
-    rodTipGeo.dispose();
-    yellowAccentMat.dispose();
+    for (const geo of parts.values()) geo.dispose();
+    for (const mat of [
+      tackleMat, yellowAccentMat, lineMat, bobberMat, ...rippleMats, iceHoleWaterMat, iceHoleFrostMat,
+      fishMat, bottleGlassMat, catchMat, jellyBellMat, jellyCoreMat, tentacleMat,
+    ]) mat.dispose();
     lineGeo.dispose();
-    lineMat.dispose();
-    bobberTopGeo.dispose();
-    bobberTopMat.dispose();
-    bobberBotGeo.dispose();
-    bobberBotMat.dispose();
-    bobberPinGeo.dispose();
     rippleGeo.dispose();
-    for (const mat of rippleMats) mat.dispose();
-    iceHoleWaterGeo.dispose();
-    iceHoleRimGeo.dispose();
-    iceHoleRidgeGeo.dispose();
-    iceHoleWaterMat.dispose();
-    iceHoleFrostMat.dispose();
-    fishBodyGeo.dispose();
-    fishBodyMat.dispose();
-    fishFinGeo.dispose();
-    fishFinMat.dispose();
-    fishEyeGeo.dispose();
-    fishEyeMat.dispose();
-    bottleBodyGeo.dispose();
-    bottleGlassMat.dispose();
-    bottleCorkGeo.dispose();
-    bottleCorkMat.dispose();
-    scrollGeo.dispose();
-    scrollMat.dispose();
-    jellyBellGeo.dispose();
-    jellyBellMat.dispose();
-    jellyCoreGeo.dispose();
-    jellyCoreMat.dispose();
-    tentacleGeo.dispose();
-    tentacleMat.dispose();
-    shellValveGeo.dispose();
-    shellValveMat.dispose();
-    pearlGeo.dispose();
-    pearlMat.dispose();
     scene.remove(root);
   }
 

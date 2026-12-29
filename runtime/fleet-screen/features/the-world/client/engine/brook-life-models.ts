@@ -1,0 +1,70 @@
+/** 물가 생물과 낚시 도구. 파일 하나에 부위별로 담고 정점 색으로 칠한다. 원점은 관절에 둔다. */
+import { BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, type MeshStandardMaterialParameters } from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+import type { WorldFishId } from "../../shared/world-fish-catalog.js";
+import { markSharedGeometry } from "./instanced-buckets.js";
+
+type SwimmingFish = Exclude<WorldFishId, "moon_jelly" | "star_shell" | "message_bottle">;
+
+export type BrookLifePart =
+  | "duck-body" | "duck-head" | "duckling-body" | "duckling-head" | "bird-body" | "bird-wing"
+  | `fish-${SwimmingFish}` | `tail-${SwimmingFish}`
+  | "jelly-bell" | "jelly-core" | "jelly-tentacle" | "star-shell" | "bottle-glass" | "bottle-cargo"
+  | "rod-grip" | "rod-lower" | "rod-mid" | "rod-top" | "rod-mini" | "rod-eye" | "bobber" | "bobber-pin"
+  | "ice-water" | "ice-rim";
+
+const urls = import.meta.glob<string>("../assets/models/brook/brook-life.glb", { eager: true, query: "?url", import: "default" });
+let model: Promise<Map<string, BufferGeometry>> | null = null;
+
+function loadParts(): Promise<Map<string, BufferGeometry>> {
+  model ??= new GLTFLoader().loadAsync(Object.values(urls)[0]!).then(({ scene }) => {
+    const parts = new Map<string, BufferGeometry>();
+    scene.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      parts.set(node.name, node.geometry as BufferGeometry);
+      (node.material as MeshStandardMaterial).dispose();
+    });
+    return parts;
+  }).catch((error: unknown) => {
+    model = null;
+    throw error;
+  });
+  return model;
+}
+
+/** 바로 쓸 수 있는 빈 도형을 돌려주고 파일이 오면 그 자리에서 채운다. 부른 쪽이 해제한다. */
+export function brookLifeGeometry(part: BrookLifePart, scale = 1): BufferGeometry {
+  const geo = markSharedGeometry(new BufferGeometry());
+  for (const name of ["position", "normal", "color"]) geo.setAttribute(name, new BufferAttribute(new Float32Array(9), 3));
+  let disposed = false;
+  geo.addEventListener("dispose", () => { disposed = true; });
+  if (typeof window === "undefined") return geo;
+  void loadParts().then((parts) => {
+    if (disposed) return;
+    const source = parts.get(part);
+    if (!source) throw new Error(`Missing ${part}`);
+    // 빈 도형의 GPU 버퍼를 비우고 같은 객체를 다시 쓴다.
+    geo.dispose();
+    disposed = false;
+    geo.copy(source);
+    if (scale !== 1) geo.scale(scale, scale, scale);
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    markSharedGeometry(geo);
+  }).catch((error: unknown) => console.warn(`[the-world] brook-life ${part}`, error));
+  return geo;
+}
+
+/** 발광도 정점 무늬를 따르게 해 밤에도 비늘과 깃이 한 색으로 뭉개지지 않는다. */
+export function createBrookLifeMaterial(parameters: MeshStandardMaterialParameters): MeshStandardMaterial {
+  const mat = new MeshStandardMaterial({ vertexColors: true, ...parameters });
+  mat.customProgramCacheKey = () => "the-world-brook-life";
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      "#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb;",
+    );
+  };
+  return mat;
+}

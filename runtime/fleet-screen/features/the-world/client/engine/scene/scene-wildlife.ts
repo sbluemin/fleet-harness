@@ -2,8 +2,7 @@
 
 import {
   AdditiveBlending,
-  BoxGeometry,
-  ConeGeometry,
+  type BufferGeometry,
   DoubleSide,
   DynamicDrawUsage,
   Group,
@@ -11,17 +10,13 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
-  SphereGeometry,
 } from "three";
 
 import { brookProfile, brookProfileInto, type MutableBrookSample } from "../brook-geometry.js";
-import { markSharedGeometry } from "../instanced-buckets.js";
+import { type BrookLifePart, brookLifeGeometry, createBrookLifeMaterial } from "../brook-life-models.js";
 import { PLAZA_LAYOUT } from "../plaza-layout.js";
-import { paintAquaticGeometry } from "../world-prop-geometry.js";
 import type { SceneContext } from "./scene-context.js";
 import { ownMat } from "./scene-materials.js";
-import { smoothstep } from "./scene-math.js";
 import { getTerrainBaseHeight } from "./scene-terrain.js";
 import type { SceneFrame } from "./scene-update.js";
 
@@ -79,15 +74,10 @@ export interface WildlifeState {
   butterflyLayers: DynamicGlbInstancedLayer[];
   koiLayers: DynamicGlbInstancedLayer[];
   duckFamilyGroup: Group;
-  duckBodyGeo: SphereGeometry;
-  duckHeadGeo: SphereGeometry;
-  duckBeakGeo: ConeGeometry;
-  duckWingGeo: SphereGeometry;
-  duckEyeGeo: SphereGeometry;
+  /** 오리와 새의 부위별 도형. */
+  fowlGeos: BufferGeometry[];
   duckActors: DuckActor[];
   skyBirdsGroup: Group;
-  birdBodyGeo: SphereGeometry;
-  birdWingGeo: BoxGeometry;
   skyBirds: SkyBirdActor[];
   brookScratchAnimA: MutableBrookSample;
   brookScratchAnimB: MutableBrookSample;
@@ -148,6 +138,7 @@ const DUCK_SPECS: readonly { readonly scale: number; readonly lagDist: number; r
 export function initWildlifeState(ctx: SceneContext): void {
   ctx.wildlife.butterflyLayers = [];
   ctx.wildlife.koiLayers = [];
+  ctx.wildlife.fowlGeos = [];
   ctx.wildlife.duckActors = [];
   ctx.wildlife.skyBirds = [];
   ctx.wildlife.brookScratchAnimA = { centerZ: 0, halfWidth: 0 };
@@ -230,44 +221,21 @@ export function setupButterfliesAndKoi(ctx: SceneContext): void {
 export function setupDucksAndBirds(ctx: SceneContext): void {
   const { root } = ctx.core;
   const { pondRippleGeo } = ctx.pond;
-  const { duckActors, skyBirds } = ctx.wildlife;
+  const { duckActors, fowlGeos, skyBirds } = ctx.wildlife;
+  const part = (name: BrookLifePart): BufferGeometry => {
+    const geo = brookLifeGeometry(name);
+    fowlGeos.push(geo);
+    return geo;
+  };
 
   // 살아있는 초원 생태계 3: 시냇물 오리 가족 (어미 하얀 오리 1 + 노란 아기 오리 3, 0-GC)
   const duckFamilyGroup = (ctx.wildlife.duckFamilyGroup = new Group());
   root.add(duckFamilyGroup);
-  const duckBodyGeo = (ctx.wildlife.duckBodyGeo = markSharedGeometry(new SphereGeometry(0.18, 10, 8)));
-  const duckHeadGeo = (ctx.wildlife.duckHeadGeo = markSharedGeometry(new SphereGeometry(0.115, 9, 7)));
-  const duckBeakGeo = (ctx.wildlife.duckBeakGeo = markSharedGeometry(new ConeGeometry(0.048, 0.11, 6)));
-  duckBeakGeo.rotateX(Math.PI * 0.5);
-  const duckWingGeo = (ctx.wildlife.duckWingGeo = markSharedGeometry(new SphereGeometry(0.11, 8, 6)));
-  const duckEyeGeo = (ctx.wildlife.duckEyeGeo = markSharedGeometry(new SphereGeometry(0.022, 6, 5)));
-  // 등에서 꼬리로 갈수록 가늘게 솟는 깃털과 볼록한 뺨, 납작한 부리.
-  paintAquaticGeometry(duckBodyGeo, 0x9cb7cd, 0xfff9e8, (p, ny) => {
-    const tail = 1 - smoothstep(-0.18, -0.02, p.z);
-    p.x *= 1 - 0.26 * tail;
-    p.y += 0.055 * tail;
-    return smoothstep(-0.85, 0.42, ny);
-  });
-  paintAquaticGeometry(duckWingGeo, 0xa2bada, 0xfff3d8, (p, ny) => {
-    const tip = 1 - smoothstep(-0.11, 0.01, p.z);
-    p.y = p.y * (1 - tip * 0.45) + tip * 0.037;
-    p.z -= tip * 0.022;
-    return smoothstep(-0.96, 0.7, ny);
-  });
-  paintAquaticGeometry(duckHeadGeo, 0xf1c7a5, 0xffffff, (p, ny) => {
-    p.x *= 1 + 0.12 * smoothstep(0, 0.6, -ny);
-    return smoothstep(-0.98, 0.16, ny);
-  });
-  paintAquaticGeometry(duckBeakGeo, 0xf7a473, 0xfff5d6, (p) => {
-    p.y *= 0.54;
-    p.x *= 1.26;
-    return smoothstep(-0.06, 0.05, p.z);
-  });
-  paintAquaticGeometry(duckEyeGeo, 0x142139, 0xe4fbff, (p, ny) => ny > 0.7 && p.x < 0 && p.z > 0.008 ? 1 : 0);
-  const matDuckWhite = ownMat(ctx, new MeshStandardMaterial({ vertexColors: true, color: 0xfffef8, roughness: 0.55 }));
-  const matDucklingYellow = ownMat(ctx, new MeshStandardMaterial({ vertexColors: true, color: 0xffe663, roughness: 0.52 }));
-  const matDuckBeak = ownMat(ctx, new MeshStandardMaterial({ vertexColors: true, color: 0xff9225, roughness: 0.45 }));
-  const matDuckEye = ownMat(ctx, new MeshBasicMaterial({ vertexColors: true }));
+  const motherGeos = [part("duck-body"), part("duck-head")] as const;
+  const ducklingGeos = [part("duckling-body"), part("duckling-head")] as const;
+  const matFeather = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.62, side: DoubleSide,
+  }));
   const matDuckWake = ownMat(ctx, new MeshBasicMaterial({
     color: 0xe0f2fe,
     vertexColors: true,
@@ -279,42 +247,20 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   }));
   for (let i = 0; i < DUCK_SPECS.length; i += 1) {
     const spec = DUCK_SPECS[i]!;
-    const matFeather = spec.isMother ? matDuckWhite : matDucklingYellow;
+    const [bodyGeo, headGeo] = spec.isMother ? motherGeos : ducklingGeos;
     const dGroup = new Group();
     dGroup.scale.setScalar(spec.scale);
 
-    const body = new Mesh(duckBodyGeo, matFeather);
-    body.scale.set(0.86, 0.72, 1.34);
-    body.position.set(0, 0.08, 0);
+    const body = new Mesh(bodyGeo, matFeather);
     body.castShadow = true;
     dGroup.add(body);
 
-    const tail = new Mesh(duckBeakGeo, matFeather);
-    tail.position.set(0, 0.16, -0.22);
-    tail.rotation.x = -0.55;
-    tail.scale.set(1.2, 1.0, 1.25);
-    dGroup.add(tail);
-
-    const wingL = new Mesh(duckWingGeo, matFeather);
-    wingL.position.set(-0.14, 0.10, -0.02);
-    wingL.scale.set(0.38, 0.64, 1.25);
-    const wingR = new Mesh(duckWingGeo, matFeather);
-    wingR.position.set(0.14, 0.10, -0.02);
-    wingR.scale.set(0.38, 0.64, 1.25);
-    dGroup.add(wingL, wingR);
-
+    // 고개는 목이 몸에 파묻히는 자리에서 끄덕인다.
     const headPivot = new Group();
     headPivot.position.set(0, 0.22, 0.15);
-    const head = new Mesh(duckHeadGeo, matFeather);
+    const head = new Mesh(headGeo, matFeather);
+    head.castShadow = true;
     headPivot.add(head);
-    const beak = new Mesh(duckBeakGeo, matDuckBeak);
-    beak.position.set(0, -0.015, 0.13);
-    headPivot.add(beak);
-    const eyeL = new Mesh(duckEyeGeo, matDuckEye);
-    eyeL.position.set(-0.068, 0.032, 0.072);
-    const eyeR = new Mesh(duckEyeGeo, matDuckEye);
-    eyeR.position.set(0.068, 0.032, 0.072);
-    headPivot.add(eyeL, eyeR);
     dGroup.add(headPivot);
 
     const wakeMesh = new Mesh(pondRippleGeo, matDuckWake);
@@ -335,24 +281,10 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
   // 살아있는 초원 생태계 4: 하늘 지브리 하얀 철새 떼 (8마리, 유기적 리사주/S곡선 선회, 0-GC)
   const skyBirdsGroup = (ctx.wildlife.skyBirdsGroup = new Group());
   root.add(skyBirdsGroup);
-  // 가슴에서 꼬리까지 가늘어지는 몸통, 위로 살짝 꺾인 후퇴익. 날갯짓 축은 어깨에 둔다.
-  const birdBodyGeo = (ctx.wildlife.birdBodyGeo = markSharedGeometry(new SphereGeometry(1, 6, 2)));
-  birdBodyGeo.scale(0.108, 0.34, 0.096);
-  birdBodyGeo.rotateX(Math.PI * 0.5);
-  const birdWingGeo = (ctx.wildlife.birdWingGeo = markSharedGeometry(new BoxGeometry(0.62, 0.028, 0.24)));
-  birdWingGeo.translate(0.31, 0, 0);
-  const wingPos = birdWingGeo.getAttribute("position");
-  for (let i = 0; i < wingPos.count; i++) {
-    if (wingPos.getX(i) > 0.3) {
-      wingPos.setXYZ(i, 0.64, wingPos.getY(i) + 0.09, wingPos.getZ(i) * 0.26 - 0.17);
-    }
-  }
-  birdWingGeo.computeVertexNormals();
-  const matSkyBird = ownMat(ctx, new MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xe2e8f0,
-    emissiveIntensity: 0.26,
-    roughness: 0.48,
+  const birdBodyGeo = part("bird-body");
+  const birdWingGeo = part("bird-wing");
+  const matSkyBird = ownMat(ctx, createBrookLifeMaterial({
+    emissive: 0xe2e8f0, emissiveIntensity: 0.26, roughness: 0.55, side: DoubleSide,
   }));
   for (let i = 0; i < 8; i += 1) {
     const bGroup = new Group();
@@ -363,13 +295,14 @@ export function setupDucksAndBirds(ctx: SceneContext): void {
     bGroup.add(body);
 
     const wingL = new Group();
-    wingL.position.set(-0.04, 0.02, 0.04);
+    // 날갯짓 축은 몸통 옆 어깨에 둔다.
+    wingL.position.set(-0.06, 0.045, 0.02);
     const wMeshL = new Mesh(birdWingGeo, matSkyBird);
     wMeshL.scale.x = -1;
     wingL.add(wMeshL);
 
     const wingR = new Group();
-    wingR.position.set(0.04, 0.02, 0.04);
+    wingR.position.set(0.06, 0.045, 0.02);
     const wMeshR = new Mesh(birdWingGeo, matSkyBird);
     wingR.add(wMeshR);
 
