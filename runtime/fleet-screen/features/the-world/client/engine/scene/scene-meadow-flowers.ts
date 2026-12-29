@@ -40,10 +40,10 @@ function flowers(ctx: SceneContext, pass: WorldRebuildPass, x: number, z: number
     b.withPlantLevels("beyond", (level) => {
       b.add(`mound${level}`, matBushCrown, [cx, h - 0.03, cz], [2.25 * scale, 0.78 * scale, 1.77 * scale], [0, -yaw, 0],
         { color: side > 0 ? 0x75ba45 : 0x5fa748, receiveShadow: true });
-      // 같은 꽃 다발을 돌려 겹치고 두 색을 섞는다.
+      // 같은 꽃 다발을 돌려 겹친다. 바탕색 다발은 크게, 섞는 색은 작게 두어 멀리서도 색 띠로 읽힌다.
       for (let i = 0; i < 2; i += 1) {
-        const size = scale * (i ? 1.02 : 1.18);
-        b.add(`spray${level}`, matBushBlossom, [cx, h + 0.05 * scale, cz], [size * 1.12, size * 0.68, size * 0.9],
+        const size = scale * (i ? 0.88 : 1.24);
+        b.add(`spray${level}`, matBushBlossom, [cx, h + (i ? 0.13 : 0.05) * scale, cz], [size * 1.12, size * 0.74, size * 0.9],
           [0, -yaw + i * Math.PI + seed, 0], { color: palette[i]!, receiveShadow: true });
       }
     });
