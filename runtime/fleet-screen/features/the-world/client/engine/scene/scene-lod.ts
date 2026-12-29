@@ -144,6 +144,7 @@ export function mountInstancedGlbSlots(ctx: SceneContext, pass: WorldRebuildPass
       "plaza-pergola",
       "bridge",
       "village-signpost",
+      "signpost",
     ]);
     const isNearbyInitialStructure =
       INITIAL_REVEAL_NEARBY_SLOTS.has(slot)

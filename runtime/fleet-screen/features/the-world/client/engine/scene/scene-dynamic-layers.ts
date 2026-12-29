@@ -372,7 +372,6 @@ function buildOutpostEntry(
         assetRegistry.mountSlot({
           slot: "streetlamp",
           container: lampGroup,
-          targetHeight: INSTANCED_SLOT_TARGET_HEIGHTS["streetlamp"],
           castShadow: false,
           receiveShadow: true,
           mountFallback: () => {},
@@ -610,6 +609,12 @@ function buildVillageTrophyEntry(ctx: SceneContext, v: WorldVillageSpec, animate
       builtArch.root.rotation.y = aYaw;
       builtArch.update(0, meadowNightUniform.value, ctx.core.snowStrength, ctx.core.rainStrength, ctx.core.currentWeather);
       innerGroup.add(builtArch.root);
+      assetRegistry.mountSlot({
+        slot: "lantern-arch",
+        container: builtArch.root,
+        mountFallback: () => {},
+        onMounted: () => markPropBatchesDirty(ctx),
+      });
       lanternArchHandle = builtArch;
       // 아치는 가운데가 뚫려 있으므로 두 기둥 발밑에만 접지 그림자를 둔다.
       for (const side of [-1, 1]) {

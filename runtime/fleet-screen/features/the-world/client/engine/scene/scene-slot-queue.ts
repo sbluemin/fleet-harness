@@ -1,4 +1,4 @@
-/** `.glb` 슬롯 배치 대기열과 슬롯별 목표 높이. */
+/** `.glb` 슬롯 배치 대기열과 슬롯별 목표 높이. 길가 시설은 원본이 실제 크기라 높이를 적지 않는다. */
 
 import type { InstancedSlotTransform, WorldModelSlot } from "../world-asset-registry.js";
 import type { SceneContext } from "./scene-context.js";
@@ -12,7 +12,6 @@ export const INSTANCED_SLOT_TARGET_HEIGHTS: Partial<Record<WorldModelSlot, numbe
   "tree-maple": 3.70,
   "tree-snow-pine": 4.25,
   bush: 0.92,
-  streetlamp: 3.05,
   "district-tier0": 1.92,
   "district-tier1": 2.15,
   "district-tier1-b": 2.25,
@@ -31,16 +30,12 @@ export const INSTANCED_SLOT_TARGET_HEIGHTS: Partial<Record<WorldModelSlot, numbe
   "district-tier5-c": 5.65,
   "village-gate-wood": 3.40,
   "village-gate-stone": 3.90,
-  "village-signpost": 1.88,
   "river-rock": 0.52,
   reeds: 1.12,
   lilypad: 0.19,
   flowerbed: 0.62,
-  bench: 0.72,
-  "lantern-arch": 3.15,
   "trophy-statue": 2.45,
   "plaza-pergola": 3.20,
-  "road-milestone": 1.42,
   "tree-birch": 3.55,
   "tree-cypress": 4.05,
   "mossy-boulder": 1.24,

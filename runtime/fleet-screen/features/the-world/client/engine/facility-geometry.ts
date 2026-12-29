@@ -53,45 +53,6 @@ export function gateDrape(depth: number): BufferGeometry {
   return joinParts([front, front.clone().rotateY(Math.PI).translate(0, 0, -depth)]);
 }
 
-/** 표지판 양면의 글자 영역 바깥만 깎아낸다. */
-export function directionBoard(width: number, direction: 1 | -1): BufferGeometry {
-  const half = width * 0.5;
-  const board = new Shape();
-  board.moveTo(-half, -0.068);
-  board.lineTo(-half + 0.032, -0.104);
-  board.lineTo(half, -0.104);
-  board.lineTo(half + 0.108, 0);
-  board.lineTo(half, 0.104);
-  board.lineTo(-half + 0.032, 0.104);
-  board.lineTo(-half, 0.068);
-  board.closePath();
-  const geo = new ExtrudeGeometry(board, {
-    depth: 0.042, bevelSize: 0.009, bevelThickness: 0.009, bevelSegments: 1,
-  });
-  geo.translate(0, 0, -0.021);
-  if (direction < 0) geo.rotateY(Math.PI);
-  return geo;
-}
-
-export function signPost(): BufferGeometry {
-  // 표지판 관통 장부는 판 안으로 숨기고 뒷면 글자 앞에 기둥이 나오지 않게 한다.
-  return joinParts([
-    new CylinderGeometry(0.079, 0.099, 1.15, 8).translate(0, 0.555, 0),
-    new CylinderGeometry(0.066, 0.071, 0.09, 8).translate(0, 1.36, 0.082),
-    new CylinderGeometry(0.073, 0.071, 0.145, 8).translate(0, 1.664, 0.046),
-  ]);
-}
-
-export function signHardware(): BufferGeometry {
-  return joinParts([
-    turnedProfile(8, [
-      [0.072, 1.687], [0.092, 1.711], [0.092, 1.747], [0.045, 1.77],
-      [0.077, 1.818], [0, 1.919],
-    ]).translate(0, 0, 0.046),
-    new CylinderGeometry(0.09, 0.093, 0.043, 8, 1, true).translate(0, 1.081, 0),
-  ]);
-}
-
 /** 원탁·파고라 외곽 몰딩: 판재 지름에 맞춘 턱과 안쪽 장부. */
 export function roundtableJoinery(): BufferGeometry {
   return joinParts([

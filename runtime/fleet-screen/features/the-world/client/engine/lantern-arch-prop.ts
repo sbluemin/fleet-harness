@@ -1,10 +1,9 @@
 /**
  * 「더 월드」 마을 `lantern-arch` 벚꽃 등불 아치 프로시저럴 3D 조형·계절/날씨 팔레트 모듈.
  *
- * - 기존 저폴리 GLB(굵은 갈색 막대 + 뭉툭한 분홍 타원구 5개)를 대체해,
- *   이끼 낀 자연석을 두른 팔각 주춧돌 · 가느다란 곡선 목재 틀(상/하 이중 횡보·격자 살·까치발) ·
- *   기둥을 감아 오르는 벚나무 줄기와 18개 잔가지 · 가지를 감싼 꽃구름과 5잎 꽃송이/꽃봉오리/작은 잎 ·
- *   단조 철제 리브가 감싼 3구 걸이 등불을 공유 지오메트리 풀로 구성한다.
+ * - 돌 주춧돌·목재 기둥·횡보·까치발은 `lantern-arch.glb`가 그린다. 배치하는 쪽이 `root` 아래에 붙인다.
+ * - 이 모듈은 기둥을 감아 오르는 벚나무 줄기와 18개 잔가지 · 가지를 감싼 꽃구름과 5잎 꽃송이/꽃봉오리/작은 잎 ·
+ *   단조 철제 리브가 감싼 3구 걸이 등불 · 쌓인 눈을 공유 지오메트리 풀로 구성한다.
  * - `update(elapsed, nightFactor, snowStrength, rainStrength, weatherMode)`로
  *   눈(설화·서리 틴트 + 상단 적설) · 맑음/벚꽃(연분홍) · 가을(단풍) · 비/밤(차분한 등불 온기)을
  *   0-GC로 실시간 전환한다.
@@ -675,44 +674,6 @@ function appendLeafBlade(
   );
 }
 
-/** 주춧돌 둘레에 박힌 둥근 자연석 하나(28 tris). 위쪽 색을 따로 받아 이끼를 얹는다. */
-function appendFieldstone(
-  acc: MeshAccumulator, cx: number, cz: number, yaw: number, width: number, depth: number, height: number,
-  sideHex: number, topHex: number,
-): void {
-  const segs = 6;
-  const base = acc.positions.length / 3;
-  const cosY = Math.cos(yaw);
-  const sinY = Math.sin(yaw);
-  TMP_COL_A.setHex(sideHex);
-  TMP_COL_B.setHex(topHex);
-  const rings: readonly (readonly [number, number, number])[] = [[1, -0.03, 0.05], [0.96, height * 0.62, 0.35], [0.62, height, 0.86]];
-  for (let row = 0; row < rings.length; row += 1) {
-    const [reach, y, up] = rings[row]!;
-    TMP_COL_OUT.copy(TMP_COL_A).lerp(TMP_COL_B, row === 2 ? 1 : 0).multiplyScalar(row === 0 ? 0.72 : 1);
-    for (let i = 0; i < segs; i += 1) {
-      const a = (i / segs) * Math.PI * 2 + 0.4;
-      const wob = 1 + 0.07 * Math.sin(i * 2.6 + yaw * 5);
-      const lx = Math.cos(a) * width * 0.5 * reach * wob;
-      const lz = Math.sin(a) * depth * 0.5 * reach * wob;
-      const side = Math.sqrt(1 - up * up);
-      pushVertex(
-        acc, cx + lx * cosY + lz * sinY, y, cz - lx * sinY + lz * cosY,
-        (Math.cos(a) * cosY + Math.sin(a) * sinY) * side, up, (Math.sin(a) * cosY - Math.cos(a) * sinY) * side,
-        TMP_COL_OUT.r, TMP_COL_OUT.g, TMP_COL_OUT.b,
-      );
-    }
-  }
-  for (let row = 0; row < 2; row += 1) {
-    for (let i = 0; i < segs; i += 1) {
-      const a = base + row * segs + i;
-      const b = base + row * segs + (i + 1) % segs;
-      acc.indices.push(a, a + segs, b, b, a + segs, b + segs);
-    }
-  }
-  for (let i = 1; i < segs - 1; i += 1) acc.indices.push(base + 12, base + 13 + i, base + 12 + i);
-}
-
 /**
  * 상향 표면(횡보·주요 가지·주춧돌 어깨)에 얹히는 얇은 겨울 파우더 적설 리본을 추가한다.
  */
@@ -754,9 +715,7 @@ function appendSnowRibbon(
 }
 
 interface SharedLanternArchGeometries {
-  readonly stoneGeo: BufferGeometry;
   readonly woodGeo: BufferGeometry;
-  readonly ironGeo: BufferGeometry;
   readonly blossomGeo: BufferGeometry;
   readonly leafGeo: BufferGeometry;
   readonly snowDustGeo: BufferGeometry;
@@ -857,71 +816,20 @@ function buildSingleLanternGeometries(chainLen: number): {
 }
 
 function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
-  const stoneAcc = createAccumulator();
   const woodAcc = createAccumulator();
-  const ironAcc = createAccumulator();
   const blossomAcc = createAccumulator();
   const leafAcc = createAccumulator();
   const snowAcc = createAccumulator();
   const rand = seededRand(20261206);
 
-  // 1. 좌/우 팔각 조각 석재 주춧돌 (마을 석조 아치 문과 조형 밀도·톤 일치)
-  for (const side of [-1, 1] as const) {
-    const px = side * LANTERN_ARCH_FOOT_X;
-    // 둘레의 자연석은 기존 받침 반경(0.275) 안팎에 묻고, 가운데 다듬은 주초가 기둥을 받는다.
-    const tones = [0xc9bda9, 0xb3b1ab, 0xd3c8b4, 0xa9a49c, 0xc4b69d, 0xbdbcb8, 0xcfc4b3] as const;
-    for (let i = 0; i < 7; i += 1) {
-      const a = (i / 7) * Math.PI * 2 + side * 0.3;
-      const tone = tones[(i + (side > 0 ? 3 : 0)) % 7]!;
-      appendFieldstone(
-        stoneAcc, px + Math.cos(a) * 0.205, Math.sin(a) * 0.205, -a, 0.15, 0.215, 0.105 + (i * 3 % 4) * 0.014,
-        tone, i % 3 === 1 ? 0x8f9d6c : tone,
-      );
-    }
-    appendFrustum(stoneAcc, px, 0.0, 0, 0.155, 0.205, 0.190, 8, 0xa9a498, 0xc6bfb0, { capTop: false });
-    appendFrustum(stoneAcc, px, 0.155, 0, 0.145, 0.190, 0.160, 8, 0xcfc6b6, 0xddd4c4, { capTop: false });
-    appendFrustum(stoneAcc, px, 0.30, 0, 0.022, 0.160, 0.196, 8, 0xa79f90, 0xc9c0b0, { capTop: false });
-    appendFrustum(stoneAcc, px, 0.322, 0, 0.033, 0.196, 0.184, 8, 0xd8cfbf, 0xe6ddcc);
-    appendFrustum(stoneAcc, px, 0.355, 0, 0.035, 0.148, 0.126, 8, 0xc4c0b6, 0xd2cec4);
-
-    // 주춧돌 어깨 얇은 설화 눈 덮개 (눈 날씨 전용)
-    appendFrustum(snowAcc, px, 0.348, 0, 0.026, 0.186, 0.146, 8, 0xe8f1fa, 0xf8fbff);
-
-    // 기둥 하단 단조 철제 신발 칼라
-    appendFrustum(ironAcc, px, 0.382, 0, 0.072, 0.105, 0.088, 8, 0x303342, 0x596276, { capTop: false });
-    appendFrustum(ironAcc, px, 0.454, 0, 0.026, 0.088, 0.079, 8, 0xab632d, 0xffda84);
-  }
-
-  // 2. 가느다랗고 우아한 목재 아치 프레임 (이중 곡선 횡보 + 격자 살 + 곡선 까치발)
+  // 1. 주춧돌·기둥·횡보는 lantern-arch.glb가 맡는다. 여기서는 그 위에 쌓이는 눈만 만든다.
   const woodDark = 0x563d2d;
   const woodMid = 0x6c4d38;
   const woodTip = 0x7a5941;
-
-  // 좌/우 가느다란 테이퍼 목재 기둥 (미세 S곡선으로 손작업 정원 아치 감성)
-  appendTaperedTube(
-    woodAcc,
-    [
-      new Vector3(-1.12, 0.38, 0.0),
-      new Vector3(-1.14, 1.28, 0.02),
-      new Vector3(-1.10, 2.04, 0.01),
-      new Vector3(-1.05, 2.66, 0.0),
-    ],
-    { tubularSegs: 14, radialSegs: 9, rStart: 0.072, rEnd: 0.052, colStartHex: woodDark, colEndHex: woodMid, capEnd: true },
-  );
-  appendTaperedTube(
-    woodAcc,
-    [
-      new Vector3(1.12, 0.38, 0.0),
-      new Vector3(1.13, 1.32, -0.02),
-      new Vector3(1.10, 2.04, -0.01),
-      new Vector3(1.05, 2.66, 0.0),
-    ],
-    { tubularSegs: 14, radialSegs: 9, rStart: 0.072, rEnd: 0.052, colStartHex: woodDark, colEndHex: woodMid, capEnd: true },
-  );
-
-  // 상단 곡선 주 횡보(가사기형 처마 휨) + 눈 리본
-  const upperBeamCurve = appendTaperedTube(
-    woodAcc,
+  for (const side of [-1, 1] as const) {
+    appendFrustum(snowAcc, side * LANTERN_ARCH_FOOT_X, 0.352, 0, 0.026, 0.186, 0.146, 8, 0xe8f1fa, 0xf8fbff);
+  }
+  const upperBeamCurve = new CatmullRomCurve3(
     [
       new Vector3(-1.46, 2.68, 0.0),
       new Vector3(-1.04, 2.63, 0.0),
@@ -931,70 +839,13 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
       new Vector3(1.04, 2.63, 0.0),
       new Vector3(1.46, 2.68, 0.0),
     ],
-    {
-      tubularSegs: 20,
-      radialSegs: 8,
-      rStart: 0.044,
-      rEnd: 0.044,
-      colStartHex: woodMid,
-      colEndHex: woodMid,
-      capStart: true,
-      capEnd: true,
-      ovalY: 1.15,
-    },
+    false,
+    "catmullrom",
+    0.5,
   );
-  appendSnowRibbon(snowAcc, upperBeamCurve, 18, 0.046, 0.046, 0.045);
+  appendSnowRibbon(snowAcc, upperBeamCurve, 18, 0.050, 0.050, 0.050);
 
-  // 하단 보조 곡선 횡보 (등불 3구를 매다는 슬림 목재 띠)
-  const lowerBeamCurve = appendTaperedTube(
-    woodAcc,
-    [
-      new Vector3(-1.26, 2.34, 0.0),
-      new Vector3(-0.68, 2.40, 0.0),
-      new Vector3(0.0, 2.48, 0.0),
-      new Vector3(0.68, 2.40, 0.0),
-      new Vector3(1.26, 2.34, 0.0),
-    ],
-    {
-      tubularSegs: 14,
-      radialSegs: 8,
-      rStart: 0.032,
-      rEnd: 0.032,
-      colStartHex: woodDark,
-      colEndHex: woodDark,
-      capStart: true,
-      capEnd: true,
-    },
-  );
-
-  // 두 횡보의 실제 곡선에 맞춰 교차 살을 앞뒤로 엇갈려 짠다.
-  for (const side of [-1, 1] as const) {
-    for (const cross of [-1, 1] as const) {
-      const low = lowerBeamCurve.getPoint(0.5 + side * 0.23 + cross * 0.085);
-      const high = upperBeamCurve.getPoint(0.5 + side * 0.18 - cross * 0.07);
-      low.z = high.z = cross * 0.012;
-      appendTaperedTube(woodAcc, [low, high], {
-        tubularSegs: 1, radialSegs: 6, rStart: 0.024, rEnd: 0.019, colStartHex: woodMid, colEndHex: 0xb47843,
-      });
-    }
-  }
-
-  // 좌/우 곡선 까치발(코너 브레이스) + 결구 철제 밴드
-  for (const side of [-1, 1] as const) {
-    appendTaperedTube(
-      woodAcc,
-      [
-        new Vector3(side * 1.10, 1.94, 0.0),
-        new Vector3(side * 0.97, 2.22, 0.0),
-        new Vector3(side * 0.76, 2.39, 0.0),
-      ],
-      { tubularSegs: 8, radialSegs: 6, rStart: 0.028, rEnd: 0.024, colStartHex: woodDark, colEndHex: woodMid },
-    );
-    appendFrustum(ironAcc, side * 1.07, 2.31, 0, 0.064, 0.068, 0.066, 8, 0x3b4049, 0x4b515c);
-    appendFrustum(ironAcc, side * 1.05, 2.59, 0, 0.064, 0.066, 0.064, 8, 0x3b4049, 0x4b515c);
-  }
-
-  // 3. 기둥 밑동부터 아치를 감아 오르는 주 벚나무 줄기 2가닥, 드리운 가지 2가닥, 가느다란 잔가지 18개
+  // 2. 기둥 밑동부터 아치를 감아 오르는 주 벚나무 줄기 2가닥, 드리운 가지 2가닥, 가느다란 잔가지 18개
   interface BranchSpec {
     readonly pts: readonly Vector3[];
     readonly rStart: number;
@@ -1209,20 +1060,18 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     }
   }
 
-  // 4. 3구 단조 철제 걸이 등불 (중앙은 약간 높고 좌우는 부드러운 곡선 호)
+  // 3. 3구 단조 철제 걸이 등불 (중앙은 약간 높고 좌우는 부드러운 곡선 호)
   const outerLantern = buildSingleLanternGeometries(0.145);
   const centerLantern = buildSingleLanternGeometries(0.105);
 
-  // 5. 야간 아치 하부 은은한 호박빛 바닥 라이트 풀 공용 지오메트리·텍스처 (동적 PointLight 미추가)
+  // 4. 야간 아치 하부 은은한 호박빛 바닥 라이트 풀 공용 지오메트리·텍스처 (동적 PointLight 미추가)
   const groundGlowGeo = new PlaneGeometry(3.9, 2.7);
   groundGlowGeo.rotateX(-Math.PI / 2);
   markSharedGeometry(groundGlowGeo);
   const { tex: groundGlowTex, canvas: groundGlowCanvas } = createArchGroundGlowTexture();
 
   return {
-    stoneGeo: finalizeGeometry(stoneAcc),
     woodGeo: finalizeGeometry(woodAcc),
-    ironGeo: finalizeGeometry(ironAcc),
     blossomGeo: finalizeGeometry(blossomAcc),
     leafGeo: finalizeGeometry(leafAcc),
     snowDustGeo: finalizeGeometry(snowAcc),
@@ -1251,9 +1100,7 @@ function releaseSharedLanternArchGeometries(): void {
     sharedGeoRefCount -= 1;
   }
   if (sharedGeoRefCount === 0 && sharedGeometries) {
-    sharedGeometries.stoneGeo.dispose();
     sharedGeometries.woodGeo.dispose();
-    sharedGeometries.ironGeo.dispose();
     sharedGeometries.blossomGeo.dispose();
     sharedGeometries.leafGeo.dispose();
     sharedGeometries.snowDustGeo.dispose();
@@ -1355,11 +1202,6 @@ const COL_WOOD_SNOW = new Color(0xd6e1ec);
 const COL_WOOD_RAIN = new Color(0xc7c0b8);
 const COL_WOOD_NIGHT = new Color(0x8892a6);
 
-const COL_STONE_DAY = new Color(0xffffff);
-const COL_STONE_SNOW = new Color(0xe7eff7);
-const COL_STONE_RAIN = new Color(0xd5d8dc);
-const COL_STONE_NIGHT = new Color(0x8c97aa);
-
 const COL_SNOW_DAY = new Color(0xf0f6fc);
 const COL_SNOW_NIGHT = new Color(0x637b99);
 
@@ -1377,7 +1219,6 @@ const SCRATCH_C = new Color();
 interface SharedLanternArchThemeMaterials {
   refCount: number;
   readonly palette: ThemePalette;
-  readonly stoneMat: MeshStandardMaterial;
   readonly woodMat: MeshStandardMaterial;
   readonly blossomMat: MeshStandardMaterial;
   readonly leafMat: MeshStandardMaterial;
@@ -1442,7 +1283,7 @@ function applySharedThemePalette(
   entry.lastRain = rain;
   entry.lastWeatherKey = weatherKey;
 
-  const { palette, blossomMat, leafMat, woodMat, stoneMat, snowDustMat, lanternGlassMat } = entry;
+  const { palette, blossomMat, leafMat, woodMat, snowDustMat, lanternGlassMat } = entry;
   const effectiveSnow = Math.max(snow, palette.baseSnowDust * (1 - rain * 0.7));
   const isSakuraWeather = weatherMode === "sakura" && snow < 0.1 && rain < 0.1;
 
@@ -1484,20 +1325,13 @@ function applySharedThemePalette(
   }
   leafMat.color.copy(SCRATCH_A);
 
-  // 3. 목재·석재 날씨 반응 (비: 젖은 광택, 눈: 서리 차분 톤, 밤: 달빛 감쇠)
+  // 3. 가지 날씨 반응 (비: 젖은 광택, 눈: 서리 차분 톤, 밤: 달빛 감쇠)
   woodMat.color
     .copy(COL_WOOD_DAY)
     .lerp(COL_WOOD_SNOW, effectiveSnow * 0.36)
     .lerp(COL_WOOD_RAIN, rain * 0.35)
     .lerp(COL_WOOD_NIGHT, night * 0.56);
   woodMat.roughness = 0.86 - rain * 0.28 + effectiveSnow * 0.05;
-
-  stoneMat.color
-    .copy(COL_STONE_DAY)
-    .lerp(COL_STONE_SNOW, effectiveSnow * 0.34)
-    .lerp(COL_STONE_RAIN, rain * 0.28)
-    .lerp(COL_STONE_NIGHT, night * 0.52);
-  stoneMat.roughness = 0.90 - rain * 0.26 + effectiveSnow * 0.04;
 
   // 4. 상단 적설(횡보·주 가지·주춧돌·등불 갓): 눈 날씨·설원 테마에서만 은은히 발현
   const showSnow = effectiveSnow > 0.02;
@@ -1512,11 +1346,10 @@ function applySharedThemePalette(
   const lanternWarmth = clamp01(rain * 0.58 + night * 1.0 + effectiveSnow * 0.14);
   lanternGlassMat.color.copy(COL_LANTERN_DAY).lerp(COL_LANTERN_WARM, lanternWarmth * 0.72);
   lanternGlassMat.emissiveIntensity = 0.14 + effectiveSnow * 0.08 + rain * 0.58 + night * 1.38;
-  // 등불 아래 목재 아치·석재 주춧돌에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
+  // 등불 아래 가지에 밤에만 은은한 호박빛 반사 온기 (낮·이른 노을 0)
   // 가지에 걸린 등불이 꽃 안쪽을 물들인다.
   blossomMat.emissiveIntensity = nightGlow * 0.30;
   woodMat.emissiveIntensity = nightGlow * 0.22;
-  stoneMat.emissiveIntensity = nightGlow * 0.12;
 }
 
 function acquireSharedThemeMaterials(theme: LanternArchTheme): SharedLanternArchThemeMaterials {
@@ -1529,17 +1362,6 @@ function acquireSharedThemeMaterials(theme: LanternArchTheme): SharedLanternArch
   const entry: SharedLanternArchThemeMaterials = {
     refCount: 1,
     palette,
-    stoneMat: markSharedMaterial(
-      new MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0x2d1b0a,
-        emissiveIntensity: 0,
-        vertexColors: true,
-        roughness: 0.90,
-        metalness: 0.03,
-        envMapIntensity: 0.42,
-      }),
-    ),
     woodMat: markSharedMaterial(
       new MeshStandardMaterial({
         color: 0xffffff,
@@ -1612,7 +1434,6 @@ function releaseSharedThemeMaterials(theme: LanternArchTheme): void {
   if (!entry) return;
   entry.refCount -= 1;
   if (entry.refCount <= 0) {
-    entry.stoneMat.dispose();
     entry.woodMat.dispose();
     entry.blossomMat.dispose();
     entry.leafMat.dispose();
@@ -1632,7 +1453,7 @@ export function createProceduralLanternArch(
   const theme = options.theme;
   const themeMats = acquireSharedThemeMaterials(theme);
   const ironMat = acquireSharedIronMat();
-  const { stoneMat, woodMat, blossomMat, leafMat, lanternGlassMat, snowDustMat } = themeMats;
+  const { woodMat, blossomMat, leafMat, lanternGlassMat, snowDustMat } = themeMats;
   const phaseSeed = options.phaseSeed ?? 0;
 
   const groundGlowMat = markSharedMaterial(
@@ -1652,20 +1473,10 @@ export function createProceduralLanternArch(
   const root = new Group();
   root.name = "procedural-lantern-arch";
 
-  const stoneMesh = new Mesh(geos.stoneGeo, stoneMat);
-  stoneMesh.castShadow = true;
-  stoneMesh.receiveShadow = true;
-  root.add(stoneMesh);
-
   const woodMesh = new Mesh(geos.woodGeo, woodMat);
   woodMesh.castShadow = true;
   woodMesh.receiveShadow = true;
   root.add(woodMesh);
-
-  const ironMesh = new Mesh(geos.ironGeo, ironMat);
-  ironMesh.castShadow = true;
-  ironMesh.receiveShadow = true;
-  root.add(ironMesh);
 
   const blossomMesh = new Mesh(geos.blossomGeo, blossomMat);
   blossomMesh.castShadow = true;

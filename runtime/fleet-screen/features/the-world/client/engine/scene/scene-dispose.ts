@@ -21,9 +21,9 @@ export function disposeScene(ctx: SceneContext): void {
     emberGlowTex, matFlameCoal, matFlameCore, matFlameOuter, matWaterTile, sharedMaterials, smokePuffTex,
   } = ctx.materials;
   const {
-    botArmGeo, compassGeo, directionPlaqueGeo, districtHitGeo, fallbackStoneGatePlaqueGeo, fishingPlaqueGeo,
-    fountainGeo, roundtableWoodGeo, signHardwareGeo, signPlaqueGeo, signPostGeo, stoneGateBannerGeo,
-    stoneGatePlaqueGeo, topArmGeo, woodGateBannerGeo, woodGatePlaqueGeo,
+    compassGeo, directionPlaqueGeo, districtHitGeo, fallbackStoneGatePlaqueGeo, fishingPlaqueGeo,
+    fountainGeo, roundtableWoodGeo, signPlaqueGeo, stoneGateBannerGeo,
+    stoneGatePlaqueGeo, woodGateBannerGeo, woodGatePlaqueGeo,
   } = ctx.signage;
   const { terrainMat, terrainTiles } = ctx.terrain;
   const { roadDepthPrepassMat, roadRibbonMat } = ctx.roads;
@@ -211,10 +211,6 @@ export function disposeScene(ctx: SceneContext): void {
   stoneGateBannerGeo.dispose();
   directionPlaqueGeo.dispose();
   fishingPlaqueGeo.dispose();
-  signPostGeo.dispose();
-  signHardwareGeo.dispose();
-  topArmGeo.dispose();
-  botArmGeo.dispose();
   roundtableWoodGeo.dispose();
   compassGeo.dispose();
   fountainGeo.dispose();
