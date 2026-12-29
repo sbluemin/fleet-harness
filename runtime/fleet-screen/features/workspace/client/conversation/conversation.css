@@ -2868,7 +2868,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   font-weight: var(--weight-bold);
 }
 
-.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .unified-machine-label {
+.console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .unified-machine-chip {
   background: var(--world-sidebar-chip-bg);
   border-color: var(--world-sidebar-chip-border);
 }

@@ -441,14 +441,16 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(remoteRow).not.toBeNull();
     expect(wslRow).not.toBeNull();
 
-    // Every machine of the fleet reads the same while it runs.
-    expect(fleetSection!.querySelector(".unified-machine-label")).toBeNull();
-    // An off machine keeps its rows and says which machine it is.
+    // Rows from SSH and WSL machines carry a machine chip; this computer's do not.
+    expect(homeRow!.querySelector(".unified-machine-chip")).toBeNull();
+    expect(remoteRow!.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
+    expect(wslRow!.querySelector(".unified-machine-chip")?.textContent).toContain("Ubuntu");
+    // An off machine keeps its rows and says so in the chip.
     act(() => { wslServer.connection.status.set("closed"); });
     await flushUi(300);
-    const offLabel = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-label`);
-    expect(offLabel?.textContent).toContain("Ubuntu");
-    act(() => offLabel!.click());
+    const offChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-chip`);
+    expect(offChip?.textContent).toContain("Ubuntu");
+    act(() => offChip!.click());
     expect(document.querySelector<HTMLElement>(".console-management")!.dataset.serverId).toBe(WSL_CONNECTION_ID);
     // Stable desktop machineId prevented duplicate WSL rows under the opaque connection id.
     expect(root.querySelectorAll(`[data-commodore-id="${WSL_COMMODORE_ID}"]`)).toHaveLength(1);
@@ -613,7 +615,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(300);
     const dimmedRow = root.querySelector<HTMLElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
     expect(dimmedRow?.classList.contains("is-unified-dim")).toBe(true);
-    expect(dimmedRow?.querySelector(".unified-machine-label")?.textContent).toContain("macos-27.shared");
+    expect(dimmedRow?.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
     expect(openConsoleMenu(root).querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(homeServer.getStoredLayout()?.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
 

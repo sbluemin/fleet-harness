@@ -340,10 +340,29 @@ else process.exitCode = 1;
     expect(fs.readFileSync(ledger, "utf8")).not.toContain(binding.claimId);
     if (process.platform !== "win32") expect(fs.statSync(ledger).mode & 0o777).toBe(0o600);
     routes.dispose();
+    // A boot at the old version leaves the attempt open, and Desktop's failure report still lands.
+    const permitted = fs.readFileSync(ledger, "utf8");
+    const reverted = runtime("1.2.2");
+    const back = reverted.getCoordinator();
+    const failing = back.register("wsl", instance)!;
+    back.subscribe(failing.leaseId, { send: () => {}, close: () => {} });
+    expect(back.progress(operationId)).toMatchObject({ state: "idle", operation: { step: "unconfirmed", observedVersion: "1.2.2" } });
+    const unconfirmed = fs.readFileSync(ledger, "utf8");
+    expect(back.result({ ...binding, leaseId: failing.leaseId, step: "failed", reason: "install_failed" })).toBe(true);
+    expect(back.progress(operationId)).toMatchObject({ state: "failed" });
+    reverted.dispose();
+    // The target version running is the result, for a fresh attempt and for a record an earlier core left unconfirmed.
+    // Desktop may have quit, so nobody reports it.
+    for (const record of [unconfirmed, permitted]) {
+      fs.writeFileSync(ledger, record);
+      const alone = runtime("1.2.3");
+      expect(alone.getCoordinator().progress(operationId)).toMatchObject({ state: "completed", operation: { observedVersion: "1.2.3", stop: "confirmed" } });
+      alone.dispose();
+    }
+    fs.writeFileSync(ledger, permitted);
     const next = runtime("1.2.3").getCoordinator();
     const renewed = next.register("wsl", instance)!;
     next.subscribe(renewed.leaseId, { send: () => {}, close: () => {} });
-    expect(next.progress(operationId)).toMatchObject({ state: "idle", operation: { step: "unconfirmed" } });
     const result = { ...binding, leaseId: renewed.leaseId, step: "completed" as const };
     expect(next.result({ ...result, claimId: randomUUID() })).toBe(false);
     expect(next.result(result)).toBe(true);

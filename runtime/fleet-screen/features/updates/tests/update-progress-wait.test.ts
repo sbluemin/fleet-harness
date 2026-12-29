@@ -112,6 +112,19 @@ describe("target-owned update recovery", () => {
     expect(JSON.parse(String(post?.init?.body))).not.toHaveProperty("acknowledgeHostRestart");
   });
 
+  it("clears an unreported update once the target version answers, and keeps warning at any other version", async () => {
+    const left = { ...completed, step: "unconfirmed", stop: "unknown", reason: "result_unconfirmed" };
+    let current: object = { ...left, observedVersion: "1.0.0" };
+    const { updates, connection } = attach("bundled", () => Response.json({ state: "idle", operation: current }));
+    updates.hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot().outcome).toBe("unconfirmed");
+    current = { ...left, revision: 6 };
+    connection.contract.set({ ...contract, server: { id: serverId, version: "1.1.0" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates.getSnapshot()).toMatchObject({ outcome: null, error: null });
+  });
+
   it("releases a delegated watch only for a verified new generation and a separate user attempt", async () => {
     let current = { ...op, step: "unconfirmed", revision: 3, observedGeneration: op.generation, observedVersion: status.version };
     const next = { ...status, updatePolicy: { ...status.updatePolicy!, offerId: crypto.randomUUID() } };

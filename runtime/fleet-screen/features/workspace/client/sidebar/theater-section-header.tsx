@@ -219,7 +219,7 @@ export function TheaterSectionHeader({
     // 표식 안의 단추(자율 운영 끄기)와 별칭 입력에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
     // 행의 본문이므로 배제하지 않는다 — 배제하면 행을 잡아 옮길 수 없다.
     // 길게 누르기도 같은 자리만 받는다 — 단추 위 길게 누르기는 그 단추의 것이다.
-    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".unified-machine-label") || event.target.closest(".computer-use-stop-button"))) return;
+    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".unified-machine-chip") || event.target.closest(".computer-use-stop-button"))) return;
     longPress.onPointerDown(event);
     onPointerDragStart(event, theater.id);
   };
