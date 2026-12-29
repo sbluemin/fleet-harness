@@ -5,10 +5,13 @@ import { createPaintMaterial, type Fx, type PaintKit, type Vec3 } from "../harbo
 import type { RegionStageContext } from "../region-contract.js";
 import { REGION_PLACEMENTS } from "../region-layout.js";
 import { treeMaterials } from "../region-tree-loader.js";
+import { applyStorybookAtlas } from "../../storybook.js";
 import { worldAsset } from "../../../world-assets.js";
 
 /** Marks weathered timber in the paint kit. The harbor glow channel is never negative. */
 export const TIMBER: Fx = [-1, 0, 0];
+export const POST_GRAIN: Fx = [-2, 0, 0];
+export const REED_ROPE: Fx = [-3, 0, 0];
 
 /** The three hanging fronds fill the left three quarters of the atlas, root at the top. */
 export function leafAtlas() {
@@ -80,16 +83,32 @@ export function stamp(kit: PaintKit, model: Group, name: string, at: Vec3, rot?:
 /** The harbor paint with wood grain, and snow that wears thin where people walk. */
 export function deckMaterial(ctx: RegionStageContext): MeshStandardMaterial {
   const material = createPaintMaterial(ctx.uniforms);
+  applyStorybookAtlas(material);
   const compile = material.onBeforeCompile;
   const { x, z } = REGION_PLACEMENTS.wetland;
-  material.customProgramCacheKey = () => "the-world-marsh-deck";
+  material.customProgramCacheKey = () => "the-world-marsh-deck-v2";
   material.onBeforeCompile = (shader, renderer) => {
     compile(shader, renderer);
     shader.fragmentShader = shader.fragmentShader
+      .replace("#include <map_fragment>", "")
       .replaceAll("vPaintGlow", "max(vPaintGlow, 0.0)")
       .replace("varying float max(vPaintGlow, 0.0);", "varying float vPaintGlow;")
       .replace("float paintSnow =", `
-        float timber = max(-vPaintGlow, 0.0);
+        float timber = float(vPaintGlow < -0.5 && vPaintGlow > -1.5);
+        // The joined fittings carry world positions. Project grain up the post
+        // and follow the diagonal boardwalk along the twisted reed ropes.
+        if (vPaintGlow < -2.5) {
+          float lay = (vPaintPos.x - vPaintPos.z) * 43.0 + vPaintPos.y * 41.0;
+          float fade = 1.0 - smoothstep(1.0, 3.0, fwidth(lay));
+          diffuseColor.rgb *= 1.0 + (0.16 * sin(lay) - 0.1 * cos(2.0 * lay)) * fade;
+        } else if (vPaintGlow < -1.5) {
+          float arc = dot(vPaintPos.xz, vec2(4.6, 2.7));
+          vec2 cut = vec2(0.026 + vPaintPos.y * 0.165, 0.125 + sin(arc) * 0.103);
+          vec3 wood = texture2D(map, cut).rgb;
+          float dry = smoothstep(0.36, 0.88, vPaintPos.y);
+          diffuseColor.rgb *= mix(vec3(0.64, 0.68, 0.70), vec3(1.18, 1.19, 1.25), dry)
+            * max(vec3(0.30), wood * 1.7 - 0.61);
+        }
         float wear = 0.0;
         if (timber > 0.0) {
           vec2 deck = vPaintPos.xz - vec2(${x.toFixed(1)}, ${z.toFixed(1)});

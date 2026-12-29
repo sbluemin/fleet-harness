@@ -1,6 +1,6 @@
 import { ExtrudeGeometry, Shape, type Group } from "three";
 import { GLOW, type PaintKit, type Vec3 } from "../harbor/harbor-paint.js";
-import { TIMBER, stamp } from "./marsh-materials.js";
+import { POST_GRAIN, REED_ROPE, TIMBER, stamp } from "./marsh-materials.js";
 import { BANK, DECK, HALF_WIDTH, HALL, JETTY, PIER, centerV, columns, deckY, lamps, noise } from "./marsh-layout.js";
 
 const BEAM = 0x733e27;
@@ -76,7 +76,8 @@ function planks(kit: PaintKit): void {
 }
 
 function bollard(kit: PaintKit, model: Group, u: number, v: number, top: number): void {
-  kit.cylinder(POST, [u, (top - 0.45) / 2, v], 0.19, 0.23, top - 0.45, 10);
+  // Both ends are buried in the water and cap. Spend their faces on a flared foot.
+  kit.lathe(POST, [[0.23, 0], [0.23, 0.52], [0.19, top - 0.45]], 10, [u, 0, v], POST_GRAIN);
   stamp(kit, model, "BollardCap", [u, top, v], [0, u * 1.7, 0]);
 }
 
@@ -104,7 +105,7 @@ export function fittings(kit: PaintKit, model: Group): void {
         const [lu, ly, lv] = last;
         const run = Math.hypot(u - lu, v - lv);
         kit.frame(lu, ly, lv, -Math.atan2(v - lv, u - lu), () => {
-          stamp(kit, model, "RopeSpan", [0, 0, 0], [0, 0, Math.atan2(end[1] - ly, run)], [Math.hypot(run, end[1] - ly) / 3, 1, 1]);
+          stamp(kit, model, "RopeSpan", [0, 0, 0], [0, 0, Math.atan2(end[1] - ly, run)], [Math.hypot(run, end[1] - ly) / 3, 1, 1], REED_ROPE);
         });
       }
       last = end;
