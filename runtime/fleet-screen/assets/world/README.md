@@ -55,6 +55,7 @@
 ### 공용 아틀라스와 거리별 장식
 
 - `road-milestone.glb`처럼 `material.extras.storybook`을 `true`로 두면 월드가 `scene/storybook.jpg`를 한 번 불러와 정점 색에 곱합니다. GLB에는 `COLOR_0`와 `TEXCOORD_0`를 넣고 이미지는 빼세요. 1024×1024 그림의 왼쪽 위를 기준으로 칸 가장자리에서 8px 이상 띄웁니다.
+- 마을 벽체처럼 여러 재질을 한 묶음으로 그릴 때는 묶을 모든 면에 UV를 넣고 각 `primitive.extras.storybook`을 `true`로 둡니다. 합친 뒤에 그림 한 장을 연결합니다. 따로 그리는 `RoofTint` 지붕에는 `material.extras.storybook`을 쓰고, 코드에서 차양을 만드는 천막과 야간 발광창은 원래 셰이더를 유지합니다.
 - 인스턴싱한 소품에서 먼 곳에도 보일 삼각형을 인덱스 버퍼 앞에 두고, 가까이에서만 보일 작은 장식을 뒤에 둡니다. `primitive.extras.farIndexCount`에는 앞부분의 인덱스 개수(삼각형 수 × 3)를 적습니다. 인덱스를 재정렬하는 최적화는 이 구분 전에 끝내세요. 같은 슬롯의 배치가 모두 34m 밖이면 앞부분만 그리고 하나라도 30m 안에 들어오면 전체를 그립니다.
 
 ## Blender 내보내기 규칙 (glTF 2.0 `.glb`)
