@@ -79,10 +79,16 @@ class RockMesh {
       Math.abs(this.positions[a * 3]! - this.positions[b * 3]!) + Math.abs(this.positions[a * 3 + 1]! - this.positions[b * 3 + 1]!)
         + Math.abs(this.positions[a * 3 + 2]! - this.positions[b * 3 + 2]!) < 0.003;
     for (let r = 0; r < rows - 1; r += 1) {
-      this.grid(first + r * columns, 2, columns, flip, (c) => {
+      for (let c = 0; c < columns - 1; c += 1) {
+        if (skip(c)) continue;
         const a = first + r * columns + c;
-        return skip(c) || (flat(a, a + columns) && flat(a + 1, a + 1 + columns));
-      });
+        const b = a + 1;
+        const d = a + columns;
+        const e = b + columns;
+        // 경계에서 한쪽만 접힌 칸은 넓이가 남은 삼각형 하나만 그린다.
+        if (!flat(a, d)) this.indices.push(a, flip ? d : b, flip ? b : d);
+        if (!flat(b, e)) this.indices.push(b, flip ? d : e, flip ? e : d);
+      }
     }
   }
 
@@ -242,8 +248,16 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
   const flip = cross < 0;
   const hidden = (c: number): boolean => data[c]!.rise < 0.02 && data[c + 1]!.rise < 0.02;
   /** 벽이 사라지는 끝에서는 땅속으로 잦아든다. */
-  const put = (c: number, off: number, y: number, shade: number): void => {
-    const { p, n, rise } = data[c]!;
+  const put = (c: number, off: number, y: number, shade: number, layer?: number): void => {
+    const { p, n, rise, top, foot } = data[c]!;
+    // 층 경계의 위아래를 조금씩 깎아 수평 판을 비스듬하게 잇는다.
+    // 수직면과 턱이 같은 절단선을 쓰고, 발치와 꼭대기, 폭포 뒤에서는 원래 높이를 유지한다.
+    if (layer !== undefined) {
+      const { y0, y1 } = STRATA[layer]!;
+      const bevel = Math.max(0, Math.min(0.12, (y1 - y0) * 0.21, (y - foot) * 0.25, (top - y) * 0.25));
+      const edge = y === y0 ? 1 : y === y1 ? -1 : 0;
+      y += edge * bevel * calm[c]!;
+    }
     mesh.vertex(p.x + n.x * off * rise, y - (1 - rise) * 1.4, p.z + n.z * off * rise, shade);
   };
   const lean = (v: number): number => 0.5 + 1.6 * (1 - v) + 1.1 * (1 - v) ** 6;
@@ -315,9 +329,9 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
     for (const f of steps) {
       for (let c = 0; c < count; c += 1) {
         const own = Math.max(roots[c]!, Math.min(caps[c]!, layer));
-        const y = Math.max(lows[c]!, Math.min(data[c]!.top, s.y0 + (s.y1 - s.y0) * f));
+        const y = Math.max(lows[c]!, Math.min(data[c]!.top, f === 1 ? s.y1 : s.y0 + (s.y1 - s.y0) * f));
         const { off, shade } = surface(c, own, y);
-        put(c, off, y, shade);
+        put(c, off, y, shade, own);
       }
     }
     mesh.strip(riser, steps.length, count, flip, hidden);
@@ -328,7 +342,7 @@ function addCliff(mesh: RockMesh, line: readonly Point[], ground: GroundHeight, 
         const y = Math.max(lows[c]!, Math.min(data[c]!.top, s.y1));
         const own = Math.max(roots[c]!, Math.min(caps[c]!, layer + next));
         const { off, shade } = surface(c, own, y);
-        put(c, off, y, next ? shade * 0.86 : Math.min(1.08, shade * 1.1));
+        put(c, off, y, next ? shade * 0.86 : Math.min(1.08, shade * 1.1), own);
       }
     }
     mesh.strip(tread, 2, count, flip, hidden);
@@ -531,7 +545,7 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): CanyonRockMa
   relief.wrapS = relief.wrapT = RepeatWrapping;
   relief.anisotropy = 4;
   const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92, metalness: 0 });
-  material.customProgramCacheKey = () => "the-world-canyon-rock-v4";
+  material.customProgramCacheKey = () => "the-world-canyon-rock-v5";
   material.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = uniforms.uNight;
     shader.uniforms["uSnow"] = uniforms.uSnow;
@@ -564,9 +578,12 @@ export function createRockMaterial(uniforms: RegionSharedUniforms): CanyonRockMa
         // 옆면 두 방향과 윗면에서 같은 타일을 입혀 어느 벽에서도 늘어나지 않는다.
         vec3 w = pow(abs(n), vec3(5.0));
         w /= w.x + w.y + w.z;
-        vec3 sx = texture2D(uRelief, p.zy * 0.2 + vec2(0.37, 0.0)).xyz;
-        vec3 sz = texture2D(uRelief, p.xy * 0.2).xyz;
-        vec3 sy = texture2D(uRelief, p.xz * 0.23 + 0.19).xyz;
+        // 높이 결을 세 방향에 맞춰 두고 굵은 암반의 굽이를 따라 가는 결도 휜다.
+        vec3 grain = p * vec3(0.289, 0.337, 0.289);
+        grain.y += (broad - 0.5) * 0.25;
+        vec3 sx = texture2D(uRelief, grain.zy + vec2(0.37, 0.0)).xyz;
+        vec3 sz = texture2D(uRelief, grain.xy).xyz;
+        vec3 sy = texture2D(uRelief, grain.xz + 0.19).xyz;
         float height = sx.z * w.x + sz.z * w.z + sy.z * w.y;
         vec2 bx = sx.xy * 2.0 - 1.0;
         vec2 bz = sz.xy * 2.0 - 1.0;
