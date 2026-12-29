@@ -1,18 +1,12 @@
-import {
-  BoxGeometry,
-  CircleGeometry,
-  CylinderGeometry,
-  DoubleSide,
-  Group,
-  Mesh,
-  MeshStandardMaterial,
-  PlaneGeometry,
-} from "three";
+import { Group, Mesh, MeshStandardMaterial, PlaneGeometry } from "three";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 
 export interface HideSeekPropsHandle {
   readonly root: Group;
   setRustleTarget(worldX: number, worldY: number, worldZ: number, active: boolean): void;
-  update(elapsed: number, playerX: number, playerZ: number, reducedMotion: boolean): void;
+  update(elapsed: number, playerX: number, playerZ: number, night: number, reducedMotion: boolean): void;
   dispose(): void;
 }
 
@@ -39,64 +33,17 @@ export function createHideSeekProps(
   const root = new Group();
   root.name = "activity-sunflower-hide-seek";
 
-  const geometries: { dispose(): void }[] = [];
-  const materials: { dispose(): void }[] = [];
-  const trackGeo = <T extends { dispose(): void }>(g: T): T => {
-    geometries.push(g);
-    return g;
-  };
-  const trackMat = <T extends { dispose(): void }>(m: T): T => {
-    materials.push(m);
-    return m;
-  };
+  // The sign, its pennant and the petals share one finish. The shapes arrive with the model.
+  const uNight = { value: 0 };
+  const finish = createSpringsFinish({ uNight }, true);
 
-  // Wooden farm signpost with sunflower badge and gently waving cloth pennant
   const signGroup = new Group();
   signGroup.position.set(signX, signY, signZ);
   signGroup.rotation.y = Math.PI * 0.25;
 
-  const woodMat = trackMat(new MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.88 }));
-  const boardMat = trackMat(new MeshStandardMaterial({ color: 0xe6b566, roughness: 0.8 }));
-  const petalMat = trackMat(
-    new MeshStandardMaterial({ color: 0xffd226, roughness: 0.55, side: DoubleSide }),
-  );
-  const seedMat = trackMat(new MeshStandardMaterial({ color: 0x5c2b16, roughness: 0.85 }));
-  const pennantMat = trackMat(
-    new MeshStandardMaterial({ color: 0x16808a, roughness: 0.65, side: DoubleSide }),
-  );
-
-  const post = new Mesh(trackGeo(new CylinderGeometry(0.11, 0.14, 2.25, 7)), woodMat);
-  post.position.y = 1.12;
-  post.castShadow = true;
-  post.receiveShadow = true;
-  signGroup.add(post);
-
-  const board = new Mesh(trackGeo(new BoxGeometry(1.18, 0.58, 0.12)), boardMat);
-  board.position.set(0.08, 1.72, 0);
-  board.castShadow = true;
-  signGroup.add(board);
-
-  // Painted sunflower medallion on both faces of the signpost
-  const flowerDiskGeo = trackGeo(new CircleGeometry(0.24, 10));
-  const seedDiskGeo = trackGeo(new CircleGeometry(0.12, 8));
-  for (const side of [-1, 1] as const) {
-    const flower = new Mesh(flowerDiskGeo, petalMat);
-    flower.position.set(-0.24, 1.72, side * 0.068);
-    if (side < 0) flower.rotation.y = Math.PI;
-    signGroup.add(flower);
-
-    const seed = new Mesh(seedDiskGeo, seedMat);
-    seed.position.set(-0.24, 1.72, side * 0.072);
-    if (side < 0) seed.rotation.y = Math.PI;
-    signGroup.add(seed);
-  }
-
   // Little pennant fluttering at the top of the post
   const pennantPivot = new Group();
   pennantPivot.position.set(0.08, 2.15, 0);
-  const pennant = new Mesh(trackGeo(new PlaneGeometry(0.68, 0.28)), pennantMat);
-  pennant.position.set(0.34, 0, 0);
-  pennantPivot.add(pennant);
   signGroup.add(pennantPivot);
 
   root.add(signGroup);
@@ -104,10 +51,11 @@ export function createHideSeekProps(
   // Tiny pre-allocated pool of rustling sunflower petals at the active hiding spot
   const rustleGroup = new Group();
   rustleGroup.visible = false;
-  const rustlePetalGeo = trackGeo(new PlaneGeometry(0.22, 0.13));
+  const placeholder = new PlaneGeometry(0.22, 0.13);
   const petals: PetalParticle[] = [];
   for (let i = 0; i < PETAL_COUNT; i += 1) {
-    const mesh = new Mesh(rustlePetalGeo, petalMat);
+    const mesh = new Mesh(placeholder, finish);
+    mesh.visible = false;
     rustleGroup.add(mesh);
     petals.push({
       mesh,
@@ -118,6 +66,25 @@ export function createHideSeekProps(
     });
   }
   root.add(rustleGroup);
+
+  let disposed = false;
+  void loadNavalModel(new URL("./hide-seek.glb.gz", import.meta.url)).then(({ scene }) => {
+    const [sign, pennant, petal] = ["Sign", "Pennant", "Petal"].map((name) => scene.getObjectByName(name));
+    if (disposed || !(sign instanceof Mesh && pennant instanceof Mesh && petal instanceof Mesh)) {
+      return disposeObjectTree(scene);
+    }
+    for (const mesh of [sign, pennant]) {
+      (mesh.material as MeshStandardMaterial).dispose();
+      mesh.material = finish;
+      mesh.castShadow = mesh.receiveShadow = true;
+    }
+    signGroup.add(sign);
+    pennantPivot.add(pennant);
+    for (const { mesh } of petals) {
+      mesh.geometry = petal.geometry;
+      mesh.visible = true;
+    }
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the hide-and-seek sign", error));
 
   let rustleActive = false;
   let rustleX = 0;
@@ -132,7 +99,8 @@ export function createHideSeekProps(
       rustleGroup.position.set(worldX, worldY, worldZ);
       rustleGroup.visible = false;
     },
-    update(elapsed, playerX, playerZ, reducedMotion) {
+    update(elapsed, playerX, playerZ, night, reducedMotion) {
+      uNight.value = night;
       if (!reducedMotion) {
         pennantPivot.rotation.y = Math.sin(elapsed * 2.4) * 0.22;
       }
@@ -160,8 +128,10 @@ export function createHideSeekProps(
       }
     },
     dispose() {
-      for (const g of geometries) g.dispose();
-      for (const m of materials) m.dispose();
+      disposed = true;
+      placeholder.dispose();
+      finish.dispose();
+      disposeObjectTree(root);
     },
   };
 }

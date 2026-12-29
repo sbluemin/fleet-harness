@@ -4,8 +4,6 @@ import {
   BufferGeometry,
   CanvasTexture,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
   DoubleSide,
   Group,
   InstancedMesh,
@@ -16,35 +14,21 @@ import {
   PlaneGeometry,
   Points,
   PointsMaterial,
-  RingGeometry,
-  SphereGeometry,
   SRGBColorSpace,
   Vector3,
 } from "three";
-import { createPaintKit, type PaintKit } from "../../engine/regions/harbor/harbor-paint.js";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import { BOAT_WATER_Y } from "./boat-navigation.js";
 import type { WetlandBoatState } from "./boat-physics.js";
 
 /**
- * 습지 나룻배 3D 모델 & 수면 잔물결 & 초롱불 반딧불 이펙트 (0-GC, 드로우 콜 ~6개).
+ * 습지 나룻배 모델 & 수면 잔물결 & 초롱불 반딧불 이펙트.
  *
- * - `wetland/boardwalk.ts`의 기존 정박 나룻배 외형(어두운 용골·붉은 삼나무 선체·청록 뱃전·
- *   두 개의 나무 벤치)을 그대로 이어받고, 뱃머리 초롱불·관절형 쌍노·정박 밧줄(정박 시만 표시)·
- *   이동 그림자·물결 파문·밤 초롱불 반딧불을 더했다.
- * - 표준 재질만 써서 셰이더 추가 컴파일을 일으키지 않고, 밤이 아닐 때는 반딧불 드로우를 끈다.
+ * - 선체·노·밧줄·초롱은 `boat.glb.gz`에 있고, 원점과 움직이는 축은 여기서 정한다(+Z가 뱃머리).
+ * - 정박 밧줄은 정박 중에만 보이고, 밤이 아닐 때는 반딧불 드로우를 끈다.
  */
-
-const BEAM = 0x733e27;
-const HULL_WOOD = 0x99502c;
-const TEAL = 0x167879;
-const ROOF = 0x234c70;
-const GOLD = 0xffb647;
-const THWART_WOOD = 0xe4a35a;
-const CUSHION_CLOTH = 0xd66b41;
-const OAR_SHAFT = 0xf2be73;
-const OAR_BLADE = 0xf5b650;
-const ROPE_COLOR = 0xf6cb81;
-const LANTERN_AMBER = 0xff9d33;
 
 const WAKE_RING_COUNT = 6;
 const FIREFLY_COUNT = 20;
@@ -67,78 +51,6 @@ export interface WetlandBoatMeshRig {
   dispose(): void;
 }
 
-function stripPaintKitGeometry(kit: PaintKit): BufferGeometry {
-  const geometry = kit.build();
-  geometry.deleteAttribute("aFx");
-  return geometry;
-}
-
-function buildHullGeometry(): BufferGeometry {
-  const kit = createPaintKit();
-  // 기존 boardwalk.ts ferry는 ±x 축으로 길다. -PI/2 회전해 +Z가 뱃머리(bow)가 되게 맞춘다.
-  kit.frame(0, 0, 0, -Math.PI / 2, () => {
-    const beam = (u: number): number => 1.32 * (1 - (u / 4.1) ** 2);
-    for (let i = 0; i < 16; i += 1) {
-      const u = (i - 7.5) * 0.5;
-      const rise = 0.034 * u * u;
-      kit.box(BEAM, [u, rise + 0.03, 0], [0.52, 0.32, beam(u) * 1.6], [0, 0, 0.068 * u]);
-      for (const side of [-1, 1] as const) {
-        const yaw = Math.atan(side * 0.157 * u);
-        kit.box(
-          HULL_WOOD,
-          [u, 0.35 + rise, side * beam(u) * 0.88],
-          [0.64, 0.82, 0.22],
-          [side * 0.27, yaw, 0.068 * u],
-        );
-        kit.box(
-          TEAL,
-          [u, 0.76 + rise, side * beam(u)],
-          [0.63, 0.14, 0.24],
-          [0, yaw, 0.068 * u],
-        );
-      }
-    }
-    // 앞·뒤 벤치 + 가운데 노 젓는 좌석과 쿠션
-    for (const s of [-1, 1] as const) {
-      kit.box(THWART_WOOD, [s * 1.55, 0.64, 0], [0.58, 0.12, 2.08]);
-    }
-    kit.box(THWART_WOOD, [-0.32, 0.62, 0], [0.72, 0.12, 2.38]);
-    kit.box(CUSHION_CLOTH, [-0.32, 0.71, 0], [0.52, 0.07, 0.86]);
-    kit.box(GOLD, [-0.32, 0.72, 0], [0.56, 0.03, 0.9]);
-
-    // 좌우 놋쇠 노걸이 핀
-    for (const side of [-1, 1] as const) {
-      kit.cylinder(GOLD, [0.05, 0.86, side * 1.28], 0.045, 0.055, 0.18, 6);
-    }
-
-    // 뱃머리 초롱불 걸이 나무대 (+x가 회전 후 +Z 뱃머리)
-    kit.rod(BEAM, [3.05, 0.84, 0], [3.48, 2.18, 0], 0.065, 6);
-    kit.rod(BEAM, [3.48, 2.18, 0], [3.92, 2.08, 0], 0.052, 6);
-    kit.ball(GOLD, [3.92, 2.08, 0], [0.12, 0.12, 0.12], 6);
-  });
-  return stripPaintKitGeometry(kit);
-}
-
-function buildMooringRopesGeometry(): BufferGeometry {
-  const kit = createPaintKit();
-  // 정박 시 뱃머리가 -u(서쪽)를 향하므로, +v 부두(선체 기준 우현 -X) 쪽 말뚝으로 밧줄을 맨다.
-  kit.frame(0, 0, 0, -Math.PI / 2, () => {
-    for (const s of [-1, 1] as const) {
-      kit.rod(ROPE_COLOR, [s * 3.0, 1.0, 0.6], [s * 2.8, 1.48, 2.16], 0.055, 5);
-    }
-  });
-  return stripPaintKitGeometry(kit);
-}
-
-function buildOarGeometry(sideSign: 1 | -1): BufferGeometry {
-  const kit = createPaintKit();
-  // 노걸이 피벗(0, 0, 0) 기준으로 안쪽 손잡이(-sideSign * 0.85) ~ 바깥 물갈퀴(+sideSign * 2.15)
-  kit.rod(OAR_SHAFT, [-sideSign * 0.82, 0, 0], [sideSign * 1.82, 0, 0], 0.052, 6);
-  kit.box(OAR_BLADE, [sideSign * 2.18, 0, 0], [0.84, 0.07, 0.28]);
-  kit.cylinder(BEAM, [-sideSign * 0.82, 0, 0], 0.06, 0.06, 0.14, 6, [0, 0, Math.PI / 2]);
-  return stripPaintKitGeometry(kit);
-}
-
 function createSoftGlowTexture(): CanvasTexture {
   const size = 64;
   const canvas = document.createElement("canvas");
@@ -157,6 +69,26 @@ function createSoftGlowTexture(): CanvasTexture {
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.needsUpdate = true;
+  return texture;
+}
+
+/** 배가 지나간 자리에 번지는 부드러운 물결. */
+function createRippleTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const ring = ctx.createRadialGradient(64, 64, 32, 64, 64, 63);
+    ring.addColorStop(0, "rgba(255, 255, 255, 0)");
+    ring.addColorStop(0.3, "rgba(255, 255, 255, 0.3)");
+    ring.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
+    ring.addColorStop(0.78, "rgba(255, 255, 255, 1)");
+    ring.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = ring;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
   return texture;
 }
 
@@ -210,40 +142,21 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   boatGroup.name = "wetland-boat-vessel";
   root.add(boatGroup);
 
-  const woodMaterial = new MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.04,
-  });
+  const uNight = { value: 0 };
+  const uSnow = { value: 0 };
+  const paint = createSpringsFinish({ uNight, uSnow });
 
-  // 1) 선체 메시 (1 draw call)
-  const hullGeo = buildHullGeometry();
-  const hullMesh = new Mesh(hullGeo, woodMaterial);
-  hullMesh.castShadow = true;
-  hullMesh.receiveShadow = true;
-  boatGroup.add(hullMesh);
-
-  // 2) 정박 밧줄 (정박 중에만 표시)
-  const ropeGeo = buildMooringRopesGeometry();
-  const ropeMesh = new Mesh(ropeGeo, woodMaterial);
-  ropeMesh.castShadow = false;
-  boatGroup.add(ropeMesh);
+  // 1) 선체, 2) 정박 밧줄 (정박 중에만 표시)
+  const ropeGroup = new Group();
+  boatGroup.add(ropeGroup);
 
   // 3) 관절형 좌·우 노 (port = +X, starboard = -X)
   const leftOarPivot = new Group();
   leftOarPivot.position.set(1.26, 0.86, 0.05);
-  const leftOarGeo = buildOarGeometry(1);
-  const leftOarMesh = new Mesh(leftOarGeo, woodMaterial);
-  leftOarMesh.castShadow = true;
-  leftOarPivot.add(leftOarMesh);
   boatGroup.add(leftOarPivot);
 
   const rightOarPivot = new Group();
   rightOarPivot.position.set(-1.26, 0.86, 0.05);
-  const rightOarGeo = buildOarGeometry(-1);
-  const rightOarMesh = new Mesh(rightOarGeo, woodMaterial);
-  rightOarMesh.castShadow = true;
-  rightOarPivot.add(rightOarMesh);
   boatGroup.add(rightOarPivot);
 
   // 4) 뱃머리 흔들리는 초롱불 + 밤 글로우 헤일로
@@ -251,29 +164,34 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   lanternPivot.position.set(0, 2.08, 3.92);
   boatGroup.add(lanternPivot);
 
-  const cordGeo = new CylinderGeometry(0.018, 0.018, 0.24, 5);
-  const cordMat = new MeshStandardMaterial({ color: BEAM, roughness: 0.85 });
-  const cordMesh = new Mesh(cordGeo, cordMat);
-  cordMesh.position.y = -0.12;
-  lanternPivot.add(cordMesh);
-
-  const capGeo = new ConeGeometry(0.24, 0.16, 7);
-  const capMat = new MeshStandardMaterial({ color: ROOF, roughness: 0.65 });
-  const capMesh = new Mesh(capGeo, capMat);
-  capMesh.position.y = -0.26;
-  lanternPivot.add(capMesh);
-
-  const lanternBulbGeo = new SphereGeometry(0.21, 9, 7);
-  lanternBulbGeo.scale(0.95, 1.24, 0.95);
   const lanternBulbMat = new MeshStandardMaterial({
-    color: LANTERN_AMBER,
+    vertexColors: true,
     emissive: new Color(0xff841c),
     emissiveIntensity: 0.55,
-    roughness: 0.35,
+    roughness: 0.6,
   });
-  const lanternBulbMesh = new Mesh(lanternBulbGeo, lanternBulbMat);
-  lanternBulbMesh.position.y = -0.5;
-  lanternPivot.add(lanternBulbMesh);
+
+  let disposed = false;
+  void loadNavalModel(new URL("./boat.glb.gz", import.meta.url)).then(({ scene }) => {
+    if (disposed) return disposeObjectTree(scene);
+    const pick = (name: string): Mesh => {
+      const mesh = scene.getObjectByName(name);
+      if (!(mesh instanceof Mesh)) throw new Error(`Missing marsh boat mesh: ${name}`);
+      (mesh.material as MeshStandardMaterial).dispose();
+      mesh.material = name === "Paper" ? lanternBulbMat : paint;
+      mesh.castShadow = name !== "Paper" && name !== "Rope";
+      mesh.receiveShadow = name !== "Paper";
+      return mesh;
+    };
+    const oar = pick("Oar");
+    const mirrored = oar.clone();
+    mirrored.rotation.y = Math.PI;
+    leftOarPivot.add(oar);
+    rightOarPivot.add(mirrored);
+    ropeGroup.add(pick("Rope"));
+    lanternPivot.add(pick("Lantern"), pick("Paper"));
+    boatGroup.add(pick("Hull"));
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the marsh boat", error));
 
   const glowTex = createSoftGlowTexture();
   const haloGeo = new PlaneGeometry(2.8, 2.8);
@@ -308,9 +226,11 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   root.add(shadowMesh);
 
   // 6) 풀링 수면 파문 링 (1 InstancedMesh draw call)
-  const wakeGeo = new RingGeometry(0.76, 1.0, 22);
+  const wakeGeo = new PlaneGeometry(2.1, 2.1);
   wakeGeo.rotateX(-Math.PI / 2);
+  const wakeTex = createRippleTexture();
   const wakeMat = new MeshBasicMaterial({
+    map: wakeTex,
     color: 0xdff8ff,
     transparent: true,
     opacity: 0.34,
@@ -408,7 +328,9 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
       // 선체 배치 & 흔들림
       boatGroup.position.set(state.x, state.y, state.z);
       boatGroup.rotation.set(state.pitch, state.yaw, state.roll, "YXZ");
-      ropeMesh.visible = state.moored;
+      ropeGroup.visible = state.moored;
+      uNight.value = night;
+      uSnow.value = snow;
 
       // 그림자 동기화
       shadowMesh.position.set(state.x, BOAT_WATER_Y + 0.014, state.z);
@@ -504,21 +426,14 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
       }
     },
     dispose() {
-      hullGeo.dispose();
-      ropeGeo.dispose();
-      leftOarGeo.dispose();
-      rightOarGeo.dispose();
-      cordGeo.dispose();
-      capGeo.dispose();
-      lanternBulbGeo.dispose();
+      disposed = true;
+      disposeObjectTree(boatGroup);
       haloGeo.dispose();
       shadowGeo.dispose();
       wakeGeo.dispose();
       fireflyGeo.dispose();
 
-      woodMaterial.dispose();
-      cordMat.dispose();
-      capMat.dispose();
+      paint.dispose();
       lanternBulbMat.dispose();
       haloMat.dispose();
       shadowMat.dispose();
@@ -526,6 +441,7 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
       fireflyMat.dispose();
 
       glowTex.dispose();
+      wakeTex.dispose();
       shadowTex.dispose();
       fireflyTex.dispose();
     },

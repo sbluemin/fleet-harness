@@ -1,10 +1,9 @@
 import {
-  BoxGeometry,
   CircleGeometry,
   Color,
-  CylinderGeometry,
   Group,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   Object3D,
@@ -13,11 +12,13 @@ import {
   SphereGeometry,
   Vector3,
 } from "three";
+import { disposeObjectTree } from "../../engine/instanced-buckets.js";
+import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import type { RegionPlacement } from "../../engine/regions/region-contract.js";
+import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
 import { POOLS, random } from "../../engine/regions/springs/springs-layout.js";
 import {
   BATH_POOL_SPOTS,
-  BATH_SALTS,
   BATH_SALT_BY_SLUG,
   BATH_SALT_DURATION_SEC,
   BATH_SALT_FADE_IN_SEC,
@@ -103,83 +104,29 @@ export function getActiveBathPoolSnapshot(poolIndex: number): ActiveBathPoolSnap
   };
 }
 
-function createInstancedSaltTrays(
+/** 입욕제 진열대. 병의 색은 `BATH_SALTS` 순서대로 모델에 칠해 두었다. */
+function createSaltRacks(
   placement: RegionPlacement,
   getGroundHeight: (x: number, z: number) => number,
-  geometries: { dispose(): void }[],
-  materials: { dispose(): void }[],
+  uNight: { value: number },
+  isDisposed: () => boolean,
 ): Group {
   const group = new Group();
-  const spotCount = BATH_POOL_SPOTS.length;
-  const totalJars = spotCount * BATH_SALTS.length;
-
-  const woodMat = new MeshStandardMaterial({ color: 0x8f5b34, roughness: 0.78 });
-  const corkMat = new MeshStandardMaterial({ color: 0xd9b37c, roughness: 0.85 });
-  const jarMat = new MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xffe8c8,
-    emissiveIntensity: 0.12,
-    roughness: 0.28,
-  });
-  materials.push(woodMat, corkMat, jarMat);
-
-  const standGeo = new BoxGeometry(0.94, 0.52, 0.44);
-  const trayGeo = new BoxGeometry(1.02, 0.08, 0.52);
-  const jarGeo = new CylinderGeometry(0.075, 0.085, 0.22, 10);
-  const lidGeo = new CylinderGeometry(0.055, 0.06, 0.055, 8);
-  geometries.push(standGeo, trayGeo, jarGeo, lidGeo);
-
-  const standInst = new InstancedMesh(standGeo, woodMat, spotCount);
-  standInst.castShadow = true;
-  standInst.frustumCulled = false;
-  const trayInst = new InstancedMesh(trayGeo, woodMat, spotCount);
-  trayInst.frustumCulled = false;
-  const jarInst = new InstancedMesh(jarGeo, jarMat, totalJars);
-  jarInst.frustumCulled = false;
-  const lidInst = new InstancedMesh(lidGeo, corkMat, totalJars);
-  lidInst.frustumCulled = false;
-
-  const dummy = new Object3D();
-  const color = new Color();
-  let jarIdx = 0;
-
-  BATH_POOL_SPOTS.forEach((spot, sIdx) => {
-    const wx = placement.x + spot.lx;
-    const wz = placement.z + spot.lz;
-    const wy = getGroundHeight(wx, wz);
-
-    dummy.position.set(wx, wy + 0.26, wz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    standInst.setMatrixAt(sIdx, dummy.matrix);
-
-    dummy.position.set(wx, wy + 0.54, wz);
-    dummy.updateMatrix();
-    trayInst.setMatrixAt(sIdx, dummy.matrix);
-
-    BATH_SALTS.forEach((salt, i) => {
-      const xOffset = (i - 2) * 0.18;
-      dummy.position.set(wx + xOffset, wy + 0.69, wz);
-      dummy.updateMatrix();
-      jarInst.setMatrixAt(jarIdx, dummy.matrix);
-      color.setHex(salt.burstHex);
-      jarInst.setColorAt(jarIdx, color);
-
-      dummy.position.set(wx + xOffset, wy + 0.82, wz);
-      dummy.updateMatrix();
-      lidInst.setMatrixAt(jarIdx, dummy.matrix);
-      jarIdx += 1;
+  void loadNavalModel(new URL("./salt-rack.glb.gz", import.meta.url)).then(({ scene }) => {
+    const rack = scene.getObjectByName("Rack");
+    if (isDisposed() || !(rack instanceof Mesh)) return disposeObjectTree(scene);
+    (rack.material as MeshStandardMaterial).dispose();
+    const racks = new InstancedMesh(rack.geometry, createSpringsFinish({ uNight }), BATH_POOL_SPOTS.length);
+    const at = new Matrix4();
+    BATH_POOL_SPOTS.forEach((spot, i) => {
+      const x = placement.x + spot.lx;
+      const z = placement.z + spot.lz;
+      racks.setMatrixAt(i, at.makeTranslation(x, getGroundHeight(x, z), z));
     });
-  });
-
-  standInst.instanceMatrix.needsUpdate = true;
-  trayInst.instanceMatrix.needsUpdate = true;
-  jarInst.instanceMatrix.needsUpdate = true;
-  if (jarInst.instanceColor) jarInst.instanceColor.needsUpdate = true;
-  lidInst.instanceMatrix.needsUpdate = true;
-
-  group.add(standInst, trayInst, jarInst, lidInst);
+    racks.computeBoundingSphere();
+    racks.castShadow = racks.receiveShadow = true;
+    group.add(racks);
+  }).catch((error: unknown) => console.warn("[the-world] Failed to load the bath salt racks", error));
   return group;
 }
 
@@ -319,8 +266,10 @@ export function createBathSaltsStage(ctx: BathSaltsStageHostContext): BathSaltsS
   const ownedGeometries: { dispose(): void }[] = [];
   const ownedMaterials: { dispose(): void }[] = [];
 
-  // 3개 탕 옆 입욕제 선반 소품 배치 (InstancedMesh 4개로 통합)
-  root.add(createInstancedSaltTrays(placement, ctx.getGroundHeight, ownedGeometries, ownedMaterials));
+  const uNight = { value: 0 };
+  let disposed = false;
+  const racks = createSaltRacks(placement, ctx.getGroundHeight, uNight, () => disposed);
+  root.add(racks);
 
   const steamPlaneGeo = new PlaneGeometry(1, 1);
   const bubbleGeo = new SphereGeometry(0.14, 8, 6);
@@ -461,6 +410,7 @@ export function createBathSaltsStage(ctx: BathSaltsStageHostContext): BathSaltsS
       const dz = frame.cameraZ - placement.z;
       const inRange = dx * dx + dz * dz <= SPRINGS_CULL_DIST_SQ;
       root.visible = inRange;
+      uNight.value = frame.night;
 
       const reduced = ctx.isReducedMotion();
       const nowMs = Date.now();
@@ -546,6 +496,8 @@ export function createBathSaltsStage(ctx: BathSaltsStageHostContext): BathSaltsS
       applyMixedColorToPool(state, mixBathSaltColors(finalSlugs));
     },
     dispose() {
+      disposed = true;
+      disposeObjectTree(racks);
       activePoolSnapshots.clear();
       for (const geo of ownedGeometries) geo.dispose();
       for (const mat of ownedMaterials) mat.dispose();
