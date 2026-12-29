@@ -13,6 +13,7 @@ type TreeId =
 interface TreeParts {
   readonly trunk: BufferGeometry;
   readonly crown?: BufferGeometry | undefined;
+  readonly alpineBroadCrown?: BufferGeometry | undefined;
 }
 
 const urls = import.meta.glob<string>("../../assets/models/regions/region-tree-*.glb", {
@@ -21,7 +22,7 @@ const urls = import.meta.glob<string>("../../assets/models/regions/region-tree-*
 const loader = new GLTFLoader();
 const cache = new Map<TreeId, TreeParts | Promise<TreeParts | null>>();
 
-// Blender에서 원점과 변환을 적용한 단일 Trunk와 선택적 Crown만 내보낸다.
+// Blender에서 원점과 변환을 적용한 Trunk와 선택적 Crown을 읽는다. 고산의 둥근 전나무만 별도 CrownB를 쓴다.
 function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
   const cached = cache.get(id);
   if (cached) return cached;
@@ -31,8 +32,10 @@ function loadTree(id: TreeId): TreeParts | Promise<TreeParts | null> {
     const trunk = scene.getObjectByName("Trunk");
     const crown = scene.getObjectByName("Crown");
     if (!(trunk instanceof Mesh)) throw new Error(`Missing Trunk in ${id}`);
+    const broad = id.startsWith("alpine-spruce-") ? scene.getObjectByName("CrownB") : undefined;
     const parts: TreeParts = {
       trunk: markSharedGeometry(trunk.geometry),
+      alpineBroadCrown: broad instanceof Mesh ? markSharedGeometry(broad.geometry) : undefined,
       crown: crown instanceof Mesh ? markSharedGeometry(crown.geometry) : undefined,
     };
     cache.set(id, parts);

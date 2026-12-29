@@ -357,29 +357,41 @@ function sprucePose(tree: (typeof ALPINE_TREES)[number], y: number): Matrix4 {
 }
 
 function spruceBatch(root: Group, id: "a" | "b" | "far", materials: ReturnType<typeof treeMaterials>) {
-  const poses: Matrix4[] = [];
-  const meshes: InstancedMesh[] = [];
+  const trunks: Matrix4[] = [];
+  const tall: Matrix4[] = [];
+  const broad: Matrix4[] = [];
+  const meshes: { mesh: InstancedMesh; poses: Matrix4[] }[] = [];
   function upload() {
-    for (const mesh of meshes) {
+    for (const { mesh, poses } of meshes) {
       mesh.count = poses.length;
       for (let i = 0; i < poses.length; i++) mesh.setMatrixAt(i, poses[i]!);
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
   }
-  withTree(root, `alpine-spruce-${id}`, ({ trunk, crown }) => {
-    for (const geometry of [trunk, crown]) {
+  withTree(root, `alpine-spruce-${id}`, ({ trunk, crown, alpineBroadCrown }) => {
+    // 두 수형은 줄기를 공유하고, 눈이 덮이지 않은 가지와 눈의 양이 다르다.
+    for (const [geometry, poses] of [[trunk, trunks], [crown, tall], [alpineBroadCrown, broad]] as const) {
       if (!geometry) continue;
       const mesh = new InstancedMesh(geometry, geometry === trunk ? materials.bark : materials.crown, ALPINE_TREES.length);
       mesh.castShadow = id !== "far";
       mesh.receiveShadow = true;
       root.add(freeze(mesh));
-      meshes.push(mesh);
+      meshes.push({ mesh, poses });
     }
     // 첫 거리 계산보다 모델이 늦게 도착해도 현재 배치를 바로 그린다.
     upload();
   });
-  return { poses, upload };
+  return {
+    add(pose: Matrix4, variant: number) {
+      trunks.push(pose);
+      (variant === 0 ? tall : broad).push(pose);
+    },
+    clear() {
+      trunks.length = tall.length = broad.length = 0;
+    },
+    upload,
+  };
 }
 
 export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFrame) => void {
@@ -389,7 +401,7 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
   const trees = ALPINE_TREES.map((tree) => {
     const { x, z } = tree;
     const y = ctx.groundHeight(x, z) - 0.25;
-    return { x, y, z, pose: sprucePose(tree, y), level: 2 };
+    return { x, y, z, variant: tree.variant, pose: sprucePose(tree, y), level: 2 };
   });
 
   // 경계에서 앞뒤로 걸을 때 수관이 깜빡이지 않게 한다. 소속이 바뀔 때만 버퍼를 갱신한다.
@@ -409,8 +421,8 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
     }
     if (!dirty) return;
     dirty = false;
-    for (const batch of batches) batch.poses.length = 0;
-    for (const tree of trees) batches[tree.level]!.poses.push(tree.pose);
+    for (const batch of batches) batch.clear();
+    for (const tree of trees) batches[tree.level]!.add(tree.pose, tree.variant);
     for (const batch of batches) batch.upload();
   };
 }
@@ -435,7 +447,7 @@ export function addFarTrees(root: Group, ctx: RegionStageContext): Group {
   const spruces = new Group();
   const batch = spruceBatch(spruces, "far", treeMaterials(ctx));
   for (const [i, tree] of ALPINE_TREES.entries()) {
-    if (i % 3 === 0) batch.poses.push(sprucePose(tree, ctx.groundHeight(tree.x, tree.z) - 0.25));
+    if (i % 3 === 0) batch.add(sprucePose(tree, ctx.groundHeight(tree.x, tree.z) - 0.25), tree.variant);
   }
   batch.upload();
   root.add(spruces);
