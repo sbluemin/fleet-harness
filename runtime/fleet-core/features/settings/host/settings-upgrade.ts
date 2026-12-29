@@ -16,10 +16,14 @@ const object = (value: unknown): Fields | undefined => typeof value === "object"
 export interface ConsoleSettingsUpgrade {
   /** 새 모양의 설정. 저장할 것이 없으면 받은 값 그대로다. */
   readonly settings: Fields | undefined;
-  /** 설정에 섞여 있던 화면 배치. */
-  readonly sidebar?: Fields;
-  readonly fleetSidebar?: unknown;
   readonly adoptedFleetAgent: boolean;
+}
+
+/** 옛 설정에 섞여 있던 화면 배치. */
+export function layoutInConsoleSettings(raw: Fields | undefined): { readonly sidebar?: Fields; readonly fleetSidebar?: unknown } {
+  if (raw?.version !== 1) return {};
+  const sidebar = { ...(Array.isArray(raw.commodoreOrder) ? { order: raw.commodoreOrder } : {}), ...object(raw.commodoreSidebar) };
+  return { ...(Object.keys(sidebar).length > 0 ? { sidebar } : {}), ...(raw.unifiedSidebar !== undefined ? { fleetSidebar: raw.unifiedSidebar } : {}) };
 }
 
 /** 옛 `settings.json`을 지금 모양으로 바꾼다. `core/host/bootstrap/data-upgrade.ts`만 부르고, 그 파일과 함께 지운다. */
@@ -34,7 +38,7 @@ export function upgradeConsoleSettings(raw: Fields | undefined, sources: {
   const adoptedFleetAgent = raw?.agent === undefined && Object.keys(fleetAgent).length > 0;
   if (!raw && !adoptedFleetAgent) return { settings: undefined, adoptedFleetAgent };
 
-  const { commodoreOrder, commodoreSidebar, unifiedSidebar, plugins, ...rest } = raw ?? {};
+  const { plugins, ...rest } = raw ?? {};
   const { reduceMotion, calmAvatars, uiFont, ...general } = object(rest.general) ?? {};
   const experiments = object(general.experiments);
   const upgraded = sanitizeConsoleSettingsData({
@@ -54,12 +58,7 @@ export function upgradeConsoleSettings(raw: Fields | undefined, sources: {
   // 옛 모양을 바꾸는 김에 한 번만 거른다. 기동마다 거르면 퇴역한 안내를 아직 가진 옛 앱에서 같은 안내가 계속 다시 뜬다.
   const settings = (seen && !isDeepStrictEqual(upgraded, raw)
     ? { ...upgraded, general: { ...upgraded.general, seenFeatureTours: seen.filter((key) => (SEEN_GUIDE_KEYS as readonly string[]).includes(key)) } } : upgraded) as unknown as Fields;
-  const sidebar = { ...(Array.isArray(commodoreOrder) ? { order: commodoreOrder } : {}), ...object(commodoreSidebar) };
-  return {
-    settings, adoptedFleetAgent,
-    ...(Object.keys(sidebar).length > 0 ? { sidebar } : {}),
-    ...(unifiedSidebar !== undefined ? { fleetSidebar: unifiedSidebar } : {}),
-  };
+  return { settings, adoptedFleetAgent };
 }
 
 /** 바인드 주소 하나만 두던 원격 접속 설정. 듣던 포트는 리스너의 기록에 있다. */

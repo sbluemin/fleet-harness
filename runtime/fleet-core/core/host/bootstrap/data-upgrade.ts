@@ -6,7 +6,7 @@ import { ensureSafeDirectory, writeAtomicSync } from "@fleet-console/infra";
 import { CONSOLE_DATA_DIRECTORIES, CONSOLE_DATA_FILES, type ConsoleDataFile } from "@fleet-console/protocol/lifecycle/console-data";
 import { RETIRED_CONSOLE_FILES } from "@fleet-console/protocol/lifecycle/console-data-retired";
 
-import { upgradeConsoleSettings } from "../../../features/settings/host/settings-upgrade.js";
+import { layoutInConsoleSettings, upgradeConsoleSettings } from "../../../features/settings/host/settings-upgrade.js";
 
 /**
  * 옛 구조의 Console 데이터를 `console-data.ts`의 자리로 한 번 옮긴다. 이 파일, `console-data-retired.ts`,
@@ -35,7 +35,7 @@ export function upgradeConsoleData(options: {
     const [from, to] = [path.join(options.fleetDataDir, "workspaces"), path.join(dir, "workspaces")];
     if (isDirectory(from) && !stat(to)) rename(from, to);
   });
-  attempt("conversation-workbench.json", composeLayoutAndSettings(dir, roots[1]));
+  attempt("settings.json", composeLayout(dir, roots[1]));
   attempt("errors.jsonl", () => moveLog(dir));
   attempt("avatars.json", () => renameAvatarKeys(path.join(dir, "avatars.json")));
   for (const { from, to } of RETIRED_CONSOLE_FILES) for (const root of roots) {
@@ -64,36 +64,36 @@ export function retiredFileInUse(dir: string, name: ConsoleDataFile): string | n
 }
 
 /**
- * 화면 배치는 두 파일에 나뉘어 있었다. 합친 것을 먼저 쓰고, 설정에서 옛 항목을 뺀 뒤, 옛 파일을 지우는 일을 돌려준다.
+ * 화면 배치는 설정과 대화 배치 두 파일에 나뉘어 있었다. 합친 것을 저장한 뒤, 설정에서 옛 항목을 빼고 옛 파일을 지우는 일을 돌려준다.
  *
- * 이 단계의 실패만 기동을 멈춘다. 그대로 켜면 이번 실행이 빈 배치와 옛 항목이 빠진 설정을 저장해, 다음 기동이 이을 원본이 없어진다.
+ * 옛 배치를 읽지 못하거나 합친 것을 저장하지 못하면 기동을 멈춘다. 그대로 켜면 이번 실행이 빈 배치를 저장하고, 다음 기동은 그것이
+ * 이긴 줄 알고 옛 배치를 지운다. 돌려준 일은 실패해도 잃는 배치가 없어 다음 기동이 잇는다.
  */
-function composeLayoutAndSettings(dir: string, fleetRoot: string | undefined): () => void {
+function composeLayout(dir: string, fleetRoot: string | undefined): () => void {
   const settingsFile = path.join(dir, CONSOLE_DATA_FILES.settings);
   const workbenchFile = path.join(dir, CONSOLE_DATA_FILES.workbench);
   const conversationFile = path.join(dir, "conversation-workbench.json");
-  const fleetSettingsFile = fleetRoot ? path.join(fleetRoot, "settings.json") : undefined;
   try {
-    return patiently(() => {
+    if (!stat(workbenchFile)) patiently(() => {
       const settings = readObject(settingsFile);
       const conversations = object(readObject(conversationFile)?.layouts);
-      const { settings: next, sidebar, fleetSidebar, adoptedFleetAgent } = upgradeConsoleSettings(settings, {
-        remoteListener: readObject(path.join(dir, CONSOLE_DATA_DIRECTORIES.remote, "listener.json")),
-        fleetAgentOptions: fleetSettingsFile ? readObject(fleetSettingsFile) : undefined,
-      });
-      if (!stat(workbenchFile) && (settings || conversations)) {
-        write(workbenchFile, { version: 1, ...(sidebar ? { sidebar } : {}), ...(fleetSidebar ? { fleetSidebar } : {}), ...(conversations ? { conversations } : {}) });
-      }
-      if (next && !isDeepStrictEqual(next, settings)) write(settingsFile, next);
-      return () => {
-        if (adoptedFleetAgent) removeFile(fleetSettingsFile!);
-        if (stat(workbenchFile)) removeFile(conversationFile);
-        if (!stat(conversationFile)) clearLeftovers(conversationFile, workbenchFile);
-      };
+      if (settings || conversations) write(workbenchFile, { version: 1, ...layoutInConsoleSettings(settings), ...(conversations ? { conversations } : {}) });
     });
   } catch (error) {
-    throw new Error(`Console settings and layout could not be upgraded (${(error as NodeJS.ErrnoException).code ?? "failed"}). The original files are kept; start Console again to retry.`);
+    throw new Error(`The saved screen layout could not be upgraded (${(error as NodeJS.ErrnoException).code ?? "failed"}). The original files are kept; start Console again to retry.`);
   }
+  return () => {
+    const fleetSettingsFile = fleetRoot ? path.join(fleetRoot, "settings.json") : undefined;
+    const settings = readObject(settingsFile);
+    const { settings: next, adoptedFleetAgent } = upgradeConsoleSettings(settings, {
+      remoteListener: readObject(path.join(dir, CONSOLE_DATA_DIRECTORIES.remote, "listener.json")),
+      fleetAgentOptions: fleetSettingsFile ? readObject(fleetSettingsFile) : undefined,
+    });
+    if (next && !isDeepStrictEqual(next, settings)) patiently(() => write(settingsFile, next));
+    if (adoptedFleetAgent) removeFile(fleetSettingsFile!);
+    if (stat(workbenchFile)) removeFile(conversationFile);
+    if (!stat(conversationFile)) clearLeftovers(conversationFile, workbenchFile);
+  };
 }
 
 /** 목표를 `operation`이라 부르던 시절의 얼굴 키. 같은 목표의 지금 키가 있으면 그 얼굴이 이긴다. */

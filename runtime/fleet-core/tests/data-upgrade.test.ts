@@ -132,24 +132,33 @@ describe("console data upgrade", () => {
     expect(paths.file("modelAuth")).toBe(path.join(h.dir, "models", "auth.json"));
   });
 
-  it("stops the start instead of running without the layout when the layout cannot be saved", () => {
-    const h = oldConsole();
-    const before = files(h.dir).map((file) => [file, h.read(file)]);
+  it("stops the start when the layout cannot be saved, but not when only the settings cannot", () => {
     const { renameSync } = fs;
-    const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-      if (String(to).endsWith("workbench.json")) throw Object.assign(new Error(`${String(to)} is full`), { code: "ENOSPC" });
-      renameSync(from, to);
-    });
-    syncBuiltinESMExports();
-    let message = "";
-    try { h.upgrade(); } catch (error) { message = (error as Error).message; }
-    blocked.mockRestore();
-    syncBuiltinESMExports();
+    const upgradeWithout = (h: ReturnType<typeof oldConsole>, name: string): string => {
+      const blocked = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (path.basename(String(to)) === name) throw Object.assign(new Error(`${String(to)} is full`), { code: "ENOSPC" });
+        renameSync(from, to);
+      });
+      syncBuiltinESMExports();
+      try { h.upgrade(); return ""; } catch (error) { return (error as Error).message; } finally { blocked.mockRestore(); syncBuiltinESMExports(); }
+    };
+    const stopped = oldConsole();
+    const before = files(stopped.dir).map((file) => [file, stopped.read(file)]);
+    const message = upgradeWithout(stopped, "workbench.json");
     expect(message).toContain("ENOSPC");
-    expect(message).not.toContain(h.dir);
-    expect(files(h.dir).map((file) => [file, h.read(file)])).toEqual(before);
-    h.upgrade();
-    expectUpgraded(h);
+    expect(message).not.toContain(stopped.dir);
+    expect(files(stopped.dir).map((file) => [file, stopped.read(file)])).toEqual(before);
+    stopped.upgrade();
+    expectUpgraded(stopped);
+
+    // 모델 설정도 이름이 settings.json이라 함께 막힌다. 둘 다 옛 자리의 것을 쓰며 켜진다.
+    const started = oldConsole();
+    expect(upgradeWithout(started, "settings.json")).toBe("");
+    expect(createWorkbenchStore(() => path.join(started.dir, "workbench.json")).load().sidebar.order).toEqual([B, A]);
+    expect(JSON.parse(started.read("settings.json"))).toEqual(oldSettings);
+    expect(fs.existsSync(path.join(started.dir, "conversation-workbench.json"))).toBe(true);
+    started.upgrade();
+    expectUpgraded(started);
   });
 
   it("lets the current file win after a downgrade and leaves no copy of the old one", () => {
