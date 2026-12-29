@@ -1,5 +1,6 @@
 import type { WorldChallengeTier } from "../../../shared/world-challenge.js";
 import type { WorldRideInput } from "../activity-contract.js";
+import { insideStorm } from "./storm.js";
 
 export const ANGEL_RINGS_ID = "angel-rings";
 export const SKY = { x: 112, y: 32, z: 84 };
@@ -37,6 +38,8 @@ export class RingFlight {
     this.tier = tier;
     this.course = COURSES[tier];
     this.reduced = reduced;
+    // 첫 먹구름까지 기본 속도로 3초. 그 뒤의 고리 간격과 속도는 유지한다.
+    if (tier === 3) this.distance = -15;
     this.intro = tier === 2 ? 1 + MELODY.length * 0.55 : 1.4;
   }
 
@@ -102,7 +105,7 @@ export class RingFlight {
     this.speed = input.action ? 3 : input.boost ? 18 : 12;
     this.distance += this.speed * dt;
     const storm = this.storm(this.passed);
-    if (storm && Math.hypot((this.x - storm.x) / 3.1, (this.y - storm.y) / 1.9, (this.distance - storm.distance) / 2) < 1) {
+    if (storm && insideStorm(this.x - storm.x, this.y - storm.y, storm.distance - this.distance)) {
       return this.finish("storm");
     }
     const gate = this.gate(this.passed);

@@ -4,7 +4,7 @@ import {
 } from "three";
 import type { WorldActivityEngineContext } from "../activity-contract.js";
 import { PLAZA } from "../../engine/plaza-layout.js";
-import { createAngelRings } from "../../engine/angel-ring.js";
+import { createAngelRings, createStormClouds } from "../../engine/angel-ring.js";
 import { ANGEL_RINGS_ID, SKY, type RingFlight } from "./course.js";
 
 /** 한가운데를 가리지 않도록 통과 직전 사라지는 음표와 순서 표시. */
@@ -55,6 +55,36 @@ function aureole() {
   return new Sprite(new SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
 }
 
+/** 구름 속 섬광. 동작 줄이기에서는 번개 문양만 은은하게 남긴다. */
+function lightning() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const g = canvas.getContext("2d")!;
+  const glow = g.createRadialGradient(128, 128, 0, 128, 128, 122);
+  glow.addColorStop(0, "rgba(255,239,255,0.93)");
+  glow.addColorStop(0.43, "rgba(185,149,255,0.60)");
+  glow.addColorStop(1, "rgba(149,112,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, 256, 256);
+  g.fillStyle = "#fffadd";
+  g.shadowColor = "#fff5c1";
+  g.shadowBlur = 16;
+  g.beginPath();
+  g.moveTo(148, 31);
+  g.lineTo(88, 138);
+  g.lineTo(132, 132);
+  g.lineTo(103, 218);
+  g.lineTo(177, 108);
+  g.lineTo(132, 114);
+  g.closePath();
+  g.fill();
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  const bolt = new Sprite(new SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
+  bolt.scale.setScalar(3.2);
+  return bolt;
+}
+
 export function createRingStage(ctx: WorldActivityEngineContext) {
   const root = new Group();
   root.name = "activity:angel-rings";
@@ -71,6 +101,8 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
     const rings = wings.mesh;
     rings.visible = true;
     const glow = aureole();
+    let storms: ReturnType<typeof createStormClouds> | undefined;
+    let bolt: Sprite | undefined;
     const marks = [marker(), marker()];
     const cloud = new InstancedMesh(new IcosahedronGeometry(1, 1),
       new MeshStandardMaterial({ flatShading: true, roughness: 1 }), 48);
@@ -89,6 +121,14 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
 
     function draw(s: RingFlight) {
       const { passed, tier, seconds, distance } = s;
+      if (tier === 3 && !storms) {
+        storms = createStormClouds(3);
+        storms.mesh.visible = true;
+        bolt = lightning();
+        root.add(storms.mesh, bolt);
+      }
+      if (storms) storms.mesh.count = 0;
+      if (bolt) bolt.visible = false;
       rings.count = cloud.count = 0;
       glow.visible = false;
       for (const mark of marks) mark.sprite.visible = false;
@@ -99,11 +139,19 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
         const { x, y, radius, portal } = gate;
         const z = -gate.distance;
         const storm = s.storm(i);
-        if (storm) {
-          const flash = !s.reduced && Math.sin(seconds * 3 + i) > 0.91;
-          for (const side of [-1, 1]) puff(storm.x + side * 1.65, storm.y, -storm.distance, 1.3, 0x423461);
-          puff(storm.x, storm.y + 0.3, -storm.distance, 1.84, flash ? 0x9671ca : 0x392854);
-          puff(storm.x, storm.y - 0.65, -storm.distance + 0.4, 1.2, 0x281e47);
+        if (storm && storms && bolt) {
+          const mesh = storms.mesh;
+          const flash = s.reduced ? 0 : Math.max(0, Math.sin(seconds * 3 + i)) ** 12;
+          dummy.position.set(storm.x, storm.y, -storm.distance);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(mesh.count, dummy.matrix);
+          mesh.setColorAt(mesh.count++, color.setRGB(1 + flash * 0.5, 1 + flash * 0.44, 1 + flash * 0.28));
+          if (current) {
+            bolt.visible = true;
+            bolt.position.set(storm.x, storm.y, -storm.distance + 2.04);
+            bolt.material.opacity = 0.53 + flash * 0.47;
+          }
         }
         if (portal) {
           for (const side of [-1, 1]) {
@@ -137,13 +185,17 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
           glow.material.opacity = s.reduced ? 0.85 : 0.81 + Math.sin(seconds * 4) * 0.18;
         }
       }
-      for (const mesh of [rings, cloud]) {
+      for (const mesh of [rings, cloud, storms?.mesh]) {
+        if (!mesh) continue;
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }
     }
     function dispose() {
       wings.dispose();
+      storms?.dispose();
+      bolt?.material.map?.dispose();
+      bolt?.material.dispose();
       for (const mark of marks) mark.dispose();
       glow.material.map?.dispose();
       glow.material.dispose();
