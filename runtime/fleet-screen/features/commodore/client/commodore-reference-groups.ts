@@ -8,6 +8,7 @@ import {
   subscribeFinishedObjectivesStore,
 } from "./board.js";
 import { commodoreSectionLabel, useCommodoreList } from "./commodore-list.js";
+import { useRoomCommodores } from "./taskforce/room-members.js";
 
 const MAX_COMMODORES = 3;
 const MAX_COMMANDERS = 2;
@@ -77,7 +78,10 @@ export function useReferenceGroups(
   taskforce: boolean,
   allowedIds: readonly string[] | undefined,
 ) {
-  const rows = useCommodoreList();
+  const own = useCommodoreList();
+  // 방의 성원은 다른 머신에도 산다.
+  const members = useRoomCommodores(taskforce);
+  const rows = taskforce ? members : own;
   // 목표 옆 대화도 같은 사령관에게 쓴다. 검색 중에도 다른 사령관의 보드는 읽지 않는다.
   const boardId = query !== null && !taskforce ? currentId : null;
   const { objectives } = useObjectiveTheater(boardId);
