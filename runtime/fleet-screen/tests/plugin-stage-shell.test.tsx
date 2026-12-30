@@ -652,27 +652,24 @@ describe("plugin stage shell integration", () => {
       act(() => { target!.click(); });
     };
 
-    // 1. World context: selecting commodore, commander objective, and member routes through theWorld focus ports and syncs browser space.
+    // 1. World context: selecting a commodore routes through theWorld focus ports and syncs browser space.
     act(() => { openObjectiveSearch(); });
     clickOption("Beta Commodore");
     expect(focusCommodore).toHaveBeenCalledTimes(1);
     expect(focusCommodore).toHaveBeenCalledWith(cmdBeta);
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
+    // Commanders and members are not listed, and their titles bring no Commodore row as context.
+    const optionTexts = () => Array.from(popupHost!.querySelectorAll('[role="option"]'), (el) => el.textContent ?? "");
     act(() => { openObjectiveSearch(); });
-    clickOption("Beta Camp");
-    expect(focusObjective).toHaveBeenCalledTimes(1);
-    expect(focusObjective).toHaveBeenCalledWith(cmdBeta, "obj-beta");
-    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
-    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
-
-    act(() => { openObjectiveSearch("mem-beta"); });
-    clickOption("mem-beta");
-    expect(focusObjective).toHaveBeenCalledTimes(2);
-    expect(focusObjective).toHaveBeenLastCalledWith(cmdBeta, "obj-beta");
-    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
-    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
-    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
+    expect(optionTexts().some((text) => text.includes("Beta Commodore"))).toBe(true);
+    expect(optionTexts().some((text) => text.includes("Beta Camp") || text.includes("mem-beta"))).toBe(false);
+    act(() => { closeObjectiveSearch(); });
+    for (const query of ["Beta Camp", "mem-beta"]) {
+      act(() => { openObjectiveSearch(query); });
+      expect(optionTexts()).toEqual([]);
+      act(() => { closeObjectiveSearch(); });
+    }
 
     // 2. Console context: world focus ports must not fire while console selection and browser space sync still work.
     worldActiveRef.current = false;
@@ -684,19 +681,6 @@ describe("plugin stage shell integration", () => {
     clickOption("Alpha Commodore");
     expect(focusCommodore).not.toHaveBeenCalled();
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdAlpha}` });
-
-    act(() => { openObjectiveSearch(); });
-    clickOption("Beta Camp");
-    expect(focusObjective).not.toHaveBeenCalled();
-    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
-    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
-
-    act(() => { openObjectiveSearch("mem-beta"); });
-    clickOption("mem-beta");
-    expect(focusObjective).not.toHaveBeenCalled();
-    expect(getServerConsoleState(getFleetLead()).activeObjectiveId).toBe("obj-beta");
-    expect(getServerConsoleState(getFleetLead()).nestedBodySelection["obj-beta"]).toBe("mem-beta");
-    expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
 
     // Admiral is always listed and searchable in both languages.
     act(() => { openObjectiveSearch(); });

@@ -5717,28 +5717,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   color: var(--text-primary);
 }
 
-/* 명령 행의 선행 글리프 슬롯과 같은 자리를 Objective 행에서는 그 Objective 의 아바타가 쓴다 —
-   아바타(16px)는 사이드바 칩과 같은 얼굴로 활동을 말하고, 28px 슬롯이 명령 글리프와
-   같은 정렬 계약만 진다. 아바타가 항상 서므로 제목 열이 어긋나지 않는다. */
-.objective-search-op-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--wash-hover);
-}
-
-/* CMD+K 이동 모드의 사령관 묶음 — 머리(h2) 없이 묶음 사이 가는 선만 둔다. 구분 수단은
-   아바타와 들여쓰기뿐이다: 사령관 16px / 지휘관 46px(= 사령관 이름 시작선) / 구성원 74px. */
-.objective-search-commodore-row {
-  padding-left: var(--space-4);
-}
-
 /* 사령관 행의 이름 줄 — 소속 섹션 칩이 있으면 대화창 말풍선 머리(.group-chat-name.has-section)와 같은 6px 틈으로 이름 앞에 선다. */
 .objective-search-commodore-row > .objective-search-result-text,
-.objective-search-objective-row > .objective-search-result-text,
 .objective-search-result.is-renaming > .objective-search-result-text {
   display: flex;
   align-items: center;
@@ -5790,7 +5770,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .objective-search-section-tag.is-tone-indigo { --palette-section-ink: var(--id-indigo); --palette-section-face: var(--mongle-indigo); }
 .objective-search-section-tag.is-tone-crimson { --palette-section-ink: var(--id-crimson); --palette-section-face: var(--mongle-crimson); }
 
-/* 좌측 사이드바·'@' 멘션·CMD+K가 공유하는 지휘관 컴팩트 상태 칩과 원형 진행 링. */
+/* 좌측 사이드바와 '@' 멘션이 공유하는 지휘관 컴팩트 상태 칩과 원형 진행 링. */
 .side-bar-cluster-row-status-chip {
   --compact-status-ink: color-mix(in oklab, var(--text-secondary) 75%, var(--text-primary));
   --palette-section-ink: var(--compact-status-ink);
@@ -5880,45 +5860,10 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   stroke: color-mix(in oklch, var(--positive-ink) 64%, var(--text-tertiary));
 }
 
-.objective-search-objective-row {
-  padding-left: 46px;
-}
-
-.objective-search-objective-row:not(.is-context) > .objective-search-result-text > strong {
-  font-weight: var(--weight-regular);
-  color: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
-  transition: color var(--duration-slow) var(--ease-soft);
-}
-
-.objective-search-objective-row:not(.is-context):is(:hover, .is-active) > .objective-search-result-text > strong {
-  color: var(--text-primary);
-  transition-duration: var(--duration-base);
-}
-
-.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-fraction {
-  color: color-mix(in oklch, var(--text-primary) 35%, var(--text-secondary));
-  transition-duration: var(--duration-base);
-}
-
-.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring-track {
-  stroke: color-mix(in oklch, var(--text-primary) 24%, transparent);
-  transition-duration: var(--duration-base);
-}
-
-.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring-arc {
-  stroke: var(--text-primary);
-  transition-duration: var(--duration-base), var(--duration-slow);
-}
-
-.objective-search-objective-row:is(:hover, .is-active) .objective-search-objective-progress .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
-  stroke: var(--positive-ink);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .side-bar-cluster-row-progress-static .side-bar-cluster-row-fraction,
   .side-bar-cluster-row-ring-track,
-  .side-bar-cluster-row-ring-arc,
-  .objective-search-objective-row:not(.is-context) > .objective-search-result-text > strong {
+  .side-bar-cluster-row-ring-arc {
     transition: none;
   }
 }
@@ -5936,10 +5881,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   .side-bar-cluster-row-ring.is-complete .side-bar-cluster-row-ring-arc {
     stroke: Highlight;
   }
-}
-
-.objective-search-member-row {
-  padding-left: 74px;
 }
 
 .objective-search-commodore-mark {
@@ -5976,11 +5917,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .objective-search-status.is-awaiting {
   color: var(--brass-ink);
-}
-
-/* 맥락 행과 보관 행의 이름은 흐리게 — 상태는 맞은 행에만 선다. */
-.objective-search-result.is-context > .objective-search-result-text > strong {
-  color: var(--text-tertiary);
 }
 
 .objective-search-panel-open {
@@ -6076,81 +6012,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   line-height: 1.3;
 }
 
-/* Objective 행 동작 띠 — 행 아래에 펼쳐지며 →로 열고 ←로 닫는다. 동작 정의는 명령 팔레트와 같다. */
-.objective-search-row {
-  display: grid;
-}
-
 .objective-search-result.is-renaming {
   cursor: default;
-}
-
-.objective-search-row-arrow {
-  flex: none;
-  /* 상태 열의 오른쪽 끝을 맞추는 기준 — 지휘관 행의 ▸/◂와 사령관·구성원 행의 빈자리가 같은 폭이다. */
-  width: var(--space-4);
-  height: 12px;
-  color: var(--text-tertiary);
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-spring);
-}
-
-.objective-search-row-arrow.is-spacer {
-  visibility: hidden;
-}
-
-.objective-search-result.is-active .objective-search-row-arrow,
-.objective-search-row.has-actions .objective-search-row-arrow {
-  opacity: 0.8;
-}
-
-.objective-search-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 2px var(--space-4) var(--space-2) calc(var(--space-4) + 16px + var(--space-3));
-}
-
-/* 행 동작 칩 — 중립 컨트롤 면, 테두리 없음. 키보드로 짚은 칩은 고른 행 워시 + 본문색이고, 파괴 동작은 coral 글자가 신호다. */
-.objective-search-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-regular);
-}
-
-.objective-search-action:hover { background: var(--control-rest-hover); color: var(--text-primary); }
-
-.objective-search-action.is-active {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.objective-search-action.is-danger,
-.objective-search-action.is-danger:hover,
-.objective-search-action.is-danger.is-active {
-  color: var(--coral-ink);
-}
-
-.objective-search-action-glyph {
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-}
-
-.objective-search-action-glyph svg {
-  width: 14px;
-  height: 14px;
 }
 
 .directory-browser-overlay {

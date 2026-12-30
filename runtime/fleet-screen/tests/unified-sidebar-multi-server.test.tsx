@@ -848,17 +848,18 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(marked()).toEqual(["Home goal"]);
     expect(getServerConsoleState(sshServer()).activeObjectiveId).toBeNull();
 
-    // Archiving another machine's goal goes to the machine it lives on.
-    act(() => { openObjectiveSearch("SSH goal"); });
-    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector("#objective-search-input")).not.toBeNull(); });
-    act(() => { document.querySelector("#objective-search-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
-    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector(".objective-search-actions")).not.toBeNull(); });
-    act(() => { [...document.querySelectorAll<HTMLButtonElement>(".objective-search-action")].at(-1)!.click(); });
+    // Archiving another machine's open goal goes to the machine it lives on.
+    act(() => { goal(WSL_OBJECTIVE_ID)!.click(); });
+    await flushUi(300);
+    act(() => { openObjectiveSearch("archive"); });
+    const archiveCommand = () => document.querySelector<HTMLButtonElement>(`[id^="objective-search-option-command-archive-objectiveRecord-"]`);
+    await vi.waitFor(async () => { await flushUi(20); expect(archiveCommand()).not.toBeNull(); });
+    act(() => { archiveCommand()!.click(); });
     await flushUi(300);
     const archives = (server: typeof home) => server.captured.filter(({ method, path }) => method === "POST" && path.endsWith("/archive")).map(({ path }) => path.split("/").at(-2));
     expect(archives(ssh)).toEqual([WSL_OBJECTIVE_ID]);
     expect(archives(home)).toEqual([]);
-    expect(marked()).toEqual(["Home goal"]);
+    expect(marked()).toEqual([]);
   });
 
   it("keeps commodore-list loading, failure, and empty recovery apart, keeps the home failure bar informational and opens WSL details from the machine list without switching, and keeps the app menu to Help and Settings", async () => {

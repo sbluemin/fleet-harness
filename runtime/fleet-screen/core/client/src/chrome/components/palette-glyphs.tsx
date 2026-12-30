@@ -24,8 +24,6 @@ const LINE_GLYPHS: Readonly<Record<Exclude<PaletteGlyphId, "rail-entry">, ReactN
   theater: <TheaterGlyph />,
   "theater-add": <Glyph><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" /><path d="M8 5.5v5M5.5 8h5" /></Glyph>,
   "taskforce-new": <TaskforceIcon strokeWidth={1.5} />,
-  "objective-open": <Glyph><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M6 10l4-4M6.5 6H10v3.5" /></Glyph>,
-  "objective-resume": <Glyph><path d="M5 3.5v9l7.5-4.5z" /></Glyph>,
   "objective-archive": <ArchiveGlyph strokeWidth={1.125} />,
   "objective-rename": <Glyph><path d="M3 13l.9-3.4L10.6 2.9a1.3 1.3 0 0 1 1.8 0l.7.7a1.3 1.3 0 0 1 0 1.8L6.4 12.1z" /><path d="M9.7 3.8l2.5 2.5" /></Glyph>,
   "view-status-axis": <Glyph><rect x="2.5" y="2.5" width="11" height="3.2" rx="1" /><rect x="2.5" y="6.4" width="11" height="3.2" rx="1" /><rect x="2.5" y="10.3" width="11" height="3.2" rx="1" /></Glyph>,
@@ -51,9 +49,4 @@ export function PaletteRailIcon({ icon }: { readonly icon: ReactNode | (() => Re
 export function PaletteCommandGlyph({ command }: { readonly command: PaletteCommandEntry }) {
   if (command.glyph === "rail-entry") return <PaletteRailIcon icon={command.railIcon} />;
   return <span className="objective-search-command-glyph" aria-hidden="true">{LINE_GLYPHS[command.glyph]}</span>;
-}
-
-/** Objective 행 동작 띠의 글리프 — 같은 어휘를 쓴다. */
-export function PaletteActionGlyph({ glyph }: { readonly glyph: Exclude<PaletteGlyphId, "rail-entry"> }) {
-  return <span className="objective-search-action-glyph" aria-hidden="true">{LINE_GLYPHS[glyph]}</span>;
 }

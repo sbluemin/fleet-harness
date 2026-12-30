@@ -21,7 +21,6 @@ import {
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
 import { acknowledgeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
-import { noteObjectiveFocused } from "./palette-recent.js";
 import { stowExpandedSurfaces } from "../chrome/expanded-surface/store.js";
 import { observeConsoleVersion } from "./console-version.js";
 import type {
@@ -663,7 +662,6 @@ export function setActiveObjective(
     : options?.acknowledged === false
       ? false
       : acknowledgeIdleArrival(objectiveId, bucket.server);
-  if (objectiveId !== null) noteObjectiveFocused(objectiveId, bucket.server);
   const body = nested ? withNestedBody(bucket.serverState, nested.parentObjectiveId!, nested.id) : {};
   const selection = objectiveId !== null && bucket.serverState.selectedObjectiveId !== null ? { selectedObjectiveId: null } : {};
   if (
@@ -806,7 +804,6 @@ export function focusObjective(requestedObjectiveId: string, options?: { readonl
   moveConversation(bucket.server);
   resumeConversationStage();
   revealObjectiveStage();
-  noteObjectiveFocused(objectiveId, bucket.server);
   const activeObjectiveAcknowledged = acknowledgeIdleArrival(objectiveId, bucket.server);
   const body = options?.keepBody === true && !nested ? {} : withNestedBody(bucket.serverState, objectiveId, nested ? nested.id : null);
   applyPatchToBucket(bucket, {

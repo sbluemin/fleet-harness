@@ -1,41 +1,12 @@
 /**
- * 팔레트의 「최근」 두 축.
- *
- * - 최근 실행한 명령: 기기별 저장소(`storage.device`). 명령 홈의 첫 구역이
- *   이 목록이라, 빈 첫 실행에서는 구역 자체가 서지 않는다.
- * - 최근 포커스한 Objective: 서버별 세션 메모리(`core:palette-recent`). 검색 결과의 같은 Theater 묶음 안
- *   정렬만 바꾸므로 영속할 이유가 없고, 서버마다 독립적으로 유지한다.
+ * 최근 실행한 명령. 기기별 저장소(`storage.device`)에 둔다. 명령 홈의 첫 구역이
+ * 이 목록이라, 빈 첫 실행에서는 구역 자체가 서지 않는다.
  */
 
-import { createServerBucket } from "../runtime/server-bucket.js";
-import type { ServerStore } from "../runtime/server-store.js";
 import { getScreenStorage } from "../runtime/screen-runtime.js";
-
-export const PALETTE_RECENT_RETAIN_KEY = "core:palette-recent";
 
 const RECENT_COMMANDS_KEY = "fleet.palette.recentCommands";
 export const RECENT_COMMANDS_LIMIT = 5;
-
-interface PaletteRecentBucket {
-  recentObjectiveIds: readonly string[];
-}
-
-const buckets = createServerBucket<PaletteRecentBucket>({
-  key: PALETTE_RECENT_RETAIN_KEY,
-  create: () => ({ recentObjectiveIds: [] }),
-  dispose: (bucket) => { bucket.recentObjectiveIds = []; },
-});
-
-export function noteObjectiveFocused(objectiveId: string, server: ServerStore | null): void {
-  const bucket = buckets.of(server);
-  bucket.recentObjectiveIds = [objectiveId, ...bucket.recentObjectiveIds.filter((id) => id !== objectiveId)].slice(0, 32);
-}
-
-/** 최근 포커스 순위. 모르는 Objective은 `Number.MAX_SAFE_INTEGER`라 정렬에서 뒤로 간다. */
-export function recentObjectiveRank(objectiveId: string, server: ServerStore | null): number {
-  const index = buckets.of(server).recentObjectiveIds.indexOf(objectiveId);
-  return index === -1 ? Number.MAX_SAFE_INTEGER : index;
-}
 
 export function readRecentCommandIds(storage: Pick<Storage, "getItem"> | null = defaultDeviceAdapter()): readonly string[] {
   if (!storage) return [];
