@@ -100,8 +100,7 @@ const SHEET_SETTLE_MS = 1500;
 /** 넓게 그린 그림을 얼굴의 크기와 자리에 맞춘다. */
 const DRESSED_FRAME: SheetFrame = { extent: PROP_EXTENT, lift: Number(MONGLE_PROP_LIFT) / 2 };
 const DRESSED_TRANSFORM = `translateY(${-DRESSED_FRAME.lift * 100}%) scale(${PROP_EXTENT})`;
-/** 처음 그릴 때 소품을 기다리는 상한. 넘으면 맨몸을 먼저 그린다. */
-const DRESS_WAIT_MS = 600;
+const DRESS_IDLE_TIMEOUT_MS = 300;
 /** 소품까지 그리는 시트는 한 장이 무겁다. 만드는 동안 화면이 끊기지 않게 조금씩 그리고, 장수도 줄인다. */
 const DRESSED_SHEET = { maxFps: 60, maxBatch: 12, maxProbes: 24 } as const;
 
@@ -205,7 +204,6 @@ interface MountedAvatar {
   /** 불러오는 중인 다음 차림. 다 되면 갈아입고, 그동안은 지금 모습을 이어 그린다. */
   nextDress: Dress | null;
   dressedFor: { readonly outfit: PortraitOutfit | undefined; readonly body: PropBody; readonly engine: SharedEngine } | null;
-  dressDeadline: number;
 }
 
 interface SharedEngine {
@@ -845,6 +843,14 @@ function entryScale(entry: MountedAvatar, res: number): number {
   return res / (entry.spec.size * (entry.dress ? PROP_EXTENT : 1));
 }
 
+/** 소품을 읽고 셰이더를 엮는 일은 화면을 잠깐 막는다. 얼굴들이 첫 그림을 그린 뒤에 시작한다. */
+function whenIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: DRESS_IDLE_TIMEOUT_MS });
+    else setTimeout(resolve, 50);
+  });
+}
+
 function takeDress(activeEngine: SharedEngine, outfit: PortraitOutfit, body: PropBody): Dress {
   const key = `${body}|${outfit.key}`;
   const shared = activeEngine.dresses.get(key);
@@ -854,7 +860,7 @@ function takeDress(activeEngine: SharedEngine, outfit: PortraitOutfit, body: Pro
   }
   const dress: Dress = { key, painter: null, status: "loading", users: 1 };
   activeEngine.dresses.set(key, dress);
-  outfit.paint(activeEngine.gl, body).then((painter) => {
+  whenIdle().then(() => outfit.paint(activeEngine.gl, body)).then((painter) => {
     // 소품을 그리면서 버퍼와 프로그램을 바꿨다.
     activeEngine.activeProgram = null;
     if (dress.users === 0) {
@@ -889,8 +895,8 @@ function undress(entry: MountedAvatar): void {
   entry.dressedFor = null;
 }
 
-/** 사양의 차림을 따라간다. 준비된 차림으로만 갈아입으므로 그 사이에 빈 순간이 없다. */
-function syncDress(entry: MountedAvatar, activeEngine: SharedEngine, now: number): void {
+/** 사양의 차림을 따라간다. 준비된 차림으로만 갈아입으므로 그 사이에 빈 순간이 없고, 처음 여는 자리는 맨몸부터 그린다. */
+function syncDress(entry: MountedAvatar, activeEngine: SharedEngine): void {
   const { outfit, quaker, shape } = entry.spec;
   const body = quaker ? "quaker" : shape;
   const last = entry.dressedFor;
@@ -901,7 +907,6 @@ function syncDress(entry: MountedAvatar, activeEngine: SharedEngine, now: number
     dropDress(activeEngine, entry.nextDress);
     entry.nextDress = next;
     entry.dressedFor = { outfit, body, engine: activeEngine };
-    entry.dressDeadline = now + DRESS_WAIT_MS;
     if (!next) changeDress(entry, activeEngine, null);
   }
   if (!entry.nextDress || entry.nextDress.status === "loading") return;
@@ -1570,12 +1575,7 @@ function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: num
   for (const entry of entries) {
     const { spec, canvas } = entry;
     const frozen = isMotionFrozenFor(spec, stepped);
-    syncDress(entry, activeEngine, now);
-    if (entry.nextDress && entry.lastDrawKey === null && !entry.placement && now < entry.dressDeadline) {
-      plain.gate = Math.min(plain.gate, LINK_POLL_MS);
-      plain.target = Math.min(plain.target, LINK_POLL_MS);
-      continue;
-    }
+    syncDress(entry, activeEngine);
     const res = entryResolution(entry);
     if (entry.placement && !entry.sheetRetired && !frozen && entry.placement.sheet.res === res) continue;
     if (frozen && entry.frozenSpec === spec && canvas.width === res && canvas.height === res) continue;
@@ -1712,7 +1712,6 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     dress: null,
     nextDress: null,
     dressedFor: null,
-    dressDeadline: 0,
   };
   mounted.set(canvas, entry);
   mountedVersion += 1;
