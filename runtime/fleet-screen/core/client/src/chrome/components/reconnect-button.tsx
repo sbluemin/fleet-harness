@@ -33,7 +33,8 @@ export function ReconnectButton({ server, buttonRef }: { readonly server: Server
     setDialing(server);
     void managed.reconnect(server.id).catch(() => undefined).then(() => {
       setDialing((current) => (current === server ? null : current));
-      reconnectServerNow(server);
+      // SSH가 이어지면 앱이 연결을 깨운다. 이미 살아난 실시간 연결을 다시 끊지 않는다.
+      if (server.connection.status.get() !== "open") reconnectServerNow(server);
     });
   };
 

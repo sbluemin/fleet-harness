@@ -154,7 +154,6 @@
 }
 
 .conversation-link-band button:hover { background: var(--wash-hover); }
-.conversation-link-band button:focus-visible { outline: none; box-shadow: var(--focus-face); }
 .conversation-link-band button:disabled { color: var(--text-tertiary); cursor: default; }
 
 .console-link-banner button:hover,
