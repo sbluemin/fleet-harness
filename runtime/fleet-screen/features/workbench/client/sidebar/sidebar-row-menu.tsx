@@ -63,7 +63,7 @@ export function SidebarRowMenu({ target, actions, placement, anchor, focusFirst 
       : <>
         <MenuItem icon={<PencilIcon />} {...onMachine} onClick={pick(() => actions.onEditSettings(target))}>{t("sidebar.commodore.settings")}</MenuItem>
         <div className="theater-menu-divider" role="separator" />
-        <MenuItem icon={<TaskforceIcon />} onClick={pick(() => requestTaskforceCreate(id))}>{tf("taskforce.fromCommodore")}</MenuItem>
+        <MenuItem icon={<TaskforceIcon />} onClick={pick(() => requestTaskforceCreate({ preselected: id, server }))}>{tf("taskforce.fromCommodore")}</MenuItem>
         <MenuItem icon={<FolderIcon />} {...onMachine} onClick={pick(() => actions.onAddTheater(target))}>{t("sidebar.commodore.addTheater")}</MenuItem>
         <TheaterContributionMenuItems theater={{ id, label: name }} onClose={onClose} />
         <div className="theater-menu-divider" role="separator" />

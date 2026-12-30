@@ -48,7 +48,7 @@ import { useOptionalActiveServerStore } from "../../../../core/client/src/runtim
 import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
 import { refreshServerAttentionRoster } from "../../../../core/client/src/runtime/server-attention.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import {
@@ -94,6 +94,8 @@ export interface TaskforceCreateRequestOptions {
   readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
   readonly appearance?: TaskforceCreateAppearance | undefined;
+  /** 먼저 고른 사령관이 사는 머신. 방이 놓일 콘솔을 여기서부터 정한다. 생략하면 화면의 서버다. */
+  readonly server?: ServerStore | null | undefined;
 }
 
 let createRequest: TaskforceCreateRequestOptions | null = null;
@@ -129,6 +131,7 @@ export function requestTaskforceCreate(
       ...(preselectedOrOptions.memberGroupsLabel ? { memberGroupsLabel: preselectedOrOptions.memberGroupsLabel } : {}),
       ...(preselectedOrOptions.onCreated ? { onCreated: preselectedOrOptions.onCreated } : {}),
       ...(preselectedOrOptions.appearance ? { appearance: preselectedOrOptions.appearance } : {}),
+      ...(preselectedOrOptions.server ? { server: preselectedOrOptions.server } : {}),
     };
   } else {
     createRequest = {};
@@ -275,7 +278,7 @@ function Dialog({ title, appearance, onClose, children }: {
   );
 }
 
-export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, onClose, adapter }: TaskforceCreateRequestOptions & {
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, server, onClose, adapter }: TaskforceCreateRequestOptions & {
   readonly onClose: () => void;
   readonly adapter?: {
     readonly candidates: readonly MemberPickerCandidate[];
@@ -286,7 +289,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   const fleetCommodores = useRoomCommodores();
   // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
   useOtherFaces(fleetCommodores.map((row) => row.commodoreId));
-  const [host] = useState(() => adapter ? null : taskforceCreateServer());
+  const [host] = useState(() => adapter ? null : taskforceCreateServer(server ?? undefined));
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
   const avatar = (id: string) => person(id)?.avatar ?? <CommodoreAvatar commodoreId={id} state="idle" size={28} label="" decorative />;
@@ -336,7 +339,12 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       if (adapter) { await adapter.create(input); onClose(); }
       else {
         const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined, host);
-        if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); }
+        if (state) {
+          onClose();
+          // 옛 버전 머신의 방은 그 머신에 놓인다. 여는 쪽이 찾기 전에 그 머신으로 옮긴다.
+          if (server && host === server && server !== getActiveServer()) selectActiveServer(server);
+          if (onCreated) onCreated(state.id); else openTaskforce(state.id);
+        }
       }
     } catch { setFailed(true); } finally { setBusy(false); }
   };

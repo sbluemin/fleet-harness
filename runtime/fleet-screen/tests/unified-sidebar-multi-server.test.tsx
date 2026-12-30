@@ -716,7 +716,14 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(labels(remoteItems)).toEqual(homeItems);
     expect(remoteItems.some((item) => item.disabled)).toBe(false);
 
-    act(() => { remoteItems.find((item) => item.textContent === "Delete commodore")!.click(); });
+    // These Consoles predate rooms shared across machines, so the room belongs on the row's own machine.
+    act(() => { remoteItems.find((item) => /task ?force/iu.test(item.textContent ?? ""))!.click(); });
+    await flushUi(300);
+    expect([...document.querySelectorAll(".taskforce-dialog .taskforce-member strong")].map((name) => name.textContent)).toEqual(["Same Name"]);
+    await closeMenu();
+
+    const deleteItem = (await openRowMenu(REMOTE_COMMODORE_ID)).find((item) => item.textContent === "Delete commodore")!;
+    act(() => { deleteItem.click(); });
     await flushUi(300);
     const dialog = () => document.querySelector<HTMLElement>(".commodore-delete")!;
     expect(dialog().textContent).toContain("build-box");
