@@ -11,7 +11,6 @@ import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
 import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../features/execution/shared/client-contract.js";
 
-import { buildObjectiveSearchEntries } from "./objective-search.js";
 import {
   getDisplaySettingsOwnerServer,
   getDisplaySettingsStoreState,
@@ -1023,10 +1022,6 @@ export function dismissNotificationsForObjective(objectiveId: string, server?: S
   const objectiveRecordNotifications = removeNotificationForObjective(bucket.serverState.objectiveRecordNotifications, objectiveId);
   if (objectiveRecordNotifications === bucket.serverState.objectiveRecordNotifications) return;
   applyPatchToBucket(bucket, { objectiveRecordNotifications });
-}
-
-export function objectiveRecordSearchEntries(current: ConsoleState) {
-  return buildObjectiveSearchEntries(current);
 }
 
 function removeNotificationForObjective(

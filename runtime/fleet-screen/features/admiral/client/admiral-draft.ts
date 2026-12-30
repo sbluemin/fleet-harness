@@ -1,8 +1,8 @@
 import type { AdmiralReportRef } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { readConversationDraft, saveConversationDraft } from "../../commodore/client/conversation-draft.js";
 import { useSyncExternalStore } from "react";
-import { getFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
-import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getFleetLead, requestTo, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
@@ -13,7 +13,7 @@ export interface AdmiralDraftReport extends AdmiralReportRef {
 }
 
 interface AdmiralDraftValue extends CommodoreReferenceValue {
-  /** 이 초안의 서버로 말을 보내는 중이다. 다른 서버에 다녀와도 같은 말을 또 보내지 않게 한다. */
+  /** 이 초안의 서버로 말을 보내는 중이다. 다른 함대에 다녀와도 같은 말을 또 보내지 않게 한다. */
   readonly sending: boolean;
   readonly report: AdmiralDraftReport | null;
 }
@@ -37,8 +37,8 @@ function createAdmiralDraft(server: ServerStore | null) {
     composing = "chat";
     update({ text: "", references: [], sending: false, report: null });
   });
-  // 올리는 사이 다른 서버로 바꿔도 첨부는 이 초안의 서버에 남는다.
-  const request = (path: string, init: RequestInit) => requestServer(`/api/v1${path}`, init, server);
+  // 올리는 사이 다른 함대로 가도 첨부는 이 초안의 서버에 남는다.
+  const request = (path: string, init: RequestInit) => requestTo(server, `/api/v1${path}`, init);
   let inComposition = false;
   const compositionWaiters = new Set<() => void>();
   return {
@@ -86,20 +86,23 @@ function createAdmiralDraft(server: ServerStore | null) {
   };
 }
 
-/** 쓰던 글과 첨부는 화면을 닫거나 다른 서버로 가도 그 서버에 남는다. 서버를 목록에서 빼면 함께 사라진다. */
+/** 쓰던 글과 첨부는 화면을 닫거나 다른 함대로 가도 그 서버에 남는다. 서버를 목록에서 빼면 함께 사라진다. */
 const drafts = createServerBucket({
   key: "admiral:draft",
   create: createAdmiralDraft,
   dispose: (draft) => draft.attachments.dispose({ remoteDiscard: false }),
 });
 
-/** 지금 함대의 초안. */
+/** 그 대표의 초안. */
+export const admiralDraftOf = drafts.of;
+
+/** 지금 보는 함대의 초안. */
 export function readAdmiralDraft() {
-  return drafts.current(getFleetLead());
+  return drafts.of(getFleetLead());
 }
 
 function useLeadDraft() {
-  return drafts.current(useFleetLead());
+  return drafts.of(useFleetLead());
 }
 
 /** 글을 뺀 초안. 글자를 칠 때마다 다시 그리지 않는다. */

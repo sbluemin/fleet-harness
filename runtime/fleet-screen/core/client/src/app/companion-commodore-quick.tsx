@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { AdmiralTalk, AdmiralTalkEvent } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import { isAdmiralDelegationEntry, type CommodoreLiveEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -19,6 +19,8 @@ import { QUICK_ADMIRAL_BUBBLE_MAX, type QuickAdmiralBubbleMessage } from "../../
 import { OpenUIEntityAvatarContext, OpenUINavigationContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import type { AgentConversationEntry } from "../../../../features/execution/shared/chat-renderer.js";
 import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
+import { serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { MachineScope } from "../runtime/machine-scope.js";
 import { useQuickHeight } from "./companion-admiral.js";
 
 /** 방금 보낸 말. 제독이 맡긴 일과 목표 화면에서 보낸 말은 이 입력창에서 보낸 말이 아니다. */
@@ -73,8 +75,13 @@ export function prepareQuickCommodoreMessages(
   };
 }
 
-/** 바탕화면에 꺼낸 사령관의 퀵 입력. 제독의 퀵 입력과 같은 카드에 사령관 대화의 입력창을 세운다. */
-export function CompanionCommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, language, theme, side, closing }: {
+/** 바탕화면에 꺼낸 사령관의 퀵 입력. 제독의 퀵 입력과 같은 카드에 사령관 대화의 입력창을 세우고, 그 사령관이 사는 머신과 말한다. */
+export function CompanionCommodoreQuick(props: CommodoreQuickProps) {
+  const read = () => serverOfCommodore(props.commodoreId);
+  return <MachineScope machine={useSyncExternalStore(subscribeCommodoreList, read, read)}><CommodoreQuick {...props} /></MachineScope>;
+}
+
+interface CommodoreQuickProps {
   readonly commodoreId: string;
   readonly root: HTMLElement | null;
   readonly talk: AdmiralTalk;
@@ -84,7 +91,9 @@ export function CompanionCommodoreQuick({ commodoreId, root, talk, onTalk, onQui
   readonly theme: "dark" | "light";
   readonly side: "left" | "right" | "center";
   readonly closing: boolean;
-}) {
+}
+
+function CommodoreQuick({ commodoreId, root, talk, onTalk, onQuickHeight, language, theme, side, closing }: CommodoreQuickProps) {
   const t = getT(language);
   noteCommodoreLanguage(language);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);

@@ -33,14 +33,12 @@ import {
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
-import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { isAdmiralDrawerLayout } from "./admiral-panel-layout.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
 import { DeliveryDismissed, type MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { readAdmiralDraft } from "./admiral-draft.js";
+import { admiralDraftOf } from "./admiral-draft.js";
 import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
@@ -49,10 +47,11 @@ import {
   ADMIRAL_ACTIVITY_SECTIONS_KEY,
   type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
-import { followFleetLead, getFleetLead, staysInFleet } from "../../../core/client/src/runtime/fleet-lead.js";
-import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
+import { subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { followFleetLead, getFleetLead, subscribeFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
@@ -120,7 +119,6 @@ export interface AdmiralReportFocusRequest {
 
 export interface AdmiralClientSnapshot {
   readonly installed: boolean;
-  readonly connectionEpoch: number;
   readonly state: AdmiralStateView | null;
   readonly style: AdmiralStyle;
   readonly stylePersisted: boolean;
@@ -169,7 +167,6 @@ const EMPTY_LIVE: AdmiralLiveStream = Object.freeze({
 
 const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   installed: false,
-  connectionEpoch: 0,
   state: null,
   style: DEFAULT_ADMIRAL_STYLE,
   stylePersisted: false,
@@ -201,21 +198,51 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
 });
 
 export const MAX_ADMIRAL_TASK_HISTORY_QUERY = 200;
-let styleMutationSeq = 0;
-let inFlightStyleLoad: { readonly epoch: number; readonly promise: Promise<AdmiralStyle | null> } | null = null;
 
-interface AdmiralRuntimeDeps {
-  readonly api: ClientApiCapability;
-  readonly consoleEvents: ClientConsoleEventsCapability;
-  readonly models: ClientModelsCapability;
+/** 제독은 함대에 하나라 대표마다 하나씩 둔다. 답은 요청을 시작한 대표의 것에 적는다. */
+interface AdmiralBucket {
+  readonly server: ServerStore | null;
+  snapshot: AdmiralClientSnapshot;
+  settled: { readonly source: AdmiralClientSnapshot; readonly at: number; readonly value: AdmiralSettledSnapshot } | null;
+  transcriptRevision: number;
+  styleMutationSeq: number;
+  styleLoad: Promise<AdmiralStyle | null> | null;
+  /** 다른 함대의 외형만 읽는 중이거나 읽었다. */
+  stylePeek: "loading" | "done" | null;
+  autoSettleTimer: ReturnType<typeof setTimeout> | null;
+  readonly entryReceivedAt: Map<string, number>;
+  readonly reportTurnReceivedAt: Map<string, number>;
 }
 
-let deps: AdmiralRuntimeDeps | null = null;
-let transcriptRevision = 0;
-let snapshot: AdmiralClientSnapshot = INITIAL_SNAPSHOT;
+let models: ClientModelsCapability | null = null;
 const listeners = new Set<() => void>();
 let boundDevice: SubscribableKeyValueStore | null = null;
 let activitySectionsUnsubscribe: (() => void) | null = null;
+/** 접은 섹션은 이 기기의 것이라 어느 함대에서나 같다. */
+let collapsedSections = DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+
+const admirals = createServerBucket<AdmiralBucket>({
+  key: "admiral:state",
+  create: (server) => ({
+    server,
+    snapshot: { ...INITIAL_SNAPSHOT, activitySectionCollapsed: collapsedSections },
+    settled: null,
+    transcriptRevision: 0,
+    styleMutationSeq: 0,
+    styleLoad: null,
+    stylePeek: null,
+    autoSettleTimer: null,
+    entryReceivedAt: new Map(),
+    reportTurnReceivedAt: new Map(),
+  }),
+  dispose: (admiral) => {
+    clearAutoSettle(admiral);
+    admiral.transcriptRevision += 1;
+    admiral.snapshot = INITIAL_SNAPSHOT;
+  },
+});
+/** 지금 보는 함대의 제독. */
+const leadAdmiral = (): AdmiralBucket => admirals.of(getFleetLead());
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
   return getOptionalScreenStorage()?.device ?? null;
@@ -255,15 +282,11 @@ function syncActivitySectionsFromDevice(device: SubscribableKeyValueStore | null
   const next = device
     ? parseActivitySectionCollapsed(device.get(ADMIRAL_ACTIVITY_SECTIONS_KEY))
     : DEFAULT_ACTIVITY_SECTION_COLLAPSED;
-  const current = snapshot.activitySectionCollapsed;
-  if (
-    current.attention === next.attention
-    && current.active === next.active
-    && current.recent === next.recent
-  ) {
-    return;
-  }
-  snapshot = { ...snapshot, activitySectionCollapsed: next };
+  collapsedSections = next;
+  const admiral = leadAdmiral();
+  const current = admiral.snapshot.activitySectionCollapsed;
+  if (current.attention === next.attention && current.active === next.active && current.recent === next.recent) return;
+  admiral.snapshot = { ...admiral.snapshot, activitySectionCollapsed: next };
   if (notify) emit();
 }
 
@@ -282,14 +305,7 @@ function hydrateActivitySectionsIfNeeded(notify = false): void {
   }
 }
 
-hydrateActivitySectionsIfNeeded(false);
-subscribeScreenRuntimeHost(() => {
-  hydrateActivitySectionsIfNeeded(true);
-});
-let autoSettleTimer: ReturnType<typeof setTimeout> | null = null;
 const MAX_LIVE_RECEIVED_AT_ENTRIES = 500;
-const liveEntryReceivedAt = new Map<string, number>();
-const liveReportTurnReceivedAt = new Map<string, number>();
 
 function rememberLiveTimestamp(map: Map<string, number>, key: string, at: number): void {
   if (!map.has(key) && map.size >= MAX_LIVE_RECEIVED_AT_ENTRIES) {
@@ -301,15 +317,12 @@ function rememberLiveTimestamp(map: Map<string, number>, key: string, at: number
 
 /** 실시간 SSE로 도착한 위임·자동 보고 항목의 수신 시각 — 과거 기록에는 undefined를 돌려 등장 애니메이션이 재실행되지 않게 한다. */
 export function getAdmiralEntryReceivedAt(entryId: string): number | undefined {
-  return liveEntryReceivedAt.get(entryId);
+  return leadAdmiral().entryReceivedAt.get(entryId);
 }
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
-
-/** 전권 위임을 끈 결과를 서버를 바꾸느라 듣지 못한 입안 선택. 그 서버의 상태를 다시 받으면 정한다. */
-const unsettledPlanning = new WeakSet<ReturnType<typeof readAdmiralDraft>>();
 
 /** 흘러나오는 글을 뺀 제독의 상태. 글이 보이기 시작했는지만 남긴다. */
 export type AdmiralSettledSnapshot = Omit<AdmiralClientSnapshot, "live"> & { readonly speaking: boolean };
@@ -317,22 +330,23 @@ export type AdmiralSettledSnapshot = Omit<AdmiralClientSnapshot, "live"> & { rea
 const speaks = ({ live }: AdmiralClientSnapshot): boolean => Boolean(live.text && !live.planId);
 /** 이 시간이 지나면 글만 흐르는 동안에도 한 번 새로 준다. 활동 패널의 「N분 전」이 답이 끝날 때까지 멈추지 않게 한다. */
 const SETTLED_REFRESH_MS = 10_000;
-let settled: { readonly source: AdmiralClientSnapshot; readonly at: number; readonly value: AdmiralSettledSnapshot } | null = null;
 
 export function readAdmiralSettled(): AdmiralSettledSnapshot {
-  if (settled?.source === snapshot) return settled.value;
+  const admiral = leadAdmiral();
+  const { snapshot, settled: previous } = admiral;
+  if (previous?.source === snapshot) return previous.value;
   const speaking = speaks(snapshot);
-  const previous = settled;
   const now = Date.now();
   const same = previous !== null && previous.value.speaking === speaking && now - previous.at < SETTLED_REFRESH_MS
     && (Object.keys(snapshot) as (keyof AdmiralClientSnapshot)[]).every((key) => key === "live" || snapshot[key] === previous.source[key]);
   if (same) {
-    settled = { ...previous, source: snapshot };
+    admiral.settled = { ...previous, source: snapshot };
     return previous.value;
   }
   const { live: _live, ...rest } = snapshot;
-  settled = { source: snapshot, at: now, value: { ...rest, speaking } };
-  return settled.value;
+  const value = { ...rest, speaking };
+  admiral.settled = { source: snapshot, at: now, value };
+  return value;
 }
 
 /** 흘러나오는 글을 읽지 않는 화면이 쓴다. 글자마다 다시 그리지 않는다. */
@@ -340,26 +354,22 @@ export function useAdmiralSettled(): AdmiralSettledSnapshot {
   return useSyncExternalStore(subscribeAdmiral, readAdmiralSettled, readAdmiralSettled);
 }
 
-function update(patch: Partial<AdmiralClientSnapshot>): void {
-  const { state: previous, composing } = snapshot;
-  snapshot = { ...snapshot, ...patch };
+function update(admiral: AdmiralBucket, patch: Partial<AdmiralClientSnapshot>): void {
+  const { state: previous, composing } = admiral.snapshot;
+  admiral.snapshot = { ...admiral.snapshot, ...patch };
   // 입안을 고른 사이 다른 기기가 전권 위임을 켜면 나중에 고른 쪽을 따른다.
-  if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
-    snapshot = { ...snapshot, composing: "chat" };
+  if (admiral.snapshot.composing === "plan" && previous && previous.command !== "full" && admiral.snapshot.state?.command === "full") {
+    admiral.snapshot = { ...admiral.snapshot, composing: "chat" };
   }
-  const draft = readAdmiralDraft();
-  // 끄지 못했으면 전권 위임에 그대로 머문다.
-  if (patch.state && unsettledPlanning.delete(draft) && patch.state.command === "full") snapshot = { ...snapshot, composing: "chat" };
-  // 서버 전환 때 초안을 복원하기 전에 설정 구독자가 로딩 상태를 먼저 알릴 수 있다.
-  // 입력 모드를 정한 경우에만 그 서버에 저장해 둔 선택을 바꾼다.
-  if (patch.composing !== undefined || snapshot.composing !== composing) draft.composing = snapshot.composing;
+  // 입력 모드를 정한 경우에만 글과 함께 남겨 둔 선택을 바꾼다.
+  if (patch.composing !== undefined || admiral.snapshot.composing !== composing) admiralDraftOf(admiral.server).composing = admiral.snapshot.composing;
   emit();
 }
 
-function clearAutoSettle(): void {
-  if (autoSettleTimer !== null) {
-    clearTimeout(autoSettleTimer);
-    autoSettleTimer = null;
+function clearAutoSettle(admiral: AdmiralBucket): void {
+  if (admiral.autoSettleTimer !== null) {
+    clearTimeout(admiral.autoSettleTimer);
+    admiral.autoSettleTimer = null;
   }
 }
 
@@ -367,19 +377,22 @@ export function setAdmiralActivitySectionCollapsed(
   section: AdmiralActivitySectionKey,
   collapsed: boolean,
 ): void {
+  const admiral = leadAdmiral();
   hydrateActivitySectionsIfNeeded(false);
-  if (snapshot.activitySectionCollapsed[section] === collapsed) return;
+  if (admiral.snapshot.activitySectionCollapsed[section] === collapsed) return;
   const nextSections: AdmiralActivitySectionCollapsed = {
-    ...snapshot.activitySectionCollapsed,
+    ...admiral.snapshot.activitySectionCollapsed,
     [section]: collapsed,
   };
-  update({ activitySectionCollapsed: nextSections });
+  collapsedSections = nextSections;
+  update(admiral, { activitySectionCollapsed: nextSections });
   readDeviceStorage()?.set(ADMIRAL_ACTIVITY_SECTIONS_KEY, JSON.stringify(nextSections));
 }
 
 export function toggleAdmiralActivitySectionCollapsed(section: AdmiralActivitySectionKey): void {
+  const admiral = leadAdmiral();
   hydrateActivitySectionsIfNeeded(false);
-  setAdmiralActivitySectionCollapsed(section, !snapshot.activitySectionCollapsed[section]);
+  setAdmiralActivitySectionCollapsed(section, !admiral.snapshot.activitySectionCollapsed[section]);
 }
 
 export function hasUnacknowledgedTasks(state: AdmiralStateView): boolean {
@@ -392,19 +405,20 @@ function canSettleResponse(state: AdmiralStateView | null): boolean {
   return state?.star.state === "complete" && !hasUnacknowledgedTasks(state);
 }
 
-function scheduleAutoSettleIfComplete(state: AdmiralStateView | null): void {
-  clearAutoSettle();
+function scheduleAutoSettleIfComplete(admiral: AdmiralBucket, state: AdmiralStateView | null): void {
+  clearAutoSettle(admiral);
   if (!canSettleResponse(state)) return;
-  autoSettleTimer = setTimeout(() => {
-    autoSettleTimer = null;
-    if (canSettleResponse(snapshot.state)) {
-      void acknowledgeAdmiral();
+  admiral.autoSettleTimer = setTimeout(() => {
+    admiral.autoSettleTimer = null;
+    if (canSettleResponse(admiral.snapshot.state)) {
+      void acknowledge(admiral);
     }
   }, 6500);
 }
 
 export function readAdmiralStyle(): AdmiralStyle {
-  return snapshot.style;
+  const admiral = leadAdmiral();
+  return admiral.snapshot.style;
 }
 
 export function useAdmiralStyle(): AdmiralStyle {
@@ -412,11 +426,12 @@ export function useAdmiralStyle(): AdmiralStyle {
 }
 
 export function getAdmiralModelsCapability(): ClientModelsCapability | null {
-  return deps?.models ?? null;
+  return models;
 }
 
 export function readAdmiralSnapshot(): AdmiralClientSnapshot {
-  return snapshot;
+  const admiral = leadAdmiral();
+  return admiral.snapshot;
 }
 
 /**
@@ -479,35 +494,35 @@ function clearLegacyAdmiralStyle(): void {
   }
 }
 
-function applyStyleSnapshot(style: AdmiralStyle, persisted: boolean, loaded = true): void {
-  const sameStyle = areAdmiralStylesEqual(snapshot.style, style);
-  const nextStyle = sameStyle ? snapshot.style : style;
-  const nextState = snapshot.state
-    ? (snapshot.state.style && areAdmiralStylesEqual(snapshot.state.style, nextStyle) && snapshot.state.stylePersisted === persisted
-      ? snapshot.state
-      : { ...snapshot.state, style: nextStyle, stylePersisted: persisted })
+function applyStyleSnapshot(admiral: AdmiralBucket, style: AdmiralStyle, persisted: boolean, loaded = true): void {
+  const sameStyle = areAdmiralStylesEqual(admiral.snapshot.style, style);
+  const nextStyle = sameStyle ? admiral.snapshot.style : style;
+  const nextState = admiral.snapshot.state
+    ? (admiral.snapshot.state.style && areAdmiralStylesEqual(admiral.snapshot.state.style, nextStyle) && admiral.snapshot.state.stylePersisted === persisted
+      ? admiral.snapshot.state
+      : { ...admiral.snapshot.state, style: nextStyle, stylePersisted: persisted })
     : null;
   if (
-    nextStyle === snapshot.style
-    && snapshot.stylePersisted === persisted
-    && snapshot.styleLoaded === loaded
-    && nextState === snapshot.state
+    nextStyle === admiral.snapshot.style
+    && admiral.snapshot.stylePersisted === persisted
+    && admiral.snapshot.styleLoaded === loaded
+    && nextState === admiral.snapshot.state
   ) {
     return;
   }
-  update({
+  update(admiral, {
     style: nextStyle,
     stylePersisted: persisted,
     styleLoaded: loaded,
-    ...(nextState !== snapshot.state ? { state: nextState } : {}),
+    ...(nextState !== admiral.snapshot.state ? { state: nextState } : {}),
   });
 }
 
-async function getAdmiralJson<T>(path: string): Promise<T> {
-  if (!deps) throw new Error("admiral_not_installed");
+async function getAdmiralJson<T>(admiral: AdmiralBucket, path: string): Promise<T> {
+  if (!admiral.server) throw new Error("admiral_not_installed");
   let res: Response;
   try {
-    res = await deps.api.fetch(normalizeAdmiralApiPath(path), {
+    res = await apiOfServer(admiral.server).fetch(normalizeAdmiralApiPath(path), {
       method: "GET",
     });
   } catch (err) {
@@ -530,11 +545,11 @@ async function getAdmiralJson<T>(path: string): Promise<T> {
   return await res.json() as T;
 }
 
-async function postAdmiralJson<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
-  if (!deps) throw new Error("admiral_not_installed");
+async function postAdmiralJson<T>(admiral: AdmiralBucket, path: string, body: Record<string, unknown> = {}): Promise<T> {
+  if (!admiral.server) throw new Error("admiral_not_installed");
   let res: Response;
   try {
-    res = await deps.api.fetch(normalizeAdmiralApiPath(path), {
+    res = await apiOfServer(admiral.server).fetch(normalizeAdmiralApiPath(path), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -648,8 +663,8 @@ function shouldResetLiveForTranscript(live: AdmiralLiveStream, entry: AdmiralTra
 }
 
 /** 서버가 알린 입안에 맞춘 상태. 들어가 있던 입안이 끝났거나 다른 입안으로 바뀌면 대화로 돌아간다. */
-function planChangeFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
-  const prevPlanId = snapshot.state?.planning?.id ?? null;
+function planChangeFor(admiral: AdmiralBucket, nextPlanId: string | null): Partial<AdmiralClientSnapshot> {
+  const prevPlanId = admiral.snapshot.state?.planning?.id ?? null;
   return {
     ...(nextPlanId === null ? { planError: null, planWaitingSince: null } : {}),
     // 방금 보낸 말로 열리는 입안은 앞 입안이 없으므로 여기서 닫히지 않는다.
@@ -657,103 +672,103 @@ function planChangeFor(nextPlanId: string | null): Partial<AdmiralClientSnapshot
   };
 }
 
-function handleAdmiralEvent(raw: unknown): void {
+function handleAdmiralEvent(admiral: AdmiralBucket, raw: unknown): void {
   if (!raw || typeof raw !== "object") return;
   const event = raw as AdmiralEvent;
   switch (event.op) {
     case "state": {
-      const nextStyle = event.state.style ? sanitizeAdmiralStyle(event.state.style) : snapshot.style;
-      const nextStylePersisted = event.state.stylePersisted ?? snapshot.stylePersisted;
-      const shouldAdoptStyle = event.state.style !== undefined && (nextStylePersisted || !snapshot.styleLoaded);
+      const nextStyle = event.state.style ? sanitizeAdmiralStyle(event.state.style) : admiral.snapshot.style;
+      const nextStylePersisted = event.state.stylePersisted ?? admiral.snapshot.stylePersisted;
+      const shouldAdoptStyle = event.state.style !== undefined && (nextStylePersisted || !admiral.snapshot.styleLoaded);
       if (shouldAdoptStyle) {
-        styleMutationSeq += 1;
+        admiral.styleMutationSeq += 1;
         if (nextStylePersisted) {
           clearLegacyAdmiralStyle();
         }
       }
-      update({
+      update(admiral, {
         state: event.state,
         loaded: true,
         error: null,
-        ...planChangeFor(event.state.planning?.id ?? null),
+        ...planChangeFor(admiral, event.state.planning?.id ?? null),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
-      scheduleAutoSettleIfComplete(event.state);
+      scheduleAutoSettleIfComplete(admiral, event.state);
       break;
     }
     case "style": {
-      styleMutationSeq += 1;
+      admiral.styleMutationSeq += 1;
       if (event.persisted) {
         clearLegacyAdmiralStyle();
       }
       const nextStyle = sanitizeAdmiralStyle(event.style);
-      applyStyleSnapshot(nextStyle, event.persisted, true);
+      applyStyleSnapshot(admiral, nextStyle, event.persisted, true);
       break;
     }
     case "transcript": {
       const entry = event.entry;
-      const alreadyRecorded = entry.kind !== "clear" && snapshot.transcript.some((existing) => existing.seq === entry.seq);
+      const alreadyRecorded = entry.kind !== "clear" && admiral.snapshot.transcript.some((existing) => existing.seq === entry.seq);
       if (entry.kind === "clear") {
-        transcriptRevision += 1;
-        liveEntryReceivedAt.clear();
-        liveReportTurnReceivedAt.clear();
+        admiral.transcriptRevision += 1;
+        admiral.entryReceivedAt.clear();
+        admiral.reportTurnReceivedAt.clear();
       } else if (!alreadyRecorded) {
         const entryId = `a${entry.seq}`;
         if (entry.kind === "delegation") {
-          rememberLiveTimestamp(liveEntryReceivedAt, entryId, Date.now());
+          rememberLiveTimestamp(admiral.entryReceivedAt, entryId, Date.now());
         } else if (entry.kind === "text" && entry.reportDelegationIds?.length) {
-          const fromLive = entry.turnId ? liveReportTurnReceivedAt.get(entry.turnId) : undefined;
-          rememberLiveTimestamp(liveEntryReceivedAt, entryId, fromLive ?? Date.now());
+          const fromLive = entry.turnId ? admiral.reportTurnReceivedAt.get(entry.turnId) : undefined;
+          rememberLiveTimestamp(admiral.entryReceivedAt, entryId, fromLive ?? Date.now());
         }
       }
       // 서버가 원장을 줄이면 대화와 별도 보고 목록에 같은 경계를 적용한다.
       const first = event.retainedFromSeq;
-      if (first !== undefined) transcriptRevision += 1;
-      const retained = first === undefined ? snapshot.transcript : snapshot.transcript.filter(item => item.seq >= first);
+      if (first !== undefined) admiral.transcriptRevision += 1;
+      const retained = first === undefined ? admiral.snapshot.transcript : admiral.snapshot.transcript.filter(item => item.seq >= first);
       const { entries: nextTranscript, truncated } = appendTranscript(retained, entry);
-      const resetLive = shouldResetLiveForTranscript(snapshot.live, entry);
+      const resetLive = shouldResetLiveForTranscript(admiral.snapshot.live, entry);
       if (resetLive) {
-        liveEntryReceivedAt.delete("admiral:live:text");
+        admiral.entryReceivedAt.delete("admiral:live:text");
       }
-      update({
+      update(admiral, {
         transcript: nextTranscript,
         ...(first !== undefined ? {
-          olderReports: snapshot.olderReports?.filter(item => item.seq >= first) ?? null,
+          olderReports: admiral.snapshot.olderReports?.filter(item => item.seq >= first) ?? null,
           hasMoreTranscript: (nextTranscript[0]?.seq ?? first) > first,
           loadingOlder: false,
         } : {}),
         ...(entry.kind === "clear" ? { hasMoreTranscript: false, olderReports: [] } : truncated ? { hasMoreTranscript: true } : {}),
-        ...(snapshot.state && event.lastAcknowledgedAt !== undefined
-          ? { state: { ...snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
+        ...(admiral.snapshot.state && event.lastAcknowledgedAt !== undefined
+          ? { state: { ...admiral.snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
           : {}),
         ...(resetLive ? { live: EMPTY_LIVE } : {}),
       });
-      if (truncated || (first !== undefined && snapshot.olderReports === null)) void loadAdmiralTranscript();
+      if (truncated || (first !== undefined && admiral.snapshot.olderReports === null)) void loadTranscript(admiral);
       break;
     }
     case "live": {
-      const nextLive = applyLiveEvent(snapshot.live, event.event);
-      if (nextLive !== snapshot.live) {
+      const nextLive = applyLiveEvent(admiral.snapshot.live, event.event);
+      if (nextLive !== admiral.snapshot.live) {
         if (nextLive.reportDelegationIds?.length) {
           const now = Date.now();
           if (nextLive.turnId) {
-            const firstAt = liveReportTurnReceivedAt.get(nextLive.turnId) ?? now;
-            if (!liveReportTurnReceivedAt.has(nextLive.turnId)) {
-              rememberLiveTimestamp(liveReportTurnReceivedAt, nextLive.turnId, firstAt);
+            const firstAt = admiral.reportTurnReceivedAt.get(nextLive.turnId) ?? now;
+            if (!admiral.reportTurnReceivedAt.has(nextLive.turnId)) {
+              rememberLiveTimestamp(admiral.reportTurnReceivedAt, nextLive.turnId, firstAt);
             }
-            rememberLiveTimestamp(liveEntryReceivedAt, "admiral:live:text", firstAt);
-          } else if (!liveEntryReceivedAt.has("admiral:live:text")) {
-            rememberLiveTimestamp(liveEntryReceivedAt, "admiral:live:text", now);
+            rememberLiveTimestamp(admiral.entryReceivedAt, "admiral:live:text", firstAt);
+          } else if (!admiral.entryReceivedAt.has("admiral:live:text")) {
+            rememberLiveTimestamp(admiral.entryReceivedAt, "admiral:live:text", now);
           }
         } else {
-          liveEntryReceivedAt.delete("admiral:live:text");
+          admiral.entryReceivedAt.delete("admiral:live:text");
         }
-        update({ live: nextLive });
+        update(admiral, { live: nextLive });
       }
       break;
     }
     case "run": {
-      const current = snapshot.state;
+      const current = admiral.snapshot.state;
       const nextState: AdmiralStateView = current
         ? { ...current, run: event.run, star: event.star, updatedAt: Date.now() }
         : {
@@ -775,191 +790,202 @@ function handleAdmiralEvent(raw: unknown): void {
             updatedAt: Date.now(),
           };
       if (event.run.phase !== "turn") {
-        liveEntryReceivedAt.delete("admiral:live:text");
+        admiral.entryReceivedAt.delete("admiral:live:text");
       }
-      update({
+      update(admiral, {
         state: nextState,
         ...(event.run.phase !== "turn" ? { live: EMPTY_LIVE, planWaitingSince: null } : {}),
       });
-      scheduleAutoSettleIfComplete(nextState);
+      scheduleAutoSettleIfComplete(admiral, nextState);
       break;
     }
     case "tasks": {
-      if (!snapshot.state) break;
+      if (!admiral.snapshot.state) break;
       const taskIdByDelegationId = new Map<string, string>();
       for (const task of event.tasks) {
         for (const delegationId of task.delegationIds) {
           taskIdByDelegationId.set(delegationId, task.id);
         }
       }
-      const syncedDelegations = snapshot.state.delegations
+      const syncedDelegations = admiral.snapshot.state.delegations
         .filter((delegation) => taskIdByDelegationId.has(delegation.id))
         .map((delegation) => {
           const nextTaskId = taskIdByDelegationId.get(delegation.id)!;
           return delegation.taskId === nextTaskId ? delegation : { ...delegation, taskId: nextTaskId };
         });
       const nextState: AdmiralStateView = {
-        ...snapshot.state,
+        ...admiral.snapshot.state,
         tasks: event.tasks,
         historyCount: event.historyCount,
         delegations: syncedDelegations,
         star: event.star,
         updatedAt: Date.now(),
       };
-      update({
+      update(admiral, {
         state: nextState,
       });
-      scheduleAutoSettleIfComplete(nextState);
+      scheduleAutoSettleIfComplete(admiral, nextState);
       break;
     }
     case "delegation": {
-      if (!snapshot.state) break;
+      if (!admiral.snapshot.state) break;
       const nextState: AdmiralStateView = {
-        ...snapshot.state,
-        delegations: upsertDelegation(snapshot.state.delegations, event.delegation),
+        ...admiral.snapshot.state,
+        delegations: upsertDelegation(admiral.snapshot.state.delegations, event.delegation),
         star: event.star,
         updatedAt: Date.now(),
       };
-      update({ state: nextState });
-      scheduleAutoSettleIfComplete(nextState);
+      update(admiral, { state: nextState });
+      scheduleAutoSettleIfComplete(admiral, nextState);
       break;
     }
     case "activity": {
-      if (!snapshot.state) break;
+      if (!admiral.snapshot.state) break;
       const nextState: AdmiralStateView = {
-        ...snapshot.state,
-        activity: prependActivity(snapshot.state.activity, event.item),
+        ...admiral.snapshot.state,
+        activity: prependActivity(admiral.snapshot.state.activity, event.item),
         star: event.star,
         updatedAt: Date.now(),
       };
-      update({ state: nextState });
-      scheduleAutoSettleIfComplete(nextState);
+      update(admiral, { state: nextState });
+      scheduleAutoSettleIfComplete(admiral, nextState);
       break;
     }
     case "plan": {
-      if (!snapshot.state) break;
+      if (!admiral.snapshot.state) break;
       const nextPlan = event.plan;
-      const { planning: _prevPlanning, ...restState } = snapshot.state;
+      const { planning: _prevPlanning, ...restState } = admiral.snapshot.state;
       const nextState: AdmiralStateView = {
         ...restState,
         ...(nextPlan ? { planning: nextPlan } : {}),
         updatedAt: Date.now(),
       };
-      update({ state: nextState, ...planChangeFor(nextPlan?.id ?? null) });
+      update(admiral, { state: nextState, ...planChangeFor(admiral, nextPlan?.id ?? null) });
       break;
     }
     case "approvals": {
-      if (!snapshot.state) break;
+      if (!admiral.snapshot.state) break;
       const nextState: AdmiralStateView = {
-        ...snapshot.state,
+        ...admiral.snapshot.state,
         approvals: event.approvals,
         star: event.star,
         updatedAt: Date.now(),
       };
-      update({ state: nextState });
-      scheduleAutoSettleIfComplete(nextState);
+      update(admiral, { state: nextState });
+      scheduleAutoSettleIfComplete(admiral, nextState);
       break;
     }
     case "cleared": {
-      transcriptRevision += 1;
-      liveEntryReceivedAt.clear();
-      liveReportTurnReceivedAt.clear();
-      const nextState = snapshot.state
-        ? { ...snapshot.state, clearedThrough: event.clearedThrough, star: event.star, updatedAt: Date.now() }
+      admiral.transcriptRevision += 1;
+      admiral.entryReceivedAt.clear();
+      admiral.reportTurnReceivedAt.clear();
+      const nextState = admiral.snapshot.state
+        ? { ...admiral.snapshot.state, clearedThrough: event.clearedThrough, star: event.star, updatedAt: Date.now() }
         : null;
-      update({
+      update(admiral, {
         state: nextState,
         transcript: [],
         olderReports: [],
         hasMoreTranscript: false,
         live: EMPTY_LIVE,
       });
-      clearAutoSettle();
+      clearAutoSettle(admiral);
       break;
     }
   }
 }
 
-function refreshAdmiral(): void {
-  void loadAdmiralState();
-  void loadAdmiralTranscript();
-  void loadAdmiralStyle();
+function refreshAdmiral(admiral: AdmiralBucket): void {
+  void loadState(admiral);
+  void loadTranscript(admiral);
+  void loadStyle(admiral);
 }
 
-export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
-  deps = nextDeps;
-  update({ installed: true });
-  const offEvents = nextDeps.consoleEvents.subscribe(ADMIRAL_CHANNEL, handleAdmiralEvent);
-  // 서버 전환 중에는 이전 연결이 아직 정리 중이다. 새 서버의 설정 응답이 온 뒤에만 읽는다.
-  const refreshWhenReady = () => {
-    if (getGlobalSettingsStoreState(getFleetLead() ?? undefined).state) refreshAdmiral();
+/** 지금 보는 함대의 대표에게서 제독의 소식을 받는다. */
+export function installAdmiralState(deps: { readonly models: ClientModelsCapability }): () => void {
+  models = deps.models;
+  const stop = followFleetLead(followAdmiral);
+  return () => {
+    if (models === deps.models) models = null;
+    stop();
   };
-  const loadOnce = () => {
-    if (!snapshot.loaded && !snapshot.loading) refreshWhenReady();
+}
+
+function followAdmiral(server: ServerStore): () => void {
+  const admiral = admirals.of(server);
+  // 권한을 잃은 서버의 대화는 되살리지 않는다.
+  if (server.connection.status.get() === "unauthorized") admiral.snapshot = { ...INITIAL_SNAPSHOT, style: admiral.snapshot.style };
+  update(admiral, { installed: true, activitySectionCollapsed: collapsedSections });
+  // 글과 함께 남긴 '작전 입안' 선택을 되살린다.
+  const adoptComposing = (): void => {
+    const { composing } = admiralDraftOf(server);
+    if (server.isOpen() && admiral.snapshot.composing !== composing) update(admiral, { composing });
   };
-  const offActiveSettings = subscribeGlobalSettings(loadOnce);
-  // SSH나 WSL 사령관을 보는 동안에는 대표의 설정이 활성 서버의 소식으로 오지 않는다.
-  const offLeadSettings = followFleetLead((lead) => subscribeGlobalSettings(loadOnce, lead));
-  const offReconnect = nextDeps.consoleEvents.onReconnect?.(refreshWhenReady);
+  adoptComposing();
+  // 설정을 읽은 뒤에만 부른다. 그 전에는 제독을 쓰는 서버인지 모른다.
+  const refreshWhenReady = (): void => {
+    if (getGlobalSettingsStoreState(server).state) refreshAdmiral(admiral);
+  };
+  const offs = [
+    subscribeServerConsoleChannel(server, ADMIRAL_CHANNEL, (event) => handleAdmiralEvent(admiral, event)),
+    subscribeServerConsoleReconnect(server, refreshWhenReady),
+    subscribeGlobalSettings(() => { if (!admiral.snapshot.loaded && !admiral.snapshot.loading) refreshWhenReady(); }, server),
+    server.subscribeStatus(adoptComposing),
+  ];
   refreshWhenReady();
   return () => {
-    offEvents();
-    offReconnect?.();
-    offActiveSettings();
-    offLeadSettings();
-    clearAutoSettle();
-    if (deps === nextDeps) {
-      deps = null;
-      update({ installed: false });
-    }
+    for (const off of offs) off();
+    clearAutoSettle(admiral);
+    // 흐르던 글과 화면이 부른 것은 남기지 않는다. 돌아오면 마지막 모습부터 보이고 다시 읽는다.
+    update(admiral, {
+      installed: false, live: EMPTY_LIVE, error: null,
+      requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
+      focusComposerNonce: 0, railOpenRequestNonce: 0,
+    });
   };
 }
 
-export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralStateView | null> {
-  if (!deps) return null;
-  const seqBefore = styleMutationSeq;
-  const epoch = snapshot.connectionEpoch;
-  update({ loading: true, error: null });
+export const loadAdmiralState = (language?: "en" | "ko"): Promise<AdmiralStateView | null> => loadState(leadAdmiral(), language);
+
+async function loadState(admiral: AdmiralBucket, language?: "en" | "ko"): Promise<AdmiralStateView | null> {
+  if (!admiral.snapshot.installed) return null;
+  const seqBefore = admiral.styleMutationSeq;
+  update(admiral, { loading: true, error: null });
   try {
-    const state = await postAdmiralJson<AdmiralStateView>(
+    const state = await postAdmiralJson<AdmiralStateView>(admiral,
       ADMIRAL_API_PATHS.state,
       language ? { language } : {},
     );
-    if (epoch !== snapshot.connectionEpoch) return null;
     if (!state?.star || !state.run || !Array.isArray(state.tasks)) throw new Error("invalid_admiral_state");
-    const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
-    const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
-    const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;
-    update({
+    const canAdoptStyle = seqBefore === admiral.styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !admiral.snapshot.styleLoaded);
+    const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : admiral.snapshot.style;
+    const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? admiral.snapshot.stylePersisted) : admiral.snapshot.stylePersisted;
+    update(admiral, {
       state,
       loaded: true,
       loading: false,
       error: null,
-      ...planChangeFor(state.planning?.id ?? null),
+      ...planChangeFor(admiral, state.planning?.id ?? null),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
-    scheduleAutoSettleIfComplete(state);
+    scheduleAutoSettleIfComplete(admiral, state);
     return state;
   } catch (err) {
-    if (epoch !== snapshot.connectionEpoch) return null;
     const message = err instanceof Error ? err.message : String(err);
-    update({ loading: false, error: message === "admiral_disabled" ? null : message });
+    update(admiral, { loading: false, error: message === "admiral_disabled" ? null : message });
     return null;
   }
 }
 
-export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
-  if (!deps) return null;
-  const epoch = snapshot.connectionEpoch;
-  if (inFlightStyleLoad && inFlightStyleLoad.epoch === epoch) {
-    return inFlightStyleLoad.promise;
-  }
-  const seqBefore = styleMutationSeq;
-  let promise: Promise<AdmiralStyle | null> | null = null;
-  promise = (async (): Promise<AdmiralStyle | null> => {
+export const loadAdmiralStyle = (): Promise<AdmiralStyle | null> => loadStyle(leadAdmiral());
+
+async function loadStyle(admiral: AdmiralBucket): Promise<AdmiralStyle | null> {
+  if (!admiral.snapshot.installed) return null;
+  if (admiral.styleLoad) return admiral.styleLoad;
+  const seqBefore = admiral.styleMutationSeq;
+  admiral.styleLoad = (async (): Promise<AdmiralStyle | null> => {
     try {
-      const res = await getAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style);
-      if (epoch !== snapshot.connectionEpoch) return null;
+      const res = await getAdmiralJson<AdmiralStyleResponse>(admiral, ADMIRAL_API_PATHS.style);
       const serverStyle = sanitizeAdmiralStyle(res.style);
       const legacyRaw = readLegacyAdmiralStyleRaw();
 
@@ -967,8 +993,8 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         if (legacyRaw !== null) {
           clearLegacyAdmiralStyle();
         }
-        if (seqBefore !== styleMutationSeq) return snapshot.style;
-        applyStyleSnapshot(serverStyle, true, true);
+        if (seqBefore !== admiral.styleMutationSeq) return admiral.snapshot.style;
+        applyStyleSnapshot(admiral, serverStyle, true, true);
         return serverStyle;
       }
 
@@ -981,24 +1007,23 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         }
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           const migrated = sanitizeAdmiralStyle(parsed);
-          if (seqBefore !== styleMutationSeq) {
+          if (seqBefore !== admiral.styleMutationSeq) {
             clearLegacyAdmiralStyle();
-            return snapshot.style;
+            return admiral.snapshot.style;
           }
           try {
-            const saved = await postAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style, {
+            const saved = await postAdmiralJson<AdmiralStyleResponse>(admiral, ADMIRAL_API_PATHS.style, {
               ...migrated,
               ifUnset: true,
             });
-            if (epoch !== snapshot.connectionEpoch) return null;
             clearLegacyAdmiralStyle();
-            if (seqBefore !== styleMutationSeq) return snapshot.style;
+            if (seqBefore !== admiral.styleMutationSeq) return admiral.snapshot.style;
             const finalStyle = sanitizeAdmiralStyle(saved.style);
-            applyStyleSnapshot(finalStyle, saved.persisted, true);
+            applyStyleSnapshot(admiral, finalStyle, saved.persisted, true);
             return finalStyle;
           } catch {
-            if (epoch !== snapshot.connectionEpoch || seqBefore !== styleMutationSeq) return null;
-            applyStyleSnapshot(migrated, false, true);
+            if (seqBefore !== admiral.styleMutationSeq) return null;
+            applyStyleSnapshot(admiral, migrated, false, true);
             return migrated;
           }
         } else {
@@ -1006,23 +1031,21 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         }
       }
 
-      if (seqBefore !== styleMutationSeq) return snapshot.style;
-      applyStyleSnapshot(serverStyle, false, true);
+      if (seqBefore !== admiral.styleMutationSeq) return admiral.snapshot.style;
+      applyStyleSnapshot(admiral, serverStyle, false, true);
       return serverStyle;
     } catch {
       return null;
     } finally {
-      if (inFlightStyleLoad?.promise === promise) {
-        inFlightStyleLoad = null;
-      }
+      admiral.styleLoad = null;
     }
   })();
-  inFlightStyleLoad = { epoch, promise };
-  return promise;
+  return admiral.styleLoad;
 }
 
 export async function updateAdmiralStyle(patch: AdmiralStylePatch, options?: { waitForSave: boolean }): Promise<AdmiralStyle> {
-  const current = snapshot.style;
+  const admiral = leadAdmiral();
+  const current = admiral.snapshot.style;
   const next = sanitizeAdmiralStyle(
     {
       tone: patch.tone ?? current.tone,
@@ -1035,13 +1058,12 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch, options?: { w
   if (areAdmiralStylesEqual(current, next)) {
     return current;
   }
-  if (!options?.waitForSave) applyStyleSnapshot(next, snapshot.stylePersisted, snapshot.styleLoaded);
-  if (!deps) {
+  if (!options?.waitForSave) applyStyleSnapshot(admiral, next, admiral.snapshot.stylePersisted, admiral.snapshot.styleLoaded);
+  if (!admiral.snapshot.installed) {
     if (options?.waitForSave) throw new Error("admiral_unavailable");
     return next;
   }
-  const seq = ++styleMutationSeq;
-  const epoch = snapshot.connectionEpoch;
+  const seq = ++admiral.styleMutationSeq;
   const wirePatch: Record<string, unknown> = {};
   if (patch.tone !== undefined) wirePatch.tone = next.tone;
   if (patch.hat !== undefined) wirePatch.hat = next.hat;
@@ -1051,32 +1073,34 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch, options?: { w
     return next;
   }
   try {
-    const saved = await postAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style, wirePatch);
-    if (epoch === snapshot.connectionEpoch && seq === styleMutationSeq) {
+    const saved = await postAdmiralJson<AdmiralStyleResponse>(admiral, ADMIRAL_API_PATHS.style, wirePatch);
+    if (seq === admiral.styleMutationSeq) {
       const finalStyle = sanitizeAdmiralStyle(saved.style);
-      applyStyleSnapshot(finalStyle, saved.persisted, true);
+      applyStyleSnapshot(admiral, finalStyle, saved.persisted, true);
       return finalStyle;
     }
-    return snapshot.style;
+    return admiral.snapshot.style;
   } catch (error) {
     if (options?.waitForSave) throw error;
     return next;
   }
 }
 
-export async function loadAdmiralTranscript(limit = 50): Promise<void> {
-  if (!deps) return;
-  const revision = ++transcriptRevision;
+export const loadAdmiralTranscript = (): Promise<void> => loadTranscript(leadAdmiral());
+
+async function loadTranscript(admiral: AdmiralBucket, limit = 50): Promise<void> {
+  if (!admiral.snapshot.installed) return;
+  const revision = ++admiral.transcriptRevision;
   try {
-    const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, { limit });
-    if (revision !== transcriptRevision) return;
+    const page = await postAdmiralJson<AdmiralTranscriptPage>(admiral, ADMIRAL_API_PATHS.transcript, { limit });
+    if (revision !== admiral.transcriptRevision) return;
     const latestFetchedSeq = page.entries[page.entries.length - 1]?.seq ?? page.clearedThrough;
     const minSeq = Math.max(page.clearedThrough, latestFetchedSeq);
     const seen = new Set(page.entries.map((entry) => entry.seq));
-    const newerLive = snapshot.transcript.filter((entry) => entry.kind !== "clear" && entry.seq > minSeq && !seen.has(entry.seq));
+    const newerLive = admiral.snapshot.transcript.filter((entry) => entry.kind !== "clear" && entry.seq > minSeq && !seen.has(entry.seq));
     const combined = newerLive.length > 0 ? [...page.entries, ...newerLive] : page.entries;
     const truncated = combined.length > MAX_HELD_ENTRIES;
-    update({
+    update(admiral, {
       transcript: truncated ? combined.slice(-MAX_HELD_ENTRIES) : combined,
       transcriptLoaded: true,
       hasMoreTranscript: page.hasMore || truncated,
@@ -1087,56 +1111,57 @@ export async function loadAdmiralTranscript(limit = 50): Promise<void> {
     const older: AdmiralTranscriptEntry[] = [];
     let before = page.entries[0]?.seq;
     while (page.hasMore && before !== undefined) {
-      const reports = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, {
+      const reports = await postAdmiralJson<AdmiralTranscriptPage>(admiral, ADMIRAL_API_PATHS.transcript, {
         reportsOnly: true, before, limit: MAX_ADMIRAL_TRANSCRIPT_PAGE,
       });
-      if (revision !== transcriptRevision || reports.clearedThrough !== page.clearedThrough) return;
+      if (revision !== admiral.transcriptRevision || reports.clearedThrough !== page.clearedThrough) return;
       older.unshift(...reports.entries);
       if (!reports.hasMore) {
-        update({ olderReports: older });
+        update(admiral, { olderReports: older });
         break;
       }
       before = reports.entries[0]?.seq;
     }
   } catch (err) {
-    if (revision !== transcriptRevision) return;
+    if (revision !== admiral.transcriptRevision) return;
     const message = err instanceof Error ? err.message : String(err);
-    update({ transcriptLoaded: true, error: message === "admiral_disabled" ? null : message });
+    update(admiral, { transcriptLoaded: true, error: message === "admiral_disabled" ? null : message });
   }
 }
 
 export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
-  if (!deps || snapshot.loadingOlder || !snapshot.hasMoreTranscript) return;
-  const earliest = snapshot.transcript[0]?.seq;
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed || admiral.snapshot.loadingOlder || !admiral.snapshot.hasMoreTranscript) return;
+  const earliest = admiral.snapshot.transcript[0]?.seq;
   if (earliest === undefined) return;
-  const revision = transcriptRevision;
-  update({ loadingOlder: true });
+  const revision = admiral.transcriptRevision;
+  update(admiral, { loadingOlder: true });
   try {
-    const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, {
+    const page = await postAdmiralJson<AdmiralTranscriptPage>(admiral, ADMIRAL_API_PATHS.transcript, {
       limit,
       before: earliest,
     });
-    if (revision !== transcriptRevision) return;
-    const existingSeqs = new Set(snapshot.transcript.map((e) => e.seq));
+    if (revision !== admiral.transcriptRevision) return;
+    const existingSeqs = new Set(admiral.snapshot.transcript.map((e) => e.seq));
     const merged = [
       ...page.entries.filter((e) => !existingSeqs.has(e.seq)),
-      ...snapshot.transcript,
+      ...admiral.snapshot.transcript,
     ];
     const trimmed = merged.length > MAX_HELD_ENTRIES
       ? merged.slice(-MAX_HELD_ENTRIES)
       : merged;
-    update({
+    update(admiral, {
       transcript: trimmed,
       hasMoreTranscript: page.hasMore,
     });
   } catch {
     // 다음 요청에서 다시 시도한다.
   } finally {
-    update({ loadingOlder: false });
+    update(admiral, { loadingOlder: false });
   }
 }
 
-/** 서버가 말을 받았으면 참이다. 그사이 다른 서버로 바꿨어도 보낸 초안은 비워야 하므로 참을 돌려준다. */
+/** 서버가 말을 받았으면 참이다. */
 export async function sendAdmiralMessage(
   rawText: string,
   language?: "en" | "ko",
@@ -1151,19 +1176,19 @@ export async function sendAdmiralMessage(
     readonly delivery?: MessageDelivery | undefined;
   },
 ): Promise<boolean> {
+  const admiral = leadAdmiral();
   const trimmed = rawText.trim();
-  const draft = readAdmiralDraft();
-  if (!trimmed || snapshot.sending || draft.read().sending || !deps) return false;
-  const epoch = snapshot.connectionEpoch;
+  const draft = admiralDraftOf(admiral.server);
+  if (!trimmed || admiral.snapshot.sending || draft.read().sending || !admiral.snapshot.installed) return false;
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
-  clearAutoSettle();
+  clearAutoSettle(admiral);
   const isPlanMessage = options?.plan === true;
-  const startingFreshPlan = isPlanMessage && !snapshot.state?.planning;
-  const planId = snapshot.state?.planning?.id;
+  const startingFreshPlan = isPlanMessage && !admiral.snapshot.state?.planning;
+  const planId = admiral.snapshot.state?.planning?.id;
   const planTo = planId && !options?.attachmentIds?.length && !wireReferences?.length ? options?.planTo : undefined;
   draft.setSending(true);
-  update({
+  update(admiral, {
     sending: true,
     error: null,
     ...(isPlanMessage
@@ -1175,12 +1200,12 @@ export async function sendAdmiralMessage(
   });
   const deliver = <T>(path: string, body: Record<string, unknown>) => options?.delivery
     ? options.delivery.post<T>(normalizeAdmiralApiPath(path), body)
-    : postAdmiralJson<T>(path, body);
+    : postAdmiralJson<T>(admiral, path, body);
   try {
     if (planTo) {
       await deliver(ADMIRAL_API_PATHS.planSay, { planId, commodoreId: planTo, text: trimmed, ...(language ? { language } : {}) });
       // 제독이 아니라 사령관이 답한다.
-      if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
+      update(admiral, { sending: false, planWaitingSince: null });
       return true;
     }
     const result = await deliver<{ entry?: { seq: number }; position?: { seq: number } }>(ADMIRAL_API_PATHS.message, {
@@ -1191,26 +1216,23 @@ export async function sendAdmiralMessage(
       ...(options?.reportRef ? { reportRef: options.reportRef } : {}),
       ...(isPlanMessage ? { plan: true } : {}),
     });
-    if (epoch === snapshot.connectionEpoch) {
-      update({ sending: false });
-      const seq = result?.entry?.seq ?? result?.position?.seq;
-      if (seq !== undefined) options?.onAccepted?.(seq);
-    }
+    update(admiral, { sending: false });
+    const seq = result?.entry?.seq ?? result?.position?.seq;
+    if (seq !== undefined) options?.onAccepted?.(seq);
     return true;
   } catch (err) {
     if (err instanceof DeliveryDismissed) {
-      if (epoch === snapshot.connectionEpoch) update({ sending: false, planWaitingSince: null });
+      update(admiral, { sending: false, planWaitingSince: null });
       throw err;
     }
     const expired = Boolean(options?.attachmentIds?.length) && draft.attachments.noteSendFailure(err, options!.attachmentIds!) === "expired";
-    if (epoch !== snapshot.connectionEpoch) return false;
-    const planUnopened = startingFreshPlan && !snapshot.state?.planning;
+    const planUnopened = startingFreshPlan && !admiral.snapshot.state?.planning;
     if (expired) {
-      update({ sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}) });
+      update(admiral, { sending: false, ...(isPlanMessage ? { planWaitingSince: null } : {}) });
       return false;
     }
     const message = err instanceof Error ? err.message : String(err);
-    update({
+    update(admiral, {
       sending: false,
       ...(isPlanMessage ? { planWaitingSince: null } : {}),
       // 입안이 열리지 않았으면 갑판이 서지 않는다. 보통 말의 실패처럼 입력창 위에 보인다.
@@ -1222,82 +1244,78 @@ export async function sendAdmiralMessage(
   }
 }
 
-/** 요청하는 사이 서버를 바꿨다. 화면은 이 코드를 오류로 보이지 않는다. */
-export const ADMIRAL_CONNECTION_CHANGED = "admiral_connection_changed";
-
-/**
- * 제독의 상태를 바꾸는 요청. 서버를 바꾼 뒤 도착한 응답과 오류는 버린다.
- * 그러지 않으면 앞 서버의 작전과 승인이 지금 서버의 것처럼 보인다.
- */
+/** 제독의 상태를 바꾸는 요청. */
 async function mutateAdmiral<T>(
+  admiral: AdmiralBucket,
   path: string,
   body: Record<string, unknown>,
 ): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string }> {
-  if (!deps) return { ok: false, error: "admiral_disabled" };
-  const epoch = snapshot.connectionEpoch;
-  let result: { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: string };
-  try { result = { ok: true, data: await postAdmiralJson<T>(path, body) }; }
-  catch (err) { result = { ok: false, error: err instanceof Error ? err.message : String(err) }; }
-  return epoch === snapshot.connectionEpoch ? result : { ok: false, error: ADMIRAL_CONNECTION_CHANGED };
+  if (!admiral.snapshot.installed) return { ok: false, error: "admiral_disabled" };
+  try { return { ok: true, data: await postAdmiralJson<T>(admiral, path, body) }; }
+  catch (err) { return { ok: false, error: err instanceof Error ? err.message : String(err) }; }
 }
 
-export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<boolean> {
-  update({ commandPending: true });
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
-  if (res.ok) update({ state: res.data, error: null, commandPending: false });
-  else if (res.error !== ADMIRAL_CONNECTION_CHANGED) {
-    update({ commandPending: false, ...(res.error === "admiral_disabled" ? {} : { error: res.error }) });
-  }
+export const setAdmiralCommandMode = (mode: AdmiralCommandMode): Promise<boolean> => setCommandMode(leadAdmiral(), mode);
+
+async function setCommandMode(admiral: AdmiralBucket, mode: AdmiralCommandMode): Promise<boolean> {
+  update(admiral, { commandPending: true });
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.command, { mode });
+  if (res.ok) update(admiral, { state: res.data, error: null, commandPending: false });
+  else update(admiral, { commandPending: false, ...(res.error === "admiral_disabled" ? {} : { error: res.error }) });
   return res.ok;
 }
 
 type AdmiralMutationOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
 export async function decideAdmiralApproval(id: string, approve: boolean): Promise<AdmiralMutationOutcome & { readonly repeated?: boolean }> {
-  clearAutoSettle();
-  const before = snapshot.state;
-  const res = await mutateAdmiral<AdmiralStateView & { readonly repeated?: boolean }>(ADMIRAL_API_PATHS.approval, { id, approve });
+  const admiral = leadAdmiral();
+  clearAutoSettle(admiral);
+  const before = admiral.snapshot.state;
+  const res = await mutateAdmiral<AdmiralStateView & { readonly repeated?: boolean }>(admiral, ADMIRAL_API_PATHS.approval, { id, approve });
   if (!res.ok) {
-    if (res.error === "unknown_approval") void loadAdmiralState();
+    if (res.error === "unknown_approval") void loadState(admiral);
     return res;
   }
   // 중지·실패로 카드가 이미 돌아왔을 수 있다. 늦은 접수 응답으로 새 상태를 덮지 않는다.
   const { repeated, ...state } = res.data;
   const outcome = { ok: true, ...(repeated ? { repeated } : {}) } as const;
-  if (snapshot.state !== before) return outcome;
-  update({ state, error: null });
-  scheduleAutoSettleIfComplete(state);
+  if (admiral.snapshot.state !== before) return outcome;
+  update(admiral, { state, error: null });
+  scheduleAutoSettleIfComplete(admiral, state);
   return outcome;
 }
 
 /** 답을 받지 못한 질문을 다시 묻는다. 새 질문 줄은 대화 기록으로 온다. */
 export async function retryAdmiralQuestion(questionId: string): Promise<AdmiralMutationOutcome> {
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.retryQuestion, { questionId });
-  if (res.ok) update({ state: res.data, error: null });
+  const admiral = leadAdmiral();
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.retryQuestion, { questionId });
+  if (res.ok) update(admiral, { state: res.data, error: null });
   return res;
 }
 
-/** 갑판에 보일 오류. 서버를 바꿔 버린 요청은 지금 갑판의 오류가 아니다. */
-function failPlan(error: string, reload: readonly string[], patch: Partial<AdmiralClientSnapshot> = {}): AdmiralMutationOutcome {
-  if (reload.includes(error)) void loadAdmiralState();
-  if (error !== ADMIRAL_CONNECTION_CHANGED && error !== "admiral_disabled") update({ planError: error, ...patch });
+/** 갑판에 보일 오류. */
+function failPlan(admiral: AdmiralBucket, error: string, reload: readonly string[], patch: Partial<AdmiralClientSnapshot> = {}): AdmiralMutationOutcome {
+  if (reload.includes(error)) void loadState(admiral);
+  if (error !== "admiral_disabled") update(admiral, { planError: error, ...patch });
   return { ok: false, error };
 }
 
 export async function editAdmiralPlan(planId: string, rev: number, edit: AdmiralPlanEdit): Promise<AdmiralMutationOutcome> {
+  const admiral = leadAdmiral();
   const isOption = edit.op === "option";
-  update({ planError: null, ...(isOption ? { planWaitingSince: Date.now() } : {}) });
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
-  if (!res.ok) return failPlan(res.error, ["proposal_expired", "plan_changed", "unknown_plan"], isOption ? { planWaitingSince: null } : {});
-  update({ state: res.data, error: null, planError: null });
+  update(admiral, { planError: null, ...(isOption ? { planWaitingSince: Date.now() } : {}) });
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.planEdit, { planId, rev, edit });
+  if (!res.ok) return failPlan(admiral, res.error, ["proposal_expired", "plan_changed", "unknown_plan"], isOption ? { planWaitingSince: null } : {});
+  update(admiral, { state: res.data, error: null, planError: null });
   return { ok: true };
 }
 
 export async function undoAdmiralPlan(planId: string, moveId?: string): Promise<AdmiralMutationOutcome> {
-  update({ planError: null });
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planUndo, { planId, ...(moveId ? { moveId } : {}) });
-  if (!res.ok) return failPlan(res.error, []);
-  update({ state: res.data, error: null, planError: null });
+  const admiral = leadAdmiral();
+  update(admiral, { planError: null });
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.planUndo, { planId, ...(moveId ? { moveId } : {}) });
+  if (!res.ok) return failPlan(admiral, res.error, []);
+  update(admiral, { state: res.data, error: null, planError: null });
   return { ok: true };
 }
 
@@ -1308,57 +1326,63 @@ export async function launchAdmiralPlan(
   planId: string,
   rev: number,
 ): Promise<{ readonly ok: true; readonly taskId: string } | { readonly ok: false; readonly error: string }> {
-  update({ planError: null });
-  const res = await mutateAdmiral<{ readonly taskId: string; readonly state?: AdmiralStateView }>(ADMIRAL_API_PATHS.planLaunch, { planId, rev });
+  const admiral = leadAdmiral();
+  update(admiral, { planError: null });
+  const res = await mutateAdmiral<{ readonly taskId: string; readonly state?: AdmiralStateView }>(admiral, ADMIRAL_API_PATHS.planLaunch, { planId, rev });
   if (!res.ok) {
-    failPlan(res.error, ["plan_changed", "plan_empty", "unknown_plan"]);
+    failPlan(admiral, res.error, ["plan_changed", "plan_empty", "unknown_plan"]);
     return res;
   }
   const { state, taskId } = res.data;
-  update({ ...(state ? { state } : {}), ...PLAN_DONE });
-  if (state) scheduleAutoSettleIfComplete(state);
+  update(admiral, { ...(state ? { state } : {}), ...PLAN_DONE });
+  if (state) scheduleAutoSettleIfComplete(admiral, state);
   return { ok: true, taskId };
 }
 
 export async function closeAdmiralPlan(planId: string): Promise<boolean> {
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.planClose, { planId });
+  const admiral = leadAdmiral();
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.planClose, { planId });
   if (res.ok) {
-    update({ state: res.data, ...PLAN_DONE });
+    update(admiral, { state: res.data, ...PLAN_DONE });
     return true;
   }
   if (res.error === "unknown_plan") {
-    void loadAdmiralState();
+    void loadState(admiral);
     return true;
   }
-  return failPlan(res.error, []).ok;
+  return failPlan(admiral, res.error, []).ok;
 }
 
 export async function advanceAdmiralOperation(taskId: string): Promise<AdmiralMutationOutcome> {
-  const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.advance, { taskId });
+  const admiral = leadAdmiral();
+  const res = await mutateAdmiral<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.advance, { taskId });
   if (!res.ok) {
-    if (res.error === "operation_not_held" || res.error === "unknown_task") void loadAdmiralState();
+    if (res.error === "operation_not_held" || res.error === "unknown_task") void loadState(admiral);
     return res;
   }
-  update({ state: res.data, error: null });
-  scheduleAutoSettleIfComplete(res.data);
+  update(admiral, { state: res.data, error: null });
+  scheduleAutoSettleIfComplete(admiral, res.data);
   return { ok: true };
 }
 
 export async function recallAdmiralOperation(taskId: string): Promise<AdmiralMutationOutcome> {
-  const res = await mutateAdmiral<AdmiralRecallResult>(ADMIRAL_API_PATHS.recall, { taskId });
+  const admiral = leadAdmiral();
+  const res = await mutateAdmiral<AdmiralRecallResult>(admiral, ADMIRAL_API_PATHS.recall, { taskId });
   if (!res.ok) return res;
-  update({ lastRecall: { taskId, at: Date.now(), result: res.data }, error: null });
-  void loadAdmiralState();
+  update(admiral, { lastRecall: { taskId, at: Date.now(), result: res.data }, error: null });
+  void loadState(admiral);
   return { ok: true };
 }
 
 export function clearAdmiralLastRecall(): void {
-  if (snapshot.lastRecall !== null) update({ lastRecall: null });
+  const admiral = leadAdmiral();
+  if (admiral.snapshot.lastRecall !== null) update(admiral, { lastRecall: null });
 }
 
 export function setAdmiralComposing(composing: "chat" | "plan"): void {
-  if (snapshot.composing === composing) return;
-  update({ composing });
+  const admiral = leadAdmiral();
+  if (admiral.snapshot.composing === composing) return;
+  update(admiral, { composing });
 }
 
 /**
@@ -1366,30 +1390,23 @@ export function setAdmiralComposing(composing: "chat" | "plan"): void {
  * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
  */
 export async function enterAdmiralPlanning(): Promise<boolean> {
-  const epoch = snapshot.connectionEpoch;
-  const draft = readAdmiralDraft();
-  update({ composing: "plan" });
-  const state = snapshot.state ?? await loadAdmiralState();
-  const allowed = state !== null && (state.command !== "full" || await setAdmiralCommandMode("ask"));
-  // 기다리는 사이 서버를 바꿨으면 지금 보는 서버의 선택은 건드리지 않는다.
-  if (epoch !== snapshot.connectionEpoch) {
-    unsettledPlanning.add(draft);
-    // 답이 오기 전에 이미 돌아와 있으면 그때 읽은 상태는 끄기 전 것일 수 있다.
-    if (draft === readAdmiralDraft()) void loadAdmiralState();
-    return false;
-  }
+  const admiral = leadAdmiral();
+  update(admiral, { composing: "plan" });
+  const state = admiral.snapshot.state ?? await loadState(admiral);
+  const allowed = state !== null && (state.command !== "full" || await setCommandMode(admiral, "ask"));
   // 기다리는 사이 다른 모드를 골랐으면 그 선택을 따른다.
-  if (snapshot.composing !== "plan") return false;
+  if (admiral.snapshot.composing !== "plan") return false;
   if (!allowed) {
-    update({ composing: "chat" });
+    update(admiral, { composing: "chat" });
     return false;
   }
-  update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
+  update(admiral, { focusComposerNonce: admiral.snapshot.focusComposerNonce + 1 });
   return true;
 }
 
 export function clearAdmiralPlanError(): void {
-  if (snapshot.planError !== null) update({ planError: null });
+  const admiral = leadAdmiral();
+  if (admiral.snapshot.planError !== null) update(admiral, { planError: null });
 }
 
 const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
@@ -1400,64 +1417,69 @@ const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 export async function answerAdmiralAsk(payload: AdmiralAskAnswer): Promise<AdmiralStateView> {
-  if (!deps) throw new Error("admiral_disabled");
-  clearAutoSettle();
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) throw new Error("admiral_disabled");
+  clearAutoSettle(admiral);
   try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.answerAsk, {
+    const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.answerAsk, {
       delegationId: payload.delegationId,
       askId: payload.askId,
       answers: payload.answers,
     });
-    update({ state, error: null });
-    scheduleAutoSettleIfComplete(state);
+    update(admiral, { state, error: null });
+    scheduleAutoSettleIfComplete(admiral, state);
     return state;
   } catch (err) {
     const code = err instanceof Error ? err.message : String(err);
     if (STALE_ASK_ERRORS.has(code)) {
-      void loadAdmiralState();
+      void loadState(admiral);
     }
     throw err;
   }
 }
 
 export async function setAdmiralReportLevel(reportLevel: AdmiralReportLevel): Promise<void> {
-  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.reportLevel, { reportLevel });
-  update({ state, error: null });
+  const admiral = leadAdmiral();
+  const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.reportLevel, { reportLevel });
+  update(admiral, { state, error: null });
 }
 
 export async function setAdmiralCoordinates(coordinates: AdmiralCoordinates | null): Promise<boolean> {
-  if (!deps) return false;
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return false;
   try {
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.coordinates, {
+    const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.coordinates, {
       model: coordinates ? coordinates.model : null,
       effort: coordinates ? coordinates.effort : null,
       ...(coordinates?.speed ? { speed: coordinates.speed } : {}),
     });
-    update({ state, error: null });
+    update(admiral, { state, error: null });
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    update({ error: message });
+    update(admiral, { error: message });
     return false;
   }
 }
 
 export async function stopAdmiralTurn(): Promise<void> {
-  if (!deps) return;
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return;
   try {
-    await postAdmiralJson(ADMIRAL_API_PATHS.stop, {});
+    await postAdmiralJson(admiral, ADMIRAL_API_PATHS.stop, {});
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    update({ error: message });
+    update(admiral, { error: message });
   }
 }
 
 export async function clearAdmiralTranscript(): Promise<void> {
-  if (!deps) return;
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return;
   try {
-    await postAdmiralJson(ADMIRAL_API_PATHS.clear, {});
-    transcriptRevision += 1;
-    update({
+    await postAdmiralJson(admiral, ADMIRAL_API_PATHS.clear, {});
+    admiral.transcriptRevision += 1;
+    update(admiral, {
       olderReports: [],
       transcript: [],
       hasMoreTranscript: false,
@@ -1466,61 +1488,66 @@ export async function clearAdmiralTranscript(): Promise<void> {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    update({ error: message });
+    update(admiral, { error: message });
   }
 }
 
 export async function fetchAdmiralTaskHistory(
   params: { readonly query: string; readonly offset?: number },
 ): Promise<AdmiralTaskHistoryPage | null> {
-  if (!deps) return null;
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return null;
   const body = {
     query: params.query.trim().slice(0, MAX_ADMIRAL_TASK_HISTORY_QUERY),
     ...(params.offset !== undefined && params.offset > 0 ? { offset: params.offset } : {}),
   };
-  return await postAdmiralJson<AdmiralTaskHistoryPage>(ADMIRAL_API_PATHS.taskHistory, body);
+  return await postAdmiralJson<AdmiralTaskHistoryPage>(admiral, ADMIRAL_API_PATHS.taskHistory, body);
 }
 
-export async function acknowledgeAdmiral(): Promise<void> {
-  if (!deps) return;
-  clearAutoSettle();
+export const acknowledgeAdmiral = (): Promise<void> => acknowledge(leadAdmiral());
+
+async function acknowledge(admiral: AdmiralBucket): Promise<void> {
+  if (!admiral.snapshot.installed) return;
+  clearAutoSettle(admiral);
   try {
-    const epoch = snapshot.connectionEpoch;
-    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.acknowledge, {});
-    if (epoch !== snapshot.connectionEpoch) return;
-    update({ state });
+    const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.acknowledge, {});
+    update(admiral, { state });
   } catch {
     // ignore transient acknowledge error
   }
 }
 
 export async function toggleAdmiralRoutine(routineId: string, enabled: boolean): Promise<void> {
-  if (!deps) return;
-  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineToggle, {
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return;
+  const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.routineToggle, {
     routineId,
     enabled,
   });
-  update({ state, error: null });
+  update(admiral, { state, error: null });
 }
 
 export async function removeAdmiralRoutine(routineId: string): Promise<void> {
-  if (!deps) return;
-  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineRemove, {
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.installed) return;
+  const state = await postAdmiralJson<AdmiralStateView>(admiral, ADMIRAL_API_PATHS.routineRemove, {
     routineId,
   });
-  update({ state, error: null });
+  update(admiral, { state, error: null });
 }
 
 export function fillAdmiralComposerDraft(text: string): void {
-  update({
-    pendingDraft: { text, nonce: (snapshot.pendingDraft?.nonce ?? 0) + 1 },
-    focusComposerNonce: snapshot.focusComposerNonce + 1,
+  const admiral = leadAdmiral();
+  update(admiral, {
+    pendingDraft: { text, nonce: (admiral.snapshot.pendingDraft?.nonce ?? 0) + 1 },
+    focusComposerNonce: admiral.snapshot.focusComposerNonce + 1,
   });
 }
 
 export function clearAdmiralPendingDraft(nonce: number): void {
-  if (snapshot.pendingDraft?.nonce === nonce) {
-    update({ pendingDraft: null });
+  const admiral = leadAdmiral();
+  if (admiral.snapshot.pendingDraft?.nonce === nonce) {
+    update(admiral, { pendingDraft: null });
   }
 }
 
@@ -1536,40 +1563,44 @@ export function setAdmiralRailOpen(
   open: boolean,
   isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
+  const admiral = leadAdmiral();
   if (isDrawerViewport) {
-    if (snapshot.railDrawerOpen === open) return;
-    update({ railDrawerOpen: open });
+    if (admiral.snapshot.railDrawerOpen === open) return;
+    update(admiral, { railDrawerOpen: open });
     return;
   }
-  if (snapshot.railOpen === open) return;
-  update({ railOpen: open });
+  if (admiral.snapshot.railOpen === open) return;
+  update(admiral, { railOpen: open });
 }
 
 export function closeAdmiralRailDrawer(): void {
-  if (!snapshot.railDrawerOpen) return;
-  update({ railDrawerOpen: false });
+  const admiral = leadAdmiral();
+  if (!admiral.snapshot.railDrawerOpen) return;
+  update(admiral, { railDrawerOpen: false });
 }
 
 export function toggleAdmiralRail(
   isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
-  if (canSettleResponse(snapshot.state)) {
-    void acknowledgeAdmiral();
+  const admiral = leadAdmiral();
+  if (canSettleResponse(admiral.snapshot.state)) {
+    void acknowledge(admiral);
   }
-  const visible = isAdmiralRailVisible(snapshot, isDrawerViewport);
-  update(isDrawerViewport ? { railDrawerOpen: !visible } : { railOpen: !visible });
+  const visible = isAdmiralRailVisible(admiral.snapshot, isDrawerViewport);
+  update(admiral, isDrawerViewport ? { railDrawerOpen: !visible } : { railOpen: !visible });
 }
 
 export function openAdmiralRailOverview(
   isDrawerViewport = isAdmiralDrawerLayout(),
   expandTaskId?: string,
 ): void {
-  if (canSettleResponse(snapshot.state)) {
-    void acknowledgeAdmiral();
+  const admiral = leadAdmiral();
+  if (canSettleResponse(admiral.snapshot.state)) {
+    void acknowledge(admiral);
   }
-  update({
+  update(admiral, {
     ...(isDrawerViewport ? { railDrawerOpen: true } : { railOpen: true }),
-    railOpenRequestNonce: snapshot.railOpenRequestNonce + 1,
+    railOpenRequestNonce: admiral.snapshot.railOpenRequestNonce + 1,
     revealTaskId: expandTaskId ?? null,
   });
 }
@@ -1578,7 +1609,8 @@ export function openAdmiralDelegationInRail(
   delegationId: string,
   isDrawerViewport = isAdmiralDrawerLayout(),
 ): void {
-  const state = snapshot.state;
+  const admiral = leadAdmiral();
+  const state = admiral.snapshot.state;
   const owningTask = state?.tasks.find((task) => task.delegationIds.includes(delegationId))
     ?? (() => {
       const delegation = state?.delegations.find((item) => item.id === delegationId);
@@ -1588,30 +1620,35 @@ export function openAdmiralDelegationInRail(
 }
 
 export function focusAdmiralAsk(delegationId: string, askId: string): void {
-  update({
+  const admiral = leadAdmiral();
+  update(admiral, {
     requestedAsk: {
       delegationId,
       askId,
-      nonce: (snapshot.requestedAsk?.nonce ?? 0) + 1,
+      nonce: (admiral.snapshot.requestedAsk?.nonce ?? 0) + 1,
     },
   });
 }
 
 export function setAdmiralError(error: string | null): void {
-  update({ error });
+  const admiral = leadAdmiral();
+  update(admiral, { error });
 }
 
 export function focusAdmiralComposer(): void {
-  update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
+  const admiral = leadAdmiral();
+  update(admiral, { focusComposerNonce: admiral.snapshot.focusComposerNonce + 1 });
 }
 
 /** 대화를 그 보고 자리로 옮긴다. 입력창의 보고 연결과 초점은 건드리지 않는다. */
 export function focusAdmiralReport(seq: number): void {
-  update({ requestedReport: { seq, nonce: (snapshot.requestedReport?.nonce ?? 0) + 1, afterFocus: snapshot.focusComposerNonce } });
+  const admiral = leadAdmiral();
+  update(admiral, { requestedReport: { seq, nonce: (admiral.snapshot.requestedReport?.nonce ?? 0) + 1, afterFocus: admiral.snapshot.focusComposerNonce } });
 }
 
 export function clearAdmiralReportFocus(): void {
-  if (snapshot.requestedReport) update({ requestedReport: null });
+  const admiral = leadAdmiral();
+  if (admiral.snapshot.requestedReport) update(admiral, { requestedReport: null });
 }
 
 /** 제독 대화창에서 바로 보일 것. 비우면 입력창에 바로 말을 걸 수 있게 연다. */
@@ -1641,28 +1678,19 @@ export function openAdmiralPlanning(): boolean {
   return openAdmiralConversation({ openMode: "deck" });
 }
 
-/** 함대를 떠날 때의 마지막 모습. 돌아오면 다시 받기 전에 먼저 보인다. */
-const lastSeen = new WeakMap<ServerStore, AdmiralClientSnapshot>();
-/** 보고 있지 않은 서버의 제독 외형. 함대 이름줄의 얼굴이 쓴다. */
-const seenStyles = new WeakMap<ServerStore, AdmiralStyle>();
-const styleRequests = new WeakSet<ServerStore>();
-let owner: ServerStore | null = null;
-
+/** 그 함대의 제독 외형. 함대 이름줄의 얼굴이 쓴다. */
 export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
-  const read = () => server === owner ? snapshot.style : seenStyles.get(server) ?? DEFAULT_ADMIRAL_STYLE;
+  const read = () => admirals.of(server).snapshot.style;
   const style = useSyncExternalStore(subscribeAdmiral, read, read);
   useEffect(() => {
     const load = () => {
-      if (server === owner || seenStyles.has(server) || styleRequests.has(server) || server.connection.status.get() !== "open") return;
-      styleRequests.add(server);
-      void server.request(ADMIRAL_API_PATHS.style, { method: "GET" })
-        .then(async (response) => {
-          if (!response.ok || seenStyles.has(server)) return;
-          seenStyles.set(server, sanitizeAdmiralStyle((await response.json() as AdmiralStyleResponse).style));
-          emit();
-        })
-        .catch(() => undefined)
-        .finally(() => { styleRequests.delete(server); });
+      const admiral = admirals.of(server);
+      if (admiral.snapshot.installed || admiral.snapshot.styleLoaded || admiral.stylePeek || server.connection.status.get() !== "open") return;
+      admiral.stylePeek = "loading";
+      void getAdmiralJson<AdmiralStyleResponse>(admiral, ADMIRAL_API_PATHS.style).then((response) => {
+        admiral.stylePeek = "done";
+        if (!admiral.snapshot.styleLoaded) update(admiral, { style: sanitizeAdmiralStyle(response.style) });
+      }, () => { admiral.stylePeek = null; });
     };
     load();
     return server.connection.status.subscribe(load);
@@ -1670,56 +1698,7 @@ export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
   return style;
 }
 
-// 글과 함께 남긴 '작전 입안' 선택을 되살린다. 제독은 함대에 하나라 어느 머신을 보든 대표의 것을 쓴다.
-subscribeActiveServer(() => {
-  const server = getFleetLead();
-  owner = server;
-  const kept = server ? lastSeen.get(server) : undefined;
-  if (server && kept) {
-    lastSeen.delete(server);
-    // 권한을 잃은 서버의 대화는 되살리지 않는다.
-    if (server.connection.status.get() !== "unauthorized") {
-      snapshot = {
-        ...kept,
-        installed: snapshot.installed,
-        connectionEpoch: snapshot.connectionEpoch,
-        activitySectionCollapsed: snapshot.activitySectionCollapsed,
-      };
-      emit();
-    }
-  } else if (server && !snapshot.styleLoaded && seenStyles.has(server)) {
-    // 처음 건너가는 함대도 이름줄에서 이미 본 얼굴로 시작한다.
-    snapshot = { ...snapshot, style: seenStyles.get(server)! };
-    emit();
-  }
-  if (server?.isOpen() && snapshot.composing !== readAdmiralDraft().composing) update({ composing: readAdmiralDraft().composing });
-});
-
-registerConnectionSwitchReset("admiral:state", () => {
-  if (staysInFleet()) return;
-  transcriptRevision += 1;
-  clearAutoSettle();
-  liveEntryReceivedAt.clear();
-  liveReportTurnReceivedAt.clear();
-  styleMutationSeq += 1;
-  inFlightStyleLoad = null;
-  hydrateActivitySectionsIfNeeded(false);
-  if (owner && snapshot.styleLoaded) seenStyles.set(owner, snapshot.style);
-  if (owner && snapshot.loaded) {
-    // 흐르던 글과 도는 요청의 표시는 이 화면의 것이라 남기지 않는다.
-    lastSeen.set(owner, {
-      ...snapshot,
-      loading: false, loadingOlder: false, live: EMPTY_LIVE, sending: false, commandPending: false, error: null,
-      requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
-      focusComposerNonce: 0, railOpenRequestNonce: 0,
-    });
-  }
-  owner = null;
-  snapshot = {
-    ...INITIAL_SNAPSHOT,
-    installed: deps !== null,
-    connectionEpoch: snapshot.connectionEpoch + 1,
-    activitySectionCollapsed: snapshot.activitySectionCollapsed,
-  };
-  emit();
-});
+hydrateActivitySectionsIfNeeded(false);
+subscribeScreenRuntimeHost(() => hydrateActivitySectionsIfNeeded(true));
+// 다른 함대로 가면 그 함대의 제독을 읽는다.
+subscribeFleetLead(emit);

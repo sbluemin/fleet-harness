@@ -1,6 +1,6 @@
 import { cleanLabel, commodoreHeading } from "../../objectives/client/openui-labels.js";
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { ExecutionMode } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { ExecutionMode, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createElement, useMemo } from "react";
 import type {
   AdmiralCommodoreObjectiveSummary,
@@ -16,15 +16,11 @@ import type {
   OpenUIResolvedEntity,
 } from "../../execution/shared/chat-renderer.js";
 import type { OpenUIEntityAvatarRenderer } from "@fleet-console/markdown/openui";
-import { getState } from "../../../core/client/src/integration/store.js";
-import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { findFleetCommodore, findFleetObjective, fleetCommodores, fleetRecords, fleetTaskforces } from "../../../core/client/src/integration/fleet-read.js";
 import { useAvatarToneOf } from "../../commodore/client/avatars/avatar-accent.js";
 import { renderOpenUIEntityAvatar } from "../../execution/client/agent/openui-boundary.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
-import { readCommodoreList, useCommodoreList } from "../../commodore/client/commodore-list.js";
-import { readTaskforces, useTaskforces } from "../../commodore/client/taskforce/state.js";
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
-import { findAnyObjective, findFinishedObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { readAdmiralSnapshot, useAdmiralSettled } from "./admiral-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
@@ -95,7 +91,7 @@ interface ObjectiveLookup {
   readonly commodoreLabel?: string | null;
   readonly title?: string | null;
   readonly summary?: AdmiralCommodoreObjectiveSummary;
-  readonly liveObjective?: ReturnType<typeof findAnyObjective>;
+  readonly liveObjective?: Objective | undefined;
 }
 
 function findAdmiralCommodore(
@@ -107,8 +103,8 @@ function findAdmiralCommodore(
 
 function resolveObjectiveLookup(objectiveId: string): ObjectiveLookup | null {
   const state = readAdmiralSnapshot().state;
-  const liveObjective = findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId);
-  const record = getState().objectiveRecords.find((candidate) => candidate.id === objectiveId);
+  const liveObjective = findFleetObjective(objectiveId)?.item;
+  const record = fleetRecords.get().find(({ item }) => item.id === objectiveId)?.item;
 
   let summary: AdmiralCommodoreObjectiveSummary | undefined;
   let commodoreId: string | undefined = liveObjective?.commodoreId ?? record?.commodoreId;
@@ -156,7 +152,7 @@ function resolveObjectiveLookup(objectiveId: string): ObjectiveLookup | null {
   }
 
   if (commodoreId && !commodoreLabel) {
-    const listRow = readCommodoreList().find((item) => item.commodoreId === commodoreId);
+    const listRow = findFleetCommodore(commodoreId);
     const admiralRow = findAdmiralCommodore(commodoreId, state?.commodores);
     commodoreLabel = cleanLabel(listRow?.alias)
       ?? cleanLabel(admiralRow?.alias)
@@ -184,7 +180,7 @@ function findAdmiralTaskforce(
 /** 제독 OpenUI 엔티티 아바타 렌더러 — `taskforce:<uuid>`에 실제 성원 스택 아바타를 그린다. */
 export const renderAdmiralOpenUIEntityAvatar: OpenUIEntityAvatarRenderer = (target, resolved) => {
   if (target.kind === "taskforce") {
-    const live = readTaskforces().find((item) => item.id === target.id);
+    const live = fleetTaskforces.get().find(({ item }) => item.id === target.id)?.item;
     const admiralRow = findAdmiralTaskforce(target.id, readAdmiralSnapshot().state?.taskforces);
     const memberIds = live?.members ?? admiralRow?.members.map((m) => m.commodoreId) ?? [];
     if (memberIds.length > 0) {
@@ -205,9 +201,9 @@ export function useAdmiralOpenUIPort(
   overrides: AdmiralNavigationOverrides | null,
 ): OpenUIOpenPort {
   const admiralSnap = useAdmiralSettled();
-  const commodores = useCommodoreList();
-  const taskforces = useTaskforces();
-  const consoleState = useConsoleState();
+  const commodores = fleetCommodores.use();
+  const taskforces = fleetTaskforces.use();
+  const records = fleetRecords.use();
   const toneOf = useAvatarToneOf();
   const openObjective = overrides?.openObjective;
   const openCommodore = overrides?.openCommodore;
@@ -221,13 +217,12 @@ export function useAdmiralOpenUIPort(
     const accepts = (target: OpenUIOpenTarget): boolean => {
       if (!canOpenHere(target.kind === "commodore" ? { commodoreId: target.id } : target.kind === "taskforce" ? { taskforceId: target.id } : target.kind === "objective" ? { objectiveId: target.id } : {})) return false;
       if (target.kind === "commodore") {
-        const listHit = readCommodoreList().some((item) => item.commodoreId === target.id);
-        if (listHit) return true;
+        if (findFleetCommodore(target.id)) return true;
         const admiralState = readAdmiralSnapshot().state;
         return Boolean(admiralState?.commodores.some((item) => item.commodoreId === target.id));
       }
       if (target.kind === "taskforce") {
-        if (readTaskforces().some((item) => item.id === target.id)) return true;
+        if (fleetTaskforces.get().some(({ item }) => item.id === target.id)) return true;
         return Boolean(readAdmiralSnapshot().state?.taskforces?.some((item) => item.taskforceId === target.id));
       }
       if (target.kind === "objective") {
@@ -238,7 +233,7 @@ export function useAdmiralOpenUIPort(
 
     const resolve = (target: OpenUIOpenTarget): OpenUIResolvedEntity | null => {
       if (target.kind === "commodore") {
-        const listRow = readCommodoreList().find((item) => item.commodoreId === target.id);
+        const listRow = findFleetCommodore(target.id);
         const admiralRow = findAdmiralCommodore(target.id, readAdmiralSnapshot().state?.commodores);
         if (!listRow && !admiralRow) return null;
 
@@ -295,7 +290,7 @@ export function useAdmiralOpenUIPort(
       }
 
       if (target.kind === "taskforce") {
-        const liveRow = readTaskforces().find((item) => item.id === target.id);
+        const liveRow = fleetTaskforces.get().find(({ item }) => item.id === target.id)?.item;
         const admiralRow = findAdmiralTaskforce(target.id, readAdmiralSnapshot().state?.taskforces);
         if (!liveRow && !admiralRow) return null;
 
@@ -304,7 +299,7 @@ export function useAdmiralOpenUIPort(
         const memberNames = admiralRow?.members.length
           ? admiralRow.members.map((m) => cleanLabel(m.label)).filter((label): label is string => label !== null)
           : (liveRow?.members ?? []).map((memberId) => {
-              const row = readCommodoreList().find((item) => item.commodoreId === memberId);
+              const row = findFleetCommodore(memberId);
               return cleanLabel(row?.alias) ?? cleanLabel(row?.label);
             }).filter((label): label is string => label !== null);
         const subtitle = memberNames.length > 0
@@ -418,7 +413,7 @@ export function useAdmiralOpenUIPort(
     admiralSnap.state?.machines,
     commodores,
     taskforces,
-    consoleState.objectiveRecords,
+    records,
     toneOf,
   ]);
 }

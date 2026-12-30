@@ -37,7 +37,7 @@ import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openCommandBoard, setCommandBoardSelectedCardId } from "../../flow/client/command-board-store.js";
-import { findAnyObjective } from "../../objectives/client/objectives-state.js";
+import { findFleetObjective, FleetScope } from "../../../core/client/src/integration/fleet-read.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralGoalLine, AdmiralOperationLine, AdmiralReportLines, admiralLineLabel, liveAdmiralReport, useAdmiralLines, useOpenOperation, type AdmiralLineLookup } from "./admiral-lines.js";
@@ -47,7 +47,6 @@ import { readAdmiralDraft, useAdmiralDraft, useAdmiralDraftLinks } from "./admir
 import { useAdmiralDecisionDock, type AdmiralDirectAsks } from "./admiral-decision-dock.js";
 import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
-  ADMIRAL_CONNECTION_CHANGED,
   clearAdmiralLastRecall,
   clearAdmiralReportFocus,
   clearAdmiralTranscript,
@@ -198,7 +197,7 @@ function AdmiralDelegationEntry({
       const owner = commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
       if (nav?.openObjective) {
         nav.openObjective(objectiveId, owner ?? null);
-      } else if (liveDelegation?.machine || archived || status === "archived" || findAnyObjective(objectiveId)?.archived) {
+      } else if (archived || status === "archived" || findFleetObjective(objectiveId)?.item.archived) {
         openObjectiveDetail({ objectiveId, ...(owner ? { commodoreId: owner } : {}) });
       } else {
         openCommandBoard();
@@ -661,7 +660,11 @@ function useQuickQuestionMotion(dock: RefObject<HTMLElement | null>, quick: bool
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * `useConversationDockHeight`를 공유한다. 입력창은 `AdmiralComposer`이고, 지우기·대화 폭·패널만 여기서 더한다.
  */
-export function AdmiralConversationBody({ language, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody(props: AdmiralConversationBodyProps) {
+  return <FleetScope><ConversationBody {...props} /></FleetScope>;
+}
+
+function ConversationBody({ language, directAsks, composerOnly = false, compact = false, onSent }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();

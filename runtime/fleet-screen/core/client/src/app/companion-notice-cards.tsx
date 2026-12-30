@@ -1,121 +1,146 @@
 import { SwarmGlyph } from "../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
-import { useConsoleState } from "../hooks/use-store.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { AdmiralDirectAsks } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import type { AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
-import {
-  commodoreListLoaded,
-  readCommodoreList,
-  subscribeCommodoreList,
-  useCommodoreList,
-  useCommodoreListFailed,
-} from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import {
   answerCommodoreAsk,
   commodoreRevision,
   loadCommodore,
   openAsks,
   readCommodore,
+  readCommodoreExperiment,
   subscribeCommodore,
-  useCommodoreEnabled,
-  useCommodoreExperimentKnown,
 } from "../../../../features/commodore/client/commodore-state.js";
+import { MachineChip } from "../chrome/components/machine-chip.js";
+import { answerableMachines, fleetObjectives, subscribeMachineReach, type FleetRow } from "../integration/fleet-read.js";
+import { getServerConsoleState } from "../integration/store.js";
+import { onEveryMachine } from "../runtime/fleet.js";
+import { MachineScope } from "../runtime/machine-scope.js";
+import type { ServerStore } from "../runtime/server-store.js";
 import { ApprovalCardFrame } from "../../../../features/execution/client/approval/cards.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
-import { approvalItems, approvalsLoaded, subscribeApprovals, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
+import { fleetApprovals } from "../../../../features/execution/client/approval/decisions.js";
+import { approvalsLoaded, subscribeApprovals, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
 import { HandedFollowupCard } from "../../../../features/objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../../features/objectives/client/handed-inbox.js";
-import { isObjectiveBoardSettled, loadBoard, objectivesApi, useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
+import { isObjectiveBoardSettled, loadBoard, subscribeObjective } from "../../../../features/objectives/client/objectives-state.js";
+
 interface Loaded<T> {
   readonly items: readonly T[];
   /** 한 번이라도 받았는가. 받기 전의 빈 목록은 '없음'이 아니다. */
   readonly loaded: boolean;
 }
 
-/** 컴퓨터 사용과 사령관 설명 변경. 곧 끝나는 것부터 보인다. */
+const everyMachine = (check: (server: ServerStore) => boolean) => (): boolean => answerableMachines().every(check);
+const approvalsRead = everyMachine(approvalsLoaded);
+
+/** 모든 머신의 컴퓨터 사용과 사령관 설명 변경. 곧 끝나는 것부터 보인다. */
 export function useCompanionApprovals() {
-  const requests = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
-  const loaded = useSyncExternalStore(subscribeApprovals, approvalsLoaded, approvalsLoaded);
+  const requests = fleetApprovals.use();
+  const loaded = useSyncExternalStore(subscribeApprovals, approvalsRead, approvalsRead);
   // 승인 응답부터 다음 공용 스냅숏이 올 때까지 답한 카드를 다시 내놓지 않는다.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const items = useMemo(() => requests.filter((item) => !hidden.has(item.id))
-    .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt), [hidden, requests]);
+  const items = useMemo(() => requests.filter(({ item }) => !hidden.has(item.id))
+    .sort(({ item: a }, { item: b }) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity) || a.createdAt - b.createdAt), [hidden, requests]);
   return {
     loaded,
     items,
-    answered: (id: string) => setHidden((current) => new Set([...requests.filter((item) => current.has(item.id)).map((item) => item.id), id])),
+    answered: (id: string) => setHidden((current) => new Set([...requests.filter(({ item }) => current.has(item.id)).map(({ item }) => item.id), id])),
   };
 }
 
 /** 승인마다 그 일을 요청한 사령관. 알 수 없으면 비운다. */
-export function useApprovalOwners(items: readonly ApprovalItem[]): ReadonlyMap<string, string> {
-  const objectives = useAllObjectives();
-  const { objectiveRecords } = useConsoleState();
-  return useMemo(() => new Map(items.flatMap(({ id, payload }) => {
+export function useApprovalOwners(items: readonly FleetRow<ApprovalItem>[]): ReadonlyMap<string, string> {
+  const objectives = fleetObjectives.use();
+  return useMemo(() => new Map(items.flatMap(({ server, item: { id, payload } }) => {
     const { objectiveId, proposerId } = payload;
     const owner = typeof proposerId === "string" ? proposerId : typeof objectiveId !== "string" ? undefined
-      : objectives.find((objective) => objective.id === objectiveId)?.commodoreId ?? objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId;
+      : objectives.find((row) => row.item.id === objectiveId)?.item.commodoreId
+        ?? getServerConsoleState(server).objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId;
     return owner ? [[id, owner] as const] : [];
-  })), [items, objectiveRecords, objectives]);
+  })), [items, objectives]);
 }
 
-function useCommodoreIds(): { readonly key: string; readonly loaded: boolean } {
-  const key = useCommodoreList().map((row) => row.commodoreId).join("\n");
-  const loaded = useSyncExternalStore(subscribeCommodoreList, () => commodoreListLoaded(), () => false);
-  // 읽지 못한 목록은 비어 보여도 '없음'이 아니다.
-  const failed = useCommodoreListFailed();
-  return { key, loaded: loaded && !failed };
+function subscribeLists(listener: () => void): () => void {
+  const offs = [subscribeCommodoreList(listener), subscribeMachineReach(listener)];
+  return () => { for (const off of offs) off(); };
 }
+/** 답할 수 있는 머신과 그 사령관들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
+const readCrew = (): string => answerableMachines().map((server) =>
+  [server.id, commodoreListLoaded(server), ...readCommodoreList(server).map(({ commodoreId, alias, label }) => `${commodoreId}=${alias || label}`)].join("\t")).join("\n");
 
-const idsOf = (key: string): readonly string[] => key ? key.split("\n") : [];
+/** 머신마다 사령관 목록이 바뀔 때 `load`를 부른다. */
+function useEachCommodore(load: (commodoreId: string, server: ServerStore) => Promise<unknown>): void {
+  useEffect(() => onEveryMachine((server) => {
+    const read = (): void => { for (const { commodoreId } of readCommodoreList(server)) void load(commodoreId, server).catch(() => undefined); };
+    read();
+    return subscribeCommodoreList(read, server);
+  }), [load]);
+}
+const loadView = async (commodoreId: string, server: ServerStore): Promise<void> => {
+  if (readCommodoreExperiment(server).enabled && !readCommodore(commodoreId, server).view) await loadCommodore(commodoreId, false, server);
+};
+const loadObjectives = async (commodoreId: string, server: ServerStore): Promise<void> => {
+  if (!isObjectiveBoardSettled(commodoreId, server)) await loadBoard(commodoreId, server);
+};
 
-/** 사람이 직접 시킨 일의 질문. 제독이 맡긴 일의 질문과 겹치는 것은 답하는 자리가 하나로 합친다. */
+/** 사람이 직접 시킨 일의 질문을 모든 머신에서 모은다. 제독이 맡긴 일의 질문과 겹치는 것은 답하는 자리가 하나로 합친다. */
 export function useCompanionDirectAsks(): AdmiralDirectAsks {
-  const { key, loaded: listLoaded } = useCommodoreIds();
-  const enabled = useCommodoreEnabled();
-  const known = useCommodoreExperimentKnown();
+  const crew = useSyncExternalStore(subscribeLists, readCrew, readCrew);
   const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
-  const objectives = useAllObjectives();
-  useEffect(() => {
-    if (enabled) for (const id of idsOf(key)) void loadCommodore(id).catch(() => undefined);
-  }, [enabled, key]);
+  const objectives = fleetObjectives.use();
+  useEachCommodore(loadView);
   return useMemo(() => {
-    const ids = idsOf(key);
-    const rows = new Map(readCommodoreList().map((row) => [row.commodoreId, row]));
+    const byId = new Map(objectives.map(({ item }) => [item.id, item]));
+    const machines = answerableMachines();
     return {
-      loaded: listLoaded && known && (!enabled || ids.every((id) => readCommodore(id).view)),
-      items: ids.flatMap((commodoreId) => openAsks(commodoreId).map((ask) => ({
-        commodoreId,
-        commodoreAlias: rows.get(commodoreId)?.alias || rows.get(commodoreId)?.label || commodoreId.slice(0, 8),
-        executionMode: objectives.find((objective) => objective.id === ask.objectiveId)?.executionMode,
-        objectiveTitle: objectives.find((objective) => objective.id === ask.objectiveId)?.title ?? null,
-        ask,
-        answer: (answers) => answerCommodoreAsk(commodoreId, ask.id, answers),
+      loaded: machines.every((server) => {
+        const { known, enabled } = readCommodoreExperiment(server);
+        return commodoreListLoaded(server) && known && (!enabled || readCommodoreList(server).every(({ commodoreId }) => readCommodore(commodoreId, server).view));
+      }),
+      items: machines.flatMap((server) => readCommodoreList(server).flatMap(({ commodoreId, alias, label }) => openAsks(commodoreId, server).map((ask) => {
+        const objective = ask.objectiveId ? byId.get(ask.objectiveId) : undefined;
+        return {
+          server,
+          commodoreId,
+          commodoreAlias: alias || label || commodoreId.slice(0, 8),
+          executionMode: objective?.executionMode,
+          objectiveTitle: objective?.title ?? null,
+          ask,
+          answer: (answers: Parameters<typeof answerCommodoreAsk>[2]) => answerCommodoreAsk(commodoreId, ask.id, answers, server),
+        };
       }))),
     };
-    // `revision`이 사령관 저장소의 변화를 알린다.
-  }, [enabled, key, known, listLoaded, objectives, revision]);
+    // `crew`와 `revision`이 사령관 목록과 저장소의 변화를 알린다.
+  }, [crew, objectives, revision]);
 }
 
-/** 사람에게 넘어온 목표. 오래 기다린 것부터 보인다. */
-export function useCompanionReviews(): Loaded<Objective> {
-  const { key, loaded: listLoaded } = useCommodoreIds();
-  const objectives = useAllObjectives();
-  useEffect(() => {
-    const api = objectivesApi();
-    if (api) for (const id of idsOf(key)) void loadBoard(api, id).catch(() => undefined);
-  }, [key]);
+const boardsRead = everyMachine((server) => commodoreListLoaded(server)
+  && readCommodoreList(server).every(({ commodoreId }) => isObjectiveBoardSettled(commodoreId, server)));
+function subscribeBoards(listener: () => void): () => void {
+  const offs = [subscribeLists(listener), subscribeObjective(listener)];
+  return () => { for (const off of offs) off(); };
+}
+
+/** 모든 머신에서 사람에게 넘어온 목표. 오래 기다린 것부터 보인다. */
+export function useCompanionReviews(): Loaded<FleetRow<Objective>> {
+  const crew = useSyncExternalStore(subscribeLists, readCrew, readCrew);
+  const objectives = fleetObjectives.use();
+  const loaded = useSyncExternalStore(subscribeBoards, boardsRead, boardsRead);
+  useEachCommodore(loadObjectives);
   return useMemo(() => {
-    const at = (objective: Objective): number => livePersonHolds(objective)[0]!.at;
+    const at = ({ item }: FleetRow<Objective>): number => livePersonHolds(item)[0]!.at;
+    const machines = answerableMachines();
     return {
-      loaded: listLoaded && idsOf(key).every((id) => isObjectiveBoardSettled(id)),
-      items: objectives.filter((objective) => livePersonHolds(objective).length > 0).sort((a, b) => at(a) - at(b)),
+      loaded,
+      items: objectives.filter(({ server, item }) => machines.includes(server) && livePersonHolds(item).length > 0).sort((a, b) => at(a) - at(b)),
     };
-  }, [key, listLoaded, objectives]);
+  }, [crew, loaded, objectives]);
 }
 
 const TEXT = {
@@ -196,10 +221,10 @@ const openQuestion = (root: HTMLElement | null): HTMLElement | null =>
  * 맡기기와 질문은 입력창 위의 제자리에 서고, 여기서는 무엇을 펼지만 정한다.
  */
 export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, reviews, onReviewFold, focus, folded, language, openObjective }: {
-  readonly approvals: readonly ApprovalItem[];
+  readonly approvals: readonly FleetRow<ApprovalItem>[];
   readonly onApprovalAnswered: (id: string) => void;
   readonly launches: number;
-  readonly reviews: readonly Objective[];
+  readonly reviews: readonly FleetRow<Objective>[];
   readonly onReviewFold: ((folded: boolean) => void) | undefined;
   readonly focus: CompanionNoticeFocus | null;
   /** 고르기 전에는 한 줄로 접어 둔다. 퀵 입력에서는 말을 거는 것이 먼저다. */
@@ -208,7 +233,8 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
   readonly openObjective: (objective: Objective) => void;
 }) {
   const text = TEXT[language === "ko" ? "ko" : "en"];
-  const rows = useCommodoreList();
+  // 사령관 이름이 바뀌면 다시 그린다.
+  useSyncExternalStore(subscribeLists, readCrew, readCrew);
   /** undefined면 아직 고르지 않아 급한 것부터 펴고, null이면 모두 접는다. */
   const [chosen, setChosen] = useState<NoticeSection | null | undefined>(undefined);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -289,20 +315,20 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
         {has.launch ? toggle("launch", `${text.launch} ${launches}`) : null}
       </div>
       <div ref={listRef} className="companion-notice-cards-list" hidden={open !== "cards"}>
-        {approvals.map((item) => (
+        {approvals.map(({ server, item }) => (
           <div key={item.id} data-notice-id={item.id} tabIndex={-1}>
-            <ApprovalCard item={item} onAnswered={() => onApprovalAnswered(item.id)} />
+            <MachineScope machine={server}><ApprovalCard item={item} onAnswered={() => onApprovalAnswered(item.id)} /></MachineScope>
           </div>
         ))}
-        {reviews.map((objective) => {
-          const row = rows.find((candidate) => candidate.commodoreId === objective.commodoreId);
+        {reviews.map(({ server, item: objective }) => {
+          const row = readCommodoreList(server).find((candidate) => candidate.commodoreId === objective.commodoreId);
           return (
             <div key={objective.id} data-notice-id={objective.id} tabIndex={-1}>
-              <ApprovalCardFrame
+              <MachineScope machine={server}><ApprovalCardFrame
                 titleId={`companion-review-${objective.id}`}
                 glyph="!"
                 title={<><SwarmGlyph mode={objective.executionMode} />{objective.title}</>}
-                from={text.from(row?.alias || row?.label || objective.commodoreId.slice(0, 8))}
+                from={<>{text.from(row?.alias || row?.label || objective.commodoreId.slice(0, 8))} <MachineChip server={server} /></>}
                 life={<span className="approval-card-life">{text.waiting}</span>}
               >
                 {livePersonHolds(objective).map((hold) => (
@@ -316,7 +342,7 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, launches, 
                 <p className="companion-review-open">
                   <button type="button" className="group-chat-link" onClick={() => openObjective(objective)}>{text.open}</button>
                 </p>
-              </ApprovalCardFrame>
+              </ApprovalCardFrame></MachineScope>
             </div>
           );
         })}

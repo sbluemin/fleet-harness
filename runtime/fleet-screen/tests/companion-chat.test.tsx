@@ -20,7 +20,7 @@ import {
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { findAnyObjective, subscribeObjective } from "../features/objectives/client/objectives-state.js";
 import { getConversationSurface } from "../features/workbench/client/conversation/conversation-surface-store.js";
-import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+import { bindFleetForTest, getFleetLead } from "../core/client/src/runtime/fleet.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation-nav.js";
 import { readAdmiralDraft } from "../features/admiral/client/admiral-draft.js";
 import { isCommandBoardOpen } from "../features/flow/client/command-board-store.js";
@@ -29,7 +29,7 @@ import { mountScreen } from "../index.js";
 import type { CompanionChatHandle, CompanionChatTarget, DesktopCompanionControls, ScreenSlots } from "@fleet-console/screen/slots";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
-import { getState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState } from "../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import {
   createFakeScreenSlots,
@@ -46,9 +46,7 @@ import {
   bindScreenStorageForTest,
 } from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import { ExperimentsSection } from "../features/settings/client/experiments-section.js";
 import { ShortcutsCard } from "../features/settings/client/shortcuts-section.js";
 import {
@@ -800,14 +798,14 @@ describe("mountScreen in a floating window", () => {
     act(() => tell({ type: "chat" }, "home"));
     await vi.waitFor(async () => {
       await flushUi(20);
-      expect(getActiveServer()?.id).toBe("home");
+      expect(getFleetLead()?.id).toBe("home");
       expect(card()).toBeNull();
       expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
     });
     // Even a transient write before the next board refresh leaks the other server's review.
     const leaked = vi.fn();
     const off = subscribeObjective(() => {
-      if (findAnyObjective(objective().id)) leaked();
+      if (findAnyObjective(objective().id, getFleetLead())) leaked();
     });
     try {
       release();
@@ -877,7 +875,7 @@ describe("mountScreen in a floating window", () => {
     expect(twice).toEqual([]);
 
     // Switching servers keeps each conversation until the window leaves chat.
-    const lab = getActiveServer();
+    const lab = getFleetLead();
     expect(lab?.id).toBe("lab");
     act(() => { openCommodoreConversation(COMMODORE_B); });
     await flushUi();
@@ -894,7 +892,7 @@ describe("mountScreen in a floating window", () => {
     await ready();
     act(() => tell({ type: "close" }));
     await flushUi();
-    expect(getConversationSurface(lab)).toBeNull();
+    expect(getConversationSurface()).toBeNull();
     act(() => tell({ type: "summon" }, "lab"));
     await flushUi();
     expect(target.talk.form).toBe("quick");
@@ -1650,10 +1648,10 @@ describe("mountScreen in a floating window", () => {
 
     click((await rightClick()).at(-1));
     await until(() => expect(root.querySelector(".app-toast--undo")).toBeTruthy());
-    expect(getState().objectiveRecords).toEqual([]);
+    expect(getServerConsoleState(getFleetLead()).objectiveRecords).toEqual([]);
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, metaKey: false, bubbles: true, cancelable: true })); });
     await until(() => expect(posted.at(-1)).toEqual(["/api/v1/objectives/records/archive/undo", { targetId: goalId, archiveId: "archive-1" }]));
-    await until(() => expect(getState().objectiveRecords.map(({ id }) => id)).toEqual([goalId]));
+    await until(() => expect(getServerConsoleState(getFleetLead()).objectiveRecords.map(({ id }) => id)).toEqual([goalId]));
     expect(root.querySelector(".app-toast--undo")).toBeNull();
   });
 
@@ -1676,7 +1674,7 @@ describe("mountScreen in a floating window", () => {
     const lab = server("lab");
     const update = (connection: FakeServerConnection, modelActivity: "working" | "not-working", more: object = {}) =>
       act(() => connection.emitEvent("session:updated", JSON.stringify({ session: { ...session("goal", modelActivity), ...more } })));
-    const goal = () => getState().objectiveRecordRuntime.goal;
+    const goal = () => getServerConsoleState(getFleetLead()).objectiveRecordRuntime.goal;
     const { slots } = createFakeScreenSlots({ connections: [home, lab], home, preferred: "home" });
     act(() => {
       target = openTarget("home");
@@ -1684,7 +1682,7 @@ describe("mountScreen in a floating window", () => {
     });
     await flushUi();
     expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
-    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecordRuntimeHydration).toBe("ready");
     update(home, "not-working", { attentionPending: true });
     expect(goal()).toEqual({ lifecycle: "live", activity: "awaiting" });
 
@@ -1714,12 +1712,12 @@ describe("mountScreen in a floating window", () => {
     expect(goal()).toEqual({ lifecycle: "live", activity: "idle" });
     expect(home.openStreams.size).toBe(streams);
     act(() => { for (const stream of home.openStreams) stream.state.set("connecting"); });
-    expect(getState().objectiveRecordRuntimeHydration).toBe("degraded");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecordRuntimeHydration).toBe("degraded");
     now.home = "working";
     act(() => { for (const stream of home.openStreams) stream.state.set("open"); });
     await flushUi();
     expect(goal()).toEqual({ lifecycle: "live", activity: "running" });
-    expect(getState().objectiveRecordRuntimeHydration).toBe("ready");
+    expect(getServerConsoleState(getFleetLead()).objectiveRecordRuntimeHydration).toBe("ready");
 
     const closing = handle!;
     handle = null;
@@ -1770,11 +1768,11 @@ describe("mountScreen in a floating window", () => {
     });
     await flushUi();
     // Until the sessions are read, no one is taken to be resting.
-    expect(runtimeHydration()).toBe("pending");
+    expect(runtimeHydration(getFleetLead())).toBe("pending");
     answer();
     await flushUi();
-    expect(runtimeHydration()).toBe("ready");
-    const known = () => listedObjectiveSummaries().map(({ id, ownActivity, activity }) => [id, ownActivity ?? activity]);
+    expect(runtimeHydration(getFleetLead())).toBe("ready");
+    const known = () => listedObjectiveSummaries(getFleetLead()).map(({ id, ownActivity, activity }) => [id, ownActivity ?? activity]);
     expect(known()).toEqual([["home-goal", "idle"], ["home-member", "running"]]);
 
     act(() => tell({ type: "chat" }, "lab"));
@@ -2211,11 +2209,11 @@ describe("Desktop window and The World", () => {
     cleanups.push(() => serverStore.dispose());
     cleanups.push(() => screenStorage.dispose());
     cleanups.push(bindScreenStorageForTest(screenStorage));
-    cleanups.push(bindActiveServerForTest(serverStore));
+    cleanups.push(bindFleetForTest(serverStore));
     cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
 
     const offStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: false } });
-    hydrateGlobalSettings(offStateKo);
+    hydrateGlobalSettings(offStateKo, serverStore);
 
     reactRoot = createRoot(host);
     act(() => {
@@ -2245,7 +2243,7 @@ describe("Desktop window and The World", () => {
 
     const onStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: true } });
     act(() => {
-      hydrateGlobalSettings(onStateKo);
+      hydrateGlobalSettings(onStateKo, serverStore);
       reactRoot?.render(
         <>
           <ExperimentsSection state={onStateKo} saving={false} />
@@ -2289,7 +2287,7 @@ describe("Desktop window and The World", () => {
     expect(portalEntry).toBeDefined();
 
     // World OFF + Companion ON -> The World row does not appear.
-    hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }));
+    hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }), null);
     reactRoot = createRoot(host);
     act(() => {
       reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
@@ -2301,7 +2299,7 @@ describe("Desktop window and The World", () => {
     // World ON + Companion OFF -> The World row visible, NO chip.
     act(() => {
       companion.enabledSlot.set(false);
-      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }));
+      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }), null);
     });
     expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
@@ -2476,7 +2474,7 @@ describe("Desktop window and The World", () => {
 
     // Also open a second server's world bucket (multi-server coverage)
     await act(async () => {
-      mounted.servers.select("remote-1");
+      mounted.servers.openFleet("remote-1");
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     act(() => {
@@ -2484,7 +2482,7 @@ describe("Desktop window and The World", () => {
     });
     expect(getWorldStoreSnapshot(remoteStore).lifecycle).toBe("diving");
     await act(async () => {
-      mounted.servers.select("home");
+      mounted.servers.openFleet("home");
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     act(() => {
@@ -2582,58 +2580,6 @@ describe("Desktop window and The World", () => {
       EventTarget.prototype.addEventListener = origAdd;
       EventTarget.prototype.removeEventListener = origRemove;
     }
-  });
-
-  it("resets unmigrated (다) stores on Companion Chat server switch and clears removed servers", async () => {
-    const resetCalls: number[] = [];
-    const unregisterReset = registerConnectionSwitchReset("test:m7-companion-switch", () => {
-      resetCalls.push(Date.now());
-    });
-    cleanups.push(unregisterReset);
-
-    const homeFixture = createCompanionFixture();
-    const remoteConn = createFakeServerConnection({
-      id: "rem-m7",
-      kind: "remote",
-      status: "open",
-      onRequest: () => new Response(JSON.stringify({ entries: [], hasMore: false, commodores: [], requests: [], objectives: [], objectiveRecords: [] }), { status: 200 }),
-    });
-    const bundle = createFakeScreenSlots({
-      connections: [homeFixture.connection, remoteConn],
-      home: homeFixture.connection,
-      preferred: "home",
-      withStorage: true,
-    });
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    cleanups.push(() => host.remove());
-
-    let chatHandle: CompanionChatHandle | null = null;
-    act(() => {
-      chatHandle = mountScreen(host, bundle.slots, {
-        initialTarget: openTarget("home"),
-        initialTheme: "dark",
-        initialLocale: "ko",
-        onTalk: () => undefined,
-      });
-    });
-    cleanups.push(() => { act(() => { chatHandle?.unmount(); }); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
-    const beforeSwitch = resetCalls.length;
-
-    await act(async () => {
-      chatHandle?.setTarget(openTarget("rem-m7"));
-      await new Promise((r) => setTimeout(r, 40));
-    });
-    expect(resetCalls.length).toBeGreaterThan(beforeSwitch);
-
-    // Removing the remote server triggers fallback back to home and resets unmigrated stores again.
-    const beforeForget = resetCalls.length;
-    await act(async () => {
-      bundle.connections.all.set([homeFixture.connection]);
-      await new Promise((r) => setTimeout(r, 40));
-    });
-    expect(resetCalls.length).toBeGreaterThan(beforeForget);
   });
 
   it("refreshes multi-account quota rings and popover after Console restart resets snapshotSeq", async () => {
@@ -3003,7 +2949,7 @@ describe("Desktop window and The World", () => {
       expect(document.documentElement.dataset.reduceMotion).toBeUndefined();
     });
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(getState().activeTheme).toBe("light");
+    expect(getServerConsoleState(getFleetLead()).activeTheme).toBe("light");
     expect([...homeConn.requests, ...remoteConn.requests].filter(({ path, init }) =>
       path === "/api/v1/settings/global" && init?.method === "PUT")).toEqual([]);
   });

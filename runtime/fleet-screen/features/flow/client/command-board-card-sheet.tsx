@@ -19,10 +19,8 @@ import type { SharedFolderEntry } from "@fleet-console/protocol/features/objecti
 
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { CaptionTipHost, CaptionWorldGlyph } from "@fleet-console/ui/caption-actions";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { standOn } from "../../../core/client/src/integration/fleet-machines.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { useAvatarAccent } from "../../commodore/client/avatars/avatar-accent.js";
@@ -192,7 +190,7 @@ function resultDisplayName(result: ObjectiveResult, untitled: string): string {
 }
 
 function resolveObjectiveMediaUrl(path: string, serverStore: ServerStore | null): string {
-  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
+  return serverStore?.mediaUrl(path) ?? path;
 }
 
 function fileExtBadge(name: string): string {
@@ -352,13 +350,13 @@ export interface CommandBoardCardSheetProps {
 export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
   const { objectiveId, item, language, hideBack = false, headerAction, backLabel, onClose } = props;
   const t = useT();
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const readLive = useCallback(() => findAnyObjective(objectiveId, server), [objectiveId, server]);
   const live = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
   const objective = live ?? item?.objective;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!objectivesApi()) return;
+    if (!objectivesApi(server)) return;
     let active = true;
     void loadObjective(objectiveId, server).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
@@ -633,12 +631,12 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
   const t = useT();
   const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
   const here = useContext(InPlaceNavigationContext);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
     setStatus("loading");
     const opened = await openTaskforceRequest(
-      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here ? (id, at, room) => { standOn(room); here.openTaskforce(id, at); } : undefined, server,
+      taskforceId, seq, () => button.isConnected && !button.closest("[inert]"), here ? (id, at) => here.openTaskforce(id, at) : undefined,
     );
     setStatus(opened ? "idle" : "failed");
   };
@@ -661,7 +659,7 @@ function ObjectiveDetailBody({
   const ot = useMemo(() => getT(language), [language]);
   const ct = useMemo(() => getCommodoreT(language), [language]);
   const openBriefLink = useObjectiveBriefOpenLink();
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const { theWorld, conversationSurfaces } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
     (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
@@ -714,9 +712,8 @@ function ObjectiveDetailBody({
 
   const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
-  const sheetServer = activeServer ?? getActiveServer();
   const leaving = usePanelFadeLeaving() === true;
-  const presenceServer = closing || leaving ? null : sheetServer;
+  const presenceServer = closing || leaving ? null : server;
   const presence = useMemo(
     () => createFlowPresence(presenceServer, { kind: "objective", objectiveId: objective.id }),
     [presenceServer, objective.id],
@@ -801,7 +798,7 @@ function ObjectiveDetailBody({
   const deepLinkKey = `${objective.id}|${focusNonce ?? ""}|${section ?? ""}|${focusMissionId ?? ""}|${decisionTarget ?? ""}`;
   const [forcedFolds, setForcedFolds] = useState(() => ({ key: deepLinkKey, keys: deepLinkFoldKeys(section, focusMissionId, decisionTarget) }));
   // 결정에서 방문한 임무는 대화로 돌아갈 때까지만 펼친다. 직접 접고 펼친 키만 저장한다.
-  const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), sheetServer);
+  const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), server);
   // 본문으로 점프할 때만 저장된 대화를 접어 스크롤·포커스 전에 본문의 inert를 푼다.
   useLayoutEffect(() => {
     if ((decisionTarget || section || focusMissionId) && drawer.read().open) drawer.setOpen(false);
@@ -961,33 +958,33 @@ function ObjectiveDetailBody({
       if (!here) onClose();
       // 플로우를 세운 창마다 대화가 서는 곳이 다르다.
       if (flow) flow.openObjective(target.commodoreId, target.id);
-      else goToObjective(target.id, target.theaterId, Boolean(target.done));
+      else goToObjective(target.id, target.theaterId, server);
     };
-    const cached = findAnyObjective(targetId, activeServer ?? undefined);
+    const cached = findAnyObjective(targetId, server);
     if (cached) {
       navigateTo(cached);
       return;
     }
-    void loadObjective(targetId, activeServer ?? undefined).then(navigateTo).catch(() => undefined);
-  }, [activeServer, flow, here, item, onClose, onSelectObjective]);
+    void loadObjective(targetId, server).then(navigateTo).catch(() => undefined);
+  }, [server, flow, here, item, onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
-    if (criteriaBusy || !objectivesApi()) return;
+    if (criteriaBusy || !objectivesApi(server)) return;
     setCriteriaBusy(true);
     setCriteriaError(null);
     try {
-      await writeObjective(path, { objectiveId: objective.id, language, ...body }, activeServer ?? undefined);
+      await writeObjective(path, { objectiveId: objective.id, language, ...body }, server);
     } catch (caught: unknown) {
       setCriteriaError(ot("objectives.band.failedAction", { reason: bandReason(ot, caught) }));
     } finally {
       setCriteriaBusy(false);
     }
-  }, [activeServer, criteriaBusy, language, objective.id, ot]);
+  }, [server, criteriaBusy, language, objective.id, ot]);
 
   const handleRetryFollowup = useCallback((batchId: string, candidateId: string) => {
-    void writeObjective("/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }, activeServer ?? undefined).catch(() => undefined);
-  }, [activeServer, language, objective.id]);
+    void writeObjective("/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }, server).catch(() => undefined);
+  }, [server, language, objective.id]);
 
   const toggleMissionRecords = useCallback((missionId: string) => {
     setExpandedMissionRecords((prev) => {
@@ -1000,9 +997,9 @@ function ObjectiveDetailBody({
 
   const [memberError, setMemberError] = useState<string | null>(null);
   const requestMemberChange = async (path: string, body: Record<string, unknown>) => {
-    if (!objectivesApi()) return null;
+    if (!objectivesApi(server)) return null;
     setMemberError(null);
-    return writeObjective<{ objective?: Objective }>(path, { ...body, language }, activeServer ?? undefined);
+    return writeObjective<{ objective?: Objective }>(path, { ...body, language }, server);
   };
 
   const activePreviewKey = inlinePreviewKey(inlinePreview);
@@ -1173,7 +1170,7 @@ function ObjectiveDetailBody({
     stopReveal();
     viewerOpenRef.current = true;
     return {
-      server: activeServer,
+      server,
       ...(syncInline ? {
         onSelectResult: (id: string) => {
           latestKey = `result:${id}`;
@@ -1452,7 +1449,7 @@ function ObjectiveDetailBody({
     const showDrawerContent = isSelected || isCollapsing;
     const title = resultDisplayName(result, ot("objectives.results.artifact.untitled"));
     const fileUrl = resultFileUrl(objective.id, result);
-    const resolvedUrl = resolveObjectiveMediaUrl(fileUrl, activeServer);
+    const resolvedUrl = resolveObjectiveMediaUrl(fileUrl, server);
     const isImage = result.mediaType !== "text/plain";
     const drawerId = `sheet-preview-result-${result.id}`;
     const hasDimensions = Boolean(result.width && result.height && result.width > 0 && result.height > 0);
@@ -1615,7 +1612,7 @@ function ObjectiveDetailBody({
             >
               <img
                 className="command-board-sheet-file-thumb"
-                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
+                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), server)}
                 alt=""
                 loading="lazy"
                 draggable={false}
@@ -1646,7 +1643,7 @@ function ObjectiveDetailBody({
           </button>
           <a
             className="command-board-link-btn command-board-sheet-file-download"
-            href={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), activeServer)}
+            href={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), server)}
             download
           >
             {ot("objectives.shared.download")}
@@ -1684,7 +1681,7 @@ function ObjectiveDetailBody({
                     <img
                       className="command-board-sheet-preview-img"
                       key={entry.path}
-                      src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
+                      src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), server)}
                       alt=""
                       draggable={false}
                     />
@@ -2015,7 +2012,7 @@ function ObjectiveDetailBody({
             empty={false} noneLabel={noneLabel} open={sectionOpen("members")} onToggle={() => toggleSection("members")}>
             {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
               onRequest={(member) => {
-                addressGroupMember(objective.id, member, sheetServer);
+                addressGroupMember(objective.id, member, server);
                 handleOpenChat();
               }}
               objectiveRecordState={objectiveRecordState} objectiveRecordOwnState={objectiveRecordOwnState}
@@ -2311,7 +2308,7 @@ function ObjectiveDetailBody({
           <CommandBoardPhoneHandoff
             commodoreId={commodoreId}
             objectiveId={objective.id}
-            activeServer={sheetServer}
+            server={server}
           />
           {showWorldShortcut ? (
             <CaptionTipHost label={worldQuestLabel}>

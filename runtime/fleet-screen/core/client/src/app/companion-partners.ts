@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 
-import { useCommodoreUnreadCounts } from "../../../../features/commodore/client/commodore-reads.js";
+import { commodoreReads } from "../../../../features/commodore/client/commodore-reads.js";
 import { hasCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
-import { useCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { commodoreRevision, openAsks, subscribeCommodore } from "../../../../features/commodore/client/commodore-state.js";
 import { computeTaskforceUnreadCount } from "../../../../features/commodore/client/taskforce/display-model.js";
-import { readTaskforceCursor, readTaskforces, subscribeTaskforces, useTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
+import { readTaskforceCursor, subscribeTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { livePersonHolds } from "../../../../features/objectives/client/board-commodore.js";
-import { useAllObjectives } from "../../../../features/objectives/client/objectives-state.js";
+import { fleetCommodores, fleetObjectives, fleetTaskforces } from "../integration/fleet-read.js";
+import { getFleetMachines, onEveryMachine } from "../runtime/fleet.js";
+import type { ServerStore } from "../runtime/server-store.js";
 
-/** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. */
+/** 제독 대화창에서 고를 수 있는 사령관이나 태스크포스 하나. 함대의 모든 머신에서 모은다. */
 export interface CompanionPartner {
   readonly id: string;
+  /** 이 상대가 사는 머신. */
+  readonly server: ServerStore;
   readonly name: string;
   /** 태스크포스에 있는 사령관들. 사령관 한 명이면 비운다. */
   readonly members?: readonly string[];
@@ -32,35 +35,37 @@ export function orderPartners(partners: readonly CompanionPartner[]): readonly C
 }
 
 export function useCompanionPartners(): readonly CompanionPartner[] {
-  const rows = useCommodoreList();
+  const rows = fleetCommodores.use();
   const revision = useSyncExternalStore(subscribeCommodore, commodoreRevision, commodoreRevision);
-  const objectives = useAllObjectives();
-  const counts = useCommodoreUnreadCounts();
-  const handed = useMemo(() => new Set(objectives.filter((objective) => livePersonHolds(objective).length > 0).map(({ commodoreId }) => commodoreId)), [objectives]);
-  const commodores = useMemo(() => rows.map((row): CompanionPartner => {
+  const objectives = fleetObjectives.use();
+  const counts = useSyncExternalStore(subscribeUnread, unreadCommodores, unreadCommodores);
+  const handed = useMemo(() => new Set(objectives.filter(({ item }) => livePersonHolds(item).length > 0).map(({ item }) => item.commodoreId)), [objectives]);
+  const commodores = useMemo(() => rows.map(({ server, item: row }): CompanionPartner => {
     const id = row.commodoreId;
-    const asks = openAsks(id);
+    const asks = openAsks(id, server);
     return {
       id,
+      server,
       name: row.alias || row.label || id.slice(0, 8),
-      state: asks.length > 0 || handed.has(id) ? "ask" : row.run?.phase === "turn" ? "running" : counts.has(id) ? "new" : "idle",
+      state: asks.length > 0 || handed.has(id) ? "ask" : row.run?.phase === "turn" ? "running" : counts.split(",").includes(id) ? "new" : "idle",
       last: row.last ? previewPlainText(row.last.text) : "",
       lastAt: row.last?.at ?? 0,
       waitingSince: asks[0]?.at ?? row.last?.at ?? 0,
     };
     // `revision`이 질문의 변화를 알린다.
   }), [handed, revision, rows, counts]);
-  const rooms = useTaskforces();
+  const rooms = fleetTaskforces.use();
   // 읽은 자리는 요약과 따로 바뀐다.
   const unread = useSyncExternalStore(subscribeTaskforces, unreadTaskforces, unreadTaskforces);
   return useMemo(() => {
     const names = new Map(commodores.map(({ id, name }) => [id, name]));
-    return [...commodores, ...rooms.map((room): CompanionPartner => {
+    return [...commodores, ...rooms.map(({ server, item: room }): CompanionPartner => {
       const { preview } = room;
       const speaker = preview?.speaker.kind === "commodore" ? names.get(preview.speaker.commodoreId) : undefined;
       const lastAt = preview?.at ?? room.createdAt;
       return {
         id: room.id,
+        server,
         name: room.name,
         members: room.members,
         // 멈춘 논의는 사람이 이어 주기를 기다린다.
@@ -75,15 +80,19 @@ export function useCompanionPartners(): readonly CompanionPartner[] {
 
 /** 읽지 않은 답이 있는 태스크포스들. 바뀌었는지 견줄 수 있게 한 줄로 잇는다. */
 function unreadTaskforces(): string {
-  return readTaskforces()
-    .filter((room) => computeTaskforceUnreadCount({ lastSeq: room.lastSeq, counts: room.counts }, readTaskforceCursor(room.id)) > 0)
-    .map(({ id }) => id)
+  return fleetTaskforces.get()
+    .filter(({ server, item }) => computeTaskforceUnreadCount({ lastSeq: item.lastSeq, counts: item.counts }, readTaskforceCursor(item.id, server)) > 0)
+    .map(({ item }) => item.id)
     .join(",");
 }
 
+const subscribeUnread = (listener: () => void): (() => void) => onEveryMachine((server) => commodoreReads.of(server).subscribe(listener));
+/** 읽지 않은 답이 있는 사령관들. */
+const unreadCommodores = (): string => getFleetMachines().flatMap((server) => [...commodoreReads.of(server).snapshot().keys()]).join(",");
+
 /** 목록을 펼친 순간 쓰던 글이 남아 있는 상대들. */
-export function partnersWithDrafts(ids: readonly string[]): ReadonlySet<string> {
-  return new Set(ids.filter((id) => hasCommodoreComposerDraft(id)));
+export function partnersWithDrafts(partners: readonly CompanionPartner[]): ReadonlySet<string> {
+  return new Set(partners.filter(({ id, server }) => hasCommodoreComposerDraft(id, server)).map(({ id }) => id));
 }
 
 const INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";

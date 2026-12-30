@@ -5,18 +5,14 @@ import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/c
 import type { SidebarLayout } from "@fleet-console/protocol/features/workbench/shared/sidebar";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
-import { followMachine, isMachineOff, NO_RUN, onEveryMachine, rosterRows } from "../../../core/client/src/integration/fleet-machines.js";
-import { createListenerSet } from "../../../core/client/src/integration/listener-set.js";
-import { getServerConsoleState, getState, subscribe as subscribeConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { isMachineOff, NO_RUN, rosterRows } from "../../../core/client/src/integration/fleet-machines.js";
+import { getServerConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../core/client/src/integration/types.js";
-import { getFleetMachines, subscribeFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { getFleetMachines, onEveryMachine, subscribeFleet, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { getServerAttentionSnapshot } from "../../../core/client/src/runtime/server-attention.js";
-import { getActiveServer, subscribeActiveServer, subscribeServers } from "../../../core/client/src/runtime/server-bucket.js";
+import { getServerAttentionSnapshot, subscribeServerAttention } from "../../../core/client/src/runtime/server-attention.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { commodoreListLoaded, readCommodoreList, subscribeCommodoreList } from "../../commodore/client/commodore-list.js";
-import { subscribeCommodore, subscribeCommodoreLive } from "../../commodore/client/commodore-state.js";
 import { readAllObjectives, subscribeObjective } from "../../objectives/client/objectives-state.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
 import { resolveStoreMachineId, useUnifiedSidebarOrder } from "../../workbench/client/sidebar/unified-sidebar.js";
@@ -24,8 +20,7 @@ import { resolveStoreMachineId, useUnifiedSidebarOrder } from "../../workbench/c
 /**
  * 플로우가 읽는 함대의 머신들. 머신마다 값 한 벌을 만들고, 바뀌지 않은 머신은 같은 객체를 돌려준다.
  *
- * - 지금 보고 있는 머신은 화면이 읽는 값 그대로다. 머신이 하나뿐이면 그것 하나만 선다.
- * - 다른 머신은 플로우가 서 있는 동안만 지켜본다. 이어지지 않은 머신은 이름만 남기고 목표는 거둔다.
+ * 이어지지 않은 머신은 이름만 남기고 목표는 거둔다. 대표가 끊기면 화면 전체가 알리므로 그대로 둔다.
  */
 export interface FlowMachine {
   readonly roster: FlowRoster;
@@ -47,14 +42,11 @@ export interface FlowRoster {
 
 const NO_OBJECTIVES: readonly Objective[] = [];
 const NO_CLUSTERS: readonly ObjectiveCluster[] = [];
-const watching = createListenerSet();
 const OTHER_MACHINE_SETTLE_MS = 80;
 
-/** 화면의 서버와 같은 기준으로 본다. 다시 잇는 동안에는 마지막 모습을 두고, 끊긴 것이 분명할 때 거둔다. */
-function isOut(server: ServerStore): boolean {
-  if (server === getActiveServer()) return false;
-  return !isServerLive(server) || (isMachineOff(server) && server.connection.status.get() !== "reconnecting");
-}
+/** 다시 잇는 동안에는 마지막 모습을 두고, 끊긴 것이 분명할 때 거둔다. */
+const isOut = (server: ServerStore, lead: ServerStore | null): boolean =>
+  server !== lead && isMachineOff(server) && server.connection.status.get() !== "reconnecting";
 
 const rosters = new WeakMap<object, { readonly inputs: readonly unknown[]; readonly value: FlowRoster }>();
 const machinesRead = new WeakMap<object, { readonly inputs: readonly unknown[]; readonly value: FlowMachine }>();
@@ -71,20 +63,19 @@ function keep<T>(held: WeakMap<object, { readonly inputs: readonly unknown[]; re
 }
 
 function readMachine(server: ServerStore | null, lead: ServerStore | null, source: ObjectiveClusterSource): FlowMachine {
-  const target = server ?? undefined;
-  const off = server !== null && isOut(server);
-  const loaded = server === null || server === getActiveServer() || commodoreListLoaded(server);
-  const listed = readCommodoreList(target);
+  const off = server !== null && isOut(server, lead);
+  const loaded = server === null || commodoreListLoaded(server);
+  const listed = readCommodoreList(server);
   const named = loaded ? null : getServerAttentionSnapshot(server).roster;
-  const order = readSidebarOrder(target);
-  const layout = readSidebarLayout(target);
+  const order = readSidebarOrder(server);
+  const layout = readSidebarLayout(server);
   const roster = keep(rosters, server ?? DETACHED, [lead, off, loaded, listed, named, order, layout], () => {
     const known = loaded || !server ? listed : rosterRows(server);
     return { server, lead: server === null || server === lead, off, order, layout, commodores: off ? known.map((row) => ({ ...row, run: NO_RUN })) : known };
   });
-  const objectives = off ? NO_OBJECTIVES : readAllObjectives(target);
-  const clusters = off ? NO_CLUSTERS : source.get(target);
-  const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = server ? getServerConsoleState(server) : getState();
+  const objectives = off ? NO_OBJECTIVES : readAllObjectives(server);
+  const clusters = off ? NO_CLUSTERS : source.get(server);
+  const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = getServerConsoleState(server);
   return keep(machinesRead, server ?? DETACHED, [roster, objectives, clusters, objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime], () => ({
     roster, objectives, clusters, records: { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime },
   }));
@@ -104,23 +95,6 @@ function flowServers(lead: ServerStore | null): readonly ServerStore[] {
   return lead ? getFleetMachines(lead) : [];
 }
 
-/** 플로우가 서 있는 동안 함대의 다른 머신도 받는다. */
-export function useFlowFleetWatch(enabled: boolean): void {
-  useEffect(() => {
-    if (!enabled) return undefined;
-    // 상태와 이름이 바뀐 것은 `watching`으로 알린다. 목록과 목표는 각 상점이 직접 알린다.
-    const off = onEveryMachine((server) => followMachine(server, {
-      attention: () => { if (!commodoreListLoaded(server)) watching.emit(); },
-      status: watching.emit,
-      label: watching.emit,
-      list: () => undefined,
-    }));
-    const offManaged = getScreenSlots()?.shell.managed?.states.subscribe(watching.emit);
-    watching.emit();
-    return () => { off(); offManaged?.(); watching.emit(); };
-  }, [enabled]);
-}
-
 export function useFlowMachines(): readonly FlowMachine[] {
   const { objectiveRecordClusters: clusters } = useFeatureRegistry();
   const lead = useFleetLead();
@@ -132,35 +106,29 @@ export function useFlowMachines(): readonly FlowMachine[] {
       timer = null;
       notify();
     };
-    const settle = (): void => { timer ??= setTimeout(flush, OTHER_MACHINE_SETTLE_MS); };
-    // 처음 열면 머신마다 응답이 여러 번에 나눠 온다. 화면의 서버가 그대로면 모아서 한 번에 그린다.
+    // 처음 열면 머신마다 응답이 여러 번에 나눠 온다. 대표의 것이 그대로면 모아서 한 번에 그린다.
     const listener = (): void => {
-      const active = getActiveServer();
-      const now = active && flowServers(lead).length > 1 ? readMachine(active, lead, clusters) : null;
+      const now = lead && flowServers(lead).length > 1 ? readMachine(lead, lead, clusters) : null;
       if (now === null || now !== seen) {
         seen = now;
         flush();
-      } else settle();
+      } else timer ??= setTimeout(flush, OTHER_MACHINE_SETTLE_MS);
     };
     const offs = [
       onEveryMachine((server) => {
-        const other = (): void => {
-          const active = getActiveServer();
-          // 화면의 서버는 아래 공통 구독에서 받는다. 첫 응답과 서버 전환 때만 화면을 다시 확인한다.
-          if (server === active) return;
-          if (seen && seen.roster.server === active) settle();
-          else listener();
-        };
-        // 묶음은 서버를 지정해도 함대 전체의 목표 변경을 알린다.
-        const own = [subscribeCommodoreList(other, server), subscribeSidebar(other, server), subscribeServerConsoleState(server, other), clusters.subscribe(listener, server)];
+        const own = [
+          subscribeCommodoreList(listener, server), subscribeSidebar(listener, server), subscribeServerConsoleState(server, listener),
+          subscribeServerAttention(server, () => { if (!commodoreListLoaded(server)) listener(); }),
+          server.subscribeStatus(listener), server.connection.label.subscribe(listener),
+        ];
         return () => { for (const off of own) off(); };
       }),
-      subscribeCommodoreList(listener), subscribeSidebar(listener), subscribeConsoleState(listener), subscribeObjective(listener), clusters.subscribe(listener),
-      subscribeActiveServer(listener, { immediate: false }), subscribeFleetLead(listener), subscribeServers(listener), watching.subscribe(listener),
+      getScreenSlots()?.shell.managed?.states.subscribe(listener),
+      subscribeObjective(listener), clusters.subscribe(listener), subscribeFleet(listener),
     ];
     return () => {
       if (timer !== null) clearTimeout(timer);
-      for (const off of offs) off();
+      for (const off of offs) off?.();
     };
   }, [clusters, lead]);
   const merge = useMemo(() => {
@@ -171,17 +139,6 @@ export function useFlowMachines(): readonly FlowMachine[] {
     };
   }, [clusters, lead]);
   return useSyncExternalStore(on, merge, merge);
-}
-
-/** 어느 머신의 사령관이든 질문이 바뀌면 부른다. */
-export function subscribeFlowAsks(listener: () => void): () => void {
-  const active = getActiveServer();
-  const offs = [
-    subscribeCommodore(listener),
-    // 화면의 서버는 위에서 이미 받는다.
-    onEveryMachine((server) => server === active ? () => undefined : subscribeCommodoreLive(listener, server)),
-  ];
-  return () => { for (const off of offs) off(); };
 }
 
 interface FlowOrder { readonly order: readonly string[]; readonly layout: SidebarLayout }

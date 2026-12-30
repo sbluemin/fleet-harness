@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../core/client/src/i18n/messages/index.js";
-import { useFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { resolveObjectiveActivity } from "../../execution/client/objective-activity.js";
 import { commodoreSectionLabel } from "../../commodore/client/commodore-list.js";
-import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore } from "../../commodore/client/commodore-state.js";
+import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../commodore/client/commodore-state.js";
 import { outgoingReference, type CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -25,9 +25,8 @@ import type { ObjectiveCluster } from "../../objectives/shared/objective-cluster
 import type { MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { conversationDecisionText } from "./command-board-conversation.js";
 import { messageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { cardDraftKey, reconcileCommandBoardMoves } from "./command-board-store.js";
-import { subscribeFlowAsks, useFlowFleetWatch, useFlowMachines, useFlowOrder, useFlowRosters, type FlowMachine } from "./command-board-fleet.js";
+import { useFlowMachines, useFlowOrder, useFlowRosters, type FlowMachine } from "./command-board-fleet.js";
 
 export type CommandBoardColumnId = "fresh" | "active" | "review" | "done";
 
@@ -512,7 +511,6 @@ const NO_FINISHED: readonly Objective[] = [];
 export function useCommandBoardData(hydrate = true): CommandBoardData {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  useFlowFleetWatch(hydrate);
   const machines = useFlowMachines();
   const rosters = useFlowRosters(machines);
   const { order: sidebarOrder, layout: sidebarLayout } = useFlowOrder(rosters);
@@ -530,12 +528,12 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   }, [rosters]);
 
   // 사령관 결정 목록처럼 완료 뒤에도 사람이 선택할 후속이 남을 수 있다.
-  const readFinishedRevision = () => rosters.map(({ server }) => finishedObjectivesRevision(server ?? undefined)).join();
+  const readFinishedRevision = () => rosters.map(({ server }) => finishedObjectivesRevision(server)).join();
   const finishedRevision = useSyncExternalStore(subscribeFinishedObjectivesStore, readFinishedRevision, readFinishedRevision);
   const decided = useMemo(() => owned.map(({ server, off, commodores }) => {
     if (off) return NO_FINISHED;
     const decisions = commodores.flatMap(({ commodoreId }) =>
-      finishedObjectives(commodoreId, server ?? undefined).filter((item) => livePersonHolds(item).length > 0),
+      finishedObjectives(commodoreId, server).filter((item) => livePersonHolds(item).length > 0),
     );
     return decisions.length ? decisions : NO_FINISHED;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- finishedRevision tracks the per-owner finished lists.
@@ -544,13 +542,10 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   // 지휘판이 열리면 모든 사령관의 보드를 한 번씩 적재해 시작 전·완료 목표가 빠지지 않게 한다.
   useEffect(() => {
     if (!hydrate) return;
-    const api = objectivesApi();
-    if (!api) return;
-    for (const { server: home, off, commodores } of owned) {
+    for (const { server, off, commodores } of owned) {
       if (off) continue;
-      const server = home ?? undefined;
       for (const row of commodores) {
-        void loadBoard(api, row.commodoreId, false, server);
+        void loadBoard(row.commodoreId, server);
         ensureFinishedObjectives(row.commodoreId, server);
       }
     }
@@ -610,13 +605,12 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   }, [decided, language, machines, owned, t, today]);
 
   useEffect(() => {
-    if (!hydrate) reconcileCommandBoardMoves(items, lead ?? undefined);
+    if (!hydrate) reconcileCommandBoardMoves(items, lead);
   }, [hydrate, items, lead]);
 
   const readOpenAsksSignature = useCallback((): string => {
     let sig = "";
-    for (const { id: commodoreId, server: home, off } of commodores) {
-      const server = home ?? undefined;
+    for (const { id: commodoreId, server, off } of commodores) {
       const asks = off ? NO_ASKS : openAsks(commodoreId, server);
       if (asks.length === 0) continue;
       const servedObjectives = readCommodore(commodoreId, server).view?.asks.objectives;
@@ -631,17 +625,15 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
     return sig;
   }, [commodores]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 머신이 늘거나 화면의 서버가 바뀌면 다시 구독한다.
-  const subscribeAsks = useCallback(subscribeFlowAsks, [rosters]);
-  const openAsksSignature = useSyncExternalStore(subscribeAsks, readOpenAsksSignature, readOpenAsksSignature);
+  const openAsksSignature = useSyncExternalStore(subscribeCommodore, readOpenAsksSignature, readOpenAsksSignature);
 
   const { openAsksList, personObjectiveIds } = useMemo(() => {
     const sources = commodores.map((comm) => ({
       commodoreId: comm.id,
       name: comm.name,
-      server: comm.server ?? undefined,
+      server: comm.server,
       active: comm.autonomous,
-      asks: comm.off ? NO_ASKS : openAsks(comm.id, comm.server ?? undefined),
+      asks: comm.off ? NO_ASKS : openAsks(comm.id, comm.server),
       objectives: [] as Objective[],
     }));
     const byOwner = new Map(sources.map((source) => [source.commodoreId, source]));
@@ -690,14 +682,13 @@ export function useCommandBoardData(hydrate = true): CommandBoardData {
   return { commodores, sectionBuckets, items, openAsks: openAsksList, personObjectiveIds, counts, offMachines };
 }
 
-/** 모바일 도구와 더 월드가 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). `watch`면 보이는 동안 함대의 다른 머신도 받아 함께 센다. */
-export function useCommandBoardCounts(watch = false): CommandBoardCounts {
-  useFlowFleetWatch(watch);
+/** 모바일 도구와 더 월드가 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). */
+export function useCommandBoardCounts(): CommandBoardCounts {
   return useCommandBoardData(false).counts;
 }
 
 /** 현재 목표는 첫 참조이자 대화 귀속이다. 나머지는 본문에 삽입한 순서를 유지한다. */
-export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, prompt: string | CommodoreReferenceValue, server: ServerStore | null = getActiveServer()) {
+export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, prompt: string | CommodoreReferenceValue, server: ServerStore | null) {
   const { text, references } = typeof prompt === "string" ? { text: prompt, references: [] } : prompt;
   const clean = (references.length ? text : text.replaceAll(CONVERSATION_REFERENCE_MARK, "")).trim();
   if (!clean) throw new Error("empty_prompt");

@@ -1,0 +1,6 @@
+/* 이름 옆의 머신 이름. 사이드바의 머신 칩과 같은 높이와 톤이고, 자리가 모자라면 이름보다 먼저 줄지 않는다. */
+.machine-chip { display: inline-flex; align-items: center; flex: none; gap: 4px; box-sizing: border-box; height: 17px; max-width: 132px; padding: 0 7px 0 5px;
+  border-radius: var(--radius-pill); background: color-mix(in oklch, var(--mc, var(--text-secondary)) 22%, transparent);
+  color: color-mix(in oklch, var(--mc, var(--text-secondary)) 60%, var(--text-primary)); font-size: var(--t-xs); font-weight: var(--weight-bold); line-height: 1; vertical-align: middle; }
+.machine-chip-glyph { display: block; flex: none; width: 11px; height: 11px; color: var(--mc, var(--text-secondary)); }
+.machine-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 17px; }

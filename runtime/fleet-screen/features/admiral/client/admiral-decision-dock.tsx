@@ -14,7 +14,10 @@ import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { MachineChip } from "../../../core/client/src/chrome/components/machine-chip.js";
+import { getFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   answerAdmiralAsk,
@@ -34,7 +37,7 @@ export const ADMIRAL_ENDED_ASK_CODES: ReadonlySet<string> = new Set([
   "unknown_delegation",
 ]);
 
-/** 아직 보내지 않은 답은 화면이 닫혀도 서버별로 남는다. 서버를 목록에서 빼면 함께 사라진다. */
+/** 아직 보내지 않은 답은 화면이 닫혀도 함대별로 남는다. 서버를 목록에서 빼면 함께 사라진다. */
 const askDrafts = createServerBucket<Map<string, DecisionDraft>>({
   key: "admiral:ask-drafts",
   create: () => new Map(),
@@ -43,7 +46,7 @@ const askDrafts = createServerBucket<Map<string, DecisionDraft>>({
 
 /** 같은 질문을 여는 모든 자리(제독 입력창·승인 목록)가 쓰던 답 하나를 나눈다. */
 export function admiralAskDraft(key: string): DecisionDraft {
-  const drafts = askDrafts.current();
+  const drafts = askDrafts.of(getFleetLead());
   const existing = drafts.get(key);
   if (existing) return existing;
   const created = createDecisionDraft();
@@ -60,10 +63,13 @@ export interface AdmiralAskItem {
   readonly objectiveTitle: string | null;
   /** 제독이 맡긴 일이 아니라 사람이 직접 시킨 일의 질문이면, 그 사령관에게 답을 보내는 길. */
   readonly answerDirectly?: (answers: AdmiralAskAnswer["answers"]) => Promise<void>;
+  /** 직접 시킨 일의 질문이면 그 사령관의 머신. */
+  readonly server?: ServerStore | null;
 }
 
 /** 사람이 직접 시킨 일의 질문 하나. */
 export interface AdmiralDirectAsk {
+  readonly server?: ServerStore | null;
   readonly commodoreId: string;
   readonly commodoreAlias: string;
   readonly executionMode?: ExecutionMode | undefined;
@@ -134,7 +140,7 @@ export function mergeAdmiralAskItems(
   if (direct.length === 0) return delegated;
   const seen = new Set(delegated.map((item) => item.ask.id));
   const out = [...delegated];
-  for (const { commodoreId, commodoreAlias, objectiveTitle, executionMode, ask, answer } of direct) {
+  for (const { server, commodoreId, commodoreAlias, objectiveTitle, executionMode, ask, answer } of direct) {
     if (seen.has(ask.id)) continue;
     seen.add(ask.id);
     const id = directAskDelegationId(commodoreId);
@@ -146,6 +152,7 @@ export function mergeAdmiralAskItems(
       executionMode,
       objectiveTitle,
       answerDirectly: answer,
+      server: server ?? null,
     });
   }
   return out;
@@ -389,7 +396,7 @@ export function useAdmiralDecisionDock({
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const nav = useAdmiralNavigation();
-  const drafts = askDrafts.useActive();
+  const drafts = askDrafts.of(useFleetLead());
   const [pending, setPending] = useState<{
     item: AdmiralAskItem;
     index: number;
@@ -600,6 +607,7 @@ export function useAdmiralDecisionDock({
         onClick={event => toggleDetail(event.currentTarget)}
       >
         <span className="commodore-decision-title-text">{open ? `${currentSource} · ${collapseLabel}` : heading}</span>
+        <MachineChip server={current.server ?? null} />
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
     </div>

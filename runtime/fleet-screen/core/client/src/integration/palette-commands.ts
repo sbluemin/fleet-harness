@@ -9,11 +9,11 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { CORE_SHORTCUT_COMMANDS } from "./shortcut-bindings.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { getT, type CoreMessageKey } from "../i18n/index.js";
+import { getFleetLead } from "../runtime/fleet.js";
 import { bestPaletteMatch, searchTokens } from "./palette-match.js";
 
 export { bestPaletteMatch, fuzzyMatchPaletteLabel, type PaletteCommandMatch } from "./palette-match.js";
-import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";
-import type { ConsoleState, ThemeId } from "./types.js";
+import type { ConsoleState, ObjectiveRecord, ThemeId } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 
 export interface PaletteRailPanelInfo {
@@ -133,7 +133,8 @@ export function commandModeQuery(value: string): string {
 }
 
 export function buildPaletteCommands(
-  current: ConsoleState,
+  /** 테마와 릴리스 노트. 대표의 상태다. */
+  current: Pick<ConsoleState, "activeTheme" | "releaseNotes">,
   railPanels: readonly PaletteRailPanelInfo[],
   t: T,
   options?: {
@@ -142,6 +143,8 @@ export function buildPaletteCommands(
     readonly theaterSections?: readonly PaletteTheaterSectionInfo[];
     readonly commodore?: ConsoleCommodoreSummary | null;
     readonly theWorldEnabled?: boolean;
+    /** 지금 연 목표. 어느 머신에 있든 하나다. */
+    readonly activeObjective?: ObjectiveRecord | null;
     readonly canRenameActiveObjective?: boolean;
   },
 ): readonly PaletteCommandEntry[] {
@@ -157,17 +160,14 @@ export function buildPaletteCommands(
   };
   const commodore = options?.commodore;
   const theaters = (commodore?.theaters ?? []).filter((theater) => theater.status === "available").map((theater) => ({ id: theater.theaterId, label: theater.label }));
-  const activeTheater = theaters.find((theater) => theater.id === getViewedTheaterId()) ?? null;
-  const activeObjective = current.objectiveRecords.find(
-    (objectiveRecord) => objectiveRecord.id === current.activeObjectiveId,
-  ) ?? null;
+  const activeObjective = options?.activeObjective ?? null;
   if (options?.canUndoLastClose === true) {
     // 되돌릴 마지막 일이 보관이면 「보관 되돌리기」, Theater 잊기 같은 삭제면 기존 「실행 취소」다.
     const undoKey = options.undoKind === "deletion" ? "palette.undoClose" : "palette.undoArchive";
     push({ commandId: "undo-close", label: t(undoKey), aliasLabel: alias(undoKey), action: { kind: "undo-close" }, group: "console", glyph: "console-undo", shortcut: "console.undo-close" });
   }
   push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "console-flow", shortcut: "console.command-board" });
-  const theWorldEnabled = options?.theWorldEnabled ?? (getGlobalSettingsStoreState().state?.experiments.theWorld === true);
+  const theWorldEnabled = options?.theWorldEnabled ?? (getGlobalSettingsStoreState(getFleetLead()).state?.experiments.theWorld === true);
   if (theWorldEnabled) {
     push({
       commandId: "open-the-world",
@@ -185,8 +185,6 @@ export function buildPaletteCommands(
   // 그 쌍으로 채웠다).
   if (activeObjective) {
     const subject = activeObjective.title;
-    if (resolveObjectiveActivity(activeObjective, current.objectiveRecordRuntime) === "ended") {
-    }
     if (options?.canRenameActiveObjective !== false) {
       push({ commandId: "rename-objectiveRecord", label: t("palette.renameObjective"), aliasLabel: alias("palette.renameObjective"), action: { kind: "rename-objectiveRecord", objectiveId: activeObjective.id }, group: "current-objectiveRecord", glyph: "objective-rename", subject });
     }
@@ -230,11 +228,6 @@ export function buildPaletteCommands(
   }
   push({ commandId: "new-taskforce", label: taskforceT(language)("taskforce.new"), aliasLabel: taskforceT(language === "ko" ? "en" : "ko")("taskforce.new"), action: { kind: "new-taskforce" }, group: "console", glyph: "taskforce-new", shortcut: "console.new-taskforce" });
   push({ commandId: "new-theater", label: t("palette.newTheater"), aliasLabel: alias("palette.newTheater"), action: { kind: "new-theater" }, group: "theater", glyph: "theater-add" });
-  if (activeTheater) {
-    const theaterObjectiveRecords = current.objectiveRecords.filter((objectiveRecord) => objectiveRecord.theaterId === activeTheater.id);
-    if (theaterObjectiveRecords.length > 0) {
-    }
-  }
   for (const panel of railPanels) {
     // 설정은 아래에서 자기 이름의 일급 명령(open-settings)으로 선다 — 같은 표면을 여는
     // "Open panel: Settings"까지 만들면 팔레트에 같은 문이 두 개 선다.

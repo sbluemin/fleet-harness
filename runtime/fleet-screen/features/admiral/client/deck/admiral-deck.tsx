@@ -858,7 +858,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
                 {crew.list.length === 0 ? (
                   <>
                     <p>{t("callNone")}</p>
-                    <div className="admiral-deck-acts"><button type="button" onClick={requestCommodoreCreate}>{t("create")}</button></div>
+                    <div className="admiral-deck-acts"><button type="button" onClick={() => requestCommodoreCreate()}>{t("create")}</button></div>
                   </>
                 ) : free.length === 0 ? <p>{t("callAll")}</p> : (
                   <ul className="admiral-deck-crew">

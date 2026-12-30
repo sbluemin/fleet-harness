@@ -14,12 +14,15 @@ import { readCommodoreList } from "../../../../features/commodore/client/commodo
 import { getDisplaySettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";
 import { fuzzyMatchPaletteLabel, searchTokens } from "./palette-match.js";
+import type { ServerStore } from "../runtime/server-store.js";
 
 export { searchTokens } from "./palette-match.js";
 import type { ConsoleState, ObjectiveRecord, TheaterInfo } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 
 export interface ObjectiveSearchEntry {
+  /** 그 목표가 사는 머신. 열고, 이름을 바꾸고, 보관하는 일은 여기로 간다. */
+  readonly server: ServerStore | null;
   readonly objectiveId: string;
   readonly theaterId: string | null;
   readonly theaterLabel: string;
@@ -90,10 +93,19 @@ export interface TheaterSectionSearchEntry {
   readonly icon: ReactNode;
 }
 
+/** 결과 한 줄. 머신마다 있는 것이면 어느 머신의 것인지 함께 든다. */
+export type PaletteResult = PaneSearchResult & {
+  readonly machine?: {
+    readonly server: ServerStore;
+    /** 대표의 것에도 이름을 적는다. 같은 이름의 줄이 머신마다 서는 묶음에 쓴다. */
+    readonly lead?: boolean;
+  };
+};
+
 export interface RailSearchGroup {
   readonly panelId: string;
   readonly panelTitle: string;
-  readonly results: readonly PaneSearchResult[];
+  readonly results: readonly PaletteResult[];
 }
 
 export const RAIL_SEARCH_DEBOUNCE_MS = 150;
@@ -192,14 +204,14 @@ async function searchRailPanel(
 }
 
 /** 스토어의 기본 목록이 이미 구성원(부모가 대표하는 Objective)을 뺐다 — 여기서 따로 거르지 않는다. */
-export function buildObjectiveSearchEntries(current: ConsoleState): readonly ObjectiveSearchEntry[] {
-  const theaters = new Map(readCommodoreList().flatMap((owner) => owner.theaters
+export function buildObjectiveSearchEntries(current: ConsoleState, server: ServerStore | null): readonly ObjectiveSearchEntry[] {
+  const theaters = new Map(readCommodoreList(server).flatMap((owner) => owner.theaters
     .filter((theater) => theater.status === "available")
     .map((theater) => [theater.theaterId, { id: theater.theaterId, label: theater.label }] as const)));
   const entries: ObjectiveSearchEntry[] = [];
   for (const objectiveRecord of current.objectiveRecords) {
     if (!objectiveRecord.theaterId) continue;
-    entries.push(toObjectiveSearchEntry(objectiveRecord, theaters.get(objectiveRecord.theaterId), current.objectiveRecordRuntime));
+    entries.push(toObjectiveSearchEntry(objectiveRecord, theaters.get(objectiveRecord.theaterId), current.objectiveRecordRuntime, server));
   }
   return entries;
 }
@@ -214,6 +226,8 @@ export type CommodorePaletteRow =
   | { readonly kind: "member"; readonly record: ObjectiveRecord; readonly label: string };
 
 export interface CommodorePaletteGroup {
+  /** 그 사령관이 사는 머신. */
+  readonly server: ServerStore | null;
   readonly commodoreId: string;
   readonly label: string;
   readonly current: boolean;
@@ -225,6 +239,9 @@ export interface CommodorePaletteSource {
   readonly commodoreId: string;
   readonly alias?: string;
   readonly label: string;
+  readonly server: ServerStore | null;
+  /** 이름 말고도 그 사령관을 찾는 말. 머신이 여럿이면 머신 이름이다. */
+  readonly keyword?: string | null;
 }
 
 /**
@@ -279,7 +296,7 @@ export function groupCommodorePaletteEntries(args: {
     const source = sources.get(commodoreId);
     const label = source?.alias || source?.label || unknownLabel;
     const groupEntries = entriesByCommodore.get(commodoreId) ?? [];
-    const commodoreMatch = hasQuery ? fuzzyMatchPaletteLabel([source?.alias, source?.label].filter(Boolean).join(" "), query) : null;
+    const commodoreMatch = hasQuery ? fuzzyMatchPaletteLabel([source?.alias, source?.label, source?.keyword].filter(Boolean).join(" "), query) : null;
     const actives: { readonly entry: ObjectiveSearchEntry; readonly score: number; readonly exact: number }[] = [];
     const archived: { readonly entry: ObjectiveSearchEntry; readonly score: number; readonly exact: number }[] = [];
     for (const entry of groupEntries) {
@@ -328,7 +345,7 @@ export function groupCommodorePaletteEntries(args: {
     }
     // 질의가 있는데 맞은 행이 하나도 없으면 묶음을 세우지 않는다(사령관 행만 남는 경우).
     if (hasQuery && !rows.some((row) => row.kind !== "commodore" || !row.context)) continue;
-    groups.push({ commodoreId, label, current: commodoreId === viewedCommodoreId, rows });
+    groups.push({ server: source?.server ?? groupEntries[0]?.server ?? null, commodoreId, label, current: commodoreId === viewedCommodoreId, rows });
   }
   return groups;
 }
@@ -374,22 +391,25 @@ export function buildTheaterSectionSearchEntries(
 }
 
 
-function commodoreAliasOf(commodoreId: string | undefined): string | null {
-  return commodoreId ? readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias ?? null : null;
+function commodoreAliasOf(commodoreId: string | undefined, server: ServerStore | null): string | null {
+  return commodoreId ? readCommodoreList(server).find((row) => row.commodoreId === commodoreId)?.alias ?? null : null;
 }
 
 function toObjectiveSearchEntry(
   objectiveRecord: ObjectiveRecord,
   theater: Pick<TheaterInfo, "id" | "label"> | undefined,
   objectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>>,
+  server: ServerStore | null,
 ): ObjectiveSearchEntry {
+  const commodoreAlias = commodoreAliasOf(objectiveRecord.commodoreId, server);
   return {
+    server,
     objectiveId: objectiveRecord.id,
     theaterId: objectiveRecord.theaterId,
     theaterLabel: theater?.label ?? objectiveRecord.theaterId,
     commodoreId: objectiveRecord.commodoreId,
     // 별칭은 그 Objective 를 소유한 사령관의 것이다 — Theater 에서 주인을 찾지 않는다.
-    ...(commodoreAliasOf(objectiveRecord.commodoreId) ? { commodoreAlias: commodoreAliasOf(objectiveRecord.commodoreId)! } : {}),
+    ...(commodoreAlias ? { commodoreAlias } : {}),
     type: "agent",
     executionMode: objectiveRecord.executionMode,
     objectiveRecordName: objectiveRecord.title,

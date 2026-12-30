@@ -10,9 +10,7 @@ import { missionTitle, type Objective } from "@fleet-console/protocol/features/o
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useT } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { isPhoneTouchEnterNewline } from "../../execution/client/composer-primitives/input.js";
 import { loadCommodore, loadTranscript, readCommodore, stopCommodore, transcriptNeeded, useCommodore, useCommodoreName } from "../../commodore/client/commodore-state.js";
@@ -92,7 +90,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const ct = getCommodoreT(language);
   const ot = getT(language);
   const { commodoreId, id } = objective;
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const key = cardDraftKey(commodoreId, id);
   const draft = getQuickDraft(key, server);
   const { drawer } = draft;
@@ -116,8 +114,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
       ? run.turn.turnId : undefined;
   const turnId = navigation && open ? ownTurn(view?.run) : undefined;
   const stopTurn = async () => {
-    if (!turnId || stopping || !isServerLive(server) ||
-      ownTurn(readCommodore(commodoreId, server).view?.run) !== turnId) return;
+    if (!turnId || stopping || ownTurn(readCommodore(commodoreId, server).view?.run) !== turnId) return;
     setStopping(true);
     setError(null);
     try {
