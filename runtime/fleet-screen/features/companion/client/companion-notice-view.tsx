@@ -31,16 +31,17 @@ export function noticeBadges(notices: readonly CompanionNotice[], actorSizePx: n
   return [{ type: "split", kind: first.kind, error: first.error, total: notices.length, notice: first.notice }];
 }
 
-/** 제독 위에 자리가 있으면 위, 없으면 발밑. 좌우는 작업 영역 안쪽으로 맞춘다. */
+/** 제독 위에 자리가 있으면 위, 없으면 발밑. 좌우는 켜 둔 패널이 덮지 않는 폭 안쪽으로 맞춘다. */
 export function computeNoticeListPosition(
   marker: Pick<CompanionOverlayMarker, "xRatio" | "yRatio" | "footYRatio">,
   workArea: Pick<CompanionWorkArea, "width" | "height">,
+  openWidth: number,
   heightPx: number,
   badgesBelow: boolean,
 ): { readonly side: "above" | "below"; readonly left: number; readonly top: number } {
   const x = marker.xRatio * workArea.width;
   const head = marker.yRatio * workArea.height;
-  const left = Math.max(EDGE_MARGIN_PX, Math.min(workArea.width - LIST_WIDTH_PX - EDGE_MARGIN_PX, x - LIST_WIDTH_PX / 2));
+  const left = Math.max(EDGE_MARGIN_PX, Math.min(openWidth - LIST_WIDTH_PX - EDGE_MARGIN_PX, x - LIST_WIDTH_PX / 2));
   const above = head - (badgesBelow ? 0 : BADGE_ROW_PX) - heightPx - 4;
   if (above >= EDGE_MARGIN_PX) return { side: "above", left, top: above };
   const below = marker.footYRatio * workArea.height + (badgesBelow ? BADGE_ROW_PX : 0) + 4;
@@ -115,9 +116,10 @@ export function CompanionNoticeBadges({ notices, actorSizePx, t, onOpen }: Notic
 }
 
 /** 급한 두 줄과 나머지 건수. 몇 건이 몰려도 높이가 같다. */
-export function CompanionNoticeList({ notices, marker, workArea, badgesBelow, locale, t, onOpen }: NoticeViewProps & {
+export function CompanionNoticeList({ notices, marker, workArea, openWidth, badgesBelow, locale, t, onOpen }: NoticeViewProps & {
   readonly marker: CompanionOverlayMarker;
   readonly workArea: CompanionWorkArea;
+  readonly openWidth: number;
   readonly badgesBelow: boolean;
   readonly locale: ConsoleLocale;
 }) {
@@ -125,7 +127,7 @@ export function CompanionNoticeList({ notices, marker, workArea, badgesBelow, lo
   const rest = notices[LIST_ROWS];
   const now = useSecond(rows.some((notice) => notice.expiresAt !== undefined));
   const [height, setHeight] = useState(52 + rows.length * 33 + (rest ? 20 : 0));
-  const position = computeNoticeListPosition(marker, workArea, height, badgesBelow);
+  const position = computeNoticeListPosition(marker, workArea, openWidth, height, badgesBelow);
   const counts = (["approval", "ask", "review"] as const)
     .map((kind) => [kind, notices.filter((notice) => notice.kind === kind).length] as const)
     .filter(([, count]) => count > 0)
@@ -186,12 +188,12 @@ function FinishedGlyph({ failed }: { readonly failed: boolean }) {
 }
 
 /** 막 끝난 일의 이름과 결과. 좌우로 잘리지 않게 작업 영역 안쪽으로 민다. */
-export function CompanionFinishedText({ work, locale, centerPx, workArea, t, onOpen, onSeen }: {
+export function CompanionFinishedText({ work, locale, centerPx, openWidth, t, onOpen, onSeen }: {
   readonly locale: ConsoleLocale;
   readonly work: CompanionFinishedWork;
   /** 가운데로 맞출 때의 중심. 이미 가장자리에 붙였으면 null. */
   readonly centerPx: number | null;
-  readonly workArea: CompanionWorkArea;
+  readonly openWidth: number;
   readonly t: Translate<CompanionMessageKey>;
   readonly onOpen: () => void;
   readonly onSeen: () => void;
@@ -203,7 +205,7 @@ export function CompanionFinishedText({ work, locale, centerPx, workArea, t, onO
       data-companion-hit=""
       data-companion-finished={work.id}
       style={centerPx === null ? undefined : {
-        transform: `translateX(clamp(${EDGE_MARGIN_PX - centerPx}px + 50%, 0px, ${workArea.width - EDGE_MARGIN_PX - centerPx}px - 50%))`,
+        transform: `translateX(clamp(${EDGE_MARGIN_PX - centerPx}px + 50%, 0px, ${openWidth - EDGE_MARGIN_PX - centerPx}px - 50%))`,
       }}
       onPointerEnter={onSeen}
       onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}

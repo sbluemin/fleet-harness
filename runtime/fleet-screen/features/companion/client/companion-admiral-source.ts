@@ -32,6 +32,7 @@ import {
   type WorldAdmiralSnapshot,
 } from "../../admiral/shared/admiral-actor.js";
 import { compareCompanionNotices, createCompanionNoticeCollector, type CompanionNoticeCollector } from "./companion-notices.js";
+import type { CompanionWorkKind } from "./companion-work.js";
 import { createAdmiralSpeechReader, type AdmiralSpeech } from "./admiral-speech.js";
 import { admiralSummaryLine } from "../../admiral/client/admiral-summary-line.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
@@ -77,6 +78,8 @@ export interface CompanionAdmiralSourceOptions {
   readonly onAdmiralChanged?: ((admiral: CompanionAdmiralSpec | null) => void) | undefined;
   /** 제독이 켜진 모든 서버의 소식. 급한 순서다. */
   readonly onNoticesChanged?: ((notices: readonly CompanionNotice[]) => void) | undefined;
+  /** 발밑 칩에 설 일의 종류가 바뀌었다. */
+  readonly onWorkChanged?: ((kinds: readonly CompanionWorkKind[]) => void) | undefined;
   /** 바탕화면에 선 제독이 맡긴 일이 하나 끝날 때마다. `live`가 아니면 보지 못한 사이에 끝났다. */
   readonly onWorkFinished?: ((work: CompanionFinishedWork, live: boolean) => void) | undefined;
   /** 채팅을 읽는 동안에는 위임별 결과 대신 완료된 작전의 이름만 알린다. */
@@ -225,7 +228,18 @@ export function createCompanionAdmiralSource(
     emitNotices();
   };
 
+  let workKey = "";
+  const emitWork = (): void => {
+    const main = mainBucket();
+    const kinds = main?.admiral ? main.notices.readWork() : [];
+    const key = kinds.join();
+    if (key === workKey) return;
+    workKey = key;
+    options.onWorkChanged?.(kinds);
+  };
+
   const emitNotices = (): void => {
+    emitWork();
     const t = getCompanionT(locale);
     const next: CompanionNotice[] = [];
     for (const id of connectionOrder) {

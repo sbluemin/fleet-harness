@@ -16,6 +16,8 @@ function placement(target: CompanionChatTarget) {
     veil: target.veil ?? null,
     returned: target.returned ?? 0,
     seat: target.seat ?? null,
+    sidePanel: target.sidePanel ?? null,
+    openSidePanel: target.openSidePanel ?? null,
   };
 }
 

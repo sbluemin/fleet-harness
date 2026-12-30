@@ -63,6 +63,8 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "core/client/src/app/companion-admiral.tsx",
   // 팝업 아님: 바탕화면에 꺼낸 사령관의 퀵 입력을 투명한 창의 카드에 놓음.
   "core/client/src/app/companion-commodore-quick.tsx",
+  // 팝업 아님: 바탕화면 오른쪽에 켜 둔 패널을 투명한 창의 제자리에 놓음.
+  "core/client/src/app/desktop-side-panel.tsx",
 ]);
 
 interface Finding {

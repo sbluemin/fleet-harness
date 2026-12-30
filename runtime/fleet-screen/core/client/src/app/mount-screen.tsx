@@ -752,7 +752,7 @@ export function mountScreen(root: HTMLElement, slots: ScreenSlots, host?: Screen
       following = true;
       try {
         // 호스트는 자리만 바뀌어도 같은 대상을 다시 보낸다. 대상이 바뀐 때만 그 함대로 간다. 대화의 머신은 대화를 여는 쪽이 정한다.
-        if (target.talk.form !== "away" && id && id !== followedId) {
+        if ((target.talk.form !== "away" || target.sidePanel) && id && id !== followedId) {
           followedId = id;
           servers.openFleet(id);
         }

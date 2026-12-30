@@ -164,6 +164,10 @@ const composedRequests = new WeakMap<object, number>();
 /** 플로우에서 돌아갈 대화. */
 interface WayBack { readonly name: string; readonly go: () => void }
 
+/** 마지막으로 따른 「우측 패널을 펴라」. 다른 함대로 가면 화면이 새로 서므로 화면 밖에 둔다. */
+let heardSidePanel = 0;
+const SIDE_PANEL_SETTLE_MS = 600;
+
 function CompanionAdmiralStageContent({
   destination,
   language,
@@ -585,6 +589,16 @@ function CompanionAdmiralStageContent({
     || reviews.items.some(({ item }) => item.commodoreId !== commodoreId)
     || star?.state === "attention" && (star.attentionCount ?? 0) > directAsks.items.length;
   const panelOpen = isAdmiralRailVisible(snap, isDrawerViewport);
+  // 바탕화면에서 칩을 눌렀는데 콘솔이 열려 있었다. 그 주인의 대화가 서면 우측 패널을 편다.
+  const openSidePanel = useContext(WindowChatContext)?.openSidePanel ?? null;
+  const sidePanelReady = chatting && !commander && dockStageWidth > 0 && openSidePanel !== null && openSidePanel.commodoreId === partnerId;
+  useEffect(() => {
+    if (!sidePanelReady || heardSidePanel === openSidePanel.seq) return undefined;
+    setAdmiralRailOpen(true, isDrawerViewport);
+    // 다른 함대로 가면 이 화면이 몇 번 새로 서며 서랍을 닫는다. 자리를 잡을 때까지는 새로 선 화면이 다시 편다.
+    const settle = window.setTimeout(() => { heardSidePanel = openSidePanel.seq; }, SIDE_PANEL_SETTLE_MS);
+    return () => window.clearTimeout(settle);
+  }, [isDrawerViewport, openSidePanel, sidePanelReady]);
   const ownerId = commander
     ? speaking?.commodoreId ?? (typeof destination.surface?.params.commodoreId === "string" ? destination.surface.params.commodoreId : undefined)
     : partnerId ?? undefined;

@@ -9,7 +9,7 @@ export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 /** 채팅 안의 입력창과 같은 폭. */
 export const ADMIRAL_QUICK_WIDTH = 352;
-const COMPANION_CHAT_EDGE_MARGIN = 12;
+export const COMPANION_CHAT_EDGE_MARGIN = 12;
 /** 대화창이 벗어나지 않을 영역. 데스크톱은 화면의 작업 영역, 콘솔은 콘솔 영역이다. */
 export interface CompanionPlacementArea {
   readonly x: number;

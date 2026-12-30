@@ -1,3 +1,7 @@
+import { admiralAccent } from "../../admiral/client/admiral-accent.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
+import { CompanionWorkChip, placeWorkChip, WORK_CHIP_HEIGHT } from "./companion-work-chip.js";
+import type { CompanionWorkKind } from "./companion-work.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -70,6 +74,9 @@ const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const NOTICE_LIST_CLOSE_DELAY_MS = 180;
 /** 말을 건넨 커서가 제독을 떠났다고 보는 시간. */
 const LINGER_MS = 400;
+const NO_WORK: readonly CompanionWorkKind[] = [];
+const NO_OFFSET = { x: 0, y: 0 } as const;
+const toneAccent = (tone: IdentityTone): CSSProperties => ({ "--conversation-accent": `var(--id-${tone})`, "--conversation-accent-body": `var(--mongle-${tone})` } as CSSProperties);
 /** 위임이 끝나고 3.5초 뒤 제독이 보고를 쓰며 잠깐 일하는 모습으로 돌아간다. 그 전에 띄우면 깜빡인다. */
 const REPORT_READY_DELAY_MS = 5_000;
 /** 비켜야 할 자리(입력창, 말풍선)가 새로 생겼는지 살피는 간격. */
@@ -354,6 +361,8 @@ export interface CompanionOverlayMountState {
   readonly avatarFuzz?: number | undefined;
   /** 꺼낸 사령관의 서버가 끊겼다. 이름표에 적는다. */
   readonly offline?: boolean | undefined;
+  /** 오른쪽 끝에 켜 둔 패널. `own`이면 이 캐릭터의 것이고, `left`는 작업 영역에서 잰 패널의 왼쪽 끝이다. */
+  readonly sidePanel?: { readonly own: boolean; readonly left: number } | null | undefined;
 }
 
 /** 이 무대에 제독 대신 서는 사령관. 처음 띄울 때 정하고 바꾸지 않는다. */
@@ -393,7 +402,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     connections,
     displays,
     workArea,
-    bubbleArea = workArea,
+    bubbleArea = props.sidePanel ? { ...workArea, width: props.sidePanel.left } : workArea,
     paused = false,
     theme,
     locale,
@@ -415,6 +424,9 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
   const flying = flight !== null;
   const { commodore } = props;
   const [commodoreName, setCommodoreName] = useState("");
+  const [work, setWork] = useState<readonly CompanionWorkKind[]>([]);
+  const [tone, setTone] = useState<IdentityTone | null>(null);
+  const workChipRef = useRef<HTMLDivElement | null>(null);
   const t = useMemo(() => commodore ? getCompanionCommodoreT(locale, commodoreName) : getCompanionT(locale), [commodore, commodoreName, locale]);
   const still = useReducedMotion(reducedMotion);
   const chatOpen = talk.form !== "away";
@@ -809,6 +821,13 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
           anchorRef.current = next;
           setAnchor((current) => sameAnchor(current, next, latestPropsRef.current.talk.words ? 18 : 5) ? current : next);
         }
+        const seat = workChipRef.current;
+        if (seat && hit) {
+          const { width, height } = latestPropsRef.current.workArea;
+          const { width: cssWidth, height: cssHeight } = stageSize();
+          // 깡충거리거나 걸어도 발에 붙어 있는다. 매 장 다시 그리지 않고 자리만 옮긴다.
+          seat.style.transform = `translate(${hit.hitX * cssWidth / width}px, ${(hit.restY ?? hit.hitY) * cssHeight / height}px)`;
+        }
         const button = hitRef.current;
         if (!actorOnly || !button) return;
         button.hidden = hit === null;
@@ -883,8 +902,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       locale: initial.locale,
       onAdmiralChanged: (actor) => {
         runtime.syncAdmiral(actor);
-        if (actor) setCommodoreName(actor.name);
+        if (actor) {
+          setCommodoreName(actor.name);
+          setTone(actor.tone);
+        }
       },
+      onWorkChanged: setWork,
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
         setNotices(next);
@@ -910,6 +933,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
         if (latestPropsRef.current.talk.form === "chat") finishedRef.current.add(work, true);
       },
       onSpeech: hearSpeech,
+      onWorkChanged: setWork,
       onPlanChanged: (plan, working, failed) => setBerth(readAdmiralBerth(plan, working, failed)),
       onNoticesChanged: (next) => {
         runtime.setNotices(next);
@@ -1294,6 +1318,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     else setAnchor(null);
   }, [visible]);
   useEffect(() => { sourceRef.current?.setVisible(props.visible); }, [props.visible]);
+  // 켜 둔 패널이 덮는 자리에 서 있으면 비켜서고, 걷히면 돌아온다. 끌어서 그 밑에 놓았을 때도 같다.
+  const panelLeft = props.sidePanel?.left ?? null;
+  useEffect(() => {
+    if (visible && !isDraggingActor) runtimeRef.current?.leaveKeepOut();
+  }, [isDraggingActor, panelLeft, talk.form, visible, waysOpen]);
 
   useEffect(() => {
     runtimeRef.current?.setPaused(paused);
@@ -1484,6 +1513,8 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     runtimeRef.current?.setBadgeHovering(false);
     run();
   };
+  // 머리 위의 배지와 이름표가 발밑으로 내려오는 자리에서는 칩이 옆으로 비킨다.
+  const chipSpot = anchor && placeWorkChip(anchor, workArea, work.length, (markerLayout?.edgeY ?? "above") === "below" || anchor.y < OVERLAY_MARKER_TALL_TOP_FLIP_ZONE_PX);
   const noticeHover = {
     onPointerEnter: () => runtimeRef.current?.setBadgeHovering(true),
     onPointerLeave: () => runtimeRef.current?.setBadgeHovering(false),
@@ -1540,7 +1571,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                   locale={resolveCompanionLocale(locale)}
                   work={finished.current}
                   centerPx={markerLayout.edgeX === "center" ? marker.xRatio * workArea.width : null}
-                  workArea={workArea}
+                  openWidth={bubbleArea.width}
                   t={t}
                   onOpen={() => openFinished(finished.current!)}
                   onSeen={finished.markSeen}
@@ -1569,6 +1600,7 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
                 notices={notices}
                 marker={marker}
                 workArea={workArea}
+                openWidth={bubbleArea.width}
                 badgesBelow={markerLayout.edgeY === "below"}
                 locale={resolveCompanionLocale(locale)}
                 t={t}
@@ -1577,6 +1609,22 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             </div>
           )}
         </div>
+      )}
+      {callbacks?.onSidePanel && (
+        <CompanionWorkChip
+          ref={workChipRef}
+          kinds={visible && !flying && anchor ? work : NO_WORK}
+          open={props.sidePanel?.own === true}
+          offset={chipSpot ? scaled({ x: chipSpot.x, y: chipSpot.y }, toCss) : NO_OFFSET}
+          accent={commodore ? tone ? toneAccent(tone) : undefined : admiralAccent}
+          label={t("companion.work.open", { name: commodore ? commodoreName : t("companion.admiral"), kinds: work.map((kind) => t(`companion.work.${kind}`)).join(", ") })}
+          onPress={() => {
+            runtimeRef.current?.setBadgeHovering(false);
+            waysRef.current?.close();
+            callbacks.onSidePanel?.();
+          }}
+          onHover={(hovering) => runtimeRef.current?.setBadgeHovering(hovering)}
+        />
       )}
       {showsWords && anchor && talk.words && (
         <div
@@ -1618,9 +1666,11 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
       )}
       <div {...noticeHover}>
         <AdmiralWays
+          lower={work.length > 0 && !chipSpot?.beside && callbacks?.onSidePanel ? WORK_CHIP_HEIGHT + 4 : 0}
           open={waysOpen && !flying}
           anchor={anchor}
           workArea={workArea}
+          openWidth={bubbleArea.width}
           chatOpen={talk.form === "chat"}
           t={t}
           boxRef={waysBoxRef}
@@ -1798,6 +1848,10 @@ export interface CompanionOverlayMountHandle {
   syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   resetPosition(): void;
   getSource(): CompanionAdmiralSource | null;
+  /** 지금 서 있거나, 비켜 가는 중이면 가서 설 자리(작업 영역 좌표). */
+  getStandingPoint(): { readonly x: number; readonly y: number } | null;
+  /** 발밑의 칩이 차지하는 높이. 없으면 0이다. */
+  getChipHeight(): number;
   getPerfStats(): CompanionRenderPerfStats | null;
   unmount(): void;
 }
@@ -1865,6 +1919,8 @@ export function mountCompanionOverlay(
     getSource() {
       return activeSource;
     },
+    getStandingPoint: () => activeRuntime?.getStandingPoint() ?? null,
+    getChipHeight: () => container.querySelector(".companion-work-chip[data-on]") ? WORK_CHIP_HEIGHT + 18 : 0,
     getPerfStats() {
       return window.__fleetCompanionPerf?.() ?? null;
     },

@@ -1,0 +1,111 @@
+/* 발을 따라다니는 점. 칩은 여기서 발밑이나 옆으로 비껴 선다. */
+.companion-work-chip-seat {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* 면과 활성 색은 콘솔 대화 오른쪽 칩의 것이다. */
+.companion-work-chip {
+  --rail-accent: var(--conversation-accent-body, var(--text-primary));
+  --rail-active-bg: color-mix(in oklab, var(--rail-accent) 16%, var(--surface-capsule));
+  --rail-active-bg-hover: color-mix(in oklab, var(--rail-accent) 21%, var(--surface-capsule));
+  --rail-active-border: color-mix(in oklab, var(--rail-accent) 76%, var(--surface-capsule));
+  --rail-active-ink: color-mix(in oklab, var(--rail-accent) 75%, var(--text-primary));
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 26px;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px solid var(--surface-capsule-rim);
+  border-radius: 13px;
+  background: var(--surface-capsule);
+  color: var(--text-secondary);
+  box-shadow: 0 2px 9px oklch(0% 0 0 / 34%);
+  cursor: pointer;
+  opacity: 0;
+  scale: 0.5;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .companion-work-chip,
+[data-companion-theme="light"] .companion-work-chip {
+  --rail-accent: var(--conversation-accent, var(--text-primary));
+  --rail-active-bg: color-mix(in oklab, var(--rail-accent) 11%, var(--surface-capsule));
+  --rail-active-bg-hover: color-mix(in oklab, var(--rail-accent) 15%, var(--surface-capsule));
+  --rail-active-border: color-mix(in oklab, var(--rail-accent) 80%, var(--text-primary));
+  --rail-active-ink: color-mix(in oklab, var(--rail-accent) 68%, var(--text-primary));
+  box-shadow: 0 2px 8px oklch(0% 0 0 / 16%);
+}
+
+.companion-work-chip[data-on] {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+}
+
+/* 작은 칩을 조금 빗나가도 눌린다. */
+.companion-work-chip::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 18px;
+}
+
+.companion-work-chip:hover { color: var(--text-primary); }
+
+.companion-work-chip[aria-expanded="true"] {
+  border-color: var(--rail-active-border);
+  background: var(--rail-active-bg);
+  color: var(--rail-active-ink);
+  box-shadow: 0 0 0 0.5px var(--rail-active-border), 0 2px 9px oklch(0% 0 0 / 30%);
+}
+
+.companion-work-chip[aria-expanded="true"]:hover { background: var(--rail-active-bg-hover); }
+
+.companion-work-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--canvas-abyss), 0 0 0 3.5px var(--text-primary);
+}
+
+.companion-work-glyph {
+  display: grid;
+  place-items: center;
+  width: 0;
+  height: 20px;
+  overflow: hidden;
+  opacity: 0;
+  scale: 0.4;
+}
+
+.companion-work-glyph[data-on] {
+  width: 20px;
+  opacity: 1;
+  scale: 1;
+}
+
+.companion-work-glyph svg { display: block; width: 16px; height: 16px; }
+.companion-work-glyph[data-kind="swarm"] svg { width: 15px; height: 15px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .companion-overlay-stage:not([data-companion-reduced]) .companion-work-chip {
+    transition: opacity 200ms ease-out, scale 340ms var(--ease-spring), transform 340ms var(--ease-spring), background 200ms, border-color 200ms, color 200ms;
+  }
+  .companion-overlay-stage:not([data-companion-reduced]) .companion-work-glyph {
+    transition: width 340ms var(--ease-spring), opacity 200ms, scale 340ms var(--ease-spring);
+  }
+}
+
+@media (forced-colors: active) {
+  .companion-work-chip { border-color: CanvasText; }
+  .companion-work-chip[aria-expanded="true"] { border-color: Highlight; color: Highlight; }
+  .companion-work-chip:focus-visible { outline: 2px solid Highlight; }
+}

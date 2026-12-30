@@ -7,6 +7,7 @@ import type {
   CompanionChatTarget,
   CompanionDeckInput,
   CompanionDeckTarget,
+  CompanionSidePanelShape,
   CompanionFlowRequest,
   CompanionPickedImages,
   CompanionQuickSizeInput,
@@ -26,6 +27,7 @@ export interface DesktopWindowBridge {
     talk(args: { readonly event: AdmiralTalkEvent; readonly connectionId?: string }): Promise<unknown>;
     readonly setQuickSize?: (args: CompanionQuickSizeInput) => Promise<unknown>;
     readonly setDeck?: (args: CompanionDeckInput) => Promise<unknown>;
+    readonly setSidePanel?: (args: CompanionSidePanelShape) => Promise<unknown>;
     readonly chatSeat?: (args: CompanionChatSeatInput) => Promise<unknown>;
     readonly pickImages?: () => Promise<CompanionPickedImages>;
     readonly chatReady?: (args: CompanionChatReadyInput) => Promise<unknown>;
@@ -66,6 +68,10 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const ways = normalizeWays(rec.ways);
   const deck = normalizeDeck(rec.deck);
   const seat = normalizeSeat(rec.seat);
+  const sidePanel = normalizeSidePanel(rec.sidePanel);
+  const asked = rec.openSidePanel as Record<string, unknown> | null | undefined;
+  const openSidePanel = asked && typeof asked === "object" && typeof asked.seq === "number" && Number.isSafeInteger(asked.seq)
+    && (asked.commodoreId === null || typeof asked.commodoreId === "string") ? { seq: asked.seq, commodoreId: asked.commodoreId } : null;
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
   const commodore = readCompanionCommodoreRef(rec.commodore);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
@@ -84,8 +90,17 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
     ...(seat ? { seat } : {}),
     ...(flowRequest ? { flowRequest } : {}),
     ...(typeof rec.veil === "number" && Number.isSafeInteger(rec.veil) && rec.veil >= 0 ? { veil: rec.veil } : {}),
+    ...(sidePanel ? { sidePanel } : {}),
+    ...(openSidePanel ? { openSidePanel } : {}),
     ...(typeof rec.returned === "number" && Number.isSafeInteger(rec.returned) && rec.returned >= 0 ? { returned: rec.returned } : {}),
   };
+}
+
+function normalizeSidePanel(raw: unknown): CompanionChatTarget["sidePanel"] | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { connectionId, commodoreId } = raw as Record<string, unknown>;
+  if (commodoreId === undefined) return { connectionId: isValidConnectionId(connectionId) ? connectionId : null };
+  return readCompanionCommodoreRef(raw);
 }
 
 function normalizeSeat(raw: unknown): CompanionChatTarget["seat"] | null {
@@ -149,7 +164,7 @@ function applyCompanionDocumentTheme(theme: CompanionChatTheme): void {
 
 export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections: ConnectionSlot) {
   const { bootstrap, companion, on } = bridge;
-  const { setQuickSize, setDeck, chatSeat, pickImages, reportFlowOpen } = companion;
+  const { setQuickSize, setDeck, setSidePanel, chatSeat, pickImages, reportFlowOpen } = companion;
   const allowed = (id: string | null) =>
     isValidConnectionId(id) && connections.all.get().some((connection) => connection.id === id);
 
@@ -178,6 +193,7 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     },
     ...(setQuickSize ? { onQuickSize: (size: CompanionQuickSizeInput) => { void setQuickSize(size).catch(() => undefined); } } : {}),
     ...(setDeck ? { onDeck: (input: CompanionDeckInput) => { void setDeck(input).catch(() => undefined); } } : {}),
+    ...(setSidePanel ? { onSidePanel: (shape: CompanionSidePanelShape) => { void setSidePanel(shape).catch(() => undefined); } } : {}),
     ...(chatSeat ? { onChatSeat: (seat: CompanionChatSeatInput) => { void chatSeat(seat).catch(() => undefined); } } : {}),
     onDrawn: (drawn) => {
       void companion.chatReady?.({ drawn }).catch(() => undefined);

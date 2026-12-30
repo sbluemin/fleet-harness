@@ -60,6 +60,8 @@ export function ObjectiveIcon({ referenceId, server, language, className, target
   return language ? <Glyph mode={mode} language={language} className={className} fill /> : <LocalizedGlyph mode={mode} className={className} fill />;
 }
 
+export const SWARM_GLYPH_PATH = "M10 1.5 14 8l-4-1.5L6 8zM5 10l3.6 6.5L5 15l-3.6 1.5zm10 0 3.6 6.5L15 15l-3.6 1.5z";
+
 const GLYPH_STYLE = { display: "inline-flex", flex: "none", verticalAlign: "-0.16em", marginInlineEnd: "0.24em" } as const;
 
 interface GlyphShape {
@@ -81,7 +83,7 @@ function Glyph({ mode, language, className, fill = false }: GlyphShape & { reado
     <span className={className ? `${base} ${className}` : base} role="img" aria-label={label} title={label} style={fill ? undefined : GLYPH_STYLE}>
       {mode === "swarm" ? (
         <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true" style={fill ? { display: "block" } : undefined}>
-          <path d="M10 1.5 14 8l-4-1.5L6 8zM5 10l3.6 6.5L5 15l-3.6 1.5zm10 0 3.6 6.5L15 15l-3.6 1.5z" />
+          <path d={SWARM_GLYPH_PATH} />
         </svg>
       ) : (
         <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={fill ? 1.45 : 1.35} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={fill ? { display: "block" } : undefined}>

@@ -222,15 +222,23 @@ export function useAdmiralWaysTracker(
 }
 
 /** 오버레이와 콘솔에서는 제독의 자리에서 설 곳을 정한다. */
-export function AdmiralWays({ anchor, workArea, ...props }: Omit<AdmiralWaysBoxProps, "placement" | "area"> & {
+export function AdmiralWays({ anchor, workArea, openWidth, lower = 0, ...props }: Omit<AdmiralWaysBoxProps, "placement" | "area"> & {
   /** 펴는 순간의 제독. 펴진 동안에는 제독이 움직이지 않는다. */
   readonly anchor: CompanionPlacementAnchor | null;
   readonly workArea: CompanionWorkArea;
+  /** 오른쪽에 켜 둔 패널이 덮지 않는 폭. */
+  readonly openWidth: number;
+  /** 발밑에 다른 것이 있어 그만큼 내려선다. */
+  readonly lower?: number;
 }) {
   const width = admiralWaysWidth(1 + (props.onFlow ? 1 : 0) + (props.onConsole ? 1 : 0));
   const placement = useMemo<AdmiralWaysPlacement | null>(
-    () => anchor && computeAdmiralWaysPlacement(workArea, anchor, { ...ADMIRAL_WAYS_SIZE, width }),
-    [anchor, width, workArea.height, workArea.width],
+    () => {
+      if (!anchor) return null;
+      const spot = computeAdmiralWaysPlacement({ width: openWidth, height: workArea.height - lower }, anchor, { ...ADMIRAL_WAYS_SIZE, width });
+      return spot.side === "below" ? { ...spot, y: spot.y + lower } : spot;
+    },
+    [anchor, lower, openWidth, width, workArea.height],
   );
   return placement && <AdmiralWaysBox {...props} placement={placement} area={workArea} />;
 }
