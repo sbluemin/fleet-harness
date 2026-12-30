@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { CommodoreEvent, CommodoreState, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { describe, expect, it, vi } from "vitest";
 
-import type { CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
+import { joinAdmiralLines, type CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import { admiralExchanges, withAdmiralExchanges } from "../client/commodore-admiral.js";
 import {
   commodoreCliFailure,
@@ -1119,7 +1119,10 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       vi.advanceTimersByTime(120);
       expect(readCommodore("c1").entries).toBe(kept);
       expect(readCommodore("c1").live).toEqual([]);
-      expect(readCommodore("c1").admiral).toMatchObject([{ kind: "turn" }, { kind: "steps", counts: { read: 2 }, through: 10 }]);
+      const held = readCommodore("c1").admiral;
+      expect(held).toMatchObject([{ kind: "turn" }, { kind: "steps", counts: { read: 2 }, through: 10 }]);
+      // 쪽을 읽는 사이 이어진 도구 줄은 늦게 온 쪽이 되돌리지 않는다.
+      expect(joinAdmiralLines([held[0]!, step(9)], held)).toEqual(held);
 
       // 3. 확정 후 화면과 재진입(entries만 투영) 결과 완전 일치
       const finalEntries = readCommodore("c1").entries;

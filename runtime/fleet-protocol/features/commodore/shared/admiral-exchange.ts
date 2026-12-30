@@ -52,10 +52,14 @@ export function appendAdmiralLine(lines: readonly CommodoreAdmiralLine[], line: 
   return [...lines, line];
 }
 
-/** `newer`는 `older`보다 뒤의 쪽이다. 겹치는 자리는 `older`가 옳고, 앞 쪽에서 온 요청은 진짜 줄이 오면 걷는다. */
+/**
+ * `newer`는 `older`보다 뒤의 쪽이다. 겹치는 자리는 `older`가 옳고, 앞 쪽에서 온 요청은 진짜 줄이 오면 걷는다.
+ * 쪽을 읽는 사이 이어진 도구 줄은 같은 자리에서 시작한 더 긴 셈이 옳다.
+ */
 export function joinAdmiralLines(older: readonly CommodoreAdmiralLine[], newer: readonly CommodoreAdmiralLine[]): readonly CommodoreAdmiralLine[] {
   const real = new Set(older.flatMap((line) => line.kind === "request" && !line.earlier ? [line.id] : []));
   const known = new Set(older.flatMap((line) => line.kind === "request" ? [line.id] : []));
   const end = older.reduce((max, line) => line.kind === "request" && line.earlier ? max : Math.max(max, throughOf(line)), -1);
-  return [...older, ...newer.filter((line) => line.kind === "request" && line.earlier ? !real.has(line.id) && !known.has(line.id) : line.seq > end)];
+  const grown = new Map(newer.flatMap((line) => line.kind === "steps" && line.seq <= end && line.through > end ? [[`${line.id}\0${line.seq}`, line] as const] : []));
+  return [...older.map((line) => line.kind === "steps" ? grown.get(`${line.id}\0${line.seq}`) ?? line : line), ...newer.filter((line) => line.kind === "request" && line.earlier ? !real.has(line.id) && !known.has(line.id) : line.seq > end)];
 }
