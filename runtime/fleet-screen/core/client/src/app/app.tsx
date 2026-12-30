@@ -7,6 +7,8 @@ import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
 import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
+import { useStartOnboardingHost } from "../../../../features/onboarding/client/start/start-host.js";
+import { StartOnboarding } from "../../../../features/onboarding/client/start/start-onboarding.js";
 import { KeyboardShortcutsDialog, isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../integration/shortcut-bindings.js";
 import { ObjectiveSearch } from "../chrome/components/objective-search.js";
@@ -570,6 +572,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
     registry.theWorld.isActive,
   );
   const settingsModalOpen = useSettingsModal().open;
+  const startsHere = useStartOnboardingHost();
   useEffect(() => {
     if (settingsModalOpen) {
       registry.theWorld.suspend?.();
@@ -639,7 +642,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             <WhatsNewModal state={state} />
             {!mobileLayout && (
               <>
-                <CommissioningOverlay state={state} />
+                {startsHere ? <StartOnboarding state={state} /> : <CommissioningOverlay state={state} />}
                 <FleetAtAGlanceHost />
                 <FeatureCardsHost />
               </>

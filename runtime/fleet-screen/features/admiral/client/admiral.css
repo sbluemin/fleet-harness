@@ -883,6 +883,24 @@ p.admiral-line-body { margin: 0; }
   white-space: pre-line;
 }
 
+/* 하던 준비를 잇는 단추. 준비가 남은 첫 화면에만 선다. */
+.admiral-welcome-create {
+  height: 40px;
+  margin-top: 20px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font: inherit;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+  outline: none;
+  transition: background var(--duration-fast);
+}
+.admiral-welcome-create:is(:hover, :focus-visible) { background: color-mix(in oklab, var(--brass) 90%, var(--canvas-abyss)); }
+
 @container group-chat (max-width: 440px) {
   .admiral-welcome {
     padding: var(--space-4) var(--space-3) var(--space-5);
