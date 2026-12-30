@@ -9,7 +9,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { ServerScope } from "../../../core/client/src/runtime/server-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
+import { attachmentFileUrl, resultFileUrl, sealedVideoUrl, sharedFileUrl } from "./file-urls.js";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import {
@@ -58,6 +58,11 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     results: objective.results.filter((result) => result.sourceMissionId === mission.id),
   }));
   groups.push({ label: t("objectives.results.loose"), results: objective.results.filter((result) => !objective.missions.some((m) => m.id === result.sourceMissionId)) });
+  const videos = objective.criteria.flatMap((criterion, index) => (criterion.seal?.videos ?? []).map((video): UnifiedViewerItem => ({
+    kind: "video", id: video.id, title: video.label ?? video.name, groupLabel: `${index + 1} · ${criterion.text}`,
+    src: mediaUrl(sealedVideoUrl(objective.id, video.id)), downloadUrl: mediaUrl(sealedVideoUrl(objective.id, video.id, true)), downloadName: video.name,
+    subtitle: [video.label && video.name, bytesLabel(video.bytes), absolute(video.capturedAt, language)].filter(Boolean).join(" · "),
+  })));
   return groups.flatMap(({ label: groupLabel, results }) => results.map((result): UnifiedViewerItem => {
     const { id } = result;
     if (result.kind !== "evidence") {
@@ -77,7 +82,7 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
       ...common, kind: "text", renderContent: (onText) => createElement(ServerScope, { server, children: viewerText(createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText })) }),
     };
     return { ...common, kind: "image", src: downloadUrl };
-  }));
+  })).concat(videos);
 }
 
 function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[], truncated: boolean, language: ConsoleLocale, mediaUrl: MediaUrl, server: ServerStore | null): UnifiedViewerItem[] {

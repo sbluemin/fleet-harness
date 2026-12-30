@@ -90,9 +90,23 @@
   white-space: nowrap;
 }
 
-.objectives-voyage-video a {
+.objectives-voyage-video figcaption :is(a, button) {
   flex: none;
   color: var(--text-secondary);
+}
+
+.objectives-voyage-video figcaption button {
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.objectives-voyage-video figcaption button:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
 }
 
 .objectives-voyage-video-failed {

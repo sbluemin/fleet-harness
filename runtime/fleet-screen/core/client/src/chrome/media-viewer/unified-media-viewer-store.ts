@@ -64,6 +64,19 @@ export type UnifiedViewerItem =
   }
   | {
     readonly id: string;
+    readonly kind: "video";
+    readonly title: string;
+    readonly subtitle?: string;
+    readonly path?: string;
+    readonly src: string;
+    readonly downloadUrl?: string;
+    readonly downloadName?: string;
+    readonly note?: string;
+    readonly badge?: string;
+    readonly groupLabel?: string;
+  }
+  | {
+    readonly id: string;
     readonly kind: "text";
     readonly title: string;
     readonly subtitle?: string;

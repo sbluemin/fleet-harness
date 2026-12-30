@@ -8,6 +8,7 @@ import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-vie
 import { useConsoleLocale } from "../i18n/index.js";
 import { useFeatureRegistry } from "./feature-registry.js";
 import { getState, subscribe } from "./store.js";
+import { useViewMode } from "./view-mode-store.js";
 
 /**
  * 플러그인의 화면 없는 상주 기여를 마운트해 두는 자리.
@@ -25,13 +26,14 @@ export function PersistentPluginComponents() {
   // 값은 쓰지 않는다 — 주소 변화로 이 층을 다시 그리게 하는 것이 목적이다.
   useLocation();
   const language = useConsoleLocale();
+  const mobile = useViewMode().effective === "mobile";
   const theme = useSyncExternalStore(subscribe, () => getState().activeTheme, () => "dark" as const);
   const layout = "desktop" as const;
   const context = useMemo<PersistentComponentContext>(() => ({ language, theme, layout }), [language, theme]);
 
   return (
     <>
-      <UnifiedMediaViewerHost language={language} />
+      <UnifiedMediaViewerHost language={language} mobile={mobile} />
       {persistentComponents.map((descriptor) => (
         <FeatureErrorBoundary key={descriptor.id}>
           <PersistentComponent render={descriptor.render} context={context} />

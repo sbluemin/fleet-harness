@@ -64,6 +64,15 @@
     "./long-press": {
       "types": "./long-press.ts",
       "default": "./long-press.ts"
+    },
+    "./zoom": {
+      "types": "./zoom.tsx",
+      "default": "./zoom.tsx"
+    },
+    "./video-controls.css": "./video-controls.css",
+    "./video-controls": {
+      "types": "./video-controls.tsx",
+      "default": "./video-controls.tsx"
     }
   },
   "dependencies": {
