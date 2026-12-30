@@ -1185,9 +1185,10 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
         focused = false;
         vi.spyOn(chat.win.console, "isVisible").mockReturnValue(false);
         chat.win.console.isMinimized = () => true;
-        // macOS says "hidden" right after "minimized".
+        // Right after "minimized", macOS says "hidden" and Windows says "focused".
         controller.setMainWindowMinimized(true);
         controller.setMainWindowVisible(false);
+        controller.notifyMainWindowFocused();
         chat.emit("blur");
       };
       const restore = (): void => {

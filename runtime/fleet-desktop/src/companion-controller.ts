@@ -3510,7 +3510,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
       }
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
-      if (mainWindowMinimized) {
+      // Windows는 최소화한 직후에도 focus를 한 번 보낸다. 그때는 아직 최소화돼 있다.
+      if (mainWindowMinimized && screen?.console.isMinimized?.() !== true) {
         mainWindowMinimized = false;
         comeBack();
         emitStateChanged();
