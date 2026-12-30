@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
-  bindActiveServerForTest,
+  bindFleetForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
@@ -87,7 +87,7 @@ beforeEach(() => {
     onRequest: async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }),
   });
   server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-  const unbind = bindActiveServerForTest(server);
+  const unbind = bindFleetForTest(server);
   cleanups.push(() => { unbind(); server?.dispose(); server = null; });
 });
 
@@ -172,18 +172,18 @@ describe("objective detail fold storage", () => {
 it("opens a card's latest decision in the existing drawer and keeps consultation-only goals in full chat", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never]);
+  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never], server);
   const question = { text: "Which?", options: [], multiSelect: false };
   const consultations = [{ id: "q1", at: 1, by: "commander", question: "Advice?" }];
-  upsertObjectiveLocally(makeObjective("empty"));
-  upsertObjectiveLocally(makeObjective("consult", { consultations }));
+  upsertObjectiveLocally(makeObjective("empty"), server);
+  upsertObjectiveLocally(makeObjective("consult", { consultations }), server);
   upsertObjectiveLocally(makeObjective("decision", {
     consultations, actionCounts: { steer: 2 },
     decisions: [
       { id: "edited", at: 2, updatedAt: 4, question, answer: { selectedOptionIds: [], text: "**Ship**\nDetails" } },
       { id: "other", at: 3, question, answer: { selectedOptionIds: [], text: "Wait" } },
     ],
-  }));
+  }), server);
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -214,9 +214,9 @@ it("opens a card's latest decision in the existing drawer and keeps consultation
 it("opens a related goal that is not on the board through the window that shows Flow", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never]);
-  upsertObjectiveLocally(makeObjective("elsewhere", { commodoreId: "cmd-unlisted", title: "First goal" }));
-  upsertObjectiveLocally(makeObjective("next", { origin: { objectiveId: "elsewhere", title: "First goal", followupIds: [] } }));
+  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never], server);
+  upsertObjectiveLocally(makeObjective("elsewhere", { commodoreId: "cmd-unlisted", title: "First goal" }), server);
+  upsertObjectiveLocally(makeObjective("next", { origin: { objectiveId: "elsewhere", title: "First goal", followupIds: [] } }), server);
   const openObjective = vi.fn();
   const node = document.createElement("div");
   document.body.append(node);
@@ -266,7 +266,7 @@ describe("objective detail phone handoff picker", () => {
       },
     });
     const handoffServer = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-    const unbind = bindActiveServerForTest(handoffServer);
+    const unbind = bindFleetForTest(handoffServer);
     cleanups.push(() => { unbind(); handoffServer.dispose(); });
 
     const onClose = vi.fn();
@@ -361,7 +361,7 @@ describe("objective detail phone handoff picker", () => {
       },
     });
     const strictServer = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-    const unbind = bindActiveServerForTest(strictServer);
+    const unbind = bindFleetForTest(strictServer);
     cleanups.push(() => { unbind(); strictServer.dispose(); });
 
     const objA = makeObjective("obj-a");

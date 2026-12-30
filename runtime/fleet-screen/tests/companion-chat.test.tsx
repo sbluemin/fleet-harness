@@ -63,6 +63,7 @@ import { FEATURE_CARDS } from "../features/onboarding/client/feature-cards.js";
 
 const COMMODORE_A = "11111111-1111-4111-8111-111111111111";
 const COMMODORE_B = "22222222-2222-4222-8222-222222222222";
+const COMMODORE_C = "55555555-5555-4555-8555-555555555555";
 const THEATER_B = "theater-beta";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -1030,7 +1031,9 @@ describe("mountScreen in a floating window", () => {
     act(() => { row()!.click(); });
     await flushUi(300);
     watch.disconnect();
-    expect(target.connectionId).toBe("lab");
+    // Both machines are one fleet, so the window stays on it and only the conversation moves.
+    expect(target.connectionId).toBe("home");
+    expect(getConversationSurface()?.server?.id).toBe("lab");
     expect(partner()).toContain("Beta");
     expect(seen.filter((label) => label !== null && !label.includes("Beta"))).toEqual([]);
   });
@@ -1547,11 +1550,11 @@ describe("mountScreen in a floating window", () => {
     let archived = false;
     const posted: [string, unknown][] = [];
     const goal = () => ({
-      ...reviewObjective([]), id: goalId, commodoreId: COMMODORE_A, title, awaitingReview: false, removed: null, archived: archived ? { at: 5 } : null,
+      ...reviewObjective([]), id: goalId, commodoreId: COMMODORE_C, title, awaitingReview: false, removed: null, archived: archived ? { at: 5 } : null,
       members: [{ id: "a-member", role: "Builder", sessionName: null, launch: { mode: "model", model: "claude-fable-1m" } }],
     });
     const ts = { createdAt: 1, updatedAt: 1 };
-    const records = () => archived ? [] : [{ id: goalId, commodoreId: COMMODORE_A, theaterId: THEATER_B, title, ts }];
+    const records = () => archived ? [] : [{ id: goalId, commodoreId: COMMODORE_C, theaterId: THEATER_B, title, ts }];
     const home = createFakeServerConnection({
       id: "home", kind: "home", label: "Local Console", status: "open", access: "full",
       onRequest: async (path, init) => {
@@ -1564,8 +1567,8 @@ describe("mountScreen in a floating window", () => {
         }
         if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [{ kind: "text", seq: 1, at: 1, text: "Hello" }], clearedThrough: 0, hasMore: false });
         if (path === "/api/v1/commodore/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
-        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_A, alias: "Alpha", label: "Alpha", theaters: [], run: { phase: "idle" } }] });
-        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_A, "Alpha", THEATER_B));
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [{ commodoreId: COMMODORE_C, alias: "Alpha", label: "Alpha", theaters: [], run: { phase: "idle" } }] });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_C, "Alpha", THEATER_B));
         if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: archived ? [] : [goal()], launch: { available: true } });
         if (path === "/api/v1/objectives/finished") return jsonResponse({ objectives: [] });
         if (path === "/api/v1/objectives/records") return jsonResponse({ objectiveRecords: records() });
@@ -1605,7 +1608,7 @@ describe("mountScreen in a floating window", () => {
     await until(() => expect(root.querySelector('[data-testid="companion-partner-avatar"]')).toBeTruthy());
     click(root.querySelector('[data-testid="companion-partner-avatar"]'));
     await flushUi();
-    click(root.querySelector(`[data-partner-id="${COMMODORE_A}"]`));
+    click(root.querySelector(`[data-partner-id="${COMMODORE_C}"]`));
     await flushUi();
     if (!root.querySelector(".commodore-objective-panel-list")) click(root.querySelector('[data-edge-chip="goals"]'));
     await until(() => expect(row()).toBeTruthy());
@@ -1625,7 +1628,7 @@ describe("mountScreen in a floating window", () => {
     await until(() => expect(root.querySelector(".companion-commander-layer")).toBeNull());
     expect(root.querySelector('[data-testid="admiral-composer-input"]')).toBeTruthy();
     click(root.querySelector('[data-testid="companion-partner-avatar"]'));
-    click(root.querySelector(`[data-partner-id="${COMMODORE_A}"]`));
+    click(root.querySelector(`[data-partner-id="${COMMODORE_C}"]`));
     await until(() => expect(row()?.closest("[inert]")).toBeNull());
 
     click((await rightClick())[1]);
@@ -2278,8 +2281,11 @@ describe("Desktop window and The World", () => {
     const companion = createFakeCompanionControls(true);
     const bundle = createFakeScreenSlots({ withStorage: true });
     const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    const serverStore = createServerStore({ connection: createFakeServerConnection({ onRequest: async () => jsonResponse({}) }), screenStorage });
+    cleanups.push(() => serverStore.dispose());
     cleanups.push(() => screenStorage.dispose());
     cleanups.push(bindScreenStorageForTest(screenStorage));
+    cleanups.push(bindFleetForTest(serverStore));
     cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
 
     const registry = await loadFeatureRegistry();
@@ -2287,7 +2293,7 @@ describe("Desktop window and The World", () => {
     expect(portalEntry).toBeDefined();
 
     // World OFF + Companion ON -> The World row does not appear.
-    hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }), null);
+    hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }), serverStore);
     reactRoot = createRoot(host);
     act(() => {
       reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
@@ -2299,7 +2305,7 @@ describe("Desktop window and The World", () => {
     // World ON + Companion OFF -> The World row visible, NO chip.
     act(() => {
       companion.enabledSlot.set(false);
-      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }), null);
+      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }), serverStore);
     });
     expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();

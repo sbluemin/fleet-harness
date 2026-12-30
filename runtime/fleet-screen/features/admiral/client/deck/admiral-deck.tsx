@@ -21,6 +21,7 @@ import { AVATAR_HOP_FOLD_MS, createAvatarHop, type AvatarHopHandle, type AvatarH
 import { MongleAvatar } from "../../../character/portrait/mongle-avatar.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { AdmiralWaysBox, useAdmiralWaysTracker } from "../../../companion/client/admiral-ways.js";
+import { getFleetLead } from "../../../../core/client/src/runtime/fleet.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../models/client/models-page-nav.js";
 import { getCompanionT } from "../../../companion/client/i18n.js";
 import { useCommodoreOutfit } from "../../../the-world/client/world-store.js";
@@ -996,7 +997,7 @@ export function AdmiralDeck({ language, tone, open, area, anchor, from = null, o
               <>
                 {needsAdmiralSignIn(failure.entry.error, failure.entry.detail) ? (
                   <button type="button" data-testid="admiral-deck-sign-in" onClick={() => {
-                    window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section: "providers" } }));
+                    window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section: "providers", server: getFleetLead() } }));
                     // 로그인하는 화면을 가리지 않는다.
                     onTalk({ type: "close" });
                   }}>{t("signIn")}</button>

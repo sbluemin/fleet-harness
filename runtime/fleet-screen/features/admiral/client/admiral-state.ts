@@ -936,12 +936,7 @@ function followAdmiral(server: ServerStore): () => void {
   return () => {
     for (const off of offs) off();
     clearAutoSettle(admiral);
-    // 흐르던 글과 화면이 부른 것은 남기지 않는다. 돌아오면 마지막 모습부터 보이고 다시 읽는다.
-    update(admiral, {
-      installed: false, live: EMPTY_LIVE, error: null,
-      requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
-      focusComposerNonce: 0, railOpenRequestNonce: 0,
-    });
+    update(admiral, { installed: false });
   };
 }
 
@@ -1700,5 +1695,11 @@ export function useServerAdmiralStyle(server: ServerStore): AdmiralStyle {
 
 hydrateActivitySectionsIfNeeded(false);
 subscribeScreenRuntimeHost(() => hydrateActivitySectionsIfNeeded(true));
-// 다른 함대로 가면 그 함대의 제독을 읽는다.
-subscribeFleetLead(emit);
+// 다른 함대로 가면 그 함대의 제독을 읽는다. 돌아오면 마지막 모습부터 보이므로 흐르던 글과 화면이 부른 것은 남기지 않는다.
+subscribeFleetLead((_lead, previous) => {
+  if (previous) update(admirals.of(previous), {
+    live: EMPTY_LIVE, error: null, requestedAsk: null, requestedReport: null, revealTaskId: null, lastRecall: null, pendingDraft: null,
+    focusComposerNonce: 0, railOpenRequestNonce: 0,
+  });
+  emit();
+});

@@ -8,7 +8,7 @@ import { CompanionFlow } from "../core/client/src/app/companion-flow.js";
 import { useConsoleChatBindings } from "../core/client/src/app/console-chat-bindings.js";
 import { openAdmiralConversation } from "../features/admiral/client/admiral-state.js";
 import { FeatureRegistryProvider, partialFeatureRegistry } from "../core/client/src/integration/feature-registry-context.js";
-import { bindActiveServerForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
+import { bindFleetForTest, bindTestStorage, createFakeServerConnection, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import {
   bindFlowWindow, isCommandBoardOpen, leaveCommandBoard, openCommandBoard, getCommandBoardState, readCommandBoardColumn, readGoalDraft, saveGoalDraft, setCommandBoardSearchQuery, showSentGoal, takeSentGoal, toggleCommandBoard, toggleCommandBoardCommodoreFilter,
@@ -31,7 +31,7 @@ beforeEach(() => {
   storage = bindTestStorage();
   connection = createFakeServerConnection({ id: "srv-flow-window" });
   server = createServerStore({ connection, screenStorage: storage.storage });
-  cleanups.push(bindActiveServerForTest(server), () => server.dispose());
+  cleanups.push(bindFleetForTest(server), () => server.dispose());
 });
 
 afterEach(() => {
@@ -107,10 +107,10 @@ describe("Flow in the chat window", () => {
     const params = { commodoreId: "c-prev", seq: 42 };
     openConversationSurface("commodore", params, server);
     expect(toggleCommandBoard(server)).toBe(true);
-    expect(getConversationSurface(server)).toBeNull();
+    expect(getConversationSurface()).toBeNull();
     leaveCommandBoard();
     expect(isCommandBoardOpen(server)).toBe(false);
-    expect(getConversationSurface(server)).toMatchObject({ surfaceId: "commodore", params });
+    expect(getConversationSurface()).toMatchObject({ surfaceId: "commodore", params });
   });
 
   it("leaves slash and Escape to the foreground while Flow is hidden", () => {

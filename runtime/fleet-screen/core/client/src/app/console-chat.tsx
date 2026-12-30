@@ -16,6 +16,7 @@ import { useConsoleLocale } from "../i18n/index.js";
 import { useFleetLead } from "../runtime/fleet.js";
 import { MachineScope, useMachine } from "../runtime/machine-scope.js";
 import { ConversationPresenceSurface, useOptionalScreenSlots } from "../runtime/screen-context.js";
+import type { ScreenWindowHost } from "../../../../slots/index.js";
 import type { ServerStore } from "../runtime/server-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
@@ -39,16 +40,22 @@ interface ConsoleChatProps {
   readonly destination: ChatDestination;
 }
 
+/** 창마다 마지막으로 대화를 앞에 세운 선택. */
+const shownSelections = new WeakMap<ScreenWindowHost, number>();
+
 export function ConsoleChat(props: ConsoleChatProps) {
   const lead = useFleetLead();
   const conversation = useMachine();
-  const talk = useContext(WindowChatContext)?.talk;
-  const nonce = talk?.selectionNonce;
-  const chatting = talk?.form === "chat";
-  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 함대마다 다시 서는 `FleetChat`에 두면 함대를 바꿀 때 보던 월드까지 내린다.
+  const windowChat = useContext(WindowChatContext);
+  const host = windowChat?.host;
+  const nonce = windowChat?.talk?.selectionNonce;
+  const chatting = windowChat?.talk?.form === "chat";
+  // 창이 채팅을 새로 골랐을 때만 보조 화면을 걷는다. 다른 함대로 가면 화면이 새로 서므로, 이미 따른 선택을 창에 적어 보던 월드를 내리지 않는다.
   useLayoutEffect(() => {
-    if (nonce !== undefined && chatting) showConsoleChat();
-  }, [chatting, nonce]);
+    if (!host || nonce === undefined || !chatting || shownSelections.get(host) === nonce) return;
+    shownSelections.set(host, nonce);
+    showConsoleChat();
+  }, [chatting, host, nonce]);
   return lead ? <MachineScope machine={lead}><FleetChat key={lead.id} server={lead} conversation={conversation} {...props} /></MachineScope> : null;
 }
 
