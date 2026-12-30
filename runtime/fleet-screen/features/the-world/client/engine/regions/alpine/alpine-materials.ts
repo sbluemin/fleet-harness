@@ -185,9 +185,9 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
             float rim = smoothstep(0.78, 1.0, abs(side));
             float threads = smoothstep(0.10, 0.74, w.fleck + w.swell * 0.54);
             float plunge = smoothstep(0.46, 1.0, down + w.swell * 0.15);
-            float air = 0.13 + threads * 0.56 + curl * 0.16 + plunge * 0.39 + rim * 0.18;
+            float air = 0.05 + threads * 0.63 + curl * 0.12 + plunge * 0.21 + rim * 0.18;
             col = mix(mix(deep, shallow, 0.24 + curl * 0.66), foam, min(0.96, air));
-            alpha = vFlow.w * (0.78 + 0.19 * threads) * (1.0 - rim * (0.64 - 0.31 * threads));
+            alpha = vFlow.w * (0.86 + 0.12 * threads) * (1.0 - rim * (0.64 - 0.31 * threads));
           } else {
             float openWater = 1.0 - smoothstep(0.48, 1.02, shore);
             float spec = pow(max(0.0, dot(N, normalize(normalize(uSunDir) + V))), 78.0);
@@ -196,8 +196,14 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
             col = mix(col, sky, fresnel * mix(0.20, 0.42, openWater));
             col = mix(col, foam, (spec * 0.63 + crest * 0.12) * openWater);
             float tumble = smoothstep(0.03, 0.89, vFlow.z + w.swell * 0.22);
-            float bubbles = smoothstep(0.0, 0.80, w.fleck + w.swell * 0.4);
-            float wash = waterWash(shore, w) + tumble * (0.15 + bubbles * 0.66);
+            float wash = waterWash(shore, w);
+            if (tumble > 0.01) {
+              // 여울의 가는 기포는 물살과 나란히 길게 흩어진다.
+              vec2 run = vec2((current.x - t * 1.56) * 0.74, current.y * 7.8 + w.swell * 0.65);
+              float foamLine = vnoise(run);
+              float bubbles = smoothstep(0.41, 0.91, foamLine + w.fleck * 0.19);
+              wash += tumble * (0.08 + bubbles * 0.57);
+            }
             col = mix(col, foam, min(0.92, wash));
             alpha = smoothstep(0.0, 0.19, vFlow.w) * mix(0.61, 0.82, openWater);
             alpha *= 1.0 - smoothstep(-247.0, -241.0, vWorld.x);
