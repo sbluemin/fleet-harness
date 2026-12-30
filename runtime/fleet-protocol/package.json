@@ -99,6 +99,11 @@
       "import": "./release/*.ts",
       "default": "./release/*.ts"
     },
+    "./features/commodore/shared/admiral-exchange": {
+      "types": "./features/commodore/shared/admiral-exchange.ts",
+      "import": "./features/commodore/shared/admiral-exchange.ts",
+      "default": "./features/commodore/shared/admiral-exchange.ts"
+    },
     "./features/commodore/shared/report-markers": {
       "types": "./features/commodore/shared/report-markers.ts",
       "import": "./features/commodore/shared/report-markers.ts",

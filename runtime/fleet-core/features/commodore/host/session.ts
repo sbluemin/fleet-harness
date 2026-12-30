@@ -179,6 +179,8 @@ export interface CommodoreSession {
 }
 
 const MAX_SUMMARY = 200;
+/** 한 턴에 남기는 보고 수. 넘으면 앞의 것부터 버린다. */
+const MAX_TURN_REPORTS = 20;
 const MAX_BOARD_REMARK_SUMMARY = 600;
 /** errors.jsonl 한 항목의 상한 — 원인 원문은 남기되 무한히 크지 않게 자른다. */
 const MAX_FAILURE_LOG = 8_000;
@@ -221,7 +223,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     readonly observedBoardResults: ObservedBoardResult[];
     readonly createdCommodores: { readonly callId?: string; readonly commodoreId: string; readonly alias: string }[];
     readonly steeredMeta: Map<string, { readonly threadObjectiveId?: string }>;
-    readonly delegationReport: CommodoreDelegationReport | undefined;
+    readonly delegationReports: readonly CommodoreDelegationReport[];
     readonly delegationReportTarget: string | undefined;
     readonly reportFilter: ReportLine | undefined;
     readonly currentTurnMeta: CommodoreTranscriptTurnMeta;
@@ -264,7 +266,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let turnActions = 0;
   let turnResult: CommodoreTurnOutcome | null = null;
   let compactionFailed = false;
-  let delegationReport: CommodoreDelegationReport | undefined;
+  /** 이 턴이 제독에게 한 보고. 제독은 마지막 것을 읽고 나머지는 기록에만 남는다. */
+  let delegationReports: readonly CommodoreDelegationReport[] = [];
   let delegationReportTarget: string | undefined;
   let currentTurnMeta: CommodoreTranscriptTurnMeta = {};
   const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
@@ -593,8 +596,10 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         turnActive = false;
         runtimeTurnOutcome = result;
       }
-      const reportForTurn = delegationReport && delegationReportTarget === currentTurnMeta.admiralDelegationId ? delegationReport : undefined;
-      record({ kind: "result", ...turnMeta(), outcome, ...(reportForTurn && !event.isError ? { delegationReport: reportForTurn } : {}), ...totals, ...error });
+      const reports = !event.isError && delegationReportTarget === currentTurnMeta.admiralDelegationId ? delegationReports : [];
+      for (const { summary } of reports.slice(0, -1)) record({ kind: "delegation-progress", admiralDelegationId: currentTurnMeta.admiralDelegationId!, summary });
+      const report = reports.at(-1);
+      record({ kind: "result", ...turnMeta(), outcome, ...(report ? { delegationReport: report } : {}), ...totals, ...error });
     },
     onCancelled() {
       if (!turnResult) {
@@ -615,7 +620,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     write();
   };
   const resetTurnState = (quiet: boolean, reportLine: ReportLine) => {
-    turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = quiet; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear(); delegationReport = undefined; delegationReportTarget = undefined; reportFilter = reportLine;
+    turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = quiet; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear(); delegationReports = []; delegationReportTarget = undefined; reportFilter = reportLine;
   };
   const conflictsRuntimeOrigin = (active: TaskOrigin, next: TaskOrigin): boolean => {
     if (active.unknown || next.unknown) return true;
@@ -646,7 +651,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     observedBoardResults: [...observedBoardResults],
     createdCommodores: [...createdCommodores],
     steeredMeta: new Map(steeredMeta),
-    delegationReport,
+    delegationReports,
     delegationReportTarget,
     reportFilter,
     currentTurnMeta,
@@ -669,7 +674,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     createdCommodores.splice(0, createdCommodores.length, ...saved.createdCommodores);
     steeredMeta.clear();
     for (const [k, v] of saved.steeredMeta) steeredMeta.set(k, v);
-    delegationReport = saved.delegationReport;
+    delegationReports = saved.delegationReports;
     delegationReportTarget = saved.delegationReportTarget;
     reportFilter = saved.reportFilter;
     currentTurnMeta = saved.currentTurnMeta;
@@ -723,7 +728,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       runtimeTurnBlocked = true;
       turnActive = false;
       currentTurnMeta = {};
-      delegationReport = undefined;
+      delegationReports = [];
       delegationReportTarget = undefined;
       session?.cancel();
       for (const buffered of pendingRuntimeEvents.splice(0)) onEvent(buffered);
@@ -767,7 +772,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     }
     currentTurnMeta = {};
     steeredMeta.clear();
-    delegationReport = undefined;
+    delegationReports = [];
     delegationReportTarget = undefined;
     if (saved) restorePrimaryTurn(saved);
     options.onRuntimeTurn?.({ phase: "ended", turnId, outcome, ...(blocked ? { blocked: true as const } : {}), ...(resumingPrimary ? { resumingPrimary: true as const } : {}) });
@@ -809,7 +814,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
                 }
                 runtimeTurnBlocked = true;
                 turnActive = false;
-                delegationReport = undefined;
+                delegationReports = [];
                 delegationReportTarget = undefined;
                 session?.cancel();
               } else if (conflictsRuntimeOrigin(activeRuntimeOrigin, origin)) {
@@ -920,7 +925,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => {
       const activeDelegation = turnActive && !turnResult && !runtimeTurnBlocked ? currentTurnMeta.admiralDelegationId : undefined;
       if (!activeDelegation) return;
-      delegationReport = report;
+      // 같은 보고를 되풀이하면 마지막 하나만 둔다.
+      const earlier = delegationReportTarget === activeDelegation ? delegationReports : [];
+      delegationReports = [...(earlier.at(-1)?.summary === report.summary ? earlier.slice(0, -1) : earlier), report].slice(-MAX_TURN_REPORTS);
       delegationReportTarget = activeDelegation;
     }, turnMeta: () => {
       if (!turnActive || runtimeTurnBlocked || turnResult) return undefined;
@@ -1110,7 +1117,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (deferred) {
         currentTurnMeta = {};
         steeredMeta.clear();
-        delegationReport = undefined;
+        delegationReports = [];
         delegationReportTarget = undefined;
         if (pendingRuntimeStart) { pendingRuntimeStart = false; startRuntimeTurn(); }
         return { outcome: "error", error: "runtime_turn_active", actions: 0 };
@@ -1119,7 +1126,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
       currentTurnMeta = {};
       steeredMeta.clear();
-      delegationReport = undefined;
+      delegationReports = [];
       delegationReportTarget = undefined;
       addRunTotals(result.usage?.costUsd, result.actions);
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.

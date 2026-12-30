@@ -3,6 +3,8 @@ import fs from "node:fs";
 import type { CommodoreEvent, CommodoreState, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { describe, expect, it, vi } from "vitest";
 
+import { joinAdmiralLines, type CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
+import { admiralExchanges, withAdmiralExchanges } from "../client/commodore-admiral.js";
 import {
   commodoreCliFailure,
   commodoreConsultationCutoff,
@@ -1110,6 +1112,18 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 7, at: 14_000, kind: "result", turnId: "t1", source: "mixed", outcome: "ok" } });
       expect(readCommodore("c1").live).toEqual([]);
 
+      // 제독과 주고받은 줄은 사람의 기록·흐르는 글을 건드리지 않고 따로 쌓인다. 이어진 도구 줄은 하나로 접고 다시 온 줄은 버린다.
+      const kept = readCommodore("c1").entries;
+      const step = (seq: number): CommodoreAdmiralLine => ({ seq, at: seq, id: "d1", kind: "steps", counts: { read: 1 }, through: seq });
+      for (const line of [{ seq: 8, at: 8, id: "d1", kind: "turn" } as const, step(9), step(10), step(10)]) emit({ op: "admiral", commodoreId: "c1", theaterIds: ["th1"], line });
+      vi.advanceTimersByTime(120);
+      expect(readCommodore("c1").entries).toBe(kept);
+      expect(readCommodore("c1").live).toEqual([]);
+      const held = readCommodore("c1").admiral;
+      expect(held).toMatchObject([{ kind: "turn" }, { kind: "steps", counts: { read: 2 }, through: 10 }]);
+      // 쪽을 읽는 사이 이어진 도구 줄은 늦게 온 쪽이 되돌리지 않는다.
+      expect(joinAdmiralLines([held[0]!, step(9)], held)).toEqual(held);
+
       // 3. 확정 후 화면과 재진입(entries만 투영) 결과 완전 일치
       const finalEntries = readCommodore("c1").entries;
       const liveProjection = commodoreConversationEntries(t, "c1", finalEntries, readCommodore("c1").live, [], undefined, [], "보리");
@@ -1126,5 +1140,64 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       cleanup();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Admiral exchanges in the Commodore conversation", () => {
+  const at = (seq: number) => seq * 1_000;
+  const person = (seq: number, text: string): CommodoreTranscriptEntry => ({ seq, at: at(seq), kind: "message", text });
+  const said = (seq: number, text: string): CommodoreTranscriptEntry => ({ seq, at: at(seq), kind: "text", text });
+  const wake = (seq: number): CommodoreTranscriptEntry => ({ seq, at: at(seq), kind: "wake", reasons: ["message"] });
+  type Tail<L> = L extends CommodoreAdmiralLine ? Omit<L, "seq" | "at" | "id"> : never;
+  const line = (seq: number, tail: Tail<CommodoreAdmiralLine>, id = "d1") => ({ seq, at: at(seq), id, ...tail }) as CommodoreAdmiralLine;
+  const reports = (seq: number, ...texts: string[]) => line(seq, { kind: "end", outcome: "ok", reports: texts.map((text) => ({ at: at(seq), text })) });
+  const view = (lines: readonly CommodoreAdmiralLine[], entries: readonly CommodoreTranscriptEntry[], now?: number) =>
+    admiralExchanges(lines, entries, now).map(({ seq, continued, state, said: words, counts }) => ({ seq, continued, state, said: words.map(({ text }) => text), counts }));
+
+  it("keeps a person's waiting message waiting while the Commodore works for the Admiral", () => {
+    const t = getT("ko");
+    const entries = [person(1, "먼저 한 말"), wake(2), said(3, "답"), person(7, "기다리는 말")];
+    const lines = [line(4, { kind: "request", text: "맡긴 일" }), line(5, { kind: "turn" }), line(6, { kind: "steps", counts: { read: 1 }, through: 6 })];
+    const rows = withAdmiralExchanges(commodoreConversationEntries(t, "c1", entries, [], []), admiralExchanges(lines, entries), ({ key, at: when }) => ({ kind: "note", id: key, at: when, text: "" }));
+    expect(rows.map(({ id }) => id)).toEqual(["c1", "c3", "admiral:d1:0", "c7"]);
+    expect(rows.at(-1)).toMatchObject({ pending: true });
+    expect(rows[0]).not.toHaveProperty("pending");
+    expect(view(lines, entries)).toMatchObject([{ state: "running", counts: { read: 1 } }]);
+    // 결말 없이 다음 턴이 섰으면 더는 처리 중이 아니다.
+    expect(view(lines, [...entries, wake(8)])).toMatchObject([{ state: "unreported" }]);
+  });
+
+  it("moves a waiting request to where the work starts and splits later reports only after the person spoke", () => {
+    const entries = [person(1, "말"), said(3, "답"), person(20, "다른 말"), said(21, "다른 답")];
+    const start = [line(2, { kind: "request", text: "맡긴 일" })];
+    expect(view(start, entries)).toMatchObject([{ seq: 2, state: "waiting" }]);
+    const first = [...start, line(4, { kind: "turn" }), reports(5, "하나", "둘"), line(6, { kind: "turn" }), reports(7, "셋")];
+    // 한 턴의 여러 보고와 이어진 턴의 보고가 모두 한 자리에 남는다.
+    expect(view(first, entries)).toMatchObject([{ seq: 4, state: null, said: ["하나", "둘", "셋"] }]);
+    const quiet = [...first, line(22, { kind: "turn" }), line(23, { kind: "steps", counts: { edit: 2 }, through: 23 }), reports(24)];
+    expect(view(quiet, entries)).toHaveLength(1);
+    expect(view([...quiet, line(25, { kind: "turn" }), reports(26, "넷")], entries)).toMatchObject([
+      { seq: 4, said: ["하나", "둘", "셋"] }, { continued: true, said: ["넷"], counts: { edit: 2 } },
+    ]);
+  });
+
+  it("says how an unfinished exchange stands", () => {
+    const start = [line(1, { kind: "request", text: "맡긴 일" }), line(2, { kind: "turn" })];
+    const end = (tail: Partial<Extract<CommodoreAdmiralLine, { kind: "end" }>>) => line(4, { kind: "end", outcome: "ok", reports: [], ...tail });
+    const state = (...rest: CommodoreAdmiralLine[]) => view([...start, ...rest], []).at(-1);
+    expect(state(line(3, { kind: "ask" }), end({}))).toMatchObject({ state: "asked" });
+    expect(state(line(3, { kind: "ask" }), end({}), line(5, { kind: "answered" }), line(6, { kind: "turn" }))).toMatchObject({ state: "running" });
+    expect(state(end({ outcome: "error", error: "rate_limited" }), line(5, { kind: "failed", error: "rate_limited" }))).toMatchObject({ state: "failed" });
+    expect(state(end({ outcome: "cancelled" }))).toMatchObject({ state: "cancelled" });
+    expect(state(end({}), line(5, { kind: "dropped", recalled: true, error: "delegation_recalled" }))).toMatchObject({ state: "cancelled" });
+    // 보고 도구를 쓰지 않으면 제독은 마지막 글을 답으로 읽는다. 보고와 같은 글은 한 번만 보인다.
+    expect(admiralExchanges([...start, line(3, { kind: "said", text: "글로 한 답" }), end({})], [])[0]!.said).toMatchObject([{ kind: "report", text: "글로 한 답" }]);
+    expect(state(line(3, { kind: "said", text: "같은 글" }), end({ reports: [{ at: 4, text: "같은 글" }] }))).toMatchObject({ state: null, said: ["같은 글"] });
+    expect(state(line(3, { kind: "said", text: "중간 글" }), line(4, { kind: "reported" }), line(5, { kind: "said", text: "보고했어요." }), reports(6, "결론"))).toMatchObject({ said: ["중간 글", "결론"] });
+    expect(state(line(3, { kind: "progress", text: "세는 중" }), reports(4, "다 셌어요"))).toMatchObject({ state: null, said: ["세는 중", "다 셌어요"] });
+    // 질문은 답이 와야 끝난다. 기한이 지나도록 답이 없으면 답하지 못한 것이다.
+    const question = [line(1, { kind: "request", text: "얼마?", question: true }, "q1")];
+    expect(view(question, [wake(2)], at(2))).toMatchObject([{ state: "running" }]);
+    expect(view(question, [], at(1) + 61 * 60_000)).toMatchObject([{ state: "failed" }]);
   });
 });

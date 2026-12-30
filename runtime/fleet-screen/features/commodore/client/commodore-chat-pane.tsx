@@ -18,6 +18,8 @@ import {
   commodoreConversationLiveEntries,
   commodoreConversationTarget,
 } from "./commodore-chat.js";
+import { admiralExchanges, withAdmiralExchanges } from "./commodore-admiral.js";
+import { AdmiralExchangeRow } from "./commodore-admiral-row.js";
 import type { CommodoreReveal } from "./commodore-conversation-nav.js";
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
@@ -148,7 +150,7 @@ export function CommodoreChatPane({
   const onLinkClick = useMemo(() => chooseLink ? createChatLinkInterceptor(chooseLink, () => false) : undefined, [chooseLink]);
   noteCommodoreLanguage(language);
 
-  const { view, entries, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
+  const { view, entries, admiral, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const resolvedName = useCommodoreName(commodoreId, t);
   const hasAuthoritativeName = Boolean(
@@ -217,9 +219,16 @@ export function CommodoreChatPane({
       : commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff, index.archived)),
     [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
   );
+  const exchanged = useMemo(
+    () => withAdmiralExchanges(confirmed, admiralExchanges(admiral, entries), (exchange) => ({
+      kind: "note", id: exchange.key, at: exchange.at, text: exchange.request?.text ?? "",
+      render: <AdmiralExchangeRow t={t} commodoreId={commodoreId} exchange={exchange} language={language} />,
+    })),
+    [confirmed, admiral, entries, t, commodoreId, language],
+  );
   const items = useMemo(
-    () => commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId),
-    [t, entries, live, confirmed, title, commodoreId],
+    () => commodoreConversationLiveEntries(t, entries, live, exchanged, title, commodoreId),
+    [t, entries, live, exchanged, title, commodoreId],
   );
   const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name: title, commodoreId }), [title, commodoreId]);
   const participants = useMemo<readonly ConversationParticipant[]>(

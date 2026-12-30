@@ -647,6 +647,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     try { deps.store.transcriptAppend(runner.commodoreId, entry); }
     catch (error) { console.warn(`[objectives] commodore log failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  /** 제독 위임을 하던 턴의 실패는 그 위임의 줄이다. 사람의 대화에는 까닭 모를 오류로 서지 않는다. */
+  const delegationOf = (runner: Runner) => runner.turnDelegation ? { admiralDelegationId: runner.turnDelegation.id } : {};
   /**
    * CLI 원인(없음·미로그인)으로 끝난 턴 — 보낸 말은 「보내지 못함」으로 남기고 재시도 타이머를 세우지 않는다.
    * 기록 순서는 말 → undelivered(숨김) → error(카드)라 화면이 실패한 말풍선 아래에서 원인을 읽는다.
@@ -656,7 +658,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.nextWakeAt = undefined;
     for (let at = 0; at < seqs.length; at += MAX_TRANSCRIPT_PAGE) record(runner, { kind: "undelivered", seqs: seqs.slice(at, at + MAX_TRANSCRIPT_PAGE) });
     for (const seq of seqs) runner.cliUndelivered.add(seq);
-    record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
+    record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}) });
     setPhase(runner, "error", code);
   };
   const clearCoalesce = (runner: Runner) => {
@@ -826,7 +828,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   ) => {
     if (!canRun(runner.commodoreId)) {
       runner.nextWakeAt = undefined;
-      record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
+      record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}) });
       setPhase(runner, "error", code);
       return;
     }
@@ -835,7 +837,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner.stopping && !disposed) void runTurn(runner);
     });
     runner.nextWakeAt = at;
-    record(runner, { kind: "error", code, ...(detail ? { detail } : {}), retryAt: at });
+    record(runner, { kind: "error", ...delegationOf(runner), code, ...(detail ? { detail } : {}), retryAt: at });
     setPhase(runner, steady ? "error" : "retrying", code);
   };
 
