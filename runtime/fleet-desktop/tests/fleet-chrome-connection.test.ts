@@ -37,7 +37,12 @@ describe("Chrome for a Console on another machine", () => {
     const ran: FleetChromeCommand[] = [];
     const chrome = connectFleetChrome({
       status: () => ({ installed: true, connected: true, version: "0.1.14", availableVersion: "0.1.14", platform: "darwin", error: null, activeGroup: null }),
-      run: async (command) => { ran.push(command); return { value: { tabId: command.input.tabId } }; },
+      run: async (command) => {
+        ran.push(command);
+        if (command.action === "tabs_context") return { value: { currentTabId: "t0" } };
+        const steps = command.input.actions as { name: string; input: { tabId?: string } }[] | undefined;
+        return { value: steps ? { results: steps.map(({ name, input }, index) => ({ index, name, value: { tabId: input.tabId } })) } : { tabId: command.input.tabId } };
+      },
       dispose: async () => {},
     });
     const send = async (id: string, action: string, input: object, uploads?: object[]) => {
@@ -60,6 +65,16 @@ describe("Chrome for a Console on another machine", () => {
       expect(ran.at(-1)!.groupKey).not.toBe("admiral:primary");
       await send("4", "tabs_close", { tabId: "t1" });
       expect(fs.existsSync(first!)).toBe(false);
+
+      // The files stay with the tab that was selected, not the one the batch moved to.
+      await send("6", "browser_batch", { actions: [
+        { name: "act", input: { action: "upload", files: ["f1"] } }, { name: "tabs_select", input: { tabId: "t9" } },
+      ] }, [{ id: "f1", name: "note.txt" }]);
+      const [batched] = (ran.at(-1)!.input.actions as { input: { files: string[] } }[])[0]!.input.files;
+      await send("7", "tabs_close", { tabId: "t9" });
+      expect(fs.existsSync(batched!)).toBe(true);
+      await send("8", "tabs_close", { tabId: "t0" });
+      expect(fs.existsSync(batched!)).toBe(false);
 
       await upload("5", "f1", [{ id: "f1", name: "note.txt" }]);
       const [second] = ran.at(-1)!.input.files as string[];

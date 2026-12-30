@@ -47,6 +47,12 @@ export function createChromeUploads(options: { readonly allowPaths: boolean }) {
       return result;
     }
 
+    // The batch may select another tab later, so an upload that names no tab is resolved first.
+    let selected: unknown;
+    if (steps.some((step) => isUpload(step) && step.input.tabId === undefined)) {
+      const context = await next({ ...command, action: "tabs_context", input: {} }).catch(() => null);
+      selected = record(context?.value)?.currentTabId;
+    }
     let staged: { readonly stagingId: string; readonly paths: string[] };
     try {
       staged = await staging.stage(uploads.length, (async function* () {
@@ -68,34 +74,27 @@ export function createChromeUploads(options: { readonly allowPaths: boolean }) {
     let result: FleetChromeResult;
     try { result = await next({ ...command, input }); } catch (error) { staging.remove(staged.stagingId); throw error; }
 
-    const tabs = uploadedTabs(batch, steps, result);
-    if (tabs === null || disposed) {
-      staging.remove(staged.stagingId);
-    } else {
-      // Only an upload to the already selected tab leaves the tab unnamed.
-      if (tabs.delete(undefined)) {
-        const context = await next({ ...command, action: "tabs_context", input: {} }).catch(() => null);
-        const current = record(context?.value)?.currentTabId;
-        if (typeof current === "string") tabs.add(current);
-      }
-      held.set(staged.stagingId, { owner: command.owner, tabs: tabs as Set<string> });
-    }
+    const tabs = uploadedTabs(batch, steps, result, typeof selected === "string" ? selected : undefined);
+    if (tabs === null || disposed) staging.remove(staged.stagingId);
+    else held.set(staged.stagingId, { owner: command.owner, tabs });
     closeTabs(batch, steps, result);
     return result;
   }
 
-  /** The tabs now holding the files, or null when no upload succeeded. */
-  function uploadedTabs(batch: boolean, steps: readonly Step[], result: FleetChromeResult): Set<string | undefined> | null {
-    const tabs = new Set<string | undefined>();
-    let current: string | undefined;
+  /** The tabs now holding the files, or null when no upload succeeded. Files in an unknown tab stay until the TTL. */
+  function uploadedTabs(batch: boolean, steps: readonly Step[], result: FleetChromeResult, current: string | undefined): Set<string> | null {
+    const tabs = new Set<string>();
+    let uploaded = false;
     for (const [index, value] of succeeded(batch, result)) {
       const step = steps[index];
       if (!step) continue;
       const named = step.input.tabId ?? record(value)?.tabId;
       if (typeof named === "string") current = named;
-      if (isUpload(step)) tabs.add(current);
+      if (!isUpload(step)) continue;
+      uploaded = true;
+      if (current !== undefined) tabs.add(current);
     }
-    return tabs.size > 0 ? tabs : null;
+    return uploaded ? tabs : null;
   }
 
   function closeTabs(batch: boolean, steps: readonly Step[], result: FleetChromeResult): void {
