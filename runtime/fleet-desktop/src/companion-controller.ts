@@ -1241,6 +1241,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const avatarAway = (): boolean => avatarOut || avatarFlight !== null;
 
+  /** OS가 콘솔 창을 최소화해 두었다. 앱을 끌 때처럼 이미 닫힌 창에 물으면 예외가 나 종료가 멈춘다. */
+  const isConsoleMinimized = (): boolean => screen !== null && !screen.console.isDestroyed() && screen.console.isMinimized?.() === true;
+
   /** 창 안에 제독이 앉아 있다. 바탕화면의 제독은 물러나 있다. */
   const isAvatarSeated = (): boolean => (talk.form === "chat" || chatClosing !== null) && !mainWindowMinimized
     && !avatarAway() && !avatarVacant && !avatarLanding && chatVeilTimer === null
@@ -3480,7 +3483,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (mainWindowVisible === next) return;
       mainWindowVisible = next;
       // macOS는 최소화한 직후에도 숨었다고 알린다. 최소화가 풀린 것은 아니다.
-      if (!next && screen?.console.isMinimized?.() !== true) mainWindowMinimized = false;
+      if (!next && !isConsoleMinimized()) mainWindowMinimized = false;
       syncWorldHidden();
       if (platform === "darwin") syncFullScreenMonitor();
       emitStateChanged();
@@ -3512,7 +3515,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
       // Windows는 최소화한 직후에도 focus를 한 번 보낸다. 그때는 아직 최소화돼 있다.
-      if (mainWindowMinimized && screen?.console.isMinimized?.() !== true) {
+      if (mainWindowMinimized && !isConsoleMinimized()) {
         mainWindowMinimized = false;
         comeBack();
         emitStateChanged();

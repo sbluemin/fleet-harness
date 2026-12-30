@@ -1152,6 +1152,37 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
     }
   });
 
+  it.each(["darwin", "win32"] as const)("asks a closed console window nothing, so quitting finishes (%s)", (platform) => {
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const chat = createFakeScreen();
+    const controller = createCompanionController({
+      platform,
+      store: createInMemoryCompanionStore({ enabled: true, position: { xRatio: 0.8, yRatio: 0.8 } }),
+      initialLocale: "en",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: createFakeDisplays(area).source,
+      createOverlayWindow: (workArea) => createFakeOverlayWindow(workArea).win,
+      getScreen: () => chat.win,
+      showMainWindow: vi.fn(),
+      getBridge: () => ({ attach: () => () => undefined, emit: () => undefined }) as unknown as ScreenBridge,
+    });
+    controller.prepareScreen();
+    controller.setMainWindowMinimized(true);
+    // Electron throws on every question to a closed window except isDestroyed.
+    const gone = (): never => { throw new TypeError("Object has been destroyed"); };
+    Object.assign(chat.win.console, {
+      isDestroyed: () => true, isVisible: gone, isFocused: gone, isMinimized: gone, isMaximized: gone, isFullScreen: gone,
+      getBounds: gone, getContentBounds: gone, getNormalBounds: gone, setBounds: gone, show: gone, hide: gone, focus: gone,
+    });
+
+    controller.prepareForQuit();
+    controller.dispose();
+    expect(() => controller.notifyMainWindowFocused()).not.toThrow();
+    controller.setMainWindowMinimized(true);
+    expect(() => controller.setMainWindowVisible(false)).not.toThrow();
+  });
+
   it("keeps the Admiral seated behind other apps, and stands it on the desktop while the chat is minimized or closed", () => {
     vi.useFakeTimers();
     try {
