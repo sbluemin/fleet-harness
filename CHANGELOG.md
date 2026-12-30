@@ -5,6 +5,27 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.390.0] - 2026-12-30
+
+### fleet-console
+
+#### Fixed
+- Commodores in the sidebar and conversations now wear what you give them in The World, and change right away like the Admiral.
+
+### fleet-desktop
+
+#### Added
+- Commodores on SSH servers you added can use the Chrome on your computer, and agents on SSH and WSL machines can upload their files in it.
+- Get ready with your Admiral the first time you open Fleet Desktop: connect one AI, name your first Commodore and send your first request in a single scene. Leave with Later and pick up where you stopped.
+
+#### Changed
+- Fleet Browser on an SSH or WSL machine now keeps you signed in after its tabs close, whenever the main computer's browser is set to keep sign-ins. Each machine has its own sign-ins and history, so machines that shared the main computer's ask you to sign in once more, and removing a machine deletes what it kept.
+
+#### Fixed
+- Commodores on SSH servers and WSL now show their World accessories on the desktop too.
+- Finished replies beside the Admiral and Commodores on your desktop, and in quick input, now show bold text, lists, code, tables and links the way chat does. Links open in your browser.
+- Quitting Fleet Console no longer stops at an "Object has been destroyed" error.
+
 ## [1.389.0] - 2026-12-30
 
 ### fleet-console
