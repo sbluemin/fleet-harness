@@ -54,7 +54,6 @@ import { createMachineRelay } from "../../../features/remote-access/host/machine
 import { TASKFORCE_FLEET_CAPABILITY } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { DESKTOP_FLEET_PATH, DESKTOP_MACHINES_PATH, FLEET_LINK_CAPABILITY, MACHINE_RELAY_CAPABILITY, MACHINES_CHANGED_EVENT, MACHINES_PATH, parseMachineTarget, RELAY_SESSIONS_PATH, RELAYED_REQUEST_HEADER } from "@fleet-console/protocol/remote/machines";
 import { classifyUpdateInstallation } from "../../../features/updates/host/installation.js";
-import { UPDATE_MANAGER_ENV } from "@fleet-console/protocol/features/updates/shared/manager";
 import { createUpdateManagerRoutes } from "../../../features/updates/host/update-manager-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
 import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/execution/shared/chat-file";
@@ -1290,8 +1289,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     consoleId: () => serverId ??= ensureConsoleServerId(durablePaths.dir),
   });
   // 관리 Desktop은 기동 때 정해진다. 연결이 끊겨도 같은 세션에서 다시 쓸 수 있게 등록은 유지한다.
-  // SSH 서버의 Console에는 이 사람의 Chrome이 닿지 않는다(Desktop이 넘기지 않는다). 쓸 수 없는 도구와 연결 안내를 처음부터 주지 않는다.
-  const browserHosts = desktop?.owner.kind === "desktop" ? { browserMcp, ...(process.env[UPDATE_MANAGER_ENV] === "ssh-v1" ? {} : { chromeMcp }) } : undefined;
+  const browserHosts = desktop?.owner.kind === "desktop" ? { browserMcp, chromeMcp } : undefined;
   // WSL에서는 Core가 아니라 실제로 이 Console을 관리하는 Desktop의 플랫폼을 따른다.
   const recordMcp = browserHosts ? createRecordMcpHost({
     transport: mcpHttp.transport,

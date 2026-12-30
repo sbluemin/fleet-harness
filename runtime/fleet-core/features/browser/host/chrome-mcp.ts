@@ -8,6 +8,7 @@ import {
   commodoreOfBrowserSpace,
   type FleetChromeCommand,
   type FleetChromeResult,
+  type FleetChromeUpload,
 } from "@fleet-console/protocol/desktop";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { z } from "zod";
@@ -36,6 +37,11 @@ export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
 
 export interface FleetChromeBridge {
   connected(): boolean;
+  readonly uploads: {
+    delivery(): "path" | "transfer" | "unsupported";
+    offer(file: string): FleetChromeUpload;
+    withdraw(files: readonly FleetChromeUpload[]): void;
+  };
   run(cmd: FleetChromeCommand, signal?: AbortSignal, context?: ChromePreviewContext): Promise<FleetChromeResult>;
 }
 
@@ -44,6 +50,11 @@ export interface ChromeMcpDeps extends BrowserMcpDeps {
   readonly commodoreLabel?: (id: string) => string | undefined;
   /** Stable across restarts. One Desktop can connect several Consoles to the same Chrome. */
   readonly consoleId: () => string;
+}
+
+interface ChromeUploads {
+  readonly paths: string[];
+  readonly offered: FleetChromeUpload[];
 }
 
 interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" | "groupLabel"> {
@@ -471,25 +482,28 @@ function assertChromeCondition(toolId: string, input: Record<string, unknown>): 
   }
 }
 
+/** `uploads` collects every file the whole call offers, so a batch keeps to the same limits as one upload. */
 async function sanitizeUploadInput(
   deps: ChromeMcpDeps,
   caller: ChromeCaller,
   input: Record<string, unknown>,
+  uploads: ChromeUploads,
 ): Promise<Record<string, unknown>> {
-  const availability = typeof deps.service.availability === "function" ? deps.service.availability() : null;
-  const host = availability?.executionHost;
-  if (host && (host.accessPath === "wsl" || (host.platform !== null && host.platform !== process.platform))) {
-    throw new BrowserPolicyError(
-      "browser_upload_path_denied",
-      "Cross-OS or WSL file paths cannot be forwarded directly to Chrome upload.",
-    );
+  const delivery = deps.chrome.uploads.delivery();
+  if (delivery === "unsupported") {
+    throw new BrowserPolicyError("chrome_upload_desktop_outdated", "Uploading from this machine needs a newer Fleet Desktop. Ask the person to update it.");
   }
   const files = Array.isArray(input.files) ? input.files : [];
   const allowedRoots = typeof deps.service.allowedUploadRoots === "function"
     ? deps.service.allowedUploadRoots({ participantId: caller.participant, spaceId: caller.spaceId, ownerId: caller.owner })
     : [];
   const canonicalFiles = await validateBrowserUploadFiles(files as readonly string[], allowedRoots);
-  return { ...input, files: canonicalFiles };
+  if (delivery === "path") return { ...input, files: canonicalFiles };
+  if (uploads.paths.length > 0) await validateBrowserUploadFiles([...uploads.paths, ...canonicalFiles], allowedRoots);
+  const offered = canonicalFiles.map((file) => deps.chrome.uploads.offer(file));
+  uploads.paths.push(...canonicalFiles);
+  uploads.offered.push(...offered);
+  return { ...input, files: offered.map(({ id }) => id) };
 }
 
 async function sanitizeChromeInput(
@@ -497,11 +511,12 @@ async function sanitizeChromeInput(
   caller: ChromeCaller,
   toolId: string,
   rawInput: Record<string, unknown>,
+  uploads: ChromeUploads,
 ): Promise<Record<string, unknown>> {
   const input = stripCallerFields(rawInput);
   assertChromeCondition(toolId, input);
   if (toolId === "act" && input.action === "upload") {
-    return sanitizeUploadInput(deps, caller, input);
+    return sanitizeUploadInput(deps, caller, input, uploads);
   }
   if (toolId === "browser_batch") {
     const actions = Array.isArray(input.actions) ? input.actions : [];
@@ -529,7 +544,7 @@ async function sanitizeChromeInput(
         throw error;
       }
       if (name === "act" && nestedInput.action === "upload") {
-        nestedInput = await sanitizeUploadInput(deps, caller, nestedInput);
+        nestedInput = await sanitizeUploadInput(deps, caller, nestedInput, uploads);
       }
       sanitizedActions.push({ name, input: nestedInput });
     }
@@ -717,6 +732,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     sharedGroup.renew(caller.participant);
     const call = new AbortController();
     activeCalls.set(call, caller);
+    const uploads: ChromeUploads = { paths: [], offered: [] };
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
       const pending = pendingReleases.get(caller.participant);
@@ -724,7 +740,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       combinedSignal.throwIfAborted();
       let sanitizedInput: Record<string, unknown>;
       try {
-        sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, args);
+        sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, args, uploads);
       } catch (error) {
         if (error instanceof BrowserPolicyError) {
           return {
@@ -744,7 +760,10 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       let preserved = false;
       const result = await runWithTabReuse(async (action, input) => {
         combinedSignal.throwIfAborted();
-        const reply = await deps.chrome.run({ action, input, participant: caller.participant, ...group },
+        const reply = await deps.chrome.run({
+          action, input, participant: caller.participant, ...group,
+          ...(action === spec.id && uploads.offered.length > 0 ? { uploads: uploads.offered } : {}),
+        },
           combinedSignal, { spaceId: caller.spaceId, actorLabel, ownerId: caller.owner });
         if (reply.recordingPreserved === true) preserved = true;
         return reply;
@@ -791,6 +810,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       };
     } finally {
       activeCalls.delete(call);
+      deps.chrome.uploads.withdraw(uploads.offered);
     }
   };
 

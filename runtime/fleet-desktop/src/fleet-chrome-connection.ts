@@ -5,8 +5,9 @@ import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.js";
 import { createChromeRecorder } from "./fleet-chrome/record.js";
 import type { FleetChromeHost } from "./fleet-chrome/host.js";
+import { createChromeUploads } from "./fleet-chrome/uploads.js";
 
-/** One native host serves only proven local and WSL managers. Never forward a Console token to Chrome. */
+/** One native host serves only proven managers: the local Console and those in WSL and on SSH servers. Never forward a Console token to Chrome. */
 export function connectFleetChrome(host: FleetChromeHost) {
   const sessions = new Map<string, { connection: ManagedBrowserConnection; abort: AbortController }>();
   let stopped = false;
@@ -14,6 +15,10 @@ export function connectFleetChrome(host: FleetChromeHost) {
   async function serve(connection: ManagedBrowserConnection, lifetime: AbortSignal) {
     const url = new URL(FLEET_CHROME_PATH, connection.origin);
     const headers = { ...managedBrowserHeaders(connection), Origin: connection.origin };
+    const onThisSystem = connection.accessPath === "loopback";
+    // Kept across reconnects: the person may still be about to submit the form.
+    const uploads = createChromeUploads({ allowPaths: onThisSystem });
+    lifetime.addEventListener("abort", uploads.dispose, { once: true });
     while (!lifetime.aborted) {
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal]);
@@ -42,9 +47,21 @@ export function connectFleetChrome(host: FleetChromeHost) {
           if (!response.ok) reset();
         } catch { reset(); }
       }
+      async function fetchFile(file: string, limit: number): Promise<Buffer> {
+        const response = await fetch(url, {
+          method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ channel, file }), redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+        });
+        if (!response.ok || !(Number(response.headers.get("content-length")) <= limit)) {
+          await response.body?.cancel();
+          throw new Error(response.ok ? "stage_file_too_large" : "browser_file_stage_failed");
+        }
+        return Buffer.from(await response.arrayBuffer());
+      }
       async function report() {
         if (!channel || reporting || signal.aborted) return;
-        const status = host.status();
+        const status = { ...host.status(), receivesFiles: true };
         const key = JSON.stringify(status);
         if (key === lastStatus) return;
         reporting = true;
@@ -69,8 +86,10 @@ export function connectFleetChrome(host: FleetChromeHost) {
           for (const [id, current] of active) if (current === owner) active.delete(id);
         } else if (command.action === "release") active.delete(participant);
         else if (command.action !== "setup" && command.action !== "copy") active.set(participant, owner);
-        const request = { ...command, owner, participant };
-        void recorder.run(request)
+        // Another machine can use the same group key, for example its own Admiral. Its tabs stay apart.
+        const groupKey = onThisSystem || command.groupKey === undefined ? command.groupKey : scoped(command.groupKey);
+        const request = { ...command, owner, participant, groupKey };
+        void uploads.run(request, { fetchFile, isCurrent: () => !signal.aborted && active.get(participant) === owner, next: recorder.run })
           .catch((): FleetChromeResult => ({ error: "chrome_command_failed" }))
           .then(async (result) => { await report(); await post({ id, result }); });
       }

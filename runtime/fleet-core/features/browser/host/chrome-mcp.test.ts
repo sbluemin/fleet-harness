@@ -22,14 +22,19 @@ function makeFixture(options: {
   connected?: boolean;
   language?: "ko" | "en";
   allowedUploadRoots?: readonly string[];
-  accessPath?: "loopback" | "wsl";
-  platform?: "darwin" | "win32" | "linux";
+  delivery?: "path" | "transfer" | "unsupported";
   runImpl?: (cmd: FleetChromeCommand, signal?: AbortSignal) => Promise<FleetChromeResult>;
 } = {}) {
   const calls: FleetChromeCommand[] = [];
   let connected = options.connected ?? true;
+  const offered = new Map<string, string>();
   const chrome: FleetChromeBridge = {
     connected: () => connected,
+    uploads: {
+      delivery: () => options.delivery ?? "path",
+      offer: (file) => { const id = `file-${offered.size + 1}`; offered.set(id, file); return { id, name: path.basename(file) }; },
+      withdraw: (files) => { for (const { id } of files) offered.delete(id); },
+    },
     run: async (cmd, signal) => {
       calls.push(cmd);
       if (options.runImpl) return options.runImpl(cmd, signal);
@@ -45,8 +50,8 @@ function makeFixture(options: {
         connected: true,
         status: "connected",
         hostLabel: null,
-        platform: options.platform ?? process.platform,
-        accessPath: options.accessPath ?? "loopback",
+        platform: process.platform,
+        accessPath: "loopback",
       },
     })),
     resolveActorLabel: () => "Agent",
@@ -79,7 +84,7 @@ function makeFixture(options: {
     consoleId: () => "console-1",
     language: () => options.language ?? "en",
   });
-  return { host, chrome, calls, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
+  return { host, chrome, calls, offered, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
 }
 
 type ToolTextResult = { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
@@ -137,14 +142,6 @@ describe("fleet-chrome MCP host", () => {
     await host.revokeCommodore("cmd-1");
     expect(calls.at(-1)).toMatchObject({ action: "cleanup", input: { scope: "group" }, groupKey: "commodore:cmd-1" });
     expect((await execTool(nav1, { url: "https://a.example" })).isError).toBe(true);
-    await host.dispose();
-  });
-
-  it("gives an agent no Chrome tools when its Console has no Chrome host", async () => {
-    const { host, service, screenshots } = makeFixture({ connected: false });
-    const browserMcp = createBrowserMcpHost({ service, screenshots, objectiveRecords: () => [] });
-    expect(Object.keys(residentBrowserBindings("commodore", { browserMcp, chromeMcp: host }))).toEqual(["browserMcp", "chromeMcp"]);
-    expect(Object.keys(residentBrowserBindings("commodore", { browserMcp }))).toEqual(["browserMcp"]);
     await host.dispose();
   });
 
@@ -522,15 +519,20 @@ describe("fleet-chrome MCP host", () => {
       expect(calls[0]?.input).toEqual({ action: "upload", target: { ref: "ref_1" }, files: [realGoodFile] });
       await host.dispose();
 
-      // WSL cross-OS paths are never forwarded blindly to Windows Chrome.
-      const wsl = makeFixture({ allowedUploadRoots: [allowedDir], accessPath: "wsl", platform: "win32" });
-      const wp = wsl.host.connectPlugin({ pluginId: "task", scopeId: "s-wsl", enabled: () => true });
-      const wAct = wp.tools.find((t) => t.name === "act")!;
-      const wRes = await execTool(wAct, { action: "upload", target: { ref: "ref_1" }, files: [goodFile] });
-      expect(wRes.isError).toBe(true);
-      expect(JSON.parse(String(wRes.content[0]?.text)).error).toBe("browser_upload_path_denied");
-      expect(wsl.calls).toHaveLength(0);
-      await wsl.host.dispose();
+      // Chrome on another system gets an id to fetch, never this machine's path, and only while the call runs.
+      const during: (string | undefined)[] = [];
+      const remote = makeFixture({
+        allowedUploadRoots: [allowedDir], delivery: "transfer",
+        runImpl: async (cmd) => { during.push(remote.offered.get(cmd.uploads?.[0]?.id ?? "")); return { value: {} }; },
+      });
+      const rAct = remote.host.connectPlugin({ pluginId: "task", scopeId: "s-remote", enabled: () => true }).tools.find((t) => t.name === "act")!;
+      expect((await execTool(rAct, { action: "upload", target: { ref: "ref_1" }, files: [badFile] })).isError).toBe(true);
+      expect(remote.calls).toHaveLength(0);
+      expect((await execTool(rAct, { action: "upload", target: { ref: "ref_1" }, files: [goodFile] })).isError).toBe(false);
+      expect(remote.calls[0]).toMatchObject({ input: { files: ["file-1"] }, uploads: [{ id: "file-1", name: "ok.txt" }] });
+      expect(during).toEqual([realGoodFile]);
+      expect(remote.offered.size).toBe(0);
+      await remote.host.dispose();
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }
