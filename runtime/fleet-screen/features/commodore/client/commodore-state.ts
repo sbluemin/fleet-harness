@@ -149,6 +149,8 @@ interface CommodoreStateBucket {
   /** 비행 중 force(사건·재연결) 요청을 겹쳐 쏘지 않고 끝난 뒤 1회만 다시 읽기 위한 대기 집합. */
   readonly reloadPending: Set<string>;
   readonly loadedTranscriptLru: string[];
+  /** 머신이 끊긴 채 처음 읽으려던 기록. 이어지면 읽는다. */
+  readonly awaitedTranscripts: Set<string>;
   readonly memories: Map<string, CommodoreMemoryView>;
   readonly memoryRequests: Map<string, number>;
   readonly askDrafts: Map<string, Map<string, AskDraft>>;
@@ -175,6 +177,7 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
     loading: new Map(),
     reloadPending: new Set(),
     loadedTranscriptLru: [],
+    awaitedTranscripts: new Set(),
     memories: new Map(),
     memoryRequests: new Map(),
     askDrafts: new Map(),
@@ -202,6 +205,7 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
   for (const id of bucket.askDrafts.keys()) dropAskDrafts(bucket, id);
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
+  bucket.awaitedTranscripts.clear();
   bucket.peekCommodore = null;
   bucket.mobilePanelRequest = null;
   bucket.reconnectGeneration += 1;
@@ -548,6 +552,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       if (current.view) cachedViewIds.add(theaterId);
       if (current.transcriptLoaded) cachedTranscriptIds.add(theaterId);
     }
+    for (const theaterId of bucket.awaitedTranscripts) cachedTranscriptIds.add(theaterId);
     const cachedMemoryIds = new Set<string>(bucket.memories.keys());
     void waitForInflightCommodoreListRefresh(server).then((listRefreshed) => {
       if (bucket.disposed || gen !== bucket.reconnectGeneration || !canFetchForServer(server)) return;
@@ -575,7 +580,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       }
       for (const theaterId of cachedTranscriptIds) {
         if (liveIds && !liveIds.has(theaterId)) continue;
-        if (bucket.theaters.get(theaterId)?.transcriptLoaded) void loadTranscript(theaterId, { reset: true, server });
+        if (bucket.theaters.get(theaterId)?.transcriptLoaded || bucket.awaitedTranscripts.has(theaterId)) void loadTranscript(theaterId, { reset: true, server });
       }
       for (const theaterId of cachedMemoryIds) {
         if (liveIds && !liveIds.has(theaterId)) continue;
@@ -623,6 +628,7 @@ function pruneMissingCommodoreInBucket(
   dropAskDrafts(bucket, commodoreId);
   bucket.openAskMemo.delete(commodoreId);
   removeFromTranscriptLru(bucket, commodoreId);
+  bucket.awaitedTranscripts.delete(commodoreId);
   if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
   for (const listener of [...commodorePrunedListeners]) listener(commodoreId, server);
   if (emit) emitBucket(bucket);
@@ -698,11 +704,17 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
       pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
       return;
     }
+    // 끊긴 머신의 기록은 비었는지도 모른다. 이어질 때까지 읽는 중으로 둔다.
+    if (server.connection.status.get() !== "open" && !bucket.theaters.get(commodoreId)?.transcriptLoaded) {
+      bucket.awaitedTranscripts.add(commodoreId);
+      return;
+    }
     const code = error instanceof Error && /^[a-z0-9_]{1,64}$/.test(error.message) ? error.message : "failed";
     setTheaterInBucket(bucket, commodoreId, { transcriptLoaded: true, transcriptError: code });
     return;
   }
   if (bucket.disposed) return;
+  bucket.awaitedTranscripts.delete(commodoreId);
   if (page.clearedThrough < (bucket.theaters.get(commodoreId)?.clearedThrough ?? 0)) return;
   setTheaterInBucket(bucket, commodoreId, { clearedThrough: page.clearedThrough });
   const latest = bucket.theaters.get(commodoreId) ?? EMPTY;

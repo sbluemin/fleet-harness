@@ -469,7 +469,8 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
   const backWays = useChatWays(backRef, partnerId === null || backToFlow ? null : ways, language);
   useRiseFromWelcome(rowRef, avatarRef);
   const partner = partners.find(({ id }) => id === partnerId);
-  const name = commander?.title ?? partner?.name ?? admiralName;
+  // 목록에 아직 없는 상대(머신이 늦게 붙을 때)를 제독이라 부르지 않는다.
+  const name = commander?.title ?? partner?.name ?? (partnerId === null ? admiralName : session.name);
   const backLabel = backToFlow ? text.backToFlow : admiralWaiting ? text.backWaiting : text.back;
   useLayoutEffect(() => {
     flightRef.current = flight.prepare;

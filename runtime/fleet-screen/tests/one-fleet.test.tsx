@@ -524,6 +524,10 @@ describe("one fleet over several machines (real App)", () => {
 
     const [, late] = await startAgain("reload", { ...BOX, late: true }) as [Machine, Machine];
     expect(place()).toBe(commodoreOf(BOX));
+    // Nothing was read yet, so the screen claims neither an empty record nor a failed save.
+    expect(root.querySelector(".objectives-commodore-failure")).toBeNull();
+    expect(root.textContent).not.toContain("Nothing yet.");
+    expect(root.textContent).toContain("Loading");
     late.unreachable = false;
     resume(late);
     await flush(1_000);
