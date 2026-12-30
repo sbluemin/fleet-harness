@@ -44,6 +44,8 @@ interface TaskforcesBucket {
   readonly assumed: Set<string>;
   cursorsHydrated: boolean;
   summaries: readonly TaskforceSummary[];
+  /** 목록을 한 번은 읽었다. */
+  listed: boolean;
   /** 다른 머신에 사는 사령관의 이름. 그 머신이 꺼져 있어도 함대 대표은 안다. */
   farNames: Readonly<Record<string, string>>;
   version: number;
@@ -62,6 +64,7 @@ function createTaskforcesBucket(): TaskforcesBucket {
     assumed: new Set(),
     cursorsHydrated: false,
     summaries: [],
+    listed: false,
     farNames: {},
     version: 0,
     refreshFlight: null,
@@ -195,6 +198,7 @@ export function taskforceServer(id: string): ServerStore | null {
 }
 
 export const readTaskforces = (server: ServerStore | null): readonly TaskforceSummary[] => buckets.of(server).summaries;
+export const taskforcesListed = (server: ServerStore | null): boolean => buckets.of(server).listed;
 export const readFarNames = (server: ServerStore | null): Readonly<Record<string, string>> => buckets.of(server).farNames;
 /** 지운 방인가. `server`를 생략하면 어느 머신에도 없는 방일 때만 참이다. */
 export const wasTaskforceRemoved = (id: string, server?: ServerStore | null): boolean => server === undefined
@@ -431,6 +435,7 @@ export function refreshTaskforces(server: ServerStore | null): Promise<void> {
       if (started !== bucket.version) continue;
       bucket.summaries = result.taskforces.filter((row) => !bucket.removed.has(row.id));
       bucket.farNames = result.farNames ?? {};
+      bucket.listed = true;
       for (const row of bucket.summaries) {
         seedReadCursorIfAbsent(bucket, server, row.id, row.lastSeq ?? 0, row.counts?.commodore ?? 0);
         const previous = readBucketTaskforce(bucket, row.id);

@@ -248,6 +248,7 @@ export function createShellSlot(
         await bridge.shell.managedRequestPermission({ target, kind });
       }
       : null,
+    reconnect: async (target) => { await bridge.shell.managedReconnect({ target }); },
     openDetails: (target) => {
       options.onOpenManagedDetails?.(target);
     },

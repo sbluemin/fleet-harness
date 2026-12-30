@@ -329,6 +329,11 @@ rmdir "${fleet}/desktop" 2>/dev/null
 
   /** After a sleep or a network change, half-open connections are replaced at once instead of timing out. */
   wake(): void { if (!this.quitting) this.ssh.reconnectAll(); }
+  /** The person asked. An install or update under way keeps the connection it is using. */
+  async reconnect(key: string): Promise<void> {
+    const { distro } = this.record(key);
+    if (!this.quitting && !this.busy.has(key)) await this.ssh.reconnect(distro);
+  }
 
   /** Whether a registry file holds any server, so Desktop can skip everything here when none was added. */
   static hasServers(registryFile: string): boolean {

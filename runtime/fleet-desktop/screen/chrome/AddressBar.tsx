@@ -115,9 +115,9 @@ export function AddressBar({
         trailingPx: model.trailingPx,
         showNav: !model.viewLocked,
         showClose: model.showClose,
-        showViewMark: model.viewing && model.viewBadge !== null && model.viewPlace !== null,
+        showViewMark: (model.viewing && model.viewBadge !== null && model.viewPlace !== null) || model.machineName !== null,
       }),
-    [overflow, model.leadingPx, model.trailingPx, model.viewLocked, model.showClose, model.viewing, model.viewBadge, model.viewPlace],
+    [overflow, model.leadingPx, model.trailingPx, model.viewLocked, model.showClose, model.viewing, model.viewBadge, model.viewPlace, model.machineName],
   );
 
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -600,6 +600,10 @@ export function AddressBar({
               {effectiveOverflow.compactViewportChip ? "×" : t("preset.responsive")}
             </button>
           </span>
+        )}
+
+        {model.machineName !== null && (
+          <span className="fc-machine-name" title={model.machineName}>{model.machineName}</span>
         )}
 
         {!effectiveOverflow.collapseSpaces && (

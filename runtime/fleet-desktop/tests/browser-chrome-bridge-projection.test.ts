@@ -95,7 +95,10 @@ describe("ChromeSnapshot projection & security redaction invariants", () => {
         address: serverIp,
         fingerprint: serverFingerprint,
       },
+      machineName: "build-box",
     });
+    // The person named this machine. Another fleet's name can be its address, so that one is dropped below.
+    expect(managedSnapshot.machineName).toBe("build-box");
 
     const managedJson = JSON.stringify(managedSnapshot);
     expect(managedJson).not.toContain(plaintextSecret);
@@ -161,6 +164,7 @@ describe("ChromeSnapshot projection & security redaction invariants", () => {
       } as unknown as NonNullable<DesktopBrowserViewerSnapshot["passwordPrompt"]>;
 
       const remoteSnapshot = projectChromeSnapshot({
+        machineName: serverHost,
         surface: { connectionId: "remote-1", surfaceId: "viewer-1" },
         lang: "en",
         platform: "win32",

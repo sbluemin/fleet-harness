@@ -6,6 +6,7 @@ import {
   applyOwnScreenWindowPolicy,
   createConsoleWindow,
   createQuickPanel,
+  browserWindowTitle,
   createSecureShellWindow,
   INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
   installDetachedSessionPermissionHandlers,
@@ -57,9 +58,9 @@ describe("secure window policy", () => {
       this.setBounds = vi.fn();
       this.webContents = {};
     });
-    createSecureShellWindow(baseCtor as never, viewCtor as never, { iconPath: "/assets/icon.png", platform: "win32" });
+    createSecureShellWindow(baseCtor as never, viewCtor as never, { iconPath: "/assets/icon.png", platform: "win32", title: browserWindowTitle("en", "build-box") });
     expect(INITIAL_WINDOWS_TITLE_BAR_OVERLAY.color).toBe(TRANSPARENT_TITLE_BAR_OVERLAY_COLOR);
-    expect(baseCtor).toHaveBeenCalledWith({ show: false, title: "Fleet Console", icon: "/assets/icon.png", backgroundColor: "#121212", width: 1440, height: 900, minWidth: 900, minHeight: 560, titleBarStyle: "hidden", titleBarOverlay: INITIAL_WINDOWS_TITLE_BAR_OVERLAY });
+    expect(baseCtor).toHaveBeenCalledWith({ show: false, title: "build-box · Fleet Browser", icon: "/assets/icon.png", backgroundColor: "#121212", width: 1440, height: 900, minWidth: 900, minHeight: 560, titleBarStyle: "hidden", titleBarOverlay: INITIAL_WINDOWS_TITLE_BAR_OVERLAY });
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } });
 
     // Transparent Windows caption overlay preserves live symbolColor/height and protects startup veil contrast until dismissed.

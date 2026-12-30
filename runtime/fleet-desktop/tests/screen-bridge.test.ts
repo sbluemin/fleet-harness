@@ -169,6 +169,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedServerTrust": () => ({ ok: true }),
     "shell.managedServerChoose": () => ({ ok: true }),
     "shell.managedServerDismiss": () => ({ ok: true }),
+    "shell.managedReconnect": () => ({ ok: true }),
     "shell.managedSetAutostart": () => ({ ok: true }),
     "shell.managedUninstall": () => ({ ok: true }),
     "shell.managedRequestPermission": () => ({ ok: true }),

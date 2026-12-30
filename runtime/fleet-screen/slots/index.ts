@@ -498,6 +498,8 @@ export interface ManagedConsoleControls {
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+  /** Connect to a server over SSH again now, not at the next automatic try. Ends when the attempt does. Absent where the runtime keeps no such connection. */
+  readonly reconnect?: ((target: string) => Promise<void>) | null;
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
   /** Null where this runtime cannot install Consoles on servers or in distributions. */

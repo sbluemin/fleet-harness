@@ -197,6 +197,19 @@ describe.skipIf(process.platform === "win32")("SSH Consoles", () => {
     expect(fs.existsSync(path.join(slot(), "console.lock"))).toBe(true);
   });
 
+  it("connects again at once when the person asks, even after a refusal it does not retry on its own", async () => {
+    publish();
+    server.say("refusal", "dev@build-box: Permission denied (publickey).\n");
+    await expect(manager.reconnect("one")).rejects.toThrow("ssh_auth");
+    host.keep("build-box");
+    server.say("refusal", null);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.isOpen("build-box")).toBe(false);
+    await manager.reconnect("one");
+    expect(host.isOpen("build-box")).toBe(true);
+    expect((await manager.list())[0]).toMatchObject({ lifecycle: "running", identityProven: true });
+  });
+
   it("stops the Console and deletes only what Desktop installed when it is uninstalled", async () => {
     publish();
     fs.writeFileSync(path.join(runtime(), "start-console.sh"), "");

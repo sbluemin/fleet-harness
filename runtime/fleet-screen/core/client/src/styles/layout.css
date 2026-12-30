@@ -120,6 +120,47 @@
   cursor: pointer;
 }
 
+/* 대화 하나의 끊김. 상대 이름표나 휴대폰의 윗줄 바로 아래에 뜬다. 떠 있는 동안 곁의 본문은 그만큼 위를 더 비워 첫 줄이 가리지 않는다. */
+.companion-chat-body:has(> .conversation-link-band) { --conversation-link-top: var(--conversation-overlay-top); }
+.mobile-conv-pane-wrap:has(> .conversation-link-band) { --conversation-link-top: var(--m-chrome-top); }
+.companion-chat-body > .conversation-link-band ~ * { --conversation-overlay-top: calc(var(--conversation-link-top) + 40px); }
+.mobile-conv-pane-wrap > .conversation-link-band ~ * { --m-chrome-top: calc(var(--conversation-link-top) + 40px); }
+
+.conversation-link-band {
+  position: absolute;
+  top: calc(var(--conversation-link-top) + var(--space-1));
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-4));
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.conversation-link-band button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.conversation-link-band button:hover { background: var(--wash-hover); }
+.conversation-link-band button:disabled { color: var(--text-tertiary); cursor: default; }
+
 .console-link-banner button:hover,
 .console-link-banner button:focus-visible,
 .right-rail-stale-veil button:hover,

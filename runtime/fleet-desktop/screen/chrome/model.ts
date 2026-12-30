@@ -259,6 +259,8 @@ export interface AddressBarModel {
   readonly closeLabel: string;
   readonly viewBadge: string | null;
   readonly viewPlace: string | null;
+  /** Whose window this is. The view mark already names the place, so only one of the two shows. */
+  readonly machineName: string | null;
   readonly spaceId: string;
   readonly spaceKind: "commodore" | "default";
   readonly spaceDisplayName: string;
@@ -317,6 +319,7 @@ export interface AddressBarOverflowInput {
   readonly trailingPx: number;
   readonly showNav: boolean;
   readonly showClose: boolean;
+  /** True when a text mark (the view mark or the machine name) shares the row. */
   readonly showViewMark: boolean;
   /** Extra horizontal budget reserved for inline status chips (e.g. viewport chip). */
   readonly extraChipPx?: number;
@@ -567,6 +570,7 @@ export function deriveAddressBarModel(
     closeLabel: viewing ? t(state.viewOnly?.control ? "remote.close" : "viewOnly.close") : t("close"),
     viewBadge: state.viewOnly ? (state.viewOnly.control ? t("remote.badge") : t("viewOnly")) : null,
     viewPlace: state.viewOnly ? state.viewOnly.place : null,
+    machineName: state.viewOnly ? null : state.machineName ?? null,
     spaceId: state.spaceId,
     spaceKind: space?.kind ?? "default",
     spaceDisplayName: name,

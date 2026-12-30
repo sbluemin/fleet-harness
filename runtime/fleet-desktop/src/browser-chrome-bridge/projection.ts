@@ -93,6 +93,8 @@ export interface ChromeSnapshotProjectionInput {
   readonly viewerQuality?: ViewerCaptureQuality;
   /** Server identity metadata used exclusively for redaction checks. */
   readonly serverIdentity?: ChromeServerIdentityRedaction | null;
+  /** Machine name for the window title and the address bar (null while there is only one machine). */
+  readonly machineName?: string | null;
   readonly translate?: (lang: ChromeLang) => ChromeBridgeTranslator;
 }
 
@@ -666,6 +668,10 @@ export function projectChromeSnapshot(input: ChromeSnapshotProjectionInput): Chr
       : null;
 
   const control = chromeControlFor(chrome, input.spaceId, viewOnly, z);
+  // A machine of this fleet carries the name the person gave it. Another fleet's default name can be its address.
+  const machineName = input.viewerSnapshot
+    ? sanitizeExecutionHostLabel(input.machineName, input.serverIdentity)
+    : input.machineName?.trim() || null;
 
   return {
     surface: {
@@ -703,5 +709,6 @@ export function projectChromeSnapshot(input: ChromeSnapshotProjectionInput): Chr
     passwordPrompt: localPasswords.passwordPrompt,
     passwordPicker: localPasswords.passwordPicker,
     viewOnly,
+    ...(machineName ? { machineName } : {}),
   };
 }

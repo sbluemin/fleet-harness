@@ -134,6 +134,7 @@ export interface ManagedSshPort extends ManagedWslPort, ManagedSetupPort {
   readonly trust: (address: string, fingerprint: string) => Promise<void>;
   readonly setAutostart: (key: string, on: boolean) => Promise<boolean | null>;
   readonly uninstall: (key: string) => Promise<void>;
+  readonly reconnect: (key: string) => Promise<void>;
 }
 
 export function createManagedSshPort(manager: SshConsoleManager, readCandidates: () => readonly { readonly address: string; readonly detail: string | null }[]): ManagedSshPort {
@@ -150,6 +151,7 @@ export function createManagedSshPort(manager: SshConsoleManager, readCandidates:
     trust: (address, fingerprint) => manager.trust(address, fingerprint),
     setAutostart: (key, on) => manager.setAutostart(key, on),
     uninstall: (key) => manager.uninstall(key),
+    reconnect: (key) => manager.reconnect(key),
   };
 }
 
@@ -226,6 +228,8 @@ export interface ManagedLifecycleBridge {
   setAutostart(target: string, on: boolean): Promise<ManagedRunResult>;
   /** 서버에 설치한 것까지 지운다. 목록에서만 빼는 것은 `remove`다. */
   uninstall(target: string): Promise<ManagedRunResult>;
+  /** `shell.managedReconnect` 처리기. 사람이 누르면 다음 자동 시도를 기다리지 않고 SSH를 다시 잇는다. */
+  reconnect(target: string): Promise<ManagedRunResult>;
   /** `shell.managedTakeOver` 처리기. */
   takeOver(target: string): Promise<ManagedRunResult>;
   /** `shell.managedMaintenance` 처리기. */
@@ -893,6 +897,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     if (await deps.managedSsh!.setAutostart(key, on) !== on) throw new Error("autostart_unavailable");
   });
   const uninstall = (target: string): Promise<ManagedRunResult> => runOnServer(target, "uninstall", (key) => deps.managedSsh!.uninstall(key));
+  const reconnect = async (target: string): Promise<ManagedRunResult> => {
+    const result = await runOnServer(target, "reconnect", (key) => deps.managedSsh!.reconnect(key));
+    if (result.ok) emitWakeSafe({ reason: "online", id: target });
+    return result;
+  };
 
   const openLogsFolder = async (target?: string): Promise<{ readonly ok: true }> => {
     if (disposed) return { ok: true };
@@ -917,6 +926,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     sshTrust,
     setAutostart,
     uninstall,
+    reconnect,
     takeOver,
     maintenance,
     remove,

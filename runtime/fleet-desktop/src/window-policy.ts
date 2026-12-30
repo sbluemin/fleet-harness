@@ -25,6 +25,12 @@ export interface SecureWindowOptions {
 
 const DESKTOP_WINDOW_TITLE = "Fleet Console";
 
+/** 독립 브라우저 창의 제목. 창 목록에서 잘려도 어느 머신인지 남도록 이름을 앞에 둔다. */
+export function browserWindowTitle(lang: "ko" | "en", machineName?: string | null): string {
+  const browser = lang === "ko" ? "플릿 브라우저" : "Fleet Browser";
+  return machineName ? `${machineName} · ${browser}` : browser;
+}
+
 /** 대화 다크의 `--canvas-abyss`(#121212). 사용자 테마를 모를 때의 창 바탕이며 Windows 캡션 버튼 오버레이와 같은 색이다. */
 export const CANVAS_FAR_BACKGROUND_COLOR = "#121212";
 /**
@@ -133,9 +139,9 @@ function secureShellWindowOptions(options: SecureWindowOptions): BaseWindowConst
 export function createSecureShellWindow(
   BaseWindowCtor: typeof BaseWindow,
   WebContentsViewCtor: typeof WebContentsView,
-  options: SecureWindowOptions,
+  options: SecureWindowOptions & { readonly title: string },
 ): DesktopShellWindow {
-  const base = new BaseWindowCtor(secureShellWindowOptions(options));
+  const base = new BaseWindowCtor({ ...secureShellWindowOptions(options), title: options.title });
   keepWindowEnabled(base, options.platform);
   const consoleView = new WebContentsViewCtor({
     webPreferences: {
