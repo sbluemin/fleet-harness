@@ -187,6 +187,7 @@ export function isValidRemoteBindHost(value: unknown): value is string {
  * Objective 브라우저 설정. `defaultProfile` 은 새 Objective 의 브라우저가 처음 열릴 때 쓰는 세션 —
  * `null`(없음)이면 임시 세션, 문자열이면 그 이름의 영속 프로필이다. 공장 기본은 임시다: 에이전트가 모는
  * 브라우저라 로그인이 저절로 남으면 안 되고, 남기기로 한 것은 사람의 선택이어야 한다.
+ * SSH·WSL 머신의 Console 에서는 본체의 값을 Desktop 이 맞춰 준다.
  */
 export interface ConsoleBrowserSettings {
   readonly defaultProfile?: string | null;

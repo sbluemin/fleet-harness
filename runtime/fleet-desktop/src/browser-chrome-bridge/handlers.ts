@@ -728,7 +728,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
 
     async setProfile(args, caller) {
       const surface = authorize("setProfile", args.surface, caller);
-      if (surface.kind === "view-only") return;
+      if (surface.kind === "view-only" || surface.profileFollowsHome?.()) return;
       const result = await runObjectivePost<{ defaultProfile?: string | null }>(surface, "profile", {
         profile: args.profile,
       });
@@ -745,7 +745,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
 
     async setDefaultProfile(args, caller) {
       const surface = authorize("setDefaultProfile", args.surface, caller);
-      if (surface.kind === "view-only" || !surface.fetchConsole) return;
+      if (surface.kind === "view-only" || !surface.fetchConsole || surface.profileFollowsHome?.()) return;
       const t = getTranslator();
       try {
         const response = await surface.fetchConsole("/api/v1/browser/default-profile", {

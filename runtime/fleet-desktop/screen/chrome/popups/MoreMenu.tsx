@@ -364,7 +364,18 @@ export function MoreMenu({
             <div className="fc-menu-sep" role="separator" />
             <div className="fc-menu-label">{t("menu.session")}</div>
 
-            {([null, PERSISTENT_PROFILE] as const).map((value) => {
+            {state.profileFollowsHome && (
+              <div className="fc-menu-item" role="menuitem" aria-disabled="true">
+                <span className="fc-menu-glyph">
+                  {chrome?.profile ? <ProfileGlyph /> : <EphemeralGlyph />}
+                </span>
+                <span className="fc-menu-body">
+                  <strong>{t(chrome?.profile ? "profile.persistent" : "profile.ephemeral")}</strong>
+                  <span className="fc-help">{t("profile.followsHome")}</span>
+                </span>
+              </div>
+            )}
+            {!state.profileFollowsHome && ([null, PERSISTENT_PROFILE] as const).map((value) => {
               const checked = (chrome?.profile ?? null) === value;
               const isDefault = (chrome?.defaultProfile ?? null) === value;
               const choose = (): void => {

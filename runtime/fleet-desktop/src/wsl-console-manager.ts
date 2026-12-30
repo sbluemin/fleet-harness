@@ -147,6 +147,8 @@ export interface WslConsoleManagerOptions {
   readonly extraEnvironment?: Readonly<Record<string, string>>;
   readonly log: { info(message: string): void; error(message: string): void };
   readonly onChange?: () => void;
+  /** A registration left the list for good, after the list was saved. Gets the key its managed connection was hosted under. */
+  readonly onForget?: (connectionKey: string) => void;
   readonly probeTimeoutMs?: number;
   readonly startTimeoutMs?: number;
   readonly stopTimeoutMs?: number;
@@ -603,6 +605,7 @@ if [ -d "$HOME/${this.options.fleetDirectory}/desktop/runtime" ]; then if ${this
     this.runningFailures.delete(key);
     this.invalidateVersions(key);
     this.save();
+    this.options.onForget?.(this.connectionKey(key));
   }
 
   async start(key: string): Promise<string> {

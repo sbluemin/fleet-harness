@@ -346,7 +346,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       }
       if (action === "profile") {
         if (body.profile !== null && typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }
-        return reply(res, 200, await browserService.setProfile(objectiveId, body.profile));
+        return reply(res, 200, await browserService.setProfile(objectiveId, body.profile, { whenIdle: body.whenIdle === true }));
       }
       if (action === "clear-profile") {
         if (typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }

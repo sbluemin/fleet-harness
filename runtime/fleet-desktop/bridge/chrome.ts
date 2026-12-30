@@ -300,6 +300,8 @@ export interface ChromeSnapshot {
   readonly suggest: ChromeSuggestSettings | null;
   readonly captureAvailable: boolean;
   readonly importUnavailable: boolean;
+  /** Present for a browser on an SSH or WSL machine: whether it keeps sign-ins follows this computer's setting. */
+  readonly profileFollowsHome?: true;
   readonly draft: string | null;
   readonly control: ChromeControl | null;
   readonly pageDialogFocus?: number;

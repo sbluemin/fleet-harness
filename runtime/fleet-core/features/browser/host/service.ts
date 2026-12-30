@@ -4614,11 +4614,12 @@ export class BrowserService {
    *
    * 세션은 살아 있는 뷰에 바꿔 끼울 수 없으므로 열린 탭을 닫고 컨텍스트를 새로 만든다. 사람에게는 화면이
    * 비워지는 일이라 패널이 먼저 확인을 받는다. 프로필의 디스크 저장소는 그대로 남는다.
+   * `whenIdle` 은 Desktop 이 본체의 저장 설정을 맞출 때 쓴다 — 탭이 열려 있거나 열리는 중이면 아무것도 바꾸지 않는다.
    */
-  async setProfile(objectiveId: string, profile: string | null): Promise<BrowserObjectiveState> {
+  async setProfile(objectiveId: string, profile: string | null, options: { readonly whenIdle?: boolean } = {}): Promise<BrowserObjectiveState> {
     if (profile !== null && profile !== DESKTOP_BROWSER_DEFAULT_PROFILE) throw new BrowserPolicyError("browser_profile_unknown", "That browser profile does not exist.");
     const op = this.objectiveRecord(objectiveId);
-    if (op.profile === profile) return this.state(objectiveId);
+    if (op.profile === profile || (options.whenIdle && (op.tabs.size > 0 || op.pendingTabs > 0))) return this.state(objectiveId);
     await this.resetContext(op);
     op.profile = profile;
     this.deps.log(`${objectiveId} browser session is now ${profile ?? "ephemeral"}`);

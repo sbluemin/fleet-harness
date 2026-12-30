@@ -31,17 +31,17 @@ describe("browser profile history storage boundary", () => {
       expect(fs.readdirSync(root).sort()).toEqual(["chrome"]);
       const browserRoot = path.join(root, "browser-profiles");
       const storage = createBrowserHistoryStorage(browserRoot);
-      const initial = storage.command({ action: "read", browserProfile: "default" });
+      const initial = storage.command({ action: "read" }, "default");
       const data = JSON.stringify({ version: 1, entries, icons: { fixture: { type: "image/png", body: "aWNvbg==" } } });
-      storage.command({ action: "write", browserProfile: "default", data, revision: initial.revision });
-      expect(createBrowserHistoryStorage(browserRoot).command({ action: "read", browserProfile: "default" }).data).toBe(data);
-      expect(() => storage.command({ action: "write", browserProfile: "default", data: "stale", revision: initial.revision })).toThrow("browser_history_changed");
-      expect(() => storage.command({ action: "read", browserProfile: "../chrome" })).toThrow("browser_profile_invalid");
+      storage.command({ action: "write", data, revision: initial.revision }, "default");
+      expect(createBrowserHistoryStorage(browserRoot).command({ action: "read" }, "default").data).toBe(data);
+      expect(() => storage.command({ action: "write", data: "stale", revision: initial.revision }, "default")).toThrow("browser_history_changed");
+      expect(() => storage.command({ action: "read" }, "../chrome")).toThrow("browser_profile_invalid");
       fs.symlinkSync(chrome, path.join(browserRoot, "linked"), "dir");
-      expect(() => storage.command({ action: "read", browserProfile: "linked" })).toThrow("browser_profile_invalid");
+      expect(() => storage.command({ action: "read" }, "linked")).toThrow("browser_profile_invalid");
       storage.clear("default");
       expect(fs.existsSync(path.join(browserRoot, "default", "fleet-history.json"))).toBe(false);
-      expect(storage.command({ action: "read", browserProfile: "default" }).data).toBeNull();
+      expect(storage.command({ action: "read" }, "default").data).toBeNull();
     } finally { source?.close(); fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
