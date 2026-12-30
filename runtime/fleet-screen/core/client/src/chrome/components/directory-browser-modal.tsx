@@ -13,7 +13,9 @@ import { FailureNotice } from "../../../../../features/execution/client/componen
 import { ApiError, listTheaterFolders, type TheaterFolderListResponse } from "../../integration/api.js";
 import { describeTheaterFolderFailure } from "../../integration/failure-notices.js";
 import { useT } from "../../i18n/index.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { useShownMachineLabel } from "../../runtime/machine-label.js";
+import { useMachine } from "../../runtime/machine-scope.js";
+import type { ServerStore } from "../../runtime/server-store.js";
 
 interface DirectoryBrowserModalProps {
   readonly open: boolean;
@@ -29,15 +31,16 @@ interface BreadcrumbSegment {
 
 const LIST_ID = "directory-browser-sectors";
 
-/** `ServerScope`가 가리키는 머신의 폴더를 보인다. 밖에서는 화면의 서버다. */
-export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBrowserModalProps) {
+/** 가장 가까운 `MachineScope`의 머신에서 폴더를 고른다. 머신이 둘 이상이면 어느 머신인지 적는다. */
+export function DirectoryBrowserModal({ open, ...props }: DirectoryBrowserModalProps) {
+  const server = useMachine();
+  return open ? <DirectoryBrowserDialog key={server?.id} server={server} {...props} /> : null;
+}
+
+function DirectoryBrowserDialog({ server, onCancel, onConfirm }: Omit<DirectoryBrowserModalProps, "open"> & { readonly server: ServerStore | null }) {
   const t = useT();
   const layerId = usePopupLayerId();
-  const server = useOptionalActiveServerStore();
-  const activeServerKey = server?.id ?? "__standalone__";
-  const activeServerKeyRef = useRef(activeServerKey);
-  activeServerKeyRef.current = activeServerKey;
-  const [trackedKey, setTrackedKey] = useState(activeServerKey);
+  const machine = useShownMachineLabel(server);
   const [listing, setListing] = useState<TheaterFolderListResponse | null>(null);
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   // 서버가 보낸 거절 코드를 그대로 담는다. 화면에 나가기 전에 문장으로 옮겨지므로, 여기에
@@ -48,16 +51,7 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBr
   const [jumpPath, setJumpPath] = useState("");
   const [courseScrolledLeft, setCourseScrolledLeft] = useState(false);
   const [highlight, setHighlight] = useState(0);
-  if (trackedKey !== activeServerKey) {
-    setTrackedKey(activeServerKey);
-    setListing(null);
-    setLoadingPath(null);
-    setFailureCode(null);
-    setQuery("");
-    setEditingPath(false);
-    setJumpPath("");
-    setHighlight(0);
-  }
+  const abortRef = useRef<AbortController | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const jumpInputRef = useRef<HTMLInputElement | null>(null);
@@ -65,56 +59,50 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBr
   const listRef = useRef<HTMLDivElement | null>(null);
 
   // 디렉터리 한 레벨을 정찰해 목록으로 받는다. 진입/상위이동/breadcrumb 점프가 모두 이 경로를 탄다.
-  const loadPath = async (path: string | null, signal?: AbortSignal) => {
-    const originKey = activeServerKeyRef.current;
+  const loadPath = async (path: string | null) => {
+    const signal = abortRef.current?.signal;
     setLoadingPath(path);
     setFailureCode(null);
     setQuery("");
     setHighlight(0);
     try {
       const next = await listTheaterFolders(path, signal, server);
-      if (activeServerKeyRef.current !== originKey) return;
+      if (signal?.aborted) return;
       setListing(next);
       setEditingPath(false);
       setJumpPath("");
     } catch (loadError) {
-      if (loadError instanceof DOMException && loadError.name === "AbortError") return;
-      if (activeServerKeyRef.current !== originKey) return;
+      if (signal?.aborted) return;
       // ApiError.message는 서버가 실어 보낸 거절 코드다. 코드가 아닌 예외는 이 매핑이
       // 아는 어휘가 아니므로 일반 문장으로 떨어뜨린다.
       setFailureCode(loadError instanceof ApiError ? loadError.message : "");
     } finally {
-      if (activeServerKeyRef.current === originKey) setLoadingPath(null);
+      if (!signal?.aborted) setLoadingPath(null);
     }
   };
 
-  // 모달이 열리는 순간(또는 서버 전환 시) 홈 디렉터리부터 정찰을 시작한다. 닫히면 abort.
+  // 모달이 열리는 순간 홈 디렉터리부터 정찰을 시작한다. 닫히면 abort.
   useEffect(() => {
-    if (!open) {
-      setEditingPath(false);
-      setJumpPath("");
-      return;
-    }
     const controller = new AbortController();
-    void loadPath(null, controller.signal);
+    abortRef.current = controller;
+    void loadPath(null);
     return () => controller.abort();
-    // loadPath는 매 렌더 새로 만들어지지만 open/서버 전이에서만 트리거하면 충분하다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeServerKey]);
+  }, []);
 
   // 경로 편집 모드가 아니면 필터 입력에 포커스를 둬 곧바로 타이핑 검색이 가능하게 한다.
   useEffect(() => {
-    if (open && !editingPath) filterRef.current?.focus();
-  }, [open, listing?.path, editingPath]);
+    if (!editingPath) filterRef.current?.focus();
+  }, [listing?.path, editingPath]);
 
   // 경로 직접 입력을 열면 현재 경로를 선택 상태로 채워 붙여넣기·수정 둘 다 바로 하게 한다.
   useEffect(() => {
-    if (!open || !editingPath) return;
+    if (!editingPath) return;
     const input = jumpInputRef.current;
     if (!input) return;
     input.focus();
     input.select();
-  }, [open, editingPath]);
+  }, [editingPath]);
 
   const entries = listing?.entries ?? [];
   const filtered = useMemo(() => {
@@ -168,7 +156,7 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBr
   }, [editingPath, onCancel, query]);
 
   usePopupDismiss({
-    open,
+    open: true,
     layerId,
     surfaceRef: cardRef,
     outsidePolicy: "topmost",
@@ -176,15 +164,13 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBr
   });
 
   usePopupFocus({
-    open,
+    open: true,
     layerId,
     containerRef: cardRef,
     initialFocusRef: filterRef,
     trapTab: true,
     restoreFocus: true,
   });
-
-  if (!open) return null;
 
   const currentPath = listing?.path ?? null;
   const targetParts = currentPath ? splitTargetPath(currentPath) : null;
@@ -262,7 +248,7 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBr
         >
           <div className="directory-browser-top">
             <header className="directory-browser-header">
-              <h2>{t("chrome.directoryBrowser.title")}</h2>
+              <h2>{t("chrome.directoryBrowser.title")}{machine ? <small className="directory-browser-machine">{machine}</small> : null}</h2>
               <button type="button" className="directory-browser-close" onClick={onCancel} aria-label={t("common.close")}>×</button>
             </header>
 

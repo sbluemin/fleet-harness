@@ -17,8 +17,6 @@ import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
 } from "../../../core/client/src/runtime/screen-runtime.js";
-import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import {
   getConversationStageLeft,
   getConversationStageWidth,
@@ -276,6 +274,7 @@ interface ObjectiveDetailReturnContext {
   readonly onReturn: () => void;
 }
 let detailReturnContext: ObjectiveDetailReturnContext | null = null;
+/** 사령관 id는 함대에서 하나뿐이라, 다른 머신의 사령관을 보고 와도 그대로 남는다. */
 const commodoreData = new Map<string, CommodoreObjectiveData>();
 const snapshotCache = new Map<string, CommodoreObjectivePanelSnapshot>();
 const listeners = new Set<() => void>();
@@ -454,34 +453,6 @@ function pruneCommodore(commodoreId: string): boolean {
   return deleted;
 }
 
-function resetServerScopedState(): void {
-  detailReturnContext = null;
-  const hadData = commodoreData.size > 0;
-  const hadEphemeral =
-    sharedUi.drawerOpen
-    || sharedUi.sessionDockedFallback !== null;
-  const hadCommanderEphemeral =
-    commanderUi.drawerOpen || commanderUi.detailFocus !== null;
-  if (!hadData && !hadEphemeral && !hadCommanderEphemeral) return;
-  commodoreData.clear();
-  snapshotCache.clear();
-  if (hadEphemeral) {
-    sharedUi = {
-      ...sharedUi,
-      drawerOpen: false,
-      sessionDockedFallback: null,
-    };
-  }
-  if (hadCommanderEphemeral) {
-    commanderUi = {
-      ...commanderUi,
-      drawerOpen: false,
-      detailFocus: null,
-    };
-  }
-  emit();
-}
-
 subscribeCommodorePruned((commodoreId) => {
   if (pruneCommodore(commodoreId)) emit();
 });
@@ -493,14 +464,6 @@ subscribeCommodoreLifecycle((event) => {
     if (pruneCommodore(theaterId)) changed = true;
   }
   if (changed) emit();
-});
-
-subscribeActiveServer((_store, reason) => {
-  if (reason === "switch") resetServerScopedState();
-}, { immediate: false });
-
-registerConnectionSwitchReset("commodore:objective-panel", () => {
-  resetServerScopedState();
 });
 
 /** 진행 중 지휘관 세션 판정 — `commodore-context-rail.tsx`와 동일한 조건을 공유한다. */

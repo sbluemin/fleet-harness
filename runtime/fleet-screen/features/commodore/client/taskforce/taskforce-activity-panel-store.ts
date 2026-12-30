@@ -7,8 +7,6 @@ import {
   getOptionalScreenStorage,
   subscribeScreenRuntimeHost,
 } from "../../../../core/client/src/runtime/screen-runtime.js";
-import { subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import { subscribeTaskforceRemoved } from "./state.js";
 
 export type TaskforceActivityFilter = "all" | "waiting" | "active" | "done";
@@ -116,48 +114,14 @@ function updateSharedUi(updater: (current: TaskforceActivitySharedUi) => Taskfor
   emit();
 }
 
-function resetServerScopedState(): void {
-  const hadPerRoom =
-    expandedByTaskforce.size > 0
-    || completedExpandedByTaskforce.size > 0
-    || searchCompletedOverridesByTaskforce.size > 0;
-  const hadEphemeral =
-    sharedUi.drawerOpen
-    || sharedUi.searchQuery !== ""
-    || sharedUi.filter !== "all"
-    || sharedUi.filterOpen;
-  if (!hadPerRoom && !hadEphemeral) return;
-  expandedByTaskforce.clear();
-  completedExpandedByTaskforce.clear();
-  searchCompletedOverridesByTaskforce.clear();
-  snapshotCache.clear();
-  if (hadEphemeral) {
-    sharedUi = {
-      ...sharedUi,
-      drawerOpen: false,
-      searchQuery: "",
-      filter: "all",
-      filterOpen: false,
-    };
-  }
-  emit();
-}
-
-subscribeTaskforceRemoved((taskforceId) => {
+subscribeTaskforceRemoved((taskforceId, _server, movedTo) => {
+  if (movedTo) return;
   const removedExpanded = expandedByTaskforce.delete(taskforceId);
   const removedCompleted = completedExpandedByTaskforce.delete(taskforceId);
   const removedOverrides = searchCompletedOverridesByTaskforce.delete(taskforceId);
   if (!removedExpanded && !removedCompleted && !removedOverrides) return;
   snapshotCache.delete(taskforceId);
   emit();
-});
-
-subscribeActiveServer((_store, reason) => {
-  if (reason === "switch") resetServerScopedState();
-}, { immediate: false });
-
-registerConnectionSwitchReset("commodore:taskforce-activity-panel", () => {
-  resetServerScopedState();
 });
 
 export function subscribeTaskforceActivityPanel(listener: () => void): () => void {

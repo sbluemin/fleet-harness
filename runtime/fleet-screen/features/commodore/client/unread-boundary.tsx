@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import { getServerScrollMemory } from "../../../core/client/src/runtime/scroll-memory.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import "./unread-boundary.css";
 
 // 기존 스크롤 앵커와 presence에서 쓰던 키를 유지한다.
@@ -42,7 +41,7 @@ export function useUnreadBoundary({
   reveal: (entryId: string, align: "top", applied: () => void) => void;
   markRead: (seq: number) => void;
 }) {
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const server = useMachine();
   const key = `${server?.id ?? ""}\0${scrollKey}`;
   const [entry, setEntry] = useState<{ key: string; after: number | null } | null>(null);
   const first = readSeq === undefined ? undefined : replies.find((row) => row.seq > readSeq);

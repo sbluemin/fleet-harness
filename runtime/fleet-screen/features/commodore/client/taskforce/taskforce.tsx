@@ -18,8 +18,9 @@ import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
 import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
-import { commodoreSectionLabel } from "../commodore-list.js";
-import { canJoinRoomOn, otherServerOf, readRoomCommodores, type RoomCommodore, subscribeRoomCommodores, taskforceCreateServer, useFollowMembers, useOtherFaces, useRoomCommodores } from "./room-members.js";
+import { commodoreSectionLabel, serverOfCommodore } from "../commodore-list.js";
+import { readFleetTaskforces, useFleetTaskforces } from "./fleet-taskforces.js";
+import { canJoinRoomOn, readRoomCommodores, type RoomCommodore, subscribeRoomCommodores, taskforceCreateServer, useRoomCommodores } from "./room-members.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { readConversationDraft, saveConversationDraft } from "../conversation-draft.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
@@ -44,13 +45,13 @@ import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workbench/client/conversation/context-rail/mobile.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
+import { machineLabelOf } from "../../../../core/client/src/runtime/machine-label.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { refreshServerAttentionRoster } from "../../../../core/client/src/runtime/server-attention.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
-import { createServerBucket, getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { getFleetLead, getFleetMachines } from "../../../../core/client/src/runtime/fleet.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import {
   analyzeTaskforceSupersedes,
   computeReadCommodoreCountAtSeq,
@@ -67,7 +68,7 @@ import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
-import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, readTaskforces, subscribeTaskforceMoved, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { loadTaskforce, markTaskforceRead, mutateTaskforce, resumeTaskforce, TASKFORCE_ALREADY_RESUMED, readTaskforce, subscribeTaskforceMoved, subscribeTaskforceRemoved, subscribeTaskforces, taskforceServer, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
 import { taskforceAccent } from "./taskforce-accent.js";
 import { TaskforceStack } from "./taskforce-stack.js";
@@ -94,7 +95,7 @@ export interface TaskforceCreateRequestOptions {
   readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
   readonly appearance?: TaskforceCreateAppearance | undefined;
-  /** 먼저 고른 사령관이 사는 머신. 방이 놓일 콘솔을 여기서부터 정한다. 생략하면 화면의 서버다. */
+  /** 먼저 고른 사령관이 사는 머신. 방이 놓일 머신을 여기서부터 정한다. 생략하면 함대 대표다. */
   readonly server?: ServerStore | null | undefined;
 }
 
@@ -138,9 +139,9 @@ export function requestTaskforceCreate(
   }
   emit();
 }
-/** `server`는 그 방이 놓인 콘솔이다. 생략하면 화면의 서버다. */
-export function requestTaskforceDelete(id: string, { name = "", server }: { readonly name?: string; readonly server?: ServerStore | null } = {}): void {
-  deleteRequest = { id, name, server: server ?? getActiveServer() };
+/** `server`는 그 방이 놓인 머신이다. 여는 때 정하고 끝까지 그 머신에 보낸다. */
+export function requestTaskforceDelete(id: string, { name = "", server = taskforceServer(id) }: { readonly name?: string; readonly server?: ServerStore | null } = {}): void {
+  deleteRequest = { id, name, server };
   emit();
 }
 
@@ -161,8 +162,8 @@ const taskforceImageBuckets = createServerBucket<Map<string, TaskforceImagePaylo
   create: () => new Map(),
   dispose: (map) => { map.clear(); },
 });
-function clearTaskforceImagePayloads(taskforceId: string, server?: ServerStore | null): void {
-  const map = server !== undefined ? taskforceImageBuckets.peek(server) : taskforceImageBuckets.peek(getActiveServer());
+function clearTaskforceImagePayloads(taskforceId: string, server: ServerStore | null): void {
+  const map = taskforceImageBuckets.peek(server);
   if (!map) return;
   for (const [imageId, payload] of [...map]) {
     if (payload.taskforceId === taskforceId) map.delete(imageId);
@@ -179,9 +180,6 @@ subscribeTaskforceRemoved((taskforceId, server, movedTo) => {
 });
 subscribeCommodoreDraftsDisposed((disposedIds, server) => {
   for (const id of disposedIds) clearTaskforceImagePayloads(id, server);
-});
-registerConnectionSwitchReset("commodore:taskforce-image-payloads-unbound", () => {
-  taskforceImageBuckets.unbound.clear();
 });
 const fileToBase64 = (file: Blob): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -203,11 +201,11 @@ const taskforceAttachmentPort = (taskforceId: string, server: ServerStore | null
     if (dataBase64.length > 16 * 1024 * 1024) throw new Error("attachment_too_large");
     const id = crypto.randomUUID();
     const name = file instanceof File && file.name.trim() ? file.name : "pasted image";
-    taskforceImageBuckets.current(server ?? getActiveServer()).set(id, { taskforceId, name, mime, dataBase64 });
+    taskforceImageBuckets.of(server).set(id, { taskforceId, name, mime, dataBase64 });
     return { id };
   },
   discard: async (id: string) => {
-    taskforceImageBuckets.peek(server ?? getActiveServer())?.delete(id);
+    taskforceImageBuckets.peek(server)?.delete(id);
   },
 });
 const memberName = (id: string, language: string) => {
@@ -218,7 +216,7 @@ const memberName = (id: string, language: string) => {
 /** 고를 사령관. 머신이 여럿이면 사는 머신도 보인다. */
 const candidateOf = (row: RoomCommodore, language: string): MemberPickerCandidate => ({
   id: row.commodoreId, name: memberName(row.commodoreId, language),
-  ...(row.server ? { note: `${row.server.connection.label.get()}${row.away ? ` · ${taskforceT(language)("taskforce.away")}` : ""}` } : {}),
+  ...(row.server && getFleetMachines().length > 1 ? { note: `${machineLabelOf(row.server)}${row.away ? ` · ${taskforceT(language)("taskforce.away")}` : ""}` } : {}),
 });
 
 function DeleteDialog({ id, name: known, server, language, onClose }: { readonly id: string; readonly name: string; readonly server: ServerStore | null; readonly language: "ko" | "en"; readonly onClose: () => void }) {
@@ -287,9 +285,8 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
 }) {
   const language = useConsoleLocale(); const t = taskforceT(language);
   const fleetCommodores = useRoomCommodores();
-  // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
-  useOtherFaces(fleetCommodores.map((row) => row.commodoreId));
-  const [host] = useState(() => adapter ? null : taskforceCreateServer(server ?? undefined));
+  // 방이 놓일 머신은 대화 상자를 열 때 정한다.
+  const [host] = useState(() => adapter ? null : taskforceCreateServer(server ?? getFleetLead()));
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
   const avatar = (id: string) => person(id)?.avatar ?? <CommodoreAvatar commodoreId={id} state="idle" size={28} label="" decorative />;
@@ -341,9 +338,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
         const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined, host);
         if (state) {
           onClose();
-          // 옛 버전 머신의 방은 그 머신에 놓인다. 여는 쪽이 찾기 전에 그 머신으로 옮긴다.
-          if (server && host === server && server !== getActiveServer()) selectActiveServer(server);
-          if (onCreated) onCreated(state.id); else openTaskforce(state.id);
+          if (onCreated) onCreated(state.id); else openTaskforce(state.id, {}, host);
         }
       }
     } catch { setFailed(true); } finally { setBusy(false); }
@@ -414,7 +409,7 @@ export function TaskforceHost() {
   const mobile = destination.kind === "taskforce" ? destination.id : null;
   const viewMode = useViewMode().effective;
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const rows = useTaskforces();
+  const rows = useFleetTaskforces();
   const selection = useConversationSurface();
   const releaseMobileTaskforce = useCallback(() => {
     if (getMobileDestination().kind === "taskforce") setMobileDestination({ kind: "home" });
@@ -425,19 +420,18 @@ export function TaskforceHost() {
     releaseMobileTaskforce();
   }, [mobile, viewMode, releaseMobileTaskforce]);
   useEffect(() => {
-    // 보고 있던 방이 함대 콘솔로 옮겨지면 같은 자리에서 새 방을 이어 본다.
-    return subscribeTaskforceMoved((id, from) => {
-      if (getActiveServer() !== from) return;
+    // 보고 있던 방이 함대 대표로 옮겨지면 같은 자리에서 새 방을 이어 본다.
+    return subscribeTaskforceMoved((id, lead) => {
       const surface = getConversationSurface();
       const destination = getMobileDestination();
-      if ((surface?.surfaceId === SURFACE && idOf(surface.params) === id) || (destination.kind === "taskforce" && destination.id === id)) openTaskforce(id, { focusComposer: false });
+      if ((surface?.surfaceId === SURFACE && idOf(surface.params) === id) || (destination.kind === "taskforce" && destination.id === id)) openTaskforce(id, { focusComposer: false }, lead);
     });
   }, []);
   useEffect(() => {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
     if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
   }, [rows, selection, mobile, releaseMobileTaskforce]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <ServerScope server={deleting.server}><DeleteDialog key={deleting.id} {...deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /></ServerScope> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <MachineScope machine={deleting.server}><DeleteDialog key={deleting.id} {...deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /></MachineScope> : null}{mobile && viewMode === "mobile" ? <MachineScope machine={taskforceServer(mobile)}><TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /></MachineScope> : null}</>;
 }
 
 function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonly showMembers: boolean; readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
@@ -551,7 +545,7 @@ function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonl
 function useActionTargets(commodoreIds: readonly string[], language: string): (commodoreId: string | undefined, action: TaskforceAction) => ReturnType<typeof objectiveTarget> {
   const archive = useArchivedObjectiveTitles();
   const key = [...new Set(commodoreIds)].sort().join(",");
-  useEffect(() => { for (const commodoreId of key ? key.split(",") : []) loadFinishedObjectives(commodoreId, otherServerOf(commodoreId)); }, [key]);
+  useEffect(() => { for (const commodoreId of key ? key.split(",") : []) loadFinishedObjectives(commodoreId); }, [key]);
   const version = useSyncExternalStore(subscribeVersion, readVersion, readVersion);
   return useMemo(() => {
     const t = getCommodoreT(language === "ko" ? "ko" : "en");
@@ -559,7 +553,7 @@ function useActionTargets(commodoreIds: readonly string[], language: string): (c
     const indexOf = (commodoreId: string): CommodoreObjectiveIndex => {
       let index = indexes.get(commodoreId);
       if (!index) {
-        const server = otherServerOf(commodoreId);
+        const server = serverOfCommodore(commodoreId);
         const board = readTheater(commodoreId, server);
         index = {
           live: board.objectives,
@@ -765,9 +759,8 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
   const cursor = useTaskforceCursor(id);
   const commodores = useRoomCommodores();
-  useFollowMembers(state?.members ?? []);
   const book = useAvatarBook();
-  const activeServer = useOptionalActiveServerStore();
+  const server = useMachine();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [failure, setFailure] = useState<boolean | "resumed">(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
   const [supersedesSeq, setSupersedesSeq] = useState<number | null>(null);
@@ -781,7 +774,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   }, []);
   // 새로고침으로 방에 바로 들어오면 첫 읽기가 연결 준비보다 앞설 수 있다.
   const listed = useTaskforces().some((room) => room.id === id);
-  useEffect(() => { void loadTaskforce(id); }, [id, listed]);
+  useEffect(() => { void loadTaskforce(id, false, server); }, [id, listed, server]);
   const bySeq = useMemo(() => new Map(entries.map((entry) => [entry.seq, entry])), [entries]);
   const supersedes = useMemo(() => analyzeTaskforceSupersedes(entries), [entries]);
   const unreadCount = useMemo(
@@ -800,7 +793,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const { boundary: boundaryEntry, scheduleMeasureRead } = useUnreadBoundary({
     rootRef, scrollKey: `surface-chat:${SURFACE}:${id}`, loaded: snapshot.loaded, replies,
     readSeq: cursor?.seq, unread: unreadCount > 0, explicitTarget: !!request, reveal: requestReveal,
-    markRead: (seq) => markTaskforceRead(id, seq, computeReadCommodoreCountAtSeq(entries, state?.counts?.commodore ?? 0, seq), activeServer),
+    markRead: (seq) => markTaskforceRead(id, seq, computeReadCommodoreCountAtSeq(entries, state?.counts?.commodore ?? 0, seq), server),
   });
   // 방을 다시 열 때 이미 버킷에 있던 줄은 원장 과거 페이지와 마찬가지로 정착 상태로 그린다.
   const [lastSeenSeq] = useState(() => entries.at(-1)?.seq ?? -1);
@@ -844,7 +837,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     }
     if (snapshot.hasMore) {
       setPendingJumpSeq(targetSeq);
-      void loadTaskforce(id, true);
+      void loadTaskforce(id, true, server);
     }
   }, [bySeq, id, requestReveal, snapshot.hasMore, expandReply]);
 
@@ -859,7 +852,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     }
     const earliestSeq = entries[0]?.seq ?? Infinity;
     if (snapshot.hasMore && earliestSeq > pendingJumpSeq) {
-      void loadTaskforce(id, true);
+      void loadTaskforce(id, true, server);
     } else {
       setPendingJumpSeq(null);
     }
@@ -1054,7 +1047,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
     if (busy || !state?.chain.paused) return;
     setBusy(true);
     setFailure(false);
-    try { await resumeTaskforce(state); }
+    try { await resumeTaskforce(state, server); }
     catch (error) { setFailure(error instanceof Error && error.message === TASKFORCE_ALREADY_RESUMED ? "resumed" : true); }
     finally { setBusy(false); }
   };
@@ -1126,7 +1119,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   };
   const cards = state?.chain.paused ? <TaskforcePause chain={state.chain} language={language} memberName={memberName} busy={busy} onResume={resume} /> : null;
   const emptyWorking = useMemo<readonly ConversationSpeaker[]>(() => [], []);
-  const port = useMemo(() => taskforceAttachmentPort(id, activeServer), [id, activeServer]);
+  const port = useMemo(() => taskforceAttachmentPort(id, server), [id, server]);
   const composerT = getCommodoreT(language);
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
   const composerPlaceholder = state ? state.members.map((memberId) => memberName(memberId, language)).join(" · ") : "";
@@ -1183,7 +1176,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
         contextReferences.push({ kind: "plugin", id: reference.id, label: reference.label ?? reference.id });
         if (contextReferences.length >= MAX_COMPOSER_CONTEXT_REFERENCES) break;
       }
-      const payloads = taskforceImageBuckets.current(activeServer ?? getActiveServer());
+      const payloads = taskforceImageBuckets.of(server);
       const images = attachmentIds.flatMap((imageId) => {
         const payload = payloads.get(imageId);
         return payload ? [{ name: payload.name, mime: payload.mime as "image/png" | "image/jpeg" | "image/gif" | "image/webp", dataBase64: payload.dataBase64 }] : [];
@@ -1211,13 +1204,13 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
         ...(images.length ? { images } : {}),
       }, (entry) => {
         if (entry.speaker.kind === "person") receipt = { entryId: String(entry.seq) };
-      }, clientSendId);
+      }, clientSendId, server);
       setSupersedesSeq(null);
       for (const imageId of attachmentIds) payloads.delete(imageId);
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div ref={rootRef} className="taskforce-conversation" style={taskforceAccent} data-chat-width={chatWidth}>{Conversation ? <Conversation inheritAccent presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div ref={rootRef} className="taskforce-conversation" style={taskforceAccent} data-chat-width={chatWidth}>{Conversation ? <Conversation inheritAccent presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true, server).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
@@ -1258,18 +1251,18 @@ export interface TaskforceDetailsProps {
 }
 export function TaskforceDetails({ id, tab, language, onOpenCommodore }: TaskforceDetailsProps) {
   const t = taskforceT(language); const snapshot = useTaskforce(id); const { state, judging } = snapshot;
-  const commodores = useRoomCommodores(); useOtherFaces(commodores.map((row) => row.commodoreId)); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
+  const server = useMachine(); const commodores = useRoomCommodores(); const [topic, setTopic] = useState(""); const [editingTopic, setEditingTopic] = useState(false); const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false); const [removing, setRemoving] = useState<string | null>(null); const [adding, setAdding] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (tab === "settings") { setAdding(false); setRemoving(null); }
   }, [tab]);
   const topicBase = useRef(""); const topicPreview = useRef<HTMLButtonElement>(null);
   const closeTopic = () => { setEditingTopic(false); window.requestAnimationFrame(() => topicPreview.current?.focus({ preventScroll: true })); };
-  useEffect(() => { void loadTaskforce(id); }, [id]);
+  useEffect(() => { void loadTaskforce(id, false, server); }, [id, server]);
   useEffect(() => { const before = topicBase.current; const next = state?.topic ?? ""; topicBase.current = next; setTopic((current) => current === before ? next : current); }, [state?.topic]);
   const run = async (route: "update" | "addMembers" | "removeMembers", body: object = {}) => {
     if (busy) return; setBusy(true); setFailed(false);
-    try { await mutateTaskforce(route, { taskforceId: id, ...body }); if (route === "update" && "topic" in body) closeTopic(); setRemoving(null); }
+    try { await mutateTaskforce(route, { taskforceId: id, ...body }, undefined, undefined, server); if (route === "update" && "topic" in body) closeTopic(); setRemoving(null); }
     catch { setFailed(true); } finally { setBusy(false); }
   };
   if (!state) return <p>{t("taskforce.loading")}</p>;
@@ -1277,10 +1270,10 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
     <div className="taskforce-overview">
       {tab === "members" && editingTopic ? <span className="taskforce-editing-topic">{t("taskforce.editingTopic")}</span> : null}
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}
-      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member} data-away={commodores.find((row) => row.commodoreId === member)?.away || undefined}><button type="button" className="taskforce-member-open" aria-label={t("taskforce.activity.openCommodore", { name: memberName(member, language) })} onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong>{onOpenCommodore ? <span className="taskforce-member-chat">{t("taskforce.chat")}<MobileIcon name="right" size={16} /></span> : null}</button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId) && canJoinRoomOn(getActiveServer(), row)).map((row) => candidateOf(row, language))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
+      {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member} data-away={commodores.find((row) => row.commodoreId === member)?.away || undefined}><button type="button" className="taskforce-member-open" aria-label={t("taskforce.activity.openCommodore", { name: memberName(member, language) })} onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong>{onOpenCommodore ? <span className="taskforce-member-chat">{t("taskforce.chat")}<MobileIcon name="right" size={16} /></span> : null}</button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId) && canJoinRoomOn(server, row)).map((row) => candidateOf(row, language))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
       {tab !== "members" ? <TaskforceChainLimitRow value={state.chain.limit} language={language} onChange={(chainLimit) => void run("update", { chainLimit })} /> : null}
     </div>
-    {(tab === "overview" || tab === "settings") && snapshot.hasMore ? <button type="button" className="taskforce-link" disabled={busy} onClick={() => { setBusy(true); void loadTaskforce(id, true).finally(() => setBusy(false)); }}>{t("taskforce.older")}</button> : null}
+    {(tab === "overview" || tab === "settings") && snapshot.hasMore ? <button type="button" className="taskforce-link" disabled={busy} onClick={() => { setBusy(true); void loadTaskforce(id, true, server).finally(() => setBusy(false)); }}>{t("taskforce.older")}</button> : null}
     {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}
     {removing ? <ConfirmDialog question={t("taskforce.removeConfirm", { name: memberName(removing, language) })} cancelLabel={t("taskforce.cancel")} confirmLabel={t("taskforce.remove")} danger busy={busy} error={failed ? t("taskforce.failed") : null} onCancel={() => { if (!busy) setRemoving(null); }} onConfirm={() => void run("removeMembers", { commodoreId: removing })} /> : null}
   </div>;
@@ -1352,14 +1345,14 @@ function CurrentStack({ size = 32 }: { readonly size?: number }) {
 const idOf = (params: Readonly<Record<string, unknown>>) => typeof params.taskforceId === "string" ? params.taskforceId : "";
 export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   id: SURFACE,
-  title: (ctx) => readTaskforce(idOf(ctx.params)).state?.name ?? readTaskforces().find((row) => row.id === idOf(ctx.params))?.name ?? taskforceT(ctx.language)("taskforce.title"),
+  title: (ctx) => readTaskforce(idOf(ctx.params)).state?.name ?? readFleetTaskforces().find((row) => row.id === idOf(ctx.params))?.name ?? taskforceT(ctx.language)("taskforce.title"),
   subtitle: (ctx) => readTaskforce(idOf(ctx.params)).state?.topic ?? null,
   mark: () => <CurrentStack />,
   avatarHeader: (ctx) => {
     const taskforceId = idOf(ctx.params);
     if (!taskforceId) return null;
     const snapshot = readTaskforce(taskforceId);
-    const summary = readTaskforces().find((row) => row.id === taskforceId);
+    const summary = readFleetTaskforces().find((row) => row.id === taskforceId);
     const memberIds = snapshot.state?.members ?? summary?.members ?? [];
     const judging = snapshot.judging;
     const members = memberIds.map((commodoreId) => ({
@@ -1392,7 +1385,7 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
     if (!taskforceId) return null;
     return <TaskforceRoundtableAction id={taskforceId} language={ctx.language === "ko" ? "ko" : "en"} />;
   },
-  rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
+  rename: (ctx) => (name) => { const id = idOf(ctx.params); void mutateTaskforce("update", { taskforceId: id, name: name.slice(0, MAX_TASKFORCE_NAME) }, undefined, undefined, taskforceServer(id)).catch(() => {}); },
   render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
   sidePanel: (ctx) => {
     const taskforceId = idOf(ctx.params);
@@ -1408,6 +1401,6 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   sessionBrowser: (ctx) => {
     const taskforceId = idOf(ctx.params);
     if (!taskforceId) return null;
-    return { scopeId: `taskforce:${taskforceId}`, attach: (files: readonly File[]) => attachToCommodoreComposer(taskforceId, files) };
+    return { scopeId: `taskforce:${taskforceId}`, attach: (files: readonly File[]) => attachToCommodoreComposer(taskforceId, files, taskforceServer(taskforceId)) };
   },
 };

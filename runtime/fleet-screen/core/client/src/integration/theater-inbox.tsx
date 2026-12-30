@@ -2,12 +2,13 @@ import { useMemo, useRef } from "react";
 import type { TheaterInboxAddress } from "../../../../features/commodore/shared/theater-inbox.js";
 
 import { useConsoleLocale } from "../i18n/index.js";
-import { useTheaterLabel } from "../hooks/use-store.js";
+import { MachineScope } from "../runtime/machine-scope.js";
 import { useFeatureRegistry } from "./feature-registry.js";
 import { createTheaterSettingsInboxSection, THEATER_MEMBERSHIP_PAGE_ID, THEATER_SETTINGS_SECTION_ID } from "../../../../features/settings/client/theater-settings-inbox.js";
-import { useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { serverOfCommodore, useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { useCommodoreEnabled } from "../../../../features/commodore/client/commodore-state.js";
 import { selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
+import { theaterLabelOrNull } from "../../../../features/commodore/client/theater-labels.js";
 import { TheaterInboxPanel } from "../../../../features/commodore/client/theaters/theater-inbox/theater-inbox-panel.js";
 import { TheaterGlyph } from "../../../../features/commodore/client/theaters/theater-glyph.js";
 import type { ResolvedTheaterInboxSection } from "../../../../features/commodore/client/theaters/theater-inbox/section-states.js";
@@ -27,6 +28,13 @@ const COMMODORE_SETTINGS_ADDRESS: TheaterInboxAddress = { sectionId: "commodore:
  * 한 자리에서 잇는다. 섹션을 오른쪽 패널의 탭으로 세운다(TheaterInboxPanel).
  */
 export function TheaterInboxHost() {
+  const open = useTheaterInboxState();
+  const zone = useZoneCommodore();
+  // Inbox는 연 사령관의 머신에서 읽고 쓴다. Theater로 열렸으면 지금 다루는 사령관의 머신이다.
+  return <MachineScope machine={(open ? serverOfCommodore(open.theaterId) : null) ?? (zone ? serverOfCommodore(zone) : null)}><TheaterInboxSheet /></MachineScope>;
+}
+
+function TheaterInboxSheet() {
   const { theaterInboxSections } = useFeatureRegistry();
   const language = useConsoleLocale();
   const open = useTheaterInboxState();
@@ -37,10 +45,9 @@ export function TheaterInboxHost() {
     ...(commodoreOwnsTheaters ? [] : [SETTINGS_SECTION]),
   ], [commodoreOwnsTheaters, theaterInboxSections]);
   const fallback = commodoreOwnsTheaters ? COMMODORE_SETTINGS_ADDRESS : THEATERS_ADDRESS;
-  const registeredLabel = useTheaterLabel(open?.theaterId);
   const commodoreId = useZoneCommodore();
   const commodores = useCommodoreList();
-  const label = commodoreId ? commodores.find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === open?.theaterId)?.label ?? null : registeredLabel;
+  const label = commodoreId ? commodores.find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === open?.theaterId)?.label ?? null : theaterLabelOrNull(null, open?.theaterId);
   // 연 채로 Theater 가 잊혀도 시트는 남는다 — 마지막 이름을 붙들어 둔다.
   const lastLabel = useRef<{ readonly id: string; readonly label: string } | null>(null);
   if (open && label !== null) lastLabel.current = { id: open.theaterId, label };

@@ -28,7 +28,9 @@ import {
 import {
   bindScreenStorageForTest,
   createFakeDeviceStorage,
+  createFakeServerConnection,
 } from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
   COMMANDER_OBJECTIVE_PANEL_OPEN_KEY,
   createScreenStorage,
@@ -1028,34 +1030,37 @@ describe("commodore report marker re-entry and live settlement contract", () => 
 
   it("keeps live-to-confirmed continuity, independent report receivedAt timestamps, and ghost-free settlement across multi-report and steered turns", async () => {
     vi.useFakeTimers();
-    const listeners = new Map<string, Set<(payload: unknown) => void>>();
-    const emit = (event: CommodoreEvent) => {
-      for (const listener of listeners.get(COMMODORE_CHANNEL) ?? []) listener(event);
-    };
-    const cleanup = installCommodoreState({
-      api: {
-        fetch: async () => new Response(JSON.stringify({
+    const listeners = new Map<string, Set<(payload: unknown, server: ServerStore) => void>>();
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const server = createServerStore({
+      connection: createFakeServerConnection({
+        onRequest: async () => new Response(JSON.stringify({
           entries: [{ seq: 1, at: 1_000, kind: "wake", turnId: "t1", source: "wake", reasons: ["review:2"] }],
           hasMore: false,
           clearedThrough: 0,
         }), { status: 200, headers: { "content-type": "application/json" } }),
-      },
+      }),
+      screenStorage: storage,
+    });
+    const emit = (event: CommodoreEvent) => {
+      for (const listener of listeners.get(COMMODORE_CHANNEL) ?? []) listener(event, server);
+    };
+    const cleanup = installCommodoreState({
       consoleEvents: {
-        subscribe: (channel: string, listener: (payload: unknown) => void) => {
+        subscribe: (channel: string, listener: (payload: unknown, server: ServerStore) => void) => {
           let set = listeners.get(channel);
           if (!set) { set = new Set(); listeners.set(channel, set); }
           set.add(listener);
           return () => { set?.delete(listener); };
         },
       },
-      experiments: { read: () => ({ commodore: true }), subscribe: () => () => undefined },
       consoleState: {},
       chat: {},
       rail: { open: () => undefined },
     } as never);
     try {
       vi.setSystemTime(10_000);
-      await loadTranscript("c1");
+      await loadTranscript("c1", { server });
       const t = getT("ko");
 
       // 1. 비보고 블록 -> 보고 블록 1(b1) -> 보고 블록 2(b2) 연속 스트리밍·확정
@@ -1069,50 +1074,50 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       vi.setSystemTime(11_000);
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "첫 보고.", report: r1 } });
       vi.advanceTimersByTime(120);
-      const b1LiveAt = readCommodore("c1").live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b1");
+      const b1LiveAt = readCommodore("c1", server).live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b1");
       const b1ReceivedAt = b1LiveAt?.kind === "text-delta" ? receivedAtOf(b1LiveAt.report) : undefined;
       expect(b1ReceivedAt).toBe(11_100);
 
       vi.setSystemTime(12_000);
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "둘째 보고.", report: r2 } });
       vi.advanceTimersByTime(120);
-      const b2LiveAt = readCommodore("c1").live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b2");
+      const b2LiveAt = readCommodore("c1", server).live.find((item) => item.kind === "text-delta" && item.report?.blockId === "b2");
       const b2ReceivedAt = b2LiveAt?.kind === "text-delta" ? receivedAtOf(b2LiveAt.report) : undefined;
       expect(b2ReceivedAt).toBe(12_100);
 
       // 선행 비보고 확정 -> b1·b2 라이브는 유지되고 비보고만 정산된다.
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 2, at: 10_500, kind: "text", turnId: "t1", source: "wake", text: "먼저 전체 요약." } });
-      expect(readCommodore("c1").live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b1", "b2"]);
+      expect(readCommodore("c1", server).live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b1", "b2"]);
 
       // b1 확정 -> b2의 receivedAt(12_100)에 덮어쓰이지 않고 b1 고유 시각(11_100)을 보존하며 b2 라이브만 남긴다.
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 3, at: 11_500, kind: "text", turnId: "t1", source: "wake", text: "첫 보고.", report: r1 } });
-      expect(readCommodore("c1").live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b2"]);
-      const confirmedB1 = readCommodore("c1").entries.find((entry) => entry.seq === 3);
+      expect(readCommodore("c1", server).live.map((item) => item.kind === "text-delta" ? item.report?.blockId : item.kind)).toEqual(["b2"]);
+      const confirmedB1 = readCommodore("c1", server).entries.find((entry) => entry.seq === 3);
       expect(confirmedB1?.kind === "text" ? receivedAtOf(confirmedB1.report) : undefined).toBe(b1ReceivedAt);
 
       // 2. b2 확정 후 중도 steer -> mixed 비보고 블록 스트리밍·확정 (스트림 키 분리 및 고스트 버블 없음)
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 4, at: 12_500, kind: "text", turnId: "t1", source: "wake", text: "둘째 보고.", report: r2 } });
-      const confirmedB2 = readCommodore("c1").entries.find((entry) => entry.seq === 4);
+      const confirmedB2 = readCommodore("c1", server).entries.find((entry) => entry.seq === 4);
       expect(confirmedB2?.kind === "text" ? receivedAtOf(confirmedB2.report) : undefined).toBe(b2ReceivedAt);
-      expect(readCommodore("c1").live).toEqual([]);
+      expect(readCommodore("c1", server).live).toEqual([]);
 
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "wake", text: "steer 직전." } });
       emit({ op: "live", commodoreId: "c1", theaterIds: ["th1"], live: { kind: "text-delta", turnId: "t1", source: "mixed", text: "steer 이후." } });
       vi.advanceTimersByTime(120);
-      const midView = commodoreConversationEntries(t, "c1", readCommodore("c1").entries, readCommodore("c1").live, [], undefined, [], "보리");
+      const midView = commodoreConversationEntries(t, "c1", readCommodore("c1", server).entries, readCommodore("c1", server).live, [], undefined, [], "보리");
       expect(midView.slice(-2).map((entry) => entry.kind === "message" ? entry.text : "")).toEqual(["steer 직전.", "steer 이후."]);
 
       // wake 비보고 확정 시 mixed 라이브 델타를 지우지 않는다.
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 5, at: 13_000, kind: "text", turnId: "t1", source: "wake", text: "steer 직전." } });
-      expect(readCommodore("c1").live).toMatchObject([{ kind: "text-delta", source: "mixed", text: "steer 이후." }]);
+      expect(readCommodore("c1", server).live).toMatchObject([{ kind: "text-delta", source: "mixed", text: "steer 이후." }]);
 
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 6, at: 13_500, kind: "text", turnId: "t1", source: "mixed", text: "steer 이후." } });
       emit({ op: "transcript", commodoreId: "c1", theaterIds: ["th1"], entry: { seq: 7, at: 14_000, kind: "result", turnId: "t1", source: "mixed", outcome: "ok" } });
-      expect(readCommodore("c1").live).toEqual([]);
+      expect(readCommodore("c1", server).live).toEqual([]);
 
       // 3. 확정 후 화면과 재진입(entries만 투영) 결과 완전 일치
-      const finalEntries = readCommodore("c1").entries;
-      const liveProjection = commodoreConversationEntries(t, "c1", finalEntries, readCommodore("c1").live, [], undefined, [], "보리");
+      const finalEntries = readCommodore("c1", server).entries;
+      const liveProjection = commodoreConversationEntries(t, "c1", finalEntries, readCommodore("c1", server).live, [], undefined, [], "보리");
       const reentryProjection = commodoreConversationEntries(t, "c1", finalEntries, [], [], undefined, [], "보리");
       expect(liveProjection).toEqual(reentryProjection);
       expect(reentryProjection.map((entry) => entry.kind === "message" ? { text: entry.text, goals: entry.report?.objectives.map((o) => ({ id: o.id, state: o.state })) } : null)).toEqual([
@@ -1124,6 +1129,8 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       ]);
     } finally {
       cleanup();
+      server.dispose();
+      storage.dispose();
       vi.useRealTimers();
     }
   });

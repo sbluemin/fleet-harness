@@ -3,7 +3,7 @@ import { useContext, useMemo, useState } from "react";
 
 import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { Translate } from "@fleet-console/i18n";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -40,7 +40,7 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
   const name = useCommodoreName(theaterId, t);
   const asker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name }), [name]);
   const here = useContext(InPlaceNavigationContext);
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const Card = commodoreDecisionCardRenderer();
   if (!Card) return null;
   const titleOf = (objectiveId: string) => askObjectiveTitle(board, view?.asks?.objectives, objectiveId);
@@ -58,7 +58,7 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
 /** 사령관의 질문 → 그룹 대화 결정 카드의 계약. 질문·선택지는 그대로 옮기고, 이미 끝난 질문의 거절만 카드 밖으로 돌린다. */
 function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { server, theaterId, contextTheaterId, t, onEnded, openHere, objectiveOnBoard }: {
   /** 카드가 그려진 자리의 서버. 답은 그 사령관의 머신으로 간다. */
-  readonly server: ServerStore | undefined;
+  readonly server: ServerStore | null;
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly t: T;
@@ -85,7 +85,7 @@ function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { serv
     ...(objectiveId && objectiveOnBoard ? {
       open: () => {
         if (openHere) openHere(objectiveId, theaterId);
-        else openObjectiveFromCluster(contextTheaterId, objectiveId);
+        else openObjectiveFromCluster(contextTheaterId, objectiveId, server);
       },
     } : {}),
     answer: async (answers) => {

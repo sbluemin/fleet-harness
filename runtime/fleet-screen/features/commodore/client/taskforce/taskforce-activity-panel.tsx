@@ -1,22 +1,17 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { memoize } from "../../../../core/client/src/integration/fleet-machines.js";
-import { apiOfServer } from "../../../../core/client/src/integration/http-capabilities.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { MachineScope, useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useLiveObjectiveRows } from "../use-live-objective-rows.js";
-import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import {
   ensureFinishedObjectives,
   finishedObjectives,
   finishedObjectivesRevision,
   loadBoard,
-  objectivesApi,
   readAllObjectives,
   subscribeFinishedObjectivesStore,
   subscribeObjective,
-  useAllObjectives,
 } from "../../../objectives/client/objectives-state.js";
 import { classifyObjectiveColumn, type CommandBoardColumnId } from "../../../flow/client/command-board-data.js";
 import { openCommanderConversation } from "../../../objectives/client/commanders/commander-navigation.js";
@@ -26,8 +21,8 @@ import { objectiveChipTone, type CompactObjectiveTone } from "../../../objective
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
 import { useCommodoreMongleState } from "../commodore-header.js";
-import { commodoreSectionLabel } from "../commodore-list.js";
-import { otherServerOf, useRoomCommodores } from "./room-members.js";
+import { commodoreSectionLabel, serverOfCommodore } from "../commodore-list.js";
+import { useRoomCommodores } from "./room-members.js";
 import {
   ObjectivePanelBody,
   ObjectivePanelShell,
@@ -138,18 +133,9 @@ export function useTaskforceActivitySummary(
   explicitMembers?: readonly string[] | undefined,
   language: "ko" | "en" = "ko",
 ): TaskforceActivitySummary {
-  const activeServer = useOptionalActiveServerStore();
   const snapshot = useTaskforce(taskforceId ?? "");
   const summaries = useTaskforces();
   const commodoreList = useRoomCommodores();
-  const allLiveObjectives = useAllObjectives();
-  const consoleState = useConsoleState();
-  const liveObjectiveRowsById = useLiveObjectiveRows(consoleState);
-  const readFinishedRev = useCallback(
-    () => finishedObjectivesRevision(activeServer ?? undefined),
-    [activeServer],
-  );
-  const finishedRev = useSyncExternalStore(subscribeFinishedObjectivesStore, readFinishedRev, () => 0);
 
   const memberIds = useMemo(() => {
     if (!taskforceId) return [] as readonly string[];
@@ -161,32 +147,28 @@ export function useTaskforceActivitySummary(
   }, [explicitMembers, snapshot.state?.members, summaries, taskforceId]);
 
   const memberKey = memberIds.join(",");
-  const homes = memberIds.map((id) => otherServerOf(id)?.id ?? "").join("\n");
-  const readOthers = useMemo(() => {
+  // 성원은 저마다 다른 머신에 산다. 보드와 실행은 그 성원의 머신에서 읽는다.
+  const homeKey = memberIds.map((id) => serverOfCommodore(id)?.id ?? "").join("\n");
+  const homes = useMemo(() => [...new Set(memberIds.map((id) => serverOfCommodore(id)))], [memberIds, homeKey]);
+  const { rows: liveObjectiveRowsById, activityById } = useLiveObjectiveRows(homes);
+  const readRevisions = () => homes.map((server) => finishedObjectivesRevision(server)).join("\n");
+  const finishedRev = useSyncExternalStore(subscribeFinishedObjectivesStore, readRevisions, readRevisions);
+  const readLive = useMemo(() => {
+    const read = () => homes.map((server) => readAllObjectives(server));
     const join = memoize(() => read().flat());
-    const read = () => [...new Set(memberIds.flatMap((id) => otherServerOf(id) ?? []))].map((server) => readAllObjectives(server));
     return () => join(read());
-  }, [memberIds, homes]);
-  const otherObjectives = useSyncExternalStore(subscribeObjective, readOthers, readOthers);
+  }, [homes]);
+  const allLiveObjectives = useSyncExternalStore(subscribeObjective, readLive, readLive);
 
   useEffect(() => {
     if (!taskforceId || !memberKey) return;
-    const ids = memberKey.split(",");
-    const api = objectivesApi();
-    for (const commodoreId of ids) {
-      // 다른 머신의 성원은 그 머신의 보드를 읽는다.
-      const other = otherServerOf(commodoreId);
-      void loadCommodore(commodoreId, false, other);
-      if (other) void loadBoard(apiOfServer(other), commodoreId, false, other);
-      else if (api) void loadBoard(api, commodoreId);
-      ensureFinishedObjectives(commodoreId, other ?? activeServer ?? undefined);
+    for (const commodoreId of memberKey.split(",")) {
+      const server = serverOfCommodore(commodoreId);
+      void loadCommodore(commodoreId, false, server);
+      void loadBoard(commodoreId, server);
+      ensureFinishedObjectives(commodoreId, server);
     }
-  }, [activeServer, homes, memberKey, taskforceId]);
-
-  const recordById = useMemo(
-    () => new Map(consoleState.objectiveRecords.map((record) => [record.id, record] as const)),
-    [consoleState.objectiveRecords],
-  );
+  }, [homeKey, memberKey, taskforceId]);
 
   return useMemo<TaskforceActivitySummary>(() => {
     void finishedRev;
@@ -205,7 +187,7 @@ export function useTaskforceActivitySummary(
     const fallbackName = language === "ko" ? "사령관" : "Commodore";
     const commodoreById = new Map(commodoreList.map((row) => [row.commodoreId, row] as const));
     const liveByCommodore = new Map<string, Objective[]>();
-    for (const objective of [...allLiveObjectives, ...otherObjectives]) {
+    for (const objective of allLiveObjectives) {
       if (!isTaskforceOwnedObjective(objective, taskforceId)) continue;
       const list = liveByCommodore.get(objective.commodoreId);
       if (list) list.push(objective);
@@ -228,7 +210,7 @@ export function useTaskforceActivitySummary(
 
       const candidates: Objective[] = [
         ...(liveByCommodore.get(commodoreId) ?? []),
-        ...finishedObjectives(commodoreId, otherServerOf(commodoreId) ?? activeServer ?? undefined).filter(
+        ...finishedObjectives(commodoreId, serverOfCommodore(commodoreId)).filter(
           (objective) => isTaskforceOwnedObjective(objective, taskforceId),
         ),
       ];
@@ -239,11 +221,7 @@ export function useTaskforceActivitySummary(
         objectiveOwnerById.set(objective.id, commodoreId);
 
         const liveItem = liveObjectiveRowsById.get(objective.id) ?? null;
-        const record = recordById.get(objective.id);
-        const liveActivity = record
-          ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime)
-          : undefined;
-        const column = classifyObjectiveColumn(objective, liveItem?.layout.cluster ?? null, liveActivity);
+        const column = classifyObjectiveColumn(objective, liveItem?.layout.cluster ?? null, activityById.get(objective.id));
         const { done: missionsDone, total: missionsTotal } = objectiveProgress(objective);
         const updatedAt = objective.boardUpdatedAt ?? objective.createdAt;
         const doneAt = objective.done?.at ?? 0;
@@ -290,16 +268,13 @@ export function useTaskforceActivitySummary(
       objectiveOwnerById,
     };
   }, [
-    activeServer,
+    activityById,
     allLiveObjectives,
     commodoreList,
-    consoleState.objectiveRecordRuntime,
     finishedRev,
     language,
     liveObjectiveRowsById,
     memberIds,
-    otherObjectives,
-    recordById,
     taskforceId,
   ]);
 }
@@ -645,6 +620,7 @@ export function TaskforceActivityPanel({
     setTaskforceActivityExpandedObjective(id, null);
   }, [id]);
 
+  const room = useMachine();
   const shownOwnerCommodoreId = expandedObjectiveId ? (summary.objectiveOwnerById.get(expandedObjectiveId) ?? null) : null;
 
   const handleOpenSheetObjective = useCallback(() => {
@@ -706,7 +682,8 @@ export function TaskforceActivityPanel({
       returnFocusSelector='[data-edge-chip="activity"]'
       testId="taskforce-activity-panel"
       renderBody={() => (
-        <ObjectivePanelBody
+        // 펼친 목표는 그 성원의 머신에서 읽고 쓴다.
+        <MachineScope machine={shownOwnerCommodoreId ? serverOfCommodore(shownOwnerCommodoreId) : room}><ObjectivePanelBody
           panel={panel}
           search={{
             className: "taskforce-activity-search",
@@ -762,14 +739,14 @@ export function TaskforceActivityPanel({
                         className={`taskforce-activity-branch${!hasBranchContent ? " is-empty" : ""}`}
                         data-taskforce-activity-commodore={branch.commodoreId}
                       >
-                        <TaskforceActivityCommodoreRow
+                        <MachineScope machine={serverOfCommodore(branch.commodoreId)}><TaskforceActivityCommodoreRow
                           commodoreId={branch.commodoreId}
                           name={branch.name}
                           quiet={!branch.hasAnyRoomObjectives}
                           status={memberStatuses.get(branch.commodoreId)}
                           language={language}
                           onOpen={handleOpenCommodore}
-                        />
+                        /></MachineScope>
                         {hasBranchContent ? (
                           <div className="taskforce-activity-branch-body">
                             {branch.openObjectives.length > 0 ? (
@@ -804,7 +781,7 @@ export function TaskforceActivityPanel({
               )}
             </>
           )}
-        />
+        /></MachineScope>
       )}
     />
   );

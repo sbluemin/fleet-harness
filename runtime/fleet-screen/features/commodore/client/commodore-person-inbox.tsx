@@ -14,11 +14,11 @@ import { SwarmGlyph } from "../../objectives/client/swarm-glyph.js";
 import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { CommodoreLinkNavigation } from "./commodore-link-navigation.js";
 import { InPlaceNavigationContext } from "../../workbench/client/conversation/in-place-navigation.js";
 import { readAllObjectives } from "../../objectives/client/objectives-state.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
@@ -97,16 +97,16 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const name = useCommodoreName(theaterId, t);
   const view = useCommodoreView(theaterId);
   const board = useObjectiveTheater(theaterId);
-  const asks = openAsks(theaterId);
+  const server = useMachine();
+  const asks = openAsks(theaterId, server);
   const navigation = useContext(CommodoreLinkNavigation);
   const here = useContext(InPlaceNavigationContext);
-  const server = useOptionalActiveServerStore() ?? getActiveServer();
   const serverId = server?.id ?? "";
   const scopeKey = `${serverId}\0${theaterId}`;
-  const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(theaterId), () => finishedObjectives(theaterId));
-  useEffect(() => { if (theaterId && !finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
+  const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(theaterId, server), () => finishedObjectives(theaterId, server));
+  useEffect(() => { if (theaterId && !finishedObjectivesLoaded(theaterId, server)) loadFinishedObjectives(theaterId, server); }, [theaterId, server]);
   const mobile = navigation !== null;
-  const back = decisionReturn.useActive();
+  const back = decisionReturn.use();
   const returningId = navigation && !requestedAsk && back.target?.scope === scopeKey ? back.target.id : null;
   useEffect(() => { if (mobile) back.target = null; }, [back, scopeKey, mobile]);
   const [missing, setMissing] = useState<string | null>(null);
@@ -231,7 +231,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const openObjective = (item: InboxItem) => {
     if (!item.objectiveId) return;
     if (!navigation && here) return here.openObjective(item.objectiveId);
-    if (!navigation) return openObjectiveFromCluster(item.theaterId, item.objectiveId);
+    if (!navigation) return openObjectiveFromCluster(item.theaterId, item.objectiveId, server);
     if (!readAllObjectives(server).some(goal => goal.id === item.objectiveId)) {
       setMissing(currentKey);
       return;
@@ -396,12 +396,13 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
 }) {
   const t = getT(language);
   const [busy, setBusy] = useState(false);
+  const server = useMachine();
   if (item.kind !== "review" || !item.objectiveId || runsWithoutMissions(item.executionMode)) return null;
   const objectiveId = item.objectiveId;
   const run = () => {
     if (busy) return;
     setBusy(true);
-    void sendComposerText(theaterId, (context) => extendObjective(objectiveId, language, context)).catch(onFailed).finally(() => setBusy(false));
+    void sendComposerText(theaterId, (context) => extendObjective(objectiveId, language, context, server)).catch(onFailed).finally(() => setBusy(false));
   };
   const label = t("commodore.decision.extend");
   return (

@@ -106,7 +106,7 @@ describe("ExtendAction", () => {
     off.push(registerComposerDraft("c1", handle));
     const button = mount("review")!;
     await act(async () => { button.click(); });
-    expect(extendObjective).toHaveBeenCalledExactlyOnceWith("o1", "ko", "Expand with this design");
+    expect(extendObjective).toHaveBeenCalledExactlyOnceWith("o1", "ko", "Expand with this design", null);
     expect(state.text).toBe("");
   });
 });
@@ -127,8 +127,8 @@ describe("CommodoreComposer draftKey isolation", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
-    disposeCommodoreDraft("comm-dk-1");
-    disposeCommodoreDraft("card:obj-1");
+    disposeCommodoreDraft("comm-dk-1", null);
+    disposeCommodoreDraft("card:obj-1", null);
     host.remove();
     unbindStorage?.();
     unbindStorage = null;
@@ -236,7 +236,7 @@ describe("CommodoreComposer draftKey isolation", () => {
 
     // 2단계 클릭에서 비로소 clearCommodore를 호출한다.
     await act(async () => { clearBtn.click(); });
-    expect(clearCommodore).toHaveBeenCalledExactlyOnceWith("comm-dk-1");
+    expect(clearCommodore).toHaveBeenCalledExactlyOnceWith("comm-dk-1", null);
     expect(clearBtn.classList.contains("is-armed")).toBe(false);
   });
 
@@ -281,7 +281,7 @@ describe("CommodoreComposer draftKey isolation", () => {
       expect(input.getAttribute("contenteditable")).toBe("true");
       expect(input.textContent).toBe("");
     } finally {
-      disposeCommodoreDraft("tf-lock-desk");
+      disposeCommodoreDraft("tf-lock-desk", null);
     }
   });
 });

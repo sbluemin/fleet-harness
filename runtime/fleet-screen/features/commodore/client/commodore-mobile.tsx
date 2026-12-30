@@ -1,3 +1,4 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useSidebarLayout } from "../../workbench/client/sidebar/sidebar-state.js";
 import { commodoreSectionName } from "../../workbench/client/sidebar/sidebar-commands.js";
 import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-conversation.js";
@@ -216,6 +217,7 @@ function sectionTitle(t: T, section: CommodoreMobileTab): string {
  * 깊은 링크(`openCommodoreMobile(tab, id, true)`)와 대화의 원장 열기는 세부와 그 구역을 한 번에 세운다(깊이 0 → 2) — 뒤로는 구역 → 세부 → 대화다.
  */
 function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequest, requestedAskId }: { readonly t: T; readonly theaterId: string; readonly commodoreId: string | null; readonly enabled: boolean; readonly bar: ClientMobileBarCapability | null; readonly title: string; readonly alias: string; readonly panelRequest: string | undefined; readonly requestedAskId: string | null }) {
+  const server = useMachine();
   const { view, transcriptError } = useCommodore(commodoreId);
   const requested = useCommodoreMobileTab();
   const online = useCommodoreOnline();
@@ -324,9 +326,9 @@ function CommodoreScreen({ t, commodoreId, enabled, bar, title, alias, panelRequ
   useEffect(() => {
     if (!enabled) return;
     if (!commodoreId) return;
-    void loadCommodore(commodoreId);
-    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
-  }, [commodoreId, enabled]);
+    void loadCommodore(commodoreId, false, server);
+    if (transcriptNeeded(commodoreId, server)) void loadTranscript(commodoreId, { server });
+  }, [commodoreId, enabled, server]);
   useEffect(() => { setFailure(null); }, [section, panel]);
 
   const fail = useCallback((error: unknown) => setFailure(actionFailureWord(t, error)), [t]);
@@ -579,6 +581,7 @@ function CommodoreMobileDescription({ t, theaterId, view, online, failure, onFai
 /* ── 설정 탭(CM-2e) ───────────────────────────────────────────────────── */
 
 function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, onClear }: TabProps) {
+  const server = useMachine();
   const { state, defaults, run } = view;
   const act = (work: () => Promise<void>) => { onClear(); void work().catch(onFail); };
   // 좌표 두 칸은 데스크톱 서랍과 같은 공유 선택기 — 폰 설정 화면 안이라 호스트의 좌표 시트로 열린다. 사령관 좌표를 비우면 기본값,
@@ -631,7 +634,7 @@ function CommodoreMobileSettings({ t, theaterId, view, online, failure, onFail, 
               className="fc-select__trigger fc-select--mobile objectives-cm-pool-trigger"
               disabled={!online}
               aria-label={pool.chipAria(t)}
-              onClick={() => requestModelsPage("pool")}
+              onClick={() => requestModelsPage("pool", server)}
             >
               <RoutingPoolGlyphStack providers={pool.poolProviders} />
               {pool.poolProviders.length > 0 ? <span className="objectives-cm-pool-sep" aria-hidden="true">·</span> : null}

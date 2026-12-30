@@ -1,4 +1,4 @@
-import { readCommodoreList } from "./commodore-list.js";
+import { readFleetCommodores } from "./commodore-list.js";
 import { getViewedCommodoreId } from "../../../core/client/src/integration/viewed-theater.js";
 
 /**
@@ -7,7 +7,7 @@ import { getViewedCommodoreId } from "../../../core/client/src/integration/viewe
  * 사령관이 정확히 하나일 때만 돌려준다. 여럿이 나누는 폴더는 고르지 않는다.
  */
 export function resolveTheaterOwner(theaterId: string, preferredCommodoreId: string | null = getViewedCommodoreId()): string | null {
-  const commodores = readCommodoreList();
+  const commodores = readFleetCommodores();
   // 사령관 UUID 자체가 들어오면(사령관 세션 목록이 여는 목적지 등) 그 사령관이다.
   if (commodores.some((row) => row.commodoreId === theaterId)) return theaterId;
   if (preferredCommodoreId) {

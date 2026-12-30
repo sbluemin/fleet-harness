@@ -1,3 +1,5 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { serverOfCommodore } from "./commodore-list.js";
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import { mongleStateOf, type MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
@@ -43,7 +45,7 @@ function subscribeCommodoreFace(listener: () => void): () => void {
  */
 export const commodoreTheaterContribution: TheaterContribution = {
   id: "commodore",
-  mark: (context) => (readCommodoreExperiment().enabled ? <CommodoreHeaderMark {...context} /> : null),
+  mark: (context) => (readCommodoreExperiment(serverOfCommodore(context.theater.id)).enabled ? <CommodoreHeaderMark {...context} /> : null),
   header: {
     // 얼굴은 사령관 상태와 그 Theater 목표 보드를 함께 읽는다 — 어느 쪽이 바뀌어도 머리가 다시 읽는다.
     subscribe: subscribeCommodoreFace,
@@ -64,14 +66,15 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   const t = getT(language);
   // 사이드바 머리는 사령관 줄이다 — 머리의 id 가 곧 사령관 UUID 다.
   const commodoreId = theater.id;
+  const server = useMachine();
   const view = useCommodoreView(commodoreId);
   const board = useObjectiveTheater(commodoreId);
-  useEffect(() => { if (commodoreId && !finishedObjectivesLoaded(commodoreId)) loadFinishedObjectives(commodoreId); }, [commodoreId]);
+  useEffect(() => { if (commodoreId && !finishedObjectivesLoaded(commodoreId, server)) loadFinishedObjectives(commodoreId, server); }, [commodoreId, server]);
   noteCommodoreLanguage(language);
   const loaded = view !== null && view !== undefined;
-  useEffect(() => { if (commodoreId && !loaded) void loadCommodore(commodoreId); }, [commodoreId, loaded]);
+  useEffect(() => { if (commodoreId && !loaded) void loadCommodore(commodoreId, false, server); }, [commodoreId, loaded, server]);
   // 표식이 사라지면(Theater 잊기 등) 밝힘을 거둔다.
-  useEffect(() => () => setCommodorePeek(null), [theater.id]);
+  useEffect(() => () => setCommodorePeek(commodoreId, false, server), [commodoreId, server]);
   const { meta, routine, errorReason } = commodoreSummary(t, view, board.objectives);
   const warn = (view?.run.phase === "error" || view?.run.phase === "retrying");
   const name = useCommodoreName(commodoreId, t);
@@ -79,7 +82,7 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   // 사람에게 넘긴 기준·검토·후속 — 펼친 목록의 줄과 같은 묶음 판정을 호스트가 `boardPersonDecisionCount` 로
   // 넘긴다. 채팅을 열어 보고 답 없이 떠나도 머리의 아바타 상태·숫자가 유지된다. 사령관이 직접 묻는
   // 질문(`asks`)도 같은 사람 차례라 얼굴은 함께, 숫자는 합산한다.
-  const asks = openAsks(commodoreId).length;
+  const asks = openAsks(commodoreId, server).length;
   const holds = usePersonHoldCount(commodoreId, board.objectives);
   const holdCount = board.loaded ? holds : boardPersonDecisionCount;
   const total = asks + holdCount;
@@ -91,7 +94,7 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
     label={[t("commodore.mark.open", { theater: theater.label }), decisionWords || null].filter((part) => part !== null && part !== "").join(", ")}
     title={[theater.label, status, decisionWords || null, t("commodore.mark.open", { theater: theater.label })].filter((part) => part !== null && part !== "").join("\n")}
     onOpen={() => { if (!commodoreId || !openCommodoreConversation(commodoreId)) theaterInbox?.open({ theaterId: theater.id, sectionId: COMMODORE_INBOX_SECTION_ID, pageId: "conversation" }); }}
-    onPeek={(inside) => setCommodorePeek(inside ? theater.id : null)} />;
+    onPeek={(inside) => setCommodorePeek(commodoreId, inside, server)} />;
 }
 
 /** 사령관 행 툴팁·aria-label의 대기 항목 문구 — 목표 행과 같은 용어(검토 대기 · 열린 질문)로 0보다 큰 항목만 적는다. */
@@ -176,16 +179,18 @@ export function commodoreMongleState(view: CommodoreView, personTurn: boolean): 
 }
 
 export function readCommodoreMongleState(commodoreId: string): MongleState {
-  const { view } = readCommodore(commodoreId);
-  const personTurn = openAsks(commodoreId).length > 0 || countPersonHolds(readTheater(commodoreId).objectives, finishedObjectives(commodoreId)) > 0;
+  const server = serverOfCommodore(commodoreId);
+  const { view } = readCommodore(commodoreId, server);
+  const personTurn = openAsks(commodoreId, server).length > 0 || countPersonHolds(readTheater(commodoreId, server).objectives, finishedObjectives(commodoreId, server)) > 0;
   return commodoreMongleState(view, personTurn);
 }
 
 export function useCommodoreMongleState(commodoreId: string): MongleState {
+  const server = useMachine();
   const view = useCommodoreView(commodoreId);
   const { objectives } = useObjectiveTheater(commodoreId);
   const holds = usePersonHoldCount(commodoreId, objectives);
-  return commodoreMongleState(view, openAsks(commodoreId).length > 0 || holds > 0);
+  return commodoreMongleState(view, openAsks(commodoreId, server).length > 0 || holds > 0);
 }
 
 export type CommodoreMetaPart = { readonly key: string; readonly text: string; readonly tone?: "on" | "warn" };

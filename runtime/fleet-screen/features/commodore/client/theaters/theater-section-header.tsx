@@ -1,3 +1,4 @@
+import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { LiveSweep } from "@fleet-console/ui/live-sweep";
@@ -158,12 +159,13 @@ export function TheaterSectionHeader({
   const browsing = useCommodoreBrowserUse(ownCommodoreId);
   // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다.
   const localCommodoreId = presentation ? null : ownCommodoreId;
+  const server = useMachine();
   const locale = useConsoleLocale();
   const needsRetry = useCommodoreNeedsRetry(localCommodoreId);
   const retryLabel = presentation?.needsRetry ?? needsRetry ? getCommodoreT(locale)("commodore.retry.needed") : null;
   const localHandoff = useCommodoreBrowserHandoff(localCommodoreId);
   const browserHandoff = presentation ? presentation.handoff
-    : localHandoff && { reason: localHandoff.reason, onOpen: () => { void openBrowserHandoffTab(localHandoff.spaceId, localHandoff.tabId); } };
+    : localHandoff && { reason: localHandoff.reason, onOpen: () => { void openBrowserHandoffTab(localHandoff.spaceId, localHandoff.tabId, server); } };
   const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const counts = useCommodoreUnreadCounts();
   const roomCount = useTaskforceUnreadCount(taskforce);

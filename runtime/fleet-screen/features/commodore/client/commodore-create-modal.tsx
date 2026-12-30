@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 
@@ -9,28 +9,28 @@ import { setMongleLook } from "./avatars/avatar-events.js";
 import { MongleBaseGrid, MonglePreviewStates, MongleToneDots, type MongleAvatarPreviewState } from "./avatars/mongle-avatar-picker.js";
 import { MongleAvatar } from "../../character/portrait/mongle-avatar.js";
 import { useT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import { UNIFIED_SIDEBAR_HOME, type UnifiedCreateReason, type UnifiedSidebarMachine } from "@fleet-console/protocol/desktop/console-section";
-import { useUnifiedSidebar } from "../../workbench/client/sidebar/unified-sidebar.js";
-import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import type { UnifiedCreateReason } from "@fleet-console/protocol/desktop/console-section";
+import { isMachineOff } from "../../../core/client/src/integration/fleet-machines.js";
+import { getFleetLead, useFleetMachines } from "../../../core/client/src/runtime/fleet.js";
+import { machineLabelOf } from "../../../core/client/src/runtime/machine-label.js";
 import { refreshServerAttentionRoster } from "../../../core/client/src/runtime/server-attention.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { openTheaterInbox } from "./theaters/theater-inbox/store.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { createCommodore } from "./theaters-api.js";
-import { readCommodoreList, refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
+import { readFleetCommodores, refreshCommodoreList, setZoneCommodore } from "./commodore-list.js";
 
 let open = false;
-/** 처음 골라 둘 머신. 없으면 이 함대의 본체다. */
-let initialMachine: string | null = null;
+/** 처음 골라 둘 머신. 없으면 함대의 대표다. */
+let initialMachine: ServerStore | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-export function requestCommodoreCreate(machineId?: unknown): void {
-  // 단추의 onClick에 그대로 걸리기도 하므로 글자일 때만 머신으로 읽는다.
-  initialMachine = typeof machineId === "string" ? machineId : null;
+export function requestCommodoreCreate(machine: ServerStore | null = null): void {
+  initialMachine = machine;
   open = true;
   emit();
 }
@@ -51,31 +51,23 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   const layerId = usePopupLayerId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const [first] = useState(() => readCommodoreList().length === 0);
+  const [first] = useState(() => readFleetCommodores().length === 0);
   const [customizing, setCustomizing] = useState(false);
   const [name, setName] = useState("");
   const composingRef = useRef(false);
   const [base, setBase] = useState(() => pickMongleBase(new Set()));
   const [tone, setTone] = useState<IdentityTone | null>(null);
   const [preview, setPreview] = useState<MongleAvatarPreviewState>("idle");
-  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ readonly id: string; readonly server: ServerStore | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [createReason, setCreateReason] = useState<UnifiedCreateReason | null>(null);
-  const [targetId, setTargetId] = useState<string>(() => initialMachine ?? UNIFIED_SIDEBAR_HOME);
-  const unified = useUnifiedSidebar();
-  const activeServer = useOptionalActiveServerStore();
-  const slots = useOptionalScreenSlots();
-  const standingOnOther = activeServer !== null && slots !== null && slots.connections.home !== null
-    && activeServer.id !== slots.connections.home.id;
-  // 페어링된 다른 머신이 있을 때만 맨 위에 「만들 머신」이 선다. 없으면 아래 기존 흐름과 완전히 같다.
-  const otherMachines = unified.active ? unified.machines.filter((machine) => !machine.home) : [];
-  const blockedReason = (consoleId: string): UnifiedCreateReason | null => {
-    const machine = otherMachines.find((item) => item.consoleId === consoleId);
-    if (!machine || machine.creatable) return null;
-    return machine.createBlock ?? (machine.status === "unreachable" ? "unreachable"
-      : machine.status === "untrusted" ? "untrusted" : "unavailable");
-  };
+  // 휴대폰에서도 늘 대표에서 시작하고, 머신이 둘 이상이면 고르게 한다.
+  const machines = useFleetMachines();
+  const [target, setTarget] = useState<ServerStore | null>(() => initialMachine ?? getFleetLead());
+  const labelOf = (server: ServerStore): string => server.kind === "home" ? t("chrome.consoles.thisComputer") : machineLabelOf(server);
+  const blockedReason = (server: ServerStore): UnifiedCreateReason | null =>
+    server.connection.access.get() === "monitoring" ? "access" : isMachineOff(server) ? "unreachable" : null;
   const blockedNote = (machineLabel: string, reason: UnifiedCreateReason): string => {
     switch (reason) {
       case "unreachable": return t("sidebar.commodore.machineBlocked.unreachable", { machine: machineLabel });
@@ -96,61 +88,39 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
       case "unsupported": return t("sidebar.commodore.createFailed.unsupported");
     }
   };
-  const targetMachine = otherMachines.find((machine) => machine.consoleId === targetId) ?? null;
   const alias = name.trim();
   const nameLimitReached = [...name].length >= COMMODORE_ALIAS_MAX_LENGTH;
+
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const submit = async () => {
     if (!alias || busy) return;
     setBusy(true);
     setFailed(false);
     setCreateReason(null);
-    // 다른 머신 — 창을 넘기지 않고 셸에 만든다. 고른 아바타도 함께 보낸다.
-    // 집을 골랐어도 지금 다른 머신 콘솔에 서 있으면 셸에 만든다. 집에 서 있을 때의 집 만들기는 아래 기존 흐름 그대로다.
-    if (otherMachines.length > 0 && (targetId !== UNIFIED_SIDEBAR_HOME || standingOnOther)) {
-      if (blockedReason(targetId) !== null) { setBusy(false); return; }
-      try {
-        const result = await unified.createCommodore({ consoleId: targetId, alias, look: { base, tone } });
-        if (!result.ok) {
-          if (result.consoleId === targetId) setCreateReason(result.reason);
-          else setFailed(true);
-          return;
-        }
-      } catch {
-        setFailed(true);
-        return;
-      } finally {
-        setBusy(false);
-      }
-      // 만든 사령관은 셸이 통합 배치에 얹는다 — 창은 넘어가지 않고 닫는다.
-      onClose();
-      return;
-    }
-    const originServer = getActiveServer();
+    // 고른 머신에 만들고, 아바타와 대화도 그 머신에서 잇는다.
+    const server = target;
     try {
-      const commodoreId = createdId ?? (await createCommodore({ alias }, undefined, originServer)).commodoreId;
-      if (originServer !== null && getActiveServer() !== originServer) return;
-      setCreatedId(commodoreId);
-      const saved = await setMongleLook(commodoreAvatarKey(commodoreId), base, tone);
-      if (originServer !== null && getActiveServer() !== originServer) return;
-      if (!saved) { setFailed(true); return; }
-      await refreshCommodoreList(originServer);
-      if (originServer !== null) refreshServerAttentionRoster(originServer);
-      if (originServer !== null && getActiveServer() !== originServer) return;
+      const commodoreId = created?.server === server && created ? created.id : (await createCommodore({ alias }, undefined, server)).commodoreId;
+      setCreated({ id: commodoreId, server });
+      if (!await setMongleLook(commodoreAvatarKey(commodoreId), base, tone, server)) { setFailed(true); return; }
+      await refreshCommodoreList(server);
+      if (server) refreshServerAttentionRoster(server);
+      if (!mounted.current) return;
       if (onCreated) {
         onCreated(commodoreId);
         onClose();
         return;
       }
       setZoneCommodore(commodoreId);
-      openCommodoreConversation(commodoreId);
+      openCommodoreConversation(commodoreId, {}, server);
       // 첫 사령관은 설정을 거치지 않고 바로 대화를 시작한다.
       if (!first) openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "settings" });
       onClose();
     } catch (error) {
-      if (originServer !== null && getActiveServer() !== originServer) return;
-      const status = typeof error === "object" && error !== null && "status" in error ? (error as { readonly status?: unknown }).status : undefined;
-      if (status === 400 || (error instanceof Error && error.message === "invalid_request")) setCreateReason("invalid");
+      const reason = createFailure(error, machines.length > 1);
+      if (reason) setCreateReason(reason);
       else setFailed(true);
     } finally {
       setBusy(false);
@@ -192,14 +162,14 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
         <header className="commodore-create-head">
           <div className="commodore-create-head-start">
             <h2 id="commodore-create-title">{t(first ? "sidebar.starter.name" : "sidebar.commodore.createTitle")}</h2>
-            {otherMachines.length > 0 ? <CommodoreCreateMachineSelect
-              value={targetId}
-              homeLabel={t("chrome.consoles.thisComputer")}
-              machines={otherMachines}
+            {machines.length > 1 && target ? <CommodoreCreateMachineSelect
+              value={target.id}
+              machines={machines.map((server) => {
+                const reason = blockedReason(server);
+                return { value: server.id, label: labelOf(server), note: reason && blockedNote(labelOf(server), reason), disabled: reason !== null };
+              })}
               label={t("sidebar.commodore.createMachine")}
-              blockedReason={blockedReason}
-              blockedNote={blockedNote}
-              onChange={(nextId) => { setTargetId(nextId); setCreateReason(null); }}
+              onChange={(id) => { setTarget(machines.find((server) => server.id === id) ?? target); setFailed(false); setCreateReason(null); }}
             /> : null}
           </div>
           <button type="button" className="commodore-create-close" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
@@ -252,8 +222,8 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
             <MongleBaseGrid role="commodore" base={base} tone={tone} locale={locale} label={t("avatar.editor.baseGroup")} promotedLabel={t("avatar.editor.promotedGroup")} size={44} onBase={(next) => { setBase(next); if (isPromotedBaseId(next)) setTone(null); }} />
             <MongleToneDots base={base} tone={tone} label={t("avatar.editor.toneGroup")} names={tones} lockedLabel={t("avatar.editor.toneLocked")} onTone={setTone} />
           </> : null}
-          {targetMachine && blockedReason(targetMachine.consoleId) === null
-            ? <p className="commodore-create-machine-note" role="status">{t("sidebar.commodore.createRemoteNote", { machine: targetMachine.label })}</p> : null}
+          {target && target !== machines[0] && blockedReason(target) === null
+            ? <p className="commodore-create-machine-note" role="status">{t("sidebar.commodore.createRemoteNote", { machine: labelOf(target) })}</p> : null}
         </div>
         {createReason ? <p className="commodore-create-failed" role="alert">{failedNote(createReason)}</p>
           : failed ? <p className="commodore-create-failed" role="alert">{t("sidebar.commodore.failed")}</p> : null}
@@ -267,42 +237,36 @@ export function CommodoreCreateDialog({ onClose, onCreated }: {
   );
 }
 
+/** 만들지 못한 까닭. 머신이 하나뿐이면 머신 이야기를 하지 않는다(`null`은 다시 시도하라는 안내다). */
+function createFailure(error: unknown, many: boolean): UnifiedCreateReason | null {
+  if (isMonitoringReadOnlyError(error)) return "access";
+  const status = (error as { readonly status?: unknown } | null)?.status;
+  if (status === 400 || (error instanceof Error && error.message === "invalid_request")) return "invalid";
+  if (!many) return null;
+  if (typeof status !== "number") return "unreachable";
+  return status === 401 || status === 403 ? "access" : status === 404 ? "unsupported" : "unavailable";
+}
+
 /** 헤더 제목 오른쪽에 서는 은은한 머신 선택기. 열기 전에는 고른 머신 이름 한 줄만 보이고, 눌러야 목록이 열린다. */
-function CommodoreCreateMachineSelect({ value, homeLabel, machines, label, blockedReason, blockedNote, onChange }: {
+function CommodoreCreateMachineSelect({ value, machines, label, onChange }: {
   readonly value: string;
-  readonly homeLabel: string;
-  readonly machines: readonly UnifiedSidebarMachine[];
+  readonly machines: readonly { readonly value: string; readonly label: string; readonly note: string | null; readonly disabled: boolean }[];
   readonly label: string;
-  readonly blockedReason: (consoleId: string) => UnifiedCreateReason | null;
-  readonly blockedNote: (machineLabel: string, reason: UnifiedCreateReason) => string;
   readonly onChange: (nextId: string) => void;
 }) {
-  const options = useMemo(() => [
-    { value: UNIFIED_SIDEBAR_HOME, label: homeLabel, note: null as string | null, address: null as string | null, disabled: false },
-    ...machines.map((machine) => {
-      const reason = blockedReason(machine.consoleId);
-      return {
-        value: machine.consoleId,
-        label: machine.label,
-        note: reason !== null ? blockedNote(machine.label, reason) : null,
-        address: machine.address,
-        disabled: reason !== null,
-      };
-    }),
-  ], [blockedNote, blockedReason, homeLabel, machines]);
-  const select = useSelect({ value, options, onChange });
-  const current = options.find((option) => option.value === value) ?? options[0];
+  const select = useSelect({ value, options: machines, onChange });
+  const current = machines.find((option) => option.value === value);
 
   return (
     <div {...select.rootProps} className={`${select.rootProps.className} commodore-create-machine`}>
-      <button {...select.triggerProps} aria-label={label} title={current?.address ?? label}>
-        <span className="fc-select__value">{current?.label ?? homeLabel}</span>
+      <button {...select.triggerProps} aria-label={label} title={label}>
+        <span className="fc-select__value">{current?.label}</span>
         <ChevronGlyph direction="down" className="fc-select__caret" />
       </button>
       <PopupPortal open={select.isOpen} mode="modal">
         <ul {...select.listboxProps} className={`${select.listboxProps.className} commodore-create-machine-popup`} aria-label={label}>
-          {options.map((option, index) => (
-            <li key={option.value} {...select.getOptionProps(index)} title={option.note ?? option.address ?? undefined}>
+          {machines.map((option, index) => (
+            <li key={option.value} {...select.getOptionProps(index)} title={option.note ?? undefined}>
               <span className="commodore-create-machine-option">
                 <span className="commodore-create-machine-option-label">{option.label}</span>
                 {option.note ? <span className="commodore-create-machine-option-note">{option.note}</span> : null}

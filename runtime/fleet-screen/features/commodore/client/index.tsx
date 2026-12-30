@@ -1,4 +1,3 @@
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workbench/shared/feature-surfaces.js";
@@ -12,9 +11,8 @@ import { GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog }
 import { installGlobalPlugins } from "./global-plugins.js";
 import { installModels, modelsSettingsSection, modelsSidebarEntry, modelsStageView } from "../../models/client/models-feature.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
-import { commodoreMentionTargets, messageCommodoreMention } from "./commodore-mention.js";
-import { installCommodoreList, readCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
-import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreLive, subscribeCommodoreMentions, type CommodoreMobileTab } from "./commodore-state.js";
+import { installCommodoreList, readCommodoreList, serverOfCommodore, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
+import { COMMODORE_ENTRY_ID, commodoreBoardOf, commodoreDestinationShown, commodoreLanguage, commodoreName, commodoreRevision, installCommodoreState, loadCommodore, noteCommodoreLanguage, openAsks, openCommodoreMobile, readCommodore, subscribeCommodore, subscribeCommodoreLive, type CommodoreMobileTab } from "./commodore-state.js";
 import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { getT } from "./i18n/index.js";
 import { registerCommodoreContextRail } from "./commodore-context-rail.js";
@@ -58,7 +56,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
   const snapshots = new Map<string, CommodoreClientSnapshot>();
   let lastSnapshotRevision = -1;
   const host: CommodoreClientHost = {
-    read(commodoreId, server = getActiveServer()) {
+    read(commodoreId, server = serverOfCommodore(commodoreId)) {
       const revision = commodoreRevision();
       if (revision !== lastSnapshotRevision) {
         snapshots.clear();
@@ -70,7 +68,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
       const value = { commodoreId: view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId, server), view, asks: openAsks(commodoreId, server) };
       snapshots.set(key, value); return value;
     },
-    subscribe: (listener, server) => { const offState = server ? subscribeCommodoreLive(listener, server) : subscribeCommodore(listener); const offList = subscribeCommodoreList(listener, server); return () => { offState(); offList(); }; },
+    subscribe: (listener, server) => { const offState = server !== undefined ? subscribeCommodoreLive(listener, server) : subscribeCommodore(listener); const offList = subscribeCommodoreList(listener, server); return () => { offState(); offList(); }; },
     ids: (server) => readCommodoreList(server).map((row) => row.commodoreId),
     waitForListRefresh: (server) => waitForInflightCommodoreListRefresh(server),
     revision: commodoreRevision,
@@ -112,9 +110,6 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     railEntries: [commodoreEntry],
     panes: [commodoreMobilePane],
     theaterContributions: [commodoreTheaterContribution],
-    mentionTargets: commodoreMentionTargets,
-    subscribeMentionTargets: subscribeCommodoreMentions,
-    messageMentionTarget: messageCommodoreMention,
     theaterInboxSections: [createCommodoreInboxSection((id, language) => <CommodoreChatPane commodoreId={id} language={language} />)],
     // 「모델」(모든 사령관 공통 라우팅 풀·공급자 연결)은 「플러그인」 바로 위에 선다 — 같은 placement 안에서는 등록 순서를 따른다.
     sidebarTopEntries: [modelsSidebarEntry, { id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],

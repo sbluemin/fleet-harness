@@ -38,10 +38,11 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Translate } from "@fleet-console/i18n";
 
-import { useScopedConsoleState } from "../../../core/client/src/hooks/use-store.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { serverOfCommodore } from "./commodore-list.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
-import { useScopedClusterIndex } from "../../objectives/client/objective-clusters.js";
+import { useClusterIndex } from "../../objectives/client/objective-clusters.js";
 import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../objectives/client/objective-status-chip.js";
 import { setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -282,7 +283,7 @@ function boundedReferenceValue(
  */
 export function useCommodoreObjectiveIndex(theaterId: string): CommodoreObjectiveIndex {
   const board = useObjectiveTheater(theaterId);
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   const read = () => (finishedObjectivesLoaded(theaterId, server) ? finishedObjectives(theaterId, server) : null);
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, read, read);
   const archive = useArchivedObjectiveTitles();
@@ -593,9 +594,9 @@ function CommodoreReferenceDeck({
   const operationMentions = useOperationMentions(operations, atOpen ? query : null);
   const commodoreView = useCommodoreView(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
-  const server = useOptionalActiveServerStore() ?? undefined;
-  const consoleState = useScopedConsoleState();
-  const clusterIndex = useScopedClusterIndex();
+  const server = useMachine();
+  const consoleState = useConsoleState();
+  const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, () => getIdleArrivalIds(server), () => getIdleArrivalIds(server));
   const installedPlugins = useInstalledComposerPlugins(isAdmiral ? "admiral" : "global", atOpen);
   const tools = useComposerTools(isTaskforce ? null : (isAdmiral ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : theaterId), atOpen && !isTaskforce);
@@ -1180,10 +1181,9 @@ export function ReferenceMark({ theaterId, objectiveId, size }: { readonly theat
  * 데스크톱 기록 토큰이 여는 목표 — 팔레트의 목표 결과와 같은 착지(`goToObjective`)다.
  */
 export function openReferencedObjective(commodoreId: string, objectiveId: string): void {
-  const live = readTheater(commodoreId).objectives.find((objective) => objective.id === objectiveId);
-  const finished = findFinishedObjective(objectiveId);
-  const screen = live?.theaterId || finished?.theaterId || "";
-  goToObjective(objectiveId, screen, !!(live ?? finished)?.done);
+  const server = serverOfCommodore(commodoreId);
+  const objective = readTheater(commodoreId, server).objectives.find((row) => row.id === objectiveId) ?? findFinishedObjective(objectiveId, server);
+  goToObjective(objectiveId, objective?.theaterId ?? "", server);
 }
 
 /**
@@ -1193,7 +1193,7 @@ export function useCommodoreReferenceHost(t: T, theaterId: string): AgentChatRef
   const links = useContext(CommodoreLinkNavigation);
   const here = useContext(InPlaceNavigationContext);
   const navigation = links ?? here;
-  const server = useOptionalActiveServerStore() ?? undefined;
+  const server = useMachine();
   useEffect(() => { if (!finishedObjectivesLoaded(theaterId, server)) loadFinishedObjectives(theaterId, server); }, [server, theaterId]);
   return useMemo(() => ({
     open: (id: string) => {

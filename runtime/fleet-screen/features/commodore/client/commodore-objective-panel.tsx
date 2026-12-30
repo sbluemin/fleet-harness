@@ -1,3 +1,4 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet, type CommandBoardCardSheetProps } from "../../flow/client/command-board-card-sheet.js";
 import { openCommandBoard } from "../../flow/client/command-board-store.js";
@@ -950,7 +951,8 @@ export function CommanderObjectivePanel({
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = host ?? stage;
   const panelState = useCommanderObjectivePanelState();
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const server = useMachine();
+  const readLive = useCallback(() => findAnyObjective(objectiveId, server), [objectiveId, server]);
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
   const resolvedCommodoreId = liveObjective?.commodoreId ?? commodoreId;
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
@@ -1197,11 +1199,12 @@ export function CommodoreObjectivePanel({
     section === "not-started" ? notStartedOpen : completedOpen
   );
 
+  const server = useMachine();
   const expandedId = panelState.expandedObjectiveId;
   const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
   const readExpandedObjective = useCallback(
-    () => (expandedId ? findAnyObjective(expandedId) : null),
-    [expandedId],
+    () => (expandedId ? findAnyObjective(expandedId, server) : null),
+    [expandedId, server],
   );
   const expandedObjective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
@@ -1270,11 +1273,12 @@ export function CommodoreObjectivePanel({
   }, [commodoreId]);
   const openRowMenu = useCallback<NonNullable<ComponentProps<typeof SideBarClusterRow>["onContextMenu"]>>((row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({
     item: row,
+    server,
     anchor,
     returnFocus,
     focusFirst,
     ...(host ? { open: (ownerId: string, id: string) => { uncoverChat(); host.openObjective(id, ownerId); } } : {}),
-  }), [host, uncoverChat]);
+  }), [host, server, uncoverChat]);
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);

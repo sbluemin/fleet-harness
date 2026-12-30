@@ -161,12 +161,12 @@ export const commodoreReads = createServerBucket({
 });
 
 export function useCommodoreUnreadCounts() {
-  const reads = commodoreReads.useActive();
+  const reads = commodoreReads.use();
   return useSyncExternalStore(reads.subscribe, reads.snapshot, reads.snapshot);
 }
 
 export function useCommodoreReads(id: string) {
-  const reads = commodoreReads.useActive();
+  const reads = commodoreReads.use();
   const cursor = useSyncExternalStore(reads.subscribe, () => reads.cursor(id), () => undefined);
   return { reads, cursor };
 }

@@ -911,6 +911,8 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-create-machine-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commodore-create-machine-option-note { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.35; white-space: normal; }
 .commodore-create-machine-note { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; text-align: center; }
+/* 폴더 창 제목 옆의 머신 이름. */
+.directory-browser-machine { margin-inline-start: var(--space-2); color: var(--text-tertiary); font-size: var(--t-sm); font-weight: var(--weight-regular); }
 .commodore-create-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--hairline); }
 .commodore-create-button { min-width: 72px; padding: 8px 18px; border-radius: var(--radius-pill); }
 /* 설정 맨 위의 Theater·플러그인 — 정보 목록과 같은 줄 문법. 아래와는 형제 .objectives-commodore-settings-divider(1px, --commodore-settings-line)로만 나눈다.

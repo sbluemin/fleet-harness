@@ -22,7 +22,7 @@ vi.mock("../../models/client/models-page-nav.js", () => ({ openModelsPage: openP
 vi.mock("../../quota/client/provider-login.js", () => ({
   startLogin: beginLogin,
   getLoginStates: () => ({ claude: { phase: login.phase } }),
-  subscribeLogins: (listener: () => void) => { login.listeners.add(listener); return () => { login.listeners.delete(listener); }; },
+  subscribeLogins: (_machine: unknown, listener: () => void) => { login.listeners.add(listener); return () => { login.listeners.delete(listener); }; },
 }));
 
 const { CliFailureCard, CommodoreCliGate, useCliStatusProbe, useCommodoreCliStatus } = await import("./commodore-cli-status.js");

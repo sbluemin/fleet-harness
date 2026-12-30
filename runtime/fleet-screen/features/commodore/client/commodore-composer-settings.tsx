@@ -1,3 +1,4 @@
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
@@ -468,6 +469,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (active === last) { event.preventDefault(); first.focus({ preventScroll: true }); }
   };
 
+  const server = useMachine();
   const act = (work: () => Promise<void>) => { onClear(); void work().catch(onFail); };
   const commodoreDisplay = modelCoordinateDisplay(agentRoster, commodoreValue(state), defaults, labels);
   const judgment = commanderByJudgment(state);
@@ -479,7 +481,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const commodoreGuide = roleGuide("overseer", pool.thresholds);
   const commanderGuide = roleGuide("lead", pool.thresholds);
   // 라우팅 풀은 모든 사령관 공통 — 칩 줄에 칸이 없으므로 「라우팅 풀 열기」는 창을 닫고 「모델」 페이지의 라우팅 풀로 보낸다.
-  const openPool = () => { close(false); requestModelsPage("pool"); };
+  const openPool = () => { close(false); requestModelsPage("pool", server); };
   const tabLabel = (section: CommodoreComposerSettingsSection) => section === "commodore" ? t("commodore.settings.model")
     : section === "commander" ? t("commodore.settings.commander")
       : ct("theaterInbox.theaters.page");

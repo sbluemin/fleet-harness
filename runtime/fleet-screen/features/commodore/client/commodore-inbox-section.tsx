@@ -70,10 +70,12 @@ import {
   type CommodoreTab,
 } from "./commodore-state.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
+import { serverOfCommodore } from "./commodore-list.js";
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -143,7 +145,7 @@ export const createCommodoreInboxSection = (renderConversation: (id: string, lan
   read: (theater, language) => {
     const t = getT(language);
     const slotKey = `${theater.id}|${language}`;
-    const experiment = readCommodoreExperiment();
+    const experiment = readCommodoreExperiment(serverOfCommodore(theater.id) ?? getFleetLead());
     if (!experiment.known) return cachedSectionState(slotKey, { availability: "loading", scope: "" });
     if (!experiment.enabled) return cachedSectionState(slotKey, { availability: "disabled", scope: "", disabledNote: t("commodore.inbox.disabled") });
     const commodoreId = inboxCommodore(theater.id);
@@ -179,12 +181,13 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
   const t = getT(language);
   noteCommodoreLanguage(language);
   const tab: CommodoreTab = commodoreTabOf(pageId) ?? "routines";
+  const server = useMachine();
   const view = useCommodoreView(commodoreId);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
     if (!commodoreId) return;
-    void loadCommodore(commodoreId);
-  }, [commodoreId]);
+    void loadCommodore(commodoreId, false, server);
+  }, [commodoreId, server]);
   const run = view?.run;
   const fail = (error: unknown) => {
     const code = error instanceof Error ? error.message : "failed";
@@ -197,10 +200,10 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
       {(run?.phase === "retrying" || run?.phase === "error") ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
-          <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void retryCommodore(commodoreId).catch(fail); }}>{t("commodore.drawer.retryNow")}</button>
-          <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void retryCommodoreNewSession(commodoreId).catch(fail); }}>{t("commodore.drawer.retryNewSession")}</button>
+          <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void retryCommodore(commodoreId, server).catch(fail); }}>{t("commodore.drawer.retryNow")}</button>
+          <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void retryCommodoreNewSession(commodoreId, server).catch(fail); }}>{t("commodore.drawer.retryNewSession")}</button>
           {/* 대기 중인 실패 메시지가 있을 때만 — 대화를 지우지 않고 그 말만 빼고 이어 간다. */}
-          {run.failedMessage ? <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void skipCommodoreFailed(commodoreId).catch(fail); }}>{t("commodore.drawer.skipFailed")}</button> : null}
+          {run.failedMessage ? <button type="button" className="objectives-commodore-text-button" onClick={() => { if (!commodoreId) return; setFailure(null); void skipCommodoreFailed(commodoreId, server).catch(fail); }}>{t("commodore.drawer.skipFailed")}</button> : null}
         </div>
       ) : null}
       <div className={`objectives-commodore-body is-${tab}`}>
@@ -229,6 +232,7 @@ function UseDefault({ t, onClick }: { readonly t: T; readonly onClick: () => voi
  * 로스터, 지휘관은 Agent CLI 로스터).
  */
 export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { readonly t: T; readonly language: "en" | "ko"; readonly theaterId: string; readonly view: CommodoreView; readonly onFail: (error: unknown) => void; readonly onClear: () => void }) {
+  const server = useMachine();
   const { state, defaults } = view;
   const modelOverridden = state.model !== undefined;
   const act = (work: () => Promise<void>) => { onClear(); void work().catch(onFail); };
@@ -236,7 +240,7 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
     <div className="objectives-commodore-settings">
       <SettingsRow
         label={t("commodore.settings.model")}
-        hint={<>{t("commodore.settings.modelHint")}{modelOverridden ? <UseDefault t={t} onClick={() => act(() => setCommodoreCoordinates(theaterId, null))} /> : null}</>}
+        hint={<>{t("commodore.settings.modelHint")}{modelOverridden ? <UseDefault t={t} onClick={() => act(() => setCommodoreCoordinates(theaterId, null, server))} /> : null}</>}
       >
         <CommodoreCoordinateField
           t={t}
@@ -244,7 +248,7 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
           label={t("commodore.drawer.modelAria")}
           value={commodoreValue(state)}
           fallback={defaults}
-          onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next)))}
+          onChange={(next) => act(() => setCommodoreCoordinates(theaterId, commodoreCoordinates(state, defaults, next), server))}
         />
       </SettingsRow>
       <div className="objectives-commodore-settings-divider" role="separator" />
@@ -258,8 +262,8 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
           label={t("commodore.settings.commanderAria")}
           value={commanderValue(state)}
           fallback={COMMANDER_PRESET}
-          judgment={{ active: commanderByJudgment(state), onPick: () => act(() => setCommodoreCommander(theaterId, null)) }}
-          onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next)))}
+          judgment={{ active: commanderByJudgment(state), onPick: () => act(() => setCommodoreCommander(theaterId, null, server)) }}
+          onChange={(next) => act(() => setCommodoreCommander(theaterId, commanderCoordinates(state, next), server))}
         />
       </SettingsRow>
       <div className="objectives-commodore-settings-divider" role="separator" />
@@ -274,11 +278,11 @@ export function CommodoreSettings({ t, theaterId, view, onFail, onClear }: { rea
 interface SheetDraft {
   readonly description: string | null;
 }
-function sheetDraft(theaterId: string, server?: ServerStore | null): SheetDraft {
-  return resolveDraftsBucket(server).sheetDrafts.get(theaterId) ?? { description: null };
+function sheetDraft(theaterId: string, server: ServerStore | null): SheetDraft {
+  return draftsBuckets.of(server).sheetDrafts.get(theaterId) ?? { description: null };
 }
-function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>, server?: ServerStore | null): void {
-  const bucket = resolveDraftsBucket(server);
+function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>, server: ServerStore | null): void {
+  const bucket = draftsBuckets.of(server);
   const next = { ...sheetDraft(theaterId, server), ...patch };
   if (next.description === null) bucket.sheetDrafts.delete(theaterId);
   else bucket.sheetDrafts.set(theaterId, next);
@@ -294,6 +298,7 @@ function useClearConfirmation(theaterId: string, onFail: (error: unknown) => voi
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
+  const server = useMachine();
   useEffect(() => {
     if (!armed) return;
     const timer = setTimeout(() => setArmed(false), 5_000);
@@ -303,7 +308,7 @@ function useClearConfirmation(theaterId: string, onFail: (error: unknown) => voi
     if (working.current) return false;
     if (!armed) { setArmed(true); return false; }
     working.current = true; setBusy(true); setArmed(false); onClear();
-    try { await clearCommodore(theaterId); return true; }
+    try { await clearCommodore(theaterId, server); return true; }
     catch (error) { onFail(error); return false; }
     finally { working.current = false; setBusy(false); }
   };
@@ -381,8 +386,8 @@ export const COMMODORE_DRAFTS_RETAIN_KEY = "commodore:drafts";
 
 function createCommodoreDraft(server: ServerStore | null, theaterId: string, port?: ComposerAttachmentPort, limits?: ComposerAttachmentLimits) {
   const attachments = createComposerAttachments({
-    upload: (file) => (port ? port.upload(file) : uploadCommodoreAttachment(file)),
-    discard: (id) => (port ? port.discard(id) : discardCommodoreAttachment(id)),
+    upload: (file) => (port ? port.upload(file) : uploadCommodoreAttachment(file, server)),
+    discard: (id) => (port ? port.discard(id) : discardCommodoreAttachment(id, server)),
   }, limits);
   const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
   const key = "commodore:" + theaterId;
@@ -525,6 +530,7 @@ function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
   }
 }
 
+/** 머신별 사령관 입력 초안·수신함. 다른 머신의 사령관을 보고 와도 쓰던 글과 첨부가 남는다. */
 const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
   key: COMMODORE_DRAFTS_RETAIN_KEY,
   create: (server) => createCommodoreDraftsBucket(server),
@@ -532,11 +538,10 @@ const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
 });
 
 /** 삭제·정리된 사령관 또는 TF의 입력 초안과 미리보기 blob URL을 즉시 회수한다. */
-export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | null): void {
+export function disposeCommodoreDraft(theaterId: string, server: ServerStore | null): void {
   evictSectionStatesFor(theaterId);
-  const resolvedServer = server !== undefined ? server : getActiveServer();
-  resolvedServer?.conversations?.saveDraft("commodore:" + theaterId, null);
-  const bucket = draftsBuckets.peek(resolvedServer);
+  server?.conversations?.saveDraft("commodore:" + theaterId, null);
+  const bucket = draftsBuckets.peek(server);
   if (!bucket) return;
   const draft = bucket.drafts.get(theaterId);
   if (draft) {
@@ -550,7 +555,7 @@ export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | 
   bucket.inbox.delete(theaterId);
   bucket.inboxListeners.delete(theaterId);
   if (draft) {
-    for (const listener of [...draftsDisposedListeners]) listener([theaterId], resolvedServer);
+    for (const listener of [...draftsDisposedListeners]) listener([theaterId], server);
   }
 }
 
@@ -558,24 +563,19 @@ subscribeCommodorePruned((commodoreId, server) => {
   disposeCommodoreDraft(commodoreId, server);
 });
 
-subscribeCommodoreLifecycle((event) => {
+subscribeCommodoreLifecycle((event, server) => {
   if (event.op !== "removed") return;
-  disposeCommodoreDraft(event.commodoreId);
-  for (const theaterId of event.theaterIds) disposeCommodoreDraft(theaterId);
+  disposeCommodoreDraft(event.commodoreId, server);
+  for (const theaterId of event.theaterIds) disposeCommodoreDraft(theaterId, server);
 });
-
-/** 서버별 사령관 입력 초안·수신함 저장소(`ServerStore.retain("commodore:drafts")`). 서버 전환 뒤 돌아와도 작성 중 글·첨부가 유지된다. */
-function resolveDraftsBucket(target?: ServerStore | null): CommodoreDraftsBucket {
-  return draftsBuckets.current(target);
-}
 
 function commodoreDraft(
   theaterId: string,
-  port?: ComposerAttachmentPort,
-  limits?: ComposerAttachmentLimits,
-  server?: ServerStore | null,
+  port: ComposerAttachmentPort | undefined,
+  limits: ComposerAttachmentLimits | undefined,
+  server: ServerStore | null,
 ): CommodoreDraftStore {
-  const bucket = resolveDraftsBucket(server);
+  const bucket = draftsBuckets.of(server);
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(bucket.server, theaterId, port, limits); bucket.drafts.set(theaterId, draft); }
   return draft;
@@ -584,17 +584,17 @@ function commodoreDraft(
 function subscribeCommodoreDraftFocus(
   theaterId: string,
   listener: () => void,
-  server?: ServerStore | null,
+  server: ServerStore | null,
 ): () => void {
-  const bucket = resolveDraftsBucket(server);
+  const bucket = draftsBuckets.of(server);
   const set = bucket.focusListeners.get(theaterId) ?? new Set<() => void>();
   set.add(listener);
   bucket.focusListeners.set(theaterId, set);
   return () => { set.delete(listener); if (set.size === 0) bucket.focusListeners.delete(theaterId); };
 }
 
-function consumePendingCommodoreDraftFocus(theaterId: string, server?: ServerStore | null): boolean {
-  const bucket = resolveDraftsBucket(server);
+function consumePendingCommodoreDraftFocus(theaterId: string, server: ServerStore | null): boolean {
+  const bucket = draftsBuckets.of(server);
   return bucket.pendingFocus.delete(theaterId);
 }
 
@@ -602,13 +602,14 @@ function consumePendingCommodoreDraftFocus(theaterId: string, server?: ServerSto
  * 사령관 입력창에 초안 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다.
  * `preserveExisting`이 켜져 있고 기존 초안(글·참조)이 비어 있지 않으면 기존 글·참조를 유지한 채 빈 줄 뒤에 이어 붙인다.
  * 입력창이 아직 마운트되지 않았으면(지도 모드에서 채팅으로 돌아오는 중 등) 마운트 직후 초점만 한 번 예약한다.
+ * `server`는 그 입력창의 머신이다. 사령관 1:1 대화면 생략할 수 있다.
  */
 export function fillCommodoreComposerDraft(
   theaterId: string,
   text: string,
-  options?: { readonly preserveExisting?: boolean | undefined; readonly server?: ServerStore | undefined },
+  options?: { readonly preserveExisting?: boolean | undefined; readonly server?: ServerStore | null | undefined },
 ): void {
-  const bucket = resolveDraftsBucket(options?.server);
+  const bucket = draftsBuckets.of(options?.server === undefined ? serverOfCommodore(theaterId) : options.server);
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(bucket.server, theaterId); bucket.drafts.set(theaterId, draft); }
   const current = draft.read();
@@ -632,9 +633,9 @@ export function fillCommodoreComposerDraft(
 }
 
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
-export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStore | null): boolean {
+export function hasCommodoreComposerDraft(theaterId: string, server: ServerStore | null = serverOfCommodore(theaterId)): boolean {
   if (!theaterId) return false;
-  const draft = resolveDraftsBucket(server).drafts.get(theaterId);
+  const draft = draftsBuckets.of(server).drafts.get(theaterId);
   if (!draft) return false;
   return (
     draft.read().text.trim().length > 0
@@ -647,7 +648,7 @@ export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStor
 export function subscribeCommodoreComposerDraft(
   theaterId: string,
   listener: () => void,
-  server?: ServerStore | null,
+  server: ServerStore | null,
 ): () => void {
   if (!theaterId) return () => undefined;
   const draft = commodoreDraft(theaterId, undefined, undefined, server);
@@ -665,14 +666,14 @@ export function subscribeCommodoreComposerDraft(
  * 사령관 입력창 수신함 — 대화 옆 칸의 플릿 브라우저가 맡긴 주석·스크린샷. 입력창이 서 있고 받을 수 있으면 곧장 붙여넣기와 같은 길
  * (업로드 → 칩)로 세우고, 아니면 받을 수 있게 될 때 꺼낸다. 보내지는 않는다 — 발사는 언제나 사람의 Enter 다.
  */
-export function attachToCommodoreComposer(theaterId: string, files: readonly File[]): void {
+export function attachToCommodoreComposer(theaterId: string, files: readonly File[], server: ServerStore | null): void {
   if (files.length === 0) return;
-  const bucket = resolveDraftsBucket();
+  const bucket = draftsBuckets.of(server);
   bucket.inbox.set(theaterId, [...(bucket.inbox.get(theaterId) ?? []), ...files]);
   for (const listener of bucket.inboxListeners.get(theaterId) ?? []) listener();
 }
-function drainCommodoreInbox(theaterId: string, server?: ServerStore | null): File[] {
-  const bucket = resolveDraftsBucket(server);
+function drainCommodoreInbox(theaterId: string, server: ServerStore | null): File[] {
+  const bucket = draftsBuckets.of(server);
   const files = bucket.inbox.get(theaterId) ?? [];
   bucket.inbox.delete(theaterId);
   return files;
@@ -680,9 +681,9 @@ function drainCommodoreInbox(theaterId: string, server?: ServerStore | null): Fi
 function subscribeCommodoreInbox(
   theaterId: string,
   listener: () => void,
-  server?: ServerStore | null,
+  server: ServerStore | null,
 ): () => void {
-  const bucket = resolveDraftsBucket(server);
+  const bucket = draftsBuckets.of(server);
   const set = bucket.inboxListeners.get(theaterId) ?? new Set<() => void>();
   set.add(listener);
   bucket.inboxListeners.set(theaterId, set);
@@ -739,9 +740,9 @@ interface CommodoreComposerProps {
 }
 
 export const CommodoreComposer = memo(function CommodoreComposer(props: CommodoreComposerProps) {
-  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
-  return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.draftKey ?? props.theaterId}`} server={activeServer} {...props} />;
+  const server = useMachine();
+  // 대상이나 머신이 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 머신별 외부 메모리에서 복원한다.
+  return <CommodoreComposerBody key={`${server?.id ?? ""}:${props.draftKey ?? props.theaterId}`} server={server} {...props} />;
 });
 
 /**
@@ -823,7 +824,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     if (!running || stopping) return;
     onClear();
     setStopping(true);
-    void stopCommodore(theaterId).catch((error) => { if (mounted.current) onFail(error); }).finally(() => { if (mounted.current) setStopping(false); });
+    void stopCommodore(theaterId, server).catch((error) => { if (mounted.current) onFail(error); }).finally(() => { if (mounted.current) setStopping(false); });
   };
   const fileRef = useRef<HTMLInputElement | null>(null);
   const usable = active;
@@ -968,7 +969,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     } else {
       inputRef.current?.finishComposition();
     }
-    const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId, delivery });
+    const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId, delivery, server });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
       finish(mounted.current && receipt ? receipt.entryId : undefined);
@@ -1070,7 +1071,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         {...(!isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
         onSettingError={onFail}
         ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${theaterId}`}
-        placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? (origin && cliGate ? t("commodore.composer.recipient", { name: commodoreName(theaterId, t) }) : t("commodore.composer.placeholder"))}
+        placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? (origin && cliGate ? t("commodore.composer.recipient", { name: commodoreName(theaterId, t, server) }) : t("commodore.composer.placeholder"))}
         ariaLabel={ariaLabel ?? t("commodore.composer.aria")}
         onChange={(next) => { setValue(next); clear.disarm(); if (draft.read().budgetNotice) setBudgetNotice(null); if (draft.attachments.read().notice) draft.attachments.clearNotice(); }}
         onCompositionStart={() => { composing.current = true; }}
@@ -1157,7 +1158,8 @@ function saveDescriptionBoxHeight(height: number): void {
  * 데스크톱 신경망과 폰 정보 화면이 공유하는 사령관 설명 편집기. 여기서 설명을 바꾸면 개정이 오르고 사령관을 깨운다.
  */
 export function CommodoreDescription({ t, commodoreId, description, onFail, onClear, online = true, autoEditKey }: { readonly t: T; readonly commodoreId: string; readonly description: { readonly text: string; readonly rev: number; readonly updatedAt: number }; readonly onFail: (error: unknown) => void; readonly onClear: () => void; readonly online?: boolean; readonly autoEditKey?: number }) {
-  const [draft, setDraft] = useState(() => sheetDraft(commodoreId).description ?? description.text);
+  const server = useMachine();
+  const [draft, setDraft] = useState(() => sheetDraft(commodoreId, server).description ?? description.text);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1195,7 +1197,7 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     if (draft === base.current) setDraft(description.text);
     base.current = description.text;
   }, [description.text]); // eslint-disable-line react-hooks/exhaustive-deps -- 서버 값이 바뀔 때만.
-  useEffect(() => { rememberSheetDraft(commodoreId, { description: draft === description.text ? null : draft }); }, [commodoreId, draft, description.text]);
+  useEffect(() => { rememberSheetDraft(commodoreId, { description: draft === description.text ? null : draft }, server); }, [commodoreId, server, draft, description.text]);
   const dirty = draft !== description.text;
   const close = () => { setEditing(false); window.requestAnimationFrame(() => previewRef.current?.focus({ preventScroll: true })); };
   const cancel = () => { if (saving) return; setDraft(description.text); onClear(); close(); };
@@ -1203,7 +1205,7 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     if (saving || !dirty || !online) return;
     onClear();
     setSaving(true);
-    void saveCommodoreDescription(commodoreId, draft).then(close).catch(onFail).finally(() => setSaving(false));
+    void saveCommodoreDescription(commodoreId, draft, server).then(close).catch(onFail).finally(() => setSaving(false));
   };
   const preview = <button ref={previewRef} type="button" className={description.text ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={description.text ? t("commodore.description.edit") : undefined} disabled={!online} onClick={() => { onClear(); setEditing(true); }}>
     {description.text || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("commodore.description.add")}</span></>}
