@@ -123,8 +123,8 @@ function start(tier: WorldChallengeTier, ctx: WorldActivityActionContext, devil 
         ctx.challenge.finish(result(s, ctx));
       }
       return {
-        ...position, yaw: Math.PI, speed: s.speed, playerPose: "fly", airborne: true,
-        pitch: 0.42, roll: s.reduced || s.outcome || s.intro > 0 ? 0 : -input.turn * 0.34,
+        ...position, yaw: Math.PI, speed: Math.max(0, s.speed), playerPose: "fly", airborne: true,
+        pitch: 0.42, roll: s.reduced || s.outcome ? 0 : -s.turn * 0.34,
       };
     },
     onDismount() {

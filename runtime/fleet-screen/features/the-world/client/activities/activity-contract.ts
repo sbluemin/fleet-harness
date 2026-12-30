@@ -196,6 +196,8 @@ export interface WorldCameraOverrideSpec {
   readonly lookAtX: number;
   readonly lookAtY: number;
   readonly lookAtZ: number;
+  /** 이동을 직접 보간하는 활동은 카메라 위치도 시선과 같은 프레임에 맞춘다. */
+  readonly snapPosition?: boolean | undefined;
   readonly fov?: number | undefined;
   /** 망원경 1인칭 시점 등에서 내 제독 모델을 일시 숨길지 여부. */
   readonly hidePlayer?: boolean | undefined;

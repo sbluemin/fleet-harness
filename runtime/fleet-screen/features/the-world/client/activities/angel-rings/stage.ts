@@ -96,8 +96,10 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
   root.name = "activity:angel-rings";
   root.position.set(SKY.x, SKY.y, SKY.z);
   root.visible = false;
+  // 기본 탑승 시야각도 맞춰 프레임 간격에 따라 화각이 달라지지 않게 한다.
+  const rideCamera = { fov: 54 };
   const camera = {
-    id: ANGEL_RINGS_ID, fov: 54,
+    id: ANGEL_RINGS_ID, fov: rideCamera.fov, snapPosition: false,
     posX: 0, posY: 0, posZ: 0, lookAtX: 0, lookAtY: 0, lookAtZ: 0,
   };
 
@@ -248,6 +250,8 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
       const x = SKY.x + s.x;
       const y = SKY.y + s.y;
       const z = SKY.z - s.distance;
+      // 이륙 중에는 출발 지점까지 기존처럼 이동하고, 비행 중에는 제독과 간격을 고정한다.
+      camera.snapPosition = s.intro === 0 && !s.revealing;
       camera.posX = camera.lookAtX = x;
       camera.posY = y + 2.1;
       camera.posZ = z + 9;
@@ -263,7 +267,7 @@ export function createRingStage(ctx: WorldActivityEngineContext) {
       }
       ctx.setCameraOverride(camera);
       if (burst && !s.reduced) ctx.spawnBurst(x, y, z, burst, 22);
-      return { x, y: y - 0.7, z };
+      return { x, y: y - 0.7, z, camera: rideCamera };
     },
     dispose() {
       end();
