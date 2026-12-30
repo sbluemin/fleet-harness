@@ -8,7 +8,7 @@ import { SealedVideoPlayer } from "../../objectives/client/voyage-criteria.js";
 type Props = {
   objective: Objective;
   t: ReturnType<typeof getT>;
-  callbacks: () => EvidenceViewerCallbacks;
+  callbacks: EvidenceViewerCallbacks;
 };
 
 export function ReviewEvidence({ objective, ...props }: Props) {
@@ -58,7 +58,7 @@ function EvidenceGroup({ objective, t, callbacks, title, results, videos, missio
     const start = items.find(result => result.id === selected) ?? items[0];
     if (!start) return null;
     return <button type="button" onClick={event => openResultViewer(objective.id, start.id, event.currentTarget, {
-      ...callbacks(), onSelectResult: setSelected,
+      ...callbacks, onSelectResult: setSelected,
     })}>{label}</button>;
   };
   const videoLabel = t("objectives.review.videos", { n: videos.length });

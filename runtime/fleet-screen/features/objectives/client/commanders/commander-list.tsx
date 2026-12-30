@@ -3,9 +3,7 @@ import { Fragment, useCallback, useMemo, type ReactNode } from "react";
 import { groupObjectiveCardRows } from "./commander-sort.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { openCommanderConversation } from "./commander-navigation.js";
-import { openCommanderRowMenu } from "../../../workbench/client/sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../../../workbench/client/sidebar/side-bar-cluster-row.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
 import type { RosterEntry } from "../../../workbench/client/sidebar/console-roster.js";
@@ -21,6 +19,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
+  /** 폰 목록만 넘긴다. 데스크톱의 목표 줄에는 메뉴가 없다. */
   readonly onRowMenu?: (item: SideBarRowItem) => void;
   /** 루틴 목록과 같은 테두리 카드 안에 행이 선다(작업 탭 목표 섹션). */
   readonly card?: boolean;
@@ -51,10 +50,6 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
     if (onSelect) onSelect(item);
     else openCommanderConversation(commodoreId, id);
   }, [commodoreId, onSelect]);
-  const machine = useMachine();
-  const showRowMenu = useCallback((item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => {
-    openCommanderRowMenu({ item, server: machine, anchor, returnFocus, focusFirst });
-  }, [machine]);
   if (activeOnly && rows.length === 0) return null;
   const presentations = roster ? new Map(roster.entries.map((entry) => [entry.item, entry.presentation])) : null;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
@@ -66,7 +61,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
         compactObjective={compactObjective && objectiveId !== null}
         onFocus={focus}
         presentation={presentations?.get(item)}
-        onContextMenu={onRowMenu ?? showRowMenu} />
+        onContextMenu={roster ? undefined : onRowMenu} />
     </Fragment>;
   });
 

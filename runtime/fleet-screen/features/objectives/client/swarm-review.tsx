@@ -1,11 +1,12 @@
 import { useState } from "react";
 import type { Objective, SwarmReport } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
+import { openSharedFolderViewer } from "./evidence-viewer.js";
 import { sharedFileUrl } from "./file-urls.js";
 import { adoptedFollowups, type FollowupBatchItem } from "./followups.js";
 import type { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { SharedFileTextContent, sharedFolderPreviewable } from "./result-content.js";
+import { sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 
 type T = ReturnType<typeof getT>;
@@ -15,7 +16,6 @@ export function ReviewFiles({ objective, report, t }: {
   readonly report?: SwarmReport | null;
   readonly t: T;
 }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
   const [showOthers, setShowOthers] = useState(false);
   const { list, failed } = useSharedFolder(objective, true);
   const server = useMachine();
@@ -29,22 +29,15 @@ export function ReviewFiles({ objective, report, t }: {
         {path} · {t(failed ? "objectives.shared.failed" : !list ? "objectives.results.loading" : list.truncated ? "objectives.shared.truncated" : "objectives.packet.missingFile")}
       </p>
     );
-    const preview = sharedFolderPreviewable(entry);
-    const url = sharedFileUrl(objective.id, path, !preview);
-    const href = server?.mediaUrl(url) ?? url;
-    if (!preview) return (
-      <a key={path} className="objectives-packet-evidence-btn" href={href} download>{path} · {t("objectives.shared.download")}</a>
-    );
-    const open = expanded === path;
+    if (!sharedFolderPreviewable(entry)) {
+      const url = sharedFileUrl(objective.id, path, true);
+      return <a key={path} className="objectives-packet-evidence-btn" href={server?.mediaUrl(url) ?? url} download>{path} · {t("objectives.shared.download")}</a>;
+    }
     return (
-      <div className="objectives-packet-submission" key={path}>
-        <button type="button" className="objectives-packet-evidence-btn" aria-expanded={open} onClick={() => setExpanded(open ? null : path)}>
-          {open || submitted ? <>{path} · {t(open ? "objectives.packet.missionsLess" : "objectives.packet.openSubmission")}</> : t("objectives.shared.openAria", { name: path })}
-        </button>
-        {open && (entry.kind === "image"
-          ? <img src={href} alt={path} />
-          : <SharedFileTextContent key={entry.modifiedAt} objectiveId={objective.id} entry={entry} t={t} loadMoreLabel={t("objectives.packet.loadMore")} />)}
-      </div>
+      <button key={path} type="button" className="objectives-packet-evidence-btn"
+        onClick={(event) => openSharedFolderViewer(objective.id, list?.entries ?? [], path, event.currentTarget, { server })}>
+        {submitted ? <>{path} · {t("objectives.packet.openSubmission")}</> : t("objectives.shared.openAria", { name: path })}
+      </button>
     );
   };
   if (!report && !others.length && !failed && !list?.truncated) return null;

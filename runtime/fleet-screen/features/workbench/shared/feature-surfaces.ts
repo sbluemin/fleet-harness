@@ -62,7 +62,7 @@ export interface ClientFeatureDescriptor {
    *
    * Theater 머리와 메뉴는 코어가 소유하지만, Theater 단위로 도는 플러그인의 상태(예: 그 Theater 를 운영하는 세션)는
    * 플러그인이 안다. 호스트는 자리·순서·접힘·메뉴의 키보드 이동만 소유하고 본문은 플러그인이 그린다. Objective 단위의
-   * `objectiveRecordMenu`·`objectiveRecordMarks` 와 같은 모양이다.
+   * `objectiveRecordMarks` 와 같은 모양이다.
    */
   readonly theaterContributions?: readonly TheaterContribution[];
   /**

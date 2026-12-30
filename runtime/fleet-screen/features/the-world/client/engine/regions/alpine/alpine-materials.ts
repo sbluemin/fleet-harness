@@ -2,6 +2,7 @@ import { DoubleSide, GLSL3, MeshStandardMaterial, RepeatWrapping, ShaderMaterial
 import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { applyPainterlyClothShader } from "../../world-prop-geometry.js";
 import { WATER_SURFACE_GLSL } from "../../water-shaders.js";
+import { LAKE_ICE_GLSL } from "../lake-ice.js";
 import type { RegionSharedUniforms, RegionStageContext } from "../region-contract.js";
 import { worldAsset } from "../../../world-assets.js";
 
@@ -141,6 +142,7 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
       uniform vec3 uSunDir;
       uniform float uRain;
       ${BROOK_SHARED_GLSL}
+      ${LAKE_ICE_GLSL}
       ${WATER_SURFACE_GLSL}
 
       void main() {
@@ -212,9 +214,10 @@ export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageC
           if (ice > 0.0) {
             // 계류와 못은 시냇물의 얼음 결을 잇고, 얼어붙은 폭포는 낙차를 따라 금이 간다.
             vec2 crystal = cascade ? vec2(vFlow.y * 2.4, vWorld.y) : p;
-            BrookIce sheet = brookIce(crystal, shore, brookIceMacro(crystal), brookIceFine(crystal), 0.0, vec3(0.0, 1.0, 0.0), V);
+            float extent = cascade ? 0.0 : smoothstep(1.5, 2.4, vWorld.y);
+            vec3 frozen = lakeIce(crystal, shore, V, extent);
             float frost = min(1.0, vFlow.z) * (0.5 + w.swell * 0.5) * 0.55;
-            col = mix(col, mix(sheet.color, foam, frost), ice);
+            col = mix(col, mix(frozen, foam, frost), ice);
             alpha = mix(alpha, min(0.96, alpha * 1.22), ice);
           }
         }

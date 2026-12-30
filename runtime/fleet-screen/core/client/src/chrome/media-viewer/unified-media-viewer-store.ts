@@ -79,7 +79,8 @@ export type UnifiedViewerItem =
     readonly badge?: string;
     readonly groupLabel?: string;
     readonly renderMode?: "code" | "markdown" | "plain";
-    readonly renderContent?: () => ReactNode;
+    /** 읽어 온 원문을 `onText` 로 알리면 머리의 「복사」가 그 글을 복사한다. */
+    readonly renderContent?: (onText: (text: string) => void) => ReactNode;
   }
   | {
     readonly id: string;

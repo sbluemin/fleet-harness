@@ -430,7 +430,6 @@ export const pagesEn = {
   "shortcuts.objectiveRecords.menuNav": "Move between Theater, Theme, and launch menu items",
   "shortcuts.group.map": "Focus",
   "shortcuts.map.focusPrevNext": "Focus the previous / next Objective",
-  "shortcuts.map.contextMenu": "Open the objective menu",
 
   // whatsnew tabs (catalog labels owned by pages; chrome owns modal chrome)
   "whatsnew.tab.overview": "Overview",
@@ -1065,7 +1064,6 @@ export const pagesKo: Record<keyof typeof pagesEn, string> = {
   "shortcuts.objectiveRecords.menuNav": "작전 구역·테마·실행 메뉴 항목 이동",
   "shortcuts.group.map": "포커스",
   "shortcuts.map.focusPrevNext": "이전/다음 목표에 포커스",
-  "shortcuts.map.contextMenu": "목표 메뉴 열기",
 
   "whatsnew.tab.overview": "개요",
   "whatsnew.tab.allUpdates": "전체 업데이트",

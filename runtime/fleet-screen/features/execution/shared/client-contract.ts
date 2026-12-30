@@ -91,15 +91,6 @@ export interface ObjectiveKindDescriptor {
   /** Conversation header only — the leading tool-capsule button (the session browser). Never overflow-collapsed. */
   readonly captionToolsLead?: (context: ObjectiveRenderContext) => ReactNode;
   /**
-   * Fills the top of the host's Objective menu — the same card the caption's ··· button and the
-   * sidebar's right-click open. The host owns the card, its grouping and
-   * keyboard travel; this section stands first, above them, and is followed by
-   * the host's divider. Rows are `button.group-context-menu-item` with a `menuitem*` role so the
-   * host's arrow-key travel and Escape reach them. Keep it to per-Objective switches and readouts
-   * that belong to this Objective; nothing here may open another surface without closing the menu.
-   */
-  readonly objectiveRecordMenu?: (context: ObjectiveMenuContext) => ReactNode;
-  /**
    * Small marks the host shows on this Objective's sidebar chip, after its name — the standing
    * facts about this Objective worth reading in a list (a capability it has been granted, say),
    * never activity, which the host's own beacon already owns. Return nothing when there is
@@ -157,7 +148,7 @@ export interface ObjectiveContext {
 }
 
 
-/** What an Objective menu section knows: the Objective as the host sees it, the UI language, and how to close the card. */
+/** What an Objective mark knows: the Objective as the host sees it, the UI language, and how to close the surface around it. */
 export interface ObjectiveMenuContext {
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";

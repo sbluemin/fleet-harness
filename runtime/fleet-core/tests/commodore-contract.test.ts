@@ -52,6 +52,7 @@ import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/pr
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, TF_PERSON_QUIET_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { commodoreCompactAt, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreLiveEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAdmiralLine } from "@fleet-console/protocol/features/commodore/shared/admiral-exchange";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { CommodoreAttachmentReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
@@ -2986,7 +2987,10 @@ describe("commodore session", () => {
       stub.emit({ kind: "thinking", text: `Weighing: ${text}` });
       stub.emit({ kind: "text", text });
       if (report) {
-        await stub.created[0]!.tools!.custom![0]!.tools.find((tool) => tool.name === "admiral_report")!.execute(report, { cwd: h.objectivesDir, toolCallId: "r1" });
+        const send = stub.created[0]!.tools!.custom![0]!.tools.find((tool) => tool.name === "admiral_report")!;
+        // 한 턴의 여러 보고 — 제독은 마지막을 읽고 대화에는 모두 남는다.
+        await send.execute({ status: "working", summary: "Checking the deploy." }, { cwd: h.objectivesDir, toolCallId: "r0" });
+        await send.execute(report, { cwd: h.objectivesDir, toolCallId: "r1" });
         stub.emit({ kind: "tool-start", id: "r1", name: "mcp__fleet-commodore__admiral_report", input: report });
         stub.emit({ kind: "tool-end", id: "r1", isError: false });
       }
@@ -3025,14 +3029,18 @@ describe("commodore session", () => {
     expect(h.store.transcriptRequest("t1", unreported.seq).map((entry) => entry.kind)).toEqual(["message", "text", "result"]);
     expect(h.store.transcriptRead("t1").entries.filter((entry) => "admiralDelegationId" in entry && entry.admiralDelegationId).length).toBeGreaterThan(0);
 
-    // 사람의 1:1 — 기록 읽기·화면 사건·라이브·미리보기 어디에도 위임 턴(요청·생각·글·결과)이 없다.
-    const page = (await h.route("commodore/transcript", { commodoreId: "t1" })).value as unknown as { entries: CommodoreTranscriptEntry[] };
+    // 사람의 1:1 기록·라이브·미리보기에는 위임 턴이 없고, 제독과 주고받은 줄로만 따로 간다. 생각은 어느 쪽에도 싣지 않는다.
+    const page = (await h.route("commodore/transcript", { commodoreId: "t1" })).value as unknown as { entries: CommodoreTranscriptEntry[]; admiral: CommodoreAdmiralLine[] };
     expect(page.entries.map((entry) => entry.kind)).toEqual(["message", "wake", "text", "thinking", "result"]);
-    expect(JSON.stringify(page)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
+    expect(page.admiral.map(({ id, kind }) => `${id}:${kind}`)).toEqual(["d1:request", "d1:turn", "d1:said", "d1:reported", "d1:progress", "d1:end", "d2:request", "d2:turn", "d2:said", "d2:end"]);
+    expect(page.admiral.slice(4, 6)).toMatchObject([{ text: "Checking the deploy." }, { outcome: "ok", reports: [{ text: "Deploy is green." }] }]);
+    expect(JSON.stringify(page.admiral)).not.toContain("Weighing");
+    expect(JSON.stringify(page.entries)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
     const screen = [...h.events, ...live.map((event) => ({ op: "live", commodoreId: "t1", theaterIds: [], live: event }) as const)]
       .map(commodoreScreenEvent).filter((event) => event !== null);
     expect(JSON.stringify(screen)).toContain("Hi there.");
-    expect(JSON.stringify(screen)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
+    expect(screen.flatMap((event) => (event as CommodoreEvent).op === "admiral" ? [(event as Extract<CommodoreEvent, { op: "admiral" }>).line] : [])).toEqual(page.admiral);
+    expect(JSON.stringify(screen.filter((event) => (event as CommodoreEvent).op !== "admiral"))).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
     expect(h.store.transcriptLast("t1")).toMatchObject({ from: "commodore", text: "Hi there." });
     expect(h.store.transcriptLast("t1", "commodore")).toMatchObject({ text: "Hi there." });
 
@@ -3046,6 +3054,44 @@ describe("commodore session", () => {
       entry.kind === "error" ? `error:${entry.code}` : entry.kind)).toEqual(["undelivered", "error:agent_signed_out"]);
 
     await session.dispose();
+  });
+
+  it("keeps the person's page size and hands over the exchange that belongs to the same stretch", async () => {
+    const h = harness();
+    const append = (entry: Parameters<typeof h.store.transcriptAppend>[1]) => h.store.transcriptAppend("t1", entry);
+    const read = async (before?: number) => (await h.route("commodore/transcript", { commodoreId: "t1", limit: 2, ...(before ? { before } : {}) })).value as unknown as
+      { entries: CommodoreTranscriptEntry[]; admiral: CommodoreAdmiralLine[]; hasMore: boolean };
+    append({ kind: "message", text: "one" });
+    append({ kind: "message", text: "Long job", admiralDelegationId: "d1" });
+    append({ kind: "message", text: "two" });
+    append({ kind: "wake", reasons: ["message"], admiralDelegationId: "d1" });
+    for (let i = 0; i < 300; i += 1) append({ kind: "tool", name: i % 3 ? "Read" : "Bash", summary: "private", ok: true, admiralDelegationId: "d1" });
+    append({ kind: "tool", name: "admiral_report", ok: true, admiralDelegationId: "d1" });
+    append({ kind: "result", outcome: "error", error: "rate_limited", admiralDelegationId: "d1" });
+    append({ kind: "error", code: "rate_limited", admiralDelegationId: "d1" });
+    append({ kind: "message", text: "three" });
+    append({ kind: "admiral-question", queryId: "q1", text: "How many?" });
+    append({ kind: "admiral-answer", queryId: "q1", text: "Two.", tools: ["Grep", "commodores"] });
+
+    // 도구 300줄이 끼어도 사람의 말은 그대로 두 줄이 오고, 위임의 실패는 사람의 대화에 오류로 서지 않는다.
+    const latest = await read();
+    expect(latest.entries).toMatchObject([{ text: "two" }, { text: "three" }]);
+    expect(latest.hasMore).toBe(true);
+    expect(latest.admiral).toMatchObject([
+      { id: "d1", kind: "request", text: "Long job", earlier: true },
+      { id: "d1", kind: "turn" },
+      { id: "d1", kind: "steps", counts: { run: 100, read: 200 } },
+      { id: "d1", kind: "reported" },
+      { id: "d1", kind: "end", outcome: "error", error: "rate_limited", reports: [] },
+      { id: "d1", kind: "failed", error: "rate_limited" },
+      { id: "q1", kind: "request", question: true, text: "How many?" },
+      { id: "q1", kind: "end", outcome: "ok", counts: { read: 1 }, reports: [{ text: "Two." }] },
+    ]);
+    expect(JSON.stringify(latest.admiral)).not.toContain("private");
+    const older = await read(latest.entries[0]!.seq);
+    expect(older.entries).toMatchObject([{ text: "one" }]);
+    expect(older.admiral).toMatchObject([{ id: "d1", kind: "request", text: "Long job" }]);
+    expect(older.admiral[0]).not.toHaveProperty("earlier");
   });
 
   it("binds only declared wake reports to individual live and stored text blocks", async () => {
@@ -3836,6 +3882,18 @@ describe("commodore supervisor", () => {
       // 사람이 건너뛴 말은 다음 기동이 되살리지 않는다 — 큐에서 빠진 말의 미배달 표시는 닫혀야 한다.
       await supervisor.skipFailed(id);
       expect(undeliveredMessageSeqs(store.transcriptRead(id).entries).has(message.seq)).toBe(false);
+      // 제독이 맡긴 일의 실패와 취소는 그 위임의 줄이고, 사람의 대화에 까닭 모를 오류나 건너뜀으로 서지 않는다.
+      const before = store.transcriptRead(id, { person: true }).entries.filter(({ kind }) => kind === "error" || kind === "skipped");
+      const { seq } = appendAdmiralDelegation(store, id, { text: "제독의 일", delegationId: "d1" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      supervisor.recallDelegation(id, "d1", seq);
+      const page = store.transcriptRead(id, { person: true });
+      expect(page.entries.filter(({ kind }) => kind === "error" || kind === "skipped")).toEqual(before);
+      // 거둔 말과 턴의 결말은 이전 판도 읽어야 다시 실행하지 않는다. 이미 있던 줄에는 새 칸을 더하지 않는다.
+      const skipped = store.transcriptRead(id).entries.at(-1)!;
+      expect(Object.keys(skipped).sort()).toEqual(["at", "code", "kind", "seq", "seqs"]);
+      expect(store.unfinishedDelegation(id, "d1")).toBeNull();
+      expect(page.admiral).toMatchObject([{ kind: "request", text: "제독의 일" }, { kind: "failed", error: "agent_signed_out" }, { kind: "dropped", recalled: true }]);
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
 
@@ -6333,8 +6391,8 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(10);
       const d1Result = h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result");
       expect(d1Result).toMatchObject({ kind: "result", outcome: "ok", admiralDelegationId: "d1", delegationReport: { status: "completed", summary: "D1_AUTO_OK" } });
-      expect(JSON.stringify((await h.route("commodore/transcript", { commodoreId: "t1" })).value)).not.toContain("D1_SECRET_TEXT");
-      expect(JSON.stringify(events.map(commodoreScreenEvent).filter((event) => event !== null))).not.toContain("D1_SECRET_TEXT");
+      expect(JSON.stringify(((await h.route("commodore/transcript", { commodoreId: "t1" })).value as unknown as { entries: unknown }).entries)).not.toContain("D1_SECRET_TEXT");
+      expect(JSON.stringify(events.map(commodoreScreenEvent).filter((event) => event !== null && (event as CommodoreEvent).op !== "admiral"))).not.toContain("D1_SECRET_TEXT");
 
       // 2. 두 위임(d2·d3)의 작업이 함께 끝나 모호하면 귀속을 추측하지 않고 보고를 거절하며 1:1·라이브로 새지 않는다.
       await startDelegationTurn("d2", "bg-d2");

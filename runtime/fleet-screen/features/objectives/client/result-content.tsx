@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { renderMarkdown } from "@fleet-console/markdown/core";
+import { highlightCodeSnippet, renderMarkdown } from "@fleet-console/markdown/core";
 import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { SharedFileChunk, SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import { SHARED_FOLDER_LIMITS, type SharedFileChunk, type SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { requestTo } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import { isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
@@ -69,6 +69,12 @@ export function bytesLabel(bytes: number): string {
 
 const extension = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 
+/** 썸네일이 없는 파일의 이름표. */
+export function fileExtBadge(name: string): string {
+  const ext = name.includes(".") ? name.split(".").at(-1) ?? "" : "";
+  return ext ? ext.toUpperCase().slice(0, 5) : "FILE";
+}
+
 const SHARED_FOLDER_GROUPS = [
   { id: "image", extensions: ["png", "jpg", "jpeg", "webp", "gif"] },
   { id: "doc", extensions: ["md", "txt"] },
@@ -90,9 +96,9 @@ export function groupSharedFolderEntries(entries: readonly SharedFolderEntry[]) 
   return SHARED_FOLDER_GROUPS.map((group) => ({ id: group.id, entries: sorted.filter((entry) => sharedFolderGroupId(entry) === group.id) })).filter((group) => group.entries.length > 0);
 }
 
-/** 확장자는 분류만 맡는다. 미리보기는 서버 판정을 따르고, 기타는 내려받기만 허용한다. */
+/** 확장자는 분류만 맡는다. 볼 수 있는지는 서버가 바이트로 정한 kind 를 따른다. */
 export function sharedFolderPreviewable(entry: SharedFolderEntry): boolean {
-  return entry.kind !== "file" && sharedFolderGroupId(entry) !== "other";
+  return entry.kind !== "file";
 }
 
 /**
@@ -191,42 +197,42 @@ function neutralizeUntrustedDom(root: ParentNode): void {
   }
 }
 
-/**
- * 보기 방식 — Markdown 은 렌더하고, JSON 은 등록된 json 강조의 코드 블록, 그 밖(LOG·TXT)은 평문 그대로.
- * 등록되지 않은 언어는 자동 감지 강조로 떨어지므로 LOG·TXT 는 렌더러를 거치지 않는다.
- */
-function textMode(name: string): "markdown" | "json" | "plain" {
-  const ext = extension(name);
-  return ext === "md" || ext === "markdown" ? "markdown" : ext === "json" ? "json" : "plain";
-}
+/** 색을 입힐 언어 — 여기 없는 형식(LOG·TXT 등)은 자동 감지로 칠하지 않고 글자 그대로 둔다. */
+const SOURCE_LANGUAGES: Readonly<Record<string, string>> = {
+  json: "json", jsonl: "json",
+  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+  ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescript",
+  py: "python", sh: "bash", bash: "bash", zsh: "bash",
+  css: "css", html: "html", htm: "html", xml: "xml", svg: "xml",
+};
 
-/** JSON 을 코드 블록으로 감싼다 — 울타리는 본문의 가장 긴 backtick 보다 길게. */
-function fencedJson(text: string): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((match) => match[0].length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence}json\n${text}\n${fence}`;
-}
+/** 이보다 긴 원문은 색 없이 둔다. 1 MB JSON 은 조각이 20만 개라 여는 데만 2초가 넘게 걸렸다. */
+const HIGHLIGHT_LIMIT = 256 * 1024;
 
-function useResultText(source: string | { readonly text: string } | null, name: string, plain: boolean, t: T) {
+/** 보기 방식 — Markdown 은 렌더하고, 그 밖은 원문이다. 아는 언어의 원문에는 색만 입힌다. */
+const isMarkdown = (name: string) => ["md", "markdown"].includes(extension(name));
+
+/** 증거와 공유 파일이 함께 쓰는 본문. 스크롤은 담는 쪽이 하나만 갖는다. */
+function TextBody({ text, name, plain = false, t }: { readonly text: string; readonly name: string; readonly plain?: boolean; readonly t: T }) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const mode = plain ? "plain" : textMode(name);
+  const markdown = !plain && isMarkdown(name);
+  const language = plain || markdown || text.length > HIGHLIGHT_LIMIT ? null : SOURCE_LANGUAGES[extension(name)] ?? null;
   const html = useMemo(() => {
-    if (source === null || mode === "plain") return "";
-    const text = typeof source === "string" ? source : source.text;
-    const rendered = renderMarkdown(mode === "json" ? fencedJson(text) : text, {
+    if (!markdown) return language ? highlightCodeSnippet(text, language) : "";
+    const rendered = renderMarkdown(text, {
       copyLabel: t("objectives.results.copy"),
-      copyAriaLabel: (language) => t("objectives.results.copyCode", { language }),
+      copyAriaLabel: (codeLanguage) => t("objectives.results.copyCode", { language: codeLanguage }),
     }).html;
     const doc = new DOMParser().parseFromString(rendered, "text/html");
     neutralizeUntrustedDom(doc.body);
     return doc.body.innerHTML;
-  }, [source, mode, t]);
+  }, [text, markdown, language, t]);
   // React는 이 객체의 참조로 innerHTML 갱신을 판단한다. 본문이 같으면 하이드레이터가 만든 SVG·클릭 대상을 보존한다.
   const markup = useMemo(() => ({ __html: html }), [html]);
 
   useEffect(() => {
     const root = bodyRef.current;
-    if (!root || !html) return;
+    if (!root || !markdown) return;
     neutralizeUntrustedDom(root);
     const observer = new MutationObserver(() => neutralizeUntrustedDom(root));
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "src", "srcset"] });
@@ -248,7 +254,7 @@ function useResultText(source: string | { readonly text: string } | null, name: 
       observer.disconnect();
       releaseDiagramHydrator(root);
     };
-  }, [html, t]);
+  }, [html, markdown, t]);
 
   const onCopyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="copy-code"]');
@@ -261,11 +267,16 @@ function useResultText(source: string | { readonly text: string } | null, name: 
     }, () => undefined);
   }, [t]);
 
-  return { mode, bodyRef, markup, onCopyCode };
+  if (markdown) return <div ref={bodyRef} className="markdown-body objectives-result-markdown" onClick={onCopyCode} dangerouslySetInnerHTML={markup} />;
+  return (
+    <div className="markdown-body objectives-result-markdown is-source">
+      <pre className="objectives-result-plain">{language ? <code dangerouslySetInnerHTML={markup} /> : <code>{text}</code>}</pre>
+    </div>
+  );
 }
 
 /** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
-export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
+export function EvidenceTextContent({ t, src, name, plain = false, onText }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean; readonly onText?: (text: string) => void }) {
   const machine = useMachine();
   const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
   useEffect(() => {
@@ -291,201 +302,107 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
       });
     return () => controller.abort();
   }, [src, machine]);
-  const { mode, bodyRef, markup, onCopyCode } = useResultText(loaded && "text" in loaded ? loaded : null, name, plain, t);
+  useEffect(() => { if (loaded && "text" in loaded) onText?.(loaded.text); }, [loaded, onText]);
   return loaded === null ? <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>
     : "error" in loaded ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: loaded.error })}</div>
-    : mode === "plain" ? <div className="markdown-body objectives-result-markdown" tabIndex={0}><pre className="objectives-result-plain"><code>{loaded.text}</code></pre></div>
-    : <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopyCode} dangerouslySetInnerHTML={markup} />;
+    : <TextBody text={loaded.text} name={name} plain={plain} t={t} />;
 }
 
-const SHARED_CHUNK_THRESHOLD_BYTES = 768 * 1024;
+/** 읽는 사이에 파일이 바뀌면 서버가 이 코드로 거절한다. 흐르는 로그는 다시 읽으면 대개 이어진다. */
+const SHARED_CHANGED = ["shared_file_changed", "unknown_shared_file"];
+const SHARED_READ_ATTEMPTS = 5;
 
-function decodeBase64Bytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
+const decodeBase64Bytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
 
-/**
- * 공유 폴더(`shared/`) 텍스트·마크다운 파일 뷰어 — 기존 마크다운 렌더러(`renderMarkdown` + 무력화 + 다이어그램)와
- * 원클릭 전체 복사, 대용량 파일의 `shared/chunk` 이어 읽기를 공용으로 제공한다.
- */
-export function SharedFileTextContent({
-  t,
-  objectiveId,
-  entry,
-  plain = false,
-  copyLabel,
-  copiedLabel,
-  loadMoreLabel,
-}: {
+/** 공유 폴더 텍스트 — 한도 안의 글은 한 번에 받고, 목록을 읽은 뒤 한도를 넘게 자란 글은 조각으로 이어 읽는다. 파일이 바뀌어 다시 읽는 동안에도 보던 글과 스크롤을 그대로 둔다. */
+export function SharedFileTextContent({ t, objectiveId, entry, onText }: {
   readonly t: T;
   readonly objectiveId: string;
   readonly entry: SharedFolderEntry;
-  readonly plain?: boolean;
-  readonly copyLabel?: string;
-  readonly copiedLabel?: string;
-  readonly loadMoreLabel?: string;
+  readonly onText?: (text: string) => void;
 }) {
   const machine = useMachine();
-  const decoderRef = useRef<TextDecoder | null>(null);
-  const loadGenRef = useRef(0);
-  const [text, setText] = useState<string | null>(null);
+  const [limit, setLimit] = useState<number>(SHARED_FOLDER_LIMITS.textBytes);
+  const [loaded, setLoaded] = useState<{ readonly text: string; readonly more: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [version, setVersion] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const name = entry.path.split("/").at(-1) ?? entry.path;
+  const [loading, setLoading] = useState(true);
+  const { path, bytes, modifiedAt } = entry;
 
   useEffect(() => {
     const controller = new AbortController();
-    const loadGen = loadGenRef.current + 1;
-    loadGenRef.current = loadGen;
-    decoderRef.current = null;
-    setText(null);
-    setError(null);
-    setNextOffset(null);
-    setVersion(null);
-    setLoadingMore(false);
-    setCopied(false);
-
-    const loadInitial = async (): Promise<void> => {
-      try {
-        if (entry.bytes > SHARED_CHUNK_THRESHOLD_BYTES) {
-          const response = await requestTo(machine, sharedChunkUrl(objectiveId, entry.path, 0), { signal: controller.signal });
-          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-          if (!response.ok) {
-            const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-            setError(code);
-            return;
-          }
-          const chunk = (await response.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-          const decoder = new TextDecoder("utf-8", { fatal: false });
-          decoderRef.current = decoder;
-          setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
-          setNextOffset(chunk.next);
-          setVersion(chunk.version);
-          return;
-        }
-        const response = await requestTo(machine, sharedFileUrl(objectiveId, entry.path), { signal: controller.signal });
-        if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-        if (response.status === 413) {
-          const chunkResp = await requestTo(machine, sharedChunkUrl(objectiveId, entry.path, 0), { signal: controller.signal });
-          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-          if (!chunkResp.ok) {
-            setError(`http_${chunkResp.status}`);
-            return;
-          }
-          const chunk = (await chunkResp.json()) as SharedFileChunk;
-          if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-          const decoder = new TextDecoder("utf-8", { fatal: false });
-          decoderRef.current = decoder;
-          setText(decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null }));
-          setNextOffset(chunk.next);
-          setVersion(chunk.version);
-          return;
-        }
-        if (!response.ok) {
-          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          setError(code);
-          return;
-        }
-        const body = await response.text();
-        if (controller.signal.aborted || loadGen !== loadGenRef.current) return;
-        setText(body);
-      } catch (err: unknown) {
-        if (!controller.signal.aborted && loadGen === loadGenRef.current && !isNoActiveConnectionError(err)) {
-          setError("network");
+    const request = async (url: string) => {
+      const response = await requestTo(machine, url, { signal: controller.signal });
+      if (response.ok) return response;
+      throw new SharedReadError(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`);
+    };
+    const read = async (last: boolean) => {
+      if (limit === SHARED_FOLDER_LIMITS.textBytes) {
+        const response = await request(sharedFileUrl(objectiveId, path));
+        if (response.headers.get("content-type")?.startsWith("text/plain")) return { text: await response.text(), more: false };
+        void response.body?.cancel();
+      }
+      const decoder = new TextDecoder();
+      let text = "";
+      let version: string | null = null;
+      let offset: number | null = 0;
+      while (offset !== null && offset < limit) {
+        try {
+          const chunk = (await (await request(sharedChunkUrl(objectiveId, path, offset, version))).json()) as SharedFileChunk;
+          text += decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null });
+          version = chunk.version;
+          offset = chunk.next;
+        } catch (failure) {
+          // 쉬지 않고 바뀌는 파일은 읽은 데까지 보여 주고 이어 읽기를 남긴다.
+          if (last && text && failure instanceof SharedReadError && SHARED_CHANGED.includes(failure.code)) break;
+          throw failure;
         }
       }
+      return { text, more: offset !== null };
     };
-    void loadInitial();
-    return () => controller.abort();
-  }, [objectiveId, entry.path, entry.bytes, entry.modifiedAt, machine]);
-
-  const handleLoadMore = useCallback(() => {
-    if (loadingMore || nextOffset === null) return;
-    const loadGen = loadGenRef.current;
-    setLoadingMore(true);
-    void requestTo(machine, sharedChunkUrl(objectiveId, entry.path, nextOffset, version))
-      .then(async (response) => {
-        if (loadGen !== loadGenRef.current) return;
-        if (!response.ok) {
-          const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
-          setError(code);
-          return;
+    const current = () => !controller.signal.aborted;
+    const load = async (attempt: number): Promise<void> => {
+      try {
+        const next = await read(attempt >= SHARED_READ_ATTEMPTS);
+        if (!current()) return;
+        setLoaded(next);
+        setError(null);
+      } catch (failure) {
+        if (!current() || isNoActiveConnectionError(failure)) return;
+        const code = failure instanceof SharedReadError ? failure.code : "network";
+        if (attempt < SHARED_READ_ATTEMPTS && SHARED_CHANGED.includes(code)) {
+          await new Promise((resolve) => window.setTimeout(resolve, attempt * 60));
+          return current() ? load(attempt + 1) : undefined;
         }
-        const chunk = (await response.json()) as SharedFileChunk;
-        if (loadGen !== loadGenRef.current) return;
-        const decoder = decoderRef.current ?? new TextDecoder("utf-8", { fatal: false });
-        decoderRef.current = decoder;
-        const decoded = decoder.decode(decodeBase64Bytes(chunk.data), { stream: chunk.next !== null });
-        setText((prev) => `${prev ?? ""}${decoded}`);
-        setNextOffset(chunk.next);
-        setVersion(chunk.version);
-      })
-      .catch(() => {
-        if (loadGen === loadGenRef.current) setError("network");
-      })
-      .finally(() => {
-        if (loadGen === loadGenRef.current) setLoadingMore(false);
-      });
-  }, [loadingMore, nextOffset, machine, objectiveId, entry.path, version]);
+        setError(code);
+      }
+      setLoading(false);
+    };
+    setLoading(true);
+    void load(1);
+    return () => controller.abort();
+  }, [objectiveId, path, bytes, modifiedAt, limit, machine]);
 
-  const { mode, bodyRef, markup, onCopyCode } = useResultText(text, name, plain, t);
+  useEffect(() => { if (loaded) onText?.(loaded.text); }, [loaded, onText]);
 
-  const onCopyAll = useCallback(() => {
-    if (text === null) return;
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
-    }, () => undefined);
-  }, [text]);
-
-  if (text === null && error === null) {
-    return <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>;
-  }
-  if (error !== null && text === null) {
-    return <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: error })}</div>;
-  }
+  // 보던 글이 있으면 바뀌는 중이라 못 읽은 것은 알리지 않는다. 다음 갱신이 다시 읽는다.
+  const failed = error === null || (loaded && SHARED_CHANGED.includes(error)) ? null
+    : <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: error })}</div>;
+  if (loaded === null) return failed ?? <div className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</div>;
   return (
-    <div className="objectives-shared-text-viewer" data-shared-text-mode={mode}>
-      <div className="objectives-shared-text-toolbar">
-        <button
-          type="button"
-          className="objectives-btn"
-          data-shared-copy-all="true"
-          onClick={onCopyAll}
-        >
-          {copied ? (copiedLabel ?? t("objectives.results.copied")) : (copyLabel ?? t("objectives.results.copy"))}
+    <>
+      {failed}
+      <TextBody text={loaded.text} name={path} t={t} />
+      {loaded.more ? (
+        <button type="button" className="objectives-btn objectives-result-more" disabled={loading} onClick={() => setLimit((value) => value + SHARED_FOLDER_LIMITS.textBytes)}>
+          {t(loading ? "objectives.results.loading" : "objectives.shared.loadMore")}
         </button>
-        {nextOffset !== null ? (
-          <button
-            type="button"
-            className="objectives-btn"
-            data-shared-load-more="true"
-            disabled={loadingMore}
-            onClick={handleLoadMore}
-          >
-            {loadMoreLabel ?? (loadingMore ? t("objectives.results.loading") : "Load more")}
-          </button>
-        ) : null}
-      </div>
-      {error ? <div className="objectives-result-textstate is-error" role="alert">{t("objectives.results.loadFailed", { code: error })}</div> : null}
-      {mode === "plain" ? (
-        <div className="markdown-body objectives-result-markdown" tabIndex={0}>
-          <pre className="objectives-result-plain"><code>{text}</code></pre>
-        </div>
-      ) : (
-        <div ref={bodyRef} className="markdown-body objectives-result-markdown" tabIndex={0} onClick={onCopyCode} dangerouslySetInnerHTML={markup} />
-      )}
-    </div>
+      ) : null}
+    </>
   );
+}
+
+class SharedReadError extends Error {
+  constructor(readonly code: string) { super(code); }
 }
 
 const PrGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.8" r="1.6" /><circle cx="4.5" cy="12.2" r="1.6" /><circle cx="11.5" cy="12.2" r="1.6" /><path d="M4.5 5.4v5.2M11.5 10.6V6.5a2 2 0 0 0-2-2H7.5M9 3l-1.5 1.5L9 6" /></svg>;

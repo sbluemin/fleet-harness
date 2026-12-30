@@ -306,8 +306,8 @@
  * 렌더·무력화는 데스크톱 보기 구성요소 그대로다 — 여기서는 모양만 바꾼다.
  */
 :root[data-view-mode="mobile"] .objectives-att-view-step { width: 44px; height: 44px; border: 0; background: var(--m-chip); color: var(--m-text); }
-/* 텍스트 증거 본문 — 전체 화면 창 안에서 스크롤한다. */
-:root[data-view-mode="mobile"] .objectives-result-markdown.markdown-body { max-height: none; height: 100%; padding: 16px 16px calc(var(--m-safe-bottom, 0px) + 24px); border-radius: 0; background: var(--m-bg); color: var(--m-text); font-size: var(--m-fs-secondary); line-height: 1.6; overscroll-behavior: contain; }
+/* 텍스트 증거 본문 — 스크롤은 뷰어의 글 칸이 갖는다. */
+:root[data-view-mode="mobile"] .objectives-result-markdown.markdown-body { padding: 16px 16px 24px; border-radius: 0; background: none; color: var(--m-text); font-size: var(--m-fs-secondary); line-height: 1.6; }
 :root[data-view-mode="mobile"] .objectives-result-markdown :is(h1, h2, h3, h4, h5, h6, p, li, td) { color: var(--m-text); }
 :root[data-view-mode="mobile"] .objectives-result-markdown table :is(th, td) { padding: 8px 12px; border-bottom-color: var(--m-hairline); }
 :root[data-view-mode="mobile"] .objectives-result-plain { font-family: var(--m-mono); font-size: var(--m-fs-mono); color: var(--m-text); }

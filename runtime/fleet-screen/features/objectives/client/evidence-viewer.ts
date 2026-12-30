@@ -11,7 +11,7 @@ import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js"
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import {
-  absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, safeExternalResultUrl,
+  absolute, bytesLabel, EvidenceTextContent, fileExtBadge, groupSharedFolderEntries, PrRow, safeExternalResultUrl,
   SharedFileTextContent, sharedFolderPreviewable, useNow,
 } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
@@ -46,6 +46,9 @@ function ExternalResult({ result, language }: { result: Exclude<ObjectiveResult,
   );
 }
 
+/** 뷰어에 선 글의 여백과 글줄은 이 층에만 준다. 뷰어 안쪽 구조에 기대지 않는다. */
+const viewerText = (children: ReactNode) => createElement("div", { className: "objectives-viewer-text" }, children);
+
 function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: MediaUrl, server: ServerStore | null): UnifiedViewerItem[] {
   const t = getT(language);
   const groups = objective.missions.map((mission, index) => ({
@@ -69,7 +72,7 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     };
     // Fetchers take raw API paths. Only DOM src/href values pass through mediaUrl.
     if (result.mediaType === "text/plain") return {
-      ...common, kind: "text", renderContent: () => createElement(MachineScope, { machine: server, children: createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t }) }),
+      ...common, kind: "text", renderContent: (onText) => createElement(MachineScope, { machine: server, children: viewerText(createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText })) }),
     };
     return { ...common, kind: "image", src: downloadUrl };
   }));
@@ -85,11 +88,11 @@ function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[],
       downloadUrl: mediaUrl(sharedFileUrl(objectiveId, path, true)),
       subtitle: [bytesLabel(bytes), absolute(modifiedAt, language), truncated && t("objectives.shared.truncated")].filter(Boolean).join(" · "),
     };
-    if (!sharedFolderPreviewable(entry)) return { ...common, kind: "error", message: t("objectives.shared.noPreview") };
+    if (!sharedFolderPreviewable(entry)) return { ...common, kind: "error", badge: fileExtBadge(title), message: t("objectives.shared.noPreview") };
     if (entry.kind === "image") return { ...common, kind: "image", src: mediaUrl(sharedFileUrl(objectiveId, path)) };
     return {
-      ...common, kind: "text", renderMode: group.id === "code" ? "code" : "plain",
-      renderContent: () => createElement(MachineScope, { machine: server, children: createElement(SharedFileTextContent, { t, objectiveId, entry, plain: !/\.(md|markdown|json)$/i.test(title) }) }),
+      ...common, kind: "text", badge: fileExtBadge(title),
+      renderContent: (onText) => createElement(MachineScope, { machine: server, children: viewerText(createElement(SharedFileTextContent, { t, objectiveId, entry, onText })) }),
     };
   }));
 }

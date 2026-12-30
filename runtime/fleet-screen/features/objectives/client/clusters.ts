@@ -178,7 +178,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
     ...(selected ? { selected: true } : {}),
     ...(review ? { review: (language: "en" | "ko") => reviewObjective(objective, language, server) } : {}),
     ...(done ? {} : { rename: (title: string) => renameObjective(objective, title, server) }),
-    // Objective 이 아직 없는 목표도 우클릭 「보관」으로 보관함에 보낸다 — 뿌리가 선 줄은 호스트가 그 Objective 을 보관한다.
+    // Objective 이 아직 없는 목표도 폰 목록 메뉴의 「보관」으로 보관함에 보낸다 — 뿌리가 선 줄은 호스트가 그 Objective 을 보관한다.
     ...(objective.hasSession ? {} : { archive: () => archiveObjective(objective, server) }),
   };
 }

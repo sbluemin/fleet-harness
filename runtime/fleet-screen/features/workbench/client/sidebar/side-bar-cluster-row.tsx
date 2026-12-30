@@ -15,7 +15,6 @@ import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/cl
 import { getServerConsoleState, sortObjectiveRecordsByOrder, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import { useMachine } from "../../../../core/client/src/runtime/machine-scope.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
-import { subscribeSideBarObjectiveAction } from "./interaction.js";
 import { pointOnText } from "./objective-records-side-bar-hit-test.js";
 import { useLongPress } from "@fleet-console/ui/long-press";
 import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../../../objectives/client/objective-clusters.js";
@@ -186,8 +185,8 @@ interface SideBarClusterRowProps {
   readonly onRenameBegin?: () => void;
   readonly selected: boolean;
   /**
-   * 우클릭·ContextMenu·Shift+F10·길게 누르기. 데스크톱 목록만 넘긴다.
-   * 사이드바 aside 가 빈 영역 우클릭을 새 세션으로 읽으므로, 행은 이벤트를 삼켜야 한다.
+   * 우클릭·ContextMenu·Shift+F10·길게 누르기로 여는 메뉴. 폰의 지휘관 목록만 넘긴다.
+   * 데스크톱의 목표 줄에는 메뉴가 없다. 넘기지 않으면 우클릭을 삼켜 브라우저나 바깥의 메뉴도 뜨지 않는다.
    */
   readonly onContextMenu?: (item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
   /**
@@ -289,23 +288,11 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const unknown = presentation?.unknown === true;
   const compactTone = compact && !unknown ? compactObjectiveTone(row, state) : null;
   const active = selected;
-  // 이름 변경 — 칩과 같은 인라인 편집이다(F2·메뉴·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
+  // 이름 변경 — 칩과 같은 인라인 편집이다(F2·제목 더블클릭). 제목은 플러그인의 것이라 확정은 `row.rename` 이 지고, 선언하지 않은 줄은 편집을 열지 않는다.
   const renameRow = row.rename;
   const sourceMode = useReferenceMode(row.followup?.objectiveId ?? row.provenance?.find(part => part.objectiveId)?.objectiveId);
   const sourceLabel = modeLabel(sourceMode, locale);
   const rename = useInlineRename({ currentTitle: layout.cluster.title, onBegin: onRenameBegin, onCommit: (next) => renameRow?.(next) });
-  // 메뉴의 「이름 바꾸기」가 여는 통로 — 뿌리가 선 줄은 그 Objective id, 뿌리 없는 줄(시작 전 목표)은 줄 id 로 듣는다.
-  const actionId = anchor?.objectiveRecord?.id ?? layout.cluster.id;
-  useEffect(() => {
-    if (!renameRow) return undefined;
-    return subscribeSideBarObjectiveAction((request) => {
-      if (request.objectiveId !== actionId || request.action !== "rename") return false;
-      if (request.origin && !rowRef.current?.contains(request.origin)) return false;
-      if (rowRef.current?.closest("[inert]")) return false;
-      rename.begin();
-      return true;
-    });
-  }, [renameRow, actionId, rename]);
   const renameInput = (
     <input
       className="side-bar-chip-rename-input side-bar-cluster-row-rename-input"
@@ -348,23 +335,24 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
   const rowRef = useRef<HTMLLIElement | null>(null);
   const pointerTypeRef = useRef("mouse");
   const returnFocus = () => rowRef.current?.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? rowRef.current;
-  // 우클릭은 커서 자리, 키와 길게 누르기는 행 아래. 사령관 머리와 같다.
+  // 우클릭은 커서 자리, 키와 길게 누르기는 행 아래.
   const longPress = useLongPress<HTMLLIElement>((row) => {
     onContextMenu?.(item, row.getBoundingClientRect(), returnFocus());
   });
   const openAtCursor = (event: MouseEvent<HTMLLIElement>) => {
-    if (!onContextMenu) return;
-    event.preventDefault();
     event.stopPropagation();
+    // 이름 입력 안의 우클릭은 입력의 것(붙여넣기 등)이다.
+    if (!onContextMenu && (event.target as Element).closest("input")) return;
+    event.preventDefault();
+    if (!onContextMenu) return;
     if (longPress.claimContextMenu(event)) return;
     onContextMenu(item, new DOMRect(event.clientX, event.clientY, 0, 0), returnFocus());
   };
   const openFromKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!onContextMenu) return;
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
     event.stopPropagation();
-    onContextMenu(item, event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
+    onContextMenu?.(item, event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
   };
   const open = (event?: MouseEvent<HTMLElement>) => {
     const objectiveId = commanderObjectiveId(layout.cluster);
@@ -475,7 +463,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
         if (rename.renaming || (event.target as Element).closest("button, input, a")) return;
         open(event);
       }}
-      onContextMenu={onContextMenu ? openAtCursor : undefined}
+      onContextMenu={openAtCursor}
       onPointerDown={(event) => {
         pointerTypeRef.current = event.pointerType;
         if (onContextMenu) longPress.onPointerDown(event);

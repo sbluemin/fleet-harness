@@ -24,7 +24,6 @@ import { AddHostDialog, ServerSetupNotice } from "../../../../features/remote-ac
 import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { preloadObjectiveRecordsDesktop } from "../../../../features/workbench/client/workbench.js";
-import { closeCommanderRowMenu } from "../../../../features/workbench/client/sidebar/commander-row-menu-store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 import { closeTheaterInbox } from "../../../../features/commodore/client/theaters/theater-inbox/store.js";
 
@@ -408,7 +407,6 @@ function dismissAllForStopOverlay(): void {
   clearMobileToast();
   closeSettingsModal();
   closeApprovalList();
-  closeCommanderRowMenu();
   closeTheaterInbox();
   closeAddServerModal();
   dismissPopupsForStopOverlay();
@@ -923,7 +921,6 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
     clearMobileToast();
     dismissPopupsForStopOverlay();
     abortReleaseNotesFetch();
-    closeCommanderRowMenu();
     closeApprovalList();
     closeSettingsModal();
     switchFleetRoute(previous, lead, routeBase);

@@ -1368,7 +1368,6 @@ describe("Console core design contract", () => {
     };
     for (const selector of [
       ".command-band-system-menu",
-      ".group-context-menu-card",
       ".theater-menu",
       ".objective-search-card",
       ".app-toast",

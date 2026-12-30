@@ -17,7 +17,7 @@ import { equipWorldProp, getWorldStoreSnapshot, suspendTheWorld, unloadAllTheWor
 import type { ManagedServerState, MountScreen, ServerSetupControls, ServerSetupJob } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
-import { getServerConsoleState, setServerConnectionState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState, setServerConnectionState, openObjectiveSearch } from "../core/client/src/integration/store.js";
 import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { MachineStage, readFleetCommodores, sendToWorldCommodore } from "../core/client/src/integration/world-fleet.js";
 import { getFleetLead } from "../core/client/src/runtime/fleet.js";
@@ -848,12 +848,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(marked()).toEqual(["Home goal"]);
     expect(getServerConsoleState(sshServer()).activeObjectiveId).toBeNull();
 
-    // The other machine's goal still has its menu, and archiving goes to the machine it lives on.
-    act(() => { goal(WSL_OBJECTIVE_ID)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
-    await flushUi(100);
-    const archive = document.querySelector<HTMLButtonElement>(".group-context-menu-card .group-context-menu-item--close");
-    expect(archive).not.toBeNull();
-    act(() => { archive!.click(); });
+    // Archiving another machine's goal goes to the machine it lives on.
+    act(() => { openObjectiveSearch("SSH goal"); });
+    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector("#objective-search-input")).not.toBeNull(); });
+    act(() => { document.querySelector("#objective-search-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    await vi.waitFor(async () => { await flushUi(20); expect(document.querySelector(".objective-search-actions")).not.toBeNull(); });
+    act(() => { [...document.querySelectorAll<HTMLButtonElement>(".objective-search-action")].at(-1)!.click(); });
     await flushUi(300);
     const archives = (server: typeof home) => server.captured.filter(({ method, path }) => method === "POST" && path.endsWith("/archive")).map(({ path }) => path.split("/").at(-2));
     expect(archives(ssh)).toEqual([WSL_OBJECTIVE_ID]);

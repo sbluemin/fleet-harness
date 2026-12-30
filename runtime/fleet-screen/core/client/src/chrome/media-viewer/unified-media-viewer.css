@@ -101,8 +101,9 @@
   background: var(--surface-panel);
   color: var(--text-primary);
 }
-.media-viewer-text { width: min(100%, 1080px); height: 100%; padding: 0; display: flex; flex-direction: column; }
-.media-viewer-text > pre { margin: 0; padding: 20px; flex: 1; overflow: auto; font: var(--t-md)/1.65 var(--font-code); tab-size: 4; }
+/* 글의 스크롤은 이 칸 하나다. 안의 본문은 높이를 갖지 않는다. */
+.media-viewer-text { width: min(100%, 1080px); height: 100%; padding: 0; outline: none; }
+.media-viewer-text > pre { box-sizing: border-box; width: max-content; min-width: 100%; margin: 0; padding: 20px; font: var(--t-md)/1.65 var(--font-code); tab-size: 4; }
 .media-viewer-text > pre mark { background: var(--wash-selected); color: inherit; }
 .media-viewer-text [data-file-point] { border-inline-start: 2px solid var(--brass-ink); }
 .media-viewer-step { grid-area: 2 / 1; align-self: center; width: 46px; height: 46px; padding: 0; }

@@ -7,7 +7,6 @@ import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../cor
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
 import { addCommodoreTheaterFromPath } from "../../commodore/client/theaters-api.js";
 import { readFleetCommodores, refreshCommodoreList, serverOfCommodore } from "../../commodore/client/commodore-list.js";
-import { CommanderRowMenuLayer } from "../../objectives/client/commanders/commander-row-menu.js";
 import { useHostCapabilities } from "../../../core/client/src/integration/use-host-capabilities.js";
 import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -163,9 +162,6 @@ export function ObjectiveRecordsDesktop({ aliasEditor, language, deletionToast, 
       <ConversationScope>
         <ConversationPanel />
       </ConversationScope>
-      <CommanderRowMenuLayer
-        onArchiveObjective={onClose}
-      />
     </div>
   );
 }

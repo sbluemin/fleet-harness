@@ -1,9 +1,5 @@
 // 사이드바와 대화 배치가 쓰는 문구.
 export const workbenchEn = {
-  "sidebar.groupMenu.objectiveRecordOptions": "Objective options",
-  "sidebar.groupMenu.archive": "Archive",
-  "sidebar.groupMenu.open": "Open",
-  "sidebar.groupMenu.rename": "Rename",
   // ── sidebar ─────────────────────────────────────────────────────────────
   "sidebar.list.aria": "Theaters and objectives",
   "sidebar.theater.switchTo": "Switch to {theater}",
@@ -133,10 +129,6 @@ export const workbenchEn = {
 } as const;
 
 export const workbenchKo: Record<keyof typeof workbenchEn, string> = {
-  "sidebar.groupMenu.objectiveRecordOptions": "목표 옵션",
-  "sidebar.groupMenu.archive": "보관",
-  "sidebar.groupMenu.open": "열기",
-  "sidebar.groupMenu.rename": "이름 바꾸기",
   "sidebar.list.aria": "작전 구역과 목표",
   "sidebar.theater.switchTo": "{theater}(으)로 전환",
   "sidebar.theater.openInbox": "{theater} 작전 구역 Inbox 열기",

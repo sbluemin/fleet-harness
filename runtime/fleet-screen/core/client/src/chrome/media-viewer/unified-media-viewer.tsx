@@ -34,13 +34,18 @@ function badge(item: UnifiedViewerItem, t: T) {
   return t("viewer.file");
 }
 
-function CopyPath({ path, t }: { path: string; t: T }) {
-  const [status, setStatus] = useState<"viewer.copyPath" | "viewer.copied" | "viewer.copyFailed">("viewer.copyPath");
-  async function copyPath() {
-    try { await navigator.clipboard.writeText(path); setStatus("viewer.copied"); }
+function CopyButton({ value, label, t }: { value: string; label: "viewer.copy" | "viewer.copyPath"; t: T }) {
+  const [status, setStatus] = useState<"viewer.copied" | "viewer.copyFailed" | null>(null);
+  async function copy() {
+    try { await navigator.clipboard.writeText(value); setStatus("viewer.copied"); }
     catch { setStatus("viewer.copyFailed"); }
   }
-  return <button type="button" onClick={copyPath} aria-live="polite">{t(status)}</button>;
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  return <button type="button" onClick={copy} aria-live="polite">{t(status ?? label)}</button>;
 }
 
 function ViewerContent({
@@ -67,6 +72,8 @@ function ViewerContent({
     && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
   const [actual, setActual] = useState(false);
   const [broken, setBroken] = useState(false);
+  const [loadedText, setLoadedText] = useState<string | null>(null);
+  const text = item.kind === "text" ? item.text ?? loadedText : null;
   const frame = useRef<HTMLDivElement>(null);
   const path = "path" in item ? item.path : null;
   const location = item.kind === "text" && item.line ? `:${item.line}${item.column ? `:${item.column}` : ""}` : "";
@@ -83,7 +90,7 @@ function ViewerContent({
         <span className="media-viewer-kind">{badge(item, t)}</span>
         <div>
           <strong title={item.title}>{item.title}</strong>
-          {path && <span title={path + location}>{path}{location}</span>}
+          {path && path + location !== item.title && <span title={path + location}>{path}{location}</span>}
         </div>
       </div>
       <div className="media-viewer-actions">
@@ -106,7 +113,8 @@ function ViewerContent({
         )}
         {recording && !broken && <button type="button" onClick={() => setPlaying(!playing)}>{t(playing ? "viewer.stop" : "viewer.play")}</button>}
         {item.kind === "image" && !broken && !editing && <button type="button" aria-pressed={actual} onClick={() => setActual(!actual)}>{actual ? "100%" : t("viewer.fit")}</button>}
-        {path && !editing && <CopyPath path={path} t={t} />}
+        {text !== null && <CopyButton value={text} label="viewer.copy" t={t} />}
+        {path && !editing && <CopyButton value={path} label="viewer.copyPath" t={t} />}
         {"downloadUrl" in item && item.downloadUrl && !editing && <a href={item.downloadUrl} download={item.downloadName ?? path?.split(/[\\/]/).at(-1) ?? item.title} aria-label={t("viewer.download")} title={t("viewer.download")}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 17h14" /></svg>
         </a>}
@@ -132,7 +140,7 @@ function ViewerContent({
               }}
             />
           )}
-          {item.kind === "text" && <div className="media-viewer-text">{item.renderContent ? item.renderContent() : <pre tabIndex={0}>{source(item.text ?? "", item.line, item.column)}</pre>}</div>}
+          {item.kind === "text" && <div className="media-viewer-text" tabIndex={0}>{item.renderContent ? item.renderContent(setLoadedText) : <pre>{source(item.text ?? "", item.line, item.column)}</pre>}</div>}
           {item.kind === "external" && <div className="media-viewer-external">{item.renderBody ? item.renderBody() : item.title}</div>}
           {(broken || item.kind === "error") && <p role="alert">{item.kind === "error" ? item.message : t("viewer.broken")}</p>}
         </>
@@ -300,7 +308,9 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     const node = root.current;
     if (!node) return;
     const active = node.ownerDocument.activeElement;
-    if (!node.contains(active) || active?.matches(":disabled")) node.focus({ preventScroll: true });
+    // 글은 열자마자 방향키로 읽는다. 좌우 화살표는 그대로 이전·다음으로 올라간다.
+    const reader = node.querySelector<HTMLElement>(".media-viewer-text");
+    if (!node.contains(active) || active?.matches(":disabled") || (reader && active === node)) (reader ?? node).focus({ preventScroll: true });
   }, [item?.id, editing, confirmLeave]);
 
   useEffect(() => {

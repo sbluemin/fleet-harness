@@ -1094,13 +1094,8 @@
   transition: background var(--duration-fast);
 }
 
-.command-board-sheet-file-row:not(.is-expanded):hover {
+.command-board-sheet-file-row:hover {
   background: var(--wash-hover);
-}
-
-.command-board-sheet-file-row.is-selected:not(.is-expanded),
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-head {
-  background: var(--wash-selected);
 }
 
 .command-board-sheet-file-head {
@@ -1109,12 +1104,6 @@
   gap: 10px;
   padding: 6px 8px;
   min-width: 0;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-fast);
-}
-
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-head:hover {
-  background: var(--wash-hover);
 }
 
 .command-board-sheet-file-main {
@@ -1137,34 +1126,15 @@
   cursor: default;
 }
 
-.command-board-sheet-file-thumb-btn {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 40px;
-  padding: 0;
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--surface-rim);
-  flex: none;
-  box-sizing: border-box;
-  background: var(--control-rest);
-  cursor: zoom-in;
-  transition: border-color var(--duration-fast);
-}
-
-/* [doctrine] 브리핑 이미지 썸네일(.objectives-att-open)과 같은 확대 클릭 문법을 재사용한다 —
-   불투명 썸네일이 면을 채워 중립 배경 워시(--wash-*)가 가려지므로 hover·focus-visible은 --brass 테두리로 표시하고 forced-colors는 시스템 외곽선을 복원한다. */
-.command-board-sheet-file-thumb-btn:hover,
-.command-board-sheet-file-thumb-btn:focus-visible {
-  border-color: var(--brass);
-  outline: none;
-}
-
 .command-board-sheet-file-thumb {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 56px;
+  height: 40px;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--surface-rim);
+  background: var(--control-rest);
   object-fit: cover;
 }
 
@@ -1210,152 +1180,8 @@
   text-overflow: ellipsis;
 }
 
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-name {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: anywhere;
-  font-weight: var(--weight-bold);
-}
-
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-sub {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: anywhere;
-}
-
-.command-board-sheet-file-chevron {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--text-tertiary);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), color var(--duration-fast);
-}
-
-.command-board-sheet-file-chevron svg {
-  width: 12px;
-  height: 12px;
-}
-
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-chevron {
-  transform: rotate(180deg);
-  color: var(--text-primary);
-}
-
 .command-board-sheet-file-download {
   flex: none;
-}
-
-.command-board-sheet-file-drawer {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-.command-board-sheet-file-row.is-expanded .command-board-sheet-file-drawer {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"])
-    .command-board-sheet-file-row.is-expanded .command-board-sheet-file-drawer {
-    transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
-  }
-
-  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"])
-    .command-board-sheet-file-row.is-collapsing .command-board-sheet-file-drawer {
-    transition: grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
-  }
-}
-
-.command-board-sheet-file-drawer-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.command-board-sheet-file-drawer-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: 8px 8px 14px;
-}
-
-.command-board-sheet-file-drawer-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.command-board-sheet-preview-note {
-  margin: 0;
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.command-board-sheet-preview-stage {
-  border-radius: var(--radius-xs);
-}
-
-.command-board-sheet-preview-stage.is-image {
-  position: relative;
-  display: block;
-  width: 100%;
-  min-height: 120px;
-  max-height: clamp(180px, 32vh, 280px);
-  padding: 0;
-  box-sizing: border-box;
-  overflow: hidden;
-  border: 1px solid var(--surface-rim);
-  background: var(--canvas-abyss);
-  cursor: zoom-in;
-  transition: border-color var(--duration-fast);
-}
-
-/* [doctrine] 브리핑 이미지 썸네일(.objectives-att-open)과 같은 확대 클릭 문법을 재사용한다 —
-   불투명 이미지가 면을 채워 중립 배경 워시(--wash-*)가 가려지므로 hover·focus-visible은 --brass 테두리로 표시하고 forced-colors는 시스템 외곽선을 복원한다. */
-.command-board-sheet-preview-stage.is-image:hover,
-.command-board-sheet-preview-stage.is-image:focus-visible {
-  border-color: var(--brass);
-  outline: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .command-board-sheet-file-thumb-btn,
-  .command-board-sheet-preview-stage.is-image {
-    transition: none;
-  }
-}
-
-.command-board-sheet-preview-stage.is-image.is-fixed-ratio {
-  height: clamp(180px, 30vh, 260px);
-}
-
-.command-board-sheet-preview-stage.is-text {
-  max-height: clamp(180px, 32vh, 300px);
-  overflow: auto;
-  padding: 4px 2px;
-}
-
-.command-board-sheet-preview-stage.is-empty {
-  padding: 6px 2px;
-}
-
-.command-board-sheet-preview-img {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 @container evidence-list (max-width: 390px) {
@@ -1368,23 +1194,10 @@
     gap: 8px;
   }
 
-  .command-board-sheet-file-thumb-btn,
+  .command-board-sheet-file-thumb,
   .command-board-sheet-file-ext {
     width: 44px;
     height: 32px;
-  }
-
-  .command-board-sheet-file-drawer-body {
-    padding: 6px 6px 12px;
-  }
-
-  .command-board-sheet-preview-stage.is-image {
-    min-height: 110px;
-    max-height: clamp(150px, 28vh, 240px);
-  }
-
-  .command-board-sheet-preview-stage.is-image.is-fixed-ratio {
-    height: clamp(150px, 28vh, 220px);
   }
 }
 
@@ -1530,8 +1343,6 @@
   .command-board-sheet-flow-head:focus-visible,
   .command-board-sheet-records-toggle:focus-visible,
   .command-board-sheet-file-main:focus-visible,
-  .command-board-sheet-file-thumb-btn:focus-visible,
-  .command-board-sheet-preview-stage.is-image:focus-visible,
   .command-board-sheet [data-sheet-decision]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;

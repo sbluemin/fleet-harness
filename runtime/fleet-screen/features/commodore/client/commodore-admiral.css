@@ -1,0 +1,65 @@
+/* 제독과 주고받은 말 — 면과 테두리 없이 얼굴과 두 줄로만 선다. 말풍선 글자와 왼쪽 선을 맞춘다. */
+.group-chat-custom-note:has(> .commodore-admiral) { align-items: stretch; }
+.commodore-admiral { min-width: 0; font-size: var(--t-md); line-height: 20px; letter-spacing: normal; }
+.commodore-admiral-head {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 14px;
+  gap: 0 9px;
+  align-items: start;
+  width: 100%;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--bubble-radius);
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-admiral-head { border-radius: var(--bubble-radius-light); }
+.commodore-admiral-head:hover { background: var(--control-wash-hover); }
+.commodore-admiral-head:active { background: var(--control-wash); }
+.commodore-admiral-head:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.commodore-admiral-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; }
+.commodore-admiral-who { display: grid; font-size: var(--t-sm); font-weight: var(--weight-bold); color: var(--id-amber); white-space: nowrap; }
+.commodore-admiral-who > * { grid-area: 1 / 1; }
+.commodore-admiral-who > [aria-hidden] { visibility: hidden; }
+.commodore-admiral-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.commodore-admiral-line.is-report { color: var(--text-primary); }
+.commodore-admiral[data-open] .commodore-admiral-line { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
+.commodore-admiral-answer { display: flex; gap: var(--space-2); min-width: 0; }
+.commodore-admiral-more { flex: none; color: var(--text-tertiary); }
+.commodore-admiral-state { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-tertiary); }
+.commodore-admiral-state[data-state="failed"] { color: var(--coral-ink); }
+.commodore-admiral-dots { display: inline-flex; flex: none; gap: 3px; }
+.commodore-admiral-dots > i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: commodore-admiral-dot 1.2s ease-in-out infinite; }
+.commodore-admiral-dots > i:nth-child(2) { animation-delay: .16s; }
+.commodore-admiral-dots > i:nth-child(3) { animation-delay: .32s; }
+@keyframes commodore-admiral-dot { 0%, 70%, 100% { opacity: .4; } 35% { opacity: 1; } }
+.commodore-admiral-chevron { width: 14px; height: 14px; margin-top: 3px; color: var(--text-tertiary); transition: transform var(--duration-fast); }
+.commodore-admiral[data-open] .commodore-admiral-chevron { transform: rotate(180deg); }
+.commodore-admiral-body { display: grid; gap: 12px; min-width: 0; padding: 0 14px 12px 45px; }
+.commodore-admiral-body > * { min-width: 0; }
+.commodore-admiral-steps { color: var(--text-tertiary); }
+.commodore-admiral-label { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--t-sm); font-weight: var(--weight-bold); color: var(--id-amber); }
+.commodore-admiral-label > time { font-weight: var(--weight-regular); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.commodore-admiral-body .markdown-body { --font-content: var(--font-ui); --font-content-size: var(--t-md); font-family: var(--font-ui); font-size: var(--t-md); line-height: 22px; color: var(--text-primary); }
+.commodore-admiral-body .markdown-body > * { margin-top: 0; margin-bottom: 0; }
+.commodore-admiral-body .markdown-body > * + * { margin-top: 10px; }
+.commodore-admiral-body .markdown-body :is(h1, h2, h3, h4) { font-size: var(--t-sm); font-weight: var(--weight-medium); line-height: 20px; color: var(--text-tertiary); }
+.commodore-admiral-body .markdown-body > :is(h1, h2, h3, h4) + * { margin-top: 2px; }
+/* 대화 본문의 문단 색은 테마마다 다르게 다시 정해진다. 여기서는 보낸 말이 또렷하고 받은 말과 중간 글이 한 단계 옅다. */
+:root .commodore-admiral .commodore-admiral-body .commodore-admiral-text.markdown-body :is(p, li) { color: var(--text-primary); }
+:root .commodore-admiral .commodore-admiral-body .commodore-admiral-text.is-aside.markdown-body :is(p, li) { color: var(--text-secondary); }
+:root[data-view-mode="mobile"] .commodore-admiral-head { min-height: 44px; padding: 10px 6px 10px 10px; }
+:root[data-view-mode="mobile"] .commodore-admiral { line-height: 22px; }
+:root[data-view-mode="mobile"] .commodore-admiral-rows { column-gap: 8px; }
+:root[data-view-mode="mobile"] .commodore-admiral-body .markdown-body { --font-content: var(--m-sans); font-family: var(--m-sans); }
+:root[data-view-mode="mobile"] .commodore-admiral-body { padding: 0 10px 12px 41px; }
+@media (prefers-reduced-motion: reduce) {
+  .commodore-admiral-head, .commodore-admiral-chevron { transition: none; }
+  .commodore-admiral-dots > i { animation: none; }
+}
+@media (forced-colors: active) { .commodore-admiral-head:focus-visible { outline: 2px solid CanvasText; } }

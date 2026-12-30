@@ -3815,7 +3815,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 /* accent 설정 팝업 — 패널/Dock 좌측 인디케이터 클릭으로 열린다. 트리거에 앵커되는 오버레이 팝업.
    오버레이는 바깥 클릭을 받아 닫는 투명 click-catcher(딤 없음), 카드는 인라인 좌표(position:fixed)로 트리거 옆에 뜬다. */
-/* ── Group Context Menu (chip + group-header 통합 오버레이) ─────────────────────── */
+/* 사이드바 섹션 메뉴와 만들기 메뉴가 까는 투명 바탕. */
 
 .group-context-menu-overlay {
   position: fixed;
@@ -3823,139 +3823,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   z-index: 60;
 }
 
-.group-context-menu-card {
-  position: fixed;
-  z-index: 1;
-  width: var(--popover-width);
-  min-width: var(--popover-min-width);
-  max-width: min(320px, calc(100 * var(--console-vw) - 16px));
-  display: flex;
-  flex-direction: column;
-  gap: var(--popover-list-gap);
-  padding: var(--popover-pad);
-  --focus-face: inset 0 0 0 100vmax var(--wash-hover);
-  border: 0;
-  border-radius: var(--popover-radius);
-  background: var(--popover-face);
-  /* 그림자는 깊이만 진다 — brass 링(shadow-anchor)은 위치 채널이라 중립 메뉴에 두르지 않는다. */
-  box-shadow: var(--popover-surface-shadow);
-}
-
-/* 섹션 라벨은 항목과 다른 티어다 — 본문 산세리프 소문자, 항목보다 한 단계 작고 흐리게.
-   오른쪽 읽기는 겨눈 스와치의 이름을 말한다(스와치 줄이 이름 행을 대신하므로). */
-.group-context-menu-section-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 8px 10px 4px;
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.01em;
-  color: var(--text-tertiary);
-}
-
-.group-context-menu-section-readout {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--weight-regular);
-  color: var(--text-secondary);
-}
-
-/* 행은 테두리 없이 중립 워시로 말한다 — 선택은 체크 글리프가 더해진다. */
-.group-context-menu-item {
-  display: flex;
-  align-items: center;
-  gap: var(--popover-row-gap);
-  min-height: var(--popover-row);
-  padding: 0 var(--popover-row-inline);
-  border: 0;
-  border-radius: var(--popover-row-radius);
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  font-family: var(--font-ui);
-  font-size: var(--popover-font-size);
-  line-height: var(--popover-line-height);
-  letter-spacing: 0;
-  font-weight: var(--weight-regular);
-  color: var(--text-primary);
-  transition: background var(--duration-fast) var(--ease-spring);
-}
-
-.group-context-menu-item:hover { background: var(--wash-hover); }
-
 /* 포인터로 연 직후에는 커서 아래 행도 강조하지 않는다. 움직인 뒤부터 hover를 켠다. */
-:is(.group-context-menu-card, .theater-menu)[data-menu-pointer-idle] [role^="menuitem"]:hover:not(:focus-visible) { background: transparent; }
-
-.group-context-menu-item:focus-visible { box-shadow: none; background: var(--wash-hover); }
-
-.group-context-menu-item.is-selected {
-  color: var(--text-primary);
-}
-
-.group-context-menu-item__name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.group-context-menu-item__check {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  color: var(--brass-ink);
-  visibility: hidden;
-}
-
-.group-context-menu-item.is-selected .group-context-menu-item__check {
-  visibility: visible;
-}
-
-/* 스위치 행 — 마크 + 이름 + 체크, 다른 항목과 같은 28px 한 줄. 마크는 캡션 마크와 같은 14px
-   격자를 쓰고, 켬은 체크 글리프만이 말한다(brass는 위치 채널). 상태 문구는 툴팁이 진다. */
-.group-context-menu-item--switch:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.group-context-menu-item__glyph {
-  display: block;
-  flex: none;
-  width: var(--popover-icon);
-  height: var(--popover-icon);
-  color: var(--popover-icon-ink);
-}
-
-.group-context-menu-item--switch.is-selected .group-context-menu-item__glyph,
-.group-context-menu-item--switch:hover .group-context-menu-item__glyph {
-  color: currentColor;
-}
-
-.group-context-menu-item__glyph svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* 단축키 힌트 — 사이드바 칩 메뉴의 「열기 ↵」「이름 바꾸기 F2」. 모노 3티어 잉크, 채널 색은 쓰지 않는다. */
-.group-context-menu-item__key {
-  flex: none;
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-}
-
-/* 구분선은 행과 같은 좌우 여백을 둔 반 픽셀 선이다. */
-.group-context-menu-divider {
-  height: var(--popover-divider-width); flex: none;
-  margin: var(--popover-divider-space);
-  background: var(--popover-divider);
-}
+.theater-menu[data-menu-pointer-idle] [role^="menuitem"]:hover:not(:focus-visible) { background: transparent; }
 
 /* 정체성 톤 스와치 줄 — 칩 메뉴·그룹 헤더 메뉴가 공유하는 단일 피커 문법.
    색은 --id-* 마크로만 말하고, 선택·포커스 링은 brass(위치 채널)다. */
@@ -11233,7 +11102,7 @@ kbd { font-variant-numeric: tabular-nums; }
    동작 줄이기에서는 변형 없이 배경만 바뀐다(theme.css 의 전역 reduced-motion 이 길이를 0 으로 접는다). */
 :root :is(
   .conversation-round, .fc-composer-circle,
-  .side-bar-cluster-row, .theater-menu-item, .group-context-menu-item, .launch-chip
+  .side-bar-cluster-row, .theater-menu-item, .launch-chip
 ) {
   transition:
     background-color var(--motion-tap) var(--ease-soft),
@@ -11248,7 +11117,7 @@ kbd { font-variant-numeric: tabular-nums; }
   transition-timing-function: var(--ease-soft);
 }
 :root :is(
-  .side-bar-cluster-row:not(:has(.computer-use-stop-button:active)), .theater-menu-item, .group-context-menu-item, .launch-chip,
+  .side-bar-cluster-row:not(:has(.computer-use-stop-button:active)), .theater-menu-item, .launch-chip,
   /* 사령관·TF 머리도 지휘관 행과 같은 눌림을 쓴다 — 머리 고유의 box-shadow 전이를 지키려고
      위 transition 목록이 아니라 눌림·동작 줄이기 규칙에만 든다. 드래그 중에는 눌림이
      translateY+scale(1.015) 을 덮지 않게 빠진다. */
@@ -11261,7 +11130,7 @@ kbd { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   :root :is(
     .conversation-round, .fc-composer-circle,
-    .side-bar-cluster-row, .theater-menu-item, .group-context-menu-item, .launch-chip,
+    .side-bar-cluster-row, .theater-menu-item, .launch-chip,
     .side-bar-theater-header:not(.side-bar-theater-header--dragging)
   ):active:not(:disabled) {
     /* 눌림 규칙과 같은 명시도여야 이긴다 — :not(:disabled) 가 빠지면 동작 줄이기에서도 축소가 남는다. */

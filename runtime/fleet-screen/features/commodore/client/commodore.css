@@ -80,23 +80,6 @@
 .objectives-menu-chev svg { width: 10px; height: 10px; }
 .objectives-menu-item .objectives-menu-label { padding-left: 4px; }
 .objectives-members .objectives-mission-add > .objectives-plus { width: 28px; }
-.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100 * var(--console-vw) - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; -webkit-app-region: no-drag; }
-.objectives-cal-quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 8px; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
-.objectives-cal-chip { padding: 2px 8px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); cursor: pointer; }
-.objectives-cal-chip:hover { border-color: var(--brass); color: var(--text-primary); }
-.objectives-cal-chip.is-on { background: color-mix(in oklch, var(--brass) 14%, transparent); border-color: var(--brass); color: var(--text-primary); }
-.objectives-cal-chip.is-clear { margin-left: auto; color: var(--text-tertiary); border-color: transparent; }
-.objectives-cal-head { display: grid; grid-template-columns: 24px 1fr 24px; align-items: center; padding: 0 2px 4px; }
-.objectives-cal-head .objectives-glyph { width: 24px; height: 24px; border-color: transparent; color: var(--text-tertiary); font-size: var(--t-base); }
-.objectives-cal-month { text-align: center; font-size: var(--t-sm); color: var(--text-primary); }
-.objectives-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.objectives-cal-wd { text-align: center; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); padding: 2px 0 4px; }
-.objectives-cal-day { position: relative; height: 30px; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); cursor: pointer; }
-.objectives-cal-day:hover { background: color-mix(in oklch, var(--ink-spectral) 9%, transparent); }
-.objectives-cal-day.is-outside, .objectives-cal-day.is-past { color: var(--text-tertiary); }
-.objectives-cal-day.is-today { box-shadow: inset 0 0 0 1px var(--brass); }
-.objectives-cal-day.is-cursor { border-color: var(--hairline-strong); }
-.objectives-cal-day.is-selected { background: var(--brass); color: var(--text-on-brass); box-shadow: none; }
 .objectives-menu-hint { font-size: var(--t-sm); color: var(--text-secondary); letter-spacing: 0; text-transform: none; font-family: var(--font-ui); }
 .objectives-proposal-acts .objectives-btn.is-approve { color: var(--positive); }
 .objectives-proposal-acts .objectives-btn.is-reject:hover { border-color: var(--coral); color: var(--coral); }

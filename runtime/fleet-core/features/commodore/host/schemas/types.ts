@@ -25,6 +25,7 @@ import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/c
 import {
   COMMODORE_EFFORTS,
   COMMODORE_REPORT_OBJECTIVE_STATES,
+  MAX_ADMIRAL_QUERY_TRAIL,
   MAX_ASK_REASON,
   MAX_COMMODORE_REFERENCES,
   MAX_DESCRIPTION,
@@ -209,6 +210,9 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, kind: z.literal("received-read"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE) }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("skipped"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE), code: z.string().max(64), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("delegation-report"), admiralDelegationId: ids, delegationReport: delegationReportSchema }).strict(),
+  z.object({ ...transcriptBase, kind: z.literal("delegation-progress"), admiralDelegationId: ids, summary: z.string().trim().min(1).max(2000) }).strict(),
+  z.object({ ...transcriptBase, kind: z.literal("admiral-question"), queryId: ids, text }).strict(),
+  z.object({ ...transcriptBase, kind: z.literal("admiral-answer"), queryId: ids, text: text.optional(), error: z.string().max(64).optional(), tools: z.array(z.string().max(128)).max(MAX_ADMIRAL_QUERY_TRAIL).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("mention-result"), messageSeq: z.number().int().nonnegative(), unrelayed: z.array(peer).max(MAX_COMMODORE_REFERENCES) }).strict(),
   // 기록은 덧붙이기만 한다 — 지난 message 줄을 고쳐 쓰지 않고 이 줄이 가리킨다. 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, kind: z.literal("undelivered"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE) }).strict(),
@@ -216,7 +220,7 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, kind: z.literal("requeued"), seqs: z.array(z.number().int().nonnegative()).min(1).max(MAX_TRANSCRIPT_PAGE) }).strict(),
   // 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, kind: z.literal("unheard"), codes: z.array(z.string().max(32)).min(1).max(32), objectiveIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_SCOPE_ITEMS).optional(), all: z.literal(true).optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("error"), code: z.string().max(64), retryAt: z.number().int().nonnegative().optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
+  z.object({ ...transcriptBase, kind: z.literal("error"), admiralDelegationId: ids.optional(), code: z.string().max(64), retryAt: z.number().int().nonnegative().optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   // 질문과 답 — 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("ask"), askId: ids, reason: z.string().max(MAX_ASK_REASON),
     questions: z.array(z.object({ text: z.string().max(MAX_DECISION_QUESTION), options: z.array(z.string().max(MAX_DECISION_LABEL)).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict()).min(1).max(MAX_DECISION_QUESTIONS),

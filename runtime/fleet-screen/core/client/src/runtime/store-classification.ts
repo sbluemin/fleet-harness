@@ -135,7 +135,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workbench/client/conversation/arena-insets.ts", category: "device", owner: "feature-a", note: "현재 창의 레이아웃 인셋 측정치" },
   { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결·CLI 런타임) 요청 — 일시적 화면 이동 상태" },
   { path: "features/workbench/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },
-  { path: "features/workbench/client/sidebar/commander-row-menu-store.ts", category: "device", owner: "feature-a", note: "일시적 사이드바 행 팝오버 메뉴(전환 시 닫음)" },
 
   { path: "features/models/client/model-roster-store.ts", category: "per-server", owner: "feature-a", retainKey: "models:model-roster" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:group-timeline" },
