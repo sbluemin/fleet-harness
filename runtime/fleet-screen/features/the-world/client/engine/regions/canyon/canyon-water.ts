@@ -241,7 +241,11 @@ void main() {
     float foam = smoothstep(0.43, 0.94, 0.49 * roll + 0.43 * fleck + 0.18 * edge + 0.23 * pow(vCorner.y, 9.0));
     vec3 body = mix(vec3(0.085, 0.52, 0.57), vec3(0.02, 0.10, 0.20), uNight);
     col = mix(body, white, 0.13 + 0.83 * foam);
-    alpha = (1.0 - smoothstep(0.52, 1.08, edge + (fleck - 0.5) * 0.66)) * (0.81 + 0.18 * foam);
+    // 수면 아래까지 뻗은 물막 끝을 가리고, 물줄기마다 다른 높이에서 포말로 바꾼다.
+    float height = vWorld.y - ${GORGE_WATER_Y.toFixed(2)};
+    float landing = smoothstep(0.0, 0.36 + 0.82 * fleck, height + 0.36 * (roll - 0.5));
+    float side = 1.0 - smoothstep(0.52, 1.08, edge + (fleck - 0.5) * 0.66);
+    alpha = landing * side * (0.81 + 0.18 * foam);
   } else {
     vec2 p = vWorld.xz;
     vec3 viewDir = normalize(cameraPosition - vWorld);
@@ -264,9 +268,9 @@ void main() {
     float west = length((p - uFeet.xy) * vec2(1.0, 0.58));
     float south = length((p - uFeet.zw) * vec2(1.0, 1.6));
     float impact = plateau ? 99.0 : min(west, south) + w.swell * 1.4;
-    float churn = 1.0 - smoothstep(1.8, 6.9, impact);
+    float churn = 1.0 - smoothstep(1.8, 6.9, impact + w.fleck * 0.86);
     float bubbles = smoothstep(0.1, 0.8, w.fleck + 0.24 * sin(impact * 4.0 - uFlow * 3.5));
-    float foam = waterWash(shore, w) + churn * (0.62 + 0.41 * bubbles);
+    float foam = waterWash(shore, w) + churn * (0.42 + 0.51 * bubbles + 0.17 * w.swell);
     foam += bubbles * (1.0 - smoothstep(3.0, 10.0, impact)) * 0.21;
     col = mix(col, white, clamp(foam, 0.0, 0.92));
     col = mix(col, mix(vec3(0.72, 0.88, 0.96), vec3(0.18, 0.30, 0.50), uNight), uSnow * 0.28);
