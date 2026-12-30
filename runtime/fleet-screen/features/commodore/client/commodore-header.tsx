@@ -20,7 +20,8 @@ import {
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { clockTime } from "./commodore-chat.js";
 import { openCommodoreConversation, isCommodoreConversationSelected, subscribeCommodoreConversationActive } from "./commodore-conversation-nav.js";
-import { subscribe as subscribeConsole } from "../../../core/client/src/integration/store.js";
+import { subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { onEveryMachine } from "../../../core/client/src/runtime/fleet.js";
 import { subscribeConversationSubject } from "../../workbench/client/conversation/conversation-slots.js";
 import { subscribeConversationSurface } from "../../workbench/client/conversation/conversation-surface-store.js";
 import { getT } from "./i18n/index.js";
@@ -33,7 +34,7 @@ function subscribeCommodoreFace(listener: () => void): () => void {
   const offCommodore = subscribeCommodore(listener);
   const offObjectives = subscribeObjective(listener);
   const offConversation = subscribeCommodoreConversationActive(listener);
-  const offConsole = subscribeConsole(listener);
+  const offConsole = onEveryMachine((server) => subscribeServerConsoleState(server, listener));
   const offSubject = subscribeConversationSubject(listener);
   const offSurface = subscribeConversationSurface(listener);
   return () => { offCommodore(); offObjectives(); offConversation(); offConsole(); offSubject(); offSurface(); };
