@@ -17,6 +17,7 @@ import {
   THE_WORLD_CHANNEL, THE_WORLD_STATE_PATH, sanitizeWorldWardrobe, type TheWorldPersistedState, type WorldOutfit,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -24,6 +25,7 @@ import { renderOutfits } from "../../character/props/prop-outfit.js";
 import { projectWorldCommodoreActor } from "../../the-world/shared/world-actor-identity.js";
 import type { AdmiralSpeech } from "./admiral-speech.js";
 import type { CompanionAdmiralSource } from "./companion-admiral-source.js";
+import { commodoreWorkKinds, type CompanionWorkKind } from "./companion-work.js";
 import type { CompanionActorSpec, CompanionHostTransport, CompanionNotice } from "../shared/companion-types.js";
 
 /**
@@ -32,6 +34,7 @@ import type { CompanionActorSpec, CompanionHostTransport, CompanionNotice } from
  */
 
 const COMMODORE_STATE_PATH = "/api/v1/commodore/state";
+const OBJECTIVES_STATE_PATH = "/api/v1/objectives/state";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
 const EMPTY_LIST_READS = 5;
@@ -125,6 +128,8 @@ export interface CommodoreFeed {
   asks(commodoreId: string): readonly CommodoreAsk[];
   book(): AvatarBook | null;
   outfit(commodoreId: string): WorldOutfit | undefined;
+  /** 진행 중인 목표의 종류. 연결이 끊긴 동안에는 마지막으로 안 것이다. */
+  work(commodoreId: string): readonly CompanionWorkKind[];
   refreshAvatars(): void;
   refresh(): Promise<void>;
   /** 마지막 구독이 떠나면 소켓을 닫는다. */
@@ -134,6 +139,7 @@ export interface CommodoreFeed {
 function createCommodoreFeed(connectionId: string, transport: CompanionHostTransport, onIdle: () => void): CommodoreFeed {
   const rows = new Map<string, ConsoleCommodoreSummary>();
   const asks = new Map<string, readonly CommodoreAsk[]>();
+  const objectives = new Map<string, Objective>();
   const listeners = new Set<FeedListener>();
   let avatarBook: AvatarBook | null = null;
   let outfits: Readonly<Record<string, WorldOutfit>> = {};
@@ -166,6 +172,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
   const drop = (commodoreId: string): void => {
     rows.delete(commodoreId);
     asks.delete(commodoreId);
+    for (const [id, objective] of [...objectives]) if (objective.commodoreId === commodoreId) objectives.delete(id);
     for (const listener of [...listeners]) if (listener.commodoreId === commodoreId) listener.gone?.();
   };
   const setAsks = (commodoreId: string, all: readonly CommodoreAsk[] | undefined): void => {
@@ -182,6 +189,24 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     if (closed || !isRecord(view?.state) || (touched.get(commodoreId) ?? 0) > at) return;
     setAsks(commodoreId, view.state.asks);
     notify(commodoreId);
+  };
+  const readObjectives = async (commodoreId: string): Promise<void> => {
+    const at = version;
+    const board = await request(OBJECTIVES_STATE_PATH, { commodoreId });
+    if (closed || !isRecord(board) || !Array.isArray(board.objectives)) return;
+    const fresh = (id: string): boolean => (touched.get(id) ?? 0) <= at;
+    for (const [id, objective] of [...objectives]) if (objective.commodoreId === commodoreId && fresh(id)) objectives.delete(id);
+    for (const objective of board.objectives as readonly Objective[]) if (fresh(objective.id)) objectives.set(objective.id, objective);
+    notify(commodoreId);
+  };
+  const readObjectiveEvent = (event: ObjectiveEvent): void => {
+    const owner = event.op === "remove" ? objectives.get(event.objectiveId)?.commodoreId : event.objective?.commodoreId;
+    if (event.op === "remove") objectives.delete(event.objectiveId);
+    else if (event.objective) objectives.set(event.objectiveId, event.objective);
+    else return;
+    version += 1;
+    touched.set(event.objectiveId, version);
+    if (owner) notify(owner);
   };
   const refreshAvatars = async (): Promise<void> => {
     const payload = await request(AVATARS_API_PATH);
@@ -221,7 +246,7 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       }
     }
     notify();
-    await Promise.all([...watched()].map(readState));
+    await Promise.all([...watched()].flatMap((id) => [readState(id), readObjectives(id)]));
   };
 
   const readEvent = (event: CommodoreEvent): void => {
@@ -262,13 +287,15 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
       void refresh();
       opened.onmessage = ({ data }) => {
         const frame = typeof data === "string" ? parseConsoleEventFrame(data) : null;
-        if (!frame || (frame.event !== COMMODORE_CHANNEL && frame.event !== THE_WORLD_CHANNEL)) return;
+        if (!frame || (frame.event !== COMMODORE_CHANNEL && frame.event !== THE_WORLD_CHANNEL && frame.event !== OBJECTIVE_CHANNEL)) return;
         let payload: unknown;
         try { payload = JSON.parse(frame.data); } catch { return; }
         if (!isRecord(payload)) return;
         if (frame.event === THE_WORLD_CHANNEL) {
           readWorld(payload.state);
           notify();
+        } else if (frame.event === OBJECTIVE_CHANNEL) {
+          if (typeof payload.objectiveId === "string") readObjectiveEvent(payload as unknown as ObjectiveEvent);
         } else if (typeof payload.commodoreId === "string") readEvent(payload as unknown as CommodoreEvent);
       };
       const lost = (): void => {
@@ -295,12 +322,13 @@ function createCommodoreFeed(connectionId: string, transport: CompanionHostTrans
     asks: (id) => asks.get(id) ?? [],
     book: () => avatarBook,
     outfit: (id) => outfits[`commodore:${id}`],
+    work: (id) => commodoreWorkKinds([...objectives.values()].filter(({ commodoreId }) => commodoreId === id)),
     refreshAvatars: () => { void refreshAvatars(); },
     refresh,
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) connect();
-      else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) void readState(listener.commodoreId);
+      else if (listener.commodoreId !== null && rows.has(listener.commodoreId)) void Promise.all([readState(listener.commodoreId), readObjectives(listener.commodoreId)]);
       else if (listener.commodoreId !== null && socket) void refresh();
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
@@ -337,13 +365,14 @@ export function createCommodoreFeeds(transport: CompanionHostTransport, leadOf: 
   }, { leadOf });
 }
 
-export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onSpeech, onGone }: {
+export function createCompanionCommodoreSource({ feeds, connectionId, commodoreId, locale: initialLocale, onAdmiralChanged, onNoticesChanged, onWorkChanged, onSpeech, onGone }: {
   readonly feeds: CommodoreFeeds;
   readonly connectionId: string;
   readonly commodoreId: string;
   readonly locale: string;
   readonly onAdmiralChanged: (actor: CompanionActorSpec | null) => void;
   readonly onNoticesChanged: (notices: readonly CompanionNotice[]) => void;
+  readonly onWorkChanged?: ((kinds: readonly CompanionWorkKind[]) => void) | undefined;
   readonly onSpeech: (speech: AdmiralSpeech) => void;
   readonly onGone?: (() => void) | undefined;
 }): CompanionAdmiralSource {
@@ -355,6 +384,7 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
   let actor: CompanionActorSpec | null = null;
   let notices: readonly CompanionNotice[] = [];
   let noticesKey = "[]";
+  let workKey = "";
 
   const emit = (): void => {
     const row = feed.row(commodoreId);
@@ -376,6 +406,11 @@ export function createCompanionCommodoreSource({ feeds, connectionId, commodoreI
       ...(outfit ? { outfit } : {}),
     };
     onAdmiralChanged(actor);
+    const kinds = feed.work(commodoreId);
+    if (kinds.join() !== workKey) {
+      workKey = kinds.join();
+      onWorkChanged?.(kinds);
+    }
     const next = asks.map((ask): CompanionNotice => ({
       kind: "ask", id: `${commodoreId}:${ask.id}`, connectionId, server: null, at: ask.at,
       title: (ask.questions[0]?.text ?? ask.reason).replace(/\s+/gu, " ").trim(),

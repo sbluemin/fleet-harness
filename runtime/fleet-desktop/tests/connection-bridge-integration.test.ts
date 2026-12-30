@@ -760,10 +760,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.setPreferences",
       "companion.setQuickSize",
       "companion.setShortcut",
+      "companion.setSidePanel",
       "companion.setSnoozed",
       "companion.setWorldVisible",
       "companion.summonChat",
       "companion.talk",
+      "companion.toggleSidePanel",
       "companion.wordsShown",
       "connections.add",
       "connections.cancelRelay",
@@ -1567,6 +1569,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { rects: [{ x: 0, y: 0, width: 10, height: 10 }], moving: false },
     );
     documentBoundSamples.push({ label: "action:companion.setDeck", value: setDeckResult });
+    exercisedActions.add("companion.setSidePanel");
+    const setSidePanelResult = await ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "companion.setSidePanel", { rects: [], width: 0 });
+    documentBoundSamples.push({ label: "action:companion.setSidePanel", value: setSidePanelResult });
     exercisedActions.add("companion.setQuickSize");
     const setQuickSizeResult = await ipc.invokeCall(
       mainDoc.contents,
@@ -1584,6 +1589,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     exercisedActions.add("companion.pointerPressed");
     const pointerPressedResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.pointerPressed", {});
     documentBoundSamples.push({ label: "action:companion.pointerPressed", value: pointerPressedResult });
+    exercisedActions.add("companion.toggleSidePanel");
+    const toggleSidePanelResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.toggleSidePanel", {});
+    documentBoundSamples.push({ label: "action:companion.toggleSidePanel", value: toggleSidePanelResult });
     exercisedActions.add("companion.wordsShown");
     const wordsShownResult = await ipc.invokeCall(companionOverlayDoc.contents, companionOverlayDoc.mainFrame, "companion.wordsShown", {});
     documentBoundSamples.push({ label: "action:companion.wordsShown", value: wordsShownResult });

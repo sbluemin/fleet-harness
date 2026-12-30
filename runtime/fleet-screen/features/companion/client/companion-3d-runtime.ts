@@ -122,6 +122,8 @@ export interface CompanionActorProjection {
   readonly propRects?: readonly { left: number; top: number; right: number; bottom: number }[] | undefined;
   /** 뛰어오른 높이를 뺀 `hitY`. */
   readonly restY?: number | undefined;
+  /** 미끄러지며 옮겨 가는 동안, 가서 설 `hitX`·`hitY`. */
+  readonly bound?: { readonly x: number; readonly y: number } | undefined;
 }
 
 export interface CompanionSceneRendererAdapter {
@@ -256,6 +258,8 @@ export interface Companion3dRuntimeHandle {
   dropAt(anchor: { readonly x: number; readonly y: number }): void;
   /** 비켜야 할 자리에 서 있으면 물러난다. */
   leaveKeepOut(): void;
+  /** 지금 서 있거나 가서 설 자리. 없으면 null이다. */
+  getStandingPoint(): { readonly x: number; readonly y: number } | null;
   stopRoamNow(): void;
   getPerfStats(): CompanionRenderPerfStats;
   dispose(): void;
@@ -1069,10 +1073,13 @@ export function createCompanion3dRuntime(
   };
 
   const emitActorHit = (): void => {
-    const next = isEffectivelyVisible() && simulation.getPose() ? projectedHit : null;
+    const pose = isEffectivelyVisible() ? simulation.getPose() : null;
+    const shift = pose && projectedHit ? simulation.getShift() : null;
+    const next = pose && projectedHit ? { ...projectedHit, ...(shift ? { bound: { x: Math.round(projectedHit.hitX + shift.x), y: Math.round(projectedHit.hitY + shift.y) } } : {}) } : null;
     if (
       next?.hitX === emittedHit?.hitX && next?.hitY === emittedHit?.hitY && next?.hitRadius === emittedHit?.hitRadius
       && next?.topY === emittedHit?.topY && next?.propRects === emittedHit?.propRects
+      && next?.bound?.x === emittedHit?.bound?.x && next?.bound?.y === emittedHit?.bound?.y
     ) return;
     emittedHit = next;
     options.onActorHitChange?.(next);
@@ -1940,10 +1947,14 @@ export function createCompanion3dRuntime(
       return moved;
     },
 
+    getStandingPoint: () => simulation.getStandingPoint(),
+
     leaveKeepOut() {
-      if (disposed || options.roamConfig?.keepOutWalksOnly || activeGesture !== null || interactionLocked || held || !isEffectivelyVisible()) return;
+      if (disposed || activeGesture !== null || interactionLocked || held || !isEffectivelyVisible()) return;
       if (!simulation.leaveKeepOut()) return;
       clearRoamTimer();
+      // 첫 프레임을 그리기 전에 갈 길부터 알린다. Windows의 창 모양이 그림보다 늦게 바뀐다.
+      emitActorHit();
       dirty = true;
       ensureFrameScheduled();
     },

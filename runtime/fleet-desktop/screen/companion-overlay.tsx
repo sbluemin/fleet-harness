@@ -8,6 +8,8 @@ import {
   showsAdmiral,
   type CompanionCommodoreRef,
   type CompanionOutCommodore,
+  type CompanionSidePanelInput,
+  type CompanionSidePanelState,
   type CompanionPointerInput,
   type CompanionSetCommodoreOutInput,
 } from "../bridge/companion.js";
@@ -77,6 +79,7 @@ export interface CompanionOverlayBootstrapData {
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
+  readonly sidePanel?: CompanionSidePanelState | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -98,6 +101,7 @@ export interface CompanionStateChangedPayload {
   readonly batteryStillActive?: boolean | undefined;
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
+  readonly sidePanel?: CompanionSidePanelState | undefined;
 }
 
 export interface CompanionDisplayChangedPayload {
@@ -126,6 +130,7 @@ export interface CompanionOverlayBridgeApi {
     readonly setPointerPassthrough: (args: CompanionPointerInput) => Promise<unknown>;
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly commodoreId?: string; readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>;
     readonly setCommodoreOut?: ((args: CompanionSetCommodoreOutInput) => Promise<unknown>) | undefined;
+    readonly toggleSidePanel?: ((args: CompanionSidePanelInput) => Promise<unknown>) | undefined;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
     readonly openLink?: ((args: { readonly url: string }) => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
@@ -428,7 +433,7 @@ export function mountCompanionOverlayDocument(
     {
       transport,
       initialRoamDelayMs: options.initialRoamDelayMs,
-      roamConfig: { keepOut: () => crewRef?.spots() ?? [], keepOutWalksOnly: true, ...options.roamConfig },
+      roamConfig: { keepOut: () => crewRef?.spots() ?? [], keepOutWalksOnly: true, glideFromFirm: true, ...options.roamConfig },
       onActorHitChange: (hit) => {
         shape?.onActorHitChange(hit);
         if (!hit) {
@@ -456,6 +461,7 @@ export function mountCompanionOverlayDocument(
         onOpenFlow({ connectionId, anchor }) {
           void bridge.companion.talk({ event: { type: "flow" }, connectionId, anchor }).catch(() => {});
         },
+        onSidePanel: bridge.companion.toggleSidePanel && (() => { void bridge.companion.toggleSidePanel!({}).catch(() => {}); }),
         onOpenLink: bridge.companion.openLink && ((url) => { void bridge.companion.openLink!({ url }).catch(() => {}); }),
         onWordsShown() {
           void bridge.companion.wordsShown?.().catch(() => {});
@@ -496,7 +502,11 @@ export function mountCompanionOverlayDocument(
     locale: initialLocale,
     setPassthrough,
     onActorHitChange: (who, hit) => shape?.onActorHitChange(hit, who),
-    admiralSpot: () => lastDrawnAnchor,
+    admiralSpot: () => lastDrawnAnchor && {
+      ...(mount.getStandingPoint() ?? lastDrawnAnchor),
+      size: lastDrawnAnchor.actorSize ?? 45,
+      chip: mount.getChipHeight(),
+    },
   });
   crewRef = crew;
 
@@ -516,6 +526,7 @@ export function mountCompanionOverlayDocument(
           serverConnectionId: payload.serverConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
+          sidePanel: crew.admiralPanel(),
           talk: shownTalk(),
           destination: destination(),
           flight,

@@ -186,6 +186,33 @@ export interface CompanionStateSnapshot {
   readonly batteryStillActive?: boolean;
   /** 바탕화면에 꺼내 둔 사령관들. 없으면 싣지 않는다. */
   readonly commodores?: readonly CompanionOutCommodore[];
+  /** 바탕화면 오른쪽 끝에 켜 둔 패널. 닫혀 있으면 싣지 않는다. */
+  readonly sidePanel?: CompanionSidePanelState;
+}
+
+/** `commodore`가 없으면 제독의 패널이다. */
+export interface CompanionSidePanelInput {
+  readonly commodore?: CompanionCommodoreRef;
+}
+
+export interface CompanionSidePanelState extends CompanionSidePanelInput {
+  /** 자리를 잡은 패널의 왼쪽 끝. 작업 영역 왼쪽 위에서 잰다. */
+  readonly left: number;
+  /** 닫혔지만 아직 물러나기 시작하지 않았다. 캐릭터는 그동안 비켜서 있는다. */
+  readonly closing?: true;
+}
+
+/** 화면이 그린 옆 패널. `rects`는 누를 수 있는 자리이고 창 왼쪽 위에서 잰다. */
+export interface CompanionSidePanelShape {
+  readonly rects: readonly CompanionBounds[];
+  /** 자리를 잡은 뒤의 폭. 움직이는 동안에도 도착할 폭을 알린다. */
+  readonly width: number;
+  /** 사람이 패널 안에서 닫았다. */
+  readonly close?: true;
+  /** 다 물러났다. 창을 숨겨도 된다. */
+  readonly gone?: true;
+  /** 패널에서 사령관을 골랐다. 바탕화면에 나와 있으면 그 사령관의 패널로 바꾸고, 아니면 콘솔에서 연다. */
+  readonly commodore?: CompanionCommodoreRef;
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
@@ -252,6 +279,10 @@ export interface CompanionChatTarget {
    * 비우거나 돌아와 앉은 그림이 화면에 오르면 `shown`으로 알린다.
    */
   readonly seat?: { readonly seq: number; readonly vacant?: true; readonly ask?: true };
+  /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
+  readonly sidePanel?: { readonly connectionId: string | null; readonly commodoreId?: string };
+  /** 콘솔이 열린 채 칩을 누를 때마다 `seq`가 는다. 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. */
+  readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
 }
 
 /** 채팅 문서 왼쪽 위에서 잰 발 중앙과 크기(DIP). 앉은 제독이 없으면 `null`이다. */
@@ -625,6 +656,22 @@ function validateDeckArgs(raw: unknown): CompanionDeckInput | null {
   return { rects, moving: raw.moving, ...(anchor ? { anchor } : {}), ...(raw.dragging ? { dragging: true as const } : {}), ...(raw.drawn ? { drawn: true as const } : {}), ...(star ? { star } : {}), ...(raw.gone ? { gone: true as const } : {}) };
 }
 
+function validateSidePanelArgs(raw: unknown): CompanionSidePanelInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (raw.commodore === undefined) return {};
+  const commodore = readCompanionCommodoreRef(raw.commodore);
+  return commodore && { commodore };
+}
+
+function validateSidePanelShapeArgs(raw: unknown): CompanionSidePanelShape | null {
+  if (!isPlainRecord(raw) || !isSpan(raw.width, MAX_ANCHOR_COORD)) return null;
+  const rects = readShape(raw.rects, MAX_DECK_RECTS);
+  if (!rects || (raw.close !== undefined && raw.close !== true) || (raw.gone !== undefined && raw.gone !== true)) return null;
+  const commodore = raw.commodore === undefined ? undefined : readCompanionCommodoreRef(raw.commodore);
+  if (commodore === null) return null;
+  return { rects, width: raw.width, ...(commodore ? { commodore } : {}), ...(raw.close ? { close: true as const } : {}), ...(raw.gone ? { gone: true as const } : {}) };
+}
+
 function validateAnchor(raw: unknown): CompanionAnchor | null {
   if (!isPlainRecord(raw)) return null;
   const { x, y, actorSize } = raw;
@@ -937,6 +984,22 @@ export const COMPANION_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     allowedRoles: ["main"],
     validate: validateDeckArgs,
+  }),
+  /** 칩을 눌렀다. 열고 닫거나 주인을 바꾸는 것은 메인 프로세스가 정한다. */
+  toggleSidePanel: defineCompanionAction<"companion.toggleSidePanel", CompanionSidePanelInput, { readonly ok: true }>({
+    name: "companion.toggleSidePanel",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSidePanelArgs,
+  }),
+  /** 바탕화면 옆 패널이 차지한 자리가 바뀌었거나, 사람이 닫았거나, 다 물러났다. */
+  setSidePanel: defineCompanionAction<"companion.setSidePanel", CompanionSidePanelShape, { readonly ok: true }>({
+    name: "companion.setSidePanel",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSidePanelShapeArgs,
   }),
   /** 채팅 안에서 제독이 앉는 자리를 알린다. */
   chatSeat: defineCompanionAction<"companion.chatSeat", CompanionChatSeatInput, { readonly ok: true }>({

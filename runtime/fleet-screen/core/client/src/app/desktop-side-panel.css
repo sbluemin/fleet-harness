@@ -1,0 +1,67 @@
+/* 바탕화면 오른쪽 끝의 패널. 안은 콘솔의 우측 패널과 지휘관 대화 그대로이고, 여기서는 바탕과 자리만 준다. */
+.desktop-side-root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.desktop-side-root > * { pointer-events: auto; }
+.desktop-side-root > .console-area-popup-root { pointer-events: none; }
+.desktop-side-root > .console-area-popup-root > * { pointer-events: auto; }
+
+/* 투명한 창은 끌 수 없다. 콘솔에서 창을 끌던 윗줄도 여기서는 눌리는 자리다. */
+.desktop-side-root, .desktop-side-root * { -webkit-app-region: no-drag !important; }
+
+.desktop-side-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 42%);
+  will-change: transform;
+}
+
+:root[data-theme="light"] .desktop-side-panel { box-shadow: -12px 0 28px -14px oklch(0% 0 0 / 16%); }
+
+.desktop-side-owner {
+  position: relative;
+  flex: none;
+  display: flex;
+  border-left: 1px solid var(--hairline);
+}
+
+/* 폭은 콘솔 패널이 정한다. 두 주인이 겹쳐 바뀌는 동안에도 저마다의 폭을 오른쪽 끝에 맞춘다. */
+.desktop-side-owner > .panel-fade-switch > .panel-fade-layer { inset: 0 0 0 auto; }
+
+/* 주인이 바뀌는 것은 화면을 옮기는 것이 아니라 내용이 바뀌는 것이다. 앞의 것이 사라지기를 기다리지 않고 함께 겹쳐 바꾼다. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .desktop-side-owner > .panel-fade-switch > .panel-fade,
+  :root:not([data-reduce-motion="on"]) .desktop-side-owner > .panel-fade-switch > .panel-fade[data-hidden="true"] {
+    transition: opacity 280ms ease-in-out;
+  }
+}
+
+.desktop-side-chat {
+  position: relative;
+  flex: none;
+  width: 0;
+  overflow: hidden;
+}
+
+/* 칸이 펴지는 동안 글줄이 다시 나뉘지 않게 폭을 지키고 오른쪽에 붙여 둔다. */
+.desktop-side-chat > .panel-fade-switch {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 388px;
+  container: console-area companion-chat / size;
+  --admiral-chat-vh: 1cqh;
+}
+
+.desktop-side-commander { height: 100%; }
+.desktop-side-commander .companion-partner-avatar { cursor: default; }
+
+@media (forced-colors: active) {
+  .desktop-side-panel { border-left: 1px solid CanvasText; }
+}

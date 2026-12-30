@@ -50,6 +50,7 @@ import { formatAdmiralAttentionReason, formatAdmiralTurnFailure } from "../clien
 import { readAdmiralDraft } from "../client/admiral-draft.js";
 import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
 import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
+import { CommodorePanelHostContext, type CommodorePanelHost } from "../../commodore/client/commodore-panel-host.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
@@ -770,6 +771,55 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(directPreview?.tagName).toBe("SPAN");
     expect(directPreview?.textContent).toBe("범위에서 제외");
     expect(historyCalls.every((c) => !("delegationId" in c))).toBe(true);
+  });
+
+  it("lets a hosting window open and close Admiral activity without reading or changing the Console's own panel", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    cleanups.push(() => vi.unstubAllGlobals());
+    const testStorage = bindTestStorage();
+    cleanups.push(() => { testStorage.unbind(); });
+    const { emit } = setupHarness(async (path) => Response.json(path === "/admiral/transcript"
+      ? { entries: [], hasMore: false, clearedThrough: 0 }
+      : makeState()));
+    const task: AdmiralTask = {
+      id: "task-host", title: "결정을 기다리는 작전", description: "", emoji: "🌊",
+      delegationIds: ["del-host"], sourceMessageSeqs: [1], status: "active", createdAt: 1000, updatedAt: 1000,
+    };
+    const delegation: AdmiralDelegation = {
+      id: "del-host", taskId: task.id, commodoreId: "comm-host", commodoreAlias: "보리", request: "목표 실행",
+      status: "waiting_input", needsAttention: true, createdAt: 1000, updatedAt: 1000,
+      openAsks: [{ id: "ask-host", reason: "방향 선택 필요", questions: [{ id: "q1", text: "어느 쪽으로 할까요?", options: [{ id: "a", label: "가" }, { id: "b", label: "나" }] }] }],
+      objectives: [{ objectiveId: "obj-host", commodoreId: "comm-host", title: "호스트 목표", status: "open", missionsDone: 0, missionsTotal: 1, updatedAt: 1000 }],
+    };
+    // 콘솔에서는 패널을 열어 두었고 창은 닫아 두었다.
+    setAdmiralRailOpen(true, false);
+    setAdmiralRailOpen(false, true);
+    const consolePanel = () => { const { railOpen, railDrawerOpen } = readAdmiralSnapshot(); return { railOpen, railDrawerOpen }; };
+    const setOpen = vi.fn();
+    const panelHost: CommodorePanelHost = {
+      open: true, setOpen, isDrawer: false, dockStageWidth: 1480, areaWidth: 1480, widthKey: "test-width", openObjective: vi.fn(), openCommodore: vi.fn(),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => { act(() => { root.unmount(); }); host.remove(); });
+    const render = (open: boolean) => act(() => {
+      root.render(createElement(CommodorePanelHostContext.Provider, { value: { ...panelHost, open } }, createElement(AdmiralActivityPanel, { language: "ko" })));
+    });
+    act(() => emit({ op: "state", state: makeState({ tasks: [task], delegations: [delegation] }) }));
+    render(false);
+    expect(host.querySelector(".commodore-objective-panel-list")).toBeNull();
+    render(true);
+    const panel = host.querySelector<HTMLElement>('[data-testid="admiral-activity-panel"]')!;
+    expect(panel.getAttribute("data-panel-mode")).toBe("list");
+
+    act(() => { host.querySelector<HTMLButtonElement>('[data-testid="admiral-task-decide-ask-host"]')!.click(); });
+    expect(readAdmiralSnapshot().requestedAsk).toMatchObject({ delegationId: "del-host", askId: "ask-host" });
+    expect(setOpen).not.toHaveBeenCalled();
+
+    act(() => { host.querySelector<HTMLButtonElement>("[data-objective-panel-close]")!.click(); });
+    expect(setOpen).toHaveBeenLastCalledWith(false);
+    expect(consolePanel()).toEqual({ railOpen: true, railDrawerOpen: false });
   });
 
   it("slides into reused objective detail without chat jump links and restores accordion and scroll on panel back", () => {

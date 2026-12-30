@@ -55,6 +55,8 @@ export interface CompanionRoamConfig {
   readonly keepOut?: (() => readonly CompanionKeepOutRect[]) | undefined;
   /** `keepOut`은 걸어갈 곳을 고를 때만 피한다. 옆에 선 몽글이 다가왔다고 자리를 옮기지는 않는다. */
   readonly keepOutWalksOnly?: boolean | undefined;
+  /** `firm` 자리를 비키고 돌아올 때 미끄러지며 옮겨 간다. 없으면 바로 옮겨 선다. */
+  readonly glideFromFirm?: boolean | undefined;
   /** 끄는 동안 넘어갈 수 있는 변. 없으면 끌어도 작업 영역 안에 머문다. 놓으면 언제나 안으로 들어온다. */
   readonly openEdges?: (() => CompanionOpenEdges) | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
@@ -84,6 +86,10 @@ interface KeepOutZone extends CompanionCenterZone {
   readonly firm: boolean;
 }
 
+/** 비켜서는 미끄러짐의 세기(rad/s). 밀고 나오는 패널보다 먼저 비키고, 돌아올 때는 물러나는 패널을 뒤따라 서로 겹치지 않는다. */
+const SLIDE_AWAY_OMEGA = 20;
+const SLIDE_BACK_OMEGA = 11;
+
 interface Point {
   readonly x: number;
   readonly y: number;
@@ -101,6 +107,8 @@ interface AdmiralState {
   placedByPerson: boolean;
   /** 사람이 놓지 않았을 때 `firm` 구역을 비켜나기 전 자리. 구역이 걷히면 돌아간다. */
   firmReturn: Point | null;
+  /** 비켜서거나 돌아가는 길. 임계 감쇠라 도중에 돌아서도 이어진다. */
+  slide: { readonly x: number; readonly y: number; readonly speedX: number; readonly speedY: number; readonly omega: number } | null;
   yaw: number;
   targetYaw: number;
   moving: boolean;
@@ -417,6 +425,10 @@ export interface CompanionRoamSimulation {
   resetPosition(): boolean;
   /** 비켜야 할 자리(`keepOut`)에 서 있으면 물러난다. 사람이 놓은 자리에서는 `firm`인 것만 비키고, 걷히면 돌아온다. */
   leaveKeepOut(): boolean;
+  /** 지금 서 있거나, 비켜 가는 중이면 가서 설 자리. */
+  getStandingPoint(): { readonly x: number; readonly y: number } | null;
+  /** 비켜 가는 중이면 남은 거리. */
+  getShift(): { readonly x: number; readonly y: number } | null;
   /** 현재 위치에서 즉시 정지한다(측정·숨김용). */
   stopAllMovement(): boolean;
   /** `dtSec`만큼 진행한다. 그릴 변화가 있었으면 `true`. */
@@ -559,6 +571,7 @@ export function createCompanionRoamSimulation(
 
   /** 걷기·두리번거림·이모트를 모두 끝내고 제자리에 선다. */
   const halt = (a: AdmiralState): void => {
+    a.slide = null;
     a.moving = false;
     a.moveSpeed = 0;
     a.legs = [];
@@ -707,7 +720,7 @@ export function createCompanionRoamSimulation(
   };
 
   const canAct = (a: AdmiralState | null): a is AdmiralState =>
-    a !== null && !selected && !a.leave && !a.dragging && !a.hoverFrozen && !mustStand(a);
+    a !== null && !selected && !a.leave && !a.slide && !a.dragging && !a.hoverFrozen && !mustStand(a);
 
   const hasReaction = (a: AdmiralState): boolean => hasActiveActorReactionTimers(a.reactionTimers);
   const isTurning = (a: AdmiralState): boolean =>
@@ -725,6 +738,7 @@ export function createCompanionRoamSimulation(
   };
 
   const place = (a: AdmiralState, at: { readonly x: number; readonly y: number }): void => {
+    a.slide = null;
     a.x = at.x;
     a.y = at.y;
     a.targetX = at.x;
@@ -790,6 +804,7 @@ export function createCompanionRoamSimulation(
           legs: [],
           placedByPerson: savedPosition !== null,
           firmReturn: null,
+          slide: null,
           yaw: 0,
           targetYaw: 0,
           moving: false,
@@ -1040,23 +1055,54 @@ export function createCompanionRoamSimulation(
       return true;
     },
 
+    getStandingPoint() {
+      if (!admiral) return null;
+      const { x, y } = admiral.slide ?? admiral;
+      return { x, y };
+    },
+
+    getShift() {
+      return admiral?.slide ? { x: admiral.slide.x - admiral.x, y: admiral.slide.y - admiral.y } : null;
+    },
+
     leaveKeepOut() {
       const a = admiral;
       if (!a || a.dragging) return false;
       const all = keepOutZones();
-      const zones = all.filter((zone) => zone.firm || !a.placedByPerson);
-      const firm = all.find((zone) => zone.firm && isInZone(zone, a));
+      // 다른 것이 다가왔다고 비키지 않는 곳에서도 `firm`은 비킨다.
+      const zones = all.filter((zone) => zone.firm || (!a.placedByPerson && !config.keepOutWalksOnly));
+      const at = a.slide ?? { x: a.x, y: a.y };
+      const firm = all.find((zone) => zone.firm && isInZone(zone, at));
       const hop = (at: Point): boolean => {
-        if (Math.hypot(at.x - a.x, at.y - a.y) < 1) return false;
+        const from = a.slide ?? a;
+        if (Math.hypot(at.x - from.x, at.y - from.y) < 1) return false;
+        if (config.glideFromFirm && !reducedMotion) {
+          const { speedX = 0, speedY = 0 } = a.slide ?? {};
+          halt(a);
+          a.slide = { x: at.x, y: at.y, speedX, speedY, omega: firm ? SLIDE_AWAY_OMEGA : SLIDE_BACK_OMEGA };
+          sync(a);
+          return true;
+        }
         halt(a);
         place(a, at);
         sync(a);
         return true;
       };
+      // 새로 가려진 곳으로 걸어가던 중이면 거기서 멈춘다.
+      if (config.glideFromFirm && a.moving && !firm && [{ x: a.targetX, y: a.targetY }, ...a.legs].some((leg) => zones.some((zone) => zone.firm && isInZone(zone, leg)))) {
+        halt(a);
+        sync(a);
+        return true;
+      }
       // 방금 열린 것 위에서는 걸어 나갈 틈이 없다. 누르려는 곳을 가리지 않게 바로 비킨다.
       if (firm) {
-        if (!a.placedByPerson && a.firmReturn === null) a.firmReturn = { x: a.x, y: a.y };
-        return hop(clearPosition(bounds, all, a));
+        if (!a.placedByPerson && a.firmReturn === null) a.firmReturn = { x: at.x, y: at.y };
+        return hop(clearPosition(bounds, all, at));
+      }
+      // 가리던 것이 좁아지기만 했으면 원래 자리에 가장 가까운 데까지 돌아온다.
+      const home = a.placedByPerson && savedPosition ? restPosition() : a.firmReturn;
+      if (config.glideFromFirm && !a.moving && home && zones.some((zone) => zone.firm && isInZone(zone, home))) {
+        return hop(clearPosition(bounds, all, home));
       }
       // 비켰던 것이 걷히면 원래 자리로 돌아온다.
       if (!a.moving && a.placedByPerson && savedPosition) {
@@ -1069,8 +1115,8 @@ export function createCompanionRoamSimulation(
           if (hop(home)) return true;
         }
       }
-      if (!zones.some((zone) => isInZone(zone, a))) return false;
-      return hop(clearPosition(bounds, zones, a));
+      if (!zones.some((zone) => isInZone(zone, at))) return false;
+      return hop(clearPosition(bounds, zones, at));
     },
 
     stopAllMovement() {
@@ -1106,6 +1152,23 @@ export function createCompanionRoamSimulation(
       }
 
       let changed = false;
+      if (a.slide) {
+        const { x, y, speedX, speedY, omega } = a.slide;
+        const decay = Math.exp(-omega * dt);
+        const ease = (from: number, to: number, speed: number): readonly [number, number] => {
+          const pull = speed + omega * (from - to);
+          return [to + (from - to + pull * dt) * decay, (speed - omega * pull * dt) * decay];
+        };
+        const [nextX, nextSpeedX] = ease(a.x, x, speedX);
+        const [nextY, nextSpeedY] = ease(a.y, y, speedY);
+        if (Math.hypot(nextX - x, nextY - y) < 0.3 && Math.hypot(nextSpeedX, nextSpeedY) < 4) place(a, { x, y });
+        else {
+          a.x = a.targetX = nextX;
+          a.y = a.targetY = nextY;
+          a.slide = { x, y, speedX: nextSpeedX, speedY: nextSpeedY, omega };
+        }
+        changed = true;
+      }
       const hadMotionOrHop = a.moving || a.hopBoost > 0;
 
       if (a.hoverResumeTimerSec > 0) {
@@ -1193,7 +1256,7 @@ export function createCompanionRoamSimulation(
     hasActiveMotion() {
       const a = admiral;
       return a !== null && !a.dragging && (
-        isStandingUp(a) || a.moving || a.hoverResumeTimerSec > 0 || hasReaction(a) || a.hopBoost > 0
+        isStandingUp(a) || a.slide !== null || a.moving || a.hoverResumeTimerSec > 0 || hasReaction(a) || a.hopBoost > 0
         || a.lookAroundTimer > 0 || a.settleTimer > 0 || isTurning(a)
       );
     },
@@ -1209,7 +1272,7 @@ export function createCompanionRoamSimulation(
     hasHighRateMotion() {
       const a = admiral;
       if (!a || a.dragging) return false;
-      if (isStandingUp(a) || a.reactionTimers.surprisedTimer > 0) return true;
+      if (isStandingUp(a) || a.slide || a.reactionTimers.surprisedTimer > 0) return true;
       if (a.calmEmote) return false;
       const { emoteKind, emoteTimer } = a.reactionTimers;
       return a.hopBoost > 0

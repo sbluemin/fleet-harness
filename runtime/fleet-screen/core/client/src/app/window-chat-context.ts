@@ -1,6 +1,6 @@
 import { createContext } from "react";
 import type { AdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
-import type { ScreenWindowHost } from "../../../../slots/index.js";
+import type { CompanionSidePanelOwner, ScreenWindowHost } from "../../../../slots/index.js";
 
 export const WindowChatContext = createContext<{
   readonly talk: AdmiralTalk | null;
@@ -12,4 +12,12 @@ export const WindowChatContext = createContext<{
   readonly quickClosing: boolean;
   readonly quickRoot: HTMLElement | null;
   readonly onQuickHeight: (height: number) => void;
+  /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인과, 그 패널이 서는 창 전체의 자리. */
+  readonly sidePanel: CompanionSidePanelOwner | null;
+  readonly sideRoot: HTMLElement | null;
+  readonly sidePopupRoot: HTMLElement | null;
+  /** 갑판이 화면을 쓰고 있다. */
+  readonly deck: boolean;
+  /** 이 주인의 대화가 서면 우측 패널을 편다. */
+  readonly openSidePanel: ScreenWindowHost["initialTarget"]["openSidePanel"] | null;
 } | null>(null);

@@ -290,6 +290,8 @@ export interface CompanionOverlayHostCallbacks {
   readonly onTalk?: ((event: AdmiralTalkEvent, place: CompanionTalkPlace) => void) | undefined;
   /** 팝오버의 플로우. 함대 전체를 보는 플로우를 채팅창에 연다. 열려 있던 퀵 입력도 받은 쪽이 넓힌다. */
   readonly onOpenFlow?: ((place: CompanionTalkPlace) => void) | undefined;
+  /** 발밑 칩을 눌렀다. 주지 않는 화면에는 칩이 서지 않는다. */
+  readonly onSidePanel?: (() => void) | undefined;
   /** 입력창이 열린 채 키보드로 팝오버를 접었다. 바로 이어서 쓸 수 있게 초점을 옮긴다. */
   readonly onResumeWriting?: (() => void) | undefined;
   /** 답 속의 웹 링크를 눌렀다. 주지 않으면 말풍선을 누른 것과 같다. */

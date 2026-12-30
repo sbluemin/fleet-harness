@@ -1554,6 +1554,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "setPreferences",
       "setSnoozed",
       "talk",
+      "toggleSidePanel",
       "wordsShown",
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
@@ -2992,6 +2993,110 @@ describe("companion.openMainWindow argument validation", () => {
       expect(out(controller)).toEqual([]);
       expect(store.load().commodores).toBeUndefined();
       expect(overlays[0]!.win.isVisible()).toBe(false);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the side panel up while the person works elsewhere, follows its owner's fleet, and closes it only when they do or its owner leaves", async () => {
+    const chat = createFakeScreen();
+    const showMainWindow = vi.fn();
+    const emit = vi.fn();
+    const restoreFrontmostApp = vi.fn();
+    let lastApp = 11;
+    let focused = false;
+    chat.panel.win.isFocused = () => focused;
+    const area = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 };
+    const displays = createFakeDisplays(area);
+    const connections = [{ id: "home", kind: "home", label: "Home" }, { id: "away", kind: "remote", label: "Away" }] as const;
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      initialConnections: connections,
+      displays: displays.source,
+      createOverlayWindow: (area) => createFakeOverlayWindow(area).win,
+      getScreen: () => chat.win,
+      showMainWindow,
+      getBridge: () => ({ attach: vi.fn(() => () => undefined), emit }) as unknown as ScreenBridge,
+      captureFrontmostApp: () => lastApp,
+      restoreFrontmostApp,
+    });
+    const near = { connectionId: "home", commodoreId: "near" };
+    const far = { connectionId: "away", commodoreId: "far" };
+    const owner = () => {
+      const panel = controller.getState().sidePanel;
+      return panel && !panel.closing ? panel.commodore ?? "admiral" : null;
+    };
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      controller.setCommodoreOut({ ...near, out: true });
+      controller.setCommodoreOut({ ...far, out: true });
+
+      // 켠 채 뒤 앱을 써도, 퀵 입력을 열고 닫아도 남는다.
+      controller.toggleSidePanel({ commodore: near });
+      controller.setSidePanel({ rects: [{ x: 1032, y: 0, width: 408, height: 900 }], width: 408 });
+      expect(controller.getState().sidePanel).toEqual({ commodore: near, left: 1032 });
+      // 폭이 다른 모니터로 가도 캐릭터가 비켜설 끝을 새로 알린다.
+      const told = () => emit.mock.calls.flat().map((arg) => (arg as { sidePanel?: { left: number } } | null)?.sidePanel?.left).filter((left) => left !== undefined).at(-1);
+      displays.setWorkArea({ ...area, width: 1280 });
+      expect(told()).toBe(872);
+      displays.setWorkArea(area);
+      expect(told()).toBe(1032);
+      expect(chat.panel.win.isVisible()).toBe(true);
+      chat.panel.emit("blur");
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 900, y: 700, actorSize: 45 } });
+      const { card } = controller.getChatTarget();
+      expect(card.x + card.width).toBeLessThanOrEqual(1032);
+      controller.talk({ event: { type: "outside" } });
+      vi.advanceTimersByTime(2000);
+      expect(owner()).toEqual(near);
+      expect(chat.panel.win.isVisible()).toBe(true);
+
+      // 화면은 한 함대만 본다. 다른 함대의 주인을 고르면 그리로 가고, 말하는 상대가 있으면 그 상대가 먼저다.
+      expect(controller.getChatTarget().connectionId).toBe("home");
+      controller.toggleSidePanel({ commodore: far });
+      expect(controller.getChatTarget()).toMatchObject({ connectionId: "away", sidePanel: far });
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor: { x: 900, y: 700, actorSize: 45 } });
+      expect(controller.getChatTarget()).toMatchObject({ connectionId: "home", sidePanel: far });
+      controller.talk({ event: { type: "close" } });
+      expect(controller.getChatTarget().connectionId).toBe("away");
+
+      // 같은 칩, 패널의 X, 주인의 귀환이 닫는다.
+      await vi.advanceTimersByTimeAsync(0);
+      restoreFrontmostApp.mockClear();
+      controller.setCommodoreOut({ ...far, out: false });
+      expect(owner()).toBeNull();
+      controller.toggleSidePanel({});
+      expect(owner()).toBe("admiral");
+      controller.toggleSidePanel({});
+      expect(owner()).toBeNull();
+      controller.toggleSidePanel({ commodore: near });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restoreFrontmostApp).not.toHaveBeenCalled();
+      // 패널을 누른 채 닫으면, 열 때가 아니라 마지막에 쓰던 앱이 초점을 돌려받는다.
+      lastApp = 22;
+      focused = true;
+      controller.setSidePanel({ rects: [], width: 0, close: true });
+      expect(owner()).toBeNull();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restoreFrontmostApp.mock.calls).toEqual([[22]]);
+      focused = false;
+      controller.setSidePanel({ rects: [], width: 0, gone: true });
+      expect(chat.panel.win.isVisible()).toBe(false);
+
+      // 콘솔과 함께 서지 않는다. 열려 있으면 그 주인의 우측 패널을 콘솔에서 편다.
+      controller.toggleSidePanel({ commodore: near });
+      controller.revealScreen();
+      expect(owner()).toBeNull();
+      controller.toggleSidePanel({ commodore: near });
+      expect(owner()).toBeNull();
+      expect(showMainWindow).toHaveBeenLastCalledWith("near", undefined, "home");
+      expect(controller.getChatTarget().openSidePanel).toEqual({ seq: 1, commodoreId: "near" });
       controller.dispose();
     } finally {
       vi.useRealTimers();

@@ -26,6 +26,7 @@ import { InPlaceNavigationContext } from "../../workbench/client/conversation/in
 import { getContextRailState, setContextFlyout } from "../../workbench/client/conversation/context-rail/store.js";
 import { ActivityObjectiveRow } from "../../commodore/client/activity-objective-row.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
+import { CommodorePanelHostContext } from "../../commodore/client/commodore-panel-host.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
 import {
@@ -577,9 +578,13 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
     readFinishedRevision,
     () => 0,
   );
-  const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = useAdmiralDrawerMode();
+  const viewport = useAdmiralDrawerMode();
+  // 이 패널이 선 창이 여닫힘과 자리를 정하면 그것을 따르고, 콘솔의 값은 읽지도 쓰지도 않는다.
+  const panelHost = useContext(CommodorePanelHostContext);
+  const host = isEmbedded ? null : panelHost;
+  const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = host ?? viewport;
   const isDrawerViewport = isEmbedded ? true : isDrawerViewportRaw;
-  const railVisible = isEmbedded ? embeddedOpen : isAdmiralRailVisible(snap, isDrawerViewportRaw);
+  const railVisible = isEmbedded ? embeddedOpen : host ? host.open : isAdmiralRailVisible(snap, isDrawerViewportRaw);
   const prevDrawerViewportRef = useRef(isDrawerViewport);
   useEffect(() => {
     const wasDrawer = prevDrawerViewportRef.current;
@@ -988,8 +993,9 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
       onEmbeddedClose?.();
       return;
     }
-    setAdmiralRailOpen(false, isDrawerViewport);
-  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
+    if (host) host.setOpen(false);
+    else setAdmiralRailOpen(false, isDrawerViewport);
+  }, [host, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
@@ -1002,8 +1008,9 @@ function ActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActiv
       onEmbeddedClose?.();
       return;
     }
-    setAdmiralRailOpen(false, isDrawerViewport);
-  }, [expandedObjectiveId, isDrawerViewport, isEmbedded, onEmbeddedClose]);
+    if (host) host.setOpen(false);
+    else setAdmiralRailOpen(false, isDrawerViewport);
+  }, [expandedObjectiveId, host, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   usePopupDismiss({
     open: isEmbedded && railVisible,

@@ -395,9 +395,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const shellRef = useRef<HTMLDivElement | null>(null);
   const popupRootRef = useRef<HTMLDivElement | null>(null);
   // 퀵 입력과 갑판에서는 대화 본문이 숨는다. 팝업과 좌표 기준은 항상 실제 창의 카드다.
-  useLayoutEffect(() => bindConsoleAreaPopupRoot(popupRootRef.current), []);
+  const [sideRoot, setSideRoot] = useState<HTMLDivElement | null>(null);
+  const [sidePopupRoot, setSidePopupRoot] = useState<HTMLDivElement | null>(null);
+  /** 바탕화면의 옆 패널만 켜져 있다. 메뉴와 좌표는 카드가 아니라 창 전체를 기준으로 선다. */
+  const sideOnly = ui.form === "away" && ui.sidePanel !== null;
+  useLayoutEffect(() => bindConsoleAreaPopupRoot(sideOnly ? sidePopupRoot : popupRootRef.current), [sideOnly, sidePopupRoot]);
   // 퀵 입력의 폭으로 사이드바와 작전 패널을 배치하지 않도록, 첫 그림 전에 새 영역을 다시 잰다.
-  useLayoutEffect(() => bindConsoleAreaElement(shellRef.current), [ui.form]);
+  useLayoutEffect(() => bindConsoleAreaElement(sideOnly ? sideRoot : shellRef.current), [sideOnly, sideRoot, ui.form]);
   const quick = ui.form === "quick";
   /** 접히는 갑판은 다 내려갈 때까지 남는다. 그때의 자리를 쓴다. */
   const decking = ui.form === "deck";
@@ -571,11 +575,12 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
         if (target instanceof Element && !target.closest(".admiral-deck, .console-area-popup-root > *, .commodore-create-modal, [role='dialog']")) uiStore.send({ type: "outside" });
         return;
       }
-      if (target instanceof Element && target !== shellRef.current && target.contains(shellRef.current)) uiStore.send({ type: "outside" });
+      // 켜 둔 옆 패널을 눌러도 퀵 입력만 접힌다.
+      if (target instanceof Element && (sideRoot?.contains(target) || target !== shellRef.current && target.contains(shellRef.current))) uiStore.send({ type: "outside" });
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [open, uiStore]);
+  }, [open, sideRoot, uiStore]);
 
   const handleShellClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -621,12 +626,13 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
     : open && !decking && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
-  const { flowRequest, commodoreId } = ui;
+  const { flowRequest, commodoreId, sidePanel, openSidePanel } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
   const windowChat = useMemo(() => ({
     host, talk: chatTalk, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot]);
+    sidePanel, sideRoot, sidePopupRoot, deck: decking, openSidePanel,
+  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot, sidePanel, sideRoot, sidePopupRoot, decking, openSidePanel]);
   // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
   const fills = deckPlace !== null || shownForm === "chat";
 
@@ -677,6 +683,11 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           ) : null}
           <div className="console-area-popup-root" ref={popupRootRef} />
         </div>
+        {host.onSidePanel ? (
+          <div ref={setSideRoot} className="desktop-side-root" onClick={handleShellClick}>
+            <div className="console-area-popup-root" ref={setSidePopupRoot} />
+          </div>
+        ) : null}
         {shownForm === "chat" ? <CompanionChatSeats shellRef={shellRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
         {quick && !commodoreId && placed && ui.waysPlacement && lead ? (
           <CompanionKeyboardWays

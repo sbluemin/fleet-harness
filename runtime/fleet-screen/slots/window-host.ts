@@ -69,6 +69,25 @@ export interface CompanionChatTarget {
    * 비우거나 돌아와 앉은 그림이 화면에 오르면 `shown`으로 알린다.
    */
   readonly seat?: CompanionChatSeat | null;
+  /** 바탕화면 오른쪽 끝에 켜 둔 패널의 주인. `commodoreId`가 없으면 제독이다. */
+  readonly sidePanel?: CompanionSidePanelOwner | null;
+  /** `seq`가 늘면 그 주인의 대화가 콘솔에 섰을 때 우측 패널을 편다. `commodoreId`가 없으면 제독이다. */
+  readonly openSidePanel?: { readonly seq: number; readonly commodoreId: string | null };
+}
+
+export interface CompanionSidePanelOwner {
+  readonly connectionId: string | null;
+  readonly commodoreId?: string;
+}
+
+/** 옆 패널이 차지한 자리(DIP). `rects`는 창 왼쪽 위에서 잰 누를 수 있는 자리이고, `width`는 자리를 잡은 뒤의 폭이다. */
+export interface CompanionSidePanelShape {
+  readonly rects: readonly CompanionBounds[];
+  readonly width: number;
+  readonly close?: true;
+  readonly gone?: true;
+  /** 이 사령관의 패널로 바꿔 달라. */
+  readonly commodore?: { readonly connectionId: string; readonly commodoreId: string };
 }
 
 export interface CompanionChatSeat {
@@ -116,6 +135,8 @@ export interface ScreenWindowHost {
   readonly onQuickSize?: (size: CompanionQuickSize) => void;
   /** 갑판의 모양이 바뀌었거나, 갑판째 옮겼거나, 다 내려갔다. */
   readonly onDeck?: (shape: CompanionDeckShape) => void;
+  /** 바탕화면 옆 패널의 자리가 바뀌었거나, 사람이 닫았거나, 다 물러났다. */
+  readonly onSidePanel?: (shape: CompanionSidePanelShape) => void;
   /** 제독이 앉는 자리를 쟀거나, 비우거나 다시 앉은 그림이 화면에 올랐다. */
   readonly onChatSeat?: (seat: CompanionChatSeatEvent) => void;
   /** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */

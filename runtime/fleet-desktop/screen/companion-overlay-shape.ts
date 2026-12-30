@@ -7,7 +7,12 @@ interface ActorHit {
   readonly hitRadius: number;
   readonly topY?: number | undefined;
   readonly propRects?: readonly { left: number; top: number; right: number; bottom: number }[] | undefined;
+  /** 미끄러지며 옮겨 가는 동안, 가서 설 자리. */
+  readonly bound?: { readonly x: number; readonly y: number } | undefined;
 }
+
+/** 미끄러지는 이의 머리 위 배지와 접히는 말, 발밑 칩까지 드는 둘레. */
+const GLIDE_REACH_PX = 150;
 
 /**
  * Windows는 창 모양 밖의 그림도 자른다. 제독은 지금 재생한 프레임의 투영을 쓰고,
@@ -20,6 +25,8 @@ export function watchOverlayShape(
 ) {
   /** 제독과 꺼낸 사령관마다 지금 재생한 프레임의 투영. */
   const actors = new Map<string, ActorHit>();
+  /** 미끄러지기 시작한 자리. */
+  const glides = new Map<string, { readonly x: number; readonly y: number }>();
   let last = "";
   let frame = 0;
   let disposed = false;
@@ -44,7 +51,13 @@ export function watchOverlayShape(
     const targets = new Set<Element>();
     const dragging = actors.size > 0 && root.querySelector('[data-companion-dragging="true"]') !== null;
     if (actors.size > 0 && !dragging) {
-      for (const { hitX: x, hitY: y, hitRadius: r, topY, propRects } of actors.values()) {
+      for (const [who, { hitX: x, hitY: y, hitRadius: r, topY, propRects, bound }] of actors) {
+        // 창 모양은 그림보다 한두 장 늦게 바뀐다. 떠나기 전에 갈 길을 모두 열어 두고, 다 가면 제 크기로 돌아온다.
+        const from = glides.get(who);
+        if (bound && from) {
+          const reach = r + GLIDE_REACH_PX;
+          add(Math.min(from.x, x, bound.x) - reach, Math.min(from.y, y, bound.y) - reach, Math.max(from.x, x, bound.x) + reach, Math.max(from.y, y, bound.y) + reach);
+        }
         // 터치 원 너머로 모자와 구슬, 발밑 그림자가 보인다.
         const edge = r * 1.3;
         add(x - edge, Math.min(y - edge, topY ?? y), x + edge, y + edge);
@@ -83,6 +96,8 @@ export function watchOverlayShape(
     onActorHitChange(hit: ActorHit | null, who = "admiral") {
       if (hit) actors.set(who, hit);
       else actors.delete(who);
+      if (!hit?.bound) glides.delete(who);
+      else if (!glides.has(who)) glides.set(who, { x: hit.hitX, y: hit.hitY });
       schedule();
     },
     dispose() {

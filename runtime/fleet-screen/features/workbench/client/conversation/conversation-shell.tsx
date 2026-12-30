@@ -1598,8 +1598,10 @@ function FallbackSurfaceColumn({ descriptor, selection, language, theme, suppres
   );
 }
 
-function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+export function ObjectiveContent({ unified, bodyOnly = false, ownerId, memberId, state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
   readonly unified: boolean;
+  /** 머리 줄 도구 없이 대화와 입력창만 그린다. */
+  readonly bodyOnly?: boolean;
   readonly memberId: string | null;
   readonly ownerId: string | null;
   readonly state: ConsoleState;
@@ -1791,7 +1793,7 @@ function ObjectiveContent({ unified, ownerId, memberId, state, objectiveRecord, 
       <ConversationPillContext.Provider value={pill.port}>{bodyOwner !== objectiveRecord ? defaultBody : custom ?? defaultBody}</ConversationPillContext.Provider>
     </div>
   );
-  if (unified) return <>{toolbar}{body}</>;
+  if (unified) return bodyOnly ? body : <>{toolbar}{body}</>;
   return (
     <div className="conversation-column">
       {toolbar}

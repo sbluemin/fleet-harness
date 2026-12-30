@@ -258,6 +258,8 @@ export type OwnScreenCompanionPort = Pick<
   | "talk"
   | "setQuickSize"
   | "setDeck"
+  | "toggleSidePanel"
+  | "setSidePanel"
   | "pickImages"
   | "pointerPressed"
   | "wordsShown"
@@ -806,6 +808,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "companion.setDeck": (input) => deps.companion?.setDeck(input) ?? { ok: true as const },
+    "companion.toggleSidePanel": (input) => deps.companion?.toggleSidePanel(input) ?? { ok: true as const },
+    "companion.setSidePanel": (shape) => deps.companion?.setSidePanel(shape) ?? { ok: true as const },
 
     "companion.wordsShown": () => deps.companion?.wordsShown() ?? { ok: true as const },
 

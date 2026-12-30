@@ -252,6 +252,7 @@ export interface DesktopBridgeClient {
     | "talk"
     | "setQuickSize"
     | "setDeck"
+    | "setSidePanel"
     | "chatSeat"
     | "pickImages"
     | "chatReady"
@@ -500,6 +501,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "talk",
     "setQuickSize",
     "setDeck",
+    "setSidePanel",
     "chatSeat",
     "pickImages",
     "chatReady",
@@ -1655,6 +1657,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async setQuickSize(input) {
         record("companion.setQuickSize", input ?? {});
         return { ok: true as const };
+      },
+      async setSidePanel(shape) {
+        record("companion.setSidePanel", shape ?? {});
+        return { ok: true };
       },
       async setDeck(input) {
         record("companion.setDeck", input ?? {});

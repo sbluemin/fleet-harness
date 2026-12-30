@@ -15,6 +15,7 @@ import {
 } from "@fleet-console/protocol/features/objectives/shared/types";
 import { APPROVAL_CHANNEL, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 
+import { admiralWorkKinds, type CompanionWorkKind } from "./companion-work.js";
 import type { CompanionNotice, CompanionNoticeKind } from "../shared/companion-types.js";
 
 /**
@@ -47,6 +48,8 @@ export interface CompanionNoticeCollector {
   /** 소식을 바꿨으면 true. */
   handleEvent(name: string, data: unknown): boolean;
   read(): readonly RawCompanionNotice[];
+  /** 진행 중인 작전에 딸린 일의 종류. */
+  readWork(): readonly CompanionWorkKind[];
 }
 
 /** 막 끝난 위임. `live`가 아니면 보지 못한 사이에 끝난 것을 다시 읽고 알았다. */
@@ -284,6 +287,8 @@ export function createCompanionNoticeCollector(
       }
       return false;
     },
+
+    readWork: () => admiralWorkKinds(tasks.values(), delegations, objectives),
 
     read() {
       const out: RawCompanionNotice[] = [];

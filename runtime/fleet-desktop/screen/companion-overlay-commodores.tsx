@@ -5,7 +5,6 @@ import { isMachineConnectionOf } from "@fleet-console/protocol/remote/machines";
 import {
   createCommodoreFeeds,
   mountCompanionOverlay,
-  type CompanionAnchorPoint,
   type CompanionBehaviorPreferences,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
@@ -58,7 +57,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   readonly locale: string;
   readonly setPassthrough: (who: string, passthrough: boolean) => void;
   readonly onActorHitChange: (who: string, hit: ActorHit | null) => void;
-  readonly admiralSpot: () => CompanionAnchorPoint | null;
+  readonly admiralSpot: () => { readonly x: number; readonly y: number; readonly size: number; readonly chip: number } | null;
 }) {
   const feeds = createCommodoreFeeds(transport, (id) => connections.find((connection) => connection.id === id)?.fleetId
     ?? connections.find((connection) => isMachineConnectionOf(id, connection.id))?.id ?? id);
@@ -77,6 +76,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   let chatBehind = false;
   let target: CompanionChatTargetChangedPayload | null = null;
   let avatarFuzz: number | undefined;
+  let sidePanel = bootstrap.sidePanel ?? null;
   let disposed = false;
 
   /** 솜결은 이 기기의 표시 설정이라 제독처럼 늘 집 서버에서 읽는다. */
@@ -119,11 +119,15 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
   const isOffline = ({ connectionId }: CompanionCommodoreRef): boolean =>
     connections.length > 0 && !connections.some(({ id }) => connectionId === id || isMachineConnectionOf(connectionId, id));
 
+  /** 켜 둔 옆 패널이 덮는 자리. 그 밑에 선 이는 비켜선다. 몸보다 넓은 칩이 닿지 않을 만큼 틈을 둔다. */
+  const panelZone = () => sidePanel ? [{ left: sidePanel.left - 8, right: shared.workArea.width, top: 0, bottom: shared.workArea.height, firm: true }] : [];
+  const panelOf = (key: string | null) => sidePanel && { left: sidePanel.left, own: !sidePanel.closing && (sidePanel.commodore ? keyOf(sidePanel.commodore) : null) === key };
+
   const present = (member: Member): void => {
     const { talk, destination, ...quick } = talkOf(keyOf(member.ref));
     // 몸이 그려진 뒤에야 사이드바의 자리에 세울 수 있다. 그전에는 바탕화면의 자리가 비치지 않게 숨긴다.
     const flight = member.hit ? member.out.flight ?? null : null;
-    member.mount.update({ talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref) });
+    member.mount.update({ sidePanel: panelOf(keyOf(member.ref)), talk, destination: flight ? "chat" : destination, ...quick, flight, offline: isOffline(member.ref) });
     const hides = member.out.flight?.way === "out" && !member.hit;
     if (hides) member.host.style.opacity = "0";
     else if (member.host.style.opacity !== "") {
@@ -132,13 +136,18 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
     }
   };
 
-  /** 저를 뺀 제독과 사령관이 선 자리. 산책할 때 겹치지 않는다. 제독이 물으면 `null`이다. */
+  /** 저를 뺀 제독과 사령관이 선 자리. 발밑의 칩까지 비워 두어 서로의 칩을 가리지 않는다. 제독이 물으면 `null`이다. */
   const othersOf = (key: string | null) => {
+    const own = (key === null ? admiralSpot()?.chip : members.get(key)?.mount.getChipHeight()) ?? 0;
+    const box = (x: number, y: number, r: number, chip: number) => ({ left: x - r, right: x + r, top: y - r - own, bottom: y + r + chip });
     const admiral = key === null ? null : admiralSpot();
-    const box = (x: number, y: number, r: number) => ({ left: x - r, right: x + r, top: y - r, bottom: y + r });
     return [
-      ...(admiral ? [box(admiral.x, admiral.y, (admiral.actorSize ?? 45) / 2)] : []),
-      ...[...members].flatMap(([id, { hit }]) => id !== key && hit ? [box(hit.hitX, hit.hitY, hit.hitRadius)] : []),
+      ...(admiral ? [box(admiral.x, admiral.y, admiral.size / 2, admiral.chip)] : []),
+      ...[...members].flatMap(([id, { hit, mount }]) => {
+        if (id === key || !hit) return [];
+        const { x, y } = mount.getStandingPoint() ?? { x: hit.hitX, y: hit.hitY };
+        return [box(x, y, hit.hitRadius, mount.getChipHeight())];
+      }),
     ];
   };
 
@@ -158,6 +167,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       visible: true,
       talk,
       destination,
+      sidePanel: panelOf(key),
       initialPosition: out.position,
       pointerTarget: "actor",
       offline: isOffline(ref),
@@ -170,7 +180,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
         onReturn: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
         onGone: () => { void bridge.setCommodoreOut?.({ ...ref, out: false }).catch(() => {}); },
       },
-      roamConfig: { keepOut: () => othersOf(key), keepOutWalksOnly: true },
+      roamConfig: { keepOut: () => [...othersOf(key), ...panelZone()], keepOutWalksOnly: true, glideFromFirm: true },
       onActorHitChange: (hit) => {
         const member = members.get(key);
         if (!member) return;
@@ -182,6 +192,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       callbacks: {
         onPointerPassthroughChange: (passthrough) => setPassthrough(key, passthrough),
         onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
+        onSidePanel: bridge.toggleSidePanel && (() => { void bridge.toggleSidePanel!({ commodore: ref }).catch(() => {}); }),
         onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
         isPointerPressed: bridge.pointerPressed && (async () => (await bridge.pointerPressed!()).pressed),
@@ -220,13 +231,16 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
 
   return {
     /** 제독이 산책하며 비켜 갈 자리. */
-    spots: () => othersOf(null),
+    spots: () => [...othersOf(null), ...panelZone()],
+    /** 제독이 보는 옆 패널. */
+    admiralPanel: () => panelOf(null),
     followState(payload: CompanionStateChangedPayload, behind: boolean): void {
       chatBehind = behind;
       homeConnectionId = payload.homeConnectionId;
       if (payload.connections) connections = payload.connections;
       if (typeof payload.paused === "boolean" && payload.paused !== shared.paused) this.update({ paused: payload.paused });
       if (payload.preferences) this.update({ behaviorPreferences: payload.preferences, batteryStillActive: payload.batteryStillActive === true });
+      sidePanel = payload.sidePanel ?? null;
       follow(payload.commodores ?? []);
     },
     followTalk(payload: CompanionChatTargetChangedPayload): void {
