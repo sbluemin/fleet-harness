@@ -1184,16 +1184,36 @@ describe("companion controller: always-on lifecycle, overlay visibility, click-t
       const minimize = (): void => {
         focused = false;
         vi.spyOn(chat.win.console, "isVisible").mockReturnValue(false);
+        chat.win.console.isMinimized = () => true;
+        // Right after "minimized", macOS says "hidden" and Windows says "focused".
         controller.setMainWindowMinimized(true);
+        controller.setMainWindowVisible(false);
+        controller.notifyMainWindowFocused();
         chat.emit("blur");
       };
       const restore = (): void => {
         vi.mocked(chat.win.console.isVisible).mockRestore();
+        chat.win.console.isMinimized = () => false;
+        controller.setMainWindowVisible(true);
         controller.setMainWindowMinimized(false);
       };
       const spot = { x: 500, y: 120, size: 80 };
       const inChat = { chatOpen: true, chatInFront: true, chatAvatarHeld: true };
       const onDesktop = { chatOpen: true, chatInFront: false, chatAvatarHeld: false };
+
+      // The first minimize after launch, before the Admiral has ever crossed over, empties the seat too.
+      controller.openChat();
+      controller.chatReady({ drawn: target().veil! });
+      vi.advanceTimersByTime(3_000);
+      controller.enter();
+      expect(target().seat).toBeUndefined();
+      minimize();
+      expect(target().seat).toMatchObject({ vacant: true });
+      restore();
+      vi.advanceTimersByTime(3_000);
+      expect(state()).toMatchObject(inChat);
+      controller.closeScreen();
+      vi.advanceTimersByTime(3_000);
 
       controller.enter();
       const near: CompanionAnchor = { x: 1200, y: 760, actorSize: 45 };
@@ -1515,6 +1535,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "resetPosition",
       "savePosition",
       "selectDisplay",
+      "setCommodoreOut",
       "setPointerPassthrough",
       "setPreferences",
       "setSnoozed",
@@ -2856,6 +2877,88 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getState().overlayVisible).toBe(false);
     } finally {
       controller.dispose();
+    }
+  });
+
+  it("keeps Commodores taken out on the desktop through The World, a hidden Admiral and a restart, and lends the one quick input to whoever was pressed", () => {
+    const store = createInMemoryCompanionStore({ enabled: true });
+    const boot = () => {
+      const chat = createFakeScreen();
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const showMainWindow = vi.fn();
+      const controller = createCompanionController({
+        platform: "darwin",
+        store,
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays: { getPrimaryWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 }), subscribe: () => () => undefined },
+        createOverlayWindow: (area) => {
+          const fake = createFakeOverlayWindow(area);
+          overlays.push(fake);
+          return fake.win;
+        },
+        getScreen: () => chat.win,
+        showMainWindow,
+        getBridge: () => ({ attach: vi.fn(() => () => undefined), emit: vi.fn() }) as unknown as ScreenBridge,
+      });
+      controller.start();
+      return { controller, overlays, showMainWindow };
+    };
+    const a = { connectionId: "home", commodoreId: "a" };
+    const b = { connectionId: "home", commodoreId: "b" };
+    const out = (controller: CompanionController) => (controller.getState().commodores ?? []).map(({ commodoreId }) => commodoreId);
+    vi.useFakeTimers();
+    try {
+      const first = boot();
+      expect(out(first.controller)).toEqual([]);
+      // A server this Desktop does not know cannot put anything on the desktop.
+      first.controller.setCommodoreOut({ connectionId: "elsewhere", commodoreId: "x", out: true });
+      expect(out(first.controller)).toEqual([]);
+      first.controller.setCommodoreOut({ ...a, out: true });
+      first.controller.setCommodoreOut({ ...b, out: true });
+
+      first.controller.setWorldVisible(true, true);
+      expect(first.controller.getState()).toMatchObject({ overlayVisible: false, worldHidden: true });
+      expect(first.overlays[0]!.win.isVisible()).toBe(true);
+      first.controller.setWorldVisible(false, false);
+      first.controller.setSnoozed(true);
+      expect(first.controller.getState().overlayVisible).toBe(false);
+      expect(first.overlays[0]!.win.isVisible()).toBe(true);
+      first.controller.dispose();
+
+      const { controller, overlays, showMainWindow } = boot();
+      expect(out(controller)).toEqual(["a", "b"]);
+      expect(controller.getState().snoozed).toBe(true);
+      expect(overlays[0]!.win.isVisible()).toBe(true);
+
+      const anchor = { x: 900, y: 700, actorSize: 45 };
+      controller.talk({ event: { type: "press" }, ...a, anchor });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "quick" }, commodore: a });
+      controller.talk({ event: { type: "sent" } }, true);
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "away", words: { phase: "sent" } }, commodore: a });
+      controller.talk({ event: { type: "press" }, ...b, anchor });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "quick", words: null }, commodore: b, commodoreWords: [{ ...a, words: { phase: "sent" } }] });
+      controller.talk({ event: { type: "replied" }, ...a });
+      expect(controller.getChatTarget()).toMatchObject({ commodore: b, commodoreWords: [{ ...a, words: { phase: "reply" } }] });
+      controller.talk({ event: { type: "press" }, connectionId: "home", anchor });
+      expect(controller.getChatTarget()).toMatchObject({ talk: { form: "quick" } });
+      expect(controller.getChatTarget().commodore).toBeUndefined();
+
+      // With the Console open, a press goes to the conversation there instead.
+      controller.revealScreen();
+      controller.talk({ event: { type: "press" }, ...a, anchor });
+      expect(showMainWindow).toHaveBeenLastCalledWith("a", undefined, "home");
+      expect(controller.getChatTarget().talk.form).toBe("chat");
+
+      controller.setCommodoreOut({ ...a, out: false });
+      controller.setCommodoreOut({ ...b, out: false });
+      expect(out(controller)).toEqual([]);
+      expect(store.load().commodores).toBeUndefined();
+      expect(overlays[0]!.win.isVisible()).toBe(false);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
     }
   });
 

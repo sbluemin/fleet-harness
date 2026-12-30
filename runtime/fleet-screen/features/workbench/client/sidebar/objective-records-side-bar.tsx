@@ -1,3 +1,4 @@
+import { CommodoreDesktopItem, desktopSeatProps, useCommodoreRecall, useOutCommodores } from "./commodore-desktop.js";
 import { useSidebarOrder } from "./sidebar-state.js";
 import { saveSidebarOrder, sectionedRows } from "./sidebar-commands.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
@@ -130,6 +131,7 @@ interface TheaterActionsMenuProps {
   readonly onDeleteCommodore?: (() => void) | undefined;
   readonly onAddTheater: () => void;
   readonly onEditSettings: () => void;
+  readonly connectionId: string | null;
   readonly onClose: () => void;
 }
 
@@ -542,6 +544,8 @@ export function ObjectiveRecordsSideBar({
       commodore: { id: row.commodoreId, ...(section?.alias ? { alias: section.alias } : {}) },
     };
   };
+  const outCommodores = useOutCommodores();
+  useCommodoreRecall();
   const standingMenu: UnifiedStandingMenu = {
     renderHeader: (row, frame) => {
       const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
@@ -724,6 +728,7 @@ export function ObjectiveRecordsSideBar({
                 theaterDropAfter ? "side-bar-theater-section--drop-after" : "",
               ].filter(Boolean).join(" ")}
               data-theater-id={theater.id}
+              {...desktopSeatProps(outCommodores, activeServerStore?.id ?? null, theater.id)}
             >
               <TheaterSectionHeader
                 theater={theater}
@@ -767,6 +772,7 @@ export function ObjectiveRecordsSideBar({
 
       {activeContextMenu && contextMenuFace?.kind === "commodore" ? (
         <TheaterActionsMenu
+          connectionId={activeServerStore?.id ?? null}
           sections={sidebarSections}
           theater={{
             id: contextMenuFace.section.commodoreId,
@@ -912,7 +918,7 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
   );
 }
 
-function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDeleteCommodore, onAddTheater, onEditSettings, onClose }: TheaterActionsMenuProps) {
+function TheaterActionsMenu({ connectionId, sections, theater, anchor, atCursor = false, onDeleteCommodore, onAddTheater, onEditSettings, onClose }: TheaterActionsMenuProps) {
   const t = useT();
   const tf = taskforceT(useConsoleLocale());
   const layerId = usePopupLayerId();
@@ -974,6 +980,7 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
+          <CommodoreDesktopItem connectionId={connectionId} commodoreId={theater.id} onClose={onClose} />
           <CommodoreSectionMoveMenu rowId={theater.id} controller={sections} onClose={onClose} />
           <div className="theater-menu-divider" aria-hidden="true" />
           {/* 사령관 설정 — 행의 아바타 자리에 아바타 편집기를 연다. 이름은 F2·이름 더블클릭으로 바꾼다. */}

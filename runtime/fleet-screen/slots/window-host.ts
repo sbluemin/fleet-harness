@@ -40,6 +40,8 @@ export interface CompanionFlowRequestTarget {
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
   readonly connectionId: string | null;
+  /** 퀵 입력이 바탕화면에 꺼낸 사령관의 것이면 그 사령관. */
+  readonly commodoreId?: string | null;
   /** 투명한 창 안에서 카드가 설 자리. */
   readonly card: CompanionBounds;
   /** 퀵 입력 카드 기준으로 제독이 서 있는 쪽. 말풍선 정렬과 꼬리 방향에 쓴다. */

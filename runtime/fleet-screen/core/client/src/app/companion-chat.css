@@ -616,6 +616,21 @@
   box-shadow: none;
 }
 
+.companion-chat-card .companion-commodore-quick .objectives-commodore-foot { border-width: 0; }
+.companion-chat-card .companion-commodore-quick .fc-composer-capsule {
+  border-width: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.companion-chat-card .companion-commodore-quick .objectives-commodore-foot > .commodore-decision-shell {
+  padding: 1px 1px 0;
+  border-width: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
 /* 독 전체가 실제 높이 사이를 움직인다. 답란을 별도로 접으면 두 칸의 높이가 한꺼번에 잡혀 말풍선까지 튄다. */
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .admiral-conversation-shell .objectives-commodore-foot { justify-content: flex-end; }
 .companion-chat-card .companion-admiral-stage[data-form="quick"] .commodore-decision-detail { transition: none; }

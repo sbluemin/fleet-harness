@@ -24,6 +24,7 @@ import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   isValidCompanionShortcutAccelerator,
+  MAX_OUT_COMMODORES,
   normalizeCompanionBehaviorPreferences,
   sanitizeCompanionConnectionLabel,
   type CompanionAnchor,
@@ -31,6 +32,7 @@ import {
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
   type CompanionChatTarget,
+  type CompanionCommodoreRef,
   type CompanionConnectionDescriptor,
   type CompanionDisplayDescriptor,
   type CompanionDropInput,
@@ -41,6 +43,7 @@ import {
   type CompanionOpenFlowInput,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
+  type CompanionOutCommodore,
   type CompanionOverlayPointerState,
   type CompanionPickedImages,
   type CompanionPointerInput,
@@ -52,6 +55,7 @@ import {
   type CompanionDeckTarget,
   type CompanionQuickSizeInput,
   type CompanionSavedPosition,
+  type CompanionSetCommodoreOutInput,
   type CompanionSetShortcutInput,
   type CompanionShortcutState,
   type CompanionShortcutStatus,
@@ -71,6 +75,28 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
 
 /** 갑판의 그림자와 눈금이 번지는 폭. */
 const DECK_RIM = 28;
+/** 꺼낸 사령관 하나. */
+interface OutCommodore extends CompanionCommodoreRef {
+  position: CompanionSavedPosition;
+  /** 퀵 입력을 쓰지 않는 동안 곁에 남은 말. */
+  words: AdmiralTalk["words"];
+  flight: CompanionAvatarFlight | null;
+  /** 떠나는 그림이 사이드바의 자리에 섰거나, 뛰지 않고 나왔다. */
+  away: boolean;
+  /** 이번에 켠 뒤로 그 서버에 닿은 적이 있다. 그전에는 그릴 모습을 모른다. */
+  reached: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const commodoreKey = ({ connectionId, commodoreId }: CompanionCommodoreRef): string => `${connectionId}/${commodoreId}`;
+
+/** 처음 꺼낸 사령관들이 서는 자리. 말과 퀵 입력이 옆으로 펴지므로 제독이 처음 서는 오른쪽 아래에서 위로 쌓는다. */
+const COMMODORE_SLOTS: readonly CompanionSavedPosition[] = [0.915, 0.58].flatMap((xRatio) => [0.74, 0.61, 0.48, 0.35, 0.22].map((yRatio) => ({ xRatio, yRatio })));
+/** 새로 꺼낸 사령관은 정보를 받고 셰이더를 준비한 뒤에 뛴다. 그래도 못 뛰면 제자리에 세운다. */
+const COMMODORE_FLIGHT_LIMIT_MS = 6_000;
+/** 바탕화면에서 돌려보낼 때 화면이 사이드바의 자리를 알려 주기를 기다리는 한도. */
+const COMMODORE_SEAT_LIMIT_MS = 250;
+
 /** 제독 곁의 말에 일어나는 일. */
 const BESIDE_ADMIRAL: ReadonlySet<AdmiralTalkEvent["type"]> = new Set(["replied", "relayed", "silent", "seen", "passed"]);
 
@@ -175,6 +201,7 @@ export interface CompanionChatWindowLike {
 /** 시스템 버튼이 있는 보통 창. 끌기, 크기 조절, 최대화와 화면 붙이기는 OS가 한다. */
 export interface CompanionConsoleWindowLike extends CompanionChatWindowLike {
   deferFullScreenClose?(close: () => void): boolean;
+  isMinimized?(): boolean;
   isMaximized(): boolean;
   isFullScreen(): boolean;
   getContentBounds(): CompanionBounds;
@@ -308,10 +335,15 @@ export interface CompanionController {
   reportFlowOpen(open: boolean): { readonly ok: true };
   /** 더 월드에 제독이 보이는 동안 바탕화면 제독만 내린다. */
   setWorldVisible(visible: boolean, active?: boolean): { readonly ok: true };
+  /** 사령관을 바탕화면에 꺼내거나 사이드바로 돌려보낸다. `fromDesktop`이면 화면에 사이드바의 자리를 묻는다. */
+  setCommodoreOut(input: CompanionSetCommodoreOutInput, fromDesktop?: boolean): { readonly ok: true };
+  /** 콘솔 창이 지금 보이는 사령관의 대화. */
+  reportViewedCommodore(commodore: CompanionCommodoreRef | null): { readonly ok: true };
   enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean, shape?: CompanionPointerInput["shape"]): { readonly ok: true };
   /** 제독이나 채팅에서 일어난 일을 콘솔과 같은 규칙에 넘기고, 정해진 모습에 창을 맞춘다. */
-  talk(input: CompanionTalkInput): { readonly ok: true };
+  /** `fromScreen`이면 콘솔이나 퀵 입력에서, 아니면 바탕화면에서 일어난 일이다. */
+  talk(input: CompanionTalkInput, fromScreen?: boolean): { readonly ok: true };
   /** 퀵 입력에 담긴 것의 높이와, 카드 밖으로 편 목록이 넘친 만큼. */
   setQuickSize(size: CompanionQuickSizeInput): { readonly ok: true };
   setDeck(input: CompanionDeckInput): { readonly ok: true };
@@ -444,9 +476,24 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     prefs.preferences,
     DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   );
+  const outCommodores = new Map<string, OutCommodore>();
+  for (const { connectionId, commodoreId, position } of prefs.commodores ?? []) {
+    const out: OutCommodore = { connectionId, commodoreId, position, words: null, flight: null, away: true, reached: false, timer: null };
+    outCommodores.set(commodoreKey(out), out);
+  }
+  let commodoreSeq = 0;
+  /** 콘솔 창이 보이는 사령관의 대화. */
+  let viewedCommodore: string | null = null;
+  /** 퀵 입력을 쓰고 있거나 마지막에 쓴 사령관. 제독이면 `null`이다. `talk`는 이쪽과의 상태다. */
+  let talkCommodore: string | null = null;
+  /** 퀵 입력이 사령관의 것인 동안 제독 곁에 남은 말. */
+  let admiralWords: AdmiralTalk["words"] = null;
   const savePrefs = (): void => {
     deps.store.save({
       enabled,
+      ...(outCommodores.size > 0 ? {
+        commodores: [...outCommodores.values()].map(({ connectionId, commodoreId, position }) => ({ connectionId, commodoreId, position })),
+      } : {}),
       ...(snoozed ? { snoozed: true } : {}),
       ...(chosenSize ? { chatSize: chosenSize } : {}),
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
@@ -496,6 +543,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return connections[0]?.id ?? null;
   };
 
+  /** 지금 바탕화면에 그릴 사령관들. 한 번 닿은 서버가 끊겨도 마지막 모습으로 남는다. */
+  const shownCommodores = (): OutCommodore[] => [...outCommodores.values()].filter((out) => {
+    out.reached ||= resolveAllowedConnectionId(out.connectionId) !== null;
+    return out.reached;
+  });
+  const commodoreFlies = (): boolean => [...outCommodores.values()].some(({ flight }) => flight !== null);
+
   const resolveActiveWorkArea = (preferMainWindowDisplay = false): CompanionWorkArea => {
     const allDisplays = deps.displays.getAllDisplays?.() ?? [];
     if (allDisplays.length > 0) {
@@ -542,6 +596,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let overlayVisible = false;
   /** 오버레이에 실제로 그려져 있는 제독의 최근 화면 자리. 숨김·모니터 전환·파기 때는 비워 엉뚱한 홉을 막는다. */
   let liveOverlayAnchor: CompanionAnchor | null = null;
+  /** 제독이 마지막으로 선 자리. 콘솔에 앉아 있어도 여기로 돌아온다. */
+  let lastAdmiralAnchor: CompanionAnchor | null = null;
   const clearLiveOverlayAnchor = (): void => { liveOverlayAnchor = null; };
   const visibleOverlayAnchor = (): CompanionAnchor | undefined => (
     overlayVisible
@@ -553,6 +609,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ? { ...liveOverlayAnchor }
       : undefined
   );
+  /** 바탕화면에 제독이 나와 있다. 꺼낸 사령관만 있어도 창은 떠 있으므로 창과 따로 본다. */
+  const admiralShown = (): boolean => overlayVisible && !snoozed && !hiddenByWorld;
+  /** 바탕화면의 창을 띄워 둘 까닭이 있다. 제독이 물러나도 꺼낸 사령관은 남는다. */
+  const wantsOverlay = (): boolean => (!snoozed && !hiddenByWorld) || shownCommodores().length > 0;
   /** 모니터를 넘긴 창을 새 자리에 그릴 때까지 투명하게 둔 동안에만 있다. */
   let overlayVeilTimer: ReturnType<typeof setTimeout> | null = null;
   /** 이번에 끄는 동안 모니터를 넘었다. */
@@ -710,8 +770,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const mayHideOnFullScreen = (): boolean =>
     enabled
     && sessionActive
-    && !snoozed
-    && !hiddenByWorld
+    && wantsOverlay()
     && !powerPaused
     && !quitting
     && !disposed
@@ -747,7 +806,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const showOverlayAfterFullScreen = (): void => {
     if (!hiddenByFullScreen) return;
     hiddenByFullScreen = false;
-    if (snoozed || hiddenByWorld || powerPaused || quitting || disposed) return;
+    if (!wantsOverlay() || powerPaused || quitting || disposed) return;
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     applyOverlayPassthrough(true, true);
     overlayWindow.showInactive();
@@ -763,7 +822,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       fullScreenPollTimer = null;
     }
     fullScreenCheckInFlight = false;
-    if (restoreIfHidden && enabled && sessionActive && !snoozed && !hiddenByWorld && !powerPaused && !quitting && !disposed) {
+    if (restoreIfHidden && enabled && sessionActive && wantsOverlay() && !powerPaused && !quitting && !disposed) {
       showOverlayAfterFullScreen();
     } else {
       hiddenByFullScreen = false;
@@ -998,8 +1057,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatPassthroughTimer ??= setInterval(() => applyChatHits("poll"), CHAT_PASSTHROUGH_POLL_MS);
   };
 
+  const commodoreStates = (): readonly CompanionOutCommodore[] => shownCommodores().map(({ connectionId, commodoreId, position, flight, away }) => ({
+    connectionId, commodoreId, position, ...(flight ? { flight } : {}), ...(away ? { away: true as const } : {}),
+  }));
+
   const currentState = (): CompanionStateSnapshot => {
+    const commodores = commodoreStates();
     return {
+      ...(commodores.length > 0 ? { commodores } : {}),
       enabled,
       overlayVisible: !snoozed && !hiddenByWorld && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
       snoozed,
@@ -1136,8 +1201,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const currentChatTarget = (): CompanionChatTarget => {
     const occupied = talk.form === "quick" ? quickOccupiedInWorkArea() : undefined;
+    const speaking = talkCommodore === null ? undefined : outCommodores.get(talkCommodore);
+    const commodoreWords = [...outCommodores.values()].flatMap(({ connectionId, commodoreId, words }) =>
+      words && (connectionId !== speaking?.connectionId || commodoreId !== speaking.commodoreId) ? [{ connectionId, commodoreId, words }] : []);
     return {
       talk,
+      ...(speaking ? { commodore: { connectionId: speaking.connectionId, commodoreId: speaking.commodoreId }, admiralWords } : {}),
+      ...(commodoreWords.length > 0 ? { commodoreWords } : {}),
       connectionId: chatConnectionId ?? serverConnectionId(),
       card: cardInRoom,
       ...(talk.form === "quick" && quickMeasured ? { measured: true as const } : {}),
@@ -1150,7 +1220,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ...(chatClosing ? { chatClosing: true as const } : {}),
       ...((talk.form === "chat" || talk.form === "deck") && chatVeilTimer !== null ? { veil: chatVeilSeq } : {}),
       ...(chatReturns > 0 ? { returned: chatReturns } : {}),
-      ...(avatarSeq > 0 ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
+      ...(avatarSeq > 0 || avatarVacant ? { seat: { seq: avatarSeq, ...(avatarVacant ? { vacant: true as const } : {}), ...(avatarAsk ? { ask: true as const } : {}) } } : {}),
       ...(pendingFlowRequest ? { flowRequest: pendingFlowRequest } : {}),
     };
   };
@@ -1187,7 +1257,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
    */
   const applyFlightShape = (): void => {
     if (platform !== "win32" || !overlayWindow?.setShape || overlayWindow.isDestroyed()) return;
-    if (avatarFlight) {
+    if (avatarFlight || commodoreFlies()) {
       overlayWindow.setShape([]);
       overlayWindow.setIgnoreMouseEvents(true, { forward: true });
       return;
@@ -1704,7 +1774,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const ensureOverlayWindow = (): void => {
-    if (!sessionActive || snoozed || hiddenByWorld || quitting || disposed) return;
+    if (!sessionActive || !wantsOverlay() || quitting || disposed) return;
     workArea = resolveActiveWorkArea(true);
     ensureDisplaySubscription();
 
@@ -2052,14 +2122,15 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const wasOpen = chatOpen;
     const prevForm = talk.form;
     const prevConnectionId = chatConnectionId;
-    const lowersDeck = emit && wasOpen && prevForm === "deck" && overlayVisible;
+    const besideShown = talkCommodore === null ? admiralShown() : overlayVisible;
+    const lowersDeck = emit && wasOpen && prevForm === "deck" && besideShown;
     const lowersChat = emit && wasOpen && prevForm === "chat";
     // 창에 앉은 제독이 있으면 먼저 튀어나오고, 이미 나가 있으면 창만 거둔다.
     const leaps = lowersChat && isAvatarSeated() && overlayVisible && !snoozed && !hiddenByWorld;
     const wasQuickMeasured = quickMeasured;
     if (chatWindow && !chatWindow.isDestroyed()) {
-      const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && overlayVisible;
-      const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && !snoozed && !hiddenByWorld;
+      const folds = !lowersDeck && !lowersChat && emit && wasOpen && next.words !== null && besideShown;
+      const lowersQuick = !lowersDeck && !lowersChat && !folds && emit && wasOpen && prevForm === "quick" && wasQuickMeasured && (talkCommodore !== null || (!snoozed && !hiddenByWorld));
       const releases = !deps.showChatInactive && restoreFocus && wasOpen && (lowersChat || !passChatFocusBelow());
       resetChatSelection(next);
       foldReleases = folds && releases && platform === "win32";
@@ -2266,6 +2337,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const stopSession = (): void => {
+    for (const out of outCommodores.values()) if (out.timer !== null) clearTimeout(out.timer);
     chatShowGeneration += 1;
     clearPendingSelection();
     previousFrontAppPid = null;
@@ -2463,28 +2535,153 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return { ok: true };
   };
 
+  /** 퀵 입력 하나를 제독과 꺼낸 사령관들이 번갈아 쓴다. 떠나는 쪽의 말은 제 곁에 남는다. */
+  const handTalk = (next: string | null): void => {
+    if (next === talkCommodore) return;
+    const from = talkCommodore === null ? null : outCommodores.get(talkCommodore);
+    if (talkCommodore === null) admiralWords = talk.words;
+    else if (from) from.words = talk.words;
+    talkCommodore = next;
+    talk = { ...talk, words: next === null ? admiralWords : outCommodores.get(next)?.words ?? null };
+  };
+
+  /** 다른 이의 퀵 입력이나 갑판을 접고 자리를 넘긴다. 쓰던 앱은 나중에 닫을 때 되살린다. */
+  const takeTalk = (next: string | null): void => {
+    if (next === talkCommodore) return;
+    if (chatOpen) {
+      const pid = previousFrontAppPid;
+      closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
+      previousFrontAppPid = pid;
+    }
+    handTalk(next);
+  };
+
+  /** 제독에게서 일어난 일. 사령관의 퀵 입력이 떠 있으면 콘솔은 그대로 이어받고, 나머지는 접은 뒤에 연다. */
+  const runAdmiralTalk: typeof runTalk = (event, options) => {
+    if (talkCommodore !== null) {
+      if (BESIDE_ADMIRAL.has(event.type)) {
+        admiralWords = stepAdmiralTalk({ ...ADMIRAL_TALK_AWAY, words: admiralWords }, event).words;
+        emitChatTargetChanged();
+        return { ok: true };
+      }
+      if (event.type === "ways" || event.type === "outside" || event.type === "close") return { ok: true };
+      if (event.type === "flow" || (event.type === "chat" && event.mode !== "plan")) handTalk(null);
+      else takeTalk(null);
+    }
+    return runTalk(event, options);
+  };
+
+  /** 콘솔이 있으면 콘솔에서, 없으면 사령관 곁의 퀵 입력에서 말한다. 누를 때 어디를 열지는 여기서만 정한다. */
+  const commodoreTalksInConsole = (event: AdmiralTalkEvent): boolean =>
+    talk.form === "chat" || event.type === "chat" || event.type === "toggle-chat" || event.type === "console";
+
+  /** 꺼낸 사령관에게서 일어난 일. */
+  const runCommodoreTalk = (out: OutCommodore, event: AdmiralTalkEvent, anchor?: CompanionAnchor, holdsFocus = false): { readonly ok: true } => {
+    const key = commodoreKey(out);
+    const speaking = talkCommodore === key;
+    if (event.type === "sent" || BESIDE_ADMIRAL.has(event.type)) {
+      if (speaking) return runTalk(event, { connectionId: out.connectionId });
+      const { words } = stepAdmiralTalk({ ...ADMIRAL_TALK_AWAY, words: out.words }, event);
+      // 콘솔에서 읽고 있는 답은 바탕화면에 다시 띄우지 않는다.
+      out.words = words?.phase === "reply" && isReadingCommodore(key) ? null : words;
+      emitChatTargetChanged();
+      return { ok: true };
+    }
+    if (event.type === "outside" || event.type === "close" || event.type === "ways" || event.type === "shown") {
+      return speaking ? runTalk(event, { connectionId: out.connectionId, holdsFocus }) : { ok: true };
+    }
+    if (event.type !== "press" && event.type !== "words" && event.type !== "pick" && !commodoreTalksInConsole(event)) return { ok: true };
+    const reachable = resolveAllowedConnectionId(out.connectionId) !== null;
+    if (!reachable || commodoreTalksInConsole(event)) {
+      if (speaking) talk = { ...talk, words: null };
+      else out.words = null;
+      emitChatTargetChanged();
+      // 닿지 않는 서버의 사령관이면 콘솔만 꺼낸다. 다시 연결하는 길이 거기에 있다.
+      previousFrontAppPid = null;
+      void Promise.resolve(reachable ? deps.showMainWindow(out.commodoreId, undefined, out.connectionId) : deps.showMainWindow()).catch((error: unknown) => {
+        deps.log?.(`companion commodore open failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      return { ok: true };
+    }
+    takeTalk(key);
+    return runTalk(event, { connectionId: out.connectionId, ...(anchor ? { anchor } : {}) });
+  };
+
+  const isReadingCommodore = (key: string): boolean =>
+    viewedCommodore === key && talk.form === "chat" && !chatLeft && !mainWindowMinimized;
+
+  const clearCommodoreTimer = (out: OutCommodore): void => {
+    if (out.timer !== null) clearTimeout(out.timer);
+    out.timer = null;
+  };
+
+  const settleCommodore = (out: OutCommodore): void => {
+    clearCommodoreTimer(out);
+    out.flight = null;
+    out.away = true;
+    applyFlightShape();
+    emitStateChanged();
+  };
+
+  const removeCommodore = (out: OutCommodore): void => {
+    const key = commodoreKey(out);
+    clearCommodoreTimer(out);
+    if (outCommodores.get(key) !== out) return;
+    if (talkCommodore === key) takeTalk(null);
+    outCommodores.delete(key);
+    savePrefs();
+    applyFlightShape();
+    retireOverlay();
+    emitStateChanged();
+    emitChatTargetChanged();
+  };
+
+  const flyCommodore = (out: OutCommodore, way: "out" | "in", seat: CompanionAvatarFlight["seat"]): void => {
+    clearCommodoreTimer(out);
+    commodoreSeq += 1;
+    out.flight = { seq: commodoreSeq, way, seat };
+    out.timer = setTimeout(() => { if (way === "out") settleCommodore(out); else removeCommodore(out); },
+      way === "out" ? COMMODORE_FLIGHT_LIMIT_MS : AVATAR_FLIGHT_LIMIT_MS);
+    applyFlightShape();
+    emitStateChanged();
+  };
+
+  /** 아무도 처음 서지 않은 자리. 다 찼으면 첫 자리를 다시 쓴다. */
+  const freeCommodorePosition = (): CompanionSavedPosition => {
+    const taken = [...outCommodores.values()].map(({ position }) => position);
+    if (lastAdmiralAnchor) taken.push({ xRatio: lastAdmiralAnchor.x / workArea.width, yRatio: lastAdmiralAnchor.y / workArea.height });
+    return COMMODORE_SLOTS.find((slot) => !taken.some((at) => Math.abs(at.xRatio - slot.xRatio) < 0.06 && Math.abs(at.yRatio - slot.yRatio) < 0.1))
+      ?? COMMODORE_SLOTS[0]!;
+  };
+
+  /** 바탕화면에 설 이가 없으면 창을 거둔다. 꺼낸 사령관이 있으면 창은 남고 제독만 내려간다. */
+  const retireOverlay = (): void => {
+    if (wantsOverlay()) return;
+    stopOverlayPointerSync();
+    stopFullScreenMonitor(false);
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      try {
+        overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+      } catch {
+        // 무시
+      }
+      try {
+        overlayWindow.hide();
+      } catch {
+        // 무시
+      }
+    }
+    overlayVisible = false;
+    overlayPassthrough = true;
+  };
+
   const syncWorldHidden = (): void => {
     const nextWorldHidden = worldReportedVisible && mainWindowVisible && !mainWindowMinimized;
     if (nextWorldHidden === hiddenByWorld) return;
     hiddenByWorld = nextWorldHidden;
     if (hiddenByWorld) {
       clearLiveOverlayAnchor();
-      stopOverlayPointerSync();
-      stopFullScreenMonitor(false);
-      if (overlayWindow && !overlayWindow.isDestroyed()) {
-        try {
-          overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-        } catch {
-          // 무시
-        }
-        try {
-          overlayWindow.hide();
-        } catch {
-          // 무시
-        }
-      }
-      overlayVisible = false;
-      overlayPassthrough = true;
+      retireOverlay();
       clearOverlayHover();
       emitStateChanged();
       return;
@@ -2499,7 +2696,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     if (disposed || quitting || sessionActive) return;
     sessionActive = true;
     ensureDisplaySubscription();
-    if (!snoozed && !hiddenByWorld && !powerPaused) {
+    if (wantsOverlay() && !powerPaused) {
       try {
         ensureOverlayWindow();
       } catch (error) {
@@ -2512,7 +2709,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const summonChatInternal = (openMode?: "plan"): { readonly ok: true } => {
     if (!enabled || quitting || disposed) return { ok: true };
     // 이미 떠 있으면 제독의 자리를 다시 물을 것이 없다. 최소화한 채팅도 여기서 꺼낸다.
-    if (hasOpenChat() || talk.form === "chat") return runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
+    if (hasOpenChat() || talk.form === "chat") return runAdmiralTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
     if (platform === "darwin") {
       captureFrontmostAppNonBlocking();
     }
@@ -2522,7 +2719,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     // 제독을 숨겨 두었거나 월드가 떠 있어 오버레이가 없으면 아바타를 드러내지 않고 창만 띄운다.
     if (snoozed || hiddenByWorld || !overlayVisible) {
       clearPendingSelection();
-      return runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
+      return runAdmiralTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" });
     }
     clearPendingSelection();
     const request = openMode ? { openMode } : {};
@@ -2535,7 +2732,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (!sessionActive || quitting || disposed || chatOpen) return;
       pendingSummonOnOverlayLoad = null;
       const anchor = visibleOverlayAnchor();
-      runTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" }, anchor ? { anchor } : {});
+      runAdmiralTalk(openMode ? { type: "chat", mode: openMode } : { type: "summon" }, anchor ? { anchor } : {});
     }, SUMMON_FALLBACK_TIMEOUT_MS);
     return { ok: true };
   };
@@ -2646,6 +2843,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     getOverlayBootstrapData(): CompanionOverlayBootstrapData {
+      const commodores = commodoreStates();
       const visible = enabled && !snoozed && !hiddenByWorld && !quitting && !disposed && (overlayVisible || (overlayWindow !== null && !overlayWindow.isDestroyed()));
       return {
         schemaVersion: 1,
@@ -2672,6 +2870,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         preferences: effectivePreferences(),
         batteryStillActive: isBatteryStillActive(),
         shortcut: currentShortcutState(),
+        ...(commodores.length > 0 ? { commodores } : {}),
       };
     },
 
@@ -2682,6 +2881,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     prepareScreen(): void {
       if (!screen || screen.console.isDestroyed()) bindChat();
       if (chatOpen || !screen) return;
+      handTalk(null);
       resetAvatar();
       setTalk(stepAdmiralTalk(talk, { type: "chat" }));
       chatConnectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
@@ -2701,7 +2901,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const connectionId = resolveAllowedConnectionId(lastScreenConnectionId) ?? resolveAllowedConnectionId();
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
       clearPendingSelection();
-      runTalk({ type: "chat" }, { connectionId, ...(anchor ? { anchor } : {}) });
+      runAdmiralTalk({ type: "chat" }, { connectionId, ...(anchor ? { anchor } : {}) });
       return chatOpen;
     },
 
@@ -2730,23 +2930,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       savePrefs();
       if (snoozed) {
         clearLiveOverlayAnchor();
-        if (talk.form === "quick") closeChatInternal(true, true);
-        stopOverlayPointerSync();
-        stopFullScreenMonitor(false);
-        if (overlayWindow && !overlayWindow.isDestroyed()) {
-          try {
-            overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-          } catch {
-            // 무시
-          }
-          try {
-            overlayWindow.hide();
-          } catch {
-            // 무시
-          }
-        }
-        overlayVisible = false;
-        overlayPassthrough = true;
+        if (talk.form === "quick" && talkCommodore === null) closeChatInternal(true, true);
+        retireOverlay();
         emitChatTargetChanged();
         emitStateChanged();
       } else {
@@ -2824,7 +3009,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             ? { type: "chat", mode: input.openMode }
             : { type: "chat" };
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
-      runTalk(event, { connectionId, ...(anchor ? { anchor } : {}) });
+      runAdmiralTalk(event, { connectionId, ...(anchor ? { anchor } : {}) });
       return { ok: true };
     },
 
@@ -2859,7 +3044,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       };
       flowOpen = true;
       const anchor = !hasOpenChat() ? visibleOverlayAnchor() : undefined;
-      runTalk({ type: "flow" }, { connectionId, ...(anchor ? { anchor } : {}) });
+      runAdmiralTalk({ type: "flow" }, { connectionId, ...(anchor ? { anchor } : {}) });
       return { ok: true };
     },
 
@@ -2889,10 +3074,52 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
+    setCommodoreOut({ connectionId, commodoreId, out: wanted, seat }: CompanionSetCommodoreOutInput, fromDesktop = false): { readonly ok: true } {
+      if (quitting || disposed) return { ok: true };
+      const key = commodoreKey({ connectionId, commodoreId });
+      const existing = outCommodores.get(key);
+      const from = seat && mainWindowVisible && !mainWindowMinimized ? seatInWorkArea(seat) : null;
+      if (wanted) {
+        if (existing) {
+          if (existing.flight?.way === "in") flyCommodore(existing, "out", existing.flight.seat);
+          return { ok: true };
+        }
+        if (outCommodores.size >= MAX_OUT_COMMODORES || resolveAllowedConnectionId(connectionId) === null) return { ok: true };
+        const out: OutCommodore = { connectionId, commodoreId, position: freeCommodorePosition(), words: null, flight: null, away: from === null, reached: true, timer: null };
+        outCommodores.set(key, out);
+        savePrefs();
+        if (!sessionActive) startSession();
+        else if (!overlayVisible && !powerPaused) ensureOverlayWindow();
+        if (from && overlayVisible) flyCommodore(out, "out", from);
+        else settleCommodore(out);
+        return { ok: true };
+      }
+      if (!existing || existing.flight?.way === "in") return { ok: true };
+      if (talkCommodore === key) takeTalk(null);
+      if (from && overlayVisible) flyCommodore(existing, "in", from);
+      else if (fromDesktop && mainWindowVisible && !mainWindowMinimized) {
+        // 사이드바의 자리는 화면만 안다.
+        clearCommodoreTimer(existing);
+        existing.timer = setTimeout(() => removeCommodore(existing), COMMODORE_SEAT_LIMIT_MS);
+        deps.getBridge()?.emit("companion.commodoreRecalled", { connectionId, commodoreId });
+      } else removeCommodore(existing);
+      return { ok: true };
+    },
+
+    reportViewedCommodore(commodore: CompanionCommodoreRef | null): { readonly ok: true } {
+      viewedCommodore = commodore && commodoreKey(commodore);
+      const out = viewedCommodore === null ? undefined : outCommodores.get(viewedCommodore);
+      if (out?.words && out.words.phase !== "sent" && isReadingCommodore(viewedCommodore!)) {
+        out.words = null;
+        emitChatTargetChanged();
+      }
+      return { ok: true };
+    },
+
     enter() {
       if (!disposed && !quitting) {
         if (!sessionActive) startSession();
-        else if (!snoozed && !hiddenByWorld && !overlayVisible) {
+        else if (wantsOverlay() && !overlayVisible) {
           ensureOverlayWindow();
           emitStateChanged();
         }
@@ -2910,7 +3137,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         // setShape([])는 창 전체다. 그릴 것이 없을 때는 모양을 풀지 않고 입력만 끈다.
         const hasShape = shape.length > 0;
         overlayShape = shape;
-        if (avatarFlight) {
+        if (avatarFlight || commodoreFlies()) {
           overlayHasShape = hasShape;
           return { ok: true };
         }
@@ -2929,7 +3156,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    talk({ event, connectionId: requested, anchor }: CompanionTalkInput): { readonly ok: true } {
+    talk({ event, connectionId: requested, commodoreId, anchor }: CompanionTalkInput, fromScreen = false): { readonly ok: true } {
+      const speaking = commodoreId !== undefined && requested !== undefined
+        ? outCommodores.get(commodoreKey({ connectionId: requested, commodoreId }))
+        // 화면은 지금 퀵 입력이 누구의 것인지 따로 알리지 않는다.
+        : fromScreen && chatOpen && talkCommodore !== null ? outCommodores.get(talkCommodore) : undefined;
+      if (commodoreId !== undefined || speaking) {
+        if (!speaking || !sessionActive || quitting || disposed) return { ok: true };
+        clearPendingSelection();
+        // 퀵 입력의 카드에서 목표나 다른 사령관을 골랐다. 고른 대화를 그대로 콘솔로 넓힌다.
+        if (fromScreen && event.type === "chat") return runAdmiralTalk(event, { connectionId: speaking.connectionId });
+        return runCommodoreTalk(speaking, event, anchor, event.type === "outside");
+      }
       const connectionId = requested === undefined ? undefined : resolveAllowedConnectionId(requested);
       if (connectionId === null) {
         deps.log?.(`companion talk rejected disallowed connectionId=${requested}`);
@@ -2939,7 +3177,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
         liveOverlayAnchor = { ...anchor };
       }
-      return runTalk(event, {
+      return runAdmiralTalk(event, {
         ...(connectionId !== undefined ? { connectionId } : {}),
         ...(anchor ? { anchor } : {}),
         // 창이 스스로 바깥이라고 알렸다. 카드 둘레의 그림자를 눌러 초점이 옮겨 가지 않았다.
@@ -3014,7 +3252,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    avatarFlight({ seq, phase }: CompanionAvatarFlightInput): { readonly ok: true } {
+    avatarFlight({ seq, phase, commodore }: CompanionAvatarFlightInput): { readonly ok: true } {
+      if (commodore) {
+        const out = outCommodores.get(commodoreKey(commodore));
+        if (!out?.flight || out.flight.seq !== seq) return { ok: true };
+        if (phase === "landed") {
+          if (out.flight.way === "out") settleCommodore(out);
+          else removeCommodore(out);
+        } else if (!out.away) {
+          out.away = true;
+          emitStateChanged();
+        }
+        return { ok: true };
+      }
       if (!avatarFlight || avatarFlight.seq !== seq) return { ok: true };
       if (phase === "drawn") {
         if (avatarFlight.way !== "out") return { ok: true };
@@ -3096,7 +3346,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    savePosition({ anchor, ...next }: CompanionDropInput): { readonly ok: true } {
+    savePosition({ anchor, commodore, ...next }: CompanionDropInput): { readonly ok: true } {
+      if (commodore) {
+        const out = outCommodores.get(commodoreKey(commodore));
+        if (!out) return { ok: true };
+        out.position = next;
+        savePrefs();
+        return { ok: true };
+      }
       position = next;
       if (anchor && overlayVisible && !snoozed && !hiddenByWorld && !hiddenByFullScreen && !powerPaused) {
         liveOverlayAnchor = { ...anchor };
@@ -3143,6 +3400,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       liveOverlayAnchor = anchor ? { ...anchor } : null;
+      if (anchor) lastAdmiralAnchor = anchor;
       return { ok: true };
     },
 
@@ -3220,7 +3478,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const next = visible === true;
       if (mainWindowVisible === next) return;
       mainWindowVisible = next;
-      if (!next) mainWindowMinimized = false;
+      // macOS는 최소화한 직후에도 숨었다고 알린다. 최소화가 풀린 것은 아니다.
+      if (!next && screen?.console.isMinimized?.() !== true) mainWindowMinimized = false;
       syncWorldHidden();
       if (platform === "darwin") syncFullScreenMonitor();
       emitStateChanged();
@@ -3251,7 +3510,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
       }
       // 최소화 복원 애니메이션 중 focus가 restore보다 먼저 올 수 있다. 포커스를 받았으면 최소화가 풀린 것이다.
-      if (mainWindowMinimized) {
+      // Windows는 최소화한 직후에도 focus를 한 번 보낸다. 그때는 아직 최소화돼 있다.
+      if (mainWindowMinimized && screen?.console.isMinimized?.() !== true) {
         mainWindowMinimized = false;
         comeBack();
         emitStateChanged();
@@ -3281,6 +3541,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const normalized = mergeConnections(nextConnections);
       if (sameCompanionConnections(connections, normalized)) return;
       connections = normalized;
+      // 앱을 켠 뒤 늦게 연결된 서버의 사령관이 이제 나온다.
+      if (outCommodores.size > 0 && sessionActive && !overlayVisible && !hiddenByFullScreen && !powerPaused && wantsOverlay()) ensureOverlayWindow();
       emitStateChanged();
     },
 
@@ -3307,7 +3569,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
         stopChatHits();
-      } else if (sessionActive && !snoozed && !hiddenByWorld && !quitting && !disposed) {
+      } else if (sessionActive && wantsOverlay() && !quitting && !disposed) {
         if (chatOpen) startChatHits();
         if (!overlayVisible && overlayWindow && !overlayWindow.isDestroyed()) {
           applyOverlayPassthrough(true, true);
@@ -3387,7 +3649,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       syncGlobalShortcut();
       if (sessionActive) {
         ensureDisplaySubscription();
-        if (!snoozed && !hiddenByWorld) ensureOverlayWindow();
+        if (wantsOverlay()) ensureOverlayWindow();
         if (chatOpen) startChatHits();
         emitStateChanged();
       }

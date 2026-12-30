@@ -451,6 +451,7 @@ describe("Diagnostic screen", () => {
         companionLocaleChanged: () => () => {},
         companionStateChanged: () => () => {},
         companionFocusCommodore: () => () => {},
+        companionCommodoreRecalled: () => () => {},
         companionFlowClosed: () => () => {},
         streamSenderCommand: () => () => {},
         streamSenderFrame: () => () => {},

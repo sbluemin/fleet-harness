@@ -8,14 +8,16 @@ import { waitPaintedThen } from "../../../../features/admiral/client/admiral-ava
 import { subscribeRingTone } from "../../../../features/admiral/client/ring/ring-theme.js";
 import { AdmiralDeck } from "../../../../features/admiral/client/deck/admiral-deck.js";
 import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
-import { openWholeCommandBoard } from "../../../../features/flow/client/command-board-store.js";
+import { openWholeCommandBoard, useCommandBoardOpen } from "../../../../features/flow/client/command-board-store.js";
 import { selectAdmiral, showConsoleChat } from "../../../../features/workbench/client/conversation/show-console-chat.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useProvidedFeatureRegistry } from "../integration/feature-registry-context.js";
 import { useConsoleLocale } from "../i18n/index.js";
-import { ConversationPresenceSurface, useOptionalActiveServerStore } from "../runtime/screen-context.js";
+import { ConversationPresenceSurface, useOptionalActiveServerStore, useOptionalScreenSlots } from "../runtime/screen-context.js";
 import type { ServerStore } from "../runtime/server-store.js";
+import { COMMODORE_SURFACE_ID } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import { CompanionAdmiralChat } from "./companion-admiral.js";
+import { CompanionCommodoreQuick } from "./companion-commodore-quick.js";
 import { createAdmiralTalkStore } from "./companion-chat-target.js";
 import { useConsoleChatBindings } from "./console-chat-bindings.js";
 import { WindowChatContext } from "./window-chat-context.js";
@@ -85,8 +87,34 @@ function ServerChat({ server, visible, destination }: ConsoleChatProps & { reado
     if (!windowChat && form === "away") send({ type: "chat", mode: "chat" });
   }, [form, send, windowChat]);
 
+  // 바탕화면의 사령관은 콘솔이 보이는 그 사령관의 답을 다시 띄우지 않는다.
+  const companion = useOptionalScreenSlots()?.shell.companion;
+  const flowOpen = useCommandBoardOpen();
+  const viewed = visible && form === "chat" && !flowOpen && destination.surface?.surfaceId === COMMODORE_SURFACE_ID
+    && typeof destination.surface.params.commodoreId === "string" ? destination.surface.params.commodoreId : null;
+  useEffect(() => {
+    companion?.reportViewedCommodore?.(viewed === null ? null : { connectionId: server.id, commodoreId: viewed });
+    return () => { if (viewed !== null) companion?.reportViewedCommodore?.(null); };
+  }, [companion, server, viewed]);
+
   if (pageTalk.form === "deck") return <PageDeck server={server} send={page.send} theme={theme} language={language} />;
   if (!talk || form === "away") return null;
+  if (form === "quick" && windowChat?.commodoreId) {
+    return (
+      <CompanionCommodoreQuick
+        key={windowChat.commodoreId}
+        commodoreId={windowChat.commodoreId}
+        root={windowChat.quickRoot}
+        talk={talk}
+        onTalk={send}
+        onQuickHeight={windowChat.onQuickHeight}
+        language={language}
+        theme={theme}
+        side={windowChat.quickSide}
+        closing={windowChat.quickClosing}
+      />
+    );
+  }
   const chat = (
     <ConversationPresenceSurface.Provider value={visible && windowChat ? "companion" : visible ? "flow" : null}>
       <CompanionAdmiralChat

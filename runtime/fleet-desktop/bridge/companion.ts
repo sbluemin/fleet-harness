@@ -85,6 +85,33 @@ export interface CompanionSavedPosition {
 /** 제독을 놓은 자리. `anchor`는 열려 있는 대화를 옮긴 제독 곁으로 데려오는 데만 쓰고 저장하지 않는다. */
 export interface CompanionDropInput extends CompanionSavedPosition {
   readonly anchor?: CompanionAnchor;
+  /** 놓은 것이 제독이 아니라 꺼낸 사령관이면 그 사령관. */
+  readonly commodore?: CompanionCommodoreRef;
+}
+
+/** 바탕화면에 꺼낼 수 있는 사령관 하나. */
+export interface CompanionCommodoreRef {
+  readonly connectionId: string;
+  readonly commodoreId: string;
+}
+
+/** 몽글마다 WebGL 문맥을 하나 쓴다. Chromium은 문서 하나에 16개까지만 살려 두고 오래된 것부터 지운다. */
+export const MAX_OUT_COMMODORES = 12;
+
+/** 바탕화면에 꺼내 둔 사령관. */
+export interface CompanionOutCommodore extends CompanionCommodoreRef {
+  /** 사람이 놓은 자리이거나, 아직 놓지 않았으면 처음 선 자리다. */
+  readonly position: CompanionSavedPosition;
+  /** 사이드바와 바탕화면 사이를 오가는 중이다. */
+  readonly flight?: CompanionAvatarFlight;
+  /** 사이드바의 자리를 비웠다. 꺼내는 그림이 그 자리에 서기 전까지는 없다. */
+  readonly away?: true;
+}
+
+/** `seat`은 화면 문서 왼쪽 위에서 잰 사이드바 아바타의 자리다. 보이지 않으면 뛰지 않고 바로 나오거나 들어간다. */
+export interface CompanionSetCommodoreOutInput extends CompanionCommodoreRef {
+  readonly out: boolean;
+  readonly seat?: CompanionAvatarSpot;
 }
 
 export type CompanionConnectionKind = "home" | "remote" | "wsl";
@@ -151,6 +178,8 @@ export interface CompanionStateSnapshot {
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
   readonly batteryStillActive?: boolean;
+  /** 바탕화면에 꺼내 둔 사령관들. 없으면 싣지 않는다. */
+  readonly commodores?: readonly CompanionOutCommodore[];
 }
 
 /** 메인 창에서 컴패니언 대화 창을 열 때 넘기는 요청. */
@@ -179,6 +208,12 @@ export interface CompanionFlowRequest extends CompanionOpenFlowInput {
 /** 제독과 말하는 자리의 지금 상태. 규칙은 메인 프로세스가 콘솔과 같은 `stepAdmiralTalk`으로 돌린다. */
 export interface CompanionChatTarget {
   readonly talk: AdmiralTalk;
+  /** 퀵 입력이 꺼낸 사령관의 것이면 그 사령관. `talk`도 그 사령관과의 상태다. */
+  readonly commodore?: CompanionCommodoreRef;
+  /** 퀵 입력이 사령관의 것인 동안 제독 곁에 남은 말. */
+  readonly admiralWords?: AdmiralTalk["words"];
+  /** 퀵 입력을 쓰지 않는 사령관들 곁에 남은 말. */
+  readonly commodoreWords?: readonly (CompanionCommodoreRef & { readonly words: NonNullable<AdmiralTalk["words"]> })[];
   readonly connectionId: string | null;
   /** 화면 문서 왼쪽 위에서 잰 카드의 자리. */
   readonly card: CompanionBounds;
@@ -238,6 +273,8 @@ export interface CompanionAvatarFlightInput {
   readonly seq: number;
   /** `drawn`은 떠날 자리에 그려졌다는 뜻이다. */
   readonly phase: "drawn" | "landed";
+  /** 사이드바를 오가는 사령관이면 그 사령관. */
+  readonly commodore?: CompanionCommodoreRef;
 }
 
 /** `veil` 번호와 함께 받은 상태의 그림이 화면에 올랐다. */
@@ -297,6 +334,8 @@ export interface CompanionReportAnchorInput {
 
 export interface CompanionTalkInput {
   readonly event: AdmiralTalkEvent;
+  /** 꺼낸 사령관에게서 일어난 일이면 그 사령관. `connectionId`와 함께 준다. */
+  readonly commodoreId?: string;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
 }
@@ -380,6 +419,7 @@ export interface CompanionOverlayBootstrapData {
   /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
   readonly batteryStillActive?: boolean;
   readonly shortcut?: CompanionShortcutState;
+  readonly commodores?: readonly CompanionOutCommodore[];
 }
 
 export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
@@ -459,6 +499,26 @@ function validateSetEnabledArgs(raw: unknown): { readonly enabled: boolean } | n
 function validateSetSnoozedArgs(raw: unknown): { readonly snoozed: boolean } | null {
   if (!isPlainRecord(raw) || typeof raw.snoozed !== "boolean") return null;
   return { snoozed: raw.snoozed };
+}
+
+export function readCompanionCommodoreRef(raw: unknown): CompanionCommodoreRef | null {
+  if (!isPlainRecord(raw) || !isValidConnectionId(raw.connectionId) || !isValidCompanionCommodoreId(raw.commodoreId)) return null;
+  return { connectionId: raw.connectionId, commodoreId: raw.commodoreId };
+}
+
+function validateSetCommodoreOutArgs(raw: unknown): CompanionSetCommodoreOutInput | null {
+  const ref = readCompanionCommodoreRef(raw);
+  if (!ref || !isPlainRecord(raw) || typeof raw.out !== "boolean") return null;
+  if (raw.seat === undefined) return { ...ref, out: raw.out };
+  const seat = readSpot(raw.seat);
+  return seat && { ...ref, out: raw.out, seat };
+}
+
+function validateReportViewedCommodoreArgs(raw: unknown): { readonly commodore: CompanionCommodoreRef | null } | null {
+  if (!isPlainRecord(raw)) return null;
+  if (raw.commodore === null) return { commodore: null };
+  const commodore = readCompanionCommodoreRef(raw.commodore);
+  return commodore && { commodore };
 }
 
 export interface CompanionSetWorldVisibleInput {
@@ -587,14 +647,16 @@ function validateReportAnchorArgs(raw: unknown): CompanionReportAnchorInput | nu
 
 function validateTalkArgs(raw: unknown): CompanionTalkInput | null {
   if (!isPlainRecord(raw)) return null;
-  const { connectionId } = raw;
+  const { connectionId, commodoreId } = raw;
   if (connectionId !== undefined && !isValidConnectionId(connectionId)) return null;
+  if (commodoreId !== undefined && (connectionId === undefined || !isValidCompanionCommodoreId(commodoreId))) return null;
   const event = readAdmiralTalkEvent(raw.event);
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
   if (event === null || anchor === null) return null;
   return {
     event,
     ...(connectionId !== undefined ? { connectionId } : {}),
+    ...(commodoreId !== undefined ? { commodoreId } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
   };
 }
@@ -643,7 +705,9 @@ function validateChatSeatArgs(raw: unknown): CompanionChatSeatInput | null {
 
 function validateAvatarFlightArgs(raw: unknown): CompanionAvatarFlightInput | null {
   if (!isPlainRecord(raw) || !isSeq(raw.seq)) return null;
-  return raw.phase === "drawn" || raw.phase === "landed" ? { seq: raw.seq, phase: raw.phase } : null;
+  const commodore = raw.commodore === undefined ? undefined : readCompanionCommodoreRef(raw.commodore);
+  if (commodore === null || (raw.phase !== "drawn" && raw.phase !== "landed")) return null;
+  return { seq: raw.seq, phase: raw.phase, ...(commodore ? { commodore } : {}) };
 }
 
 function validateChatReadyArgs(raw: unknown): CompanionChatReadyInput | null {
@@ -709,7 +773,8 @@ function validateSavePositionArgs(raw: unknown): CompanionDropInput | null {
   if (!isPlainRecord(raw)) return null;
   const { xRatio, yRatio } = raw;
   const anchor = raw.anchor === undefined ? undefined : validateAnchor(raw.anchor);
-  if (anchor === null) return null;
+  const commodore = raw.commodore === undefined ? undefined : readCompanionCommodoreRef(raw.commodore);
+  if (anchor === null || commodore === null) return null;
   if (typeof xRatio !== "number" || typeof yRatio !== "number" || !Number.isFinite(xRatio) || !Number.isFinite(yRatio)) {
     return null;
   }
@@ -717,6 +782,7 @@ function validateSavePositionArgs(raw: unknown): CompanionDropInput | null {
     xRatio: Math.min(1, Math.max(0, xRatio)),
     yRatio: Math.min(1, Math.max(0, yRatio)),
     ...(anchor ? { anchor } : {}),
+    ...(commodore ? { commodore } : {}),
   };
 }
 
@@ -973,6 +1039,22 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main"],
     validate: validateEmptyObject,
   }),
+  /** 사령관을 바탕화면에 꺼내거나 사이드바로 돌려보낸다. */
+  setCommodoreOut: defineCompanionAction<"companion.setCommodoreOut", CompanionSetCommodoreOutInput, { readonly ok: true }>({
+    name: "companion.setCommodoreOut",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay"],
+    validate: validateSetCommodoreOutArgs,
+  }),
+  /** 콘솔 창이 지금 어느 사령관의 대화를 보이는가. 보고 있는 답은 바탕화면에 다시 띄우지 않는다. */
+  reportViewedCommodore: defineCompanionAction<"companion.reportViewedCommodore", { readonly commodore: CompanionCommodoreRef | null }, { readonly ok: true }>({
+    name: "companion.reportViewedCommodore",
+    budget: { capacity: 40, refillPerSecond: 15 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateReportViewedCommodoreArgs,
+  }),
   /** 콘솔 창에 더 월드가 화면에 보이는 동안 바탕화면 제독을 내린다. */
   setWorldVisible: defineCompanionAction<"companion.setWorldVisible", CompanionSetWorldVisibleInput, { readonly ok: true }>({
     name: "companion.setWorldVisible",
@@ -1113,6 +1195,12 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionFocusCommodore",
     CompanionFocusTarget
   >,
+  /** 바탕화면에서 사령관을 돌려보냈다. 화면은 사이드바의 자리를 재어 `setCommodoreOut`으로 답한다. */
+  "companion.commodoreRecalled": {
+    topic: "companion.commodoreRecalled",
+    subscribeMethod: "companionCommodoreRecalled",
+    audience: ["main"],
+  } as BridgeEventSpec<"companion.commodoreRecalled", "companionCommodoreRecalled", CompanionCommodoreRef>,
   "companion.flowClosed": {
     topic: "companion.flowClosed",
     subscribeMethod: "companionFlowClosed",

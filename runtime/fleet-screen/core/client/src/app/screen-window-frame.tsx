@@ -614,12 +614,12 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
   const chatTalk = closingChat ? heldChat?.talk ?? null : holdingQuick ? heldQuick?.talk ?? null
     : open && !decking && isTargetActive ? liveTalk : null;
   const chatSide = heldQuick?.side ?? ui.quickSide;
-  const { flowRequest } = ui;
+  const { flowRequest, commodoreId } = ui;
   // 크기를 조절하거나 글이 흘러나오는 동안 같은 값이어야 대화 전체를 다시 그리지 않는다.
   const windowChat = useMemo(() => ({
-    host, talk: chatTalk, flowRequest, quickSide: chatSide,
+    host, talk: chatTalk, commodoreId, flowRequest, quickSide: chatSide,
     quickClosing: holdingQuick, quickRoot, onQuickHeight: setQuickHeight,
-  }), [host, chatTalk, flowRequest, chatSide, holdingQuick, quickRoot]);
+  }), [host, chatTalk, commodoreId, flowRequest, chatSide, holdingQuick, quickRoot]);
   // 콘솔은 창을 가득 채운다. 카드의 자리는 퀵 입력만 쓴다.
   const fills = deckPlace !== null || shownForm === "chat";
 
@@ -671,7 +671,7 @@ export default function ScreenWindowFrame({ state, children }: { readonly state:
           <div className="console-area-popup-root" ref={popupRootRef} />
         </div>
         {shownForm === "chat" ? <CompanionChatSeats shellRef={shellRef} admiralFace={lastAdmiralFaceRef.current} /> : null}
-        {quick && placed && ui.waysPlacement && activeServer ? (
+        {quick && !commodoreId && placed && ui.waysPlacement && activeServer ? (
           <CompanionKeyboardWays
             placement={{ ...ui.waysPlacement, x: ui.waysPlacement.x / zoom, y: ui.waysPlacement.y / zoom }}
             locale={locale}

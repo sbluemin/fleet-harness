@@ -42,6 +42,7 @@ import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js"
 import { RosterScope, legacyRosterRow, liveSignature, rosterEntry, rosterHeader, rosterSignature, useRosterHandover } from "./console-roster.js";
 import { useCommanderExpanded } from "./commander-expansion.js";
 import { readConsoleRosterBoard, readConsoleRosterTaskforces } from "@fleet-console/protocol/desktop/console-section";
+import { CommodoreDesktopItem, useDesktopSeat } from "./commodore-desktop.js";
 import { CommodoreSectionMoveMenu, CompactSectionRule, MenuItem, SectionMenu, SectionNameInput } from "./commodore-sidebar-sections.js";
 import { PlusIcon, TrashIcon, PencilIcon } from "./sidebar-menu-icons.js";
 import { commodoreSectionDropFromPoint, theaterDropIndexFromPoint, type CommodoreSectionDrop } from "./objective-records-side-bar-hit-test.js";
@@ -485,6 +486,8 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   // 모든 머신의 줄은 같은 머리·목록 컴포넌트로 선다. 다른 것은 값의 출처뿐이다 — 고른 머신은 화면의 상태, 나머지는 명부다.
   const standingRow = standingHere && standingMenu && row.status !== "unreachable" ? row : null;
   const isTaskforce = row.commodoreId.startsWith("taskforce:");
+  const connectionId = screenStore?.id ?? null;
+  const desktopSeat = useDesktopSeat(connectionId, row.commodoreId);
   const locale = useConsoleLocale();
   const effectiveHat = useCommodoreEffectiveHat(row.commodoreId, homeHere ? undefined : screenStore);
   const attention = useServerAttention(screenStore);
@@ -521,7 +524,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   };
   const { onMenu, ...headerFrame } = frame;
   return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
-    data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId}>
+    data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={row.entryId} {...desktopSeat}>
     <RosterScope store={settled ? null : screenStore} use={attention.use} roster={roster}>
       {settled && standingMenu ? standingMenu.renderHeader(row, frame) : rosterHeader({
         commodoreId: row.commodoreId, name: row.name, preview: row.preview, look: row.look ?? null, board, run: row.run, taskforce, hat: effectiveHat, language: locale,
@@ -532,7 +535,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
           roster={settled ? null : { entries, more: board ? board.more ?? 0 : legacyRows.length > 0 ? row.moreCommanders ?? 0 : 0, onOpen: open }} />
       </div> : null}
     </RosterScope>
-    {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
+    {menu ? <UnifiedRowMenu desktop={isTaskforce ? null : <CommodoreDesktopItem connectionId={connectionId} commodoreId={row.commodoreId} onClose={closeMenu} />} anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
     {renderMachineCard()}
   </li>;
 }
@@ -579,7 +582,9 @@ function UnifiedMachineChip({ row, store, expanded, onOpen }: {
 }
 
 /** 행의 ⋯·우클릭 메뉴 — 어느 머신 행이든 임의 섹션에 넣는다. 통합 명령으로만 기록한다. */
-function UnifiedRowMenu({ anchor, focusFirst, opener, label, unified, rowKey, onClose, standingRow, standingMenu }: {
+function UnifiedRowMenu({ desktop, anchor, focusFirst, opener, label, unified, rowKey, onClose, standingRow, standingMenu }: {
+  /** 바탕화면에 꺼내거나 돌려보내는 항목. */
+  readonly desktop: ReactNode;
   readonly anchor: DOMRect;
   readonly focusFirst: boolean;
   readonly opener: HTMLElement | null;
@@ -593,6 +598,7 @@ function UnifiedRowMenu({ anchor, focusFirst, opener, label, unified, rowKey, on
 }) {
   const t = useT();
   return <SectionMenu anchor={anchor} focusFirst={focusFirst} opener={opener} label={t("sidebar.commodoreSection.actions", { name: label })} onClose={onClose}>
+    {desktop}
     <UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={onClose} />
     {standingRow && standingMenu ? standingMenu.renderItems(standingRow, onClose, opener) : null}
   </SectionMenu>;

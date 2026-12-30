@@ -38,6 +38,7 @@ export function companionScreen(screen: DesktopShellWindow, panel: BaseWindow): 
     host: (where) => stack.moveTo(where === "console" ? base : panel),
     console: {
       ...chatWindow(base, consoleContents),
+      isMinimized: () => base.isMinimized(),
       isMaximized: () => base.isMaximized(),
       isFullScreen: () => base.isFullScreen(),
       getContentBounds: () => base.getContentBounds(),

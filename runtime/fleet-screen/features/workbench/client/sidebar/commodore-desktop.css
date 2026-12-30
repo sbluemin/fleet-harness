@@ -1,0 +1,4 @@
+/* 바탕화면에 나간 사령관의 자리. 누구의 줄인지는 알아보게 흐린 모습만 남긴다. */
+.objective-records-side-bar [data-out-away] .side-bar-theater-anchor {
+  opacity: .32;
+}

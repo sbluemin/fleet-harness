@@ -7,6 +7,7 @@ export type {
   DesktopCompanionBehavior,
   DesktopCompanionControls,
   DesktopCompanionShortcutState,
+  DesktopOutCommodore,
   DesktopCompanionShortcutStatus,
   DeviceStorage,
   FontSlot,

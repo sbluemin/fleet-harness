@@ -365,6 +365,8 @@ function QuickBubbleItem({
 
 export interface QuickAdmiralBubbleStackProps {
   readonly messages: readonly QuickAdmiralBubbleMessage[];
+  /** 말한 이. 없으면 제독이다. */
+  readonly speaker?: string | undefined;
   readonly language: AdmiralLanguage;
   readonly tone: "dark" | "light";
   readonly side?: "left" | "right" | "center";
@@ -475,6 +477,7 @@ function useExpandMotion(rootRef: RefObject<HTMLDivElement | null>, active: bool
  */
 export function QuickAdmiralBubbleStack({
   messages,
+  speaker,
   language,
   tone,
   side = "left",
@@ -756,7 +759,7 @@ export function QuickAdmiralBubbleStack({
   if (messages.length === 0) return null;
 
   const t = getAdmiralT(language);
-  const speakerName = t("admiral.name");
+  const speakerName = speaker ?? t("admiral.name");
   // 흐림은 묶음의 폭 안에서만 그려져, 옆으로 넓힌 말풍선을 자른다.
   const fade = !expansion && visible.length > 0 && visible.length < messages.length;
   const alreadyMounted = mountedRef.current;

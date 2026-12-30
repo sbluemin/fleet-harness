@@ -242,6 +242,8 @@ export type OwnScreenCompanionPort = Pick<
   | "closeFlow"
   | "reportFlowOpen"
   | "setWorldVisible"
+  | "setCommodoreOut"
+  | "reportViewedCommodore"
   | "setSnoozed"
   | "resetPosition"
   | "setPreferences"
@@ -780,8 +782,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.talk": (args) => {
-      if (deps.companion) return deps.companion.talk(args);
+    "companion.talk": (args, caller) => {
+      if (deps.companion) return deps.companion.talk(args, caller.role === "main");
       return { ok: true as const };
     },
 
@@ -853,6 +855,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.companion) return deps.companion.setWorldVisible(visible, active);
       return { ok: true as const };
     },
+
+    "companion.setCommodoreOut": (args, caller) => deps.companion?.setCommodoreOut(args, caller.role !== "main") ?? { ok: true as const },
+
+    "companion.reportViewedCommodore": ({ commodore }) => deps.companion?.reportViewedCommodore(commodore) ?? { ok: true as const },
 
     "companion.reportFlowOpen": ({ open }) => {
       if (deps.companion) return deps.companion.reportFlowOpen(open);

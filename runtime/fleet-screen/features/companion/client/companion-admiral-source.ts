@@ -36,6 +36,7 @@ import { createAdmiralSpeechReader, type AdmiralSpeech } from "./admiral-speech.
 import { admiralSummaryLine } from "../../admiral/client/admiral-summary-line.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 import {
+  type CompanionActorSpec,
   type CompanionAdmiralSpec,
   type CompanionConnectionDescriptor,
   type CompanionConnectionKind,
@@ -89,7 +90,7 @@ export interface CompanionAdmiralSourceOptions {
 
 export interface CompanionAdmiralSource {
   /** 바탕화면에 두는 제독. 시작 서버의 것이다. 꺼져 있거나 아직 모르면 null. */
-  getAdmiral(): CompanionAdmiralSpec | null;
+  getAdmiral(): CompanionActorSpec | null;
   /** 제독을 보일 서버의 설정과 첫 질문 스냅숏을 모두 받아 제독이 있는지, 질문이 있는지 확정됐는가. */
   isSettled(): boolean;
   getNotices(): readonly CompanionNotice[];

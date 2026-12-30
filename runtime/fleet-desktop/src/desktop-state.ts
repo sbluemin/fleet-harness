@@ -6,8 +6,11 @@ import {
   isValidCompanionShortcutAccelerator,
   normalizeCompanionBehaviorPreferences,
   type CompanionBehaviorPreferences,
+  isValidCompanionCommodoreId,
+  type CompanionOutCommodore,
   type CompanionSavedPosition,
 } from "../bridge/companion.js";
+import { isValidConnectionId } from "../bridge/connections.js";
 
 export const DEFAULT_ZOOM_LEVEL = 0;
 export const MIN_ZOOM_LEVEL = -3;
@@ -72,6 +75,8 @@ export interface CompanionPrefs {
   readonly preferences?: CompanionBehaviorPreferences;
   /** 사람이 제독을 숨겨 두었다. 앱을 다시 켜거나 업데이트로 재시작해도 유지한다. */
   readonly snoozed?: boolean;
+  /** 바탕화면에 꺼내 둔 사령관과 그 자리. */
+  readonly commodores?: readonly Pick<CompanionOutCommodore, "connectionId" | "commodoreId" | "position">[];
   readonly enabled: boolean;
 }
 
@@ -193,9 +198,12 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   const chatPlace = isRecord(place) && isFiniteNumber(place.x) && isFiniteNumber(place.y) ? { x: place.x, y: place.y } : undefined;
   const displayId = isFiniteNumber(record.displayId) ? Math.trunc(record.displayId) : undefined;
   const saved = isRecord(record.actorPositions) ? record.actorPositions[ADMIRAL_POSITION_KEY] : undefined;
-  const position = isRecord(saved) && isFiniteNumber(saved.xRatio) && isFiniteNumber(saved.yRatio)
-    ? { xRatio: Math.min(1, Math.max(0, saved.xRatio)), yRatio: Math.min(1, Math.max(0, saved.yRatio)) }
-    : undefined;
+  const position = parsePosition(saved);
+  const commodores = Array.isArray(record.commodores) ? record.commodores.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || !isValidConnectionId(entry.connectionId) || !isValidCompanionCommodoreId(entry.commodoreId)) return [];
+    const at = parsePosition(entry.position);
+    return at ? [{ connectionId: entry.connectionId, commodoreId: entry.commodoreId, position: at }] : [];
+  }) : [];
   let shortcut: CompanionShortcutPrefs | undefined;
   const rawShortcut = record.shortcut;
   if (typeof rawShortcut === "object" && rawShortcut !== null && !Array.isArray(rawShortcut)) {
@@ -221,7 +229,14 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
     ...(position ? { position } : {}),
     ...(shortcut ? { shortcut } : {}),
     ...(preferences ? { preferences } : {}),
+    ...(commodores.length > 0 ? { commodores } : {}),
   };
+}
+
+function parsePosition(value: unknown): CompanionSavedPosition | undefined {
+  return isRecord(value) && isFiniteNumber(value.xRatio) && isFiniteNumber(value.yRatio)
+    ? { xRatio: Math.min(1, Math.max(0, value.xRatio)), yRatio: Math.min(1, Math.max(0, value.yRatio)) }
+    : undefined;
 }
 
 function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {

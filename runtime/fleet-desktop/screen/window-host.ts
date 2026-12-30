@@ -11,6 +11,7 @@ import type {
   CompanionPickedImages,
   CompanionQuickSizeInput,
 } from "../bridge/companion.js";
+import { readCompanionCommodoreRef } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
 
 /** Window events and geometry are independent of the document's connection and shell permissions. */
@@ -66,10 +67,12 @@ export function normalizeTargetPayload(raw: unknown): CompanionChatTarget {
   const deck = normalizeDeck(rec.deck);
   const seat = normalizeSeat(rec.seat);
   const flowRequest = normalizeFlowRequest(rec.flowRequest);
+  const commodore = readCompanionCommodoreRef(rec.commodore);
   const quickSide = rec.quickSide === "left" || rec.quickSide === "right" || rec.quickSide === "center" ? rec.quickSide : undefined;
   return {
     talk: readAdmiralTalk(rec.talk),
     connectionId: isValidConnectionId(rec.connectionId) ? rec.connectionId : null,
+    ...(commodore ? { commodore } : {}),
     card: normalizeCard(rec.card),
     ...(quickSide ? { quickSide } : {}),
     ...(rec.quickClosing === true ? { quickClosing: true as const } : {}),
@@ -151,11 +154,12 @@ export function createDesktopWindowHost(bridge: DesktopWindowBridge, connections
     isValidConnectionId(id) && connections.all.get().some((connection) => connection.id === id);
 
   // Use the live registry for each event, including after servers have been removed.
-  const toTarget = (target: CompanionChatTarget): CompanionChatTarget => {
-    const { connectionId, talk, flowRequest, ...placement } = target;
+  const toTarget = (target: CompanionChatTarget): ScreenWindowHost["initialTarget"] => {
+    const { connectionId, talk, flowRequest, commodore, ...placement } = target;
     const accepted = allowed(connectionId);
     return {
       ...placement,
+      ...(accepted && commodore ? { commodoreId: commodore.commodoreId } : {}),
       talk: accepted ? talk : { ...talk, notice: null },
       connectionId: accepted ? connectionId : connections.home?.id ?? null,
       ...(accepted && flowRequest && (!flowRequest.connectionId || flowRequest.connectionId === connectionId)
