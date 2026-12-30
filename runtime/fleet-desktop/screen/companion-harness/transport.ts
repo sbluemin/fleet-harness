@@ -11,7 +11,7 @@ export const HARNESS_HOME_CONNECTION_ID = "companion-harness-local";
 /** 바탕화면에 꺼내 보는 사령관. */
 export const HARNESS_COMMODORE = { id: "haemu", name: "해무" } as const;
 
-export type HarnessReply = "long" | "short" | "list" | "fence";
+export type HarnessReply = "long" | "short" | "list" | "fence" | "table";
 /** 답 말풍선이 그리는 꾸밈. `list`와 `fence`는 바로잡은 말이 목록이나 코드 가운데에 끼어들지 않는지 본다. */
 export const HARNESS_REPLIES: Readonly<Record<HarnessReply, string>> = {
   short: "결제 오류는 **중복 호출** 때문이었어요. `idempotencyKey`를 넣어 고쳤습니다.",
@@ -26,6 +26,10 @@ export const HARNESS_REPLIES: Readonly<Record<HarnessReply, string>> = {
     "```openui-lang\nroot = Card(\"배포할까요?\", [ask])\nask = Actions([Button(\"이대로 진행\", @ToAssistant(\"이대로 진행해 주세요\"))])\n```",
   ].join("\n\n"),
   list: "1. 결제는 **한 번만** 됩니다\n\n2. 실패하면 안내가 나옵니다\n\n3. 기록은 `logs/`에 남습니다\n\n배포는 내일 합니다.",
+  table: [
+    "| 항목 | 전 | 후 | 메모 |\n|---|---|---|---|\n| 중복 결제 | 3건 | 없음 | runtime/fleet-core/features/payments/idempotency.ts |\n| 실패 안내 | 없음 | 있음 | 모바일에서도 같습니다 |",
+    "| 이름 | 월 | 화 | 수 | 목 | 금 | 담당자 |\n|---|---|---|---|---|---|---|\n| 보리 | 있음 | 없음 | 있음 | 없음 | 있음 | 해무 |",
+  ].join("\n\n"),
   fence: "```ts\nconst first = 1;\n\nconst second = 2;\n```\n\n두 값을 **따로** 둡니다.",
 };
 const isHome = (connectionId: string): boolean => connectionId === HARNESS_HOME_CONNECTION_ID;

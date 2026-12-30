@@ -769,6 +769,7 @@ export function HarnessApp() {
               <option value="long">{isKo ? "꾸밈이 섞인 긴 답" : "Long, mixed markdown"}</option>
               <option value="short">{isKo ? "한 줄 답" : "One line"}</option>
               <option value="list">{isKo ? "띄어 쓴 목록" : "Loose list"}</option>
+              <option value="table">{isKo ? "열이 많은 표" : "Wide tables"}</option>
               <option value="fence">{isKo ? "빈 줄이 든 코드" : "Code with a blank line"}</option>
             </select>
           </label>

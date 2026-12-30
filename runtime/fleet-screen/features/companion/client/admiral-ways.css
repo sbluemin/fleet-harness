@@ -174,11 +174,11 @@
 .companion-admiral-words-reply .markdown-body > :first-child { margin-top: 0; }
 .companion-admiral-words-reply .markdown-body > :last-child { margin-bottom: 0; }
 
-/* 가로로 구르지 않게 코드와 표는 말풍선 폭 안에서 줄을 바꾼다. 복사는 채팅에서 한다. */
+/* 코드와 표는 말풍선 폭 안에서 줄을 바꾼다. 열이 많아 넘치는 표만 옆으로 구른다. 복사는 채팅에서 한다. */
 .companion-admiral-words-reply .code-block-toolbar { display: none; }
 .companion-admiral-words-reply .code-block code { padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.companion-admiral-words-reply .markdown-body table { overflow-wrap: anywhere; }
-.companion-admiral-words-reply .markdown-body table :is(th, td) { white-space: normal; }
+.companion-admiral-words-reply .markdown-body table { overflow-wrap: anywhere; pointer-events: auto; }
+.companion-admiral-words-reply .markdown-body table :is(th, td) { min-width: 4.2em; white-space: normal; }
 
 /* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 채팅에서 본다. */
 .companion-admiral-words-reply > em {

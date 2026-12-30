@@ -156,12 +156,11 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, lo
   useLayoutEffect(() => { onBounds({ x, y, width, height }); }, [height, onBounds, width, x, y]);
   useLayoutEffect(() => () => onBounds(null), [onBounds]);
 
-  // 창은 웹 주소만 연다. 나머지 링크는 말풍선을 누른 것과 같다.
-  const onLink = (event: ReactMouseEvent<HTMLDivElement>): void => {
-    const link = event.target instanceof Element ? event.target.closest("a") : null;
-    if (!link) return;
+  // 창은 웹 주소만 연다. 나머지 링크와 표는 말풍선을 누른 것과 같다.
+  const onReplyClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     event.preventDefault();
-    if (onOpenLink && /^https?:/iu.test(link.getAttribute("href") ?? "")) onOpenLink(link.href);
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    if (link && onOpenLink && /^https?:/iu.test(link.getAttribute("href") ?? "")) onOpenLink(link.href);
     else onPress("words");
   };
   const prose = (source: string) => source
@@ -197,7 +196,7 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, lo
                 <button type="button" aria-label={label} onClick={() => onPress("words")}>{phase === "sent" ? text : null}</button>
                 {phase === "reply" && (
                   // 단추의 이름이 답을 모두 읽는다. 같은 글을 두 번 알리지 않는다.
-                  <div className="companion-admiral-words-reply" aria-live="off" onClick={onLink}>
+                  <div className="companion-admiral-words-reply" aria-live="off" onClick={onReplyClick}>
                     {prose(conclusion)}
                     {fixed ? <em>{fixed}</em> : null}
                     {prose(rest)}
