@@ -49,8 +49,7 @@ Desktop connects to multiple Consoles simultaneously (the local home Console, ma
 - **Main-owned relay and credential isolation:** Main maps every server to an opaque `connectionId`, relays HTTP/SSE under `/s/<connectionId>/api/v1/...`, and relays chat WebSockets over `connections.socket*`. Server origins, hosts, ports, certificate fingerprints, lock tokens, and pairing/session cookies never leave the main process and are never readable from renderer JavaScript, bootstrap data, DOM, URLs, or `document.cookie`.
 - **Persistence and upgrade compatibility:** Saved remote servers sync non-destructively with `~/.fleet/console/remote/known-hosts.json`. Relay cookies are persisted in `desktop-relay-cookies.json` (`0600`) with lazy OS `safeStorage` encryption (startups that neither read nor write cookies never touch the OS keychain). A certificate pin narrows trust to one host without widening it for any other.
 - **Managed WSL Consoles (Windows):** Windows Desktop installs and supervises WSL Consoles via `wsl.exe`. They are added in the same window as SSH servers and managed in `ManagedDetailsDialog`, without waking stopped distributions on listing and without running `sudo` or user-installed `fleet`.
-
-Managed remote runtimes over SSH were removed: Desktop no longer installs or supervises Node and Console on another machine. Run Fleet Console on that machine and add it here with its `fleet://` access link.
+- **Linux servers over SSH:** **Add machine** accepts an SSH address or a host from your SSH config. Desktop installs Node and Fleet Core under the SSH user's `~/.fleet/fleets/`, starts the server and connects through a tunnel without `sudo`. The server keeps running after Desktop quits and reconnects on the next launch.
 
 ## Development and packaging
 
