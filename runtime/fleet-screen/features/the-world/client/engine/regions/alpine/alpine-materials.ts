@@ -1,7 +1,8 @@
 import { DoubleSide, GLSL3, MeshStandardMaterial, RepeatWrapping, ShaderMaterial, TextureLoader, UniformsLib, UniformsUtils, Vector3 } from "three";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
 import { applyPainterlyClothShader } from "../../world-prop-geometry.js";
-import type { RegionSharedUniforms } from "../region-contract.js";
+import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../water-shaders.js";
+import type { RegionSharedUniforms, RegionStageContext } from "../region-contract.js";
 import { worldAsset } from "../../../world-assets.js";
 
 /** 바위·눈·나무·목재가 모두 쓰는 정점 색 재질. */
@@ -76,10 +77,11 @@ export function createAlpineFlagMaterial(uniforms: RegionSharedUniforms): MeshSt
 /**
  * 못·계류·폭포가 함께 쓰는 물.
  *
- * `aFlow` = (흐름 방향 거리, 가로 -1..1, 낙차 0..1 또는 폭포 진행도 2..3, 가장자리 0..1).
+ * `aFlow` = 수면은 (흐름 방향 거리, 가로 거리, 여울 세기, 수심),
+ * 폭포는 (흐름 방향 거리, 가로 -1..1, 진행도 2..3, 불투명도).
  * 포말은 (화면 가로, 화면 세로, -1, 위상). 눈 날씨에는 초원 강처럼 언다.
  */
-export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): ShaderMaterial {
+export function createAlpineWaterMaterial({ uniforms, gravelTile }: RegionStageContext): ShaderMaterial {
   return new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -89,6 +91,7 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
     fog: true,
     uniforms: {
       ...UniformsUtils.clone(UniformsLib.fog),
+      uBed: { value: gravelTile },
       uTime: uniforms.uTime,
       uNight: uniforms.uNight,
       uSnow: uniforms.uSnow,
@@ -112,13 +115,14 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
           float age = fract(uTime * (1.14 + phase * 0.65) + phase * 19.0);
           float spray = 1.0 - smoothstep(0.15, 0.85, uSnow);
           float mist = step(0.57, phase);
-          float size = mix(0.022 + 0.048 * phase, 0.11 + 0.16 * phase, mist);
-          float lift = mix(0.54 + phase * 2.45, 0.08 + 0.23 * phase, mist);
+          float size = mix(0.018 + 0.036 * phase, 0.15 + 0.28 * age, mist);
+          float lift = mix(0.36 + phase * 2.0, 0.09 + 0.42 * phase, mist);
           float angle = phase * 83.0;
           vec3 drift = vec3(cos(angle) * age * 1.56, 4.0 * age * (1.0 - age) * lift, sin(angle) * age * 1.56);
           mvPosition.xyz += mat3(viewMatrix) * drift * spray;
-          mvPosition.xy += aFlow.xy * size * spray;
-          vFlow.w = spray * (1.0 - smoothstep(0.47, 1.0, age));
+          float stretch = mix(1.0 + abs(1.0 - 2.0 * age), 0.8, mist);
+          mvPosition.xy += aFlow.xy * vec2(1.0, stretch) * size * spray;
+          vFlow.w = spray * smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(0.45, 1.0, age));
           vFlow.z -= mist;
         }
         gl_Position = projectionMatrix * mvPosition;
@@ -135,77 +139,84 @@ export function createAlpineWaterMaterial(uniforms: RegionSharedUniforms): Shade
       uniform float uSnow;
       uniform float uSunset;
       uniform vec3 uSunDir;
-      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float vn(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
-      }
+      ${WATER_NOISE_GLSL}
+      ${WATER_SURFACE_GLSL}
+
       void main() {
-        float fall = clamp(vFlow.z, 0.0, 1.0);
         bool cascade = vFlow.z > 1.5;
         bool spray = vFlow.z < 0.0;
-        float edge = vFlow.w;
         float ice = smoothstep(0.15, 0.85, uSnow);
         float t = uTime * (1.0 - ice);
-        float speed = mix(0.62, 5.5, fall);
-        vec2 q = vec2(vFlow.x - t * speed, vFlow.y * 3.0);
-        q.x += 0.17 * sin(q.y * 3.6 + vFlow.x * 1.7);
-        float streak = vn(vec2(q.x * mix(0.55, 0.32, fall), q.y * mix(1.4, 3.4, fall)));
-        float fine = vn(vec2(q.x * 1.7, q.y * mix(2.6, 6.0, fall)) + 7.3);
-        float nightT = smoothstep(0.46, 0.94, uNight);
-        vec3 deep = mix(vec3(0.025, 0.29, 0.52), vec3(0.02, 0.09, 0.19), nightT);
-        vec3 pale = mix(vec3(0.24, 0.84, 0.83), vec3(0.06, 0.22, 0.36), nightT);
-        // 초원 강과 만나는 하류에서는 강의 차분한 물빛으로 바뀐다.
-        float outlet = smoothstep(-284.0, -256.0, vWorld.x);
-        deep = mix(deep, mix(vec3(0.25, 0.45, 0.50), vec3(0.03, 0.08, 0.15), nightT), outlet);
-        pale = mix(pale, mix(vec3(0.42, 0.62, 0.64), vec3(0.07, 0.16, 0.25), nightT), outlet);
-        vec3 col = mix(pale, deep, smoothstep(0.0, 0.55, edge));
-        col = mix(col, vec3(0.86, 0.55, 0.42), uSunset * 0.28 * (1.0 - nightT));
-        vec3 foam = mix(vec3(0.93, 0.98, 1.0), vec3(0.30, 0.44, 0.62), nightT);
-        float ripple = smoothstep(0.62, 0.86, streak * 0.6 + fine * 0.4);
-        float shore = (1.0 - smoothstep(0.04, 0.16, edge + (fine - 0.5) * 0.12));
-        // 얕은 물의 바닥에 모이는 빛과 물가에서 부서지는 물결.
-        float net = 1.0 - smoothstep(0.0, 0.052, abs(streak - fine * 0.38 - 0.32));
-        float shallow = 1.0 - smoothstep(0.12, 0.87, edge);
-        col += vec3(0.20, 0.43, 0.34) * net * shallow * (1.0 - nightT) * (1.0 - fall);
-        float white = max(ripple * 0.23, shore * (0.57 + 0.43 * streak));
-        white = mix(white, smoothstep(0.32, 0.78, streak * 0.46 + fine * 0.54) + shore * 0.17, fall);
-        col = mix(col, foam, min(1.0, white));
-        if (cascade) {
-          // 큰 흐름이 꺾이는 주름마다 하얀 거품이 길게 따라가고 바닥에 가까울수록 부서진다.
-          float down = vFlow.z - 2.0;
-          float side = vFlow.y;
-          float curl = vn(vec2(q.x * 0.33, side * 5.1));
-          float fold = side * 11.0 + curl * 1.24 + sin(vFlow.x * 0.76) * 0.53;
-          float light = 0.5 + 0.5 * cos(fold);
-          float wash = smoothstep(0.44, 0.79, streak * 0.49 + fine * 0.19 + curl * 0.32);
-          float crestFoam = smoothstep(0.72, 1.0, light) * (0.16 + 0.63 * fine);
-          float breakup = smoothstep(0.34, 0.96, down + (fine - 0.5) * 0.38);
-          col = mix(deep * 0.7, pale, 0.13 + light * 0.41 + 0.27 * curl);
-          col = mix(col, foam, min(1.0, wash * 0.8 + crestFoam + 0.62 * breakup
-            + smoothstep(0.78, 1.0, abs(side)) * (0.14 + 0.48 * fine)));
-        }
-        vec3 V = normalize(cameraPosition - vWorld);
-        vec3 N = normalize(vec3((fine - 0.5) * 0.22, 1.0, (streak - 0.5) * 0.22));
-        float spec = pow(max(0.0, dot(N, normalize(normalize(uSunDir) + V))), 90.0) * (1.0 - fall) * (1.0 - ice);
-        float line = abs(fract(vFlow.x * 1.35 - t * 0.58 + fine * 1.55) - 0.5);
-        float crest = (1.0 - smoothstep(0.01, 0.08, line)) * smoothstep(0.67, 0.92, streak);
-        col = mix(col, foam, crest * (1.0 - fall) * 0.6);
-        float sky = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-        col = mix(col, foam, sky * 0.32 * (1.0 - fall));
-        col += vec3(1.0, 0.95, 0.82) * spec * mix(0.8, 0.25, nightT);
-        // 얼음: 푸른 판에 흰 금이 가고 눈결이 덮인다.
-        float vein = 1.0 - smoothstep(0.0, 0.055, abs(vn(vWorld.xz * 0.55) - 0.5));
-        float powder = smoothstep(0.45, 0.75, vn(vWorld.xz * 0.23 + 4.0));
-        vec3 iceCol = mix(vec3(0.12, 0.53, 0.83), vec3(0.85, 0.97, 1.0), min(1.0, powder * 0.61 + vein * 0.58 + shallow * 0.27 + sky * 0.19 + fall * streak * 0.55));
-        iceCol *= mix(vec3(1.0), vec3(0.20, 0.31, 0.50), nightT);
-        col = mix(col, iceCol, ice);
-        float alpha = smoothstep(0.0, 0.09, edge) * mix(0.90, 0.96, fall) * (1.0 - smoothstep(-247.0, -241.0, vWorld.x));
+        float night = smoothstep(0.46, 0.94, uNight);
+        float dusk = uSunset * (1.0 - night);
+        vec3 foam = mix(mix(vec3(0.91, 0.98, 1.0), vec3(1.0, 0.81, 0.65), dusk), vec3(0.20, 0.33, 0.51), night);
+        vec3 light = mix(mix(vec3(0.94, 1.01, 1.08), vec3(1.06, 0.75, 0.54), dusk), vec3(0.06, 0.11, 0.19), night);
+        vec3 sky = mix(mix(vec3(0.68, 0.90, 1.0), vec3(0.99, 0.65, 0.40), dusk), vec3(0.055, 0.13, 0.26), night);
+        vec3 deep = mix(mix(vec3(0.014, 0.27, 0.40), vec3(0.21, 0.22, 0.31), dusk), vec3(0.012, 0.052, 0.13), night);
+        vec3 shallow = mix(mix(vec3(0.13, 0.53, 0.55), vec3(0.46, 0.37, 0.29), dusk), vec3(0.05, 0.16, 0.24), night);
+
+        // 속도를 정점마다 바꾸면 누적 시간에 비례해 여울의 무늬가 가로줄로 늘어난다.
+        float dist = distance(cameraPosition, vWorld);
+        vec2 current = cascade ? vFlow.xy * vec2(0.32, 2.65) : vFlow.xy;
+        WaterRipples w = waterRipples(current, t * (cascade ? 3.5 : 1.08), dist);
+        vec2 p = vWorld.xz;
+        float shore = 1.0 - vFlow.w + (vnoise(p * 1.4) - 0.5) * 0.09 + w.fleck * 0.025;
+        float shelf = smoothstep(0.02, 0.87, shore);
+        // 하류는 초원의 시냇물과 같은 물빛으로 잇는다.
+        float outlet = smoothstep(-284.0, -254.0, p.x) * (1.0 - night) * (1.0 - dusk);
+        vec3 body = mix(mix(deep, vec3(0.008, 0.20, 0.27), outlet), mix(shallow, vec3(0.10, 0.46, 0.40), outlet), shelf);
+        // 고정 바닥의 미분은 폭포와 물보라 분기 전에 구한다.
+        vec3 col = waterBed(p, w, shore, body, light);
+        float alpha;
         if (spray) {
-          float r = length(vFlow.xy);
           float mist = step(vFlow.z, -1.5);
-          alpha = vFlow.w * (1.0 - smoothstep(mix(0.72, 0.12, mist), 1.0, r)) * mix(0.97, 0.69, mist);
-          col = mix(foam, pale, 0.23 * r);
+          float r = length(vFlow.xy);
+          alpha = vFlow.w * (1.0 - smoothstep(mix(0.40, 0.0, mist), 1.0, r)) * mix(0.94, 0.42, mist);
+          col = mix(foam, shallow, 0.34 * r);
+        } else {
+          vec3 V = normalize(cameraPosition - vWorld);
+          vec3 N = normalize(vec3(-w.tilt.x, 1.0, -w.tilt.y));
+          float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
+          if (cascade) {
+            // 두꺼운 주름 사이로 안쪽의 청록빛이 보이고, 물줄기가 갈라지는 곳에 기포가 생긴다.
+            float down = vFlow.z - 2.0;
+            float side = vFlow.y + w.swell * 0.068;
+            float curl = 0.5 + 0.5 * cos(side * 10.0 + sin(vFlow.x * 0.58) * 0.49);
+            float rim = smoothstep(0.78, 1.0, abs(side));
+            float threads = smoothstep(0.10, 0.74, w.fleck + w.swell * 0.54);
+            float plunge = smoothstep(0.46, 1.0, down + w.swell * 0.15);
+            float air = 0.05 + threads * 0.63 + curl * 0.12 + plunge * 0.21 + rim * 0.18;
+            col = mix(mix(deep, shallow, 0.24 + curl * 0.66), foam, min(0.96, air));
+            alpha = vFlow.w * (0.86 + 0.12 * threads) * (1.0 - rim * (0.64 - 0.31 * threads));
+          } else {
+            float openWater = 1.0 - smoothstep(0.48, 1.02, shore);
+            float spec = pow(max(0.0, dot(N, normalize(normalize(uSunDir) + V))), 78.0);
+            float crest = smoothstep(0.28, 0.70, w.swell) * smoothstep(0.12, 0.67, w.fleck);
+            col *= 1.0 + w.swell * 0.095;
+            col = mix(col, sky, fresnel * mix(0.20, 0.42, openWater));
+            col = mix(col, foam, (spec * 0.63 + crest * 0.12) * openWater);
+            float tumble = smoothstep(0.03, 0.89, vFlow.z + w.swell * 0.22);
+            float wash = waterWash(shore, w);
+            if (tumble > 0.01) {
+              // 여울의 가는 기포는 물살과 나란히 길게 흩어진다.
+              vec2 run = vec2((current.x - t * 1.56) * 0.74, current.y * 7.8 + w.swell * 0.65);
+              float foamLine = vnoise(run);
+              float bubbles = smoothstep(0.41, 0.91, foamLine + w.fleck * 0.19);
+              wash += tumble * (0.08 + bubbles * 0.57);
+            }
+            col = mix(col, foam, min(0.92, wash));
+            alpha = smoothstep(0.0, 0.19, vFlow.w) * mix(0.61, 0.82, openWater);
+            alpha *= 1.0 - smoothstep(-247.0, -241.0, vWorld.x);
+          }
+          if (ice > 0.0) {
+            // 눈이 내리면 흐름과 물보라가 멎고 푸른 얼음 위를 서리와 흰 금이 덮는다.
+            float vein = 1.0 - smoothstep(0.0, 0.055, abs(vnoise(p * 0.55) - 0.5));
+            float powder = smoothstep(0.45, 0.75, vnoise(p * 0.23 + 4.0));
+            float frost = powder * 0.61 + vein * 0.58 + shelf * 0.27 + fresnel * 0.19 + min(1.0, vFlow.z) * (0.5 + w.swell * 0.5) * 0.55;
+            vec3 frozen = mix(vec3(0.12, 0.53, 0.83), vec3(0.85, 0.97, 1.0), min(1.0, frost));
+            col = mix(col, frozen * mix(vec3(1.0), vec3(0.20, 0.31, 0.50), night), ice);
+            alpha = mix(alpha, min(0.96, alpha * 1.22), ice);
+          }
         }
         fragColor = vec4(col, alpha);
         ${GLSL3_TONEMAP_AND_COLORSPACE}

@@ -15,6 +15,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { landmark, mountLandmarkModel, paintedLandmark } from "../landmark-model.js";
 import { preloadTrees, treeMaterials, withTree } from "../region-tree-loader.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
+import meltwater from "./meltwater.json";
 import { PaintedMeshBuilder, transformOf } from "./alpine-geometry.js";
 import {
   alpineHash,
@@ -43,6 +44,7 @@ import {
   ALPINE_BRIDGE_HALF_WIDTH,
   ALPINE_BRIDGE_S,
   ALPINE_OVERLOOK,
+  alpineWaterLevel,
   bridgeToRegion,
   createAlpineTrailHit,
   queryAlpineTrail,
@@ -454,10 +456,47 @@ export function addTrees(root: Group, ctx: RegionStageContext): (frame: RegionFr
   };
 }
 
+/** 블렌더에서 깎은 납작한 강돌(mm)을 못 가장자리와 여울의 낮은 턱에 무리 지어 둔다. */
+function addShoreStones(b: PaintedMeshBuilder, ctx: RegionStageContext): void {
+  const rock = new BufferGeometry();
+  rock.setAttribute("position", new BufferAttribute(Float32Array.from(meltwater.position, (v) => v * 0.001), 3));
+  rock.setIndex(meltwater.index);
+  rock.computeVertexNormals();
+  const wet = new Color(0x425967);
+  const dry = new Color(0xc5baa8);
+  for (const [x, z, radius] of [
+    [69, 26, 0.69], [75, 23.4, 0.52], [80.9, 25.4, 0.72], [83.1, 28.3, 0.59],
+    [67.3, 31.3, 0.68], [67.5, 39.5, 0.79], [73.7, 43.3, 0.42], [81.7, 42.4, 0.75],
+    [86.6, 36.6, 0.57], [87.4, 30.3, 0.65], [86.2, 26.5, 0.48], [91.4, 25.5, 0.56],
+    [91.7, 20.2, 0.46], [96.6, 19.1, 0.45], [96.2, 15.1, 0.64], [100.1, 15.5, 0.53],
+    [101.6, 11.3, 0.49], [106.6, 13.1, 0.38],
+  ] as const) {
+    for (let i = 0; i < 4; i += 1) {
+      const angle = alpineHash(x, z, 41) * 6.28 + i * 2.4;
+      const r = i === 0 ? radius : radius * (0.21 + alpineHash(x, z, i) * 0.43);
+      const offset = i === 0 ? 0 : radius + r * 0.52;
+      const px = x + Math.cos(angle) * offset;
+      const pz = z + Math.sin(angle) * offset;
+      const level = alpineWaterLevel(px, pz);
+      if (level === null) continue;
+      const ground = ctx.groundHeight(px, pz);
+      const center = Math.min(ground + r * 0.18, level + r * 0.04);
+      const frame = transformOf(px, center, pz, angle, r, r * 0.84, r * 0.92);
+      const tint = alpineHash(px, pz, i) * 0.21;
+      b.add(rock, frame, (_x, y, _z, _nx, ny, _nz, out) => {
+        const clear = Math.min(1, Math.max(0, (y - level) * 7 + 0.22));
+        out.copy(wet).lerp(dry, 0.08 + tint + Math.max(0, ny) * 0.18 + clear * 0.51);
+      }, true);
+    }
+  }
+  rock.dispose();
+}
+
 export function addProps(root: Group, ctx: RegionStageContext, solid: Material) {
   const lines = buildFlagLines(ctx);
   mountLandmarkModel(ctx, root, (model) => addFixtures(root, ctx, model, lines));
   const built = new PaintedMeshBuilder();
+  addShoreStones(built, ctx);
   for (const line of lines) {
     for (let i = 0; i < 8; i += 1) built.beam(pointOnLine(line, i / 8), pointOnLine(line, (i + 1) / 8), 0.025, ROPE);
   }
