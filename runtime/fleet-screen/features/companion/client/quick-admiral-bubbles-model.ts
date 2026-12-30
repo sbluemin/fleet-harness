@@ -2,6 +2,7 @@ import type { AdmiralAnswerFix, AdmiralLineState, AdmiralTranscriptEntry } from 
 
 import { staleAnswerSeqs } from "../../admiral/client/admiral-answers.js";
 import { byUrgency, pastLineState, type AdmiralLineLookup } from "../../admiral/client/admiral-lines.js";
+import type { ConversationReportObjectiveState } from "../../execution/shared/conversation/types.js";
 import type { AdmiralLiveStream } from "../../admiral/client/admiral-state.js";
 import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
 
@@ -40,6 +41,8 @@ export interface QuickAdmiralLine {
   readonly emoji?: string;
   readonly state?: AdmiralLineState | undefined;
   readonly past?: AdmiralLineState | undefined;
+  /** 사령관이 그 턴에 목표에 한 일. 사령관 채팅의 목표 줄과 같은 낱말로 보인다. */
+  readonly goalState?: ConversationReportObjectiveState | undefined;
 }
 
 export interface QuickAdmiralBubbleMessage {
