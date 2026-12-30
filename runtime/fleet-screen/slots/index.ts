@@ -101,8 +101,8 @@ export interface ServerEventStream {
    * protocol C->S allowlist validation are transmitted.
    */
   sendPresence?(frame: PresenceClientFrame): boolean;
-  /** Offer this window for an agent to use, on the same socket. False while the socket is not open. */
-  offerConsoleWindow?(report: ConsoleUseWindowReport): boolean;
+  /** Offer this window for an agent to use, on the same socket. Null takes it back. False while the socket is not open. */
+  offerConsoleWindow?(report: ConsoleUseWindowReport | null): boolean;
   readonly state: SlotValue<"connecting" | "open" | "closed">;
   close(): void;
 }

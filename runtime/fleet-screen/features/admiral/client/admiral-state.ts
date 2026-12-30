@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { currentActor } from "../../../connection/actor.js";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
@@ -411,7 +412,8 @@ function scheduleAutoSettleIfComplete(admiral: AdmiralBucket, state: AdmiralStat
   admiral.autoSettleTimer = setTimeout(() => {
     admiral.autoSettleTimer = null;
     if (canSettleResponse(admiral.snapshot.state)) {
-      void acknowledge(admiral);
+      // 에이전트가 연 화면은 사람이 본 것이 아니다.
+      if (currentActor() === "person") void acknowledge(admiral);
     }
   }, 6500);
 }

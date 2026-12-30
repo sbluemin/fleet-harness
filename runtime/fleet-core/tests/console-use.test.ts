@@ -117,6 +117,10 @@ describe("one cursor for the fleet", () => {
     older.window.report({ usedAt: Date.now() - 60_000, visible: true });
     await control.run(asking("bori", turn()));
     expect([older.runs().length, newer.runs().length]).toEqual([0, 1]);
+    // It went to look at another fleet.
+    newer.window.report(null);
+    await control.run(asking("bori", turn()));
+    expect([older.runs().length, newer.runs().length]).toEqual([1, 1]);
     silent.detach();
     newer.window.detach();
   });

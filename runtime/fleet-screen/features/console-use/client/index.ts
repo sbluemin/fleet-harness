@@ -23,11 +23,12 @@ export interface ConsoleUseDeps {
     request(path: string, init?: RequestInit): Promise<Response>;
     on(event: string, listener: (payload: unknown) => void): () => void;
     onOpen(listener: () => void): () => void;
-    offer(report: ConsoleUseWindowReport): boolean;
+    /** Null takes the window back. */
+    offer(report: ConsoleUseWindowReport | null): boolean;
   };
   readonly reveal?: () => Promise<void>;
-  /** A window that is not always the Console: it can stand as a small input or be put away. */
-  readonly form?: { isConsole(): boolean; subscribe(listener: () => void): () => void };
+  /** `away`: put away or standing as a small input, and it can come back. `elsewhere`: it shows another fleet, which these agents must not touch. */
+  readonly standing: { get(): "console" | "away" | "elsewhere"; subscribe(listener: () => void): () => void };
   readonly machines: (caller: ConsoleUseCaller) => ReturnType<RunDeps["machines"]>;
   readonly words: (caller: ConsoleUseCaller) => CursorWords;
 }
@@ -38,7 +39,7 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
   const view = screen.defaultView!;
   let usedAt = screen.hasFocus() ? Date.now() : 0;
   let reportedAt = 0;
-  let shown = false;
+  let told = "";
   let pressedAt = -Infinity;
   let caller: ConsoleUseCaller | null = null;
   let control: string | null = null;
@@ -46,11 +47,11 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
   let turn: Promise<void> = Promise.resolve();
   let disposed = false;
 
-  const isShown = () => !screen.hidden && deps.form?.isConsole() !== false;
+  const isShown = () => !screen.hidden && deps.standing.get() === "console";
   const report = () => {
     reportedAt = Date.now();
-    shown = isShown();
-    home.offer({ usedAt, visible: isShown() });
+    told = `${deps.standing.get()} ${isShown()}`;
+    home.offer(deps.standing.get() === "elsewhere" ? null : { usedAt, visible: isShown() });
   };
   const used = () => {
     usedAt = Date.now();
@@ -106,7 +107,11 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
 
   const offs = [
     deps.popups.subscribe(follow),
-    ...(deps.form ? [deps.form.subscribe(() => { if (shown !== isShown()) report(); })] : []),
+    deps.standing.subscribe(() => {
+      if (told === `${deps.standing.get()} ${isShown()}`) return;
+      if (deps.standing.get() === "elsewhere") end();
+      report();
+    }),
     home.onOpen(report),
     home.on(CONSOLE_USE_RUN_EVENT, (payload) => {
       const run = payload as ConsoleUseRun;
@@ -123,7 +128,8 @@ export function startConsoleUse(deps: ConsoleUseDeps): () => void {
             for (const until = Date.now() + REVEAL_MS; !isShown() && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
           }
           cursor.show(deps.words(run.caller));
-          outcome = await runner.run(run.steps, mine.stop.signal);
+          if (deps.standing.get() === "elsewhere") mine.stop.abort();
+          outcome = mine.stop.signal.aborted ? { done: 0, error: { code: "userStopped" }, view: null } : await runner.run(run.steps, mine.stop.signal);
         } catch (error) {
           console.error("Console Use step failed", error);
           outcome = { done: 0, error: { code: "notFound" }, view: null };

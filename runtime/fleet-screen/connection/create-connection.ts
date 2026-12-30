@@ -1309,10 +1309,10 @@ export const createConnection: CreateConnection = (
           return false;
         }
       },
-      offerConsoleWindow({ usedAt, visible }): boolean {
+      offerConsoleWindow(report): boolean {
         if (disposed || subscriber.closed || eventsSocket === null || eventsSocket.readyState !== 1) return false;
         try {
-          eventsSocket.send(encodeConsoleEventFrame(CONSOLE_USE_WINDOW_FRAME, { usedAt, visible }));
+          eventsSocket.send(encodeConsoleEventFrame(CONSOLE_USE_WINDOW_FRAME, report));
           return true;
         } catch { return false; }
       },

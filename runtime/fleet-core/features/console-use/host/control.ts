@@ -24,7 +24,7 @@ const outcomeSchema = z.object({
     }).strict()).max(5_000),
   }).strict().nullable(),
 }).strict();
-const windowSchema = z.object({ usedAt: z.number().finite(), visible: z.boolean() });
+const windowSchema = z.object({ usedAt: z.number().finite(), visible: z.boolean() }).nullable();
 
 export interface ConsoleUseRequest {
   /** Who is asking. The same key keeps the screen between calls. */
@@ -112,7 +112,7 @@ export function createConsoleUseControl() {
   const latest = (rows: readonly Window[]) => rows.reduce<Window | null>((best, row) => !best || row.report!.usedAt > best.report!.usedAt ? row : best, null);
   /** The window keeps the whole turn. A hidden one is used only when no other is in sight, and shows itself first. */
   const open = (held: Control): Window | null => {
-    if (held.window && windows.has(held.window)) return held.window;
+    if (held.window?.report && windows.has(held.window)) return held.window;
     const reported = [...windows].filter((row) => row.report);
     return held.window = latest(reported.filter((row) => row.report!.visible)) ?? latest(reported);
   };
@@ -165,7 +165,7 @@ export function createConsoleUseControl() {
           const parsed = windowSchema.safeParse(raw);
           if (!parsed.success) return;
           // A clock ahead of this one must not keep a window first forever.
-          window.report = { ...parsed.data, usedAt: Math.min(parsed.data.usedAt, Date.now()) };
+          window.report = parsed.data && { ...parsed.data, usedAt: Math.min(parsed.data.usedAt, Date.now()) };
           changed();
         },
         detach() {

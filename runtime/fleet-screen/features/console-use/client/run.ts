@@ -109,6 +109,8 @@ export function createRunner(deps: RunDeps) {
     const first = pointOn(element, await bringIntoView(element, signal));
     if (!first) throw new StepError("covered");
     await deps.cursor.moveTo(doc, first.x, first.y, signal);
+    // The person may have taken the screen while the cursor was on its way.
+    if (!await deps.personQuiet(signal)) throw new StepError("userBusy");
     if (signal.aborted) return;
     // The screen may have changed on the way. What is there now is what gets pressed.
     if (!element.isConnected) throw new StepError("notFound");

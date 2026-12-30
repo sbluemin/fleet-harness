@@ -480,7 +480,7 @@ export function subscribeServerConsoleReconnect(store: ServerStore, listener: Re
 }
 
 /** 이미 열린 스트림으로 이 창을 에이전트에게 낸다. 아직 열리지 않았으면 false. */
-export function offerConsoleWindow(store: ServerStore, report: ConsoleUseWindowReport): boolean {
+export function offerConsoleWindow(store: ServerStore, report: ConsoleUseWindowReport | null): boolean {
   return getOrCreateController(store).activeStream?.offerConsoleWindow?.(report) ?? false;
 }
 
