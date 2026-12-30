@@ -101,6 +101,7 @@ function regionStageContext(ctx: SceneContext, { placement }: ActiveRegion): Reg
       uSunset: meadowSunsetUniform,
       uAtmoColor: meadowAtmoColorUniform,
     },
+    gravelTile: ctx.core.textures.gravelTile,
     assets: assetRegistry,
     groundHeight: (lx, lz) => getTerrainBaseHeight(ctx, placement.x + lx, placement.z + lz),
     isReducedMotion: () => options?.isReducedMotion?.() ?? false,

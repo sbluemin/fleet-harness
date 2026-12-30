@@ -70,7 +70,7 @@ function createFar(ctx: RegionStageContext): RegionStage {
   const rock = createRockMaterial(ctx.uniforms);
   root.add(rockMesh(buildFarCliffGeometry(ctx.groundHeight), rock.material, true));
   mountKit(ctx, root, true, (kit) => root.add(rockMesh(buildLandmarkRockGeometry(kit, ctx.groundHeight), rock.material, true)));
-  const water = createWaterMaterial(ctx.uniforms, ctx.placement.x, ctx.placement.z);
+  const water = createWaterMaterial(ctx);
   root.add(new Mesh(buildFallsGeometry(), water.material));
   return {
     root,
@@ -96,8 +96,8 @@ function createNear(ctx: RegionStageContext): RegionStage {
   const bridge = createBridgeMaterial(ctx.materials.woodLight);
   root.add(rockMesh(buildBridgeGeometry(), bridge.material, true));
   root.add(buildDressing(ctx));
-  const water = createWaterMaterial(ctx.uniforms, ctx.placement.x, ctx.placement.z);
-  const river = new Mesh(buildRiverGeometry(), water.material);
+  const water = createWaterMaterial(ctx);
+  const river = new Mesh(buildRiverGeometry(ctx.groundHeight), water.material);
   // 폭포(원경)보다 먼저 그려 물보라가 폭포 뒤로 비치지 않게 한다.
   river.renderOrder = -1;
   root.add(river);
