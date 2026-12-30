@@ -118,8 +118,12 @@ export function usePaletteResults(text: string, admiral: string, onManage: (serv
         id: item.id, title: item.label, activate: () => openSettingsSurface(item.id),
       })));
     }
-    if (settings.length) groups.push({ panelId: "palette-settings", panelTitle: ko ? "설정" : "Settings", results: settings });
     const needle = query.toLowerCase().replace(/\s/g, "");
+    if (settings.length) {
+      // 이름을 그대로 적은 설정은 머신 이름에 걸린 결과보다 앞선다(「컴퓨터 사용」과 「이 컴퓨터」).
+      const named = settings.some(({ title }) => title.toLowerCase().replace(/\s/g, "") === needle);
+      groups[named ? "unshift" : "push"]({ panelId: "palette-settings", panelTitle: ko ? "설정" : "Settings", results: settings });
+    }
     const archived: PaletteResult[] = [];
     for (const { server, snapshot } of archives) {
       if (!open.has(server.id)) continue;

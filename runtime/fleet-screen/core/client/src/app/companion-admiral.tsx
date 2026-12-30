@@ -156,6 +156,8 @@ function readAdmiralFace({ state }: ReturnType<typeof useAdmiralSettled>): Admir
 
 /** 창마다 마지막으로 따른 플로우 요청의 번호. */
 const followedRequests = new WeakMap<ScreenWindowHost, number>();
+/** 창(페이지 안의 채팅이면 함대)이 마지막으로 입력창에 초점을 준 요청. 끊긴 머신의 카드에 다녀오면 채팅이 새로 서므로 밖에 둔다. */
+const composedRequests = new WeakMap<object, number>();
 
 /** 플로우에서 돌아갈 대화. */
 interface WayBack { readonly name: string; readonly go: () => void }
@@ -467,14 +469,20 @@ function CompanionAdmiralStageContent({
     return () => { cancelled = true; };
   }, [language, onTalk, planNonce, ready]);
 
+  // 한 번 따른 요청은 채팅이 다른 화면 뒤에서 다시 나와도 되풀이하지 않는다. 되풀이하면 새로 고른 상대 대신 제독이 열린다.
+  const composerOwner = windowHost ?? server;
   useEffect(() => {
     if (!ready) return;
-    if (composerNonce) focusAdmiralComposer();
+    if (composerNonce) {
+      if (composedRequests.get(composerOwner) === composerNonce) return;
+      composedRequests.set(composerOwner, composerNonce);
+      focusAdmiralComposer();
+    }
     // 입력창은 전에 초점을 받은 적이 있으면 뜨면서 다시 초점을 갖는다. 소식으로 고른 카드에서 빼앗지 않게 한다.
     else if (!planNonce && document.activeElement?.matches('[data-testid="admiral-composer-input"]')) {
       (document.activeElement as HTMLElement).blur();
     }
-  }, [askNonce, composerNonce, planNonce, ready]);
+  }, [askNonce, composerNonce, composerOwner, planNonce, ready]);
 
   useEffect(() => {
     if (!ready || !composerNonce || !askNonce) return undefined;

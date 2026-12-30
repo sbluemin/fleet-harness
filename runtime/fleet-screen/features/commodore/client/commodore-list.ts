@@ -135,13 +135,18 @@ export const readFleetCommodores = (): readonly ConsoleCommodoreSummary[] => lis
 export function serverOfCommodore(commodoreId: string): ServerStore | null {
   const machines = getFleetMachines();
   return machines.find((server) => readCommodoreList(server).some((row) => row.commodoreId === commodoreId))
-    ?? machines.find((server) => { const bucket = buckets.of(server); return !bucket.loaded && bucket.rosterIds.includes(commodoreId); })
+    ?? machines.find((server) => { const bucket = buckets.of(server); return (!bucket.loaded || bucket.failed) && bucket.rosterIds.includes(commodoreId); })
     ?? null;
 }
 
 /** 목록을 읽지 못한 머신에 사는 사령관. 명부로만 아는 사령관도 제 머신을 찾게 한다. */
 export function noteRosterCommodores(server: ServerStore, commodoreIds: readonly string[]): void {
   buckets.of(server).rosterIds = commodoreIds;
+}
+
+/** 마지막 읽기가 실패했다. */
+export function commodoreListFailed(server: ServerStore | null): boolean {
+  return selectFailed(buckets.of(server));
 }
 
 export function commodoreListLoaded(server: ServerStore | null): boolean {

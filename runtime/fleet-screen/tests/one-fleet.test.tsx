@@ -12,6 +12,10 @@ import { serverOfCommodore } from "../features/commodore/client/commodore-list.j
 import { readFleetTaskforces } from "../features/commodore/client/taskforce/fleet-taskforces.js";
 import { fillGroupComposerDraft } from "../features/execution/client/agent/chat/group/group-composer.js";
 import { FRESH_SURFACE_ID } from "../features/objectives/client/surface-ids.js";
+import { ADMIRAL_TALK_AWAY, stepAdmiralTalk } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
+import { mountScreen } from "../index.js";
+import type { CompanionChatTarget } from "../slots/index.js";
+import { openModelsPage } from "../features/models/client/models-page-nav.js";
 import { openCommanderConversation } from "../features/objectives/client/commanders/commander-navigation.js";
 import { setGlobalSettingsField } from "../features/settings/client/global-settings-store.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
@@ -35,6 +39,9 @@ interface Seed {
   /** Its one conversation is an ordinary chat, not a goal on the board. */
   readonly plainChat?: boolean;
   readonly boardReady?: Promise<void>;
+  readonly admiral?: boolean;
+  /** Its line is still down when the screen starts. */
+  readonly late?: boolean;
 }
 
 /** Every id a machine owns starts with its own digit, so one search finds any id that reached the wrong machine. */
@@ -59,6 +66,8 @@ interface Machine {
   releaseUploads(): void;
   /** The next message arrives, but its reply is lost on the way back. */
   loseNextReply: boolean;
+  /** Nothing gets through. */
+  unreachable: boolean;
 }
 
 function makeMachine(seed: Seed): Machine {
@@ -87,7 +96,9 @@ function makeMachine(seed: Seed): Machine {
   let uploads = 0;
 
   const answers: Readonly<Record<string, () => unknown>> = {
-    "/api/v1/settings/global": () => ({ consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: ["commissioning", "taskforce"], theme: seed.theme ?? "dark", language: "en", experiments: { commodore: true, taskforce: true } }),
+    "/api/v1/settings/global": () => ({ consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: ["commissioning", "taskforce"], theme: seed.theme ?? "dark", language: "en", experiments: { commodore: true, taskforce: true, admiral: seed.admiral === true } }),
+    "/api/v1/admiral/state": () => ({ enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} }, tasks: [], routines: [], delegations: [], activity: [], commodores: [] }),
+    "/api/v1/admiral/transcript": () => ({ entries: [], clearedThrough: 0, hasMore: false }),
     "/api/v1/commodore/list": () => ({ commodores: [{ commodoreId, alias: `${seed.name} Commodore`, theaters, run: { phase: "idle", totals: { actions: 0 } }, openAskCount: asks.length }], order: [commodoreId], layout: { sections: [], unsectioned: [commodoreId] } }),
     "/api/v1/commodore/state": view,
     "/api/v1/commodore/roster": () => ({ v: 1, more: 0, sections: [], commodores: [{ id: commodoreId, name: `${seed.name} Commodore`, run: "quiet", preview: `${seed.name} is ready`, look: { base: 1, tone: "teal" }, commanders: [] }] }),
@@ -110,10 +121,11 @@ function makeMachine(seed: Seed): Machine {
     "/api/v1/updates/release-notes": () => ({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }),
   };
   const connection = createFakeServerConnection({
-    id: seed.id, kind: seed.kind, accessPath: seed.accessPath, label: seed.label, status: "open",
+    id: seed.id, kind: seed.kind, accessPath: seed.accessPath, label: seed.label, status: seed.late ? "reconnecting" : "open",
     onRequest: (path, init) => {
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? init.body : "";
+      if (machine.unreachable) return json({ error: "upstream_unreachable" }, 502);
       sent.push({ method, path, body });
       if (path === "/api/v1/settings/global" && method === "PUT") return json({ state: { ...answers[path]!() as object, ...JSON.parse(body) as object } });
       if (path === "/api/v1/agent/attachments" && method === "POST") {
@@ -134,7 +146,7 @@ function makeMachine(seed: Seed): Machine {
     },
   });
   const machine: Machine = {
-    seed, connection, sent, holdUploads: false, loseNextReply: false,
+    seed, connection, sent, holdUploads: false, loseNextReply: false, unreachable: seed.late === true,
     releaseUploads() { machine.holdUploads = false; for (const release of waiting.splice(0)) release(); },
   };
   return machine;
@@ -235,7 +247,9 @@ function stubJsdomEnv() {
 describe("one fleet over several machines (real App)", () => {
   let root: HTMLDivElement;
   let mounted: ScreenTestMount | null = null;
+  let unmount: (() => void) | null = null;
   let restoreDom: () => void;
+  let talkTarget: CompanionChatTarget | null = null;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -249,8 +263,10 @@ describe("one fleet over several machines (real App)", () => {
   });
 
   afterEach(() => {
-    act(() => mounted?.unmount());
+    act(() => unmount?.());
+    unmount = null;
     mounted = null;
+    talkTarget = null;
     root.remove();
     restoreDom();
     resetRegisteredServerBootHooksForTest();
@@ -271,7 +287,10 @@ describe("one fleet over several machines (real App)", () => {
       connections: machines.map(({ connection }) => connection), home: machines[0]!.connection,
       withWindow: true, withManage: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
     });
-    act(() => { mounted = mountScreenForTest(root, slots); });
+    act(() => { 
+      if (talkTarget) unmount = mountScreen(root, slots, { initialTarget: talkTarget, onTalk: () => {} }).unmount;
+      else { mounted = mountScreenForTest(root, slots); unmount = mounted.unmount; }
+    });
     await flush(600);
     return machines;
   }
@@ -378,6 +397,38 @@ describe("one fleet over several machines (real App)", () => {
     expect(recovery()).toBeNull();
     await say(BOX, "box goes on");
     expect(bodies(box, "/api/v1/commodore/message")).toMatchObject([{ text: "box goes on" }]);
+  });
+
+  it("opens a Commodore whose machine only came up after the screen did", async () => {
+    const [home, box] = await open(HOME, { ...BOX, late: true }) as [Machine, Machine];
+    await openCommodore(HOME);
+    box.unreachable = false;
+    resume(box);
+    await flush(1_000);
+    await openCommodore(BOX);
+    expect(root.textContent).toContain("Dawn said hello");
+    await say(BOX, "hello at last");
+    expect(bodies(box, "/api/v1/commodore/message")).toMatchObject([{ text: "hello at last" }]);
+    expectNoCrossing(home, box);
+  });
+
+  it("opens the picked Commodore, not the Admiral, from the Models screen and from a stopped machine's card", async () => {
+    // The window opened its chat to type in, as the desktop app does.
+    await import("../core/client/src/app/screen-window-frame.js");
+    talkTarget = { connectionId: HOME.id, card: { x: 0, y: 0, width: 460, height: 620 }, talk: stepAdmiralTalk(ADMIRAL_TALK_AWAY, { type: "chat" }) };
+    const [, box] = await open({ ...HOME, admiral: true }, BOX) as [Machine, Machine];
+    const partner = () => root.querySelector('[data-testid="companion-partner-avatar"]')?.getAttribute("aria-label");
+    for (const seed of [BOX, HOME]) {
+      act(() => { openModelsPage(); });
+      await flush();
+      await openCommodore(seed);
+      expect(partner()).toContain(`${seed.name} Commodore`);
+    }
+    await openCommodore(BOX);
+    act(() => { box.connection.status.set("closed"); });
+    await flush();
+    await openCommodore(HOME);
+    expect(partner()).toContain("Harbor Commodore");
   });
 
   it("keeps each machine's words and images while the person moves between conversations, and finishes an upload where it began", async () => {

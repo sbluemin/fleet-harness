@@ -1,6 +1,6 @@
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import { failGlobalSettingsLoad, hydrateGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
-import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { commodoreListFailed, refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { onEveryMachine } from "../runtime/fleet.js";
 import { getServerBootState, isServerBootAuthorized, markServerSettingsBooted, resetServerBootState, runServerBootHooks } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
@@ -15,6 +15,13 @@ const booted = new WeakSet<ServerStore>();
 function bootMachine(store: ServerStore): () => void {
   const abort = new AbortController();
   let settingsRequested = false;
+  /** 연결이 서기 전의 첫 읽기가 실패했다. 열리면 놓친 것을 모두 다시 읽는다. */
+  let missedBoot = false;
+  const recoverBoot = (): void => {
+    if (!missedBoot || store.connection.status.get() !== "open") return;
+    missedBoot = false;
+    catchUpServer(store);
+  };
 
   const loadSettings = (): void => {
     if (settingsRequested || getServerBootState(store).settingsBooted) return;
@@ -42,7 +49,11 @@ function bootMachine(store: ServerStore): () => void {
     if (!isServerBootAuthorized(store)) return;
     if (!booted.has(store)) {
       booted.add(store);
-      void refreshCommodoreList(store).catch(() => undefined);
+      void refreshCommodoreList(store).then(() => {
+        if (abort.signal.aborted || !commodoreListFailed(store)) return;
+        missedBoot = true;
+        recoverBoot();
+      });
     }
     const snapshots = startBootSnapshots(store);
     if (!snapshots.objectiveRecordsHydrated) {
@@ -57,6 +68,7 @@ function bootMachine(store: ServerStore): () => void {
     runServerBootHooks(store);
     // 첫 설정은 서버가 열린 뒤에 읽는다.
     if (status === "open") loadSettings();
+    recoverBoot();
   };
 
   if (booted.has(store)) catchUpServer(store);
