@@ -8,7 +8,6 @@ import type { RailEntryDescriptor } from "../../workbench/shared/rail.js";
 import { isCommodoreConversationOpen } from "../../commodore/client/commodore-conversation-nav.js";
 import { installCommodoreHost, isCommodoreConversationActive, subscribeCommodoreConversationActive } from "./board-commodore.js";
 import { objectivesClusterSource } from "./clusters.js";
-import { installLaunchRoster } from "./launch-control.js";
 import { connectFreshConversation, connectFreshWorldObjective, freshConversationSurface, goToObjective } from "./fresh-conversation.js";
 import { getT } from "./i18n/index.js";
 import { objectiveMobileConversationTabs } from "./head-tabs.js";
@@ -114,9 +113,7 @@ export function createObjectivesClient(commodore: CommodoreClientHost) {
       // 시작 전 목표의 시작 화면도 같은 능력으로 가운데 칸에 선다.
       const disposeFresh = connectFreshConversation(ctx.conversation);
       const disposeWorldObjective = connectFreshWorldObjective(ctx.worldObjective);
-      // 지휘관·구성원 메뉴는 Console 모델 로스터를 구독한다.
-      const disposeRoster = installLaunchRoster(ctx.models);
-      return () => { resetEvidenceViewer(); disposeRoster(); disposeWorldObjective(); disposeFresh(); disposeCommodore(); dispose(); };
+      return () => { resetEvidenceViewer(); disposeWorldObjective(); disposeFresh(); disposeCommodore(); dispose(); };
 
   };
   const surface: ClientFeatureDescriptor = {

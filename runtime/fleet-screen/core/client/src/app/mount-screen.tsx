@@ -862,7 +862,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots, windowState: 
         return;
       }
       if (screen?.surface === "models") {
-        openModelsPage(screen.section);
+        openModelsPage(screen.section, targetServer);
         return;
       }
       if (objectiveId || commodoreId) {

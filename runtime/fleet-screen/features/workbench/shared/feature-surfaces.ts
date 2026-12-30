@@ -8,7 +8,6 @@ import type { RailEntryDescriptor, RailPanelDescriptor } from "./rail.js";
 import type { NotificationKindDescriptor } from "../../execution/shared/notifications.js";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 import type { LaunchContext, ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
-import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
 import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
 import type { ConversationSurfaceDescriptor } from "./conversation-surfaces.js";
 import type { ArchiveSectionDescriptor } from "../../execution/shared/archive-surfaces.js";
@@ -110,22 +109,6 @@ export interface ClientFeatureDescriptor {
    * Plugins without resumable sessions omit it; the host falls back to focusing the Objective.
    */
   readonly resumeObjective?: (objectiveId: string) => void | Promise<void>;
-  /**
-   * 지금 행선지가 될 수 있는 비-Objective 대상들. 덱이 열릴 때마다 다시 읽히므로 설정으로
-   * 켜고 끈 결과가 그대로 반영된다 — 정적 배열로 두면 로스터가 마운트 시점에 굳는다.
-   * 이 함수와 `messageMentionTarget`을 **함께** 선언한 플러그인의 대상만 덱에 오른다.
-   */
-  readonly mentionTargets?: () => readonly MentionTargetDescriptor[];
-  /** 근무표·로케일·권한이 바뀌면 호스트가 목록과 선택 좌표를 다시 읽는다. */
-  readonly subscribeMentionTargets?: (listener: () => void) => () => void;
-  /**
-   * Host→plugin request to deliver user text to a non-Objective mention target.
-   * `targetId` is the plugin-local `MentionTargetDescriptor.id`. Attachments are not
-   * forwarded — the host refuses that combination before calling. Rejects with an Error
-   * whose `message` is the server rejection code when one is available.
-   * 답은 플러그인이 자기 표면에서 보여 준다 — 세션은 계속 플러그인이 소유하며, 컴포저 마운트나 이 전달 promise의 수명에 매이지 않는다.
-   */
-  readonly messageMentionTarget?: (targetId: string, text: string) => Promise<void>;
   readonly renderLaunchIcon?: (kind: ObjectiveLaunchKind) => ReactNode;
   /**
    * @deprecated 모델 선택지는 이제 코어의 모델 로스터(`ctx.models`) 하나가 소유한다. 호스트는 이 값을 더 읽지 않는다.

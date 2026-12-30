@@ -3,7 +3,6 @@ import type { ClientAgentChatCapability } from "../../execution/shared/chat-rend
 import type { ClientRailCapability } from "../../workbench/shared/navigation-ports.js";
 import type { ClientNavigateCapability } from "../../workbench/shared/navigation.js";
 import type { ClientTheaterInboxCapability } from "../shared/theater-inbox.js";
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientComposerCapability } from "../../execution/shared/composer-ports.js";
 import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import type { ClientConsoleStateCapability } from "../../workbench/shared/console-state.js";
@@ -14,7 +13,6 @@ import type { ClientObjectiveRecordsCapability } from "../../execution/shared/cl
 export interface CommodoreClientDeps {
   readonly chat: ClientAgentChatCapability;
   readonly rail: ClientRailCapability;
-  readonly api: ClientApiCapability;
   readonly consoleEvents: ClientConsoleEventsCapability;
   readonly consoleState: ClientConsoleStateCapability;
   readonly experiments: ClientExperimentsCapability;

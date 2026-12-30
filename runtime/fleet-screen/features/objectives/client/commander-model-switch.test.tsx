@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { installLaunchRoster } from "./launch-control.js";
+import { bindFleetForTest } from "../../../core/client/src/runtime/fleet.js";
+import { createFakeDeviceStorage, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { loadModelRoster } from "../../models/client/model-roster-store.js";
 import { getT } from "./i18n/index.js";
 import { MemberRoster } from "./member-roster.js";
 
@@ -35,12 +39,16 @@ function objectiveWith(commander: Objective["commander"]): Objective {
 describe("Commander model switch in objective details", () => {
   let host: HTMLDivElement;
   let root: Root;
-  let uninstallRoster: () => void;
+  let release: () => void;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     HTMLElement.prototype.scrollIntoView = () => {};
-    uninstallRoster = installLaunchRoster({ read: () => ROSTER, load: async () => ROSTER, subscribe: () => () => {}, refresh: () => {} });
+    const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
+    const server = createServerStore({ connection: createFakeServerConnection({ onRequest: () => Response.json({ roster: ROSTER }) }), screenStorage: storage });
+    const unbind = bindFleetForTest(server);
+    release = () => { unbind(); server.dispose(); storage.dispose(); };
+    await loadModelRoster("launch", server);
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -48,7 +56,7 @@ describe("Commander model switch in objective details", () => {
 
   afterEach(() => {
     act(() => root.unmount());
-    uninstallRoster();
+    release();
     host.remove();
     vi.unstubAllGlobals();
   });

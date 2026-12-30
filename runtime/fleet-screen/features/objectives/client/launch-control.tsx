@@ -8,8 +8,7 @@ import { roleGuide, type RoleGuide } from "../../commodore/client/commodore-inte
 import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "../../commodore/client/commodore-glyphs.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
-import { useModelRoster } from "../../models/client/use-model-roster.js";
+import { useModelRoster } from "../../models/client/model-roster-store.js";
 
 import { memberRunState } from "./member-run-state.js";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
@@ -27,31 +26,31 @@ const DEFAULT_LAUNCH = COMMANDER_PRESET;
 export interface LaunchGroup { readonly provider: LaunchProviderGlyphId | null; readonly caption: string; readonly rows: readonly ObjectiveLaunchVariantRow[] }
 
 /**
- * 지휘관·구성원 메뉴의 원천 — Console 모델 로스터(`launch` 대상). 코어 캐시 하나를 구독하므로 Settings › Model catalog에서
- * 모델을 켜고 끄면(다른 탭·기기 포함) 열려 있는 메뉴도 곧 다시 그린다. 플러그인이 설치될 때 능력을 받는다.
+ * 지휘관·구성원 메뉴의 원천 — Console 모델 로스터(`launch` 대상). 그 목표가 사는 머신의 캐시를 구독하므로 Settings › Model catalog에서
+ * 모델을 켜고 끄면(다른 탭·기기 포함) 열려 있는 메뉴도 곧 다시 그린다.
  */
-let models: ClientModelsCapability | null = null;
-/** 마지막으로 투영한 띠 — 리액트 밖의 이름 조회(modelFullName)가 쓴다. */
-let lastGroups: readonly LaunchGroup[] = [];
-let lastRoster: ModelRoster | null = null;
-
-export function installLaunchRoster(capability: ClientModelsCapability): () => void {
-  models = capability;
-  return () => { if (models === capability) models = null; };
-}
+/** 머신마다 로스터가 따로라 로스터 하나에 띠 하나를 붙여 둔다. */
+const groupsByRoster = new WeakMap<ModelRoster, readonly LaunchGroup[]>();
+const NO_GROUPS: readonly LaunchGroup[] = [];
+/** 마지막으로 투영한 띠 — 리액트 밖의 이름 조회(modelFullName)가 쓴다. 이름은 어느 머신에서나 같다. */
+let lastGroups: readonly LaunchGroup[] = NO_GROUPS;
 
 function toLaunchGroups(roster: ModelRoster | null): readonly LaunchGroup[] {
-  if (roster === lastRoster) return lastGroups;
-  lastRoster = roster;
-  lastGroups = (roster ?? []).map((group) => {
-    const provider = launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(group.rows[0]?.launch.model);
-    return { provider, caption: provider ? launchProviderCaption(provider) : group.label, rows: group.rows };
-  });
-  return lastGroups;
+  if (!roster) return NO_GROUPS;
+  let groups = groupsByRoster.get(roster);
+  if (!groups) {
+    groups = roster.map((group) => {
+      const provider = launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(group.rows[0]?.launch.model);
+      return { provider, caption: provider ? launchProviderCaption(provider) : group.label, rows: group.rows };
+    });
+    groupsByRoster.set(roster, groups);
+  }
+  lastGroups = groups;
+  return groups;
 }
 
 export function useLaunchGroups(): readonly LaunchGroup[] {
-  return toLaunchGroups(useModelRoster(models, "launch"));
+  return toLaunchGroups(useModelRoster("launch"));
 }
 export const useLaunchRows = (): readonly ObjectiveLaunchVariantRow[] => useLaunchGroups().flatMap((group) => group.rows);
 
@@ -170,7 +169,7 @@ interface LaunchControlProps {
 
 /** 선택기의 로스터 — 아직 읽기 전이면 null(메뉴가 「읽는 중」을 보인다). */
 function useLaunchRoster(): ModelRoster | null {
-  return useModelRoster(models, "launch");
+  return useModelRoster("launch");
 }
 
 export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, head, popover, guide = null, extras, reconfirm = false }: LaunchControlProps) {

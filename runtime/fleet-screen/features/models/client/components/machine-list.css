@@ -10,7 +10,7 @@
 
 .machine-stage-scroll.has-machines { display: flex; align-items: flex-start; justify-content: center; }
 .has-machines > .machine-stage-main { flex: 0 1 calc(1040px + var(--space-5) * 2); }
-.machine-stage-side { position: sticky; top: var(--machine-stage-top); box-sizing: border-box; flex: none; width: 216px; padding: 0 8px 0 max(14px, env(safe-area-inset-left)); }
+.machine-stage-side { position: sticky; top: 0; box-sizing: border-box; flex: none; width: 216px; padding: 0 8px 0 max(14px, env(safe-area-inset-left)); }
 .machine-stage-side > .machine-stage-title { padding: 0 6px 14px; }
 
 .machine-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
