@@ -134,6 +134,7 @@ void main() {
   vec3 col = mix(mix(day, dusk, uSunset * 0.82), dark, night);
   col = mix(col, col * vec3(0.80, 0.90, 0.98) + vec3(0.02, 0.04, 0.05), uRain * 0.45 + uSnow * 0.22);
 
+  bool hidden = horizon < 0.004 || (edge < 0.01 && river < 0.01);
   #ifndef SURF_WAVE
   float shelf = vSea.w;
   float wetEdge = d;
@@ -148,10 +149,10 @@ void main() {
   vec3 light = mix(vec3(1.09, 1.03, 0.93), vec3(1.09, 0.76, 0.54), uSunset);
   light = mix(light, vec3(0.05, 0.10, 0.17), night);
   float shallows = smoothstep(0.0, 0.25, shelf) * (1.0 - smoothstep(30.0, 82.0, dist));
-  vec3 bed = waterBed(p * 0.42, w, shelf + 0.046 * chop, col, light);
+  vec3 bed = waterBed(p * 0.42, w, shelf + 0.046 * chop, col, light, !hidden && shallows > 0.0);
   col = mix(col, bed, shallows);
   #endif
-  if (horizon < 0.004 || (edge < 0.01 && river < 0.01)) discard;
+  if (hidden) discard;
 
   // 넓은 해류 얼룩이 수평선까지 단색 판으로 보이지 않게 한다.
   float current = vnoise(p * vec2(0.012, 0.028) + vec2(uTime * 0.008, 0.0)) - 0.5;

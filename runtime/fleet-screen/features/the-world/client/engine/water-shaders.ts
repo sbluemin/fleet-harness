@@ -69,11 +69,15 @@ float waterWash(float shore, WaterRipples w) {
   return (wash * 0.46 + lace * 0.18) * smoothstep(0.04, 0.78, w.fleck);
 }
 
-vec3 waterBed(vec2 p, WaterRipples w, float shore, vec3 body, vec3 light) {
+vec3 waterBed(vec2 p, WaterRipples w, float shore, vec3 body, vec3 light, bool visible) {
+  // 물가와 깊은 물이 한 화소 묶음에 걸쳐도 같은 밉을 고르도록 분기 전에 미분한다.
+  vec2 dx = dFdx(p) * 0.36;
+  vec2 dy = dFdy(p) * 0.36;
+  if (!visible) return body;
   float depth = 1.0 - smoothstep(0.02, 1.02, shore + 0.035 * w.swell);
   vec2 uvBed = (p - w.tilt * mix(0.14, 0.62, depth)) * 0.36;
   // 고정 바닥의 미분값으로 밉을 골라 움직이는 잔결 아래에서도 자갈의 크기를 유지한다.
-  vec4 stones = textureGrad(uBed, uvBed, dFdx(p) * 0.36, dFdy(p) * 0.36);
+  vec4 stones = textureGrad(uBed, uvBed, dx, dy);
   vec3 gravel = mix(vec3(0.30, 0.26, 0.19), vec3(0.48, 0.44, 0.36), smoothstep(0.34, 0.62, stones.a));
   gravel *= (0.55 + 0.90 * stones.b) * (0.72 + 0.42 * smoothstep(0.06, 0.55, stones.a));
   // 깊은 곳의 잔자갈은 흐려지고, 가장자리에는 젖은 모래가 드러난다.
@@ -82,5 +86,9 @@ vec3 waterBed(vec2 p, WaterRipples w, float shore, vec3 body, vec3 light) {
   vec3 through = exp(-depth * vec3(4.2, 1.83, 1.70));
   vec3 base = body * (1.0 - through) + gravel * light * through;
   return base * (1.0 - 0.16 * smoothstep(0.76, 1.05, shore));
+}
+
+vec3 waterBed(vec2 p, WaterRipples w, float shore, vec3 body, vec3 light) {
+  return waterBed(p, w, shore, body, light, true);
 }
 `;
