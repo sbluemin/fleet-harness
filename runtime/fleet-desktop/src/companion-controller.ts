@@ -458,11 +458,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let sessionActive = false;
   // 숨김은 저장해 앱을 다시 켜거나 업데이트 재시작 뒤에도 유지한다.
   let snoozed = prefs.snoozed === true;
-  /** 사람이 변이나 모서리를 끌어 고른 크기. */
-  let chosenSize = prefs.chatSize;
-  let preferredSize = chosenSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
-  /** 사람이 창을 옮겨 놓은 자리. 제독을 옮기면 잊는다. */
-  let keptPlace = prefs.chatPlace;
+  /** 모니터마다 사람이 마지막으로 둔 콘솔 창. 자리는 그 모니터의 왼쪽 위에서 잰다. */
+  const consolePlaces = new Map((prefs.consolePlaces ?? []).map(({ displayId, ...place }) => [displayId, place]));
   let pinnedDisplayId: number | undefined = prefs.displayId;
   let activeDisplayId: number | undefined = prefs.displayId;
   let position: CompanionSavedPosition | undefined = prefs.position;
@@ -496,12 +493,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         commodores: [...outCommodores.values()].map(({ connectionId, commodoreId, position }) => ({ connectionId, commodoreId, position })),
       } : {}),
       ...(snoozed ? { snoozed: true } : {}),
-      ...(chosenSize ? { chatSize: chosenSize } : {}),
+      ...(prefs.chatSize ? { chatSize: prefs.chatSize } : {}),
       shortcut: { enabled: shortcutEnabled, accelerator: shortcutAccelerator },
       preferences: behaviorPreferences,
       ...(pinnedDisplayId !== undefined ? { displayId: pinnedDisplayId } : {}),
       ...(position ? { position } : {}),
-      ...(keptPlace ? { chatPlace: keptPlace } : {}),
+      ...(prefs.chatPlace ? { chatPlace: prefs.chatPlace } : {}),
+      ...(consolePlaces.size > 0 ? { consolePlaces: [...consolePlaces].map(([displayId, place]) => ({ displayId, ...place })) } : {}),
     });
   };
   let locale = deps.initialLocale;
@@ -1119,15 +1117,20 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const card = quickBounds();
     return { side, x: workArea.x + x - card.x + cardInRoom.x, y: workArea.y + y - card.y + cardInRoom.y };
   };
-  /** 바탕화면에 아직 서지 않은 제독이 돌아갈 자리. 앱을 켜며 연 채팅도 그 곁에 선다. */
-  const restingAnchor = (): CompanionAnchor | null => position && !snoozed
-    ? { x: Math.round(position.xRatio * workArea.width), y: Math.round(position.yRatio * workArea.height) }
-    : null;
-  /** 사람이 놓은 자리가 제독과 같은 모니터에 있으면 거기서, 아니면 제독 곁에서 연다. */
+  /** 모니터의 번호와, 창 자리를 재는 왼쪽 위. */
+  const displaySpot = (display: CompanionDisplayInfo | null | undefined): { readonly id: number; readonly x: number; readonly y: number } => {
+    const { x, y } = display?.bounds ?? display?.workArea ?? workArea;
+    return { id: display?.id ?? activeDisplayId ?? 0, x, y };
+  };
+  /** 제독이 있는 모니터에서 마지막으로 쓰던 자리와 크기. 제독이나 사령관이 선 곳은 보지 않는다. */
   const consoleBounds = (): CompanionBounds => {
-    const kept = keptPlace && { ...keptPlace, ...preferredSize };
-    if (!kept || !isPointInBounds(kept.x + kept.width / 2, kept.y + kept.height / 2, workArea)) {
-      return computeCompanionChatBounds(workArea, chatAnchor ?? restingAnchor(), preferredSize);
+    const at = displaySpot(deps.displays.getAllDisplays?.().find(({ id }) => id === activeDisplayId));
+    const place = consolePlaces.get(at.id);
+    const size = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
+    // 모니터를 나누지 않던 때에 저장한 자리는 그 자리가 속한 모니터에서만 잇는다.
+    const kept = place ? { ...place, x: at.x + place.x, y: at.y + place.y } : prefs.chatPlace && { ...prefs.chatPlace, ...size };
+    if (!kept || (!place && !isPointInBounds(kept.x + kept.width / 2, kept.y + kept.height / 2, workArea))) {
+      return computeCompanionChatBounds(workArea, size);
     }
     return containsBounds(workArea, kept) ? kept : fitCompanionBounds(workArea, kept);
   };
@@ -1139,7 +1142,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     consolePlaced = target.getBounds();
   };
 
-  /** 사람이 창을 옮기거나 크기를 바꿨으면 기억한다. 앱이 놓은 자리는 사람이 고른 것이 아니다. */
+  /** 사람이 창을 옮기거나 크기를 바꿨으면 창이 있는 모니터의 것으로 기억한다. 앱이 놓은 자리는 사람이 고른 것이 아니다. */
   const rememberConsole = (): void => {
     const target = screen?.console;
     if (!target || target.isDestroyed()) return;
@@ -1149,8 +1152,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const resized = Math.abs(at.width - from.width) > 1 || Math.abs(at.height - from.height) > 1;
     if (!moved && !resized) return;
     consolePlaced = at;
-    keptPlace = { x: at.x, y: at.y };
-    if (resized) chosenSize = preferredSize = { width: at.width, height: at.height };
+    const { id, x, y } = displaySpot(deps.displays.getDisplayMatching?.(at));
+    consolePlaces.set(id, { x: at.x - x, y: at.y - y, width: at.width, height: at.height });
     savePrefs();
   };
 
@@ -3365,8 +3368,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       }
       // 사람이 놓은 모니터가 메뉴에서 고른 것보다 나중이다. 다시 켜도 그 모니터에 선다.
       if (activeDisplayId !== undefined && (deps.displays.getAllDisplays?.().length ?? 0) > 1) pinnedDisplayId = activeDisplayId;
-      // 제독을 다른 곳에 세웠으면 창은 다시 그 곁에서 열린다.
-      keptPlace = undefined;
       savePrefs();
       if (anchor && deckPlaced && talk.form === "deck") {
         // 갑판을 놓은 자리가 화면 끝이면 제독은 조금 안쪽에 선다. 갑판에서 돌아갈 자리도 거기다.
@@ -3417,10 +3418,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const allDisplays = deps.displays.getAllDisplays?.() ?? [];
       const matched = allDisplays.find((d) => d.id === displayId);
       if (!matched) return { ok: true };
-      if (matched.id !== activeDisplayId) {
-        keptPlace = undefined;
-        clearLiveOverlayAnchor();
-      }
+      if (matched.id !== activeDisplayId) clearLiveOverlayAnchor();
       pinnedDisplayId = matched.id;
       activeDisplayId = matched.id;
       savePrefs();
