@@ -16,7 +16,8 @@ import { START_PROVIDERS, type StartProvider } from "./start-progress.js";
  */
 export type StartConnectionPhase = "pick" | "install" | "login" | "connected";
 
-const NEEDS_LOGIN: ReadonlySet<string> = new Set(["signed_out", "not_connected", "expired"]);
+/** 첫 부탁을 보낼 수 없는 상태. 구독이 없는 계정은 로그인돼 있어도 모델 호스트가 거절한다. */
+const UNUSABLE: ReadonlySet<string> = new Set(["signed_out", "not_connected", "expired", "no_subscription"]);
 const isInstalled = (item: CliRuntimeItemDto | undefined): boolean => item?.status === "installed" || item?.status === "update_available";
 
 export interface StartConnection {
@@ -61,7 +62,7 @@ export function useStartConnection(): StartConnection {
   const signedIn = useCallback((id: StartProvider): boolean | undefined => {
     const status = quotaOf(id);
     // CLI가 로그인했다고 해도 공급자가 계정을 받지 않으면 첫 부탁이 실패한다. 한도 조회까지 통해야 연결된 것이다.
-    const accepted = status === undefined ? undefined : !NEEDS_LOGIN.has(status);
+    const accepted = status === undefined ? undefined : !UNUSABLE.has(status);
     if (id === "codex") return accepted;
     const { auth, restricted } = id === "claude" ? claude : antigravity;
     if (restricted) return false;
@@ -118,7 +119,8 @@ export function useStartConnection(): StartConnection {
   }, [done, provider]);
 
   const auth = provider === "claude" ? claude.auth : provider === "antigravity" ? antigravity.auth : null;
-  const blocked = phase === "login" && login.phase === "idle" && auth?.status === "signed_in" && !auth.busy && provider !== null && signedIn(provider) === false;
+  const refused = provider !== null && (quotaOf(provider) === "no_subscription" || (auth?.status === "signed_in" && !auth.busy && signedIn(provider) === false));
+  const blocked = phase === "login" && login.phase === "idle" && refused;
 
   // 로그인 페이지는 주소를 받는 대로 한 번만 연다. 주소가 없으면 CLI가 스스로 연다.
   const opened = useRef<string | null>(null);

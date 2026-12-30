@@ -436,8 +436,12 @@ function StartScene() {
   const later = (): void => {
     if (leaving) return;
     if (repick && progress.commodoreId !== null) { leaveTo(progress.commodoreId, null); return; }
-    if (step === "ask" && prepared.current === null && progress.commodoreId === null) { void depart("admiral", null); return; }
-    if (step !== "ask") { void depart("admiral", null); return; }
+    if (step !== "ask") {
+      // 인사만 보고 나가도 제독 첫 화면에서 이어서 할 수 있어야 한다.
+      saveStartProgress(progress);
+      void depart("admiral", null);
+      return;
+    }
     setSending(true);
     void (prepared.current ?? prepare(progress.commodoreId)).then(
       async (id) => {
