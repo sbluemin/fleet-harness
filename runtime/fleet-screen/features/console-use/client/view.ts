@@ -231,7 +231,7 @@ const isIn = ({ element, line }: Control, place: string) => !place || [line.name
  * number in front or its place behind.
  */
 export function findControl(target: string, reading: Reading, accept: (element: Element) => boolean = () => true): Element {
-  const [, number, rest = ""] = /^#(\d+)(?:\s+(.*))?$/su.exec(target.trim()) ?? [];
+  const [, number, rest = ""] = /^(?:[+~]\s+)?#(\d+)(?:\s+(.*))?$/su.exec(target.trim()) ?? [];
   if (number) {
     const found = reading.controls.find(({ line }) => line.id === Number(number));
     if (!found || !isIn(found, placeIn(rest))) throw new StepError("notFound");
