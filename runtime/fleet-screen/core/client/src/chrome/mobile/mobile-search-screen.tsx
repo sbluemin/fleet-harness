@@ -1,28 +1,29 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
-import { useObjectiveClusters } from "../../../../../features/objectives/client/objective-clusters.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
-import type { ConsoleState } from "../../integration/types.js";
-import { refreshObjectiveArchive, useObjectiveArchive } from "../../integration/objective-archive.js";
-import { ArchiveRows, useArchiveRestore } from "./mobile-archive-screen.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
+import { MachineChip } from "../components/machine-chip.js";
+import { ArchiveRows, useArchiveRestore, useFleetArchive } from "./mobile-archive-screen.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
-import { ConversationAvatar, ConversationRow, conversationStateWord, useMobileConversations } from "./mobile-conversation-row.js";
+import { openMobileHomeCommodore } from "./mobile-consoles.js";
+import { ConversationAvatar, ConversationRow, conversationStateWord, useFleetConversations } from "./mobile-conversation-row.js";
+import { useFleetClusterIndexes, useFleetCommodores } from "./mobile-fleet.js";
 import { MobileIcon } from "./mobile-icons.js";
 import {
   consumeMobileReturnDestination,
   getMobileDestination,
   setMobileDestination,
-  setMobileListTheater,
   setMobileReturnDestination,
 } from "./mobile-store.js";
 import "./mobile-tools-search.css";
@@ -32,6 +33,7 @@ const KINDS: readonly SearchKind[] = ["all", "commodore", "conversation", "archi
 const RECENT_LIMIT = 8;
 
 interface RecentCardItem {
+  readonly server: ServerStore;
   readonly key: string;
   readonly title: ReactNode;
   readonly meta: string;
@@ -46,29 +48,25 @@ interface RecentCardItem {
  * `scope="archive"`는 보관함 화면의 🔍가 여는 보관함 안 검색이다 — 보관한 작업 제목만 찾고 하단 검색 바를 공유한다.
  */
 export function MobileSearchScreen({
-  state,
   scope,
   embedded = false,
   active = true,
   onBack,
 }: {
-  readonly state: ConsoleState;
   readonly scope?: "archive";
   readonly embedded?: boolean;
   readonly active?: boolean;
   readonly onBack: () => void;
 }) {
   return scope === "archive"
-    ? <ArchiveSearch state={state} embedded={embedded} active={active} onBack={onBack} />
-    : <ConversationSearch state={state} embedded={embedded} onBack={onBack} />;
+    ? <ArchiveSearch embedded={embedded} active={active} onBack={onBack} />
+    : <ConversationSearch embedded={embedded} onBack={onBack} />;
 }
 
 function ConversationSearch({
-  state,
   embedded,
   onBack,
 }: {
-  readonly state: ConsoleState;
   readonly embedded: boolean;
   readonly onBack: () => void;
 }) {
@@ -76,13 +74,12 @@ function ConversationSearch({
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
   const inputRef = useRef<HTMLInputElement>(null);
-  const commodores = useCommodoreList();
+  const commodores = useFleetCommodores();
   const taskforces = useFleetTaskforces();
-  const conversations = useMobileConversations(state);
-  const clusters = useObjectiveClusters();
-  const archive = useObjectiveArchive();
+  const conversations = useFleetConversations();
+  const clusterIndexes = useFleetClusterIndexes();
+  const archive = useFleetArchive();
   const { busy, restored, restore } = useArchiveRestore();
-  useEffect(() => { void refreshObjectiveArchive(); }, []);
 
   const handleClose = () => {
     const returnTo = consumeMobileReturnDestination();
@@ -104,17 +101,9 @@ function ConversationSearch({
 
   const fallbackCommodore = t("sidebar.commodore.fallback");
   const commodoreNameById = useMemo(
-    () => new Map(commodores.map((commodore) => [commodore.commodoreId, commodoreSectionLabel(commodore, fallbackCommodore)] as const)),
+    () => new Map(commodores.map(({ item: commodore }) => [commodore.commodoreId, commodoreSectionLabel(commodore, fallbackCommodore)] as const)),
     [commodores, fallbackCommodore],
   );
-
-  const openCommodore = (commodore: (typeof commodores)[number]) => {
-    setMobileReturnDestination(null);
-    selectMobileCommodore(commodore.commodoreId);
-    const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
-    if (home) setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId: home });
-    setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
-  };
 
   const openConversation = (objectiveId: string) => {
     setMobileReturnDestination(null);
@@ -125,15 +114,16 @@ function ConversationSearch({
   const needle = query.trim().toLowerCase();
   const { foundCommodores, messageMatches } = useMemo(() => {
     const foundCommodores: (typeof commodores)[number][] = [];
-    const messageMatches: { commodore: (typeof commodores)[number]; preview: ReactNode }[] = [];
+    const messageMatches: { row: (typeof commodores)[number]; preview: ReactNode }[] = [];
     if (kind !== "all" && kind !== "commodore") return { foundCommodores, messageMatches };
 
     // 대소문자가 달라도 원문의 위치와 길이로 강조한다. 이름·작전 구역으로 찾은 방은 중복하지 않는다.
     const pattern = needle && new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
-    for (const commodore of commodores) {
+    for (const row of commodores) {
+      const commodore = row.item;
       if (!pattern || commodoreSectionLabel(commodore, fallbackCommodore).toLowerCase().includes(needle)
         || commodore.theaters.some((theater) => theater.label.toLowerCase().includes(needle))) {
-        foundCommodores.push(commodore);
+        foundCommodores.push(row);
         continue;
       }
       const text = commodore.last?.text;
@@ -141,7 +131,7 @@ function ConversationSearch({
       const match = pattern.exec(text);
       if (!match) continue;
       messageMatches.push({
-        commodore,
+        row,
         preview: (
           <span className="mobile-search-message">
             <span>{text.slice(0, match.index)}</span>
@@ -160,50 +150,52 @@ function ConversationSearch({
   }), [kind, needle, taskforces]);
 
   const found = useMemo(() => (kind !== "all" && kind !== "conversation") ? [] : conversations
-    .filter((conversation) => {
+    .filter(({ item: conversation }) => {
       if (needle === "") return true;
       if (conversation.objectiveRecord.title.toLowerCase().includes(needle)) return true;
       const owner = conversation.objectiveRecord.commodoreId ? commodoreNameById.get(conversation.objectiveRecord.commodoreId) : undefined;
       return owner ? owner.toLowerCase().includes(needle) : false;
     })
-    .sort((left, right) => right.objectiveRecord.ts.updatedAt - left.objectiveRecord.ts.updatedAt), [commodoreNameById, conversations, kind, needle]);
+    .sort((left, right) => right.item.objectiveRecord.ts.updatedAt - left.item.objectiveRecord.ts.updatedAt), [commodoreNameById, conversations, kind, needle]);
 
-  const foundFresh = useMemo(() => (kind !== "all" && kind !== "conversation") ? [] : clusters.filter((cluster) => {
+  const foundFresh = useMemo(() => (kind !== "all" && kind !== "conversation") ? [] : [...clusterIndexes].flatMap(([server, { clusters }]) => clusters.map((item) => ({ server, item }))).filter(({ item: cluster }) => {
     if (cluster.root || !cluster.row || cluster.row.commodore || cluster.row.glyph === "done") return false;
     if (needle === "") return true;
     if (cluster.title.toLowerCase().includes(needle)) return true;
     const owner = cluster.commodoreId ? commodoreNameById.get(cluster.commodoreId) : undefined;
     return owner ? owner.toLowerCase().includes(needle) : false;
-  }), [clusters, commodoreNameById, kind, needle]);
+  }), [clusterIndexes, commodoreNameById, kind, needle]);
 
-  const archived = useMemo(() => (kind !== "all" && kind !== "archived") ? [] : (archive.snapshot?.entries ?? [])
-    .filter((entry) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle))), [archive.snapshot, kind, needle, restored]);
+  const archived = useMemo(() => (kind !== "all" && kind !== "archived") ? [] : archive.entries
+    .filter(({ item: entry }) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle))), [archive.entries, kind, needle, restored]);
 
   // 실제 진행·갱신된 대화와 사령관만 최근 카드로 모은다(없는 데이터나 가상 파일은 만들지 않는다).
   const recentItems = useMemo<readonly RecentCardItem[]>(() => {
     const items: RecentCardItem[] = [
-      ...conversations.map((conversation): RecentCardItem => ({
+      ...conversations.map(({ server, item: conversation }): RecentCardItem => ({
         key: `conv:${conversation.objectiveRecord.id}`,
         title: <><SwarmGlyph mode={conversation.executionMode} />{conversation.objectiveRecord.title}</>,
+        server,
         meta: conversationStateWord(conversation.face, t),
         timestamp: conversation.objectiveRecord.ts.updatedAt,
         avatar: <ConversationAvatar conversation={conversation} size={34} />,
         run: () => openConversation(conversation.objectiveRecord.id),
       })),
-      ...commodores.map((commodore): RecentCardItem => ({
+      ...commodores.map(({ server, item: commodore }): RecentCardItem => ({
         key: `cmd:${commodore.commodoreId}`,
         title: commodoreSectionLabel(commodore, fallbackCommodore),
+        server,
         meta: t("mobile.search.label.commodore"),
         timestamp: commodore.last?.at ?? 0,
         avatar: <KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={34} label="" decorative />,
-        run: () => openCommodore(commodore),
+        run: () => openMobileHomeCommodore(commodore),
       })),
     ];
     return items.sort((left, right) => right.timestamp - left.timestamp).slice(0, RECENT_LIMIT);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openCommodore/openConversation는 순수 스토어 전환이다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 여는 함수는 순수 스토어 전환이다.
   }, [commodores, conversations, fallbackCommodore, t]);
 
-  const renderCommodore = (commodore: (typeof commodores)[number], preview?: ReactNode) => {
+  const renderCommodore = ({ server, item: commodore }: (typeof commodores)[number], preview?: ReactNode) => {
     const name = commodoreSectionLabel(commodore, fallbackCommodore);
     const sub = preview ?? commodore.last?.text ?? (commodore.theaters.map((th) => th.label).join(" · ") || t("mobile.home.noMessage"));
     return (
@@ -212,12 +204,13 @@ function ConversationSearch({
         type="button"
         data-press="r1"
         className="mobile-conv-row"
-        onClick={() => openCommodore(commodore)}
+        onClick={() => openMobileHomeCommodore(commodore)}
       >
         <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={52} label="" decorative /></span>
         <span className="mobile-conv-row-copy">
           <span className="mobile-conv-row-top">
             <span className="mobile-conv-row-title">{name}</span>
+            <MachineChip server={server} />
             <span className="mobile-conv-kind">{t("mobile.search.label.commodore")}</span>
           </span>
           <span className="mobile-conv-row-sub">{sub}</span>
@@ -240,8 +233,8 @@ function ConversationSearch({
                 <button key={item.key} type="button" data-press="r1" className="mobile-search-recent-card" onClick={item.run}>
                   <span className="mobile-search-recent-title">{item.title}</span>
                   <span className="mobile-search-recent-foot">
-                    <span className="mobile-search-recent-av">{item.avatar}</span>
-                    <span className="mobile-search-recent-meta">{item.meta}</span>
+                    <span className="mobile-search-recent-av"><MachineScope machine={item.server}>{item.avatar}</MachineScope></span>
+                    <span className="mobile-search-recent-meta">{item.meta} <MachineChip server={item.server} /></span>
                   </span>
                 </button>
               ))}
@@ -260,7 +253,7 @@ function ConversationSearch({
         {foundCommodores.length > 0 || foundTaskforces.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.commodore")}</span></div>
-            {foundCommodores.map((commodore) => renderCommodore(commodore))}
+            {foundCommodores.map((row) => renderCommodore(row))}
             {foundTaskforces.map((tf) => (
               <button
                 key={tf.id}
@@ -287,14 +280,14 @@ function ConversationSearch({
             <div className="mobile-conv-section">
               <span>{t("mobile.search.recentMessages", { count: messageMatches.length })}</span>
             </div>
-            {messageMatches.map(({ commodore, preview }) => renderCommodore(commodore, preview))}
+            {messageMatches.map(({ row, preview }) => renderCommodore(row, preview))}
           </>
         )}
 
         {found.length > 0 || foundFresh.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.conversation")}</span></div>
-            {found.map((conversation) => {
+            {found.map(({ server, item: conversation }) => {
               const ownerLabel = conversation.objectiveRecord.commodoreId ? commodoreNameById.get(conversation.objectiveRecord.commodoreId) : undefined;
               const theaterLabel = theaterLabelOf(
                 conversation.objectiveRecord.commodoreId,
@@ -302,16 +295,17 @@ function ConversationSearch({
                 theaterFolderName(typeof conversation.objectiveRecord.cwd === "string" ? conversation.objectiveRecord.cwd : null),
               );
               return (
+                <MachineScope key={conversation.objectiveRecord.id} machine={server}>
                 <ConversationRow
-                  key={conversation.objectiveRecord.id}
                   conversation={conversation}
                   trailing={<span className="mobile-conv-kind">{t(conversation.isCluster ? "mobile.search.label.cluster" : "mobile.search.label.conversation")}</span>}
-                  sub={[ownerLabel ?? theaterLabel, conversationStateWord(conversation.face, t)].filter(Boolean).join(" · ")}
+                  sub={<>{[ownerLabel ?? theaterLabel, conversationStateWord(conversation.face, t)].filter(Boolean).join(" · ")} <MachineChip server={server} /></>}
                   onOpen={() => openConversation(conversation.objectiveRecord.id)}
                 />
+                </MachineScope>
               );
             })}
-            {foundFresh.map((cluster) => {
+            {foundFresh.map(({ server, item: cluster }) => {
               const ownerLabel = cluster.commodoreId ? commodoreNameById.get(cluster.commodoreId) : undefined;
               return (
                 <button
@@ -333,7 +327,7 @@ function ConversationSearch({
                       <span className="mobile-conv-row-title"><SwarmGlyph mode={cluster.executionMode} />{cluster.title}</span>
                       <span className="mobile-conv-kind">{t("mobile.search.label.fresh")}</span>
                     </span>
-                    <span className="mobile-conv-row-sub">{[ownerLabel, t("mobile.search.state.fresh")].filter(Boolean).join(" · ")}</span>
+                    <span className="mobile-conv-row-sub">{[ownerLabel, t("mobile.search.state.fresh")].filter(Boolean).join(" · ")} <MachineChip server={server} /></span>
                   </span>
                 </button>
               );
@@ -344,7 +338,7 @@ function ConversationSearch({
         {archived.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.archived")}</span></div>
-            <ArchiveRows entries={archived} state={state} restore={restore} busy={busy} />
+            <ArchiveRows entries={archived} restore={restore} busy={busy} />
           </>
         ) : null}
 
@@ -388,12 +382,10 @@ function ConversationSearch({
 
 /** 보관함 안 검색: 보관한 작업 제목에서 찾고 결과 행에서 바로 복원한다. 하단 검색 바는 통합 검색과 같은 첨부 4 문법이다. */
 function ArchiveSearch({
-  state,
   embedded,
   active,
   onBack,
 }: {
-  readonly state: ConsoleState;
   readonly embedded: boolean;
   readonly active: boolean;
   readonly onBack: () => void;
@@ -401,16 +393,15 @@ function ArchiveSearch({
   const t = useT();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const archive = useObjectiveArchive();
+  const archive = useFleetArchive();
   const { busy, restored, restore } = useArchiveRestore();
-  useEffect(() => { void refreshObjectiveArchive(); }, []);
   const backRef = useRef(onBack);
   backRef.current = onBack;
 
   const archived = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return (archive.snapshot?.entries ?? []).filter((entry) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle)));
-  }, [archive.snapshot, query, restored]);
+    return archive.entries.filter(({ item: entry }) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle)));
+  }, [archive.entries, query, restored]);
 
   useClaimMobileBar(embedded
     ? { variant: "centered", title: t("mobile.home.archive"), leading: "back", round: true, onBack }
@@ -421,7 +412,7 @@ function ArchiveSearch({
     <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.ariaArchive")}>
       <div className="mobile-search-scroll">
         <h1 className="mobile-search-recent-heading">{t("mobile.home.archive")}</h1>
-        {archived.length === 0 ? <p className="mobile-attention-empty">{t("mobile.search.emptyArchive")}</p> : <ArchiveRows entries={archived} state={state} restore={restore} busy={busy} />}
+        {archived.length === 0 ? <p className="mobile-attention-empty">{t("mobile.search.emptyArchive")}</p> : <ArchiveRows entries={archived} restore={restore} busy={busy} />}
       </div>
 
       <div className="mobile-search-dock">

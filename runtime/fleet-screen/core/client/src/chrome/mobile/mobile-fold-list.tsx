@@ -1,24 +1,20 @@
-import { useSidebarOrder } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
-import { sectionedRows, useSidebarCommands } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
-import { createContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useMemo, useState, type ReactNode } from "react";
 
-import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 
-import {
-  commodoreListLoaded,
-  commodoreSectionLabel,
-  useCommodoreList,
-} from "../../../../../features/commodore/client/commodore-list.js";
-import { useFleetTaskforces } from "../../../../../features/commodore/client/taskforce/fleet-taskforces.js";
+import { commodoreSectionLabel } from "../../../../../features/commodore/client/commodore-list.js";
 import { TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
-import { KeyedAvatar, useAvatarClaims } from "../../../../../features/commodore/client/avatars/avatars.js";
+import { KeyedAvatar } from "../../../../../features/commodore/client/avatars/avatars.js";
 import { useLongPress } from "@fleet-console/ui/long-press";
 import { useT } from "../../i18n/index.js";
 import { useMobileAttentionRows } from "./mobile-attention.js";
-import { MobileConsoleHomeList, MobileFleetPill } from "./mobile-consoles.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { MachineChip } from "../components/machine-chip.js";
+import { MobileFleetPill, MobileMachineNotices } from "./mobile-consoles.js";
+import { useFleetCommodores, useFleetCommodoresLoaded, useMachineOff } from "./mobile-fleet.js";
+import { useMobileRoster, type RosterFace } from "./mobile-roster.js";
 import { useConversationTime } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileAdmiralRosterRow } from "./mobile-admiral-screen.js";
@@ -37,10 +33,6 @@ interface MobileFoldListProps {
   readonly onSelectAdmiral?: () => void;
   readonly hidden?: boolean;
 }
-
-type SplitRosterFace =
-  | { readonly kind: "commodore"; readonly id: string; readonly commodore: ConsoleCommodoreSummary }
-  | { readonly kind: "taskforce"; readonly id: string; readonly taskforce: TaskforceSummary };
 
 /** 2분할 좌측 레일 공통 헤더 — 함대가 둘 이상이면 함대 이름 단추, 오른쪽에 탭별 동작 단추를 둔다. */
 export function MobileSplitRailHead({ actions }: { readonly actions?: ReactNode }) {
@@ -66,31 +58,20 @@ export function MobileFoldList({
   hidden = false,
 }: MobileFoldListProps) {
   const t = useT(true);
-  const commodores = useCommodoreList();
-  const allTaskforces = useFleetTaskforces();
-  const order = useSidebarOrder();
-  const sections = useSidebarCommands();
+  const commodores = useFleetCommodores();
+  const roster = useMobileRoster();
+  const { faces } = roster;
+  const loaded = useFleetCommodoresLoaded();
   const attentionRows = useMobileAttentionRows();
   const time = useConversationTime();
-  const bodyRef = useRef<HTMLDivElement>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
-
-  useAvatarClaims();
 
   const waiting = useMemo(
     () => new Set(attentionRows.flatMap((row) => row.kind === "objectiveRecord" ? [row.objectiveRecord.commodoreId] : [])),
     [attentionRows],
   );
-
-  const faces = useMemo((): readonly SplitRosterFace[] => {
-    const rank = new Map(order.map((id, index) => [id, index]));
-    return [
-      ...commodores.map((commodore): SplitRosterFace => ({ kind: "commodore", id: commodore.commodoreId, commodore })),
-      ...allTaskforces.map((taskforce): SplitRosterFace => ({ kind: "taskforce", id: taskforce.id, taskforce })),
-    ].sort((left, right) => (rank.get(left.id) ?? order.length) - (rank.get(right.id) ?? order.length));
-  }, [allTaskforces, commodores, order]);
 
   const fallbackName = t("sidebar.commodore.fallback");
   const trimmedQuery = query.trim().toLowerCase();
@@ -109,17 +90,13 @@ export function MobileFoldList({
     });
   }, [faces, fallbackName, trimmedQuery]);
 
-  const buckets = useMemo(
-    () => sectionedRows(sections.layout, faces, (face) => face.id),
-    [faces, sections.layout],
-  );
-
-  const renderFaceRow = (face: SplitRosterFace) => {
+  const renderFaceRow = (face: RosterFace) => {
     if (face.kind === "commodore") {
       const isSelected = selectedTaskforceId === null && selectedId === face.commodore.commodoreId;
       return (
         <SplitCommodoreRow
           key={face.id}
+          server={face.server}
           commodore={face.commodore}
           name={commodoreSectionLabel(face.commodore, fallbackName)}
           selected={isSelected}
@@ -206,7 +183,7 @@ export function MobileFoldList({
         </div>
       ) : null}
 
-      <div ref={bodyRef} className="mobile-fold-list-body">
+      <div className="mobile-fold-list-body">
         <section className="mobile-fold-list-roster" aria-label={t("mobile.search.kind.commodore")}>
           {trimmedQuery ? (
             <>
@@ -218,51 +195,43 @@ export function MobileFoldList({
                 : <p className="mobile-fold-list-empty">{t("mobile.search.empty")}</p>}
             </>
           ) : (
-            <MobileConsoleHomeList
-              names={commodores.map((commodore) => commodoreSectionLabel(commodore, t("sidebar.commodore.fallback")))}
-              scrollRef={bodyRef}
-              local={
-                <>
-                  {onSelectAdmiral ? (
-                    <MobileAdmiralRosterRow compact selected={selectedAdmiral} onSelect={onSelectAdmiral} />
-                  ) : null}
-                  {sections.layout.sections.length === 0 ? (
-                    <div className="mobile-fold-list-category">
-                      <span>{t("mobile.fold.allChats")}</span>
-                    </div>
-                  ) : null}
-                  {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? (
-                    <p className="mobile-fold-list-empty">{t("mobile.home.noCommodore")}</p>
-                  ) : null}
-                  {buckets.map((bucket) => {
-                    const rows = bucket.rows.map(renderFaceRow);
-                    if (bucket.id === undefined) return rows;
-                    const sectionId = bucket.id;
-                    const section = sections.layout.sections.find((item) => item.id === sectionId);
-                    const sectionName = section?.name ?? t("sidebar.commodoreSection.none");
-                    const collapsed = section?.collapsed ?? sections.layout.unsectionedCollapsed;
-                    return (
-                      <div key={bucket.id ?? "none"} className="mobile-fold-list-section">
-                        <button
-                          type="button"
-                          data-press="r1"
-                          className="mobile-fold-list-section-toggle"
-                          aria-expanded={!collapsed}
-                          disabled={sections.busy}
-                          onClick={() => { void sections.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}
-                        >
-                          <span className="mobile-fold-list-section-name">{sectionName}</span>
-                          <MobileIcon name={collapsed ? "right" : "down"} size={13} />
-                        </button>
-                        {!collapsed ? (
-                          rows.length > 0 ? rows : <p className="mobile-fold-list-empty">{t("mobile.home.sectionEmpty")}</p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </>
-              }
-            />
+            <>
+              {onSelectAdmiral ? (
+                <MobileAdmiralRosterRow compact selected={selectedAdmiral} onSelect={onSelectAdmiral} />
+              ) : null}
+              {roster.sections.length < 2 ? (
+                <div className="mobile-fold-list-category">
+                  <span>{t("mobile.fold.allChats")}</span>
+                </div>
+              ) : null}
+              {faces.length === 0 && loaded && roster.sections.length < 2 ? (
+                <p className="mobile-fold-list-empty">{t("mobile.home.noCommodore")}</p>
+              ) : null}
+              {roster.sections.map((section) => {
+                const rows = section.faces.map(renderFaceRow);
+                const { id: sectionId, collapsed } = section;
+                if (sectionId === undefined) return rows;
+                return (
+                  <div key={sectionId ?? "none"} className="mobile-fold-list-section">
+                    <button
+                      type="button"
+                      data-press="r1"
+                      className="mobile-fold-list-section-toggle"
+                      aria-expanded={!collapsed}
+                      disabled={roster.busy}
+                      onClick={() => roster.toggle(sectionId, !collapsed)}
+                    >
+                      <span className="mobile-fold-list-section-name">{section.name ?? t("sidebar.commodoreSection.none")}</span>
+                      <MobileIcon name={collapsed ? "right" : "down"} size={13} />
+                    </button>
+                    {!collapsed ? (
+                      rows.length > 0 ? rows : <p className="mobile-fold-list-empty">{t("mobile.home.sectionEmpty")}</p>
+                    ) : null}
+                  </div>
+                );
+              })}
+              <MobileMachineNotices commodores={commodores} />
+            </>
           )}
         </section>
       </div>
@@ -271,6 +240,7 @@ export function MobileFoldList({
 }
 
 function SplitCommodoreRow({
+  server,
   commodore,
   name,
   selected,
@@ -278,6 +248,7 @@ function SplitCommodoreRow({
   time,
   onSelect,
 }: {
+  readonly server: ServerStore;
   readonly commodore: ConsoleCommodoreSummary;
   readonly name: string;
   readonly selected: boolean;
@@ -286,6 +257,7 @@ function SplitCommodoreRow({
   readonly onSelect: () => void;
 }) {
   const t = useT();
+  const off = useMachineOff(server);
   const openActions = () => pushMobileSheet({
     kind: "custom",
     render: (dismiss) => <CommodoreRowActions commodoreId={commodore.commodoreId} label={name} alias={commodore.alias ?? ""} onClose={dismiss} />,
@@ -295,7 +267,7 @@ function SplitCommodoreRow({
     <button
       type="button"
       data-press="r1"
-      className="mobile-conv-row mobile-fold-list-person"
+      className={`mobile-conv-row mobile-fold-list-person${off ? " is-machine-off" : ""}`}
       data-commodore-id={commodore.commodoreId}
       aria-current={selected ? "true" : undefined}
       onPointerDown={longPress.onPointerDown}
@@ -313,7 +285,7 @@ function SplitCommodoreRow({
         <KeyedAvatar
           avatarKey={commodoreAvatarKey(commodore.commodoreId)}
           role="commodore"
-          state={avatarState}
+          state={off ? "idle" : avatarState}
           size={44}
           label=""
           decorative
@@ -322,6 +294,7 @@ function SplitCommodoreRow({
       <span className="mobile-conv-row-copy">
         <span className="mobile-conv-row-top">
           <span className="mobile-conv-row-title">{name}</span>
+          <MachineChip server={server} />
           {selected ? <span className="mobile-fold-list-active-dot" aria-hidden="true" /> : null}
           {commodore.last ? (
             <time className="mobile-conv-row-aside">
@@ -329,7 +302,7 @@ function SplitCommodoreRow({
             </time>
           ) : null}
         </span>
-        <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
+        <span className="mobile-conv-row-sub">{off ? t(off) : commodore.last?.text ?? t("mobile.home.noMessage")}</span>
       </span>
     </button>
   );

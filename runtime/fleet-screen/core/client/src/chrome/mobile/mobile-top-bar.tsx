@@ -2,12 +2,12 @@ import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyp
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/index.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
-import { getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileDestination, useMobileBar, type MobileBarState } from "./mobile-store.js";
+import { getLiveMobileBar, setMobileDestination, taskforceMemberReturn, useMobileBarMachine, useMobileDestination, useMobileBar, type MobileBarState } from "./mobile-store.js";
 import { useAvatarAccent } from "../../../../../features/commodore/client/avatars/avatar-accent.js";
 import { ConversationPill } from "../../../../../features/workbench/client/conversation/pill-takeover.js";
 
@@ -18,6 +18,10 @@ const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "
  * 가운데(또는 Objective의 왼쪽) 제목, 오른쪽 문맥 동작과 ⋮.
  */
 export function MobileTopBar() {
+  return <MachineScope machine={useMobileBarMachine()}><TopBar /></MachineScope>;
+}
+
+function TopBar() {
   const t = useT();
   const claimed = useMobileBar();
   const destination = useMobileDestination();
@@ -27,9 +31,7 @@ export function MobileTopBar() {
   const bar = claimed ?? DEFAULT_BAR;
   const showMenu = bar.leading === "menu" && !returnTo;
   const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => { setMenuOpen(false); }, [activeServerKey]);
   // 열린 ⋮ 메뉴는 뒤로가 가장 먼저 닫는 겹침이다.
   useEffect(() => (menuOpen ? pushBackLayer(() => setMenuOpen(false)) : undefined), [menuOpen]);
   if (bar.hidden) return null;

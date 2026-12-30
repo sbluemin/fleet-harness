@@ -26,7 +26,8 @@ import { useConsoleState } from "../../hooks/use-store.js";
 import { openConsoleSwitcher, setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
 import { openWhatsNew } from "../../integration/store.js";
 import type { GlobalSettingsState } from "../../integration/types.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
+import { useFleetLead } from "../../runtime/fleet.js";
+import { useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { serverStatusMessageKey } from "../../runtime/server-navigation.js";
 import { resolveServerMark } from "../../runtime/server-store.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
@@ -133,13 +134,14 @@ export function MobileEmbeddedSettingsSection({
   const registry = useFeatureRegistry();
   const locale = useConsoleLocale();
   const t = useT();
+  const lead = useFleetLead();
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadGlobalSettings(controller.signal);
+    void loadGlobalSettings(controller.signal, lead);
     void ensureDisplaySettingsLoaded(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [lead]);
 
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t, "mobile");
   const subScreens = useMobileSubScreens();
@@ -186,27 +188,28 @@ export function MobileSettingsPage() {
   const navigate = useNavigate();
   const appearance = useMobileAppearance();
   const consoleState = useConsoleState();
-  const activeServerStore = useOptionalActiveServerStore();
-  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
-  const activeServerDetail = useOptionalSlotValue(activeServerStore?.connection.detail ?? null, null);
-  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
-  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
+  // 설정은 늘 함대 대표의 것이다.
+  const lead = useFleetLead();
+  const leadLabel = useOptionalSlotValue(lead?.connection.label ?? null, null);
+  const leadDetail = useOptionalSlotValue(lead?.connection.detail ?? null, null);
+  const leadStatus = useOptionalSlotValue(lead?.connection.status ?? null, null);
+  useOptionalSlotValue(lead?.connection.mark ?? null, null);
+  const leadMark = lead ? resolveServerMark(lead.connection) : null;
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadGlobalSettings(controller.signal);
+    void loadGlobalSettings(controller.signal, lead);
     void ensureDisplaySettingsLoaded(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [lead]);
 
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t, "mobile");
   const open = (id: MobileSectionId) => {
     const entry: MobileSettingsLocationState = { mobileSettingsEntry: true };
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
   };
-  const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, open: () => { if (activeServerStore) openMobileUpdateSheet(activeServerStore); } }, pluginSections, t, locale });
+  const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, open: () => { if (lead) openMobileUpdateSheet(lead); } }, pluginSections, t, locale });
   const rows = groups.flatMap((group) => group.rows);
   const requested = new URLSearchParams(location.search).get("section");
   // 폰 전용 상세는 그대로, 그 밖의 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
@@ -327,13 +330,13 @@ export function MobileSettingsPage() {
     .map((group) => ({ ...group, rows: group.rows.filter((row) => row.id !== MODELS_SETTINGS_SECTION_ID) }))
     .filter((group) => group.rows.length > 0);
   const connected = consoleState.connection === "live";
-  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (consoleState.consoleName || "Fleet Console");
+  const consoleName = leadLabel?.trim() || appearance.console?.label || (consoleState.consoleName || "Fleet Console");
   // 계약 v0.11: 화면은 주소를 받지 않는다. 런타임이 준 표시 전용 보조 글(`detail`)이 있을 때만 보조 줄을 그린다.
-  const consoleAddress = activeServerStore ? activeServerDetail : (appearance.console?.address ?? null);
-  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
-  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
-  const consoleStateText = activeServerStatus !== null && activeServerStatus !== "open"
-    ? t(serverStatusMessageKey(activeServerStatus))
+  const consoleAddress = lead ? leadDetail : (appearance.console?.address ?? null);
+  const consoleTone = leadMark?.tone ?? appearance.console?.tone ?? null;
+  const consoleMonogram = leadMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
+  const consoleStateText = leadStatus !== null && leadStatus !== "open"
+    ? t(serverStatusMessageKey(leadStatus))
     : t(connected ? "mobile.settings.connected" : "mobile.settings.reconnecting");
 
   const searchTokens = searchQuery.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0);

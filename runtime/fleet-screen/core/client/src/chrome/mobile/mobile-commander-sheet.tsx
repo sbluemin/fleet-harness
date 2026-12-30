@@ -3,6 +3,7 @@ import { useConsoleState } from "../../hooks/use-store.js";
 import { focusObjective } from "../../integration/store.js";
 import { CommanderListOwner, CommodoreCommanderList } from "../../../../../features/objectives/client/commanders/commander-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
+import { serverOfCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { MobileSheet } from "./mobile-sheet.js";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
 import { pushMobileSheet, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "./mobile-store.js";
@@ -11,7 +12,7 @@ import "./mobile-commander.css";
 
 /** 폰은 레일 대신 머리 제목에서 같은 명단을 연다. 시트 history가 걷힌 뒤 목적지를 바꾼다. */
 export function openMobileCommanderSheet(commodoreId: string): void {
-  pushMobileSheet({ kind: "custom", render: (close) => <MobileCommanderSheet commodoreId={commodoreId} onClose={close} /> });
+  pushMobileSheet({ kind: "custom", machine: serverOfCommodore(commodoreId), render: (close) => <MobileCommanderSheet commodoreId={commodoreId} onClose={close} /> });
 }
 
 function MobileCommanderSheet({ commodoreId, onClose }: { readonly commodoreId: string; readonly onClose: () => void }) {

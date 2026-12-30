@@ -183,3 +183,15 @@
 :root[data-reduce-motion="on"] .mobile-frame-head[data-bar-surface="glass"]::before {
   transition: none;
 }
+
+/* 대표가 아닌 머신이 끊긴 대화 자리. 하단 탭과 상단 막대는 그대로 두고 가운데만 덮는다. */
+:root[data-view-mode="mobile"] .mobile-conversation-stop {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: calc(var(--m-chrome-top, 0px) + 16px) 20px calc(var(--m-safe-bottom, 0px) + 16px);
+}
+
+:root[data-view-mode="mobile"] .mobile-conversation-stop > .screen-status-card { margin: auto; }

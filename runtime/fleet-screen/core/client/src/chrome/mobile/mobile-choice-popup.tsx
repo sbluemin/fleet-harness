@@ -84,7 +84,7 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
     };
   }, []);
 
-  // Esc·바깥 누름은 150ms 페이드를 유지하고, 서버 전환·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
+  // Esc·바깥 누름은 150ms 페이드를 유지하고, 함대 이동·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
   usePopupDismiss({
     open: true,
     layerId,

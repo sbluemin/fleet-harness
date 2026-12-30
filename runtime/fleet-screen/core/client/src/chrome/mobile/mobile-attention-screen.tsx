@@ -6,11 +6,10 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 
 import { ObjectiveStatusIcon } from "../../../../../features/execution/client/components/objective-status-icon.js";
-import { useClusterIndex } from "../../../../../features/objectives/client/objective-clusters.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
-import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
 import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
@@ -22,16 +21,19 @@ import {
   loadFinishedObjectives,
   openObjectiveOnPhone,
   subscribeFinishedObjectivesStore,
-  useAllObjectives,
 } from "../../../../../features/objectives/client/objectives-state.js";
 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { navigateConsoleRoute } from "../../integration/console-location.js";
 import { focusObjective } from "../../integration/store.js";
-import { useConsoleState } from "../../hooks/use-store.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { fleetObjectives } from "../../integration/fleet-read.js";
+import { getServerConsoleState } from "../../integration/store.js";
+import { MachineScope } from "../../runtime/machine-scope.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { MachineChip } from "../components/machine-chip.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { pushBackLayer } from "./mobile-back.js";
+import { useEachMachine, useFleetClusterIndexes, useFleetCommodores } from "./mobile-fleet.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
@@ -86,6 +88,12 @@ function stripOwnerPrefix(title: string, owner: string): string {
   return title.startsWith(prefix) ? title.slice(prefix.length).trim() || title : title;
 }
 
+/** 답과 이동이 갈 머신을 함께 든다. */
+type FleetTurnSource = MyTurnSource & { readonly server: ServerStore };
+
+const NO_IDS: ReadonlySet<string> = new Set();
+const finishedRevisionOf = (server: ServerStore): number => finishedObjectivesRevision(server);
+
 /**
  * S-35 「확인 필요 / 내 차례」 전체 화면 — 0.31.0 목록 문법 위에 #4021 거르기(내 차례 · 진행 중 · 완료 · 전체)와
  * 검색, 사령관 질문 바로 답하기(#4011)를 결합한다.
@@ -97,44 +105,34 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const copy = FILTER_COPY[lang];
   const rows = useMobileAttentionRows();
   const bindings = useRailEntries();
-  const state = useConsoleState();
-  const clusterIndex = useClusterIndex();
-  const owners = useCommodoreList();
-  const goals = useAllObjectives();
+  const clusterIndexes = useFleetClusterIndexes();
+  const owners = useFleetCommodores();
+  const goals = fleetObjectives.use();
   const admiralSnap = useAdmiralSettled();
-  const server = useOptionalActiveServerStore();
-  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const idleArrivals = useEachMachine(subscribeIdleArrival, getIdleArrivalIds);
 
   const [filter, setFilter] = useState<FilterTab>("turn");
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    for (const owner of owners) {
-      if (!readCommodore(owner.commodoreId).view) {
-        void loadCommodore(owner.commodoreId);
-      }
-      if (!finishedObjectivesLoaded(owner.commodoreId, server ?? undefined)) {
-        loadFinishedObjectives(owner.commodoreId, server ?? undefined);
-      }
+    for (const { server, item: owner } of owners) {
+      if (!readCommodore(owner.commodoreId, server).view) void loadCommodore(owner.commodoreId, false, server);
+      if (!finishedObjectivesLoaded(owner.commodoreId, server)) loadFinishedObjectives(owner.commodoreId, server);
     }
-  }, [owners, server]);
+  }, [owners]);
 
-  const finishedRev = useSyncExternalStore(
-    subscribeFinishedObjectivesStore,
-    () => finishedObjectivesRevision(server ?? undefined),
-    () => 0,
-  );
+  const finishedRev = useEachMachine(subscribeFinishedObjectivesStore, finishedRevisionOf);
   const commodoreRev = useSyncExternalStore(
     subscribeCommodore,
-    () => owners.map((o) => `${o.commodoreId}:${openAsks(o.commodoreId).length}:${readCommodore(o.commodoreId).view?.run.phase ?? ""}`).join("|"),
+    () => owners.map(({ server, item: o }) => `${o.commodoreId}:${openAsks(o.commodoreId, server).length}:${readCommodore(o.commodoreId, server).view?.run.phase ?? ""}`).join("|"),
     () => "",
   );
 
-  const sources = useMemo<readonly MyTurnSource[]>(() => {
+  const sources = useMemo<readonly FleetTurnSource[]>(() => {
     void finishedRev;
     void commodoreRev;
-    const byOwner = new Map<string, typeof goals[number][]>();
-    for (const goal of goals) {
+    const byOwner = new Map<string, typeof goals[number]["item"][]>();
+    for (const { item: goal } of goals) {
       const list = byOwner.get(goal.commodoreId) ?? [];
       list.push(goal);
       byOwner.set(goal.commodoreId, list);
@@ -155,19 +153,20 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
       }
       admiralAsksByOwner.set(del.commodoreId, list);
     }
-    return owners.map((owner) => {
-      const liveAsks = openAsks(owner.commodoreId);
+    return owners.map(({ server, item: owner }) => {
+      const liveAsks = openAsks(owner.commodoreId, server);
       const extraAsks = admiralAsksByOwner.get(owner.commodoreId) ?? [];
       const asks = liveAsks.length > 0 ? liveAsks : extraAsks;
       return {
+        server,
         commodoreId: owner.commodoreId,
-        active: readCommodore(owner.commodoreId).view?.active,
+        active: readCommodore(owner.commodoreId, server).view?.active,
         asks,
         objectives: byOwner.get(owner.commodoreId) ?? [],
-        finished: finishedObjectives(owner.commodoreId, server ?? undefined),
+        finished: finishedObjectives(owner.commodoreId, server),
       };
     });
-  }, [owners, goals, admiralSnap.state?.delegations, server, finishedRev, commodoreRev]);
+  }, [owners, goals, admiralSnap.state?.delegations, finishedRev, commodoreRev]);
 
   const turnItems = useMemo(() => myTurnItems(sources), [sources]);
 
@@ -191,9 +190,11 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   }, [embedded]);
 
   const ownerNames = useMemo(
-    () => new Map(owners.map((owner) => [owner.commodoreId, commodoreSectionLabel(owner, t("sidebar.commodore.fallback"))])),
+    () => new Map(owners.map(({ item: owner }) => [owner.commodoreId, commodoreSectionLabel(owner, t("sidebar.commodore.fallback"))])),
     [owners, t],
   );
+  const ownerServers = useMemo(() => new Map(owners.map(({ server, item }) => [item.commodoreId, server])), [owners]);
+  const serverOf = (commodoreId: string): ServerStore | null => ownerServers.get(commodoreId) ?? null;
   const lookupOwner = (id: string) => ownerNames.get(id) ?? t("sidebar.commodore.fallback");
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...parts: string[]) => !needle || parts.join(" ").toLocaleLowerCase().includes(needle);
@@ -209,14 +210,14 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     navigateConsoleRoute("/objectives");
   };
 
-  const openGoal = (objectiveId: string, theaterId?: string) => {
+  const openGoal = (objectiveId: string, theaterId: string | undefined, server: ServerStore | null) => {
     setMobileReturnDestination(null);
-    openObjectiveOnPhone(objectiveId, theaterId);
+    openObjectiveOnPhone(objectiveId, theaterId, server);
   };
 
   const filteredList = useMemo(() => {
     if (filter === "turn") return [];
-    const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly onOpen: () => void }[] = [];
+    const options: { readonly id: string; readonly label: string; readonly title: ReactNode; readonly server: ServerStore | null; readonly onOpen: () => void }[] = [];
     if (filter === "all") {
       for (const [id, name] of ownerNames) {
         if (matches(name)) {
@@ -224,12 +225,13 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
             id: `room:${id}`,
             label: t("sidebar.commodore.fallback"),
             title: name,
+            server: serverOf(id),
             onOpen: () => openCommodoreAsk(id),
           });
         }
       }
     }
-    const byId = new Map(goals.map((goal) => [goal.id, goal]));
+    const byId = new Map(goals.map(({ item: goal }) => [goal.id, goal]));
     if (filter !== "running") {
       for (const source of sources) {
         for (const goal of source.finished ?? []) {
@@ -256,11 +258,12 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
         id: `goal:${goal.id}`,
         label: `${ownerName} · ${badge}${date}`,
         title: <><SwarmGlyph mode={goal.executionMode} />{stripOwnerPrefix(goal.title, ownerName)}</>,
-        onOpen: () => openGoal(goal.id, goal.theaterId),
+        server: serverOf(goal.commodoreId),
+        onOpen: () => openGoal(goal.id, goal.theaterId, serverOf(goal.commodoreId)),
       });
     }
     return options;
-  }, [filter, ownerNames, goals, sources, needle, lang, copy, t]);
+  }, [filter, ownerNames, ownerServers, goals, sources, needle, lang, copy, t]);
 
   const nonPluginAttentionRows = rows.filter((row) => row.kind !== "plugin" && matches(
     row.kind === "objectiveRecord" ? row.objectiveRecord.title : row.title,
@@ -326,7 +329,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                     onClick={() => (
                       item.kind === "ask"
                         ? openCommodoreAsk(item.commodoreId, item.ask.id)
-                        : openGoal(item.objective.id, item.objective.theaterId)
+                        : openGoal(item.objective.id, item.objective.theaterId, serverOf(item.commodoreId))
                     )}
                   >
                     {item.kind === "ask" ? (
@@ -334,16 +337,18 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                     ) : null}
                     <span className="mobile-group-row-copy">
                       {item.kind !== "ask" ? <SwarmGlyph mode={item.objective.executionMode} /> : null}{title}
-                      <small className="is-awaiting">{`${ownerName} · ${copy[item.kind]}`}</small>
+                      <small className="is-awaiting">{`${ownerName} · ${copy[item.kind]}`} <MachineChip server={serverOf(item.commodoreId)} /></small>
                     </span>
                     <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
                   </button>
                 );
               })}
               {nonPluginAttentionRows.map((row) => {
-                const mark = row.kind === "objectiveRecord" ? clusterIndex.rowOf.get(row.objectiveRecord.id) : undefined;
+                const clusterIndex = row.server ? clusterIndexes.get(row.server) : undefined;
+                const mark = row.kind === "objectiveRecord" ? clusterIndex?.rowOf.get(row.objectiveRecord.id) : undefined;
                 return (
-                  <MobileMarkedRow key={row.key} mark={mark?.cluster.row?.mark}>
+                  <MachineScope key={row.key} machine={row.server}>
+                  <MobileMarkedRow mark={mark?.cluster.row?.mark}>
                     {row.kind === "objectiveRecord" ? (
                       <button
                         type="button"
@@ -359,16 +364,16 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         <ObjectiveStatusIcon
                           objectiveRecord={row.objectiveRecord}
                           status={resolveObjectiveMarkVisual({
-                            activity: resolveObjectiveActivity(row.objectiveRecord, state.objectiveRecordRuntime),
+                            activity: resolveObjectiveActivity(row.objectiveRecord, getServerConsoleState(row.server).objectiveRecordRuntime),
                             objectiveId: row.objectiveRecord.id,
-                            idleArrivalIds,
+                            idleArrivalIds: idleArrivals.find(({ server }) => server === row.server)?.value ?? NO_IDS,
                           })}
                           size={28}
                           decorative
                         />
                         <span className="mobile-group-row-copy">
-                          <SwarmGlyph mode={mobileObjectiveMode(clusterIndex, row.objectiveRecord.id)} />{row.objectiveRecord.title}
-                          <small className="is-awaiting"><AttentionReason row={row} /></small>
+                          <SwarmGlyph mode={clusterIndex && mobileObjectiveMode(clusterIndex, row.objectiveRecord.id)} />{row.objectiveRecord.title}
+                          <small className="is-awaiting"><AttentionReason row={row} /> <MachineChip server={row.server} /></small>
                         </span>
                       </button>
                     ) : row.kind === "approval" ? (
@@ -384,7 +389,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         <span className="mobile-attention-approval-icon" aria-hidden="true"><MobileIcon name="spark" size={16} /></span>
                         <span className="mobile-group-row-copy">
                           {row.title}
-                          <small className="is-awaiting"><AttentionReason row={row} /></small>
+                          <small className="is-awaiting"><AttentionReason row={row} /> <MachineChip server={row.server} /></small>
                         </span>
                       </button>
                     ) : (
@@ -403,13 +408,14 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                       >
                         <span className="mobile-group-row-icon" aria-hidden="true">{entryIconOf(bindings, row.entryId)}</span>
                         <span className="mobile-group-row-copy">
-                          <SwarmGlyph mode={row.clusterId ? clusterIndex.layouts.get(row.clusterId)?.cluster.executionMode : undefined} />{row.item.title}
-                          <small className="is-awaiting"><AttentionReason row={row} /></small>
+                          <SwarmGlyph mode={row.clusterId ? clusterIndex?.layouts.get(row.clusterId)?.cluster.executionMode : undefined} />{row.item.title}
+                          <small className="is-awaiting"><AttentionReason row={row} /> <MachineChip server={row.server} /></small>
                         </span>
                         {sourceName(row.entryId) ? <span className="mobile-group-row-value">{sourceName(row.entryId)}</span> : null}
                       </button>
                     )}
                   </MobileMarkedRow>
+                  </MachineScope>
                 );
               })}
             </div>
@@ -424,7 +430,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
             <button key={row.id} type="button" data-press="r1" className="mobile-group-row is-two" onClick={row.onOpen}>
               <span className="mobile-group-row-copy">
                 {row.title}
-                <small>{row.label}</small>
+                <small>{row.label} <MachineChip server={row.server} /></small>
               </span>
               <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
             </button>

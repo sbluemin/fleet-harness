@@ -1,17 +1,13 @@
-import { useSidebarLayout } from "../../../../../features/workbench/client/sidebar/sidebar-state.js";
-import { useSidebarCommands } from "../../../../../features/workbench/client/sidebar/sidebar-commands.js";
 import { commodoreAliasEditor } from "../../integration/commodore-identity.js";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { MobileConfirmSpec } from "../../../../../features/workbench/shared/mobile.js";
-import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
-import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { requestTaskforceCreate } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { CommodoreDeleteFlow } from "../../../../../features/commodore/client/commodore-delete-body.js";
 import { announceCommodoreDeletion, subscribeCommodoreLifecycle, wasCommodoreRemoved } from "../../../../../features/commodore/client/commodore-delete-events.js";
-import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList, setZoneCommodore, useCommodoreList, useMobileCommodoreSelection, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
+import { commodoreSectionLabel, refreshCommodoreList, serverOfCommodore, setZoneCommodore, useMobileCommodoreSelection, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
@@ -23,7 +19,6 @@ import { MongleAvatar } from "../../../../../features/character/portrait/mongle-
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
 import {
-  useOptionalActiveServerStore,
   useOptionalScreenRuntime,
   useOptionalScreenSlots,
   useOptionalServerStores,
@@ -34,17 +29,21 @@ import { describeServerAddResult } from "../../runtime/server-add-result.js";
 import { ServerAdmiralAvatar } from "../../../../../features/admiral/client/admiral-avatar.js";
 import { FleetAttention, useFleetRow } from "../../../../../features/workbench/client/sidebar/fleet-row.js";
 import { LinkIcon } from "../../../../../features/workbench/client/sidebar/sidebar-menu-icons.js";
-import { selectFleet, useFleets, type Fleet } from "../../runtime/fleets.js";
-import { ConsoleManagementSurface } from "../components/console-management-surface.js";
-import { resolveServerMark, type ServerStore } from "../../runtime/server-store.js";
+import { MachineScope, useMachine } from "../../runtime/machine-scope.js";
+import { useFleets, type Fleet } from "../../runtime/fleets.js";
+import { MachineChip } from "../components/machine-chip.js";
+import { getServerConsoleState, machineOfObjective } from "../../integration/store.js";
+import { resolveServerMark } from "../../runtime/server-store.js";
 import type { ServerAddResult } from "../../../../../slots/index.js";
 
 type ServerAddFailure = Extract<ServerAddResult, { readonly ok: false }>;
 import { mobileHomeCommodoreId } from "./mobile-destinations.js";
-import type { ConsoleState } from "../../integration/types.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { MobileShortcutSheet } from "./mobile-shortcut-sheet.js";
-import { MobileFolderSheet } from "./mobile-folder-sheet.js";
+import { useFleetCommodores } from "./mobile-fleet.js";
+import { openMachineSheet } from "./mobile-machine-sheet.js";
+import { useCommodoreSections } from "./mobile-roster.js";
+import { addCommodoreTheater, MobileFolderSheet } from "./mobile-folder-sheet.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { showMobileToast } from "./mobile-toast.js";
 import { MobileMonogram } from "./mobile-monogram.js";
@@ -58,8 +57,7 @@ export { runAfterSheetRelease } from "./mobile-store.js";
  * 하단 시트의 호스트. 쌓인 시트 가운데 맨 위 하나만 그리고, 닫으면 앞 시트로 돌아간다.
  * 쌓인 시트 전체가 history 항목 하나를 든다.
  */
-export function MobileSheetHost({ state }: { readonly state: ConsoleState }) {
-  const t = useT();
+export function MobileSheetHost() {
   const stack = useMobileSheetStack();
   const depth = stack.length;
   const historyIdRef = useRef<number | null>(null);
@@ -90,16 +88,18 @@ export function MobileSheetHost({ state }: { readonly state: ConsoleState }) {
       releaseOverlayHistory(historyIdRef.current);
       historyIdRef.current = null;
     }
+    // 다른 함대로 가면 화면이 통째로 새로 선다. 열어 둔 시트를 다음 화면으로 넘기지 않는다.
+    closeMobileSheets();
   }, []);
 
   const top = stack.at(-1);
   if (!top) return null;
   if (top.kind === "drawer") return <MobileShortcutSheet onClose={popMobileSheet} />;
-  if (top.kind === "rename") return <RenameSheet key={top.objectiveId} state={state} objectiveId={top.objectiveId} />;
+  if (top.kind === "rename") return <RenameSheet key={top.objectiveId} objectiveId={top.objectiveId} />;
   if (top.kind === "console") return <ConsoleSheet />;
   if (top.kind === "connect-fleet") return <MobileConnectFleetSheet onClose={popMobileSheet} />;
-  if (top.kind === "create") return <CreateSheet state={state} />;
-  if (top.kind === "custom") return <>{top.render(popMobileSheet)}</>;
+  if (top.kind === "create") return <CreateSheet />;
+  if (top.kind === "custom") return <MachineScope machine={top.machine ?? null}>{top.render(popMobileSheet)}</MachineScope>;
   if (top.kind === "confirm") return <ConfirmSheet spec={top.spec} resolve={top.resolve} />;
   if (top.kind === "folder") return <FolderSheetWithTarget onClose={popMobileSheet} />;
   return <TheaterSheet />;
@@ -107,59 +107,42 @@ export function MobileSheetHost({ state }: { readonly state: ConsoleState }) {
 
 function FolderSheetWithTarget({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
-  const commodores = useCommodoreList();
+  const commodores = useFleetCommodores();
   const fallback = t("sidebar.commodore.fallback");
-  const targets = commodores.map((commodore) => ({ commodoreId: commodore.commodoreId, label: commodoreSectionLabel(commodore, fallback) }));
+  const targets = commodores.map(({ server, item: commodore }) => ({ server, commodoreId: commodore.commodoreId, label: commodoreSectionLabel(commodore, fallback) }));
   return (
     <MobileFolderSheet
       onClose={onClose}
       commodores={targets}
       initialCommodoreId={mobileHomeCommodoreId()}
-      onConfirm={(path, commodoreId) => { closeMobileSheets(); void addTheaterWithToast(path, t, commodoreId); }}
+      onConfirm={(path, commodoreId) => { closeMobileSheets(); if (commodoreId) void addCommodoreTheater(commodoreId, path, t); else requestCommodoreCreate(); }}
     />
   );
 }
 
-/** 사령관이 있으면 고른(또는 기본) 사령관 목록에 더한다. 사령관이 없으면 새 사령관 만들기 흐름으로 이어진다. */
-async function addTheaterWithToast(path: string, t: ReturnType<typeof useT>, preferredCommodoreId?: string | null): Promise<void> {
-  const commodoreId = preferredCommodoreId ?? mobileHomeCommodoreId() ?? readCommodoreList()[0]?.commodoreId ?? null;
-  if (!commodoreId) {
-    requestCommodoreCreate();
-    return;
-  }
-  try {
-    const theaterId = await addCommodoreTheaterFromPath(commodoreId, path);
-    if (!theaterId) return;
-    await refreshCommodoreList();
-    const label = readCommodoreList().find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === theaterId)?.label;
-    if (label) showMobileToast(t("mobile.toast.theaterAdded", { name: label }));
-  } catch (error) { showMobileToast(describeTheaterRegistrationError(error, t)); }
+/** S-13 — 입력칸 하나. 저장하면 닫히고 토스트가 알린다. 빈 문자열은 저장하지 않는다. */
+function RenameSheet({ objectiveId }: { readonly objectiveId: string }) {
+  const [server] = useState(() => machineOfObjective(objectiveId));
+  return <MachineScope machine={server}>
+    <RenameForm objectiveId={objectiveId} title={getServerConsoleState(server).objectiveRecords.find((item) => item.id === objectiveId)?.title ?? ""} />
+  </MachineScope>;
 }
 
-/** S-13 — 입력칸 하나. 저장하면 닫히고 토스트가 알린다. 빈 문자열은 저장하지 않는다. */
-function RenameSheet({ state, objectiveId }: { readonly state: ConsoleState; readonly objectiveId: string }) {
+function RenameForm({ objectiveId, title }: { readonly objectiveId: string; readonly title: string }) {
   const t = useT();
   const capabilities = useHostCapabilities();
-  const activeServer = useOptionalActiveServerStore();
-  const activeServerRef = useRef(activeServer);
-  activeServerRef.current = activeServer;
-  const objectiveRecord = state.objectiveRecords.find((item) => item.id === objectiveId);
-  const [value, setValue] = useState(objectiveRecord?.title ?? "");
+  const [value, setValue] = useState(title);
   const [saving, setSaving] = useState(false);
   const trimmed = value.trim();
   const save = () => {
     if (trimmed === "" || saving) return;
-    const originServer = activeServerRef.current;
     setSaving(true);
     void capabilities.objectiveRecords.rename(objectiveId, trimmed)
       .then(() => {
-        if (activeServerRef.current !== originServer) return;
         closeMobileSheets();
         showMobileToast(t("mobile.toast.renamed"));
       })
-      .catch(() => {
-        if (activeServerRef.current === originServer) setSaving(false);
-      });
+      .catch(() => setSaving(false));
   };
   return (
     <MobileSheet
@@ -185,17 +168,17 @@ function RenameSheet({ state, objectiveId }: { readonly state: ConsoleState; rea
 /** 사령관 목록에서 전환한다. 빈 목록을 전역 Theater 등록부로 대체하지 않는다. */
 function TheaterSheet() {
   const t = useT();
-  const commodores = useCommodoreList();
+  const commodores = useFleetCommodores();
   const selected = useMobileCommodoreSelection();
   const cancel = () => popMobileSheet();
   return (
     <MobileSheet title={t("sidebar.commodore.fallback")} onClose={cancel}>
-      {commodores.map((commodore) => {
+      {commodores.map(({ server, item: commodore }) => {
         const label = commodoreSectionLabel(commodore, t("sidebar.commodore.fallback"));
         return (
           <div key={commodore.commodoreId} className="mobile-sheet-row is-theater is-split">
             <button type="button" className="mobile-sheet-row-main" aria-current={selected === commodore.commodoreId ? "true" : undefined} onClick={() => { selectMobileCommodore(commodore.commodoreId); const home = commodore.theaters.find((theater) => theater.theaterId)?.theaterId ?? null; setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null); closeMobileSheets(); }}>
-              <span className="mobile-sheet-row-copy"><strong>{label}</strong></span>
+              <span className="mobile-sheet-row-copy"><strong>{label}</strong><MachineChip server={server} /></span>
             </button>
             <button type="button" className="mobile-sheet-kebab" aria-label={t("sidebar.theater.actionsMenuAria", { theater: label })} onClick={() => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreRowActions commodoreId={commodore.commodoreId} label={label} alias={commodore.alias ?? ""} onClose={dismiss} /> })}>
               <MobileIcon name="kebab" />
@@ -225,8 +208,8 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
   };
   useDismissRemovedCommodore(commodoreId, onClose);
   const openAppearance = () => openCommodoreLookSheet(commodoreId, label, alias);
-  const layout = useSidebarLayout();
-  const currentSection = layout.sections.find((section) => section.id === layout.membership[commodoreId]);
+  const { sections, current } = useCommodoreSections(commodoreId, serverOfCommodore(commodoreId));
+  const currentSection = sections.find((section) => section.id === current);
   const openMove = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreSectionMoveSheet commodoreId={commodoreId} onClose={dismiss} /> });
   return (
     <MobileSheet title={label} onClose={onClose}>
@@ -238,7 +221,7 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
         <span className="mobile-sheet-row-glyph"><MobileIcon name="pencil" /></span>
         <span className="mobile-sheet-row-copy"><strong>{t("sidebar.commodore.appearance")}</strong></span>
       </button>
-      {layout.sections.length > 0 ? <button type="button" className="mobile-sheet-row" onClick={openMove}>
+      {sections.length > 0 ? <button type="button" className="mobile-sheet-row" onClick={openMove}>
         <span className="mobile-sheet-row-glyph"><MobileIcon name="folder" /></span>
         <span className="mobile-sheet-row-copy"><strong>{t("sidebar.commodoreSection.move")}</strong><small>{currentSection?.name ?? t("sidebar.commodoreSection.none")}</small></span>
         <MobileIcon name="right" />
@@ -254,17 +237,15 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
 
 function CommodoreSectionMoveSheet({ commodoreId, onClose }: { readonly commodoreId: string; readonly onClose: () => void }) {
   const t = useT();
-  const sections = useSidebarCommands();
+  const sections = useCommodoreSections(commodoreId, serverOfCommodore(commodoreId));
   useDismissRemovedCommodore(commodoreId, onClose);
-  const current = sections.layout.membership[commodoreId] ?? null;
+  const { current } = sections;
   const move = async (sectionId: string | null) => {
-    // targetId 없는 이동은 대상 섹션 끝에 놓는다. 다른 창의 행 순서를 덮어쓰지 않는다.
-    const result = await sections.run({ op: "move", rowId: commodoreId, sectionId });
-    if (result) closeMobileSheets();
+    if (await sections.move(sectionId)) closeMobileSheets();
   };
   return <MobileSheet title={t("sidebar.commodoreSection.move")} onClose={onClose} dismissible={!sections.busy}>
     {sections.error ? <p className="mobile-sheet-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
-    {[...sections.layout.sections, { id: null, name: t("sidebar.commodoreSection.none") }].map((section) => (
+    {[...sections.sections, { id: null, name: t("sidebar.commodoreSection.none") }].map((section) => (
       <button key={section.id ?? "none"} type="button" className="mobile-sheet-row" aria-current={current === section.id ? "true" : undefined}
         disabled={sections.busy || current === section.id} onClick={() => { void move(section.id); }}>
         <span className="mobile-sheet-row-copy"><strong>{section.name}</strong></span>
@@ -284,7 +265,7 @@ function useDismissRemovedCommodore(commodoreId: string, onClose: () => void): v
 /** 삭제 확인 시트의 두 단계는 하나의 history 항목을 함께 쓴다. */
 export function openCommodoreDeleteSheet(commodoreId: string): void {
   const control = { back: () => {} };
-  pushMobileSheet({ kind: "custom", onBack: () => control.back(), render: (dismiss) => <CommodoreDeleteSheet commodoreId={commodoreId} dismiss={dismiss} control={control} /> });
+  pushMobileSheet({ kind: "custom", machine: serverOfCommodore(commodoreId), onBack: () => control.back(), render: (dismiss) => <CommodoreDeleteSheet commodoreId={commodoreId} dismiss={dismiss} control={control} /> });
 }
 function CommodoreDeleteSheet({ commodoreId, dismiss, control }: { readonly commodoreId: string; readonly dismiss: () => void; readonly control: { back: () => void } }) {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -295,13 +276,14 @@ function CommodoreDeleteSheet({ commodoreId, dismiss, control }: { readonly comm
 }
 
 export function openCommodoreLookSheet(commodoreId: string, label: string, alias: string): void {
-  pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreAliasSheet commodoreId={commodoreId} label={label} alias={alias} onClose={dismiss} /> });
+  pushMobileSheet({ kind: "custom", machine: serverOfCommodore(commodoreId), render: (dismiss) => <CommodoreAliasSheet commodoreId={commodoreId} label={label} alias={alias} onClose={dismiss} /> });
 }
 
 function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly commodoreId: string; readonly label: string; readonly alias: string; readonly onClose: () => void }) {
   useDismissRemovedCommodore(commodoreId, onClose);
   const t = useT();
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
+  const server = useMachine();
   const look = useMongleLook(commodoreAvatarKey(commodoreId));
   const outfit = useCommodoreOutfit(commodoreId);
   const [value, setValue] = useState(alias);
@@ -319,12 +301,12 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
     if (!nameChanged && !lookChanged) { onClose(); return; }
     setSaving(true);
     void (async () => {
-      if (nameChanged) await commodoreAliasEditor.save(commodoreId, saved);
+      if (nameChanged) await commodoreAliasEditor.save(commodoreId, saved, server);
       if (lookChanged) {
-        const wrote = await setMongleLook(commodoreAvatarKey(commodoreId), base, tone);
+        const wrote = await setMongleLook(commodoreAvatarKey(commodoreId), base, tone, server);
         if (!wrote) throw new Error("avatar");
       }
-      void refreshCommodoreList();
+      void refreshCommodoreList(server);
       closeMobileSheets();
       // 진급 캐릭터로 응답 말투가 바뀌면 다음 턴부터 새 세션이 답한다는 안내를 함께 낸다.
       showMobileToast(lookChanged && mongleVoiceOf(look.base) !== mongleVoiceOf(base) ? t("avatar.editor.voiceNextTurn") : t(saved === null && nameChanged ? "mobile.toast.aliasCleared" : "mobile.toast.aliasSaved"));
@@ -391,7 +373,7 @@ function TaskforceCreateSheetRow() {
   </button>;
 }
 
-function CreateSheet(_props: { readonly state: ConsoleState }) {
+function CreateSheet() {
   const t = useT();
   return (
     <MobileSheet title={t("mobile.create.title")} onClose={popMobileSheet}>
@@ -409,16 +391,6 @@ function CreateSheet(_props: { readonly state: ConsoleState }) {
 }
 
 const EMPTY_MANAGED_IDS: readonly string[] = [];
-
-function ServerActionsSheet({ store, onClose }: { store: ServerStore; onClose: () => void }) {
-  const t = useT();
-  const runtime = useOptionalScreenRuntime();
-  return <MobileSheet title={t("chrome.consoles.manageThis")} onClose={onClose}>
-    <ConsoleManagementSurface store={store} onClose={onClose}
-      onSwitch={() => runAfterSheetRelease(() => runtime?.servers.select(store.id))}
-      onPair={() => pushMobileSheet({ kind: "connect-fleet" })} />
-  </MobileSheet>;
-}
 
 function MobileConnectFleetSheet({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
@@ -445,12 +417,12 @@ function MobileConnectFleetSheet({ onClose }: { readonly onClose: () => void }) 
       const result = await manage.add(trimmed);
       const outcome = describeServerAddResult(result, t);
       if (outcome.kind === "added") {
-        runAfterSheetRelease(() => runtime?.servers.select(outcome.id));
+        runAfterSheetRelease(() => runtime?.servers.openFleet(outcome.id));
         return;
       }
       if (outcome.kind === "canceled") return;
       if (outcome.kind === "self") {
-        if (slots?.connections.home) runtime?.servers.select(slots.connections.home.id);
+        if (slots?.connections.home) runtime?.servers.openFleet(slots.connections.home.id);
         setErrorState(result.ok ? "generic" : result);
         return;
       }
@@ -532,7 +504,7 @@ function FleetSheetRow({ fleet, fleets, current, hasActions }: {
       <button type="button" className="mobile-sheet-row-main" aria-current={current ? "true" : undefined}
         onClick={() => {
           if (current || !runtime) closeMobileSheets();
-          else runAfterSheetRelease(() => selectFleet(runtime.servers, runtime.slots, fleet));
+          else runAfterSheetRelease(() => runtime.servers.openFleet(fleet.id));
         }}>
         <ServerAdmiralAvatar server={fleet.lead} state="idle" size={42} decorative />
         <span className="mobile-sheet-row-copy">
@@ -543,7 +515,7 @@ function FleetSheetRow({ fleet, fleets, current, hasActions }: {
       </button>
       {hasActions ? (
         <button type="button" className="mobile-sheet-kebab" aria-label={t("fleet.manageAria", { name })}
-          onClick={() => pushMobileSheet({ kind: "custom", render: (dismiss) => <ServerActionsSheet store={fleet.lead} onClose={dismiss} /> })}>
+          onClick={() => openMachineSheet(fleet.lead)}>
           <MobileIcon name="kebab" />
         </button>
       ) : null}
@@ -552,9 +524,9 @@ function FleetSheetRow({ fleet, fleets, current, hasActions }: {
 }
 
 /**
- * S-18 정식 서버 전환·관리 하단 시트(`design.md` 4.3절).
+ * S-18 함대 고르기와 관리 하단 시트(`design.md` 4.3절).
  * 서버 1대 + 관리 불가 웹에서는 canary와 동일하게 현재 Console 한 줄만 보이고,
- * 연결이 여럿이거나 `slots.connections.manage`가 있으면 함대 목록과 전환·이름 변경·연결 끊기·함대 연결을 제공한다.
+ * 연결이 여럿이거나 `slots.connections.manage`가 있으면 함대 목록과 관리, 함대 연결을 제공한다. 고르면 그 함대로 간다.
  */
 function ConsoleSheet() {
   const t = useT();

@@ -2,6 +2,7 @@ import { createContext, createElement, Fragment, useContext, useEffect, useMemo,
 
 import type { ClientMobileBarCapability, MobileBarSpec } from "../../../../../features/workbench/shared/pane.js";
 
+import { useMachine } from "../../runtime/machine-scope.js";
 import { closeTopBackLayer, pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { claimMobileBar, releaseMobileBar, type MobileBarState } from "./mobile-store.js";
@@ -36,6 +37,9 @@ export function useMobilePluginBar(fallback: {
   const barActiveRef = useRef(barActive);
   barActiveRef.current = barActive;
   const ownerRef = useRef<symbol>(Symbol("mobile-plugin-bar"));
+  const machine = useMachine();
+  const machineRef = useRef(machine);
+  machineRef.current = machine;
   const specRef = useRef<MobileBarSpec | null>(null);
   const pushedRef = useRef(0);
   // 이 막대가 쌓은 항목의 표식(맨 위가 끝) — 다시 읽기 전에 쌓인 항목도 같은 깊이 숫자를 지니므로, 지금 막대의 항목인지는 이 표식으로 가린다.
@@ -81,7 +85,7 @@ export function useMobilePluginBar(fallback: {
         ...(spec.actions && spec.actions.length > 0 ? { actions: spec.actions } : {}),
         ...(spec.menu && spec.menu.items.length > 0 ? { menu: { label: spec.menu.label ?? spec.title, ...(spec.menu.caption ? { caption: spec.menu.caption } : {}), items: spec.menu.items } } : {}),
       };
-    claimMobileBar(ownerRef.current, state);
+    claimMobileBar(ownerRef.current, state, machineRef.current);
   };
 
   useEffect(() => {
@@ -97,7 +101,7 @@ export function useMobilePluginBar(fallback: {
     }
     publish(specRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [barActive]);
+  }, [barActive, machine]);
 
   useEffect(() => {
     const owner = ownerRef.current;
@@ -213,9 +217,10 @@ function pluginPill(spec: MobileBarSpec, pill: NonNullable<MobileBarSpec["pill"]
  */
 export function useClaimMobileBar(state: MobileBarState | null): void {
   const barActive = useContext(MobileBarActiveContext);
+  const machine = useMachine();
   const ownerRef = useRef<symbol>(Symbol("mobile-screen-bar"));
   useEffect(() => {
-    if (barActive && state) claimMobileBar(ownerRef.current, state);
+    if (barActive && state) claimMobileBar(ownerRef.current, state, machine);
     else releaseMobileBar(ownerRef.current);
   });
   useEffect(() => {

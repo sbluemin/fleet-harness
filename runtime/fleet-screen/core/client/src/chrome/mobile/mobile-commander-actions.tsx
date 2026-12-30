@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 import type { SideBarRowItem } from "../../../../../features/workbench/client/sidebar/side-bar-cluster-row.js";
 import { useT } from "../../i18n/index.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
+import { machineOfObjective } from "../../integration/store.js";
 import { mobileObjectiveActions } from "./mobile-objective-menu.js";
 import { openMobileInput } from "./mobile-input-sheet.js";
 import { MobileSheet } from "./mobile-sheet.js";
@@ -24,7 +25,7 @@ export function useMobileCommanderActions(): (item: SideBarRowItem) => void {
       : item.row.rename ? () => openMobileInput({ title: t("mobile.sheet.rename.title"), value: item.layout.cluster.title, onSave: item.row.rename! }) : undefined;
     const archive = objective && onArchived ? () => {
       rememberArchivedTitle(objective.id, objective.title);
-      void archiveObjectiveFromUi(objective.id).then((outcome) => { if (outcome) onArchived(outcome); });
+      void archiveObjectiveFromUi(objective.id, machineOfObjective(objective.id)).then((outcome) => { if (outcome) onArchived(outcome); });
     } : item.row.archive;
     const items = mobileObjectiveActions({ t, onRename: rename, onArchive: archive });
     pushMobileSheet({ kind: "custom", render: (close) => (
