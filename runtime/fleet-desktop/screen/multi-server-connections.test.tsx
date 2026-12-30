@@ -47,7 +47,7 @@ interface HarnessCommodore {
 
 /**
  * `roster` gives a server commodores in its console roster and commodore list, so the unified Desktop sidebar draws
- * their rows (the supported way to switch to another machine). `remoteAccess` lets Settings show Remote Access.
+ * their rows. `remoteAccess` lets Settings show Remote Access.
  */
 function createMultiServerFetchHarness(
   initialServers: Record<string, Partial<ServerMockBehavior>>,
@@ -328,21 +328,16 @@ function appMenu(root: HTMLElement): HTMLElement {
   return root.querySelector<HTMLElement>('#sidebar-emblem-menu[role="menu"]')!;
 }
 
-function findActiveSidebar(root: HTMLElement, label: string): HTMLElement | null {
-  const aside = root.querySelector<HTMLElement>("aside.objective-records-side-bar[data-active-server-label]");
-  if (aside?.dataset.activeServerLabel === label) return aside;
-  return null;
-}
-
 function getServerStatus(runtime: ReturnType<typeof createDesktopScreenSlots>, label: string) {
   return runtime.slots.connections.all.get().find(connection => connection.label.get() === label)?.status.get();
 }
 
-function isServerActive(root: HTMLElement, label: string): boolean {
-  return findActiveSidebar(root, label) !== null;
+/** The name bar tells which fleet the screen stands on. It appears from the second fleet. */
+function isFleetShown(root: HTMLElement, label: string): boolean {
+  return root.querySelector("aside.objective-records-side-bar button.fleet-name")?.textContent?.includes(label) === true;
 }
 
-describe("Desktop real mountScreen multi-server concurrent connections and zero-reload switching", () => {
+describe("Desktop real mountScreen: several connections at once and moving between fleets without a reload", () => {
   const originalFetch = globalThis.fetch;
   const originalResizeObserver = globalThis.ResizeObserver;
   const originalMatchMedia = window.matchMedia;
@@ -413,7 +408,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     let screen!: ReturnType<typeof mountScreen>;
     try {
       await act(async () => { screen = mountScreen(rootEl, desktop.slots); });
-      await waitUntil(() => isServerActive(rootEl, "Home"));
+      await waitUntil(() => rootEl.querySelector("aside.objective-records-side-bar") !== null);
       await act(async () => { 
         fake.emitManagedTargets(["home", id]);
         fake.emitManagedDetails(id, {
@@ -433,7 +428,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(notice?.querySelector('[data-action="machine-card"]')).not.toBeNull();
       expect(rootEl.querySelector(`[data-server-id="${id}"] .unified-machine-chip`)).toBeNull();
       expect(fake.calls.filter((call) => call.action === "shell.managedRun")).toEqual([]);
-      expect(isServerActive(rootEl, "Home")).toBe(true);
+      expect(rootEl.querySelector("[data-screen-state]")).toBeNull();
     } finally {
       await act(async () => { screen?.unmount(); });
       desktop.dispose();
@@ -442,7 +437,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
   // Allow the five full screen switches and recovery to finish on busy CI workers.
   // Keep the individual connection and UI deadlines below.
-  it("attaches 3 concurrent servers, switches without reloading the document, isolates incompatible server, and recovers via Check again", async () => {
+  it("attaches 3 concurrent servers, opens each fleet without reloading the document, isolates incompatible server, and recovers via Check again", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
       { id: "remote-a", kind: "remote", label: "Studio Remote", closed: false, requiresJoin: true },
@@ -522,7 +517,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       const switchSequence = [["Studio Remote", "remote-a"], ["This Mac", "home"], ["Studio Remote", "remote-a"], ["This Mac", "home"], ["Studio Remote", "remote-a"]] as const;
       for (const [targetLabel, fleetId] of switchSequence) {
         await openFleet(rootEl, fleetId);
-        await waitUntil(() => isServerActive(rootEl, targetLabel), 2_000, `${targetLabel} active`);
+        await waitUntil(() => isFleetShown(rootEl, targetLabel), 2_000, `${targetLabel} active`);
         expect(getServerStatus(slotsHandle, "This Mac")).toBe("open");
         expect(getServerStatus(slotsHandle, "Studio Remote")).toBe("open");
         expect(getServerStatus(slotsHandle, "Legacy Remote")).toBe("incompatible");
@@ -586,7 +581,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         checkAgainBtn.click();
       });
       await waitUntil(
-        () => getServerStatus(slotsHandle, "Legacy Remote") === "open" && isServerActive(rootEl, "Legacy Remote"),
+        () => getServerStatus(slotsHandle, "Legacy Remote") === "open" && isFleetShown(rootEl, "Legacy Remote"),
         3_000,
         "remote-b recovered to open",
       );
@@ -685,7 +680,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(getServerStatus(slotsHandle, "Closed Server")).toBe("open");
       // Return to `Home Mac` through the name bar.
       await openFleet(rootEl, "home");
-      expect(isServerActive(rootEl, "Home Mac")).toBe(true);
+      expect(isFleetShown(rootEl, "Home Mac")).toBe(true);
       const unauthConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")!;
       unauthPaired = true;
       fake.setNextAddResult({ ok: true, id: "remote-unauth", repaired: true });
@@ -800,9 +795,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     }
   });
 
-  // Single shared events WebSocket per server: both per-server objective records and
-  // active-server agent updates share one `kind: "events"` socket per server, never opening SSE.
-  it("keeps one shared events WebSocket per server across A -> B -> A switches without opening SSE", async () => {
+  // Objective records and agent updates of a machine share one `kind: "events"` socket, never opening SSE.
+  it("keeps one shared events WebSocket per server while the person goes to another fleet and back, without opening SSE", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
       { id: "remote-a", kind: "remote", label: "Studio Remote", closed: false, requiresJoin: true },
@@ -843,7 +837,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       // Switch A -> B (`home` -> `remote-a`): `home` keeps its single events socket open while `remote-a` has 1.
       await openFleet(rootEl, "remote-a");
       await waitUntil(
-        () => isServerActive(rootEl, "Studio Remote") && eventSocketOpensFor("remote-a").length === 1,
+        () => isFleetShown(rootEl, "Studio Remote") && eventSocketOpensFor("remote-a").length === 1,
         4_000,
         "remote-a shared events WS active after A -> B switch",
       );
@@ -852,7 +846,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
       // Switch B -> A (`remote-a` -> `home`): both servers retain their single shared events socket with zero reconnects and zero SSE.
       await openFleet(rootEl, "home");
-      await waitUntil(() => isServerActive(rootEl, "This Mac"), 4_000, "home active again after B -> A switch");
+      await waitUntil(() => isFleetShown(rootEl, "This Mac"), 4_000, "home active again after B -> A switch");
       expect(eventSocketOpensFor("home")).toHaveLength(1);
       expect(eventSocketOpensFor("remote-a")).toHaveLength(1);
       expect(harness.sseStreams).toHaveLength(0);
