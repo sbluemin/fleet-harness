@@ -105,7 +105,6 @@ export interface ClientFeatureDescriptor {
    */
   readonly conversationSurfaces?: readonly ConversationSurfaceDescriptor[];
   readonly launch?: (ctx: LaunchContext) => Promise<{ readonly id: string }>;
-  readonly closeObjective?: (objectiveId: string) => void | Promise<void>;
   /**
    * Optional host→plugin resume request for a dormant Objective (e.g. a palette command).
    * Plugins without resumable sessions omit it; the host falls back to focusing the Objective.
