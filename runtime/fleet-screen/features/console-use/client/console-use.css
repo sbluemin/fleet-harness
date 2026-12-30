@@ -1,0 +1,45 @@
+/* Sits over every surface while an agent uses the Console. Only the stop button takes the pointer. */
+.console-use-note {
+  position: fixed;
+  top: calc(var(--console-use-top, 0px) + 10px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, 80vw);
+  padding: 5px 6px 5px 14px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.console-use-note > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.console-use-note > button {
+  flex: none;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.console-use-note > button:hover {
+  background: var(--wash-hover);
+}
+
+.console-use-note > button:focus-visible {
+  background: var(--focus-face);
+}

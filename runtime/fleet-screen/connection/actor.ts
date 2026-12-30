@@ -45,6 +45,17 @@ export function withActor(input: ActorInit | undefined): RequestInit | undefined
   return { ...init, headers };
 }
 
+/** Requests of the agent that have no answer yet. An action is done when the screen has what it asked for. */
+let pending = 0;
+export const pendingAgentRequests = (): number => pending;
+export async function followRequest<T>(init: RequestInit | undefined, request: Promise<T>): Promise<T> {
+  if (new Headers(init?.headers).get(ACTOR_HEADER) !== AGENT_ACTOR) return request;
+  pending += 1;
+  try { return await request; } finally { pending -= 1; }
+}
+
+/** True inside `dispatch`: what the browser fires now, trusted or not, comes from the agent's event. */
+export const isAgentActing = (): boolean => dispatching > 0;
 /** The person pressed, typed or touched somewhere on this screen. */
 export function notePerson(): void { last = "person"; }
 
