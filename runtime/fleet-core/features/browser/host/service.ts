@@ -194,6 +194,8 @@ export interface BrowserObjectiveState {
   readonly profile: string | null;
   /** 전역 브라우저가 처음 열릴 때 쓰는 세션. 현재 열린 브라우저의 프로필과는 별도인 Console 설정이다. */
   readonly defaultProfile: string | null;
+  /** 본체의 저장 설정을 따르는 머신인가. 이 필드가 없는 옛 Core 는 `whenIdle` 도 모른다. */
+  readonly profileFollowsHome: boolean;
   readonly tabs: readonly BrowserTabState[];
   /** 사람 화면에 띄운 탭(표시 탭). 에이전트의 작업 탭과는 따로다. */
   readonly activeTabId: string | null;
@@ -2498,6 +2500,7 @@ export class BrowserService {
       spaces,
       profile: op.profile,
       defaultProfile: this.defaultProfile(),
+      profileFollowsHome: this.followsHome,
       available,
       reason,
       executionHost,
@@ -2528,6 +2531,7 @@ export class BrowserService {
       driving: state.driving,
       profile: state.profile,
       defaultProfile: state.defaultProfile,
+      ...(state.profileFollowsHome ? { profileFollowsHome: true as const } : {}),
       available: state.available,
       reason: state.reason,
     };
@@ -4614,11 +4618,12 @@ export class BrowserService {
    *
    * 세션은 살아 있는 뷰에 바꿔 끼울 수 없으므로 열린 탭을 닫고 컨텍스트를 새로 만든다. 사람에게는 화면이
    * 비워지는 일이라 패널이 먼저 확인을 받는다. 프로필의 디스크 저장소는 그대로 남는다.
+   * `whenIdle` 은 Desktop 이 본체의 저장 설정을 맞출 때 쓴다 — 탭이 열려 있거나 열리는 중이면 아무것도 바꾸지 않는다.
    */
-  async setProfile(objectiveId: string, profile: string | null): Promise<BrowserObjectiveState> {
+  async setProfile(objectiveId: string, profile: string | null, options: { readonly whenIdle?: boolean } = {}): Promise<BrowserObjectiveState> {
     if (profile !== null && profile !== DESKTOP_BROWSER_DEFAULT_PROFILE) throw new BrowserPolicyError("browser_profile_unknown", "That browser profile does not exist.");
     const op = this.objectiveRecord(objectiveId);
-    if (op.profile === profile) return this.state(objectiveId);
+    if (op.profile === profile || (options.whenIdle && (op.tabs.size > 0 || op.pendingTabs > 0))) return this.state(objectiveId);
     await this.resetContext(op);
     op.profile = profile;
     this.deps.log(`${objectiveId} browser session is now ${profile ?? "ephemeral"}`);
@@ -4626,6 +4631,17 @@ export class BrowserService {
     // 전환이 마지막 탭을 닫았을 수 있다 — 그 길은 closeTab 을 거치지 않으므로 유휴 종료를 여기서 건다.
     this.scheduleIdle();
     return this.state(objectiveId);
+  }
+
+  /** 관리 Desktop 이 이 Console 을 SSH·WSL 머신으로 다룬다. 저장 여부는 그 Desktop 만 바꾼다. */
+  private followsHome = false;
+  followHome(): void {
+    if (this.followsHome) return;
+    this.followsHome = true;
+    for (const op of this.objectiveRecords.values()) this.emitState(op);
+  }
+  assertProfileChoice(managing: boolean): void {
+    if (this.followsHome && !managing) throw new BrowserPolicyError("browser_profile_follows_home", "This machine's browser follows the main computer's setting for keeping sign-ins.");
   }
 
   /** 전역 브라우저의 초기 세션. 모르는 이름이 저장돼 있으면 임시로 읽는다 — 없는 프로필을 기본이라 말하지 않게. */

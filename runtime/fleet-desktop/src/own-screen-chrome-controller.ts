@@ -94,6 +94,8 @@ export interface OwnScreenChromeViewerQualityStore {
 export interface OwnScreenChromeConnectionInfo {
   readonly connectionId: string;
   readonly managed: boolean;
+  /** A managed Console on an SSH or WSL machine: its browser storage follows this computer's setting. */
+  readonly machine?: boolean;
   /** Main-process-only server origin used for SSE/frame/REST transport (never exposed to renderer). */
   readonly origin: string | null;
   readonly serverIdentity?: ChromeServerIdentityRedaction | null;
@@ -975,6 +977,7 @@ export function createOwnScreenChromeController(
       suggest: entry.suggest,
       captureAvailable: true,
       importUnavailable: deps.platform === "win32" || surfaceKindOf(entry) !== "managed",
+      profileFollowsHome: conn?.machine === true,
       draft: entry.draft,
       localPasswordPrompt: surfaceKindOf(entry) === "managed" ? entry.localPasswordPrompt : null,
       viewerSnapshot: surfaceKindOf(entry) === "managed" ? null : viewerSnapshot,
@@ -1210,6 +1213,7 @@ export function createOwnScreenChromeController(
           }
           publishEntry(entry);
         },
+        profileFollowsHome: () => deps.getConnectionInfo(entry.ref.connectionId)?.machine === true,
         getSuggestSettings: () => entry.suggest,
         setViewerQuality(quality) {
           if (entry.viewerQuality === quality) return;

@@ -76,6 +76,7 @@ import { createBrowserRemoteShell } from "./browser-remote-shell.js";
 import { browserJsonHeaders, isSshConnectionKey, managedBrowserHeaders, shellPublishHeaders, sshConnectionKey, type ManagedBrowserConnection } from "./browser-connection.js";
 import { chromeImportSources, readChromeCookies, toElectronCookie } from "./chrome-cookies.js";
 import { createBrowserHistoryStorage, readChromeHistory } from "./browser-history.js";
+import { alignMachine, BROWSER_DEFAULT_PROFILE_PATH, browserProfileDirectory, createBrowserMachineProfiles, readKeepsLogins } from "./browser-machine-profiles.js";
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
@@ -174,10 +175,10 @@ const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
 const BROWSER_PARTITION = /^fleet-browser-[A-Za-z0-9._:-]{1,64}$/u;
 /**
- * 영속 브라우저 프로필의 세션. Console 전역 브라우저의 모든 스페이스(디폴트와 사령관들)가
- * 같은 로그인을 함께 쓴다. 임시 모드도 Console 이 보낸 단일 partition 을 공유한다.
+ * 영속 브라우저 프로필의 세션. 한 Console 전역 브라우저의 모든 스페이스(디폴트와 사령관들)가
+ * 같은 로그인을 함께 쓰고, 본체와 SSH·WSL 머신은 프로필을 나눠 쓰지 않는다. 임시 모드도 Console 이 보낸 단일 partition 을 공유한다.
  *
- * 콘솔은 **id 만** 보내고 경로는 여기서 만든다 — 임의 경로가 셸로 흘러들 길을 두지 않는다.
+ * 콘솔은 저장할지만 말하고 프로필은 연결을 보고 여기서 정한다(`browser-machine-profiles.ts`) — 임의 경로나 남의 프로필이 셸로 흘러들 길을 두지 않는다.
  * macOS·Linux 에서 이 경로는 userData 안이어야 한다. 네트워크 서비스 샌드박스가 그 밖에는
  * 쿠키 저장소를 만들지 못한다. Windows 만 Roaming 을 피하려고 Fleet 루트를 쓴다.
  */
@@ -192,8 +193,7 @@ function browserProfileSession(profile: string): Session {
   if (!DESKTOP_BROWSER_PROFILE_ID.test(profile)) throw new Error("browser_profile_invalid");
   const cached = browserProfileSessions.get(profile);
   if (cached) return cached;
-  const directory = path.join(resolveBrowserProfileRoot(app.getPath("userData"), app.isPackaged), profile);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const directory = browserProfileDirectory(resolveBrowserProfileRoot(app.getPath("userData"), app.isPackaged), profile);
   const created = useBrowserSession(session.fromPath(directory));
   browserProfileSessions.set(profile, created);
   return created;
@@ -217,15 +217,6 @@ function openProfileCookieJars(): ProfileCookieJar[] {
     set: (details) => target.cookies.set(details),
     flush: () => target.cookies.flushStore(),
   }));
-}
-/** 쿠키가 들어갈 자리 — 전역 브라우저의 영속 프로필 또는 임시 파티션. Console 창의 쿠키 저장소는 받지 않는다. */
-function browserTargetSession(params: Record<string, unknown>): { readonly session: Session; readonly label: string } | null {
-  const profile = typeof params.browserProfile === "string" ? params.browserProfile : null;
-  if (profile !== null) return DESKTOP_BROWSER_PROFILE_ID.test(profile) ? { session: browserProfileSession(profile), label: `profile ${profile}` } : null;
-  const partition = typeof params.partition === "string" && BROWSER_PARTITION.test(params.partition) ? params.partition : null;
-  if (partition === null) return null;
-  const partitioned = useBrowserSession(session.fromPartition(partition));
-  return { session: partitioned, label: partition };
 }
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
 const isPackaged = app.isPackaged;
@@ -440,7 +431,16 @@ async function boot(): Promise<void> {
    * 그 콘솔의 에이전트가 이 기계의 Chromium 을 움직인다. 브라우저는 Desktop 앱의 기능이고 원격에서도 같은 경험이어야
    * 한다는 제품 결정이다. 뷰는 세션 파티션에 격리되어 이 앱의 쿠키·로그인과 섞이지 않는다.
    */
-  const browserHistoryStorage = createBrowserHistoryStorage(resolveBrowserProfileRoot(app.getPath("userData"), app.isPackaged));
+  const browserProfileRoot = resolveBrowserProfileRoot(app.getPath("userData"), app.isPackaged);
+  const browserHistoryStorage = createBrowserHistoryStorage(browserProfileRoot);
+  const machineProfiles = createBrowserMachineProfiles(browserProfileRoot);
+  const emptyBrowserProfile = async (target: Session): Promise<void> => {
+    // 종료 때 만료를 붙여 남긴 세션 쿠키도 이 저장소에 있으므로 함께 지워진다.
+    await target.clearStorageData();
+    // 저장소 비우기는 HTTP 디스크 캐시와 컴파일된 스크립트 캐시를 남긴다 — 방문한 페이지의 본문과 주소가 거기 남는다.
+    await target.clearCache();
+    await target.clearCodeCaches({});
+  };
   /**
    * 비밀번호 금고는 프로필이 아니라 Desktop 하나가 통째로 소유한다 — 모든 스페이스가 공유하고
    * 임시 세션에서도 같은 금고를 읽고 쓴다. 디스크에는 암호문과 메타데이터만 남는다.
@@ -655,11 +655,12 @@ async function boot(): Promise<void> {
     // 항해는 에이전트도 수행한다 — 페이지 적재가 Console의 입력 포커스를 가져가면 안 된다.
     // 사람이 뷰를 직접 클릭해 포커스를 옮기는 경로는 그대로 둔다.
     // 영속 프로필이면 그 프로필의 디스크 세션에, 아니면 Objective 의 메모리 파티션에 뷰를 연다.
-    createView: (partition, profile, guest) => {
+    createView: (partition, requested, guest) => {
+      const profile = guest ? null : machineProfiles.forPartition(connection, partition, requested);
       // 팝업은 Chromium 이 opener 의 설정·세션으로 이미 만든 webContents 를 받는다 — 같은 세션이라 아래 세션 설정은 다시 걸어도 같다.
       const view = guest ? new WebContentsView({ webContents: guest }) : new WebContentsView({
         webPreferences: {
-          ...(profile === null ? { partition } : { session: browserProfileSession(profile) }),
+          ...(profile === null ? { partition: machineProfiles.memoryPartition(connection, partition) } : { session: browserProfileSession(profile) }),
           preload: desktopResources.browserPromptPreloadPath,
           focusOnNavigation: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
         },
@@ -724,32 +725,29 @@ async function boot(): Promise<void> {
       if (handled.handled) return handled.result ?? {};
       if (method === DESKTOP_BROWSER_PASSWORDS) return browserPasswordVault.command(params);
       if (method === DESKTOP_BROWSER_CHROME_PROFILES) return chromeImportSources();
-      if (method === DESKTOP_BROWSER_HISTORY) return browserHistoryStorage.command(params);
+      if (method === DESKTOP_BROWSER_HISTORY) return browserHistoryStorage.command(params, machineProfiles.forHistory(connection, params.browserProfile));
       if (method === DESKTOP_BROWSER_CHROME_HISTORY) {
         if (typeof params.profileId !== "string") throw new Error("chrome_profile_not_found");
         return { entries: readChromeHistory({ profileId: params.profileId, tempRoot: app.getPath("temp") }) };
       }
       if (method === DESKTOP_BROWSER_IMPORT_COOKIES) {
-        const target = browserTargetSession(params);
+        const partition = typeof params.partition === "string" && BROWSER_PARTITION.test(params.partition) ? params.partition : null;
         const profileId = typeof params.profileId === "string" ? params.profileId : null;
-        if (!target || !profileId) throw new Error("chrome_import_invalid");
+        if (!partition || !profileId) throw new Error("chrome_import_invalid");
+        // 쿠키가 들어갈 자리는 이 연결의 뷰와 같다. Console 창의 쿠키 저장소는 받지 않는다.
+        const profile = machineProfiles.forPartition(connection, partition, params.browserProfile);
+        const target = profile === null ? useBrowserSession(session.fromPartition(machineProfiles.memoryPartition(connection, partition))) : browserProfileSession(profile);
         const cookies = await readChromeCookies({ profileId, tempRoot: app.getPath("temp"), log: (message) => logger.info(message) });
-        const jar = target.session.cookies;
+        const jar = target.cookies;
         let imported = 0;
         for (const cookie of cookies) { try { await jar.set(toElectronCookie(cookie)); imported += 1; } catch { /* 이 쿠키는 못 넣는다 */ } }
-        logger.info(`imported ${imported}/${cookies.length} cookies from Chrome profile ${profileId} into ${target.label}`);
+        logger.info(`imported ${imported}/${cookies.length} cookies from Chrome profile ${profileId} into ${profile === null ? partition : `profile ${profile}`}`);
         return { cookies: imported };
       }
       if (method === DESKTOP_BROWSER_CLEAR_PROFILE) {
-        const profile = typeof params.browserProfile === "string" ? params.browserProfile : null;
-        if (profile === null || !DESKTOP_BROWSER_PROFILE_ID.test(profile)) throw new Error("browser_profile_invalid");
+        const profile = machineProfiles.forClear(connection, params.browserProfile);
         // 콘솔이 이 프로필의 뷰를 먼저 모두 닫고 부른다 — Windows 는 열려 있는 파일을 지우지 못한다.
-        const target = browserProfileSession(profile);
-        // 종료 때 만료를 붙여 남긴 세션 쿠키도 이 저장소에 있으므로 함께 지워진다.
-        await target.clearStorageData();
-        // 저장소 비우기는 HTTP 디스크 캐시와 컴파일된 스크립트 캐시를 남긴다 — 방문한 페이지의 본문과 주소가 거기 남는다.
-        await target.clearCache();
-        await target.clearCodeCaches({});
+        await emptyBrowserProfile(browserProfileSession(profile));
         browserHistoryStorage.clear(profile);
         logger.info(`cleared browser profile ${profile}`);
         return { cleared: true };
@@ -794,6 +792,37 @@ async function boot(): Promise<void> {
   let ownScreenWslObserveHook: ((connections: readonly ManagedBrowserConnection[], keepKeys: ReadonlySet<string>) => Promise<void>) | null = null;
   let ownScreenStreamPublisher: RemoteStreamPublisher | null = null;
   const machineGateway = createMachineGateway({ log: (message) => logger.info(message) });
+  /** 머신을 함대에서 뺐다. 그 머신의 뷰를 닫고 프로필 폴더를 지운다. 잠깐 끊긴 연결은 이 길로 오지 않는다. */
+  const forgetMachineProfile = (connectionKey: string): void => {
+    void (async () => {
+      const { id, profile } = machineProfiles.forget({ key: connectionKey });
+      await browserHost.drop(connectionKey);
+      const opened = browserProfileSessions.get(profile);
+      browserProfileSessions.delete(profile);
+      if (opened) await emptyBrowserProfile(opened).catch((error: unknown) => logger.warn?.(`removed machine's browser profile was not emptied: ${describeError(error)}`));
+      await machineProfiles.erase(id, opened === undefined);
+      logger.info(`removed browser profile ${profile}`);
+    })().catch((error: unknown) => logger.error(`browser profile removal failed key=${connectionKey}: ${describeError(error)}`));
+  };
+  let homeStorageUnread = false;
+  /** 모든 머신이 본체의 저장 설정을 따른다. 읽지 못하면 마지막으로 읽은 값을 쓴다. */
+  const followHomeStorage = async (home: ManagedBrowserConnection | null): Promise<void> => {
+    if (!home) return;
+    try {
+      machineProfiles.follow(await readKeepsLogins(consoleFetch, home));
+      homeStorageUnread = false;
+    } catch (error) {
+      if (!homeStorageUnread) logger.warn?.(`browser storage setting could not be read: ${describeError(error)}`);
+      homeStorageUnread = true;
+    }
+  };
+  const alignMachines = (machines: readonly ManagedBrowserConnection[]): void => {
+    const keeps = machineProfiles.keeps();
+    if (keeps === null) return;
+    for (const connection of machines) {
+      alignMachine(consoleFetch, connection, keeps).catch((error: unknown) => logger.info(`browser storage setting not applied key=${connection.key}: ${describeError(error)}`));
+    }
+  };
   /** 증명된 홈·WSL 콘솔에만 엔진을 맞춘다. 원격 origin 에는 연결도 자격도 없다. */
   const syncManagedBrowsers = async (): Promise<void> => {
     if (quitting) return;
@@ -848,8 +877,10 @@ async function boot(): Promise<void> {
     const onThisComputer = next.filter(({ key }) => !isSshConnectionKey(key));
     computerUseHost?.sync(onThisComputer);
     chromeConnection?.sync(onThisComputer);
+    await followHomeStorage(connectionOf(HOME_CONNECTION_KEY));
     if (!alive()) return;
     await browserHost.sync(next, alive);
+    if (alive()) alignMachines(next.filter(({ key }) => key !== HOME_CONNECTION_KEY));
     ownScreenStreamPublisher?.syncManagedConnections(next);
   };
   const managedConnectionFor = async (origin: string): Promise<ManagedBrowserConnection | null> => {
@@ -990,6 +1021,7 @@ async function boot(): Promise<void> {
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_SSH_CONSOLE_ENV) }),
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
+    onForget: forgetMachineProfile,
   });
   const confirmMaintenance = async (label: string, offer: MaintenanceOffer): Promise<boolean> => {
     const ko = entryLanguage === "ko";
@@ -1026,6 +1058,7 @@ async function boot(): Promise<void> {
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
     onChange: () => { void syncManagedBrowsers(); ownScreenWslSyncHook?.(); },
+    onForget: forgetMachineProfile,
   });
   let recoverUpdate: ((key: string, origin: string) => Promise<void>) | undefined;
   async function replaceHome(intent: DelegatedUpdate) {
@@ -1109,6 +1142,8 @@ async function boot(): Promise<void> {
     sshConsoles.connectAll();
   };
   startManagedObservation();
+  void machineProfiles.finishRemovals(new Set([...sshConsoles.machines(), ...(wslConsoles?.machines() ?? [])].map(({ id }) => id)))
+    .catch((error: unknown) => logger.error(`browser profile removal failed: ${describeError(error)}`));
   /** Console을 보여 주고 있는 창만 인사한다 — 진입 화면에서 떠날 때는 이미 그 화면이 떠 있다. */
   let consoleShown = false;
   let ownScreenDisposeHook: (() => void) | null = null;
@@ -1721,7 +1756,7 @@ async function boot(): Promise<void> {
     }
     ownScreenViewOriginBindHook = (viewId, origin) => ownScreenManagedRouter.bindViewOrigin(viewId, origin);
     ownScreenViewOriginUnbindHook = (viewId, origin) => ownScreenManagedRouter.unbindViewOrigin(viewId, origin);
-    const ownScreenFetchManagedConsole = createOwnScreenManagedConsoleFetcher({
+    const fetchManagedConsole = createOwnScreenManagedConsoleFetcher({
       getConnection: (connectionId) => ownScreenRegistry.get(connectionId),
       getManagedConnection: managedConnectionFor,
       buildHeaders: (origin, managed) => ({
@@ -1730,6 +1765,12 @@ async function boot(): Promise<void> {
       }),
       fetch: consoleFetch,
     });
+    const ownScreenFetchManagedConsole: typeof fetchManagedConsole = async (connectionId, contractPath, init) => {
+      const response = await fetchManagedConsole(connectionId, contractPath, init);
+      // 본체의 저장 설정이 바뀌면 머신들이 다음 맞춤을 기다리지 않고 따라간다.
+      if (contractPath === BROWSER_DEFAULT_PROFILE_PATH && response.ok) void syncManagedBrowsers();
+      return response;
+    };
     let ownScreenAppearanceScheme: "dark" | "light" = entryPalette?.scheme ?? "dark";
     let ownScreenAppearanceForeground: string | undefined;
     ownScreenChrome = createOwnScreenChromeController({
@@ -1742,6 +1783,7 @@ async function boot(): Promise<void> {
         return {
           connectionId: rec.id,
           managed: rec.managedKey !== null,
+          machine: rec.managedKey !== null && rec.id !== ownScreenRegistry.homeId(),
           origin: rec.origin,
           serverIdentity: {
             origin: rec.origin,

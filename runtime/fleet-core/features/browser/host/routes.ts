@@ -243,7 +243,12 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (!isExactConsoleOrigin(req) && !isManagingDesktopProcess(req)) { return replyError(res, 403, "unauthorized"); }
       const body = await readJsonBody<Record<string, unknown>>(req);
       if (!body || (body.profile !== null && typeof body.profile !== "string")) { return replyError(res, 400, "invalid_request"); }
-      try { writeJson(res, 200, { defaultProfile: browserService.setDefaultProfile(body.profile) }); }
+      try {
+        const managing = isManagingDesktopProcess(req);
+        browserService.assertProfileChoice(managing);
+        if (managing && body.followsHome === true) browserService.followHome();
+        writeJson(res, 200, { defaultProfile: browserService.setDefaultProfile(body.profile) });
+      }
       catch (error) {
         if (error instanceof BrowserPolicyError) writeJson(res, 400, { error: error.code, message: error.message });
         else writeJson(res, 500, { error: "browser_request_failed" });
@@ -346,7 +351,8 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       }
       if (action === "profile") {
         if (body.profile !== null && typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }
-        return reply(res, 200, await browserService.setProfile(objectiveId, body.profile));
+        browserService.assertProfileChoice(isManagingDesktopProcess(req));
+        return reply(res, 200, await browserService.setProfile(objectiveId, body.profile, { whenIdle: body.whenIdle === true }));
       }
       if (action === "clear-profile") {
         if (typeof body.profile !== "string") { return replyError(res, 400, "invalid_request"); }

@@ -21,6 +21,8 @@ export interface ManagedBrowserHostDeps {
 
 export interface ManagedBrowserHost {
   sync(connections: readonly ManagedBrowserConnection[], alive?: () => boolean): Promise<void>;
+  /** 함대에서 뺀 콘솔의 뷰를 다음 맞춤을 기다리지 않고 닫는다. */
+  drop(key: string): Promise<void>;
   places(): void;
   relaySurface(origin: string, surface: DesktopBrowserSurfaceRelay): void;
   /** 관리 출처(`origin`)의 라이브 뷰 조회(통합 원격 스트림 송신기 전용). */
@@ -94,6 +96,11 @@ export function createManagedBrowserHost(deps: ManagedBrowserHostDeps): ManagedB
       const ticket = epoch;
       const run = chain.then(() => syncNow(ticket, connections, alive));
       chain = run.then(() => undefined, () => undefined);
+      return run;
+    },
+    drop(key) {
+      const run = chain.then(() => { slots.get(key)?.views.stop(); slots.delete(key); });
+      chain = run.catch(() => undefined);
       return run;
     },
     places() { for (const slot of slots.values()) slot.views.places(); },
