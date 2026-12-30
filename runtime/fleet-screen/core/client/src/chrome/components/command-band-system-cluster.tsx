@@ -9,6 +9,7 @@ import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integr
 import { useUpdateSignals } from "./update-notice-bubble.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
+import { FEATURE_CARDS } from "../../../../../features/onboarding/client/feature-cards.js";
 import { openFeatureCardsReplay, openFleetAtAGlance, openWhatsNew } from "../../integration/store.js";
 import { KeyboardShortcutsDialog } from "./keyboard-shortcuts-dialog.js";
 import { useMenuButtonKeyboard } from "./use-menu-button-keyboard.js";
@@ -104,7 +105,7 @@ function HelpMenu({ releaseDisabled, updateAvailable, menuItem, sideSubmenuGroup
       <button type="button" role="menuitem" disabled={releaseDisabled} onClick={() => { setOpen(false); openWhatsNew(); }}><WhatsNewGlyph /><span>{t("chrome.system.whatsNew")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); setShortcutsOpen(true); }}><KeyboardGlyph /><span>{t("chrome.system.keyboardShortcuts")}</span></button>
       <button type="button" role="menuitem" onClick={() => { setOpen(false); openFleetAtAGlance(); }}><FleetGlanceGlyph /><span>{t("chrome.system.fleetAtAGlance")}</span></button>
-      <button type="button" role="menuitem" onClick={() => { setOpen(false); openFeatureCardsReplay(); }}><FeatureCardsGlyph /><span>{t("chrome.system.featureCardsReplay")}</span></button>
+      {FEATURE_CARDS.length > 0 ? <button type="button" role="menuitem" onClick={() => { setOpen(false); openFeatureCardsReplay(); }}><FeatureCardsGlyph /><span>{t("chrome.system.featureCardsReplay")}</span></button> : null}
       <div className="command-band-system-menu-divider" role="separator" />
       {store && <ConsoleVersionRow key={store.id} store={store} />}
       {shell.desktopVersion ? <DesktopVersionRow version={shell.desktopVersion} update={shellUpdate} /> : null}

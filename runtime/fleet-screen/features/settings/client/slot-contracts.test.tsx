@@ -24,9 +24,6 @@ import { getScreenStorage } from "../../../core/client/src/runtime/screen-runtim
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
-import { DesktopCompanionIntroLink } from "../../onboarding/client/desktop-companion-intro.js";
-import { FEATURE_CARDS } from "../../onboarding/client/feature-cards.js";
-import { DESKTOP_COMPANION_INTRO_SEEN_KEY } from "../../onboarding/client/seen-store.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
 import {
   loadDeviceFontsFromSlot,
@@ -636,10 +633,7 @@ describe("settings slot contracts (B2)", () => {
     expect(serverB.requests.filter((req) => req.url.includes("/api/v1/system-fonts"))).toEqual([]);
   });
 
-  it("gates Desktop Companion feature card autoShow, web fallback, and keeps Desktop Companion out of Experiments", async () => {
-    const companionCard = FEATURE_CARDS.find((card) => card.seenKey === DESKTOP_COMPANION_INTRO_SEEN_KEY);
-    expect(companionCard).toBeDefined();
-
+  it("keeps Desktop Companion out of Experiments", async () => {
     const baseSettings = {
       language: "ko",
       experiments: { computerUse: false, computerUseRemotePreview: false, commandBoard: false, theWorld: false },
@@ -651,20 +645,9 @@ describe("settings slot contracts (B2)", () => {
       enter: vi.fn(),
     });
 
-    // Always auto-shows once on Fleet Desktop (always-on companion), never on web.
-    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(false) })).toBe(true);
-    expect(companionCard!.autoShow(baseSettings, { companion: makeCompanion(true) })).toBe(true);
-    expect(companionCard!.autoShow(baseSettings, { companion: null })).toBe(false);
-
-    // Web replay (no companion slot) renders safe desktop-only notice without a settings link.
-    const webFake = createFakeScreenSlots();
-    cleanups.push(bindScreenSlotsForTest(webFake.slots));
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
-    act(() => { root!.render(<DesktopCompanionIntroLink onLeave={vi.fn()} />); });
-    expect(container.querySelector("button.tfi-link")).toBeNull();
-    expect(container.querySelector(".dci-desktop-only-note")).not.toBeNull();
 
     // Experiments no longer contains a Desktop Companion toggle row.
     const desktopCompanion = makeCompanion(true);

@@ -131,7 +131,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/objectives/client/unified-detail-nav.ts", category: "device", owner: "feature-a", note: "사령관 공용 목표 상세 패널 열기 브리지 핸들러 등록" },
   { path: "features/settings/client/device-fonts.ts", category: "device", owner: "feature-b", note: "기기 설치 글꼴 캐시" },
   { path: "features/settings/client/settings-door.ts", category: "device", owner: "feature-b", note: "일시적 설정 모달 열림 상태(전환 시 닫음)" },
-  { path: "features/settings/client/taskforce-highlight.ts", category: "device", owner: "feature-b", note: "일시적 설정 행 강조 신호" },
   { path: "features/workbench/client/conversation/arena-insets.ts", category: "device", owner: "feature-a", note: "현재 창의 레이아웃 인셋 측정치" },
   { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결·CLI 런타임) 요청 — 일시적 화면 이동 상태" },
   { path: "features/workbench/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },

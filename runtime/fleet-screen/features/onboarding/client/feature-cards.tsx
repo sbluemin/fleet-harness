@@ -9,33 +9,14 @@ import { closeFeatureCardsReplay, COMMISSIONING_SEEN_KEY, readStoredCommissionin
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
-import { getGlobalSettingsStoreState, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
-import { getFleetLead } from "../../../core/client/src/runtime/fleet-lead.js";
+import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../commodore/client/commodore-list.js";
-import {
-  ADMIRAL_INTRO_SEEN_KEY,
-  DESKTOP_COMPANION_INTRO_SEEN_KEY,
-  FLEET_CHROME_INTRO_SEEN_KEY,
-  OBJECTIVE_PANEL_INTRO_SEEN_KEY,
-  OBJECTIVES_BOARD_INTRO_SEEN_KEY,
-  PROVIDER_SIGN_IN_SEEN_KEY,
-  QUAKER_PROMOTION_SEEN_KEY,
-  TASKFORCE_INTRO_SEEN_KEY,
-  THE_WORLD_INTRO_SEEN_KEY,
-  rememberSeen,
-} from "./seen-store.js";
-import { AdmiralIntroCard, AdmiralIntroLink } from "./admiral-intro.js";
-import { TaskforceIntroCard, TaskforceIntroLink } from "./taskforce-intro.js";
-import { QuakerPromotionCard, QuakerPromotionLink } from "./quaker-promotion-card.js";
-import { ObjectivesBoardIntroCard, ObjectivesBoardIntroLink } from "./objectives-board-intro.js";
-import { TheWorldIntroCard, TheWorldIntroLink } from "./the-world-intro.js";
-import { DesktopCompanionIntroCard, DesktopCompanionIntroLink } from "./desktop-companion-intro.js";
-import { ObjectivePanelIntroCard, ObjectivePanelIntroLink } from "./objective-panel-intro.js";
-import { ProviderSignInCard, ProviderSignInLink } from "./provider-sign-in.js";
-import { FleetChromeIntroCard, FleetChromeIntroLink, shouldShowFleetChromeIntro } from "./fleet-chrome-intro.js";
+import { rememberSeen } from "./seen-store.js";
+import "./feature-cards.css";
 
-// 새 기능 카드 — 지금까지 나온 카드의 유일한 목록이다. 첫 실행 노출과 도움말 › 새 기능 다시보기가
+// 새 기능 카드 — 카드의 유일한 목록이다. 첫 실행 노출과 도움말 › 새 기능 다시보기가
 // 같은 목록을 같은 순서로 읽는다. 새 카드는 이 목록 끝에 한 항목을 더하면 두 곳 모두에 이어진다.
+// 본 기록 키는 protocol의 seen-guides.ts에 더하고, 본문은 intro-card.tsx의 틀을 쓴다. 목록이 비면 다시보기 메뉴도 숨는다.
 
 export interface FeatureCardContentProps {
   /** 대화상자의 aria-labelledby가 가리키는 제목 id — 카드가 자기 제목에 붙인다. */
@@ -61,68 +42,7 @@ export interface FeatureCard {
   readonly Link?: (props: FeatureCardLinkProps) => React.JSX.Element | null;
 }
 
-export const FEATURE_CARDS: readonly FeatureCard[] = [
-  {
-    seenKey: TASKFORCE_INTRO_SEEN_KEY,
-    // 정식 기능이므로 아직 안 본 사용자에게 보여 준다.
-    autoShow: () => true,
-    Content: TaskforceIntroCard,
-    Link: TaskforceIntroLink,
-  },
-  {
-    seenKey: QUAKER_PROMOTION_SEEN_KEY,
-    // 진급 소식은 모두에게 보여 준다.
-    autoShow: () => true,
-    Content: QuakerPromotionCard,
-    Link: QuakerPromotionLink,
-  },
-  {
-    seenKey: OBJECTIVES_BOARD_INTRO_SEEN_KEY,
-    // 정식 기능이므로 아직 안 본 사용자에게 보여 준다.
-    autoShow: () => true,
-    Content: ObjectivesBoardIntroCard,
-    Link: ObjectivesBoardIntroLink,
-  },
-  {
-    seenKey: THE_WORLD_INTRO_SEEN_KEY,
-    // 이미 더 월드 실험 기능을 켠 사람에게는 소개할 것이 없다.
-    autoShow: (settings) => (getGlobalSettingsStoreState(getFleetLead() ?? undefined).state ?? settings).experiments.theWorld !== true,
-    Content: TheWorldIntroCard,
-    Link: TheWorldIntroLink,
-  },
-  {
-    seenKey: DESKTOP_COMPANION_INTRO_SEEN_KEY,
-    // Fleet Desktop에서는 상시 제공되므로 아직 안 본 사용자에게 한 번 보여 준다(웹은 조용히 본 기록만 남긴다).
-    autoShow: (_settings, context) => context.companion !== null,
-    Content: DesktopCompanionIntroCard,
-    Link: DesktopCompanionIntroLink,
-  },
-  {
-    seenKey: OBJECTIVE_PANEL_INTRO_SEEN_KEY,
-    // 정식 기능이므로 아직 안 본 기존 사용자에게 한 번 보여 준다.
-    autoShow: () => true,
-    Content: ObjectivePanelIntroCard,
-    Link: ObjectivePanelIntroLink,
-  },
-  {
-    seenKey: PROVIDER_SIGN_IN_SEEN_KEY,
-    autoShow: () => true,
-    Content: ProviderSignInCard,
-    Link: ProviderSignInLink,
-  },
-  {
-    seenKey: FLEET_CHROME_INTRO_SEEN_KEY,
-    autoShow: shouldShowFleetChromeIntro,
-    Content: FleetChromeIntroCard,
-    Link: FleetChromeIntroLink,
-  },
-  {
-    seenKey: ADMIRAL_INTRO_SEEN_KEY,
-    autoShow: () => true,
-    Content: AdmiralIntroCard,
-    Link: AdmiralIntroLink,
-  },
-];
+export const FEATURE_CARDS: readonly FeatureCard[] = [];
 
 interface FeatureCardsShellCopy {
   readonly primary: string;
