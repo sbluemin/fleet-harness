@@ -4,7 +4,7 @@ import { landmark } from "../landmark-model.js";
 import type { RegionStageContext } from "../region-contract.js";
 import { mountSpringsModels, type SpringsModel, type SpringsPlacement } from "./springs-finish.js";
 import {
-  COLONIES, DECK, FENCE, FENCE_SPANS, GIANTS, LAMPS, POOLS, POSTS, ROCKS, distanceToRim, nearTrail, onDeck, random,
+  COLONIES, DECK, FENCE, FENCE_SPANS, GIANTS, LAMPS, PAIL_WATER, POOLS, POSTS, ROCKS, distanceToRim, nearTrail, onDeck, random,
 } from "./springs-layout.js";
 
 export function distantPavilion(ctx: RegionStageContext) {
@@ -17,10 +17,9 @@ function deck(b: InstancedBucketBuilder, ctx: RegionStageContext) {
   const { wood, timber, brass, lanternGlass, accent } = ctx.materials;
   const { x, z, y } = DECK;
   // A wooden pail, a ladle and folded towels on the waterside corners.
-  b.withFrame(x - 3.2, y, z - 4.1, 0.7, 1, () => {
-    b.addCylinder(wood, [0, 0.29, 0], [0.8, 0.58, 0.8]);
+  b.withFrame(PAIL_WATER.x, y, PAIL_WATER.z, 0.7, 1, () => {
+    b.addCylinder(wood, [0, 0.30, 0], [0.8, 0.60, 0.8]);
     for (const h of [0.1, 0.49]) b.addCylinder(brass, [0, h, 0], [0.82, 0.055, 0.82]);
-    b.addCylinder(accent, [0, 0.59, 0], [0.69, 0.035, 0.69], undefined, { color: 0x329b94 });
     b.addCylinder(wood, [0.26, 0.68, 0], [0.065, 0.94, 0.065], [0, 0, -1.41]);
     b.addCylinder(wood, [-0.2, 0.66, 0], [0.25, 0.15, 0.25]);
   });
