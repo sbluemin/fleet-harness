@@ -48,6 +48,9 @@ function ExternalResult({ result, language }: { result: Exclude<ObjectiveResult,
   );
 }
 
+/** 뷰어에 선 글의 여백과 글줄은 이 층에만 준다. 뷰어 안쪽 구조에 기대지 않는다. */
+const viewerText = (children: ReactNode) => createElement("div", { className: "objectives-viewer-text" }, children);
+
 function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: MediaUrl, server: ServerStore | null): UnifiedViewerItem[] {
   const t = getT(language);
   const groups = objective.missions.map((mission, index) => ({
@@ -71,7 +74,7 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     };
     // Fetchers take raw API paths. Only DOM src/href values pass through mediaUrl.
     if (result.mediaType === "text/plain") return {
-      ...common, kind: "text", renderContent: (onText) => createElement(ServerScope, { server, children: createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText }) }),
+      ...common, kind: "text", renderContent: (onText) => createElement(ServerScope, { server, children: viewerText(createElement(EvidenceTextContent, { key: result.evidenceId, src, name, t, onText })) }),
     };
     return { ...common, kind: "image", src: downloadUrl };
   }));
@@ -91,7 +94,7 @@ function sharedItems(objectiveId: string, entries: readonly SharedFolderEntry[],
     if (entry.kind === "image") return { ...common, kind: "image", src: mediaUrl(sharedFileUrl(objectiveId, path)) };
     return {
       ...common, kind: "text", badge: fileExtBadge(title),
-      renderContent: (onText) => createElement(ServerScope, { server, children: createElement(SharedFileTextContent, { t, objectiveId, entry, onText }) }),
+      renderContent: (onText) => createElement(ServerScope, { server, children: viewerText(createElement(SharedFileTextContent, { t, objectiveId, entry, onText })) }),
     };
   }));
 }
