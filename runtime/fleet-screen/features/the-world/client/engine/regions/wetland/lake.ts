@@ -1,8 +1,9 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, GLSL3, Matrix4, Mesh, NoBlending, ShaderMaterial, Vector2, Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, GLSL3, Matrix4, Mesh, NormalBlending, ShaderMaterial, Vector2, Vector3,
   type Texture,
 } from "three";
 import { BROOK_SHARED_GLSL, GLSL3_TONEMAP_AND_COLORSPACE } from "../../meadow-shaders.js";
+import { WATER_SURFACE_GLSL } from "../../water-shaders.js";
 import type { RegionFrame, RegionStageContext } from "../region-contract.js";
 import { createLakeMirror } from "./lake-mirror.js";
 import { HALL, PIER, WATER, lamps, shoreRadius, waterWillows } from "./marsh-layout.js";
@@ -79,6 +80,7 @@ uniform sampler2D uMirror;
 uniform float uMirrorAmount;
 out vec4 fragColor;
 ${BROOK_SHARED_GLSL}
+${WATER_SURFACE_GLSL}
 
 vec4 glowPoint() {
   vec2 d = gl_PointCoord * 2. - 1.;
@@ -110,13 +112,15 @@ vec4 water() {
   float ice = smoothstep(0.05, 0.9, uSnow);
   float away = distance(cameraPosition, vWorld);
   vec3 col = vec3(0.);
+  float opacity = 1.;
   float ripple = 0.;
   vec2 slope = vec2(0.);
   if (ice < 1.) {
     float night = brookNight();
     float dusk = brookDusk();
     // Metres from the bank. The bed falls away as gently as the walking field does.
-    float inside = length(vLocal) * (1. / max(vShore, 0.02) - 1.) + (vnoise(p * 0.55) - 0.5) * 1.5;
+    float radius = max(1., length(vLocal)) / max(vShore, 0.02);
+    float inside = radius * (1. - vShore) + (vnoise(p * 1.15) - 0.5) * 0.48;
     float depth = clamp(inside * 0.15, 0., 2.);
 
     // Long lazy swell everywhere. A slow breeze roughens patches and leaves the rest glassy.
@@ -126,29 +130,24 @@ vec4 water() {
     slope += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 0.9 + uTime * 1.9 + bend) * 0.016;
     slope += vec2(-0.45, 0.89) * cos(dot(p, vec2(-0.45, 0.89)) * 1.7 - uTime * 2.5 + bend * 1.7) * 0.014;
     slope += vec2(0.97, -0.26) * cos(dot(p, vec2(0.97, -0.26)) * 3.9 + uTime * 4.1 + bend * 3.) * 0.02 * (0.3 + breeze) * near;
-    vec2 q = p * 1.9 + vec2(uTime * 0.9, uTime * 0.55);
-    float at = vnoise(q);
-    vec2 fine = vec2(vnoise(q + vec2(0.35, 0.)) - at, vnoise(q + vec2(0., 0.35)) - at);
-    slope += fine * (0.035 + 0.17 * breeze) * mix(0.35, 1., near);
+    WaterRipples waves = waterRipples(p, uTime, away);
+    // Let small ripples refract the shallows more than they bend the pavilion.
+    slope += waves.tilt * (0.10 + 0.24 * breeze) * mix(0.35, 1., near);
     // Midges and fish break the still water now and then. Rain covers it.
     slope += ring(p * 0.34, 0.5, 0.12) * 0.14 * near;
     if (uRain > 0.01) slope += (ring(p * 1.3, 2.6, 0.9) + ring(p * 1.9 + 5.3, 3.1, 0.9)) * 0.22 * uRain * near;
     vec3 N = normalize(vec3(-slope.x, 1., -slope.y));
-    ripple = clamp(0.35 + fine.x * 2.4 + fine.y * 1.6, 0., 1.);
+    ripple = clamp(0.35 + waves.fleck * 0.58, 0., 1.);
 
-    // Sand and pebbles show through the shallows, then the water closes over them.
-    vec2 under = p + slope * depth * 5. - V.xz / max(V.y, 0.25) * depth * 0.3;
-    float speck = brookPebble(under);
-    vec3 bed = mix(vec3(0.33, 0.27, 0.15), vec3(0.58, 0.49, 0.30), vnoise(under * 1.7));
-    bed = mix(bed, vec3(0.20, 0.21, 0.15), smoothstep(0.55, 0.85, speck) * 0.6);
-    bed = mix(bed, vec3(0.07, 0.17, 0.05), smoothstep(0.50, 0.78, vnoise(under * 0.8 + 9.)) * smoothstep(0.15, 0.6, depth) * 0.8);
-    if (depth < 1.1 && night < 0.9) {
-      float lace = 1. - smoothstep(0.02, 0.2, cellEdge(under * 0.85 + slope * 5. + uTime * 0.12));
-      bed += vec3(0.55, 0.56, 0.36) * lace * lace * smoothstep(0.03, 0.25, depth) * (1. - depth / 1.1) * (1. - night);
-    }
-    bed *= mix(vec3(1.), vec3(0.62, 0.86, 0.72), smoothstep(0., 0.5, depth)) * (0.72 + 0.28 * smoothstep(0., 0.1, depth));
-    vec3 body = mix(vec3(0.030, 0.165, 0.150), vec3(0.012, 0.082, 0.105), smoothstep(0.7, 2., depth));
-    col = mix(bed, body, 1. - exp(-depth * 2.3));
+    // The same wind and rain move the reflection and the light over the gravel.
+    waves.tilt = waves.tilt * 0.64 + slope;
+    float bank = 1. - inside / 6.2;
+    float deep = smoothstep(0.52, 1.64, depth);
+    vec3 body = mix(vec3(0.032, 0.295, 0.26), vec3(0.012, 0.082, 0.105), deep);
+    vec3 light = mix(vec3(1.12, 1.08, 0.95), vec3(0.64, 0.94, 0.81), smoothstep(0., 0.6, depth));
+    light *= 1. + near * (0.18 * waves.swell + 0.10 * waves.fleck);
+    vec3 bed = waterBed(p, waves, bank, body, light);
+    col = mix(bed, body, deep);
     col *= mix(mix(vec3(1.), vec3(0.95, 0.62, 0.50), dusk * 0.8), vec3(0.07, 0.13, 0.24), night);
 
     // Sky in the water, warm and pale near the horizon.
@@ -182,9 +181,11 @@ vec4 water() {
     col += mix(vec3(1.6, 1.5, 1.25), vec3(1.7, 0.9, 0.45), dusk) * spark + vec3(0.42, 0.58, 0.85) * moon;
 
     // A thin broken line of foam where the water touches sand.
-    float lap = inside - 0.45 - 0.22 * sin(uTime * 2.2 + bend * 5.);
-    float foam = (1. - smoothstep(0.03, 0.16, abs(lap))) * smoothstep(0.42, 0.7, vnoise(p * 2.7));
-    col = mix(col, mix(vec3(0.86, 0.92, 0.88), vec3(0.10, 0.17, 0.27), night), foam * 0.55);
+    float lap = inside - 0.085 * waves.swell;
+    float foam = waterWash(1. - lap * 0.38, waves);
+    col = mix(col, mix(vec3(0.86, 0.92, 0.88), vec3(0.10, 0.17, 0.27), night), foam);
+    // Only the shallow fringe lets the actual reeds, stone bases and bank show through.
+    opacity = mix(0.68 * smoothstep(-0.15, 0.40, lap) + 0.32 * smoothstep(0., 1.45, lap), 1., ice);
 
     // Broken green pools directly under the three overhanging canopies.
     for (int i = 0; i < ${waterWillows.length}; i++) {
@@ -217,7 +218,7 @@ vec4 water() {
     col += vec3(1., 0.50, 0.105) * glow * smoothstep(0.12, 0.85, uNight);
   }
   float haze = away * 0.00135;
-  return vec4(mix(col, uAtmoColor, 1. - exp(-haze * haze)), 1.);
+  return vec4(mix(col, uAtmoColor, 1. - exp(-haze * haze)), opacity);
 }
 
 void main() {
@@ -240,11 +241,12 @@ export function marshMaterial(ctx: RegionStageContext, swarm: boolean, mirror?: 
   const trees = waterWillows.map(([u, v, scale]) => new Vector3(u, v, scale));
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
-    transparent: swarm,
+    transparent: true,
     depthWrite: !swarm,
-    blending: swarm ? AdditiveBlending : NoBlending,
+    blending: swarm ? AdditiveBlending : NormalBlending,
     uniforms: {
       ...ctx.uniforms, uTime, uSunDir, uRain, uMirrorAmount,
+      uBed: { value: ctx.gravelTile },
       uMirror: { value: mirror?.texture ?? null }, uMirrorMatrix: { value: mirror?.matrix ?? new Matrix4() },
       uSwarm: { value: swarm }, uLamps: { value: lights }, uTrees: { value: trees },
     },
@@ -266,6 +268,8 @@ export function createLake(ctx: RegionStageContext) {
   const mirror = createLakeMirror(ctx);
   const { material, uMirrorAmount, update } = marshMaterial(ctx, false, mirror);
   const mesh = new Mesh(lakeGeometry(), material);
+  // Write lake depth before boat wakes, lantern halos and other transparent effects.
+  mesh.renderOrder = -1;
   mesh.onBeforeRender = (renderer, _scene, camera) => mirror.render(renderer, camera);
   return {
     mesh,

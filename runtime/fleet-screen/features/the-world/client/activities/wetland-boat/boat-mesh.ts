@@ -6,6 +6,7 @@ import {
   Color,
   DoubleSide,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -20,6 +21,7 @@ import {
 import { disposeObjectTree } from "../../engine/instanced-buckets.js";
 import { loadNavalModel } from "../../engine/regions/naval-base/load-model.js";
 import { createSpringsFinish } from "../../engine/regions/springs/springs-finish.js";
+import { createRippleTexture } from "./ripple.js";
 import { BOAT_WATER_Y } from "./boat-navigation.js";
 import type { WetlandBoatState } from "./boat-physics.js";
 import { worldAsset } from "../../world-assets.js";
@@ -42,6 +44,7 @@ interface WakeRingSlot {
   maxAge: number;
   baseScale: number;
   maxScale: number;
+  heading?: number;
 }
 
 export interface WetlandBoatMeshRig {
@@ -70,26 +73,6 @@ function createSoftGlowTexture(): CanvasTexture {
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.needsUpdate = true;
-  return texture;
-}
-
-/** 배가 지나간 자리에 번지는 부드러운 물결. */
-function createRippleTexture(): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const ring = ctx.createRadialGradient(64, 64, 32, 64, 64, 63);
-    ring.addColorStop(0, "rgba(255, 255, 255, 0)");
-    ring.addColorStop(0.3, "rgba(255, 255, 255, 0.3)");
-    ring.addColorStop(0.45, "rgba(255, 255, 255, 0.06)");
-    ring.addColorStop(0.78, "rgba(255, 255, 255, 1)");
-    ring.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = ring;
-    ctx.fillRect(0, 0, 128, 128);
-  }
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
   return texture;
 }
 
@@ -229,10 +212,13 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   // 6) 풀링 수면 파문 링 (1 InstancedMesh draw call)
   const wakeGeo = new PlaneGeometry(2.1, 2.1);
   wakeGeo.rotateX(-Math.PI / 2);
+  const wakeTint = new InstancedBufferAttribute(new Float32Array(WAKE_RING_COUNT * 4).fill(1), 4);
+  wakeGeo.setAttribute("color", wakeTint);
   const wakeTex = createRippleTexture();
   const wakeMat = new MeshBasicMaterial({
     map: wakeTex,
     color: 0xdff8ff,
+    vertexColors: true,
     transparent: true,
     opacity: 0.34,
     depthWrite: false,
@@ -290,7 +276,7 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
   }
   wakeMesh.instanceMatrix.needsUpdate = true;
 
-  function emitWake(x: number, z: number, baseScale: number, maxScale: number, maxAge: number): void {
+  function emitWake(x: number, z: number, baseScale: number, maxScale: number, maxAge: number, heading?: number): void {
     const slot = wakeSlots[nextWakeIndex]!;
     nextWakeIndex = (nextWakeIndex + 1) % WAKE_RING_COUNT;
     slot.active = true;
@@ -300,6 +286,7 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
     slot.maxAge = maxAge;
     slot.baseScale = baseScale;
     slot.maxScale = maxScale;
+    slot.heading = heading;
   }
 
   function updateOarPivot(pivot: Group, sideSign: 1 | -1, phase: number, activity: number): void {
@@ -365,7 +352,7 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
           const cosY = Math.cos(state.yaw);
           const sternX = state.x - sinY * 3.1;
           const sternZ = state.z - cosY * 3.1;
-          emitWake(sternX, sternZ, 0.55, 2.3 + speedMag * 0.28, 1.55);
+          emitWake(sternX, sternZ, 0.55, 2.3 + speedMag * 0.28, 1.55, state.yaw);
         }
       }
 
@@ -383,12 +370,15 @@ export function createWetlandBoatMeshRig(): WetlandBoatMeshRig {
         const p = slot.age / slot.maxAge;
         const radius = slot.baseScale + (slot.maxScale - slot.baseScale) * (1 - (1 - p) * (1 - p));
         tmpPos.set(slot.x, BOAT_WATER_Y + 0.025, slot.z);
-        tmpScale.set(radius, 1, radius);
-        instMatrix.makeScale(tmpScale.x, tmpScale.y, tmpScale.z);
+        // 선미 물결은 항로 양옆으로 퍼지고 초롱불 파문은 둥글게 남는다.
+        tmpScale.set(radius, 1, slot.heading === undefined ? radius : radius * 0.64);
+        instMatrix.makeRotationY(slot.heading ?? 0).scale(tmpScale);
+        wakeTint.setW(i, (1 - p) * (1 - 0.54 * night));
         instMatrix.setPosition(tmpPos);
         wakeMesh.setMatrixAt(i, instMatrix);
       }
       if (anyWakeDirty) {
+        wakeTint.needsUpdate = true;
         wakeMesh.instanceMatrix.needsUpdate = true;
       }
       wakeMat.opacity = snow > 0.7 ? 0.16 : 0.32;

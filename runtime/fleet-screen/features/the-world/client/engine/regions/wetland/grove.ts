@@ -1,4 +1,4 @@
-import { Color, DodecahedronGeometry, InstancedMesh, Mesh, Object3D, type Group, type Material } from "three";
+import { Color, SphereGeometry, InstancedMesh, Mesh, Object3D, type Group, type Material } from "three";
 import { mountLandmarkModel } from "../landmark-model.js";
 import { plantTrees, preloadTrees } from "../region-tree-loader.js";
 import type { RegionStageContext } from "../region-contract.js";
@@ -121,9 +121,21 @@ function plants(model: Group, name: string, material: Material, locations: reado
   return mesh;
 }
 
-function rock(kit: PaintKit, u: number, y: number, v: number, size: number): void {
-  kit.geometry(new DodecahedronGeometry(1), 0x687487, [u, y, v], [0.11, u, -0.13], [size, size * 0.76, size * 0.8]);
-  kit.geometry(new DodecahedronGeometry(1), 0x88b844, [u, y + size * 0.48, v], [0, u, -0.13], [size * 0.85, size * 0.42, size * 0.71]);
+// Radius and height of the Blender stone at each latitude, from the moss to the buried foot.
+function shoreStone() {
+  const profile = [[0, 0.80], [0.65, 0.69], [0.95, 0.34], [1, -0.06], [0.79, -0.43], [0, -0.60]] as const;
+  const geometry = new SphereGeometry(1, 9, profile.length - 1, Math.PI / 2);
+  // Keep the rounded normals continuous across the seam and poles.
+  geometry.scale(1, 0.70, 0.84);
+  const pos = geometry.getAttribute("position");
+  const uv = geometry.getAttribute("uv");
+  for (let i = 0; i < pos.count; i++) {
+    const a = TAU * uv.getX(i);
+    const [r, h] = profile[Math.round((1 - uv.getY(i)) * (profile.length - 1))]!;
+    const radius = r * (1 + 0.075 * Math.sin(3 * a + 0.65) + 0.04 * Math.cos(2 * a));
+    pos.setXYZ(i, radius * Math.sin(a), h + 0.06 * r * Math.cos(2 * a + 0.7), 0.84 * radius * Math.cos(a));
+  }
+  return geometry;
 }
 
 export function addWillows(
@@ -140,11 +152,21 @@ export function addWillows(
 export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): FloatingFloraHandle {
   const materials = leafMaterials(ctx);
   addWillows(ctx, root, false, materials);
+  const stone = shoreStone();
+  const moss = new Color(0x91b752);
+  function rock(u: number, y: number, v: number, size: number): void {
+    kit.geometry(stone.clone(), (p, _n, color) => {
+      const high = p.y + 0.16 * p.x - 0.19 * p.z;
+      color.setHex(0x778482).lerp(moss, Math.min(1, Math.max(0, (high - 0.08) * 2)));
+      color.multiplyScalar(0.9 + 0.22 * high);
+    }, [u, y, v], [0.11, u, -0.13], [size, size, size]);
+  }
+
   for (const tree of willows) {
     const y = Math.max(WATER, ctx.groundHeight(tree.x, tree.z));
     kit.frame(tree.u, y, tree.v, tree.yaw, () => {
-      rock(kit, 1.54, 0, 0.24, 1.12);
-      rock(kit, 1.32, 0, 1.2, 0.68);
+      rock(1.54, 0, 0.24, 1.12);
+      rock(1.32, 0, 1.2, 0.68);
     }, tree.scale);
   }
 
@@ -164,7 +186,7 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       if (Math.abs(v) < 5 || onDeck(u, v, 2)) continue;
       const p = local(u, v);
       const y = ctx.groundHeight(p.x, p.z);
-      if (j === 0 && y < WATER) rock(kit, u, y, v, 0.55 + noise(i, 4) * 1.45);
+      if (j === 0 && y < WATER) rock(u, y, v, 0.55 + noise(i, 4) * 1.45);
       if (j > 1 && noise(i, 33) < 0.36) continue;
       // Feathery reeds keep to the dry side, cattails stand in the shallows.
       (y > WATER && k % 5 < 3 ? reeds : rushes).push({ u, v, y: Math.max(WATER - 0.22, y), yaw: k, scale: 0.5 + noise(k, 23) * 0.92,
@@ -177,7 +199,7 @@ export function grove(ctx: RegionStageContext, root: Group, kit: PaintKit): Floa
       const r = size * (1.4 + 2.4 * noise(j, 32));
       const u = x + Math.cos(a) * r;
       const v = z + Math.sin(a) * r;
-      if (j % 3 === 0) rock(kit, u, WATER - 0.25, v, 0.96);
+      if (j % 3 === 0) rock(u, WATER - 0.25, v, 0.96);
       rushes.push({ u, v, y: WATER - 0.18, yaw: a, scale: 0.72 + noise(j, 31) * 0.52, color: 0xfffad0 });
     }
   }
