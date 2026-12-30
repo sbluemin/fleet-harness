@@ -3,15 +3,14 @@ import { isIdentityTone } from "@fleet-console/protocol/features/commodore/share
 import { readConsoleRosterBoard, type ConsoleRosterLook } from "@fleet-console/protocol/desktop/console-section";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS, type CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { noteRosterCommodores, serverOfCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { noteRosterCommodores } from "../../../../features/commodore/client/commodore-list.js";
 import { avatarBookOf, loadAvatarBookOf, subscribeAvatarBooks } from "../../../../features/commodore/client/avatars/avatar-events.js";
 import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
-import { getConversationMachine, moveConversation } from "../runtime/conversation-machine.js";
 import { getFleetMachines, onEveryMachine, subscribeFleet } from "../runtime/fleet.js";
 import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getServerAttentionSnapshot, startServerAttention, subscribeServerAttention } from "../runtime/server-attention.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { machineOfObjective, setObjectiveUseRequestIds } from "./store.js";
+import { machineOfObjective } from "./store.js";
 
 /** 함대의 머신을 한 화면에 모으는 공용 부품. 더 월드, 플로우, 태스크포스가 함께 쓴다. */
 
@@ -80,13 +79,7 @@ export function subscribeFleetBook(listener: () => void): () => void {
 export function keepFleetRosters(): () => void {
   return onEveryMachine((server) => {
     const note = (): void => {
-      const { roster, use } = getServerAttentionSnapshot(server);
-      noteRosterCommodores(server, (roster?.commodores ?? []).map(({ id }) => id));
-      const requests = (use as { readonly requests?: unknown } | null)?.requests;
-      if (Array.isArray(requests)) setObjectiveUseRequestIds(requests.flatMap((request: unknown) => {
-        const id = (request as { readonly objectiveId?: unknown } | null)?.objectiveId;
-        return typeof id === "string" ? [id] : [];
-      }), server);
+      noteRosterCommodores(server, (getServerAttentionSnapshot(server).roster?.commodores ?? []).map(({ id }) => id));
     };
     const readFaces = (): void => { if (!avatarBookOf(server)) void loadAvatarBookOf(server); };
     const offs = [startServerAttention(server), subscribeServerAttention(server, note), server.subscribeStatus(readFaces)];
@@ -94,27 +87,4 @@ export function keepFleetRosters(): () => void {
     readFaces();
     return () => { for (const off of offs) off(); };
   });
-}
-
-// ── MIGRATION: 플로우, 태스크포스, 휴대폰, 컴패니언이 옮겨 가면 여기부터 끝까지 지운다. ──────────────────
-export { onEveryMachine };
-export function standOn(server: ServerStore | null): void {
-  if (server && server !== getConversationMachine()) moveConversation(server);
-}
-export function standWithCommodore(commodoreId: string): void {
-  standOn(serverOfCommodore(commodoreId));
-}
-export function followMachine(server: ServerStore, on: {
-  readonly attention: () => void;
-  readonly status: () => void;
-  readonly label: () => void;
-  readonly list: () => void;
-}): () => void {
-  const offs = [
-    subscribeServerAttention(server, on.attention),
-    server.subscribeStatus(on.status),
-    server.connection.label.subscribe(on.label),
-    subscribeCommodoreList(on.list, server),
-  ];
-  return () => { for (const off of offs) off(); };
 }
