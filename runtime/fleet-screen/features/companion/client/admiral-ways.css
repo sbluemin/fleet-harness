@@ -137,8 +137,51 @@
   cursor: pointer;
 }
 
+/* 답은 단추 위에 겹쳐 그린다. 누름은 글을 지나 단추가 받고, 웹 링크만 제가 받는다. */
+.companion-admiral-words-body { position: relative; }
+
+.companion-admiral-words[data-phase="reply"] .companion-admiral-words-body > button {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+}
+
+.companion-admiral-words-body:hover > button {
+  background-image: linear-gradient(var(--words-wash), var(--words-wash));
+}
+
+.companion-admiral-words-reply {
+  position: relative;
+  padding: 10px 17px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.companion-admiral-words-reply a[href^="http" i] { pointer-events: auto; }
+.companion-admiral-words-reply a:not([href]) { color: inherit; text-decoration: none; }
+
+.companion-admiral-words-reply .markdown-body {
+  max-inline-size: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.companion-admiral-words-reply .markdown-body :is(p, li) { color: inherit; }
+/* 본문도 진한 잉크라 굵은 글은 굵기로만 갈린다. */
+.companion-admiral-words-reply .markdown-body strong { font-weight: var(--weight-bold); }
+.companion-admiral-words-reply .markdown-body > * { margin-block: 0.6em; }
+.companion-admiral-words-reply .markdown-body > :first-child { margin-top: 0; }
+.companion-admiral-words-reply .markdown-body > :last-child { margin-bottom: 0; }
+
+/* 가로로 구르지 않게 코드와 표는 말풍선 폭 안에서 줄을 바꾼다. 복사는 채팅에서 한다. */
+.companion-admiral-words-reply .code-block-toolbar { display: none; }
+.companion-admiral-words-reply .code-block code { padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.companion-admiral-words-reply .markdown-body table { overflow-wrap: anywhere; }
+.companion-admiral-words-reply .markdown-body table :is(th, td) { white-space: normal; }
+
 /* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 채팅에서 본다. */
-.companion-admiral-words button > em {
+.companion-admiral-words-reply > em {
   display: block;
   margin-block: 2px 4px;
   color: var(--words-quiet);

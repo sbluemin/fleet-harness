@@ -53,7 +53,7 @@ export function watchOverlayShape(
       const sx = width / window.innerWidth;
       const sy = height / window.innerHeight;
       for (const el of root.querySelectorAll(
-        ".companion-overlay-marker, [data-companion-hit], .companion-admiral-ways, .companion-admiral-words, [role=menu]",
+        ".companion-overlay-marker, [data-companion-hit], .companion-admiral-ways, .companion-admiral-words, .md-link-tooltip, [role=menu]",
       )) {
         targets.add(el);
         if (!observed.has(el)) sizes.observe(el);

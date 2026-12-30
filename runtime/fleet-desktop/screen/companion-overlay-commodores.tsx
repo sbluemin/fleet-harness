@@ -181,6 +181,7 @@ export function createCommodoreCrew({ host, bridge, transport, bootstrap, theme,
       callbacks: {
         onPointerPassthroughChange: (passthrough) => setPassthrough(key, passthrough),
         onTalk: (event, { anchor }) => { void bridge.talk({ event, ...ref, anchor }).catch(() => {}); },
+        onOpenLink: bridge.openLink && ((url) => { void bridge.openLink!({ url }).catch(() => {}); }),
         onWordsShown: () => { void bridge.wordsShown?.().catch(() => {}); },
         isPointerPressed: bridge.pointerPressed && (async () => (await bridge.pointerPressed!()).pressed),
         onPositionChange: (position) => { void bridge.savePosition?.({ ...position, commodore: ref }).catch(() => {}); },

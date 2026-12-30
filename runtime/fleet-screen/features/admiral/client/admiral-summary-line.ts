@@ -1,28 +1,31 @@
 import { stripMarkdownToPlainText } from "../../execution/client/agent/chat/group/commander-flow-virtual.js";
 import { formatAdmiralAttentionReason, type AdmiralLanguage } from "./i18n.js";
 
-/** 말풍선과 퀵 입력은 카드가 들어갈 자리에 채팅으로 가는 단추를 둔다. */
+/** 말풍선과 퀵 입력은 카드와 도표가 들어갈 자리에 채팅으로 가는 단추를 둔다. */
 export function admiralReplyBody(text: string): string {
-  return text.replace(/```openui[\s\S]*?(?:```|$)/gu, "\n").trim();
+  return text.replace(/```(?:openui|mermaid)[\s\S]*?(?:```|$)/gu, "\n").trim();
 }
 
+const plainLines = (plain: string, at: RegExp): string[] => plain
+  .split(at)
+  .filter((line) => !/^[\s|:*_=-]*$/u.test(line))
+  .map((line) => line
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ x]\]\s+)?/iu, "")
+    .replace(/^\s*\||\|\s*$/gu, "")
+    .replace(/\s*\|\s*/gu, " · ")
+    .trim())
+  .filter(Boolean);
+
+/** `text`는 화면 읽기 이름과 읽는 시간에 쓰는 평문이다. 보이는 글은 원문을 마크다운으로 그린다. */
 export function admiralReplyText(reply: string) {
   const body = admiralReplyBody(reply);
-  return { text: stripMarkdownToPlainText(body), hasCard: body !== reply.trim() };
+  return { text: plainLines(stripMarkdownToPlainText(body), /\n/u).join("\n"), hasCard: body !== reply.trim() };
 }
 
 /** 결과나 사유를 표지 없는 평문 줄로 나눈다. 마크다운 표지·링크 주소·카드 원문은 보이지 않는다. */
 export function admiralSummaryLines(text: string | null | undefined, language: AdmiralLanguage): string[] {
   const body = admiralReplyBody(text ?? "");
-  return stripMarkdownToPlainText(formatAdmiralAttentionReason(body, language) ?? "")
-    .split(/\n| · /u)
-    .filter((line) => !/^[\s|:*_=-]*$/u.test(line))
-    .map((line) => line
-      .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ x]\]\s+)?/iu, "")
-      .replace(/^\s*\||\|\s*$/gu, "")
-      .replace(/\s*\|\s*/gu, " · ")
-      .trim())
-    .filter(Boolean);
+  return plainLines(stripMarkdownToPlainText(formatAdmiralAttentionReason(body, language) ?? ""), /\n| · /u);
 }
 
 /** 위임의 결과나 사유를 한 줄 자리에 놓을 평문으로 만든다. */

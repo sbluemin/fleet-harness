@@ -7,13 +7,23 @@ import {
 import {
   QUICK_ADMIRAL_BUBBLE_MAX,
   QuickAdmiralBubbleStack,
+  selectQuickAdmiralMessages,
   type CompanionWorkArea,
   type QuickAdmiralBubbleMessage,
 } from "@fleet-console/screen/companion";
 
-export type QuickBubblePreset = "default3" | "long5" | "longText" | "cut3" | "veryLong" | "single" | "empty";
+import { HARNESS_REPLIES } from "./transport";
+
+export type QuickBubblePreset = "markdown" | "default3" | "long5" | "longText" | "cut3" | "veryLong" | "single" | "empty";
 
 export const QUICK_BUBBLE_PRESETS: Readonly<Record<QuickBubblePreset, readonly QuickAdmiralBubbleMessage[]>> = {
+  markdown: selectQuickAdmiralMessages(
+    [HARNESS_REPLIES.short, `결제는 **한 번만** 됩니다.\n\n${HARNESS_REPLIES.list}`, HARNESS_REPLIES.long].map((text, index) => ({
+      seq: index + 1, at: index + 1, kind: "text" as const, text,
+      ...(index === 1 ? { answer: { questionIds: [], asked: [], fixes: [{ before: "두 번 됩니다", after: "한 번만 됩니다" }] } } : {}),
+    })),
+    { text: "", thinking: "" },
+  ).items,
   default3: [
     { id: "m1", text: "보리에게 결제 오류 재현과 원인 정리를 맡겼어요.", hasCard: false },
     { id: "m2", text: "해무가 모바일 접근성 점검을 마치고 PR #4095를 올렸습니다.", hasCard: false },
@@ -61,6 +71,7 @@ export interface QuickBubblesPreviewProps {
   readonly reducedMotion: boolean;
   readonly messages: readonly QuickAdmiralBubbleMessage[];
   readonly withNoticeStrip: boolean;
+  readonly speaker?: string | undefined;
 }
 
 export function QuickBubblesPreview({
@@ -73,6 +84,7 @@ export function QuickBubblesPreview({
   reducedMotion,
   messages,
   withNoticeStrip,
+  speaker,
 }: QuickBubblesPreviewProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -128,6 +140,7 @@ export function QuickBubblesPreview({
       <div ref={stageRef} className="companion-admiral-stage" data-form="quick">
         <QuickAdmiralBubbleStack
           messages={shownMessages}
+          speaker={speaker}
           language={locale}
           tone={theme}
           side={side}

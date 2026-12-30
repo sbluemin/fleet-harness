@@ -127,6 +127,7 @@ export interface CompanionOverlayBridgeApi {
     readonly talk: (args: { readonly event: AdmiralTalkEvent; readonly connectionId: string; readonly commodoreId?: string; readonly anchor?: CompanionAnchorPoint }) => Promise<unknown>;
     readonly setCommodoreOut?: ((args: CompanionSetCommodoreOutInput) => Promise<unknown>) | undefined;
     readonly wordsShown?: (() => Promise<unknown>) | undefined;
+    readonly openLink?: ((args: { readonly url: string }) => Promise<unknown>) | undefined;
     readonly pointerPressed?: (() => Promise<{ readonly pressed: boolean }>) | undefined;
     readonly savePosition?: ((args: CompanionSavedPosition & { readonly anchor?: CompanionAnchorPoint; readonly commodore?: CompanionCommodoreRef }) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
@@ -455,6 +456,7 @@ export function mountCompanionOverlayDocument(
         onOpenFlow({ connectionId, anchor }) {
           void bridge.companion.talk({ event: { type: "flow" }, connectionId, anchor }).catch(() => {});
         },
+        onOpenLink: bridge.companion.openLink && ((url) => { void bridge.companion.openLink!({ url }).catch(() => {}); }),
         onWordsShown() {
           void bridge.companion.wordsShown?.().catch(() => {});
         },

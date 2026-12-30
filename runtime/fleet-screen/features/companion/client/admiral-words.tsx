@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Translate } from "@fleet-console/i18n";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import "@fleet-console/markdown/styles.css";
+import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { AdmiralTalkWords } from "@fleet-console/protocol/features/admiral/shared/admiral-talk";
 import {
   ADMIRAL_QUICK_WIDTH,
@@ -9,7 +10,8 @@ import {
 } from "@fleet-console/protocol/features/companion/shared/companion-chat-placement";
 
 import { splitConclusion } from "../../admiral/client/admiral-answers.js";
-import { admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
+import { admiralReplyBody, admiralReplyText } from "../../admiral/client/admiral-summary-line.js";
+import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import type { CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionMessageKey } from "./i18n.js";
 
@@ -51,7 +53,7 @@ export function computeFinishedLift(
 }
 
 /** 제독 곁에 뜨는 말. 보낸 말, 온 답, 보지 못한 채 지나간 답의 표시를 한 자리에서 이어 보인다. */
-export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, from, held, onShown, onPress, onSeen, onPassed, onBounds }: {
+export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, locale, from, held, onShown, onPress, onOpenLink, onSeen, onPassed, onBounds }: {
   readonly words: AdmiralTalkWords;
   readonly said: string;
   readonly reply: string;
@@ -60,19 +62,22 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, fr
   readonly anchor: CompanionPlacementAnchor;
   readonly workArea: CompanionWorkArea;
   readonly t: Translate<CompanionMessageKey>;
+  readonly locale: ConsoleLocale;
   /** 퀵 입력이 접히며 나왔으면 그 자리. */
   readonly from: CompanionBounds | null;
   /** 퀵 입력의 카드가 다른 창에 아직 남아 있다. 그 자리에 그려 두고 `onShown`으로 알린 뒤, 풀리면 줄어든다. */
   readonly held: boolean;
   readonly onShown: () => void;
   readonly onPress: (type: "words" | "chat") => void;
+  /** 답 속의 웹 링크를 눌렀다. */
+  readonly onOpenLink?: ((url: string) => void) | undefined;
   readonly onSeen: () => void;
   readonly onPassed: () => void;
   /** 차지한 자리. 완료 두 줄이 이 자리를 비켜 선다. */
   readonly onBounds: (bounds: CompanionBounds | null) => void;
 }) {
   const inner = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const [hovering, setHovering] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -81,6 +86,10 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, fr
   const fixed = phase === "reply" ? note : undefined;
   const answer = useMemo(() => admiralReplyText(reply), [reply]);
   const text = phase === "sent" ? said : answer.text;
+  const [conclusion, rest] = useMemo(() => {
+    const source = admiralReplyBody(reply);
+    return fixed ? splitConclusion(source) : [source, ""];
+  }, [fixed, reply]);
   const [size, setSize] = useState({ width: 0, height: 0, footer: 0 });
   const bounds = computeAdmiralQuickBounds({ ...workArea, x: 0, y: 0 }, anchor, phase === "passed"
     ? { width: DOT_PX, height: DOT_PX }
@@ -147,6 +156,18 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, fr
   useLayoutEffect(() => { onBounds({ x, y, width, height }); }, [height, onBounds, width, x, y]);
   useLayoutEffect(() => () => onBounds(null), [onBounds]);
 
+  // 창은 웹 주소만 연다. 나머지 링크는 말풍선을 누른 것과 같다.
+  const onLink = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    if (!link) return;
+    event.preventDefault();
+    if (onOpenLink && /^https?:/iu.test(link.getAttribute("href") ?? "")) onOpenLink(link.href);
+    else onPress("words");
+  };
+  const prose = (source: string) => source
+    ? <StreamedMarkdown text={source} streaming={false} className="markdown-body" language={locale} siteLinks />
+    : null;
+
   const label = phase === "passed"
     ? t("companion.words.passedAria")
     : t(phase === "sent" ? "companion.words.sentAria" : "companion.words.replyAria", { text });
@@ -171,7 +192,18 @@ export function AdmiralWords({ words, said, reply, note, anchor, workArea, t, fr
         <div ref={inner} className="companion-admiral-words-text" style={{ maxWidth: Math.min(ADMIRAL_QUICK_WIDTH, workArea.width - 24) }}>
           {(text || !showMore) && (
             <div className="companion-admiral-words-scroll" onScroll={onScroll}>
-              <button type="button" ref={body} aria-label={label} onClick={() => onPress("words")}>{fixed ? <>{splitConclusion(text)[0]}<em>{fixed}</em>{splitConclusion(text)[1]}</> : text}</button>
+              {/* 답 전체를 누르는 단추는 글 뒤에 깔린다. 글 속의 링크가 단추 안에 들어가지 않는다. */}
+              <div ref={body} className="companion-admiral-words-body">
+                <button type="button" aria-label={label} onClick={() => onPress("words")}>{phase === "sent" ? text : null}</button>
+                {phase === "reply" && (
+                  // 단추의 이름이 답을 모두 읽는다. 같은 글을 두 번 알리지 않는다.
+                  <div className="companion-admiral-words-reply" aria-live="off" onClick={onLink}>
+                    {prose(conclusion)}
+                    {fixed ? <em>{fixed}</em> : null}
+                    {prose(rest)}
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {showMore && (

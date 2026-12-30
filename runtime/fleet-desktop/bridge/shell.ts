@@ -335,7 +335,7 @@ export function isAllowedExternalUrl(raw: string): boolean {
   }
 }
 
-function validateOpenExternalArgs(raw: unknown): { readonly url: string } | null {
+export function validateOpenExternalArgs(raw: unknown): { readonly url: string } | null {
   if (!isPlainRecord(raw) || typeof raw.url !== "string") return null;
   if (!isAllowedExternalUrl(raw.url)) return null;
   return { url: raw.url };

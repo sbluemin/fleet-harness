@@ -1,11 +1,33 @@
 import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL, EMPTY_ADMIRAL_RUN_TOTALS, type AdmiralRunStatus, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { DEFAULT_AVATAR_FUZZ, type WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { AVATARS_API_PATH, DEFAULT_AVATAR_FUZZ, type WorldAdmiralHat } from "@fleet-console/protocol/features/commodore/shared/avatars";
+import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { THE_WORLD_STATE_PATH } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { APPROVAL_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import type { CompanionHostTransport } from "@fleet-console/screen/companion";
 import type { SocketLike } from "@fleet-console/screen/slots";
 
 export const HARNESS_HOME_CONNECTION_ID = "companion-harness-local";
+/** 바탕화면에 꺼내 보는 사령관. */
+export const HARNESS_COMMODORE = { id: "haemu", name: "해무" } as const;
+
+export type HarnessReply = "long" | "short" | "list" | "fence";
+/** 답 말풍선이 그리는 꾸밈. `list`와 `fence`는 바로잡은 말이 목록이나 코드 가운데에 끼어들지 않는지 본다. */
+export const HARNESS_REPLIES: Readonly<Record<HarnessReply, string>> = {
+  short: "결제 오류는 **중복 호출** 때문이었어요. `idempotencyKey`를 넣어 고쳤습니다.",
+  long: [
+    "결제 오류의 원인을 찾아 **고쳤어요**. 자세한 내용은 [PR #4099](https://github.com/example/app/pull/4099)에 있습니다.",
+    "## 바뀐 것",
+    "- **중복 결제**: 같은 주문을 두 번 보내도 한 번만 결제합니다\n- *안내 문구*: 실패하면 `다시 시도` 단추를 보여 줍니다\n  - 모바일에서도 같습니다\n- ~~임시 우회~~는 걷어 냈어요",
+    "```ts\nconst key = order.idempotencyKey ?? crypto.randomUUID();\nawait pay(order, { key, retry: 2, timeoutMs: 5_000 });\n```",
+    "| 항목 | 전 | 후 |\n|---|---|---|\n| 중복 결제 | 3건 | 0건 |\n| 실패 안내 | 없음 | 있음 |",
+    "> 배포는 아직 하지 않았어요.",
+    "1. 스테이징에서 하루 지켜봅니다\n2. 문제가 없으면 배포합니다",
+    "```openui-lang\nroot = Card(\"배포할까요?\", [ask])\nask = Actions([Button(\"이대로 진행\", @ToAssistant(\"이대로 진행해 주세요\"))])\n```",
+  ].join("\n\n"),
+  list: "1. 결제는 **한 번만** 됩니다\n\n2. 실패하면 안내가 나옵니다\n\n3. 기록은 `logs/`에 남습니다\n\n배포는 내일 합니다.",
+  fence: "```ts\nconst first = 1;\n\nconst second = 2;\n```\n\n두 값을 **따로** 둡니다.",
+};
 const isHome = (connectionId: string): boolean => connectionId === HARNESS_HOME_CONNECTION_ID;
 
 /** `direct`는 사람이 직접 시킨 일만, `many`는 승인 3·질문 5·검토 4. 다른 서버가 있으면 질문 둘은 그쪽에서 온다. */
@@ -19,6 +41,8 @@ export interface HarnessTransportController {
   setNotices(preset: HarnessNotices): void;
   /** 맡긴 일 하나를 새로 끝낸다. 나머지는 하는 중이다. */
   finishWork(status: "completed" | "failed"): void;
+  /** 끝난 답 하나를 곁에 띄운다. `fixes`는 첫 답에서 바로잡은 말의 수다. */
+  reply(who: "admiral" | "commodore", text: string, fixes?: number): void;
   closeStreams(): void;
 }
 
@@ -44,6 +68,7 @@ export function createHarnessTransport(): HarnessTransportController {
   let hat: WorldAdmiralHat = "admiral";
   let notices: HarnessNotices = "none";
   let finished = 0;
+  let seq = 0;
 
   const snapshot = (connectionId: string) => {
     const state = connectionId === HARNESS_HOME_CONNECTION_ID ? star ?? "idle" : "working";
@@ -96,8 +121,10 @@ export function createHarnessTransport(): HarnessTransportController {
         if (!isHome(connectionId)) return jsonResponse({ commodores: [] });
         const { commodoreId } = JSON.parse(String(init?.body ?? "{}")) as { commodoreId?: string };
         if (contractPath === "/api/v1/commodore/list") {
-          return jsonResponse({ commodores: OWNERS.map(([id, alias]) => ({ commodoreId: id, alias, label: alias })) });
+          return jsonResponse({ commodores: OWNERS.map(([id, alias]) => ({ commodoreId: id, alias, label: alias, run: { phase: "idle" } })) });
         }
+        if (contractPath === AVATARS_API_PATH) return jsonResponse({ avatars: {} });
+        if (contractPath === THE_WORLD_STATE_PATH) return jsonResponse({ state: {} });
         if (contractPath === "/api/v1/commodore/state") {
           return jsonResponse({ state: { asks: commodoreId === "haemu" ? directAsks().haemu : [] } });
         }
@@ -157,6 +184,18 @@ export function createHarnessTransport(): HarnessTransportController {
         },
         star: { state: status === "failed" ? "attention" : star ?? "idle" },
       });
+    },
+    reply(who, text, fixes = 0) {
+      const at = Date.now();
+      const turnId = `reply-${seq += 1}`;
+      const entry = { seq, at, kind: "text", turnId, text };
+      if (who === "admiral") {
+        const answer = { questionIds: [], asked: [], fixes: Array.from({ length: fixes }, () => ({ before: "", after: "" })) };
+        push(ADMIRAL_CHANNEL, { op: "transcript", entry: { ...entry, answer } });
+        return;
+      }
+      push(COMMODORE_CHANNEL, { commodoreId: HARNESS_COMMODORE.id, op: "transcript", entry });
+      push(COMMODORE_CHANNEL, { commodoreId: HARNESS_COMMODORE.id, op: "transcript", entry: { seq: seq += 1, at, kind: "result", turnId, outcome: "ok" } });
     },
     closeStreams() {
       for (const { socket } of [...sockets]) socket.close(1006);
