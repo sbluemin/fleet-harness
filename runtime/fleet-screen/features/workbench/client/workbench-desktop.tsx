@@ -24,6 +24,7 @@ import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/clie
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
 import { nextObjectiveId, objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../core/client/src/integration/types.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationStage, SideBarRosterFailureBar, ConversationWorldLayer } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
 import { focusConversationObjective } from "../../objectives/client/commanders/commander-navigation.js";
@@ -161,9 +162,9 @@ export function ObjectiveRecordsDesktop({
     onEscape: closeObjectiveMenu,
   });
 
-  const handleAddTheater = useCallback(async (commodoreId: string, path: string) => {
-    await addCommodoreTheaterFromPath(commodoreId, path);
-    await refreshCommodoreList();
+  const handleAddTheater = useCallback(async (commodoreId: string, path: string, server: ServerStore | null) => {
+    await addCommodoreTheaterFromPath(commodoreId, path, server);
+    await refreshCommodoreList(server);
   }, []);
 
   const sideBarChrome = (

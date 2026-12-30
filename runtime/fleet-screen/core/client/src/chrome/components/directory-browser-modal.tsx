@@ -19,8 +19,6 @@ interface DirectoryBrowserModalProps {
   readonly open: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: (path: string) => void;
-  /** 폴더의 소유 Console이 읽는다. 호출자는 인증된 원격 목록 포트를 주입할 수 있다. */
-  readonly listFolders?: typeof listTheaterFolders;
 }
 
 // 경로 한 마디 = breadcrumb 항로 위의 한 구역. path는 그 마디까지 누적된 절대 경로다.
@@ -31,10 +29,12 @@ interface BreadcrumbSegment {
 
 const LIST_ID = "directory-browser-sectors";
 
-export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders = listTheaterFolders }: DirectoryBrowserModalProps) {
+/** `ServerScope`가 가리키는 머신의 폴더를 보인다. 밖에서는 화면의 서버다. */
+export function DirectoryBrowserModal({ open, onCancel, onConfirm }: DirectoryBrowserModalProps) {
   const t = useT();
   const layerId = usePopupLayerId();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const server = useOptionalActiveServerStore();
+  const activeServerKey = server?.id ?? "__standalone__";
   const activeServerKeyRef = useRef(activeServerKey);
   activeServerKeyRef.current = activeServerKey;
   const [trackedKey, setTrackedKey] = useState(activeServerKey);
@@ -72,7 +72,7 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     setQuery("");
     setHighlight(0);
     try {
-      const next = await listFolders(path, signal);
+      const next = await listTheaterFolders(path, signal, server);
       if (activeServerKeyRef.current !== originKey) return;
       setListing(next);
       setEditingPath(false);

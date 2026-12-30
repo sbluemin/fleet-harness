@@ -246,6 +246,19 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           },
         }), { status: 200 });
       }
+      if (reqPath === "/api/v1/commodore/delete-preview") {
+        const row = commodores.find((c) => c.id === (JSON.parse(body) as { commodoreId: string }).commodoreId);
+        if (!row) return new Response(JSON.stringify({ error: "unknown_commodore" }), { status: 404 });
+        return new Response(JSON.stringify({
+          commodore: { theaters: [] }, confirmationAlias: row.name, objectives: { total: 0, active: 0, archived: 0 },
+          memoryEntries: 0, runningSessions: 0, activeTurn: false, legacyWarning: false, diskBytes: 0, diskBytesTruncated: false,
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/delete") {
+        const at = commodores.findIndex((c) => c.id === (JSON.parse(body) as { commodoreId: string }).commodoreId);
+        if (at >= 0) commodores.splice(at, 1);
+        return new Response(JSON.stringify({ deleted: true, warnings: [] }), { status: 200 });
+      }
       if (reqPath === "/api/v1/commodore/world") {
         const { commodoreId, ...world } = JSON.parse(body) as { commodoreId: string };
         return new Response(JSON.stringify({ commodoreId, state: { world }, changed: true }), { status: 200 });
@@ -653,6 +666,84 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(600);
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
     expect(root.querySelector(`.unified-machine-notice[data-server-id="${REMOTE_MACHINE_ID}"]`)).toBeNull();
+  });
+
+  it("offers one row menu on every machine, sends its commands to the row's own machine, and holds them back while that machine is off", async () => {
+    const homeServer = makeFakeServer({
+      id: "home", machineId: UNIFIED_SIDEBAR_HOME, kind: "home", label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Same Name", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const remoteServer = makeFakeServer({
+      id: REMOTE_MACHINE_ID, machineId: REMOTE_MACHINE_ID, kind: "remote", label: "build-box",
+      commodores: [
+        { id: REMOTE_COMMODORE_ID, name: "Same Name", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID },
+        { id: GONE_COMMODORE_ID, name: "Other", theaterId: "th-other", objectiveId: "obj-other" },
+      ],
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [homeServer.connection, remoteServer.connection], home: homeServer.connection,
+      withWindow: true, withManage: true, popupRoot: document.body, routeBase: "", storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+
+    const openRowMenu = async (id: string) => {
+      const head = root.querySelector<HTMLElement>(`[data-commodore-id="${id}"] .side-bar-theater-header`)!;
+      act(() => { head.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
+      await flushUi(100);
+      return [...document.querySelectorAll<HTMLButtonElement>('[data-section-menu] > button, [data-section-menu] > div > button')];
+    };
+    const closeMenu = async () => {
+      act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      await flushUi(100);
+    };
+    const labels = (items: readonly HTMLButtonElement[]) => items.map((item) => item.textContent);
+
+    const homeItems = labels(await openRowMenu(HOME_COMMODORE_ID));
+    expect(homeItems).toContain("Delete commodore");
+    await closeMenu();
+
+    remoteServer.connection.status.set("closed");
+    await flushUi(300);
+    const offItems = await openRowMenu(REMOTE_COMMODORE_ID);
+    expect(labels(offItems)).toEqual(homeItems);
+    expect(labels(offItems.filter((item) => item.disabled))).toEqual(["Commodore settings", "Add Theater", "Delete commodore"]);
+    await closeMenu();
+
+    remoteServer.connection.status.set("open");
+    await flushUi(600);
+    const remoteItems = await openRowMenu(REMOTE_COMMODORE_ID);
+    expect(labels(remoteItems)).toEqual(homeItems);
+    expect(remoteItems.some((item) => item.disabled)).toBe(false);
+
+    // These Consoles predate rooms shared across machines, so the room belongs on the row's own machine.
+    act(() => { remoteItems.find((item) => /task ?force/iu.test(item.textContent ?? ""))!.click(); });
+    await flushUi(300);
+    expect([...document.querySelectorAll(".taskforce-dialog .taskforce-member strong")].map((name) => name.textContent)).toEqual(["Same Name"]);
+    await closeMenu();
+
+    const deleteItem = (await openRowMenu(REMOTE_COMMODORE_ID)).find((item) => item.textContent === "Delete commodore")!;
+    act(() => { deleteItem.click(); });
+    await flushUi(300);
+    const dialog = () => document.querySelector<HTMLElement>(".commodore-delete")!;
+    expect(dialog().textContent).toContain("build-box");
+    act(() => { [...dialog().querySelectorAll<HTMLButtonElement>("footer button")].at(-1)!.click(); });
+    await flushUi(100);
+    const input = dialog().querySelector<HTMLInputElement>(".commodore-delete-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Same Name");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => { dialog().querySelector<HTMLButtonElement>(".commodore-delete-confirm")!.click(); });
+    await flushUi(1_500);
+
+    const deletes = (server: typeof homeServer) => server.captured.filter((request) => request.path.startsWith("/api/v1/commodore/delete"));
+    expect(deletes(homeServer)).toEqual([]);
+    const removed = deletes(remoteServer).filter((request) => request.path === "/api/v1/commodore/delete");
+    expect(removed.map((request) => (JSON.parse(request.body) as { commodoreId: string }).commodoreId)).toEqual([REMOTE_COMMODORE_ID]);
+    expect(document.querySelector(".commodore-delete")).toBeNull();
+    expect(root.querySelector(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).toBeNull();
+    expect(root.querySelector(`[data-commodore-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
   it("keeps commodore-list loading, failure, and empty recovery apart, keeps the home failure bar informational and opens WSL details from the machine list without switching, and keeps the app menu to Help and Settings", async () => {

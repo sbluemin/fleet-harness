@@ -37,7 +37,7 @@ export function canJoinRoomOn(server: ServerStore | null, row: RoomCommodore): b
 }
 
 /** 목록은 읽기에 실패해도 빈 채로 "읽음"이 된다. 그때는 마지막 명부의 이름을 쓴다. */
-function rowsOf(server: ServerStore): readonly ConsoleCommodoreSummary[] {
+export function knownCommodores(server: ServerStore): readonly ConsoleCommodoreSummary[] {
   const listed = readCommodoreList(server);
   return listed.length > 0 || server === getActiveServer() ? listed : rosterRows(server);
 }
@@ -49,7 +49,7 @@ const farNames = (): Readonly<Record<string, string>> => {
 const merged = memoize((): readonly RoomCommodore[] => {
   const machines = getFleetMachines();
   const rows: readonly RoomCommodore[] = machines.length <= 1 ? readCommodoreList()
-    : machines.flatMap((server) => rowsOf(server).map((row) => ({ ...row, server, away: server !== getActiveServer() && isMachineOff(server) })));
+    : machines.flatMap((server) => knownCommodores(server).map((row) => ({ ...row, server, away: server !== getActiveServer() && isMachineOff(server) })));
   const known = new Set(rows.map((row) => row.commodoreId));
   // 꺼져 있어 화면이 만난 적 없는 머신의 사령관은 함대 콘솔이 이름만 알려 준다.
   const unmet = Object.entries(farNames()).filter(([id]) => !known.has(id))

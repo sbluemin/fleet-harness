@@ -13,10 +13,6 @@ import { mongleBase } from "@fleet-console/protocol/features/commodore/shared/av
 import { useAvatarBook, resolveMongleLook, withOtherBooks } from "../avatars/avatar-events.js";
 import { useConversationSurface } from "../../../workbench/client/conversation/conversation-surface-store.js";
 import { CaptionTipHost } from "@fleet-console/ui/caption-actions";
-import { GroupContextMenu } from "../../../workbench/client/sidebar/group-context-menu.js";
-import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workbench/client/sidebar/commodore-sidebar-sections.js";
-import { TrashIcon } from "../../../workbench/client/sidebar/sidebar-menu-icons.js";
-import { useContextMenuKeyboard } from "@fleet-console/ui/context-menu-keyboard";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
@@ -49,8 +45,10 @@ import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/clie
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
 import { MobileContextRail } from "../../../workbench/client/conversation/context-rail/mobile.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { ServerScope } from "../../../../core/client/src/runtime/server-scope.js";
+import { refreshServerAttentionRoster } from "../../../../core/client/src/runtime/server-attention.js";
 import { unreadBoundary, UNREAD_BOUNDARY_ID, useUnreadBoundary } from "../unread-boundary.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, selectActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import {
@@ -96,11 +94,13 @@ export interface TaskforceCreateRequestOptions {
   readonly memberGroupsLabel?: string | undefined;
   readonly onCreated?: ((id: string) => void) | undefined;
   readonly appearance?: TaskforceCreateAppearance | undefined;
+  /** 먼저 고른 사령관이 사는 머신. 방이 놓일 콘솔을 여기서부터 정한다. 생략하면 화면의 서버다. */
+  readonly server?: ServerStore | null | undefined;
 }
 
 let createRequest: TaskforceCreateRequestOptions | null = null;
 /** 삭제 확인 — 우클릭 메뉴는 항목을 누르면 먼저 닫히므로 확인 대화상자는 메뉴 밖 호스트가 띄운다. */
-let deleteRequest: string | null = null;
+let deleteRequest: { readonly id: string; readonly name: string; readonly server: ServerStore | null } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -131,13 +131,18 @@ export function requestTaskforceCreate(
       ...(preselectedOrOptions.memberGroupsLabel ? { memberGroupsLabel: preselectedOrOptions.memberGroupsLabel } : {}),
       ...(preselectedOrOptions.onCreated ? { onCreated: preselectedOrOptions.onCreated } : {}),
       ...(preselectedOrOptions.appearance ? { appearance: preselectedOrOptions.appearance } : {}),
+      ...(preselectedOrOptions.server ? { server: preselectedOrOptions.server } : {}),
     };
   } else {
     createRequest = {};
   }
   emit();
 }
-export function requestTaskforceDelete(id: string): void { deleteRequest = id; emit(); }
+/** `server`는 그 방이 놓인 콘솔이다. 생략하면 화면의 서버다. */
+export function requestTaskforceDelete(id: string, { name = "", server }: { readonly name?: string; readonly server?: ServerStore | null } = {}): void {
+  deleteRequest = { id, name, server: server ?? getActiveServer() };
+  emit();
+}
 
 /**
  * 공용 컴포저(사령관 입력창)의 TF 첨부 포트 — 사령관 채팅과 같은 붙여넣기·드롭·첨부 버튼 길로 들어와 post 때 base64로 실린다.
@@ -216,40 +221,19 @@ const candidateOf = (row: RoomCommodore, language: string): MemberPickerCandidat
   ...(row.server ? { note: `${row.server.connection.label.get()}${row.away ? ` · ${taskforceT(language)("taskforce.away")}` : ""}` } : {}),
 });
 
-/**
- * TF 행의 우클릭 메뉴 — 사령관 행과 같은 자리에 서고, 삭제에 더해 사용자 섹션
- * 소속(섹션 사이 이동·새 섹션)도 같은 섹션 메뉴로 바꾼다. 행 자체는 사이드바가 그린다.
- */
-export function TaskforceRowMenu({ id, anchor, focusFirst, returnFocus, onClose }: {
-  readonly id: string;
-  readonly anchor: DOMRect;
-  readonly focusFirst?: boolean;
-  readonly returnFocus?: HTMLElement | null;
-  readonly onClose: () => void;
-}) {
-  const language = useConsoleLocale();
-  const t = taskforceT(language);
-  const snapshot = useTaskforce(id);
-  // 원장을 아직 읽지 않은 행도 메뉴가 서도록 목록 요약의 이름을 쓴다(삭제·섹션 이동에 원장은 필요 없다).
-  const summary = useTaskforces().find((row) => row.id === id);
-  const name = snapshot.state?.name ?? summary?.name;
-  const sections = useCommodoreSidebarSections();
-  const returnFocusRef = useRef(returnFocus ?? null);
-  returnFocusRef.current = returnFocus ?? null;
-  useContextMenuKeyboard({ open: true, menuSelector: '.group-context-menu-card[role="menu"]', returnFocusRef, focusFirst, onEscape: onClose });
-  if (!name) return null;
-  return <GroupContextMenu kind="actions" anchor={anchor} label={name} items={[]} footer={<><CommodoreSectionMoveMenu rowId={id} controller={sections} onClose={onClose} /><div className="group-context-menu-divider" role="separator" /><button type="button" role="menuitem" className="group-context-menu-item group-context-menu-item--danger" onClick={() => { onClose(); requestTaskforceDelete(id); }}><span className="group-context-menu-item__glyph" aria-hidden="true"><TrashIcon /></span><span className="group-context-menu-item__name">{t("taskforce.delete")}</span></button></>} onClose={onClose} />;
-}
-
-function DeleteDialog({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
+function DeleteDialog({ id, name: known, server, language, onClose }: { readonly id: string; readonly name: string; readonly server: ServerStore | null; readonly language: "ko" | "en"; readonly onClose: () => void }) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id);
   const rows = useTaskforces();
-  const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? "";
+  const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? known;
   const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false);
   const remove = async () => {
     if (busy) return; setBusy(true); setFailed(false);
-    try { await mutateTaskforce("delete", { taskforceId: id }); onClose(); }
+    try {
+      await mutateTaskforce("delete", { taskforceId: id }, undefined, undefined, server);
+      if (server) refreshServerAttentionRoster(server);
+      onClose();
+    }
     catch { setFailed(true); } finally { setBusy(false); }
   };
   return <ConfirmDialog question={t("taskforce.deleteQuestion", { name })} cancelLabel={t("taskforce.cancel")} confirmLabel={t("taskforce.deleteConfirm")} danger busy={busy} error={failed ? t("taskforce.failed") : null} onCancel={() => { if (!busy) onClose(); }} onConfirm={() => void remove()} />;
@@ -294,7 +278,7 @@ function Dialog({ title, appearance, onClose, children }: {
   );
 }
 
-export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, onClose, adapter }: TaskforceCreateRequestOptions & {
+export function TaskforceCreateDialog({ preselected, preselectedMembers, initialName, initialTopic, memberGroups, memberGroupsLabel, onCreated, appearance, server, onClose, adapter }: TaskforceCreateRequestOptions & {
   readonly onClose: () => void;
   readonly adapter?: {
     readonly candidates: readonly MemberPickerCandidate[];
@@ -305,7 +289,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   const fleetCommodores = useRoomCommodores();
   // 방이 놓일 콘솔은 대화 상자를 연 자리에서 정한다.
   useOtherFaces(fleetCommodores.map((row) => row.commodoreId));
-  const [host] = useState(() => adapter ? null : taskforceCreateServer());
+  const [host] = useState(() => adapter ? null : taskforceCreateServer(server ?? undefined));
   const commodores: readonly MemberPickerCandidate[] = adapter?.candidates ?? fleetCommodores.filter((row) => canJoinRoomOn(host, row)).map((row) => candidateOf(row, language));
   const person = (id: string) => commodores.find((row) => row.id === id);
   const avatar = (id: string) => person(id)?.avatar ?? <CommodoreAvatar commodoreId={id} state="idle" size={28} label="" decorative />;
@@ -355,7 +339,12 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
       if (adapter) { await adapter.create(input); onClose(); }
       else {
         const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined, host);
-        if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); }
+        if (state) {
+          onClose();
+          // 옛 버전 머신의 방은 그 머신에 놓인다. 여는 쪽이 찾기 전에 그 머신으로 옮긴다.
+          if (server && host === server && server !== getActiveServer()) selectActiveServer(server);
+          if (onCreated) onCreated(state.id); else openTaskforce(state.id);
+        }
       }
     } catch { setFailed(true); } finally { setBusy(false); }
   };
@@ -448,7 +437,7 @@ export function TaskforceHost() {
     if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
     if (mobile && wasTaskforceRemoved(mobile)) releaseMobileTaskforce();
   }, [rows, selection, mobile, releaseMobileTaskforce]);
-  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
+  return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <ServerScope server={deleting.server}><DeleteDialog key={deleting.id} {...deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /></ServerScope> : null}{mobile && viewMode === "mobile" ? <TaskforceMobileScreen key={mobile} showMembers={destination.kind === "taskforce" && !!destination.showMembers} id={mobile} language={language} onClose={releaseMobileTaskforce} /> : null}</>;
 }
 
 function TaskforceMobileScreen({ id, language, onClose, showMembers }: { readonly showMembers: boolean; readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {

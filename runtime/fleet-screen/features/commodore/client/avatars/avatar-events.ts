@@ -192,14 +192,19 @@ export const subscribeAvatarBooks = (listener: () => void): (() => void) => {
   return () => { listeners.delete(listener); };
 };
 
+function keepOther(server: ServerStore, next: AvatarBook): void {
+  // 읽는 사이 화면이 그 머신으로 옮겨 갔으면 화면의 책은 스스로 읽는다.
+  if (server === getActiveServer()) return;
+  lastBooks.set(server, next);
+  for (const listener of listeners) listener();
+}
+
 /** 보고 있지 않은 머신의 책을 한 번 읽어 둔다. 화면의 책은 바꾸지 않는다. */
 export async function loadAvatarBookOf(server: ServerStore): Promise<void> {
   if (server === getActiveServer() || !isServerBootAuthorized(server)) return;
   try {
     const next = await readBook(await server.request(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
-    if (!next || server === getActiveServer()) return;
-    lastBooks.set(server, next);
-    for (const listener of listeners) listener();
+    if (next) keepOther(server, next);
   } catch {
     // 읽지 못하면 명부의 얼굴로 그린다.
   }
@@ -317,11 +322,21 @@ export function claimMongleLooks(groups: readonly (readonly string[])[]): Promis
   });
 }
 
-/** 편집기의 「적용」 — 베이스와 색을 덮어쓴다. 처음 뽑힌 베이스(origin)는 서버가 지킨다. */
-export function setMongleLook(key: string, base: number, tone: IdentityTone | null): Promise<boolean> {
+async function writeOther(server: ServerStore, body: unknown): Promise<AvatarBook | null> {
+  const next = await readBook(await server.request(AVATARS_API_PATH, {
+    method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
+  }));
+  if (next) keepOther(server, next);
+  refreshServerAttentionRoster(server);
+  return next;
+}
+
+/** 편집기의 「적용」 — 베이스와 색을 덮어쓴다. 처음 뽑힌 베이스(origin)는 서버가 지킨다. `server`를 주면 그 머신의 책에 쓴다. */
+export function setMongleLook(key: string, base: number, tone: IdentityTone | null, server?: ServerStore | null): Promise<boolean> {
+  const body = { mode: "set", key, base, tone };
   return enqueue(async () => {
     try {
-      const next = await write({ mode: "set", key, base, tone });
+      const next = server && server !== getActiveServer() ? await writeOther(server, body) : await write(body);
       return next !== null && next[key]?.base === base && (next[key]?.tone ?? null) === tone;
     } catch {
       return false;

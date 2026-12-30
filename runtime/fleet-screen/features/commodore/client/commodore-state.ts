@@ -781,9 +781,10 @@ function forgetCommodoreInBucket(
   emitBucket(bucket, server);
 }
 
-export function forgetCommodoreClient(commodoreId: string, theaterIds: readonly string[] = []): void {
-  const { bucket, server } = resolveBucket();
-  forgetCommodoreInBucket(bucket, server, commodoreId, theaterIds);
+export function forgetCommodoreClient(commodoreId: string, theaterIds: readonly string[] = [], targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (server === getActiveServer()) forgetCommodoreInBucket(bucket, server, commodoreId, theaterIds);
+  else pruneMissingCommodoreInBucket(bucket, server, commodoreId);
 }
 
 /** 그 서버로 보내는 요청. 응답을 기다리는 사이 화면이 옮겨 갈 수 있으니, 보내기 직전에 부른다. */

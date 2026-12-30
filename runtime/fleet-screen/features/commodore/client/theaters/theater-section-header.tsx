@@ -68,8 +68,8 @@ export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterA
   readonly dragOffsetY: number;
   /** 머리를 눌렀을 때 — 그 사령관의 대화를 연다. */
   readonly onOpenInbox: (theater: SideBarHead, returnFocus: HTMLElement | null) => void;
-  /** 이 머리의 사령관 메뉴를 연다 — 우클릭은 커서 자리(atCursor), 키·길게 누르기는 앵커 아래. */
-  readonly onContextMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, atCursor: boolean, focusFirst?: boolean) => void;
+  /** 이 머리의 사령관 메뉴를 연다 — 우클릭은 커서 한 점이 앵커고, 키·길게 누르기는 머리가 앵커다. */
+  readonly onContextMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
   /** 열린 사령관 메뉴가 이 머리를 대상으로 한다 — 활성이 아닌 사령관에서도 열리므로 머리가 대상을 말한다. */
   readonly menuTarget: boolean;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => void;
@@ -134,8 +134,9 @@ export function TheaterSectionHeader({
   // 자기 아바타를 가진 행(TaskForce)은 사령관 표식을 받지 않는다 — 표식이 TF id를 사령관으로 그리지 않게 한다.
   // 「사령관 설정」 중에는 표식 자리에도 고치는 아바타가 선다 — 미리보기가 보일 자리가 있어야 한다. 표식(사령관 글리프)을
   // 대신할 때는 그 글리프와 같은 크기·진급 모양으로 그려, 고르기 전의 얼굴이 행에서 달라 보이지 않게 한다.
-  const mark = presentation && !avatarOverride ? presentation.mark : avatarOverride || editingAvatar ? null : contributedMark;
-  const editingInMarkSlot = editingAvatar && !presentation && !avatarOverride && contributedMark !== null;
+  const ownMark = presentation ? presentation.mark : contributedMark;
+  const mark = avatarOverride || editingAvatar ? null : ownMark;
+  const editingInMarkSlot = editingAvatar && !avatarOverride && ownMark !== null;
   const contributedLive = useTheaterHeaderLive(contributionId);
   const live = presentation?.live ?? liveOverride ?? contributedLive;
   const contributedSelected = useTheaterHeaderSelected(contributionId);
@@ -195,7 +196,7 @@ export function TheaterSectionHeader({
   // Theater 동작(별칭·시스템 프롬프트·플러그인 항목·Theater 잊기)은 머리에서 연다 — 우클릭은 커서 자리에, 키(ContextMenu·
   // Shift+F10)와 터치·펜 길게 누르기는 머리 아래에. 두 배치(기존·대화 중심) 모두 같다.
   const longPress = useLongPress<HTMLDivElement>((header) => {
-    onContextMenu(header.getBoundingClientRect(), activateRef.current, false);
+    onContextMenu(header.getBoundingClientRect(), activateRef.current);
   });
 
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
@@ -206,7 +207,7 @@ export function TheaterSectionHeader({
     }
     event.preventDefault();
     if (longPress.claimContextMenu(event)) return;
-    onContextMenu(new DOMRect(event.clientX, event.clientY, 0, 0), activateRef.current, true);
+    onContextMenu(new DOMRect(event.clientX, event.clientY, 0, 0), activateRef.current);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -218,7 +219,7 @@ export function TheaterSectionHeader({
     }
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
-    onContextMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, false, true);
+    onContextMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {

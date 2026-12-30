@@ -22,10 +22,12 @@ export function CommodoreDeletionHost() {
       removeCommodoreViews(event.commodoreId);
     });
     const offComplete = subscribeCommodoreDeletionComplete((next) => {
-      removeCommodoreViews(next.commodoreId, () => {
+      const done = () => {
         setNotice(next);
         focusRemainingCommodore(next.focusId);
-      });
+      };
+      if (next.elsewhere) done();
+      else removeCommodoreViews(next.commodoreId, done);
     });
     return () => { offRemoved(); offComplete(); };
   }, []);
@@ -66,7 +68,7 @@ function removeCommodoreViews(id: string, done: () => void = () => {}) {
 }
 function focusRemainingCommodore(id: string | null): void {
   requestAnimationFrame(() => {
-    const next = id ? document.querySelector<HTMLElement>(`[data-theater-id="${CSS.escape(id)}"] .side-bar-theater-activate`) : null;
+    const next = id ? document.querySelector<HTMLElement>(`:is([data-theater-id="${CSS.escape(id)}"], [data-commodore-id="${CSS.escape(id)}"]) .side-bar-theater-activate`) : null;
     (next ?? document.querySelector<HTMLElement>(".side-bar-starter-primary, .side-bar-theater-activate"))?.focus({ preventScroll: true });
   });
 }

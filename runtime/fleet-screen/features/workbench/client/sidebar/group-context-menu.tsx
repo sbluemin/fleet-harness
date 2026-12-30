@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
@@ -40,16 +40,6 @@ export interface GroupContextMenuRowActions {
 export type GroupContextMenuAlign = "start" | "end";
 
 type GroupContextMenuProps =
-  | {
-      readonly kind: "actions";
-      readonly anchor: DOMRect;
-      readonly align?: GroupContextMenuAlign;
-      readonly label: string;
-      readonly items: readonly { readonly label: string; readonly action: () => void; readonly danger?: boolean }[];
-      /** 항목 아래에 그리는 부가 행 — TF 메뉴의 섹션 이동 같은 하위 메뉴 자리다. */
-      readonly footer?: ReactNode;
-      readonly onClose: () => void;
-    }
   | {
       readonly kind: "chip";
       readonly objectiveRecord: ObjectiveRecord;
@@ -127,11 +117,11 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
           ref={cardRef}
           className="group-context-menu-card"
           role="menu"
-          aria-label={props.kind === "actions" ? props.label : t("sidebar.groupMenu.objectiveRecordOptions")}
+          aria-label={t("sidebar.groupMenu.objectiveRecordOptions")}
           style={style ?? { position: "fixed", left: 0, top: 0, visibility: "hidden" }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {props.kind === "actions" ? <>{props.items.map((item) => <button key={item.label} type="button" role="menuitem" className={`group-context-menu-item${item.danger ? " group-context-menu-item--danger" : ""}`} onClick={() => { onClose(); item.action(); }}><span className="group-context-menu-item__name">{item.label}</span></button>)}{props.footer}</> : props.kind === "chip" ? (
+          {props.kind === "chip" ? (
             <ChipMenuContent {...props} />
           ) : (
             <RowMenuContent actions={props.actions} onClose={onClose} />
