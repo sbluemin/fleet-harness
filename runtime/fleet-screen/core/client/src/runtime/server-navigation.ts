@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
-import type { ConnectionStatus, ScreenSlots, ServerAddResult, ServerSetupPlace } from "../../../../slots/index.js";
+import type { ConnectionStatus, ServerAddResult, ServerSetupPlace } from "../../../../slots/index.js";
 import type { CoreMessageKey } from "../i18n/index.js";
 import { createListenerSet } from "../integration/listener-set.js";
 import {
@@ -10,28 +10,13 @@ import {
   subscribeServerAttention,
   type ServerAttentionSnapshot,
 } from "./server-attention.js";
-import { fleetLeadOf } from "./fleet-lead.js";
+import { fleetLeadOf } from "./fleet.js";
 import type { ServerBootSnapshot } from "./server-boot.js";
-import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
+import type { ServerStore } from "./server-store.js";
 
 /**
- * 다중 서버 심리스 전환·도착 이동·서버 추가 다이얼로그·비활성 서버 주의 집계 유틸리티(M2).
- *
- * - 기기 범위 일시 UI 조정 상태만 보관한다(서버 데이터 없음).
- * - 서버가 1대뿐이면 비활성 주의 구독과 요청을 일절 시작하지 않는다.
+ * 서버 추가 다이얼로그와 서버의 연결·주의 상태를 읽는 유틸리티. 서버 자료는 두지 않는다.
  */
-
-export interface PendingServerJump {
-  readonly serverId: string;
-  readonly commodoreId: string;
-  readonly commanderId: string | null;
-  readonly requestedAt: number;
-}
-
-const JUMP_TTL_MS = 15_000;
-
-let pendingJump: PendingServerJump | null = null;
-const jumpListeners = createListenerSet();
 
 export type AddServerModalStep = "choose" | "link";
 
@@ -69,20 +54,7 @@ export function subscribeServerAddNotice(listener: (result: ServerAddNoticeFailu
 }
 
 /**
- * 데스크톱 등 집 연결(`home`)을 둔 넓은 배치에서 비홈(WSL·원격) 서버가 활성일 때
- * 루트 셸을 덮지 않고 대화 스테이지 내부만 복구 카드로 격리하는 모드인지 판정한다.
- */
-export function isNonHomeScopedRecoveryMode(
-  slots: ScreenSlots | null,
-  activeStore: ServerStore | null,
-  isMobileLayout = false,
-): boolean {
-  if (isMobileLayout || slots === null || slots.connections.home === null || activeStore === null) return false;
-  return activeStore.id !== slots.connections.home.id;
-}
-
-/**
- * 비홈 서버가 대화 스테이지에서 본문을 내리고 복구 카드를 보여야 하는 정지 상태인지 판정한다.
+ * 대화 스테이지에서 본문을 내리고 복구 카드를 보여야 하는 정지 상태인지 판정한다.
  * 미인증(`unauthorized`)·계약 불일치(`incompatible`)·끊김(`closed`)·연결 중(`connecting`)·
  * 관리 대상 `stopped`/`failed`(및 미개봉 `starting`)에서는 원격 본문을 일절 렌더하지 않는다.
  */
@@ -97,56 +69,6 @@ export function isServerConnectionStoppedForStage(
     || status === "unauthorized"
     || status === "incompatible"
     || status === "connecting";
-}
-
-export function requestServerJump(
-  registry: { readonly activeId: { get(): string | null }; select(id: string): void },
-  targetStore: ServerStore,
-  target: { readonly commodoreId: string; readonly commanderId?: string | null },
-): void {
-  pendingJump = {
-    serverId: targetStore.id,
-    commodoreId: target.commodoreId,
-    commanderId: target.commanderId ?? null,
-    requestedAt: Date.now(),
-  };
-  if (registry.activeId.get() !== targetStore.id) {
-    registry.select(targetStore.id);
-  }
-  jumpListeners.emit();
-}
-
-export function clearPendingServerJump(): void {
-  if (pendingJump === null) return;
-  pendingJump = null;
-  jumpListeners.emit();
-}
-
-export function peekPendingServerJump(serverId: string | null): PendingServerJump | null {
-  if (pendingJump === null || serverId === null) return null;
-  if (Date.now() - pendingJump.requestedAt > JUMP_TTL_MS) {
-    pendingJump = null;
-    return null;
-  }
-  return pendingJump.serverId === serverId ? pendingJump : null;
-}
-
-export function consumePendingServerJump(serverId: string | null): PendingServerJump | null {
-  const next = peekPendingServerJump(serverId);
-  if (next === null) return null;
-  pendingJump = null;
-  jumpListeners.emit();
-  return next;
-}
-
-export const subscribePendingServerJump = jumpListeners.subscribe;
-
-export function usePendingServerJump(serverId: string | null): PendingServerJump | null {
-  return useSyncExternalStore(
-    subscribePendingServerJump,
-    () => peekPendingServerJump(serverId),
-    () => null,
-  );
 }
 
 export function openAddServerModal(options?: OpenAddServerModalOptions): void {

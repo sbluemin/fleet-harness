@@ -3,7 +3,6 @@ import * as React from "react";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
-  isConnectionSwitchedError,
   isNoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
@@ -185,7 +184,7 @@ export async function loadModelAuth(signal?: AbortSignal, targetStore?: ServerSt
     if (generation !== bucket.requestGeneration) return;
     setBucketSnapshot(bucket, { loading: false, state, error: null });
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { loading: false, error: null });
       return;
     }
@@ -205,7 +204,7 @@ export async function signInModel(provider: string, apiKey: string, targetStore?
     await refreshLaunchMetadata(originStore);
     return true;
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { busyProvider: null, error: null });
       return false;
     }
@@ -226,7 +225,7 @@ export async function signOutModel(provider: string, targetStore?: ServerStore |
     await refreshLaunchMetadata(originStore);
     return true;
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       if (generation === bucket.requestGeneration) setBucketSnapshot(bucket, { busyProvider: null, error: null });
       return false;
     }

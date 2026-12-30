@@ -13,7 +13,7 @@ import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import { isNoActiveConnectionError, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
@@ -341,7 +341,7 @@ export function installGroupTimeline(ctx: {
         pending.history = "loading"; pending.historyAbort = abort; pending.loading = true;
         void fetchHistory(objectiveRecord.id, abort.signal, originStore).then(
           (journal) => ({ kind: "ok" as const, journal }),
-          (error: unknown) => ({ kind: isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? "switched" as const : "error" as const, journal: null }),
+          (error: unknown) => ({ kind: isNoActiveConnectionError(error) ? "switched" as const : "error" as const, journal: null }),
         ).then((outcome) => {
           // 그새 live 소켓이 섰거나 대화 화면을 떠났거나 서버가 바뀌었다면 이 응답을 버린다 — 늦은 이력이 live 스냅숏이나 새 서버를 덮지 않는다.
           if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort || !isServerLive(originStore)) return;

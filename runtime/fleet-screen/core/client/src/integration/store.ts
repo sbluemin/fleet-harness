@@ -1,3 +1,5 @@
+import { getConversationMachine, moveConversation, onConversationMoved } from "../runtime/conversation-machine.js";
+import { getFleetLead, getFleetMachines } from "../runtime/fleet.js";
 import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workbench/client/conversation/conversation-surface-store.js";
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
@@ -157,7 +159,7 @@ function createServerConsoleBucket(server: ServerStore | null): ServerConsoleBuc
   };
 }
 
-const activeListeners = createListenerSet();
+const chromeListeners = createListenerSet();
 let notificationSeq = 0;
 
 let sharedState: SharedChromeState = {
@@ -185,9 +187,20 @@ const buckets = createServerBucket<ServerConsoleBucket>({
   },
 });
 
-function getBucket(targetStore?: ServerStore | null): ServerConsoleBucket {
-  return buckets.current(targetStore);
+const getBucket = buckets.of;
+
+/** 그 목표(지휘관·구성원 포함)를 가진 머신. id는 함대에서 하나뿐이다. */
+export function machineOfObjective(objectiveId: string): ServerStore | null {
+  return getFleetMachines().find((server) => {
+    const state = buckets.peek(server)?.serverState;
+    return state !== undefined && (state.objectiveRecords.some((record) => record.id === objectiveId)
+      || state.nestedObjectiveRecords.some((record) => record.id === objectiveId));
+  }) ?? null;
 }
+
+/** 명시한 서버, 그 목표가 사는 머신, 대표의 순서로 고른다. 모르는 목표의 사건은 받은 서버가 함께 온다. */
+const bucketOfObjective = (objectiveId: string, server?: ServerStore | null): ServerConsoleBucket =>
+  getBucket(server ?? machineOfObjective(objectiveId) ?? getFleetLead());
 
 function readBucketSnapshot(bucket: ServerConsoleBucket): ConsoleState {
   if (bucket.cachedSnapshot !== null && bucket.cachedSharedRef === sharedState) {
@@ -201,9 +214,6 @@ function readBucketSnapshot(bucket: ServerConsoleBucket): ConsoleState {
 
 function emitBucket(bucket: ServerConsoleBucket): void {
   bucket.listeners.emit();
-  if (bucket.server === buckets.activeServer()) {
-    activeListeners.emit();
-  }
 }
 
 function applyPatchToBucket(bucket: ServerConsoleBucket, patch: Partial<ConsoleState>): void {
@@ -235,15 +245,8 @@ function applyPatchToBucket(bucket: ServerConsoleBucket, patch: Partial<ConsoleS
     bucket.cachedSnapshot = null;
   }
 
-  if (serverChanged) {
-    emitBucket(bucket);
-  } else if (sharedChanged) {
-    activeListeners.emit();
-    if (bucket.server !== buckets.activeServer()) bucket.listeners.emit();
-  } else {
-    // setState 호출 호환: 기존 구현과 동일하게 구독자에게 알린다.
-    emitBucket(bucket);
-  }
+  if (sharedChanged) chromeListeners.emit();
+  if (serverChanged) emitBucket(bucket);
 }
 
 function resetBucketServerState(bucket: ServerConsoleBucket): void {
@@ -265,58 +268,56 @@ export function hydrateStoreFromStorage(): void {
   ) {
     return;
   }
-  setState({ notificationPreferences: prefs });
+  setChromeState({ notificationPreferences: prefs });
 }
 
-export function getState(): ConsoleState {
-  return readBucketSnapshot(getBucket());
-}
-
-export function getServerConsoleState(store: ServerStore): ConsoleState {
+export function getServerConsoleState(store: ServerStore | null): ConsoleState {
   return readBucketSnapshot(getBucket(store));
 }
 
-export const subscribe = activeListeners.subscribe;
-
-export function subscribeServerConsoleState(store: ServerStore, listener: () => void): () => void {
-  return getBucket(store).listeners.subscribe(listener);
+/** 그 서버의 상태나 화면 공통 상태(테마, 열린 창)가 바뀔 때 부른다. */
+export function subscribeServerConsoleState(store: ServerStore | null, listener: () => void): () => void {
+  const offs = [getBucket(store).listeners.subscribe(listener), chromeListeners.subscribe(listener)];
+  return () => { for (const off of offs) off(); };
 }
 
-export function setState(patch: Partial<ConsoleState>): void {
-  applyPatchToBucket(getBucket(), patch);
-}
-
-export function setServerConsoleState(store: ServerStore, patch: Partial<ConsoleState>): void {
+export function setServerConsoleState(store: ServerStore | null, patch: Partial<ConsoleState>): void {
   applyPatchToBucket(getBucket(store), patch);
 }
 
-/**
- * 활성 서버 전환 시 일시 크롬 모달을 닫고 구독자가 새 활성 서버의 `core:console-state`를 즉시 읽게 알린다.
- * 각 서버의 목표 목록·활성 목표·선택·부트스트랩·릴리스 노트는 `ServerStore.retain`에 그대로 보존된다.
- */
-export function notifyConsoleStoreActiveServerChanged(): void {
-  if (
-    sharedState.objectiveRecordSearchOpen
-    || sharedState.whatsNewOpen
-    || sharedState.keyboardShortcutsOpen
-    || sharedState.fleetAtAGlanceOpen
-    || sharedState.featureCardsReplayOpen
-    || sharedState.pendingSideBarAddTheater !== null
-  ) {
-    sharedState = {
-      ...sharedState,
-      objectiveRecordSearchOpen: false,
-      objectiveRecordSearchSeed: null,
-      objectiveRecordSearchMode: null,
-      whatsNewOpen: false,
-      keyboardShortcutsOpen: false,
-      fleetAtAGlanceOpen: false,
-      featureCardsReplayOpen: false,
-      pendingSideBarAddTheater: null,
-    };
-  }
-  activeListeners.emit();
+/** 어느 머신의 것도 아닌 화면 공통 상태. */
+export type ChromeState = SharedChromeState;
+export const getChromeState = (): ChromeState => sharedState;
+export const subscribeChromeState = chromeListeners.subscribe;
+
+export function setChromeState(patch: Partial<ChromeState>): void {
+  const changed = (Object.keys(patch) as (keyof ChromeState)[]).some((key) => sharedState[key] !== patch[key]);
+  if (!changed) return;
+  sharedState = { ...sharedState, ...patch };
+  chromeListeners.emit();
 }
+
+/** 다른 함대로 갈 때 열어 둔 창을 닫는다. */
+export function closeChromeWindows(): void {
+  setChromeState({
+    objectiveRecordSearchOpen: false,
+    objectiveRecordSearchSeed: null,
+    objectiveRecordSearchMode: null,
+    whatsNewOpen: false,
+    keyboardShortcutsOpen: false,
+    fleetAtAGlanceOpen: false,
+    featureCardsReplayOpen: false,
+    pendingSideBarAddTheater: null,
+  });
+}
+
+// 열린 대화는 하나다. 대화가 다른 머신으로 옮겨 가면 앞 머신의 선택을 거둔다.
+onConversationMoved((_machine, previous) => clearObjectiveSelection(previous));
+
+// MIGRATION: 아래 셋은 묶음 이관이 끝나면 지운다. 새로 부르지 않는다.
+export const getState = (): ConsoleState => getServerConsoleState(getFleetLead());
+export const setState = (patch: Partial<ConsoleState>): void => setServerConsoleState(getFleetLead(), patch);
+export const subscribe = (listener: () => void): (() => void) => subscribeServerConsoleState(getFleetLead(), listener);
 
 /**
  * 선택은 살아 있는 Objective 을 가리킬 때만 남는다 — 제거·보관이 어느 경로로 오든 여기 한 곳에서 거둔다. 사라진
@@ -367,23 +368,23 @@ function membersByParent(nested: readonly ObjectiveRecord[]): ReadonlyMap<string
   return next;
 }
 
-export function objectiveRecordsIncludingNested(current: ConsoleState = getState()): readonly ObjectiveRecord[] {
+export function objectiveRecordsIncludingNested(current: ConsoleState): readonly ObjectiveRecord[] {
   return current.nestedObjectiveRecords.length === 0 ? current.objectiveRecords : [...current.objectiveRecords, ...current.nestedObjectiveRecords];
 }
 const allObjectiveRecords = objectiveRecordsIncludingNested;
 
-export function findObjective(objectiveId: string, current: ConsoleState = getState()): ObjectiveRecord | null {
+export function findObjective(objectiveId: string, current: ConsoleState): ObjectiveRecord | null {
   return current.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)
     ?? current.nestedObjectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)
     ?? null;
 }
 
-export function nestedObjectiveRecordsOf(parentObjectiveId: string, current: ConsoleState = getState()): readonly ObjectiveRecord[] {
+export function nestedObjectiveRecordsOf(parentObjectiveId: string, current: ConsoleState): readonly ObjectiveRecord[] {
   return current.nestedObjectiveRecords.filter((objectiveRecord) => objectiveRecord.parentObjectiveId === parentObjectiveId);
 }
 
-export function selectNestedBody(parentObjectiveId: string, objectiveId: string | null): void {
-  const bucket = getBucket();
+export function selectNestedBody(parentObjectiveId: string, objectiveId: string | null, server?: ServerStore | null): void {
+  const bucket = bucketOfObjective(parentObjectiveId, server);
   const body = withNestedBody(bucket.serverState, parentObjectiveId, objectiveId);
   if ("nestedBodySelection" in body) applyPatchToBucket(bucket, body);
 }
@@ -423,22 +424,18 @@ function setConnectionStateInBucket(bucket: ServerConsoleBucket, next: Connectio
   });
 }
 
-export function setConnectionState(next: ConnectionState): void {
-  setConnectionStateInBucket(getBucket(), next);
-}
-
 export function setServerConnectionState(store: ServerStore, next: ConnectionState): void {
   setConnectionStateInBucket(getBucket(store), next);
 }
 
 export function setObjectiveRecordsViewActive(active: boolean): void {
   if (sharedState.objectiveRecordsViewActive === active) return;
-  setState({ objectiveRecordsViewActive: active });
+  setChromeState({ objectiveRecordsViewActive: active });
 }
 
 export function setActiveTheme(theme: ThemeId): void {
   applyThemeToDocument(theme);
-  setState({ activeTheme: theme });
+  setChromeState({ activeTheme: theme });
 }
 
 let lastSyncedThemeOwner: ServerStore | null | undefined = undefined;
@@ -457,7 +454,7 @@ function syncActiveThemeFromGlobalSettings(): void {
   lastSyncedThemeOwner = displayOwner;
   lastSyncedThemeSettings = settingsState;
   const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : settingsState.theme;
-  if (getState().activeTheme !== settingsState.theme || docTheme !== settingsState.theme) {
+  if (sharedState.activeTheme !== settingsState.theme || docTheme !== settingsState.theme) {
     setActiveTheme(settingsState.theme);
   }
 }
@@ -486,12 +483,13 @@ export function applyServerObserverStatus(store: ServerStore, status: ObserverSt
   applyObserverStatusInBucket(getBucket(store), status);
 }
 
+// 릴리스 노트와 첫 안내는 함대의 대표 것 하나다.
 export function beginReleaseNotesFetch(): void {
-  setState({ releaseNotesLoading: true, releaseNotesError: null });
+  setServerConsoleState(getFleetLead(), { releaseNotesLoading: true, releaseNotesError: null });
 }
 
 export function applyReleaseNotes(response: ReleaseNotesResponse, locale: ReleaseNotesLocale): void {
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   applyPatchToBucket(bucket, {
     releaseNotes: response.notes,
     releaseNotesLocale: locale,
@@ -505,7 +503,7 @@ export function applyReleaseNotes(response: ReleaseNotesResponse, locale: Releas
 }
 
 export function failReleaseNotesFetch(error: string): void {
-  setState({ releaseNotesLoading: false, releaseNotesError: error });
+  setServerConsoleState(getFleetLead(), { releaseNotesLoading: false, releaseNotesError: error });
 }
 
 function applyThemeToDocument(theme: ThemeId): void {
@@ -536,13 +534,6 @@ export function readServerInjectedTheme(): ThemeId | null {
 /** 특정 서버의 DTO 캐시를 초기화한다(`incompatible` 재부팅·테스트용). 사람 초안 슬롯은 건드리지 않는다. */
 export function resetServerConsoleDtoCache(store: ServerStore): void {
   const bucket = getBucket(store);
-  resetBucketServerState(bucket);
-  emitBucket(bucket);
-}
-
-/** 현재 활성 서버(또는 미바인딩 버킷)의 인메모리 콘솔 상태를 비운다. */
-export function resetConsoleStoreForConnectionSwitch(): void {
-  const bucket = getBucket();
   resetBucketServerState(bucket);
   emitBucket(bucket);
 }
@@ -599,10 +590,6 @@ function hydrateObjectiveRecordsInBucket(bucket: ServerConsoleBucket, objectiveR
   applyPatchToBucket(bucket, { objectiveRecords, objectiveRecordsHydrated: true, ...extraPatch });
 }
 
-export function hydrateObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
-  hydrateObjectiveRecordsInBucket(getBucket(), objectiveRecords);
-}
-
 export function hydrateServerObjectiveRecords(store: ServerStore, objectiveRecords: readonly ObjectiveRecord[]): void {
   hydrateObjectiveRecordsInBucket(getBucket(store), objectiveRecords);
 }
@@ -612,10 +599,6 @@ function hydrateInitialObjectiveRecordsInBucket(bucket: ServerConsoleBucket, obj
   const initialIds = new Set(objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
   const launchedBeforeInitialHydration = bucket.serverState.objectiveRecords.filter((objectiveRecord) => !initialIds.has(objectiveRecord.id));
   applyPatchToBucket(bucket, { objectiveRecords: [...objectiveRecords, ...launchedBeforeInitialHydration], objectiveRecordsHydrated: true });
-}
-
-export function hydrateInitialObjectiveRecords(objectiveRecords: readonly ObjectiveRecord[]): void {
-  hydrateInitialObjectiveRecordsInBucket(getBucket(), objectiveRecords);
 }
 
 /** 특정 서버의 부팅 초기 Objective 목록을 그 서버 버킷에만 명시적으로 수화한다(늦은 응답 교차 오염 방지). */
@@ -638,10 +621,6 @@ function applyObjectiveUpdateInBucket(bucket: ServerConsoleBucket, objectiveReco
   if (index === -1) objectiveRecords.push(objectiveRecord);
   else objectiveRecords[index] = objectiveRecord;
   applyPatchToBucket(bucket, { objectiveRecords });
-}
-
-export function applyObjectiveUpdate(objectiveRecord: ObjectiveRecord): void {
-  applyObjectiveUpdateInBucket(getBucket(), objectiveRecord);
 }
 
 export function applyServerObjectiveUpdate(store: ServerStore, objectiveRecord: ObjectiveRecord): void {
@@ -668,28 +647,28 @@ function applyObjectiveRemovedInBucket(bucket: ServerConsoleBucket, objectiveId:
   });
 }
 
-export function applyObjectiveRemoved(objectiveId: string): void {
-  applyObjectiveRemovedInBucket(getBucket(), objectiveId);
-}
-
 export function applyServerObjectiveRemoved(store: ServerStore, objectiveId: string): void {
   applyObjectiveRemovedInBucket(getBucket(store), objectiveId);
 }
 
+/** 목표의 대화를 연다. 대화는 그 목표가 사는 머신에 이어진다. `null`은 지금 연 대화의 선택을 푼다. */
 export function setActiveObjective(
   requestedObjectiveId: string | null,
-  options?: { readonly acknowledged?: boolean; readonly fromStage?: boolean },
+  options?: { readonly acknowledged?: boolean; readonly fromStage?: boolean; readonly server?: ServerStore | null },
 ): void {
   if (options?.fromStage && isConversationStageEmpty()) return;
+  const bucket = requestedObjectiveId === null
+    ? getBucket(options?.server ?? getConversationMachine())
+    : bucketOfObjective(requestedObjectiveId, options?.server);
+  if (requestedObjectiveId !== null) moveConversation(bucket.server);
   if (requestedObjectiveId !== null && !options?.fromStage) resumeConversationStage();
-  const bucket = getBucket();
   const nested = requestedObjectiveId === null ? null : nestedTarget(bucket.serverState, requestedObjectiveId);
   const objectiveId = nested ? nested.parentObjectiveId! : requestedObjectiveId;
   const acknowledged = objectiveId === null
     ? true
     : options?.acknowledged === false
       ? false
-      : acknowledgeIdleArrival(objectiveId);
+      : acknowledgeIdleArrival(objectiveId, bucket.server);
   if (objectiveId !== null) noteObjectiveFocused(objectiveId, bucket.server);
   const body = nested ? withNestedBody(bucket.serverState, nested.parentObjectiveId!, nested.id) : {};
   const selection = objectiveId !== null && bucket.serverState.selectedObjectiveId !== null ? { selectedObjectiveId: null } : {};
@@ -702,27 +681,28 @@ export function setActiveObjective(
   applyPatchToBucket(bucket, { activeObjectiveId: objectiveId, activeObjectiveAcknowledged: acknowledged, ...body, ...selection });
 }
 
-export function clearObjectiveSelection(server?: ServerStore): void {
-  const bucket = server ? buckets.peek(server) : getBucket();
+/** 생략하면 지금 연 대화의 머신이다. */
+export function clearObjectiveSelection(server: ServerStore | null = getConversationMachine()): void {
+  const bucket = buckets.peek(server);
   if (!bucket) return;
   const { activeObjectiveId, activeObjectiveAcknowledged, selectedObjectiveId } = bucket.serverState;
   if (activeObjectiveId === null && activeObjectiveAcknowledged && selectedObjectiveId === null) return;
   applyPatchToBucket(bucket, { activeObjectiveId: null, activeObjectiveAcknowledged: true, selectedObjectiveId: null });
 }
 
-export function selectObjective(objectiveId: string | null): void {
-  const bucket = getBucket();
+export function selectObjective(objectiveId: string | null, server?: ServerStore | null): void {
+  const bucket = objectiveId === null ? getBucket(server ?? getConversationMachine()) : bucketOfObjective(objectiveId, server);
   const next = objectiveId !== null && objectiveId === bucket.serverState.activeObjectiveId ? null : objectiveId;
   if (bucket.serverState.selectedObjectiveId === next) return;
   applyPatchToBucket(bucket, { selectedObjectiveId: next });
 }
 
-export function ownObjectiveRuntime(targetStore?: ServerStore | null): Readonly<Record<string, ObjectiveRuntimeState>> {
+export function ownObjectiveRuntime(targetStore: ServerStore | null): Readonly<Record<string, ObjectiveRuntimeState>> {
   return getBucket(targetStore).rawObjectiveRuntime;
 }
 
 export function setObjectiveRuntime(objectiveId: string, next: ObjectiveRuntimeState, targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+  const bucket = bucketOfObjective(objectiveId, targetStore);
   if (sameRuntimeState(bucket.rawObjectiveRuntime[objectiveId], next)) return;
   bucket.rawObjectiveRuntime = { ...bucket.rawObjectiveRuntime, [objectiveId]: next };
   applyPatchToBucket(bucket, runtimePatch(bucket));
@@ -734,8 +714,8 @@ function sameRuntimeState(current: ObjectiveRuntimeState | undefined, next: Obje
   return current.activity === next.activity;
 }
 
-export function clearObjectiveRuntime(objectiveId: string): void {
-  const bucket = getBucket();
+export function clearObjectiveRuntime(objectiveId: string, server?: ServerStore | null): void {
+  const bucket = bucketOfObjective(objectiveId, server);
   if (!(objectiveId in bucket.rawObjectiveRuntime)) return;
   const next = { ...bucket.rawObjectiveRuntime };
   delete next[objectiveId];
@@ -743,7 +723,7 @@ export function clearObjectiveRuntime(objectiveId: string): void {
   applyPatchToBucket(bucket, runtimePatch(bucket));
 }
 
-export function setObjectiveUseRequestIds(ids: readonly string[], targetStore?: ServerStore | null): void {
+export function setObjectiveUseRequestIds(ids: readonly string[], targetStore: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   const next = new Set(ids);
   if (next.size === bucket.pendingUseRequestIds.size && [...next].every((id) => bucket.pendingUseRequestIds.has(id))) return;
@@ -783,16 +763,16 @@ function deriveNestedRuntime(
   return result;
 }
 
-export function setObjectiveRuntimeHydration(next: ObjectiveRuntimeHydration, error?: string, targetStore?: ServerStore | null): void {
+export function setObjectiveRuntimeHydration(next: ObjectiveRuntimeHydration, error: string | undefined, targetStore: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   const nextError = next === "degraded" ? error ?? null : null;
   if (bucket.serverState.objectiveRecordRuntimeHydration === next && bucket.serverState.objectiveRecordRuntimeError === nextError) return;
   applyPatchToBucket(bucket, { objectiveRecordRuntimeHydration: next, objectiveRecordRuntimeError: nextError });
 }
 
-export function raiseObjectiveNotification(input: ClientNotification): void {
+export function raiseObjectiveNotification(input: ClientNotification, server?: ServerStore | null): void {
   if (!input.objectiveId) return;
-  const bucket = getBucket();
+  const bucket = bucketOfObjective(input.objectiveId, server);
   const objectiveRecord = bucket.serverState.objectiveRecords.find((item) => item.id === input.objectiveId);
   if (!objectiveRecord) return;
   const theaterId = objectiveRecord.theaterId ?? null;
@@ -823,16 +803,17 @@ export function revealObjectiveStage(): void {
   stowExpandedSurfaces();
 }
 
-export function focusObjective(requestedObjectiveId: string, options?: { readonly keepBody?: boolean }): void {
-  const bucket = getBucket();
+export function focusObjective(requestedObjectiveId: string, options?: { readonly keepBody?: boolean; readonly server?: ServerStore | null }): void {
+  const bucket = bucketOfObjective(requestedObjectiveId, options?.server);
   const nested = nestedTarget(bucket.serverState, requestedObjectiveId);
   const objectiveId = nested ? nested.parentObjectiveId! : requestedObjectiveId;
   const objectiveRecord = bucket.serverState.objectiveRecords.find((item) => item.id === objectiveId);
   if (!objectiveRecord) return;
+  moveConversation(bucket.server);
   resumeConversationStage();
   revealObjectiveStage();
   noteObjectiveFocused(objectiveId, bucket.server);
-  const activeObjectiveAcknowledged = acknowledgeIdleArrival(objectiveId);
+  const activeObjectiveAcknowledged = acknowledgeIdleArrival(objectiveId, bucket.server);
   const body = options?.keepBody === true && !nested ? {} : withNestedBody(bucket.serverState, objectiveId, nested ? nested.id : null);
   applyPatchToBucket(bucket, {
     activeObjectiveId: objectiveId,
@@ -845,24 +826,24 @@ export function focusObjective(requestedObjectiveId: string, options?: { readonl
 }
 
 export function consumeObjectiveFocus(): void {
-  const bucket = getBucket();
+  const bucket = getBucket(getConversationMachine());
   if (bucket.serverState.pendingObjectiveFocus === null) return;
   applyPatchToBucket(bucket, { pendingObjectiveFocus: null });
 }
 
 export function requestSideBarAddTheater(commodoreId: string): void {
-  setState({ pendingSideBarAddTheater: commodoreId });
+  setChromeState({ pendingSideBarAddTheater: commodoreId });
 }
 
 export function consumeSideBarAddTheater(): string | null {
   const commodoreId = sharedState.pendingSideBarAddTheater;
   if (commodoreId === null) return null;
-  setState({ pendingSideBarAddTheater: null });
+  setChromeState({ pendingSideBarAddTheater: null });
   return commodoreId;
 }
 
 export function requestObjectiveKeyboardFocus(objectiveId: string): void {
-  setState({
+  setChromeState({
     keyboardFocusRequest: {
       objectiveId,
       requestId: (sharedState.keyboardFocusRequest?.requestId ?? 0) + 1,
@@ -872,32 +853,32 @@ export function requestObjectiveKeyboardFocus(objectiveId: string): void {
 
 export function openKeyboardShortcuts(): void {
   if (sharedState.keyboardShortcutsOpen) return;
-  setState({ keyboardShortcutsOpen: true });
+  setChromeState({ keyboardShortcutsOpen: true });
 }
 
 export function closeKeyboardShortcuts(): void {
   if (!sharedState.keyboardShortcutsOpen) return;
-  setState({ keyboardShortcutsOpen: false });
+  setChromeState({ keyboardShortcutsOpen: false });
 }
 
 export function openFleetAtAGlance(): void {
   if (sharedState.fleetAtAGlanceOpen) return;
-  setState({ fleetAtAGlanceOpen: true });
+  setChromeState({ fleetAtAGlanceOpen: true });
 }
 
 export function closeFleetAtAGlance(): void {
   if (!sharedState.fleetAtAGlanceOpen) return;
-  setState({ fleetAtAGlanceOpen: false });
+  setChromeState({ fleetAtAGlanceOpen: false });
 }
 
 export function openFeatureCardsReplay(): void {
   if (sharedState.featureCardsReplayOpen) return;
-  setState({ featureCardsReplayOpen: true });
+  setChromeState({ featureCardsReplayOpen: true });
 }
 
 export function closeFeatureCardsReplay(): void {
   if (!sharedState.featureCardsReplayOpen) return;
-  setState({ featureCardsReplayOpen: false });
+  setChromeState({ featureCardsReplayOpen: false });
 }
 
 export function nextObjectiveId(order: readonly string[], currentId: string | null, delta: number): string | null {
@@ -930,11 +911,11 @@ export function compareObjectiveCreatedAt(left: ObjectiveRecord, right: Objectiv
 }
 
 export function openObjectiveSearch(seed?: string): void {
-  setState({ objectiveRecordSearchOpen: true, objectiveRecordSearchSeed: seed ?? null, objectiveRecordSearchSeedNonce: sharedState.objectiveRecordSearchSeedNonce + 1 });
+  setChromeState({ objectiveRecordSearchOpen: true, objectiveRecordSearchSeed: seed ?? null, objectiveRecordSearchSeedNonce: sharedState.objectiveRecordSearchSeedNonce + 1 });
 }
 
 export function closeObjectiveSearch(): void {
-  setState({ objectiveRecordSearchOpen: false, objectiveRecordSearchSeed: null, objectiveRecordSearchMode: null });
+  setChromeState({ objectiveRecordSearchOpen: false, objectiveRecordSearchSeed: null, objectiveRecordSearchMode: null });
 }
 
 export function toggleObjectiveSearch(): void {
@@ -944,11 +925,11 @@ export function toggleObjectiveSearch(): void {
 
 export function setObjectiveSearchMode(mode: ConsoleState["objectiveRecordSearchMode"]): void {
   if (sharedState.objectiveRecordSearchMode === mode) return;
-  setState({ objectiveRecordSearchMode: mode });
+  setChromeState({ objectiveRecordSearchMode: mode });
 }
 
 export function openWhatsNew(): void {
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   if (bucket.serverState.releaseNotes.length === 0 || sharedState.whatsNewOpen) return;
   applyPatchToBucket(bucket, {
     whatsNewOpen: true,
@@ -958,35 +939,35 @@ export function openWhatsNew(): void {
 
 export function closeWhatsNew(): void {
   if (!sharedState.whatsNewOpen) return;
-  setState({ whatsNewOpen: false });
+  setChromeState({ whatsNewOpen: false });
 }
 
 export function selectReleaseNote(key: string): void {
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   if (!releaseNoteKeyExists(bucket.serverState.releaseNotes, key)) return;
   applyPatchToBucket(bucket, { selectedReleaseNoteKey: key });
 }
 
 export function openOnboarding(): void {
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   if (bucket.serverState.onboardingOpen) return;
   applyPatchToBucket(bucket, { onboardingOpen: true });
 }
 
 export function closeOnboarding(): void {
-  const settings = getGlobalSettingsStoreState().state;
+  const settings = getGlobalSettingsStoreState(getFleetLead()).state;
   if (settings && !settings.seenFeatureTours.includes(COMMISSIONING_SEEN_KEY)) {
     rememberSeen([COMMISSIONING_SEEN_KEY]);
   }
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   if (!bucket.serverState.onboardingOpen) return;
   applyPatchToBucket(bucket, { onboardingOpen: false });
 }
 
-export function resolveOnboardingOnBootstrap(targetStore?: ServerStore | null): void {
-  const bucket = getBucket(targetStore);
+export function resolveOnboardingOnBootstrap(server: ServerStore | null): void {
+  const bucket = getBucket(server);
   if (bucket.serverState.bootstrapped) return;
-  const settings = getGlobalSettingsStoreState();
+  const settings = getGlobalSettingsStoreState(getFleetLead());
   if (settings.loadStatus === "pending") return;
   if (settings.loadStatus === "failed" || !settings.state) {
     applyPatchToBucket(bucket, { bootstrapped: true, onboardingOpen: false });
@@ -994,7 +975,7 @@ export function resolveOnboardingOnBootstrap(targetStore?: ServerStore | null): 
   }
   const commissioningSeen = settings.state.seenFeatureTours.includes(COMMISSIONING_SEEN_KEY)
     || readStoredCommissioningSeen();
-  const commodores = readCommodoreList();
+  const commodores = readCommodoreList(getFleetLead());
   // 첫 사령관을 만들고 첫 부탁을 보내기 전에 앱을 껐으면 하던 데서 잇는다. 「나중에」로 나갔으면 그 기록이 없다.
   const shouldOpen = commodores.length === 0
     ? !commissioningSeen
@@ -1003,23 +984,24 @@ export function resolveOnboardingOnBootstrap(targetStore?: ServerStore | null): 
 }
 
 export async function migrateStoredCommissioningSeen(): Promise<boolean> {
-  const bucket = getBucket();
+  const bucket = getBucket(getFleetLead());
   if (bucket.commissioningMigrationAttempted) return false;
   bucket.commissioningMigrationAttempted = true;
-  const settings = getGlobalSettingsStoreState();
+  const settings = getGlobalSettingsStoreState(getFleetLead());
   if (settings.loadStatus !== "ready" || !settings.state) return false;
   if (settings.state.seenFeatureTours.includes(COMMISSIONING_SEEN_KEY)) return false;
   if (!readStoredCommissioningSeen()) return false;
   const saved = await setGlobalSettingsField(
     "seenFeatureTours",
     [...settings.state.seenFeatureTours, COMMISSIONING_SEEN_KEY],
+    bucket.server,
   );
-  if (saved && (bucket.server === null || buckets.activeServer() === bucket.server)) removeStoredCommissioningSeen();
+  if (saved) removeStoredCommissioningSeen();
   return saved;
 }
 
-export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: string): void {
-  const bucket = getBucket();
+export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: string, server: ServerStore | null): void {
+  const bucket = getBucket(server);
   const snapshot = readBucketSnapshot(bucket);
   const objectiveRecordNotifications = pruneNotificationsForTheater(bucket.serverState.objectiveRecordNotifications, theaterId);
   const removedObjectiveIds = new Set(allObjectiveRecords(snapshot).filter((objectiveRecord) => objectiveRecord.commodoreId === commodoreId && objectiveRecord.theaterId === theaterId).map((objectiveRecord) => objectiveRecord.id));
@@ -1036,8 +1018,8 @@ export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: str
   });
 }
 
-export function dismissNotificationsForObjective(objectiveId: string): void {
-  const bucket = getBucket();
+export function dismissNotificationsForObjective(objectiveId: string, server?: ServerStore | null): void {
+  const bucket = bucketOfObjective(objectiveId, server);
   const objectiveRecordNotifications = removeNotificationForObjective(bucket.serverState.objectiveRecordNotifications, objectiveId);
   if (objectiveRecordNotifications === bucket.serverState.objectiveRecordNotifications) return;
   applyPatchToBucket(bucket, { objectiveRecordNotifications });

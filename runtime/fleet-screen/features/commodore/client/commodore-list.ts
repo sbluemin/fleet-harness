@@ -7,7 +7,7 @@ import { commodoreLastMessage, isCountableCommodoreReply } from "@fleet-console/
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getFleetMachines } from "../../../core/client/src/runtime/fleet-lead.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { commodoreReads } from "./commodore-reads.js";
 import { fetchCommodores } from "./theaters-api.js";
@@ -319,7 +319,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
         bucket.completedSwitchEpoch = attemptSwitchEpoch;
         forgetMissingMobileCommodore(bucket, server);
       } catch (error) {
-        if (isConnectionSwitchedError(error) || bucket.disposed) {
+        if (bucket.disposed) {
           switchedAway = true;
           return;
         }

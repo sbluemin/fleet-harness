@@ -9,7 +9,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import type { SendReceipt } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import type { MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useOtherServer, useOtherServerValue } from "../../../core/client/src/runtime/other-server.js";
 import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { getGlobalSettingsStoreState, loadGlobalSettings, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
@@ -853,7 +853,7 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
       withBucketLanguage(bucket, { commodoreId, limit: TRANSCRIPT_PAGE, ...(before !== undefined ? { before } : {}) }),
     );
   } catch (error) {
-    if (bucket.disposed || isConnectionSwitchedError(error)) return;
+    if (bucket.disposed) return;
     if (isMissingCommodoreError(error)) {
       pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
       return;
@@ -1005,7 +1005,7 @@ export function loadCommodoreMemory(commodoreId: string, targetServer?: ServerSt
   return post<{ readonly entries: readonly MemoryEntry[] }>(client, "/commodore/memory", withBucketLanguage(bucket, { commodoreId, dynamicBranches: true }))
     .then((page) => ({ entries: page.entries, loaded: true, failed: false }) as CommodoreMemoryView | null)
     .catch((error) => {
-      if (bucket.disposed || isConnectionSwitchedError(error)) return null;
+      if (bucket.disposed) return null;
       if (isMissingCommodoreError(error)) {
         pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
         return null;

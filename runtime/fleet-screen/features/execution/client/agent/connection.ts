@@ -5,7 +5,7 @@ import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability
 
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { isConnectionStoppedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { isServerLive } from "../../../../core/client/src/runtime/server-watch.js";
 import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../../core/client/src/integration/objective-records-sse.js";
 import { setObjectiveRuntime, setObjectiveRuntimeHydration } from "../../../../core/client/src/integration/store.js";
@@ -115,7 +115,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     }).catch((error: unknown) => {
       if (disposed || controller.signal.aborted || attempt !== syncAttempt || activeStream !== stream || boundStore !== targetStore) return;
       activeSyncAbort = null;
-      if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+      if (isNoActiveConnectionError(error)) {
         return;
       }
       if (isConnectionStoppedError(error)) {

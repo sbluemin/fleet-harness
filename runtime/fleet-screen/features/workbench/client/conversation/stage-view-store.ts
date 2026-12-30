@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { getActiveServer, subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { setContextFlyout } from "./context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "./conversation-surface-store.js";
 
@@ -8,12 +7,12 @@ import { getConversationSurface, subscribeConversationSurface } from "./conversa
  * 좌측 내비 오른쪽 메인 스테이지를 단독으로 차지하는 기능 화면(예: 플러그인 허브)의 활성 상태.
  *
  * - `openStageView(id)`는 멱등적이다 — 이미 같은 화면이 열려 있으면 그대로 유지한다.
- * - 활성 서버 전환, 새 대화 표면 열림, 명시적 닫기(다른 본문·대화 이동) 시 닫힌다.
+ * - 새 대화 표면 열림, 명시적 닫기(다른 본문·대화 이동) 시 닫힌다.
  * - 대화 표면·활성 Objective 선택과 우측 사이드바 기억은 건드리지 않으므로 이탈 시 원래 상태가 보존된다.
  */
 
 let activeStageId: string | null = null;
-let lastSurfaceNonce = getConversationSurface(getActiveServer())?.nonce ?? 0;
+let lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
 const listeners = new Set<() => void>();
 const enterHooks = new Set<(stageId: string) => void>();
 
@@ -31,18 +30,9 @@ function runEnterHooks(stageId: string): void {
   }
 }
 
-subscribeActiveServer((nextStore, reason, previousStore) => {
-  if (reason === "initial" || previousStore === nextStore) return;
-  lastSurfaceNonce = getConversationSurface(nextStore)?.nonce ?? 0;
-  if (activeStageId !== null) {
-    activeStageId = null;
-    emit();
-  }
-}, { immediate: false });
-
-// 사령관·TF·시작 전 목표 등 대화 표면이 같은 서버에서 새로 열리면 독립 스테이지를 닫아 대화가 바로 보이게 한다.
+// 사령관·TF·시작 전 목표 등 대화 표면이 새로 열리면 독립 스테이지를 닫아 대화가 바로 보이게 한다.
 subscribeConversationSurface(() => {
-  const current = getConversationSurface(getActiveServer());
+  const current = getConversationSurface();
   const nextNonce = current?.nonce ?? 0;
   const openedNewSurface = current !== null && nextNonce !== lastSurfaceNonce;
   lastSurfaceNonce = nextNonce;
@@ -87,7 +77,7 @@ export function useStageViewOpen(stageId?: string): boolean {
 export function openStageView(stageId: string): boolean {
   setContextFlyout(null);
   runEnterHooks(stageId);
-  lastSurfaceNonce = getConversationSurface(getActiveServer())?.nonce ?? 0;
+  lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
   if (activeStageId === stageId) return true;
   activeStageId = stageId;
   emit();
@@ -103,7 +93,7 @@ export function closeStageView(stageId?: string): void {
 
 /** 테스트 격리용 초기화. */
 export function __resetStageViewStoreForTests(): void {
-  lastSurfaceNonce = getConversationSurface(getActiveServer())?.nonce ?? 0;
+  lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
   if (activeStageId === null) return;
   activeStageId = null;
   emit();

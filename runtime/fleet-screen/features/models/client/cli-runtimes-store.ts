@@ -13,7 +13,7 @@ import {
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 /**
  * 모델 페이지 「CLI 런타임」 탭 스토어 — 서버별(`models:cli-runtimes`) 버킷.
@@ -130,7 +130,7 @@ export async function loadCliRuntimes(options: { readonly refresh?: boolean; rea
     patch(target, { ...settle(target.state, data), loading: false });
   } catch (error) {
     if (generation !== target.generation) return;
-    const switched = isConnectionSwitchedError(error) || isNoActiveConnectionError(error);
+    const switched = isNoActiveConnectionError(error);
     patch(target, { loading: false, unavailable: !switched && target.state.snapshot === null });
   }
 }
@@ -171,7 +171,7 @@ export async function runCliRuntimeAction(id: CliRuntimeId, action: CliRuntimeAc
     }
     failure = response.ok ? "request_failed" : requestErrorCode(response.status, data);
   } catch (error) {
-    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+    if (isNoActiveConnectionError(error)) {
       const { [id]: _gone, ...pending } = target.state.pending;
       patch(target, { pending });
       return;

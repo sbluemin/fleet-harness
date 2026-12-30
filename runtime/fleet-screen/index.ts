@@ -24,7 +24,6 @@ export {
 
 export {
   ConnectionClosedError,
-  ConnectionSwitchedError,
   ConnectionUnavailableError,
   MonitoringReadOnlyError,
   NoActiveConnectionError,
@@ -36,7 +35,6 @@ export {
   deriveToneFromConnectionId,
   isConnectionClosedError,
   isConnectionStoppedError,
-  isConnectionSwitchedError,
   isConnectionUnavailableError,
   isMonitoringReadOnlyError,
   isNoActiveConnectionError,

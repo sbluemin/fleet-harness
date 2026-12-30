@@ -5,7 +5,7 @@ import type { Translate } from "@fleet-console/i18n";
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentViewer } from "./evidence-viewer.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -72,7 +72,7 @@ export function useAttachmentUpload(objective: Objective, t: T) {
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
       } catch (error) {
-        if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) break;
+        if (isNoActiveConnectionError(error)) break;
         if (isStillViewingOrigin()) setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
       }
       finally { if (isStillViewingOrigin()) setSending((value) => Math.max(0, value - 1)); }

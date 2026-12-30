@@ -4,7 +4,6 @@ import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import {
-  isConnectionSwitchedError,
   isNoActiveConnectionError,
   isSocketOpenError,
   NoActiveConnectionError,
@@ -266,7 +265,7 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
       } catch (error) {
         if (abort.signal.aborted) return;
         options.onConnection("lost");
-        if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) {
+        if (isNoActiveConnectionError(error)) {
           return;
         }
         if (isSocketOpenError(error)) {

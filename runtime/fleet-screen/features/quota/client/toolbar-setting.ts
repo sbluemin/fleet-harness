@@ -2,7 +2,7 @@ import type { ClientSettingsCapability } from "../../settings/shared/client-port
 import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
+import { isConnectionStoppedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 import {
@@ -90,7 +90,7 @@ function loadQuotaToolbarSetting(next: ClientSettingsCapability): void {
   }).catch((error: unknown) => {
     // 읽지 못해도 요약은 선다 — 기본(전부)으로 그리고, 다음 쓰기가 문서를 만든다.
     if (capability !== next || capturedGeneration !== switchGeneration || originStore !== getActiveServer() || setting.loaded) return;
-    if (isConnectionSwitchedError(error) || isConnectionStoppedError(error) || isNoActiveConnectionError(error)) return;
+    if (isConnectionStoppedError(error) || isNoActiveConnectionError(error)) return;
     persisted = { ...persisted, loaded: true };
     if (pendingWrites > 0) return;
     setting = persisted;

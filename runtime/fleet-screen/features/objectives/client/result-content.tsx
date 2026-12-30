@@ -8,7 +8,7 @@ import type { SharedFileChunk, SharedFolderEntry } from "@fleet-console/protocol
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
+import { isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { sharedChunkUrl, sharedFileUrl } from "./file-urls.js";
 import { LinkText } from "./link-text.js";

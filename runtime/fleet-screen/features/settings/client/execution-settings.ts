@@ -2,7 +2,7 @@ import { isProviderId, type ProviderId } from "@fleet-console/protocol/features/
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export interface ModelPoolModelSelection {
   readonly id: string;
@@ -277,7 +277,7 @@ export async function loadSystemPromptSettings(signal?: AbortSignal, targetServe
     bucket.failedFields.clear();
     setBucketSnapshot(bucket, server, { state, error: null });
   } catch (error) {
-    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration || isConnectionSwitchedError(error)) return;
+    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
     setBucketSnapshot(bucket, server, { error: toErrorMessage(error) });
   } finally {
     if (!bucket.disposed && generation === bucket.loadGeneration) setBucketSnapshot(bucket, server, { loading: false });

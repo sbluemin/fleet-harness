@@ -8,7 +8,6 @@ import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionStoppedError,
-  isConnectionSwitchedError,
   isNoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
@@ -262,7 +261,7 @@ function getBucket(targetStore?: ServerStore | null): ObjectivesStateBucket {
 }
 
 function isConnectionSwitchOrStopError(error: unknown): boolean {
-  return isConnectionSwitchedError(error) || isNoActiveConnectionError(error) || isConnectionStoppedError(error);
+  return isNoActiveConnectionError(error) || isConnectionStoppedError(error);
 }
 
 function isStoreAllowedToRequest(store: ServerStore | null): boolean {

@@ -14,7 +14,7 @@ import {
   getBoundActiveServerAccess,
   subscribeActiveServer,
 } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
 
@@ -437,7 +437,7 @@ export async function loadGlobalSettings(signal?: AbortSignal, targetServer?: Se
     bucket.failedFields.clear();
     setBucketSnapshot(bucket, server, { loadStatus: "ready", state, error: null });
   } catch (error) {
-    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration || isConnectionSwitchedError(error)) return;
+    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
     setBucketSnapshot(bucket, server, { loadStatus: "failed", error: toErrorMessage(error) });
   } finally {
     if (!bucket.disposed && generation === bucket.loadGeneration) setBucketSnapshot(bucket, server, { loading: false });

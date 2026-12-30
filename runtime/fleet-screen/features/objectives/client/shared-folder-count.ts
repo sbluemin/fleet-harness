@@ -5,7 +5,7 @@ import { OBJECTIVE_CHANNEL, type Objective, type ObjectiveEvent } from "@fleet-c
 import { subscribeLiveConsoleChannel, subscribeLiveConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { isServerLive } from "../../../core/client/src/runtime/server-watch.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { sharedListUrl } from "./file-urls.js";
@@ -60,7 +60,7 @@ function load(objective: Objective, fresh = false): void {
     })
     .then(
       (list) => ({ count: list.entries.length }) as { readonly count: number | null } | null,
-      (error: unknown) => (isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? null : { count: null }),
+      (error: unknown) => (isNoActiveConnectionError(error) ? null : { count: null }),
     )
     .then((entry) => {
       const isCurrentPending = pending.get(id) === objective;

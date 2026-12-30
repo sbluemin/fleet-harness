@@ -10,7 +10,6 @@ export const REQUEST_GATE_FIRST_PAINT_QUIET_MS = 150;
 export const REQUEST_GATE_FIRST_PAINT_MAX_MS = 4_000;
 
 export interface RequestGateOptions {
-  readonly initialActiveServerId?: string | null;
   readonly totalBudget?: number;
   readonly backgroundLimit?: number;
   readonly firstPaintQuietMs?: number;
@@ -23,8 +22,8 @@ export interface DropServerQueueOptions {
 }
 
 export interface RequestGate {
-  setActiveServer(connectionId: string | null): void;
-  getActiveServer(): string | null;
+  /** 먼저 보낼 서버들. 맨 앞은 함대의 대표이고, 대표가 바뀔 때만 첫 화면 구간을 새로 연다. */
+  setFront(connectionIds: readonly string[]): void;
   isFirstPaintActive(): boolean;
   scheduleRequest<T>(
     connectionId: string,
@@ -91,7 +90,7 @@ function isBackgroundMethod(method: string | undefined): boolean {
 /**
  * 보이는 서버 우선 요청 문(`shared/handoff/request-order.md`).
  *
- * - 앞 부류: 보이는 서버(`activeServerId`)로 가는 모든 요청 + 어느 서버든 GET·HEAD가 아닌 요청(쓰기/동작).
+ * - 앞 부류: 앞에 둔 서버(함대의 대표와 연 대화의 머신)로 가는 모든 요청 + 어느 서버든 GET·HEAD가 아닌 요청(쓰기/동작).
  *   줄 세우지 않고 동기 즉시 `exec()`를 호출한다(서버 1대에서는 지연·순서 변화 0).
  * - 뒤 부류: 보이지 않는 서버로 가는 GET·HEAD.
  *   첫 화면 구간(조용함 150ms 또는 상한 4,000ms) 동안 0건 시작,
@@ -104,7 +103,8 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
   const firstPaintQuietMs = options.firstPaintQuietMs ?? REQUEST_GATE_FIRST_PAINT_QUIET_MS;
   const firstPaintMaxMs = options.firstPaintMaxMs ?? REQUEST_GATE_FIRST_PAINT_MAX_MS;
 
-  let activeServerId: string | null = null;
+  let leadId: string | null = null;
+  let front: ReadonlySet<string> = new Set();
   let firstPaintActive = false;
   let disposed = false;
 
@@ -140,11 +140,11 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
     clearMaxTimer();
   };
 
-  const activeInFlightCount = (): number => {
-    if (activeServerId === null) return 0;
+  const leadInFlightCount = (): number => {
+    if (leadId === null) return 0;
     let count = 0;
     for (const entry of inFlight) {
-      if (entry.connectionId === activeServerId) count += 1;
+      if (entry.connectionId === leadId) count += 1;
     }
     return count;
   };
@@ -167,7 +167,7 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
     if (bucket === "front") inFlightFront += 1;
     else inFlightBack += 1;
 
-    if (connectionId === activeServerId) {
+    if (connectionId === leadId) {
       clearQuietTimer();
     }
 
@@ -259,7 +259,7 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
 
   const maybeStartQuietTimer = (): void => {
     if (!firstPaintActive || disposed || quietTimer !== null) return;
-    if (activeInFlightCount() !== 0) return;
+    if (leadInFlightCount() !== 0) return;
     quietTimer = setTimeout(endFirstPaintWindow, firstPaintQuietMs);
   };
 
@@ -279,34 +279,36 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
     }
   };
 
-  const setActiveServer = (nextId: string | null): void => {
-    if (disposed || nextId === activeServerId) return;
-    activeServerId = nextId;
-    if (nextId === null) {
-      firstPaintActive = false;
-      clearFirstPaintTimers();
-      flushAllDeferredEventsRoundRobin();
-      drainBackQueue();
-      return;
-    }
-
-    // 이미 진행 중인 새 활성 서버의 뒤 부류 요청을 앞 부류로 승격한다.
+  /** 이미 줄 서 있거나 진행 중인 것까지 앞 부류로 올린다. */
+  const bringForward = (connectionId: string): void => {
     for (const entry of inFlight) {
-      if (entry.connectionId === nextId && entry.bucket === "back") {
+      if (entry.connectionId === connectionId && entry.bucket === "back") {
         entry.bucket = "front";
         inFlightBack -= 1;
         inFlightFront += 1;
       }
     }
+    flushDeferredEventsForServer(connectionId);
+    promoteQueuedRequestsForServer(connectionId);
+  };
 
-    // 새 활성 서버의 첫 화면 구간을 연 뒤, 그 서버의 대기 스트림·요청을 FIFO 순서대로 즉시 출발시킨다.
-    clearFirstPaintTimers();
-    firstPaintActive = true;
-
-    flushDeferredEventsForServer(nextId);
-    promoteQueuedRequestsForServer(nextId);
-
-    if (firstPaintActive && !disposed) {
+  const setFront = (connectionIds: readonly string[]): void => {
+    if (disposed) return;
+    const nextLead = connectionIds[0] ?? null;
+    const added = connectionIds.filter((id) => !front.has(id));
+    const leadChanged = nextLead !== leadId;
+    front = new Set(connectionIds);
+    leadId = nextLead;
+    if (leadChanged) {
+      clearFirstPaintTimers();
+      firstPaintActive = nextLead !== null;
+    }
+    for (const id of added) bringForward(id);
+    if (!leadChanged) return;
+    if (nextLead === null) {
+      flushAllDeferredEventsRoundRobin();
+      drainBackQueue();
+    } else if (firstPaintActive && !disposed) {
       maxTimer = setTimeout(endFirstPaintWindow, firstPaintMaxMs);
       maybeStartQuietTimer();
     }
@@ -428,13 +430,8 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
     };
   };
 
-  if (options.initialActiveServerId !== undefined && options.initialActiveServerId !== null) {
-    setActiveServer(options.initialActiveServerId);
-  }
-
   return {
-    setActiveServer,
-    getActiveServer: () => activeServerId,
+    setFront,
     isFirstPaintActive: () => firstPaintActive,
 
     scheduleRequest<T>(
@@ -447,7 +444,7 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
         return Promise.reject(createAbortError());
       }
       // 앞 부류: 보이는 서버의 모든 요청 또는 어느 서버든 GET/HEAD가 아닌 요청 → 동기 즉시 실행.
-      if (connectionId === activeServerId || !isBackgroundMethod(method)) {
+      if (front.has(connectionId) || !isBackgroundMethod(method)) {
         return runNow(connectionId, "front", exec);
       }
 
@@ -500,7 +497,7 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
 
     scheduleEventOpen(connectionId: string, open: () => ServerEventStream): ServerEventStream {
       if (disposed) return createClosedStream();
-      if (!firstPaintActive || connectionId === activeServerId) {
+      if (!firstPaintActive || front.has(connectionId)) {
         return open();
       }
       return createDeferredEventStream(connectionId, open);
@@ -530,7 +527,8 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
       if (disposed) return;
       disposed = true;
       firstPaintActive = false;
-      activeServerId = null;
+      leadId = null;
+      front = new Set();
       clearFirstPaintTimers();
 
       const rejectError = error ?? createAbortError();
