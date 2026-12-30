@@ -3,7 +3,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { toggleVideo, VideoControls } from "@fleet-console/ui/video-controls";
-import { useZoom, ZoomControls, type Zoom } from "@fleet-console/ui/zoom";
+import { reducedMotion, useZoom, ZoomControls, type Swipe, type Zoom } from "@fleet-console/ui/zoom";
 import { getT } from "../../i18n/index.js";
 import { pushBackLayer } from "../mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../mobile/mobile-overlay-history.js";
@@ -179,6 +179,180 @@ function ViewerContent({
   </>;
 }
 
+const FLICK = 0.4;
+const EDGE = 0.25;
+
+/**
+ * 모바일에서 맞춤 크기의 화면을 미는 손짓. 좌우는 이전·다음, 아래는 닫기다.
+ * 칸의 `translate` 만 움직여 확대가 쓰는 `transform` 과 섞이지 않는다. 축소가 덜 끝나도 밀 수 있다.
+ */
+class ViewerSwipe implements Swipe {
+  private x = 0;
+  private y = 0;
+  private frame = 0;
+  private axis: "x" | "y" | null = null;
+  /** 넘어가거나 닫히는 중. 끝날 때까지 새 손짓을 받지 않는다. */
+  private leaving = false;
+  /** 새 화면이 들어올 쪽. */
+  private entering: -1 | 0 | 1 = 0;
+  private trail: { readonly at: number; readonly x: number; readonly y: number }[] = [];
+
+  constructor(private readonly root: () => HTMLElement | null, private readonly close: () => void) {}
+
+  readonly start = (dx: number, dy: number): void => {
+    if (this.leaving) return;
+    this.axis = Math.abs(dx) > Math.abs(dy) ? "x" : dy > 0 ? "y" : null;
+    this.trail = [];
+    if (this.axis) this.stop();
+  };
+
+  readonly move = (dx: number, dy: number, at: number): void => {
+    if (this.leaving || !this.axis) return;
+    const last = this.trail.at(-1) ?? { x: 0, y: 0 };
+    this.trail = [...this.trail.filter((point) => at - point.at < 100), { at, x: last.x + dx, y: last.y + dy }];
+    if (this.axis === "x") {
+      const next = this.x + dx;
+      this.paint(this.x + dx * (next && !this.neighbor(next > 0 ? -1 : 1) ? EDGE : 1), this.y);
+    } else this.paint(this.x, Math.max(0, this.y + dy));
+  };
+
+  readonly end = (released: boolean, at: number): void => {
+    const { axis, trail } = this;
+    if (this.leaving || !axis) return;
+    this.axis = null;
+    const [first] = trail;
+    const last = trail.at(-1);
+    // 멈췄다가 놓으면 튕긴 것이 아니다.
+    const speed = first && last && last.at > first.at && at - last.at < 80 ? (last[axis] - first[axis]) / (last.at - first.at) : 0;
+    const { width, height } = this.size();
+    // 방향은 이번에 민 쪽이다. 앞 화면이 아직 들어오는 중이면 자리와 방향이 반대일 수 있다.
+    const way = Math.sign(last?.[axis] ?? 0);
+    const passed = speed * way > FLICK
+      || this[axis] * way > (axis === "x" ? width * 0.28 : Math.min(160, height * 0.22)) && speed * way > -FLICK / 4;
+    if (released && passed && axis === "y" && way > 0) {
+      this.leaving = true;
+      this.close();
+      this.run(this.x, this.y + 160, 140);
+      return;
+    }
+    const direction = way > 0 ? -1 : 1;
+    if (released && passed && axis === "x" && this.neighbor(direction)) {
+      const target = -direction * width;
+      this.leaving = true;
+      this.run(target, 0, Math.min(150, Math.max(70, Math.abs(target - this.x) / Math.max(1, Math.abs(speed)))), () => {
+        this.leaving = false;
+        this.entering = direction;
+        const index = getUnifiedViewerState()?.activeIndex ?? 0;
+        selectUnifiedViewerIndex(index + direction);
+        // 그사이 목록이 줄어 갈 곳이 없으면 돌아온다.
+        if (getUnifiedViewerState()?.activeIndex === index) { this.entering = 0; this.run(0, 0, 220); }
+      });
+      return;
+    }
+    this.run(0, 0, 220);
+  };
+
+  /** 화면이 바뀐 직후, 그리기 전에 부른다. 밀어서 바뀌었으면 반대쪽에서 들어오고 아니면 제자리다. */
+  readonly settle = (): void => {
+    const from = this.entering;
+    this.stop();
+    this.entering = 0;
+    this.leaving = false;
+    this.axis = null;
+    this.paint(from && !reducedMotion() ? from * this.size().width : 0, 0);
+    if (this.x) this.run(0, 0, 240);
+  };
+
+  readonly stop = (): void => { cancelAnimationFrame(this.frame); this.frame = 0; };
+
+  private neighbor(direction: -1 | 1): boolean {
+    const state = getUnifiedViewerState();
+    return state?.items[state.activeIndex + direction] !== undefined;
+  }
+
+  private size() { return { width: this.root()?.clientWidth || 1, height: this.root()?.clientHeight || 1 }; }
+
+  private run(x: number, y: number, ms: number, done?: () => void): void {
+    this.stop();
+    const from = { x: this.x, y: this.y };
+    if (reducedMotion() || (from.x === x && from.y === y)) { this.paint(x, y); done?.(); return; }
+    const began = performance.now();
+    const tick = (now: number) => {
+      const part = Math.min(1, Math.max(0, now - began) / ms);
+      const eased = 1 - (1 - part) ** 3;
+      this.frame = part < 1 ? requestAnimationFrame(tick) : 0;
+      this.paint(from.x + (x - from.x) * eased, from.y + (y - from.y) * eased);
+      if (part === 1) done?.();
+    };
+    this.frame = requestAnimationFrame(tick);
+  }
+
+  private paint(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+    const root = this.root();
+    const frame = root?.querySelector<HTMLElement>(".media-viewer-frame");
+    if (!root || !frame) return;
+    frame.style.translate = x || y ? `${x}px ${y}px` : "";
+    if (y) root.style.setProperty("--viewer-pull", String(Math.min(1, y / 320)));
+    else root.style.removeProperty("--viewer-pull");
+    root.toggleAttribute("data-swiping", Boolean(x || y));
+  }
+}
+
+/** 글처럼 확대하지 않는 화면은 옆으로만 넘긴다. 세로 스크롤과, 옆으로 스크롤되는 글은 브라우저에 남긴다. */
+function swipeUnzoomable(frame: HTMLElement, swipe: Swipe): () => void {
+  let from: { readonly x: number; readonly y: number } | null = null;
+  let last = { x: 0, y: 0 };
+  let swiping = false;
+  const scrollsSideways = (target: EventTarget | null) => {
+    for (let node = target as Element | null; node && node !== frame.parentElement; node = node.parentElement) {
+      if (node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return true;
+    }
+    return false;
+  };
+  const finish = (released: boolean, at: number) => {
+    from = null;
+    if (!swiping) return;
+    swiping = false;
+    swipe.end(released, at);
+  };
+  const onStart = (event: TouchEvent) => {
+    finish(false, event.timeStamp);
+    const [touch] = event.touches;
+    if (event.touches.length !== 1 || !touch || frame.querySelector(":scope > .media-viewer-plane") || scrollsSideways(event.target)) return;
+    from = last = { x: touch.clientX, y: touch.clientY };
+  };
+  const onMove = (event: TouchEvent) => {
+    const [touch] = event.touches;
+    if (!from || !touch) return;
+    const next = { x: touch.clientX, y: touch.clientY };
+    if (!swiping) {
+      const dx = next.x - from.x;
+      const dy = next.y - from.y;
+      if (Math.hypot(dx, dy) < 8) return;
+      // 글을 고르는 중이거나 세로로 움직이면 이번 손짓은 끝까지 넘기지 않는다.
+      if (Math.abs(dx) < Math.abs(dy) * 1.5 || !event.cancelable || !window.getSelection()?.isCollapsed) { from = null; return; }
+      swiping = true;
+      swipe.start(dx, 0);
+    }
+    event.preventDefault();
+    swipe.move(next.x - last.x, 0, event.timeStamp);
+    last = next;
+  };
+  const onEnd = (event: TouchEvent) => finish(event.type === "touchend", event.timeStamp);
+  frame.addEventListener("touchstart", onStart, { passive: true });
+  frame.addEventListener("touchmove", onMove, { passive: false });
+  frame.addEventListener("touchend", onEnd);
+  frame.addEventListener("touchcancel", onEnd);
+  return () => {
+    frame.removeEventListener("touchstart", onStart);
+    frame.removeEventListener("touchmove", onMove);
+    frame.removeEventListener("touchend", onEnd);
+    frame.removeEventListener("touchcancel", onEnd);
+  };
+}
+
 /** 확대 중에는 넘기지 않는다. 끌거나 누르다가 다른 파일로 넘어가면 보던 곳을 잃는다. */
 function ViewerNavigation({ items, activeIndex, locked, t }: Pick<UnifiedViewerState, "items" | "activeIndex"> & { locked: boolean; t: T }) {
   const current = useRef<HTMLButtonElement>(null);
@@ -217,7 +391,9 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
   const pointerDownTargetRef = useRef<EventTarget | null>(null);
 
   const editing = canEdit && editingKey === contentKey;
-  const zoom = useZoom();
+  const closeRef = useRef(() => {});
+  const [swipe] = useState(() => new ViewerSwipe(() => root.current, () => closeRef.current()));
+  const zoom = useZoom(true, mobile ? swipe : undefined);
 
   const exitEdit = useCallback(() => {
     setEditingKey(null);
@@ -259,6 +435,15 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     if (root.current) delete root.current.dataset.leaving;
   }, [state.onClose, state.renderSource]);
 
+  useLayoutEffect(() => {
+    if (!mobile) return;
+    swipe.settle();
+    const frame = root.current?.querySelector<HTMLElement>(".media-viewer-frame");
+    // 편집 중에 옆으로 긋는 것은 그리기다. 넘기면 그리던 것이 사라진다.
+    const release = frame && !editing && swipeUnzoomable(frame, swipe);
+    return () => { if (release) release(); swipe.stop(); };
+  }, [mobile, swipe, contentKey, editing, state.onClose, state.renderSource]);
+
   const close = useCallback(() => {
     const node = root.current;
     if (!node || node.dataset.leaving) return;
@@ -268,6 +453,7 @@ function Viewer({ state, layerId, language, mobile, t }: { state: UnifiedViewerS
     const finish = () => { if (root.current === node && node.dataset.leaving) closeUnifiedViewer(); };
     void animation.finished.then(finish, finish);
   }, []);
+  closeRef.current = close;
 
   const handleMobileBackRef = useRef<() => boolean>(() => {
     closeUnifiedViewer();
