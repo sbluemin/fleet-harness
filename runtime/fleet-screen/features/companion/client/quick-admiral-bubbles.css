@@ -148,28 +148,25 @@
   }
 }
 
+/* 넘친 글만 자른다. 사령관의 얼굴이나 단추의 바탕처럼 글보다 넓게 그려지는 것은 말풍선의 여백까지 보인다. */
+.companion-quick-bubble > :is(.companion-quick-bubble-body, .companion-quick-bubble-scroll) {
+  box-sizing: content-box;
+  align-self: stretch;
+  margin: -8px -13px 0;
+  padding: 8px 13px 0;
+}
+
+/* 접힌 말풍선. 내용은 펼친 것과 같고 높이만 자른다. 줄 가운데서 잘리지 않는 높이는 그린 뒤에 다시 정한다. */
 .companion-quick-bubble > .companion-quick-bubble-body {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--quick-bubble-lines, 4);
+  max-height: calc(var(--quick-bubble-lines, 4) * 1lh + 12px);
   overflow: hidden;
 }
-
-/* 보고와 개시 알림의 목표·작전 줄. 누르는 일은 말풍선이 받는다. */
-.companion-quick-bubble-line { display: flex; min-width: 0; pointer-events: none; }
-/* 말한 이는 첫 줄 앞에 붙인다. 따로 한 줄을 차지하면 두 줄짜리 말풍선에서 둘째 목표가 잘린다. */
-.companion-quick-bubble-line > b { flex: none; }
-.companion-quick-bubble-line .chat-inline-header-item { padding: 0; font-size: inherit; line-height: inherit; vertical-align: top; }
-.companion-quick-bubble-line .chat-inline-header-glyph-wrap { margin-top: 4px; }
-
-/* 바로잡은 것이 있다는 말만 짧게. 무엇이 틀렸는지는 펼치면 보인다. */
-.companion-quick-bubble-body > div > em {
-  display: block;
-  margin-block: 1px 2px;
-  color: var(--admiral-deck-mid);
-  font-size: var(--t-xs);
-  font-style: normal;
+.companion-quick-bubble-body[data-cut] {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.4lh), rgb(0 0 0 / 45%));
+  mask-image: linear-gradient(#000 calc(100% - 1.4lh), rgb(0 0 0 / 45%));
 }
+/* 카드는 제 폭을 갖지 않아, 글이 짧으면 말풍선이 카드를 못 보일 만큼 좁아진다. */
+.companion-quick-bubble:not([data-expanded]):has(.openui, .diagram) { width: min(332px, 100%); }
 
 /* 펼친 말풍선. 글이 넘치면 안에서 구르고, 접기 단추는 늘 아래에 남는다. */
 .companion-quick-bubble[data-expanded] { max-width: none; }
@@ -181,12 +178,10 @@
   animation: companion-quick-bubble-read 180ms ease-out;
 }
 
-/* 오른쪽 여백까지 넓혀 스크롤 막대가 글 옆 빈자리에 선다. */
+/* 스크롤 막대는 글 옆 여백에 선다. */
 .companion-quick-bubble-scroll {
   flex: 0 1 auto;
-  align-self: stretch;
   min-height: 0;
-  margin-right: -13px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   outline: none;
@@ -206,33 +201,23 @@
 }
 
 .companion-quick-bubble-full { display: flow-root; }
-.companion-quick-bubble-speaker { float: left; }
+.companion-quick-bubble-speaker {
+  float: left;
+  margin-right: 7px;
+  color: color-mix(in oklab, var(--tone, currentColor) 72%, var(--admiral-deck-strong));
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: calc(var(--t-base) * 1.5);
+}
 
-/* 줄 수는 글줄만 센다. 접힌 동안 코드와 표도 글줄로 흐르게 풀어 정한 줄에서 함께 잘린다. */
-.companion-quick-bubble-body .code-block-toolbar { display: none; }
-.companion-quick-bubble-body :is(.code-block, .code-block code) { overflow: visible; }
-.companion-quick-bubble-body .code-block code { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.companion-quick-bubble-body .markdown-body > :not(:first-child) { margin-top: 0.35em; }
-.companion-quick-bubble-body .markdown-body > :not(:last-child) { margin-bottom: 0.35em; }
-.companion-quick-bubble-body .markdown-body :is(h1, h2, h3, h4) { font-size: 1.07em; line-height: inherit; }
-.companion-quick-bubble-body .markdown-body :is(table, thead, tbody, tr) { display: block; overflow: visible; }
-.companion-quick-bubble-body .markdown-body :is(th, td) { display: inline; padding: 0; border: 0; white-space: normal; }
-.companion-quick-bubble-body .markdown-body :is(th, td) + :is(th, td)::before { content: " · "; }
-
-/* 채팅의 글 꾸밈을 쓰되 글자 크기와 줄 높이는 접힌 말풍선과 같아, 펼쳐도 읽던 줄이 그대로 이어진다. */
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body {
+/* 내용의 꾸밈은 콘솔 대화의 것을 그대로 쓴다. 글자 크기와 줄 높이, 글자색만 이 말풍선의 것이다. */
+.companion-quick-bubble-full .markdown-body {
   max-inline-size: none;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
 }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) :is(.markdown-body, .admiral-answer-fixes) p { display: block; }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :is(p, ul, ol) { margin-block: 0.6em; }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body :is(p, li) { color: inherit; white-space: normal; }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body strong { font-weight: var(--weight-bold); }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :first-child { margin-top: 0; }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .markdown-body > :last-child { margin-bottom: 0; }
-:is(.companion-quick-bubble-full, .companion-quick-bubble-body) .companion-quick-bubble-line + .markdown-body { margin-top: 4px; }
+.companion-quick-bubble-full .markdown-body :is(p, li) { color: inherit; }
 
 .companion-quick-bubble > :is(.companion-quick-bubble-body, .companion-quick-bubble-scroll):not(:last-child) { margin-bottom: 5px; }
 

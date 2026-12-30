@@ -1,16 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 
-import { splitConclusion } from "../../admiral/client/admiral-answers.js";
-import { AdmiralAnswerFixes } from "../../admiral/client/admiral-ask-lines.js";
-import { admiralLineLabel, AdmiralOperationLine } from "../../admiral/client/admiral-lines.js";
-import { formatAdmiralFixNote, getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
-import { admiralReplyBody } from "../../admiral/client/admiral-summary-line.js";
-import { ChatGoalLine, ChatReportGoalLine } from "../../execution/client/agent/chat/group/chat-goal-line.js";
-import { ChatInlineHeaderItem } from "../../execution/client/agent/chat/group/chat-inline-header.js";
-import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
+import { getAdmiralT, type AdmiralLanguage } from "../../admiral/client/i18n.js";
+import { ConversationMessageContents } from "../../execution/client/agent/chat/group/message-content.js";
+import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import {
-  QUICK_BUBBLE_LINES,
   QUICK_BUBBLE_WIDTH_PX,
   flipsToExpand,
   resolveQuickBubbleExpansion,
@@ -32,6 +26,10 @@ const EXPAND_MS = 340;
 const EXPAND_EASE = "cubic-bezier(0.32, 0.72, 0.12, 1)";
 /** 말풍선 좌우 안쪽 여백의 합. 펼친 글의 폭을 미리 정해, 상자가 넓어지는 동안 줄이 다시 나뉘지 않게 한다. */
 const BUBBLE_INLINE_PADDING_PX = 26;
+/** 접힌 글에서 목표 줄과 글 사이의 여백이 쓰는 몫. */
+const FOLD_SLACK_PX = 12;
+/** 글자 상자 아래 줄에 남는 자리. 밑줄과 받침이 잘리지 않게 한다. */
+const LINE_FOOT_PX = 3;
 
 interface BubbleSnapshot {
   readonly item: QuickAdmiralBubbleMessage;
@@ -114,60 +112,40 @@ interface StackGeometry {
   readonly areaHeight: number;
 }
 
-function estimateBubbleHeight(message: QuickAdmiralBubbleMessage, maxLines: number): number {
-  const text = message.text.trim();
-  const explicitLines = text ? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 28)), 0) : 0;
-  const lines = Math.max(1, Math.min(maxLines, explicitLines + Math.min(QUICK_BUBBLE_LINES, message.lines?.length ?? 0)));
-  const extra = message.hasCard || explicitLines > maxLines ? 24 : 0;
-  return lines * 20 + 18 + extra;
+/** 넓은 자리가 있어야 읽히는 카드와 도표, 표. 펼칠 때 처음부터 넓게 연다. */
+const WIDE_CONTENT_RE = /^\s*(?:```(?:openui|mermaid)|\|.*\|\s*$)/mu;
+
+/** 재기 전의 어림. 그린 뒤에는 실제 높이를 쓴다. */
+function estimateBubbleHeight({ entry }: QuickAdmiralBubbleMessage, maxLines: number): number {
+  const written = entry.text.trim().split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 28)), entry.report?.objectives.length ?? 0);
+  return Math.min(maxLines, written) * 20 + 18 + (written > maxLines ? 24 : 0);
 }
 
-/** 글 위에 서는 목표·작전 줄. 채팅과 같은 부품이고, 누르는 일은 말풍선이 맡는다. */
-function QuickBubbleLines({ lines, speakerName, language }: {
-  readonly lines: QuickAdmiralBubbleMessage["lines"];
-  readonly speakerName: string | null;
-  readonly language: AdmiralLanguage;
-}) {
-  return (
-    <>
-      {lines?.map((line, index) => {
-        const stateLabel = line.state && admiralLineLabel(line.state, language);
-        const pastLabel = line.past && admiralLineLabel(line.past, language);
-        return (
-          <span key={line.id} className="companion-quick-bubble-line">
-            {speakerName && index === 0 ? <b>{speakerName}</b> : null}
-            {line.objectiveId && !line.state ? <ChatReportGoalLine id={line.objectiveId} title={line.title} state={line.goalState} language={language} />
-              : line.objectiveId ? <ChatGoalLine id={line.objectiveId} title={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} />
-              : line.emoji ? <AdmiralOperationLine title={line.title} emoji={line.emoji} state={line.state} language={language} />
-                : <ChatInlineHeaderItem glyph={null} label={line.title} mark={line.state} stateLabel={stateLabel} pastLabel={pastLabel} tone="amber" />}
-          </span>
-        );
-      })}
-    </>
-  );
+/** 화면의 높이를 내용 위쪽에서 잰 거리로 바꾼다. 말풍선이 떠오르는 동안에는 작게 그려져 있다. */
+function drawnOffset(content: HTMLElement, y: number): number {
+  const box = content.getBoundingClientRect();
+  return (y - box.top) / (box.height / content.offsetHeight || 1);
 }
 
-/** 접힌 말풍선의 글. 꾸밈은 펼쳤을 때와 같고, 카드와 도표는 펼친 뒤에 그린다. */
-function QuickBubbleBody({ item, speakerName, language }: {
-  readonly item: QuickAdmiralBubbleMessage;
-  readonly speakerName: string | null;
-  readonly language: AdmiralLanguage;
-}) {
-  const fixed = formatAdmiralFixNote(item.fixes?.length, language);
-  const source = admiralReplyBody(item.source ?? item.text);
-  const [conclusion, rest] = fixed ? splitConclusion(source) : [source, ""];
-  const prose = (text: string) => text ? (
-    <StreamedMarkdown text={text} streaming={item.streaming === true} preserveStreamingDom className="markdown-body" language={language} siteLinks />
-  ) : null;
-  return (
-    <div>
-      {speakerName && !item.lines ? <b className="companion-quick-bubble-speaker">{speakerName}</b> : null}
-      <QuickBubbleLines lines={item.lines?.slice(0, QUICK_BUBBLE_LINES)} speakerName={speakerName} language={language} />
-      {prose(conclusion)}
-      {fixed ? <em>{fixed}</em> : null}
-      {prose(rest)}
-    </div>
-  );
+/**
+ * 접힌 글이 줄 가운데서 잘리지 않는 높이. `budget` 안에 온전히 드는 마지막 줄까지다.
+ * 목표 줄과 글, 표처럼 줄 높이가 다른 것이 섞여 있어 그려진 줄을 읽는다.
+ */
+function wholeLinesWithin(content: HTMLElement, budget: number): number {
+  const walker = content.ownerDocument.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  const range = content.ownerDocument.createRange();
+  let end = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.nodeValue?.trim()) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (rect.height === 0) continue;
+      if (drawnOffset(content, rect.top) >= budget) return end || budget;
+      const foot = drawnOffset(content, rect.bottom) + LINE_FOOT_PX;
+      if (foot <= budget) end = Math.max(end, foot);
+    }
+  }
+  return end || budget;
 }
 
 /** 카드의 답 단추가 말을 보내고 초안을 채우는 길. 채팅의 답 단추와 같다. */
@@ -176,34 +154,33 @@ export interface QuickBubbleReply {
   readonly draft: (text: string) => void;
 }
 
-/** 펼친 말풍선의 전문. 꾸밈과 카드까지 채팅과 같은 부품으로 그린다. */
-function QuickBubbleFull({ item, speakerName, language, reply }: {
+/** 말풍선마다 같은 것. 콘솔 대화(`AgentConversation`)가 받는 것과 같은 이름을 쓴다. */
+interface QuickBubbleSource {
+  readonly language: AdmiralLanguage;
+  readonly messageContent?: AgentConversationProps["messageContent"];
+  readonly onOpenReportObjective?: AgentConversationProps["onOpenReportObjective"];
+  readonly reply?: QuickBubbleReply | undefined;
+}
+
+/** 말한 이와 말. 내용은 콘솔 대화의 말풍선과 같은 부품이 그리고, 여기서는 아무것도 더하거나 빼지 않는다. */
+function QuickBubbleContents({ item, speakerName, source: { language, messageContent, onOpenReportObjective, reply } }: {
   readonly item: QuickAdmiralBubbleMessage;
   readonly speakerName: string | null;
-  readonly language: AdmiralLanguage;
-  readonly reply: QuickBubbleReply | undefined;
+  readonly source: QuickBubbleSource;
 }) {
-  const source = (item.source ?? item.text).trim();
-  const [conclusion, rest] = item.fixes ? splitConclusion(source) : [source, ""];
-  const prose = (text: string) => text ? (
-    <StreamedMarkdown
-      text={text}
-      streaming={item.streaming === true}
-      preserveStreamingDom
-      className="markdown-body"
-      language={language}
-      siteLinks
-      openui
-      {...(reply ? { onOpenUISend: reply.send, onOpenUIDraft: reply.draft } : {})}
-    />
-  ) : null;
+  const parts = messageContent?.(item.entry);
   return (
     <>
-      {speakerName && !item.lines ? <b className="companion-quick-bubble-speaker">{speakerName}</b> : null}
-      <QuickBubbleLines lines={item.lines} speakerName={speakerName} language={language} />
-      {prose(conclusion)}
-      {item.fixes ? <AdmiralAnswerFixes fixes={item.fixes} language={language} /> : null}
-      {prose(rest)}
+      {speakerName ? <b className="companion-quick-bubble-speaker">{speakerName}</b> : null}
+      <ConversationMessageContents
+        entry={item.entry}
+        parts={parts}
+        language={language}
+        onOpenReportObjective={onOpenReportObjective}
+        onOpenUISend={reply?.send}
+        onOpenUIDraft={reply?.draft}
+      />
+      {parts?.after}
     </>
   );
 }
@@ -217,8 +194,7 @@ function QuickBubbleItem({
   maxLines,
   delayMs,
   expansion,
-  language,
-  reply,
+  source,
   onToggle,
   onHeight,
   onMeasure,
@@ -239,8 +215,7 @@ function QuickBubbleItem({
     readonly narrowMax: number;
     readonly maxHeight: number;
   } | null;
-  readonly language: AdmiralLanguage;
-  readonly reply: QuickBubbleReply | undefined;
+  readonly source: QuickBubbleSource;
   readonly onToggle: (id: string) => void;
   readonly onHeight: (id: string, height: number, maxLines: number) => void;
   readonly onMeasure: (size: ExpandedSize) => void;
@@ -266,7 +241,7 @@ function QuickBubbleItem({
       full.style.width = `${px - BUBBLE_INLINE_PADDING_PX}px`;
       return bubble.offsetHeight;
     };
-    let wide = expansion.wideWidth > expansion.narrowWidth && (item.hasCard || item.streaming === true);
+    let wide = expansion.wideWidth > expansion.narrowWidth && (item.entry.streaming || WIDE_CONTENT_RE.test(item.entry.text));
     let need = heightAt(wide ? expansion.wideWidth : expansion.narrowWidth);
     if (!wide && need > expansion.narrowMax && expansion.wideWidth > expansion.narrowWidth) {
       wide = true;
@@ -287,29 +262,53 @@ function QuickBubbleItem({
     return () => observer.disconnect();
   }, [item.id, measured, onMeasure, wide]);
 
-  useLayoutEffect(() => {
-    // 펼친 높이는 기억하지 않는다. 접힌 높이로 정한 방향과 개수가 펼치는 동안 바뀌지 않는다.
-    if (expanded) return;
+  const fold = useCallback(() => {
     const body = bodyRef.current;
-    if (body) {
-      const next = body.scrollHeight > body.clientHeight + 1;
-      setTruncated((prev) => (prev === next ? prev : next));
-      // 잘려 보이지 않는 링크에 초점이 가면 접힌 글이 안에서 밀려 올라간다.
-      const { bottom } = body.getBoundingClientRect();
-      for (const link of body.querySelectorAll("a")) {
-        if (link.getBoundingClientRect().top >= bottom) link.tabIndex = -1;
-        else link.removeAttribute("tabindex");
-      }
-    }
+    const full = fullRef.current;
     const bubble = bubbleRef.current;
-    if (bubble && bubble.offsetHeight > 0) {
-      onHeight(item.id, bubble.offsetHeight, maxLines);
+    if (!body || !full || !bubble) return;
+    const lineHeight = Number.parseFloat(getComputedStyle(full).lineHeight) || 20;
+    const room = maxLines * lineHeight + FOLD_SLACK_PX;
+    // 목표 줄이 자리를 다 쓰는 보고도 그 아래 글의 첫 줄은 보인다.
+    const words = full.querySelector(".markdown-body, .admiral-line-body");
+    const head = words ? drawnOffset(full, words.getBoundingClientRect().top) : 0;
+    const budget = Math.max(room, Math.min(head, room) + maxLines / 2 * lineHeight + LINE_FOOT_PX);
+    const cut = full.offsetHeight > budget;
+    body.style.maxHeight = cut ? `${wholeLinesWithin(full, budget)}px` : "none";
+    setTruncated(cut);
+    if (bubble.offsetHeight > 0) onHeight(item.id, bubble.offsetHeight, maxLines);
+  }, [item.id, maxLines, onHeight]);
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    // 펼친 높이는 기억하지 않는다. 접힌 높이로 정한 방향과 개수가 펼치는 동안 바뀌지 않는다.
+    if (expanded) {
+      if (body) body.style.maxHeight = "";
+      return;
     }
-  }, [expanded, item.fixes, item.id, item.lines, item.source, item.streaming, item.text, maxLines, onHeight]);
+    if (body) body.scrollTop = 0;
+    fold();
+  }, [expanded, fold, item.entry, source.messageContent, truncated]);
+
+  // 카드와 표는 늦게 그려진다.
+  useEffect(() => {
+    const full = fullRef.current;
+    if (expanded || !full || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(fold);
+    observer.observe(full);
+    return () => observer.disconnect();
+  }, [expanded, fold]);
 
   const isFirst = index === 0;
   const isLast = index === total - 1;
-  const showMore = expanded || item.hasCard || truncated || (item.lines?.length ?? 0) > QUICK_BUBBLE_LINES || Boolean(item.fixes);
+  const showMore = expanded || truncated;
+
+  /** 접혀서 보이지 않는 단추나 링크에 키보드로 닿으면 펼쳐서 보인다. */
+  const handleFocus = (event: ReactFocusEvent<HTMLDivElement>): void => {
+    const body = bodyRef.current;
+    if (expanded || !body || event.target.getBoundingClientRect().top + body.scrollTop < body.getBoundingClientRect().bottom) return;
+    onToggle(item.id);
+  };
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const target = event.target;
@@ -340,7 +339,7 @@ function QuickBubbleItem({
       data-quick-bubble-id={item.id}
       data-first={isFirst || undefined}
       data-last={isLast || undefined}
-      data-streaming={item.streaming || undefined}
+      data-streaming={item.entry.streaming || undefined}
       data-expanded={expanded || undefined}
       onClick={handleClick}
       style={{
@@ -349,17 +348,18 @@ function QuickBubbleItem({
         ...(expansion && width ? { width, maxHeight: expansion.maxHeight, ...(expansion.shift && wide ? { left: expansion.shift } : {}) } : {}),
       } as CSSProperties}
     >
-      {expanded ? (
-        <div className="companion-quick-bubble-scroll" id={`quick-bubble-${item.id}`} data-testid="companion-quick-bubble-full">
-          <div ref={fullRef} className="companion-quick-bubble-full" style={width ? { width: width - BUBBLE_INLINE_PADDING_PX } : undefined}>
-            <QuickBubbleFull item={item} speakerName={showSpeaker ? speakerName : null} language={language} reply={reply} />
-          </div>
+      {/* 접으나 펼치나 같은 내용이 같은 자리에 선다. 접힌 것은 높이만 자른다. */}
+      <div
+        ref={bodyRef}
+        className={expanded ? "companion-quick-bubble-scroll" : "companion-quick-bubble-body"}
+        data-cut={!expanded && truncated || undefined}
+        data-testid={expanded ? "companion-quick-bubble-full" : undefined}
+        onFocus={handleFocus}
+      >
+        <div ref={fullRef} className="companion-quick-bubble-full group-chat-bubble-body" style={width ? { width: width - BUBBLE_INLINE_PADDING_PX } : undefined}>
+          <QuickBubbleContents item={item} speakerName={showSpeaker ? speakerName : null} source={source} />
         </div>
-      ) : (
-        <div ref={bodyRef} className="companion-quick-bubble-body">
-          <QuickBubbleBody item={item} speakerName={showSpeaker ? speakerName : null} language={language} />
-        </div>
-      )}
+      </div>
       {showMore ? (
         <button
           type="button"
@@ -370,18 +370,17 @@ function QuickBubbleItem({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onToggle(item.id)}
         >
-          {getAdmiralT(language)(expanded ? "admiral.quick.collapse" : "admiral.quick.expand")}
+          {getAdmiralT(source.language)(expanded ? "admiral.quick.collapse" : "admiral.quick.expand")}
         </button>
       ) : null}
     </div>
   );
 }
 
-export interface QuickAdmiralBubbleStackProps {
+export interface QuickAdmiralBubbleStackProps extends QuickBubbleSource {
   readonly messages: readonly QuickAdmiralBubbleMessage[];
   /** 말한 이. 없으면 제독이다. */
   readonly speaker?: string | undefined;
-  readonly language: AdmiralLanguage;
   readonly tone: "dark" | "light";
   readonly side?: "left" | "right" | "center";
   readonly closing?: boolean;
@@ -389,7 +388,6 @@ export interface QuickAdmiralBubbleStackProps {
   /** 펼쳐 읽는 말. 하나를 펼치면 먼저 펼친 말은 접힌다. */
   readonly expandedId: string | null;
   readonly onExpandedChange: (id: string | null) => void;
-  readonly reply?: QuickBubbleReply;
 }
 
 /**
@@ -499,6 +497,8 @@ export function QuickAdmiralBubbleStack({
   reducedMotion,
   expandedId,
   onExpandedChange,
+  messageContent,
+  onOpenReportObjective,
   reply,
 }: QuickAdmiralBubbleStackProps) {
   const systemReduced = useReducedMotion();
@@ -773,6 +773,7 @@ export function QuickAdmiralBubbleStack({
   if (messages.length === 0) return null;
 
   const t = getAdmiralT(language);
+  const source: QuickBubbleSource = { language, messageContent, onOpenReportObjective, reply };
   const speakerName = speaker ?? t("admiral.name");
   // 흐림은 묶음의 폭 안에서만 그려져, 옆으로 넓힌 말풍선을 자른다.
   const fade = !expansion && visible.length > 0 && visible.length < messages.length;
@@ -807,7 +808,9 @@ export function QuickAdmiralBubbleStack({
           } as CSSProperties}
         >
           <div className="companion-quick-bubble-body">
-            <QuickBubbleBody item={ghost.item} speakerName={ghost.showSpeaker ? speakerName : null} language={language} />
+            <div className="companion-quick-bubble-full group-chat-bubble-body">
+              <QuickBubbleContents item={ghost.item} speakerName={ghost.showSpeaker ? speakerName : null} source={source} />
+            </div>
           </div>
         </div>
       ))}
@@ -830,8 +833,7 @@ export function QuickAdmiralBubbleStack({
             maxLines={maxLines}
             delayMs={delayMs}
             expansion={expansion && item.id === expandedId ? { ...expansion, size, narrowWidth, wideWidth: wideRoom.width, shift: wideRoom.shift } : null}
-            language={language}
-            reply={reply}
+            source={source}
             onToggle={onToggle}
             onHeight={onBubbleHeight}
             onMeasure={onMeasure}

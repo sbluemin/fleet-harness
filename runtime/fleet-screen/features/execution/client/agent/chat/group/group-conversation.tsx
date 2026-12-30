@@ -21,13 +21,12 @@ import { useViewMode } from "../../../../../../core/client/src/integration/view-
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
-import { CommodoreMessageLinks } from "../../markdown-link-boundary.js";
 import { StreamedMarkdown, VirtualMarkdownCache } from "../../streamed-markdown.js";
-import { ChatDispatchAttachments, ReadMedia } from "../chat-dispatch-attachments.js";
+import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import { getT } from "../../i18n/index.js";
-import type { ConversationMessageReport, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { DispatchAlertNote, DispatchExchangeCard } from "./dispatch-flow.js";
@@ -65,8 +64,8 @@ import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, ty
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
-import { ChatReportGoalLine } from "./chat-goal-line.js";
-import { ChatInlineHeaderRow, type ChatInlineMark } from "./chat-inline-header.js";
+import { ConversationMessageContents } from "./message-content.js";
+import { type ChatInlineMark } from "./chat-inline-header.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
@@ -94,12 +93,6 @@ import "./group-chat.css";
  */
 /** 그룹 스냅숏에 플러그인 대화의 노트 줄을 더한 모양 — 그룹 대화의 스냅숏도 그대로 들어온다. */
 export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly AgentConversationEntry[] };
-
-/** 첫 문단이 끝나는 자리. 글이 펜스로 시작하면 가르지 않고 맨 끝에 붙인다. */
-function firstBlockEnd(text: string): number {
-  const end = /^\s*(?:```|~~~)/u.test(text) ? -1 : text.search(/\n[ \t]*\n/u);
-  return end < 0 ? text.length : end;
-}
 
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
 
@@ -2008,23 +2001,13 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
       </div>
     );
   }
-  // 지휘관·구성원의 응답은 채팅과 같이 마크다운이다. 흐르는 동안에는 글자 단위로 자란다.
   // 역할 이름인 사령관은 이 화면의 언어로 부른다 — 원장이 실어 오는 이름은 언어를 모른다. 별칭은 그대로 둔다.
   const speaker = entry.speaker.kind === "commodore" ? { ...entry.speaker, name: commodoreDisplayName(entry.speaker.name, t("group.commodore")) } : entry.speaker;
-  // 생성형 UI(OpenUI 펜스)는 사령관·지휘관의 말에서만 그린다 — 구성원의 말은 지금처럼 코드 블록이다.
-  const openui = speaker.kind === "commodore" || speaker.kind === "commander";
   // 표식은 묶음 꼬리(마지막으로 서는 말풍선) 옆에 선다 — 묶음 왼쪽 아래.
   const mark = !tail ? null : live ? <LiveSpeakerMark speaker={speaker} participants={participants} /> : <SpeakerMark speaker={speaker} />;
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
-  const prose = (part: string) => <StreamedMarkdown text={part} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />;
-  const split = content?.lead && !entry.streaming ? firstBlockEnd(text) : -1;
-  const markdown = content?.body ?? (text.trim().length === 0
-    ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}<LiveSweep /></span> : null
-    : split < 0 ? prose(text) : <>{prose(text.slice(0, split))}{content!.lead}{text.slice(split).trim() ? prose(text.slice(split)) : null}</>);
-  const body = content?.fileTarget
-    ? <CommodoreMessageLinks target={content.fileTarget} language={language}>{markdown}</CommodoreMessageLinks>
-    : markdown;
+  const body = <ConversationMessageContents entry={entry} parts={content} language={language} onOpenReportObjective={onOpenReportObjective} onOpenUISend={reply} onOpenUIDraft={draft} />;
   const name = <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
   // 보고 꼬리표 — 은은한 보조 낱말. 말풍선과 문면이 다를 수 있으므로 누르면 보낸 보고 전문이 그 아래에 펼쳐진다.
   const reportTag = report ? (
@@ -2050,9 +2033,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         <div className={`group-chat-bubble is-commodore is-markdown${clip.className}`}>
           {/* 본문 칸 — 사람·지휘관 말풍선과 같은 자리(첨부 앞·마크다운 본문·바깥 OpenUI 답)다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
-            {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {body}
-            {content?.footer}
           </div>
         </div>
         {clip.clipped ? <button type="button" className="group-chat-link group-chat-more" onClick={clip.expand}>{t("group.bubble.more")}</button> : null}
@@ -2062,7 +2043,6 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // TF 테두리 원천 — 이름 인라인과 같은 단일 출처(`speakerNameStyle`)의 톤 vars를 행에 싣는다.
   // 이 행 attrs만으로는 보이는 것이 바뀌지 않는다(읽는 규칙은 `.taskforce-conversation` 아래에만 둔다).
   const rowTone = speakerTone(speaker);
-  const commodoreReport = speaker.kind === "commodore" && !entry.via && entry.report && entry.report.objectives.length > 0 ? entry.report : null;
   return (
     <div className={`group-chat-agent${continued ? " is-continued" : ""}${showMark ? "" : " is-solo"}`} data-entry-id={entry.id} data-defer-layout={canDeferLayout || undefined} data-speaker-tone={rowTone ?? undefined} style={speakerNameStyle(rowTone)}>
       {showMark ? (
@@ -2084,13 +2064,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         {content?.replaced === "folded" ? null : <div className={`group-chat-bubble is-agent is-markdown${clip.className}${content?.replaced ? " is-replaced" : ""}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
-            {commodoreReport ? <CommodoreReportGoals entryId={entry.id} report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} language={language} /> : null}
-            {content?.header}
-            {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
-            {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {body}
-            {entry.readMedia?.length ? <ReadMedia entry={entry} language={language ?? "en"} /> : null}
-            {content?.footer}
           </div>
         </div>}
         {content?.after}
@@ -2103,38 +2077,6 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         ) : null}
       </div>
     </div>
-  );
-}
-
-/**
- * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
- * 같은 보고 안에서도 뒤늦게 붙은 목표만 등장하도록 목표별로 마운트 시각을 고정한다.
- */
-function CommodoreReportGoals({ entryId, report, owner, open, language }: {
-  readonly entryId: string;
-  readonly report: ConversationMessageReport;
-  readonly owner: string | undefined;
-  readonly open: AgentConversationProps["onOpenReportObjective"];
-  readonly language: ConsoleLocale | undefined;
-}) {
-  return (
-    <ChatInlineHeaderRow className="group-chat-goal-row">
-      {report.objectives.map((objective, index) => {
-        const receivedAt = objective.receivedAt ?? report.receivedAt;
-        return (
-          <ChatReportGoalLine
-            key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
-            id={objective.id}
-            title={objective.title}
-            state={objective.state}
-            language={language}
-            index={index}
-            receivedAt={receivedAt}
-            onOpen={open ? () => open(objective.id, owner, entryId) : undefined}
-          />
-        );
-      })}
-    </ChatInlineHeaderRow>
   );
 }
 

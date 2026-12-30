@@ -895,6 +895,11 @@ export function commodoreFileTarget(commodoreId: string): CommodoreFileTarget | 
   };
 }
 
+/** 사령관의 말에 붙는 것. 콘솔의 사령관 대화와 사령관 퀵 입력이 함께 쓴다. */
+export function commodoreMessageContent(commodoreId: string): NonNullable<AgentConversationProps["messageContent"]> {
+  return ({ speaker }) => speaker.kind === "commodore" && speaker.commodoreId === commodoreId ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined;
+}
+
 /** 사령관의 질문 카드 — 지휘관·구성원 그룹 대화의 결정 카드와 같은 컴포넌트(호스트 `ctx.chat.DecisionCard`). 설치 전이면 null. */
 export function commodoreDecisionCardRenderer(): ComponentType<AgentDecisionCardProps> | null {
   return installed?.chat.DecisionCard ?? null;

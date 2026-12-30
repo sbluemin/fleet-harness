@@ -30,13 +30,13 @@
   }
 }
 
-.admiral-speech-bubble p {
+.admiral-speech-bubble > p {
   display: inline;
   margin: 0;
   white-space: pre-line;
 }
 
-.admiral-speech-bubble b {
+.admiral-speech-bubble > b {
   margin-right: 7px;
   color: color-mix(in oklab, var(--tone, currentColor) 72%, var(--admiral-deck-strong));
   font-size: var(--t-sm);
